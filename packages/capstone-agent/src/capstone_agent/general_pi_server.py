@@ -34,8 +34,9 @@ from .application_capacity import limits, initialize_capacity, current_capacity,
 
 PAGED_TABLE_GUIDANCE = (
     'For a requested complete CSV with a gateway plan that declares complete partition coverage, '
-    'use agent_tools_execute paged_table if admitted. Load it if inactive. Supply the issued plan '
-    'reference, the pointer to the returned action array, row and next-action pointers, exact source '
+    'use agent_tools_execute paged_table if admitted. If inactive, find agent_tools_execute through '
+    'agent_runtime_tools and activate it with agent_tool_load. paged_table is a mode of that tool. '
+    'Supply the issued plan reference, the pointer to the returned action array, row and next-action pointers, exact source '
     'field names for columns, the source key field, and the plan row count. '
 )
 
