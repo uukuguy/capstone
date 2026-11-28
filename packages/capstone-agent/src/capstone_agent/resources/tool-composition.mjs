@@ -43,6 +43,9 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         !Array.isArray(spec.columns)||!spec.columns.length||!Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1||
         !Number.isSafeInteger(spec.max_pages)||spec.max_pages<1)
       throw Error('Paged table needs admitted action and row pointers, columns, a key, and exact row and page budgets');
+    if(spec.columns.some(column=>!column||typeof column.name!=='string'||typeof column.pointer!=='string'||
+        !['string','number','integer','boolean','date','datetime'].includes(column.type)))
+      throw Error('Paged table columns need {name,pointer,type,nullable?}; pointer is relative to each source row');
     const batchSize=input.max_calls??policy.max_calls;
     if(!Number.isInteger(batchSize)||batchSize<1||batchSize>policy.max_calls)
       throw Error('Invalid composition batch size');
@@ -104,7 +107,14 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     'Do not retry automatically or use source observations as Authority evidence.',
     parameters:{type:'object',properties:{
       calls:{type:'array',minItems:1,maxItems:policy.max_calls,description:'Independent calls with complete arguments and unique IDs. Results retain IDs and input order.',items:{type:'object',properties:{id:{type:'string',minLength:1,maxLength:128},tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}},required:['id','tool','arguments'],additionalProperties:false}},
-      paged_table:{type:'object',description:'Export returned actions to one CSV. Supply name, tool, issued ref, actions_pointer, rows_pointer, next_pointer, columns, key, expected_rows and max_pages.'},
+      paged_table:{type:'object',additionalProperties:false,properties:{
+        name:{type:'string'},tool:{type:'string'},ref:{type:'string'},actions_pointer:{type:'string'},
+        rows_pointer:{type:'string'},next_pointer:{type:'string'},key:{type:'string'},
+        expected_rows:{type:'integer',minimum:1},max_pages:{type:'integer',minimum:1},
+        columns:{type:'array',minItems:1,items:{type:'object',additionalProperties:false,
+          properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},
+          required:['name','pointer','type']}}},
+        required:['name','tool','ref','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
       program:{type:'string',description:'Async processing program. Use tools.help() for supported helpers. Return a compact result.'},
       tools:{type:'array',items:{type:'string'},description:'Admitted tools selected for program mode only; calls mode derives these from the call list.'},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
       oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}},{required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}}],additionalProperties:false},

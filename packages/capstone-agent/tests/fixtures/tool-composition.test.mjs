@@ -27,7 +27,7 @@ const catalog={revision:'catalog',tools:{data_gateway_read:{name:'read',inputSch
 
 test('composition advertises both call forms within a bounded model-facing schema',()=>{
  const {description,parameters}=tool('/unused',async()=>{});
- assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=2600);
+ assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=3300);
  assert.match(description,/tools\.help\(\)/);
  assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools'],['paged_table']]);
 });
