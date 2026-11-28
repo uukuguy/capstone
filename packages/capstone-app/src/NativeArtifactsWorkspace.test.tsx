@@ -162,3 +162,17 @@ it('scrolls wide html tables instead of breaking every character',()=>{
   expect(previewStyle).toContain('width:max-content')
   expect(original).toContain('table-layout:fixed')
 })
+
+it('shows complete rows from an oversized CSV while keeping the original download',async()=>{
+  initializeApplicationCapacity({schema:'capstone-capacity-profile/1',mode:'debug',limits:{preview_bytes:25}})
+  blobUrls()
+  const source='id,name\n1,母线\n2,"跨行\n'+'x'.repeat(100)
+  const artifact={...file('lines.csv',source),media_type:'text/csv'}
+  const client={nativeArtifacts:vi.fn().mockResolvedValue({artifacts:[artifact],hasMore:false,nextAfter:1}),nativeArtifact:vi.fn().mockResolvedValue(bytes(source))}
+  render(<NativeArtifactsWorkspace client={client} threadId="thr_one" attemptIds={['attempt_one']} revision={1}/>)
+  expect(await screen.findByRole('table')).toBeTruthy()
+  expect(screen.getByRole('cell',{name:'母线'})).toBeTruthy()
+  expect(screen.queryByText(/跨行/)).toBeNull()
+  expect(screen.getByText(/预览 1 条记录/)).toBeTruthy()
+  expect(screen.getByRole('link',{name:'下载文件'}).getAttribute('href')).toBe('blob:file-1')
+})

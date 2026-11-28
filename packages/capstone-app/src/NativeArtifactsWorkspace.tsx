@@ -23,6 +23,7 @@ type Selection={threadId:string;attemptId:string;artifactId:string;requestKey:st
 type Preview={key:string;status:'loading'|'ready'|'error';url?:string;text?:string;textUnavailable?:boolean}
 const fileKey=(file:NativeArtifact)=>`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`
 const statusNames:Record<string,string>={running:'可用版本',completed:'已完成',failed:'未完成',incomplete:'结束时未完成',cancelled:'已取消',interrupted:'已中断',blocked:'未执行'}
+const tableMedia=(media:string)=>media==='text/csv'||media==='text/tab-separated-values'
 const xlsxMedia='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 /** A filename fallback affects only the isolated preview, never the stored descriptor. */
@@ -74,11 +75,12 @@ export function htmlPreviewDocument(text:string) {
 /** Shared rendering for authenticated, verified persisted file bytes. */
 export function NativeFileContent({name,media,url,text,textUnavailable,previewSize}:{name:string;media:string;url?:string;text?:string;textUnavailable?:boolean;previewSize?:number}) {
   if(previewSize!==undefined)observeCapacity(previewSize,'preview_bytes','artifact.preview')
-  const csv=(media==='text/csv'||media==='text/tab-separated-values')&&text!==undefined&&!textUnavailable&&(previewSize===undefined||previewSize<=applicationCapacity('preview_bytes'))?csvMarkdown(text,media==='text/tab-separated-values'?'\t':','):undefined;
-  return <div className="native-artifact-preview">{previewSize!==undefined&&previewSize>applicationCapacity('preview_bytes')?<p>此文件超过内置预览容量（{applicationCapacity('preview_bytes')} 字节），可下载完整文件。</p>:textUnavailable?<p>此文件无法按 UTF-8 文本预览，可下载后查看。</p>
+  const oversized=previewSize!==undefined&&previewSize>applicationCapacity('preview_bytes')
+  const csv=tableMedia(media)&&text!==undefined&&!textUnavailable?csvMarkdown(text,media==='text/tab-separated-values'?'\t':',',oversized):undefined;
+  return <div className="native-artifact-preview">{oversized&&!csv?<p>此文件超过内置预览容量（{applicationCapacity('preview_bytes')} 字节），可下载完整文件。</p>:textUnavailable?<p>此文件无法按 UTF-8 文本预览，可下载后查看。</p>
     :media==='text/html'?<iframe title={`HTML 预览：${name}`} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlPreviewDocument(text||'')}/>
     :media==='text/markdown'?<div className="capstone-chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:({alt})=><span>{alt?`图片引用：${alt}`:'外部图片引用'}</span>,a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{text||''}</ReactMarkdown></div>
-    :csv?<div className="capstone-chat-markdown capstone-chat-table-scroll native-csv-preview"><ReactMarkdown remarkPlugins={[remarkGfm]}>{csv.markdown}</ReactMarkdown>{csv.truncated&&<p>预览最多显示 500 行数据、100 列；可下载查看完整表格。</p>}</div>
+    :csv?<><p>预览 {csv.records} 条记录 · {csv.columns} 列{csv.truncated?' · 下载可查看完整表格':''}</p>{csv.markdown&&<div className="capstone-chat-markdown capstone-chat-table-scroll native-csv-preview"><ReactMarkdown remarkPlugins={[remarkGfm]}>{csv.markdown}</ReactMarkdown></div>}</>
     :text!==undefined&&codeLanguage(name,media)?<Suspense fallback={<p>正在渲染代码…</p>}><CodePreview key={name} name={name} text={text}/></Suspense>
     :text!==undefined?<pre>{text}</pre>
     :media.startsWith('image/')?<img src={url} alt={name}/>
@@ -174,7 +176,11 @@ export default function NativeArtifactsWorkspace({client,threadId,attemptIds,rev
       const isText=media.startsWith('text/')||media==='application/json'
       let text:string|undefined,textUnavailable=false
       observeCapacity(bytes.byteLength,'preview_bytes','artifact.preview')
-      if(isText&&bytes.byteLength<=applicationCapacity('preview_bytes')){try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{textUnavailable=true}}
+      const previewLimit=applicationCapacity('preview_bytes')
+      if(isText&&(bytes.byteLength<=previewLimit||tableMedia(media))){
+        const partial=bytes.byteLength>previewLimit
+        try{text=new TextDecoder('utf-8',{fatal:true}).decode(partial?bytes.subarray(0,Math.min(previewLimit,256*1024)):bytes,{stream:partial})}catch{textUnavailable=true}
+      }
       objectUrl=sessionObjectUrl(sessionUrls,'native',chosenKey,bytes,media)
       setPreview({key:chosenKey,status:'ready',url:objectUrl,text,textUnavailable})
     }).catch(error=>{if(error instanceof CapacityError&&error.fatal){setFatalError(error);return}rethrowDebugCapacity(error);if(live&&!controller.signal.aborted)setPreview({key:chosenKey,status:'error'})})
