@@ -29,7 +29,7 @@ test('composition advertises both call forms within a bounded model-facing schem
  const {description,parameters}=tool('/unused',async()=>{});
  assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=2600);
  assert.match(description,/tools\.help\(\)/);
- assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools']]);
+ assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools'],['paged_table']]);
 });
 
 for(const local of ['return {index:tools.inspect(r.ref)};',
@@ -639,4 +639,33 @@ test('followPages resumes from a host-admitted historical receipt in a new execu
   assert.equal(tampered.isError,true);
   assert.match(tampered.content[0].text,/digest changed/);
   assert.equal(issued.length,1);
+}));
+
+test('paged table follows gateway partitions through the batch limit and publishes only after exhaustion',()=>fixture(async cwd=>{
+  const issued=[];
+  const t=tool(cwd,async(_name,args,{callId})=>{
+    if(!args.cursor)return native({actions:[{tool:'read',arguments:{cursor:1}},{tool:'read',arguments:{cursor:3}}]});
+    const cursor=args.cursor;
+    issued.push(cursor);
+    const response=native({rows:[{id:String(cursor)}],next:cursor===1?{tool:'read',arguments:{cursor:2}}:null});
+    response.details.tool_call_id=callId;
+    return response;
+  });
+  const plan=await t.execute('plan',{tools:['read'],program:"return (await tools.call('read',{})).ref;"});
+  const ref=JSON.parse(plan.content[0].text).result;
+  const spec={
+    name:'inventory',tool:'read',ref,actions_pointer:'/data/actions',rows_pointer:'/data/rows',
+    next_pointer:'/data/next',columns:[{name:'ID',pointer:'/id',type:'string'}],
+    key:'/id',expected_rows:3,max_pages:1,
+  };
+  const limited=await t.execute('limited',{max_calls:1,paged_table:spec});
+  assert.equal(limited.isError,true);
+  assert.match(limited.content[0].text,/page budget/);
+  assert.deepEqual(issued,[1]);
+  const result=await t.execute('export',{max_calls:1,paged_table:{...spec,max_pages:2}});
+  assert.equal(result.isError,false,result.content[0].text);
+  const product=JSON.parse(result.content[0].text).result;
+  assert.equal(product.rows,3);
+  assert.deepEqual(issued,[1,2,3]);
+  assert.equal(await readFile(product.path,'utf8'),'ID\n1\n2\n3\n');
 }));

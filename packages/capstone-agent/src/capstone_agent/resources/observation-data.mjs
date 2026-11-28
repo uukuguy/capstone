@@ -144,7 +144,7 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
     catch(error){if(!(error instanceof ObservationPointerError))throw error;}
     if(action!=null&&(!object(action)||typeof action.tool!=='string'||!object(action.arguments)))
       throw Error('Checkpoint pointer must select a returned action');
-    checkpoint=action==null?null:{historicalCallId:record.receipt.tool_call_id,pointer:spec.next_pointer};
+    checkpoint=action==null?null:{ref:spec.source.ref,historicalCallId:record.receipt.tool_call_id,pointer:spec.next_pointer};
   }
   const rows=observationRecordPointer(record,spec.source.pointer);
   if(!Array.isArray(rows)||!rows.length)throw Error('Expected nonempty source rows');

@@ -56,7 +56,7 @@ test('paged tables persist, reject overlapping keys, and publish only at the exa
   await assert.rejects(stage('overlap'),/Duplicate table key/);
   const saved=await readObservationTableProgress({cwd,name:options.name});
   assert.deepEqual(saved,{rows:1,expected_rows:2,checkpoints:[{partition:'A',
-   cursor:{historicalCallId:'first',pointer:'/data/next'}}]});
+   cursor:{ref:'first',historicalCallId:'first',pointer:'/data/next'}}]});
   assert.equal((await stage('second')).rows,2);
   assert.equal((await readObservationTableProgress({cwd,name:options.name})).checkpoints[0].cursor,null);
   const result=await finish();

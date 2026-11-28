@@ -2,7 +2,7 @@ import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {randomUUID,createHash} from 'node:crypto';
 import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
-import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation} from './tool-result-context.mjs';
+import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation,restoreToolResult} from './tool-result-context.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
 import {observationReadBudgetError} from './observation-read-budget.mjs';
@@ -34,19 +34,89 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const rejectedRequests=new Map();
   const identities=createToolIdentityResolver(catalog.tools,admittedNames);
   const scheduler=createToolCallScheduler(policy.concurrency);
-  return {name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
+  async function exportPagedTable(callId,input,signal){
+    const spec=input.paged_table;
+    const fields=['name','tool','ref','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages'];
+    if(!spec||typeof spec!=='object'||Object.keys(spec).some(key=>!fields.includes(key))||
+        typeof spec.name!=='string'||typeof spec.tool!=='string'||typeof spec.ref!=='string'||
+        ![spec.actions_pointer,spec.rows_pointer,spec.next_pointer,spec.key].every(path=>typeof path==='string'&&path.startsWith('/'))||
+        !Array.isArray(spec.columns)||!spec.columns.length||!Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1||
+        !Number.isSafeInteger(spec.max_pages)||spec.max_pages<1)
+      throw Error('Paged table needs admitted action and row pointers, columns, a key, and exact row and page budgets');
+    const batchSize=input.max_calls??policy.max_calls;
+    if(!Number.isInteger(batchSize)||batchSize<1||batchSize>policy.max_calls)
+      throw Error('Invalid composition batch size');
+    const actions=readObservation(await sourceRecords(spec.ref),spec.ref,spec.actions_pointer);
+    if(!Array.isArray(actions)||!actions.length)
+      throw Error('Paged table actions must select a nonempty array');
+    const timeout=Math.min(input.timeout_ms??policy.max_program_ms,policy.max_program_ms,deadlineAt-Date.now());
+    if(!Number.isFinite(timeout)||timeout<1)throw Error('Paged table deadline exceeded');
+    const timeoutSignal=AbortSignal.timeout(Math.floor(timeout));
+    const executionSignal=signal?AbortSignal.any([signal,timeoutSignal]):timeoutSignal;
+    const name=identities.resolve(spec.tool);
+    if(!/^[a-zA-Z0-9_-]{1,64}$/.test(spec.name))throw Error('Invalid paged table name');
+    const identity=createHash('sha256').update(JSON.stringify(canonical({actions,tool:name,columns:spec.columns,
+      key:spec.key,rows:spec.rows_pointer,next:spec.next_pointer,expected_rows:spec.expected_rows}))).digest('hex').slice(0,12);
+    const table={name:spec.name+'-'+identity,columns:spec.columns,key:spec.key,expected_rows:spec.expected_rows};
+    let progress;
+    try{progress=await readObservationTableProgress({cwd,name:table.name});}
+    catch(error){if(error.message!=='Paged table is unavailable')throw error;}
+    const checkpoints=new Map(progress?.checkpoints.map(item=>[item.partition,item.cursor]));
+    let pages=0,completedCalls=0;
+    for(let partition=0;partition<actions.length;partition++){
+      const saved=checkpoints.get(String(partition));
+      if(saved===null)continue;
+      let cursor={ref:spec.ref,pointer:spec.actions_pointer+'/'+partition};
+      if(saved!==undefined){
+        if(records.has(saved.ref))cursor={ref:saved.ref,pointer:saved.pointer};
+        else cursor={historicalCallId:saved.historicalCallId,pointer:saved.pointer};
+      }
+      while(cursor){
+        executionSignal.throwIfAborted();
+        const count=Math.min(batchSize,spec.max_pages-pages);
+        if(count<1)throw Error('Paged table reached the page budget; staged data is saved');
+        const source=JSON.stringify({cursor,next:spec.next_pointer,rows:spec.rows_pointer,count,partition:String(partition),table});
+        const result=await tool.execute(callId+':'+pages,{tools:[name],max_calls:count,
+          program:`const spec=${source};
+          return await tools.followPages(spec.cursor,spec.next,spec.count,async page=>{
+            await tools.tableStage({...spec.table,source:{ref:page.ref,pointer:spec.rows},
+              ...(page.historicalCallId?{partition:spec.partition,next_pointer:spec.next}:{})});
+          });`},executionSignal);
+        completedCalls+=result.details?.completed_leaf_calls??0;
+        const body=JSON.parse(restoreToolResult(result).content[0].text);
+        if(result.isError||body.result.blocked)throw Error('Paged table batch stopped; staged data is saved: '+
+          (body.message??body.result?.blocked??'see the completed gateway receipts'));
+        pages+=body.result.pages;
+        cursor=body.result.next;
+        onProgress('Paged table saved '+pages+' pages');
+      }
+    }
+    executionSignal.throwIfAborted();
+    const product=await publishObservationTable({cwd,name:table.name});
+    return {isError:false,content:[{type:'text',text:JSON.stringify({result:{...product,pages}})}],
+      details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
+  }
+  const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
     'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+
-    'Use program and tools for dependent chains, pagination, or saved data. Use tools.map for independent chains and await dependent pages within each mapper. '+
+    'Use program for processing and paged_table for a complete CSV from returned page actions. '+
     'Read tools.help() for helper signatures and tools.describe(name) for exact contracts. Preflight checks all calls before dispatch. '+
     'Execution retains successful refs after partial failure. Check failed_calls, reuse issued refs, and read bounded fields or pages. '+
     'Do not retry automatically or use source observations as Authority evidence.',
     parameters:{type:'object',properties:{
       calls:{type:'array',minItems:1,maxItems:policy.max_calls,description:'Independent calls with complete arguments and unique IDs. Results retain IDs and input order.',items:{type:'object',properties:{id:{type:'string',minLength:1,maxLength:128},tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}},required:['id','tool','arguments'],additionalProperties:false}},
+      paged_table:{type:'object',description:'Export returned actions to one CSV. Supply name, tool, issued ref, actions_pointer, rows_pointer, next_pointer, columns, key, expected_rows and max_pages.'},
       program:{type:'string',description:'Async processing program. Use tools.help() for supported helpers. Return a compact result.'},
       tools:{type:'array',items:{type:'string'},description:'Admitted tools selected for program mode only; calls mode derives these from the call list.'},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
-      oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}}],additionalProperties:false},
+      oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}},{required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}}],additionalProperties:false},
     async execute(callId,input,signal){
       signal?.throwIfAborted();
+      if(Object.hasOwn(input,'paged_table')){
+        try{return await exportPagedTable(callId,input,signal);}
+        catch(error){
+          if(signal?.aborted)throw signal.reason??error;
+          return {isError:true,content:[{type:'text',text:String(error.message??error)}]};
+        }
+      }
       const completedCalls=[];
       let completedLeafCalls=0;
       const batches=new Map();
@@ -222,7 +292,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                     rejectedRequests.set(failureKey,{ref,gaps:structuredClone(gaps)});
                   completedCalls.push({ref,tool:message.name,ok,...(message.index!==undefined?{index:message.index}:{}),queued_at:new Date(queuedAt).toISOString(),started_at:new Date(startedAt).toISOString(),ended_at:new Date().toISOString(),...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from}:{}),...(reason?{refresh_reason:reason}:{})});
                   value={...(observed&&typeof observed==='object'?observed:{}),tool:message.name,ref,ok,value:observed,
-                    historicalCallId:native.details?.kind==='external_gateway_observation'?nestedId:undefined,
+                    historicalCallId:native.details?.kind==='external_gateway_observation'?native.details.tool_call_id:undefined,
                     ...(refuseSame?{recovery:'Do not send this request again. Follow scope.suggested_request when present, otherwise equality-constrain scope.fields in order before any time range. limit does not narrow the scan before an aggregate.'}:{}),
                     ...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from,observed_at:native.details.observed_at}:{})};
                   }
@@ -278,4 +348,5 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       }
       finally{clearTimeout(timer);stop();await Promise.allSettled([...operations]);}
     }};
+  return tool;
 }
