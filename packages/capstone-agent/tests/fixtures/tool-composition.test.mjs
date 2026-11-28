@@ -662,10 +662,15 @@ test('paged table follows gateway partitions through the batch limit and publish
   assert.equal(limited.isError,true);
   assert.match(limited.content[0].text,/page budget/);
   assert.deepEqual(issued,[1]);
+  const manifest=JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8'));
+  assert.equal(manifest.products.length,1);
+  assert.match(manifest.products[0].path,/\/preview\.csv$/);
+  assert.equal(await readFile(join(cwd,manifest.products[0].path),'utf8'),'id\n1\n');
   const result=await t.execute('export',{max_calls:1,paged_table:{...spec,max_pages:2}});
   assert.equal(result.isError,false,result.content[0].text);
   const product=JSON.parse(result.content[0].text).result;
   assert.equal(product.rows,3);
   assert.deepEqual(issued,[1,2,3]);
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
+  assert.equal(await readFile(product.preview_path,'utf8'),'id\n1\n');
 }));

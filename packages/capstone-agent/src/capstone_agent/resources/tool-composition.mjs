@@ -7,7 +7,7 @@ import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
 import {observationReadBudgetError} from './observation-read-budget.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishObservationTable} from './observation-data.mjs';
+import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishObservationTablePreview,publishObservationTable} from './observation-data.mjs';
 import {createToolCallScheduler} from './tool-call-scheduler.mjs';
 export const compositionPolicy=Object.freeze(JSON.parse(readFileSync(new URL('./tool-composition-policy.json',import.meta.url),'utf8')));
 const canonical=(v)=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
@@ -76,7 +76,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     try{progress=await readObservationTableProgress({cwd,name:table.name});}
     catch(error){if(error.message!=='Paged table is unavailable')throw error;}
     const checkpoints=new Map(progress?.checkpoints.map(item=>[item.partition,item.cursor]));
-    let pages=0,completedCalls=0;
+    let pages=0,completedCalls=0,previewPath;
     for(let partition=0;partition<actions.length;partition++){
       const saved=checkpoints.get(String(partition));
       if(saved===null)continue;
@@ -88,7 +88,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       while(cursor){
         executionSignal.throwIfAborted();
         const count=Math.min(batchSize,spec.max_pages-pages);
-        if(count<1)throw Error('Paged table reached the page budget; staged data is saved');
+        if(count<1)throw Error('Paged table reached the page budget; call paged_table again with the same export spec and a fresh page budget to continue from its saved cursor.');
         const source=JSON.stringify({cursor,next:spec.next_pointer,rows:spec.rows_pointer,count,partition:String(partition),table});
         const result=await tool.execute(callId+':'+pages,{tools:[name],max_calls:count,
           program:`const spec=${source};
@@ -98,7 +98,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           });`},executionSignal);
         completedCalls+=result.details?.completed_leaf_calls??0;
         const body=JSON.parse(restoreToolResult(result).content[0].text);
-        if(result.isError||body.result.blocked)throw Error('Paged table batch stopped; staged data is saved: '+
+        previewPath??=await publishObservationTablePreview({cwd,name:table.name});
+        if(result.isError||body.result.blocked)throw Error('Paged table batch stopped. Reuse the same export spec to continue from saved cursors after the reported blocker is cleared. '+
           (body.message??body.result?.blocked??'see the completed gateway receipts'));
         pages+=body.result.pages;
         cursor=body.result.next;
@@ -107,7 +108,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     }
     executionSignal.throwIfAborted();
     const product=await publishObservationTable({cwd,name:table.name});
-    return {isError:false,content:[{type:'text',text:JSON.stringify({result:{...product,pages}})}],
+    return {isError:false,content:[{type:'text',text:JSON.stringify({result:{...product,preview_path:
+      previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages}})}],
       details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
   }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:

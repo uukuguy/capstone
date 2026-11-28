@@ -1,5 +1,5 @@
 // Source-backed table preparation. Column meanings and units remain caller-owned.
-import {mkdir,lstat,realpath,writeFile,rename,unlink} from 'node:fs/promises';
+import {mkdir,lstat,realpath,writeFile,rename,unlink,link} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import {pipeline} from 'node:stream/promises';
 import {join,relative} from 'node:path';
@@ -192,6 +192,30 @@ export async function readObservationTableProgress({cwd,name}){
     const checkpoints=db.prepare('SELECT partition,cursor FROM checkpoints ORDER BY partition').all()
       .map(row=>({partition:row.partition,cursor:JSON.parse(row.cursor)}));
     return {rows:meta.rows,expected_rows:JSON.parse(meta.spec).expected_rows,checkpoints};
+  }finally{db.close();}
+}
+
+export async function publishObservationTablePreview({cwd,name}){
+  const {root,db}=await openPagedTable(cwd,name);
+  try{
+    const meta=db.prepare('SELECT spec,rows FROM metadata WHERE id=1').get();
+    if(!meta?.rows)return;
+    const {columns}=JSON.parse(meta.spec);
+    const directory=await tableDirectory(await tableDirectory(root,'out'),'paged-'+name);
+    const path=join(directory,'preview.csv');
+    const lines=db.prepare('SELECT line FROM rows ORDER BY id LIMIT 100').all();
+    const header=columns.map(column=>csv(column.name)).join(',');
+    const temporary=join(directory,randomUUID()+'.tmp');
+    try{
+      await writeFile(temporary,[header,...lines.map(row=>row.line)].join('\n')+'\n',{flag:'wx'});
+      await link(temporary,path);
+    }catch(error){
+      if(error.code!=='EEXIST'||!(await lstat(path)).isFile())throw error;
+    }finally{
+      await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    }
+    await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    return path;
   }finally{db.close();}
 }
 
