@@ -7,7 +7,7 @@ import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
 import {observationReadBudgetError} from './observation-read-budget.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {prepareObservationTable} from './observation-data.mjs';
+import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishObservationTable} from './observation-data.mjs';
 import {createToolCallScheduler} from './tool-call-scheduler.mjs';
 export const compositionPolicy=Object.freeze(JSON.parse(readFileSync(new URL('./tool-composition-policy.json',import.meta.url),'utf8')));
 const canonical=(v)=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
@@ -247,6 +247,9 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                   throw observationReadBudgetError(selectedValue,{ref:message.ref,pointer:message.pointer,
                     maximumBytes:policy.output_bytes,page:message.page});
               }else if(message.kind==='table')value=await prepareObservationTable({cwd,spec:message.spec,resolveRecord});
+              else if(message.kind==='table_stage')value=await stageObservationTable({cwd,spec:message.spec,resolveRecord});
+              else if(message.kind==='table_progress')value=await readObservationTableProgress({cwd,name:message.name});
+              else if(message.kind==='table_publish')value=await publishObservationTable({cwd,name:message.name});
               else if(message.kind==='save')value=await saveSemanticContext({cwd,name:message.name,spec:message.spec,records,scope,resolveRecord});
               else if(message.kind==='load')value=await loadSemanticContext({cwd,path:message.path,allowedInputs});
               else if(message.kind==='print'){value=undefined;onProgress(String(message.text).slice(0,policy.output_bytes));}

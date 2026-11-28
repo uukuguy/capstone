@@ -1,8 +1,10 @@
 // Source-backed table preparation. Column meanings and units remain caller-owned.
-import {mkdir,lstat,realpath,writeFile} from 'node:fs/promises';
+import {mkdir,lstat,realpath,writeFile,rename,unlink} from 'node:fs/promises';
+import {createWriteStream} from 'node:fs';
+import {pipeline} from 'node:stream/promises';
 import {join,relative} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {observationRecordPointer,observationPointer} from './observed-action.mjs';
+import {observationRecordPointer,observationPointer,ObservationPointerError} from './observed-action.mjs';
 import {appendProduct} from './semantic-data-context.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -85,4 +87,139 @@ export async function prepareObservationTable({cwd,spec,resolveRecord,maxBytes=1
   await appendProduct(root,{path:relative(root,path),role:'support'});
   await appendProduct(root,{path:relative(root,manifestPath),role:'support'});
   return {...manifest,path,manifest_path:manifestPath};
+}
+
+async function tableDirectory(root,name){
+  const path=join(root,name);
+  await mkdir(path,{recursive:true});
+  const info=await lstat(path);
+  if(!info.isDirectory()||info.isSymbolicLink()||await realpath(path)!==path)
+    throw Error('Table directory outside task');
+  return path;
+}
+
+async function openPagedTable(cwd,name){
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(name??''))throw Error('Invalid paged table name');
+  const root=await realpath(cwd);
+  const directory=await tableDirectory(root,'.capstone-table-pages');
+  const path=join(directory,name+'.sqlite');
+  try{
+    const info=await lstat(path);
+    if(!info.isFile()||info.isSymbolicLink())throw Error('Invalid paged table path');
+  }catch(error){if(error.code!=='ENOENT')throw error;}
+  const {DatabaseSync}=await import('node:sqlite');
+  const db=new DatabaseSync(path);
+  try{
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK (id=1), spec TEXT NOT NULL, rows INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS pages (digest TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS rows (id TEXT PRIMARY KEY, line TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS checkpoints (partition TEXT PRIMARY KEY, cursor TEXT NOT NULL);
+    `);
+    return {root,db};
+  }catch(error){db.close();throw error;}
+}
+
+export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes=16*1024*1024}){
+  if(!exact(spec,['name','source','columns','key','expected_rows','partition','next_pointer'])||
+      !exact(spec.source,['ref','pointer'])||typeof spec.source.ref!=='string'||!pointer(spec.source.pointer)||
+      !pointer(spec.key)||!Array.isArray(spec.columns)||!spec.columns.length||
+      !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1)
+    throw Error('Expected a source page, key, columns and exact row count');
+  for(const c of spec.columns)if(!exact(c,['name','pointer','type','nullable'])||
+      typeof c.name!=='string'||!c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)||
+      c.nullable!==undefined&&typeof c.nullable!=='boolean')
+    throw Error('Invalid paged table column');
+  if(new Set(spec.columns.map(c=>c.name)).size!==spec.columns.length)throw Error('Duplicate table column names');
+  const record=await resolveRecord(spec.source.ref);
+  if(!record?.ok||!['ok','success'].includes(record.value?.status))throw Error('Complete source page required');
+  let checkpoint;
+  if(spec.partition!==undefined||spec.next_pointer!==undefined){
+    if(typeof spec.partition!=='string'||!spec.partition||spec.partition.length>128||
+        typeof spec.next_pointer!=='string'||!spec.next_pointer.startsWith('/')||
+        record.receipt?.kind!=='external_gateway_observation'||typeof record.receipt.tool_call_id!=='string')
+      throw Error('Expected a gateway receipt, partition and next-action pointer');
+    let action;
+    try{action=observationRecordPointer(record,spec.next_pointer);}
+    catch(error){if(!(error instanceof ObservationPointerError))throw error;}
+    if(action!=null&&(!object(action)||typeof action.tool!=='string'||!object(action.arguments)))
+      throw Error('Checkpoint pointer must select a returned action');
+    checkpoint=action==null?null:{historicalCallId:record.receipt.tool_call_id,pointer:spec.next_pointer};
+  }
+  const rows=observationRecordPointer(record,spec.source.pointer);
+  if(!Array.isArray(rows)||!rows.length)throw Error('Expected nonempty source rows');
+  const body=JSON.stringify(rows);
+  if(Buffer.byteLength(body)>maxPageBytes)throw Error('Source page processing budget exceeded');
+  const digest=hash(body);
+  const schema=JSON.stringify({columns:spec.columns,key:spec.key,expected_rows:spec.expected_rows});
+  const {db}=await openPagedTable(cwd,spec.name);
+  try{
+    db.exec('BEGIN IMMEDIATE');
+    db.prepare('INSERT OR IGNORE INTO metadata VALUES (1,?,0)').run(schema);
+    const meta=db.prepare('SELECT spec,rows FROM metadata WHERE id=1').get();
+    if(meta.spec!==schema)throw Error('Paged table schema changed');
+    if(db.prepare('SELECT 1 FROM pages WHERE digest=?').get(digest)){
+      db.exec('COMMIT');return {rows:meta.rows,duplicate_page:true};
+    }
+    if(meta.rows+rows.length>spec.expected_rows)throw Error('Paged table exceeds expected rows');
+    for(const row of rows){
+      const key=observationPointer(row,spec.key);
+      if(!((typeof key==='string'&&key.length)||Number.isSafeInteger(key)))throw Error('Invalid table key');
+      const line=spec.columns.map(c=>{
+        const value=observationPointer(row,c.pointer);
+        if(!valid(value,c.type,c.nullable))throw Error('Invalid table value in '+c.name);
+        return csv(value);
+      }).join(',');
+      if(db.prepare('INSERT OR IGNORE INTO rows VALUES (?,?)').run(String(key),line).changes!==1)
+        throw Error('Duplicate table key');
+    }
+    db.prepare('INSERT INTO pages VALUES (?)').run(digest);
+    db.prepare('UPDATE metadata SET rows=rows+? WHERE id=1').run(rows.length);
+    if(checkpoint!==undefined)db.prepare('INSERT OR REPLACE INTO checkpoints VALUES (?,?)')
+      .run(spec.partition,JSON.stringify(checkpoint));
+    db.exec('COMMIT');
+    return {rows:meta.rows+rows.length,duplicate_page:false,checkpoint};
+  }catch(error){db.exec('ROLLBACK');throw error;}
+  finally{db.close();}
+}
+
+export async function readObservationTableProgress({cwd,name}){
+  const {db}=await openPagedTable(cwd,name);
+  try{
+    const meta=db.prepare('SELECT spec,rows FROM metadata WHERE id=1').get();
+    if(!meta)throw Error('Paged table is unavailable');
+    const checkpoints=db.prepare('SELECT partition,cursor FROM checkpoints ORDER BY partition').all()
+      .map(row=>({partition:row.partition,cursor:JSON.parse(row.cursor)}));
+    return {rows:meta.rows,expected_rows:JSON.parse(meta.spec).expected_rows,checkpoints};
+  }finally{db.close();}
+}
+
+export async function publishObservationTable({cwd,name}){
+  const {root,db}=await openPagedTable(cwd,name);
+  let temporary;
+  try{
+    const meta=db.prepare('SELECT spec,rows FROM metadata WHERE id=1').get();
+    if(!meta)throw Error('Paged table is unavailable');
+    const {columns,expected_rows}=JSON.parse(meta.spec);
+    if(meta.rows!==expected_rows)throw Error(`Paged table expected ${expected_rows} rows, saved ${meta.rows}`);
+    const directory=await tableDirectory(await tableDirectory(root,'out'),'paged-'+name);
+    const path=join(directory,'data.csv');
+    temporary=join(directory,randomUUID()+'.tmp');
+    const digest=createHash('sha256');let bytes=0;
+    function* lines(){
+      yield columns.map(c=>csv(c.name)).join(',')+'\n';
+      for(const row of db.prepare('SELECT line FROM rows ORDER BY id').iterate())yield row.line+'\n';
+    }
+    function* output(){
+      for(const line of lines()){digest.update(line);bytes+=Buffer.byteLength(line);yield line;}
+    }
+    await pipeline(output(),createWriteStream(temporary,{flags:'wx'}));
+    await rename(temporary,path);
+    temporary=undefined;
+    await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    return {path,rows:meta.rows,size_bytes:bytes,sha256:digest.digest('hex')};
+  }finally{
+    db.close();
+    if(temporary)await unlink(temporary).catch(()=>{});
+  }
 }
