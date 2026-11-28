@@ -645,7 +645,8 @@ class GeneralPiHost:
             from .application_capacity import require_capacity
             require_capacity('context_references', len(sources) + 1, 'direct_observation')
             observation_id = 'observation-' + str(len(sources)) + '-' + digest
-            self.storage.observation(request.task_id, observation_id, body)
+            self.storage.observation(request.task_id, observation_id, body,
+                verified_gateway_call=call_id if gateway_tool and not failed else None)
             if not failed:
                 context.admit_direct_observation(expected_ref, observation_id, digest,
                     tool_call_id=call_id, tool_name=tool_name)
@@ -705,7 +706,8 @@ class GeneralPiHost:
             from .application_capacity import require_capacity
             require_capacity('context_references', len(sources) + 1, 'graph_observation')
             observation_id = 'observation-' + str(len(sources)) + '-' + digest
-            self.storage.observation(request.task_id, observation_id, body)
+            self.storage.observation(request.task_id, observation_id, body,
+                verified_gateway_call=call_id if gateway_tool and not failed else None)
             if not failed:
                 context.admit_observation(expected_ref, observation_id, digest, action_id=action_id)
             record['research_call_hashes'][call_id] = digest
@@ -1025,14 +1027,14 @@ class GeneralPiHost:
                     body = json.dumps(event.get('result', {}), ensure_ascii=False).encode()
                     digest = sha256(body).hexdigest()
                     observation_id = 'observation-' + str(len(sources)) + '-' + digest
-                    self.storage.observation(request.task_id, observation_id, body)
                     source_kind = 'native_tool_observation'
                     metadata = {'tool_name': payload['tool_name'], 'tool_call_id': payload['tool_call_id'],
                                 'output_sha256': digest}
                     if activity:
                         metadata['activity'] = activity
                     details = event.get('result', {}).get('details', {})
-                    if payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error'):
+                    gateway_receipt = details.get('kind') == 'external_gateway_observation'
+                    if gateway_receipt or (payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error')):
                         self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
                     issued = details.get('native_research_source')
                     if request.research_binding is not None and isinstance(issued, dict):
@@ -1062,8 +1064,7 @@ class GeneralPiHost:
                                 raise ValueError('graph observation has no host context')
                             context.admit_observation(expected_ref, observation_id, digest,
                                 action_id=guard.action_for_call(payload['tool_call_id'], payload['tool_name']))
-                    if details.get('kind') == 'external_gateway_observation':
-                        self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
+                    if gateway_receipt:
                         source_kind = 'external_gateway_observation'
                         metadata.update(catalog_revision=details['catalog_revision'],
                             tool_schema_sha256=details['tool_schema_sha256'], gateway_output_sha256=details['output_sha256'])
@@ -1087,6 +1088,9 @@ class GeneralPiHost:
                         source_kind = 'external_mcp_observation'
                         metadata.update(descriptor_sha256=details['descriptor_sha256'],
                             tool_schema_sha256=details['tool_schema_sha256'], mcp_output_sha256=details['output_sha256'])
+                    self.storage.observation(request.task_id, observation_id, body,
+                        verified_gateway_call=payload['tool_call_id'] if source_kind == 'external_gateway_observation'
+                        and not payload.get('is_error') else None)
                     sources.append({'source_id': observation_id, 'task_id': request.task_id,
                         'parent_attempt_id': request.parent_attempt_id, 'kind': source_kind, 'metadata': metadata})
             elif kind == 'message_update':
