@@ -32,6 +32,14 @@ from .bounded_http_loop import run_http
 from .application_capacity import limits, initialize_capacity, current_capacity, CapacityExceeded, observe_capacity, require_capacity
 
 
+PAGED_TABLE_GUIDANCE = (
+    'For a requested complete CSV with a gateway plan that declares complete partition coverage, '
+    'use agent_tools_execute paged_table if admitted. Load it if inactive. Supply the issued plan '
+    'reference, exact action and row pointers, column objects with name, row-relative pointer and '
+    'type, the source key, and the plan row count. '
+)
+
+
 def _checked_investigation_checkpoint(event, record):
     """Bound neutral attempt-local context delivery receipts, never goal truth."""
     from .tool_execution_receipt import checked_investigation_checkpoint
@@ -1828,6 +1836,7 @@ class NativeTaskRunner:
                         'Search only for tools not already known from the current menu or observed publication. '
                         'Use agent_tool_load only to activate inactive tools for direct model calls on the next turn. '
                         'Composition programs select admitted names independently of menu activation; tools.describe reads their exact frozen contracts without an upstream call. '
+                        f'{PAGED_TABLE_GUIDANCE}'
                         'For an inventory request, use summary/default arguments and answer from the returned list; do not expand into unrelated investigations or operations. '
                         'Use the current published tool descriptions and schemas to determine prerequisites and valid combinations; do not assume a fixed discovery or execution sequence. '
                         'For a complex question, use this connected gateway capability snapshot to decompose it into supported actions before choosing execution calls. Read relevant published usage, prerequisites, output types and composition constraints through discovery and exact contracts. Revise the decomposition after observations; do not send the whole question straight to a generic query merely because it is complex. Missing capability metadata remains unknown. Simple questions need no separate planning stage. '
@@ -2132,6 +2141,7 @@ class NativeTaskRunner:
                             'Use bounded reads and reuse saved observations for analysis and reports. Preserve source '
                             'identity, coverage, units and gaps. A view definition and query result have different scopes. '
                             'Use returned references and cursors unchanged with their originating operation and arguments. '
+                           f'{PAGED_TABLE_GUIDANCE}'
                             'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
                             'and reconcile the original call before retrying. If a dependency fails, keep independent '
                             'work and available results. The current grant and contract govern every call.'
