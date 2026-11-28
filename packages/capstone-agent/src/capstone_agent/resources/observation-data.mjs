@@ -127,7 +127,7 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
       !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1)
     throw Error('Expected a source page, key, columns and exact row count');
   for(const c of spec.columns)if(!exact(c,['name','pointer','type','nullable'])||
-      typeof c.name!=='string'||!c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)||
+      typeof c.name!=='string'||!c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)&&c.type!=='source_scalar'||
       c.nullable!==undefined&&typeof c.nullable!=='boolean')
     throw Error('Invalid paged table column');
   if(new Set(spec.columns.map(c=>c.name)).size!==spec.columns.length)throw Error('Duplicate table column names');
@@ -167,7 +167,8 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
       if(!((typeof key==='string'&&key.length)||Number.isSafeInteger(key)))throw Error('Invalid table key');
       const line=spec.columns.map(c=>{
         const value=observationPointer(row,c.pointer);
-        if(!valid(value,c.type,c.nullable))throw Error('Invalid table value in '+c.name);
+        const scalar=c.type==='source_scalar'&&(value===null||['string','boolean'].includes(typeof value)||Number.isFinite(value));
+        if(!scalar&&!valid(value,c.type,c.nullable))throw Error('Invalid table value in '+c.name);
         return csv(value);
       }).join(',');
       if(db.prepare('INSERT OR IGNORE INTO rows VALUES (?,?)').run(String(key),line).changes!==1)

@@ -655,8 +655,8 @@ test('paged table follows gateway partitions through the batch limit and publish
   const ref=JSON.parse(plan.content[0].text).result;
   const spec={
     name:'inventory',tool:'read',ref,actions_pointer:'/data/actions',rows_pointer:'/data/rows',
-    next_pointer:'/data/next',columns:[{name:'ID',pointer:'/id',type:'string'}],
-    key:'/id',expected_rows:3,max_pages:1,
+    next_pointer:'/data/next',columns:['id'],
+    key:'id',expected_rows:3,max_pages:1,
   };
   const limited=await t.execute('limited',{max_calls:1,paged_table:spec});
   assert.equal(limited.isError,true);
@@ -667,5 +667,5 @@ test('paged table follows gateway partitions through the batch limit and publish
   const product=JSON.parse(result.content[0].text).result;
   assert.equal(product.rows,3);
   assert.deepEqual(issued,[1,2,3]);
-  assert.equal(await readFile(product.path,'utf8'),'ID\n1\n2\n3\n');
+  assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
 }));
