@@ -24,6 +24,13 @@ type Preview={key:string;status:'loading'|'ready'|'error';url?:string;text?:stri
 const fileKey=(file:NativeArtifact)=>`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`
 const statusNames:Record<string,string>={running:'可用版本',completed:'已完成',failed:'未完成',incomplete:'结束时未完成',cancelled:'已取消',interrupted:'已中断',blocked:'未执行'}
 const tableMedia=(media:string)=>media==='text/csv'||media==='text/tab-separated-values'
+export function nativeTextPreview(bytes:Uint8Array,media:string){
+  const limit=applicationCapacity('preview_bytes')
+  const partial=bytes.byteLength>limit
+  if(!(media.startsWith('text/')||media==='application/json')||partial&&!tableMedia(media))return {}
+  try{return {text:new TextDecoder('utf-8',{fatal:true}).decode(partial?bytes.subarray(0,Math.min(limit,256*1024)):bytes,{stream:partial})}}
+  catch{return {textUnavailable:true}}
+}
 const xlsxMedia='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 /** A filename fallback affects only the isolated preview, never the stored descriptor. */
@@ -173,14 +180,8 @@ export default function NativeArtifactsWorkspace({client,threadId,attemptIds,rev
       if(!live||controller.signal.aborted)return
       if(bytes.byteLength!==chosen.size_bytes||exceedsCapacity(bytes.byteLength,'artifact_file_bytes'))throw new Error('文件内容大小不一致')
       const media=nativePreviewMedia(chosen.file_name,chosen.media_type)
-      const isText=media.startsWith('text/')||media==='application/json'
-      let text:string|undefined,textUnavailable=false
       observeCapacity(bytes.byteLength,'preview_bytes','artifact.preview')
-      const previewLimit=applicationCapacity('preview_bytes')
-      if(isText&&(bytes.byteLength<=previewLimit||tableMedia(media))){
-        const partial=bytes.byteLength>previewLimit
-        try{text=new TextDecoder('utf-8',{fatal:true}).decode(partial?bytes.subarray(0,Math.min(previewLimit,256*1024)):bytes,{stream:partial})}catch{textUnavailable=true}
-      }
+      const {text,textUnavailable}=nativeTextPreview(bytes,media)
       objectUrl=sessionObjectUrl(sessionUrls,'native',chosenKey,bytes,media)
       setPreview({key:chosenKey,status:'ready',url:objectUrl,text,textUnavailable})
     }).catch(error=>{if(error instanceof CapacityError&&error.fatal){setFatalError(error);return}rethrowDebugCapacity(error);if(live&&!controller.signal.aborted)setPreview({key:chosenKey,status:'error'})})

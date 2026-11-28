@@ -6,7 +6,7 @@ import {applicationCapacity,observeCapacity,rethrowDebugCapacity,CapacityError} 
 import {useContext,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {ArrowDownToLine,ArrowUpRight,LocateFixed} from 'lucide-react'
 import {ResultProjectionCard} from './CapstoneAssistantThread'
-import {NativeFileContent,nativePreviewMedia} from './NativeArtifactsWorkspace'
+import {NativeFileContent,nativePreviewMedia,nativeTextPreview} from './NativeArtifactsWorkspace'
 import {officeDocumentMedia} from './officeDocumentMedia'
 import type {NativeArtifact} from './nativeArtifacts'
 import {latestProductVersions,productRefKey,type ProductEntry,type ProductIndex,type ProductQuery,type ProductRef,type ProductResolution} from './threadProducts'
@@ -217,7 +217,8 @@ export default function ThreadProductsWorkspace({client,threadId,workId,revision
     {label:'历史版本',items:versions.history,collapsed:true},
   ]
   if(view?.bytes)observeCapacity(view.bytes.byteLength,'preview_bytes','product.preview')
-  if(view?.bytes&&view.bytes.byteLength<=applicationCapacity('preview_bytes')&&(previewMedia.startsWith('text/')||previewMedia==='application/json')){try{text=new TextDecoder('utf-8',{fatal:true}).decode(view.bytes)}catch{textUnavailable=true}}
+  if(view?.bytes)({text,textUnavailable=false}=nativeTextPreview(view.bytes,previewMedia))
+
   if(fatalError)return <p role="alert">{fatalError.message}</p>
   return <section className="thread-products-workspace" aria-label="成果目录">
     <header className="thread-products-scope"><div title={instructionScope?.text}><strong>{instructionScope?instructionProductLabel(instructionScope):'全部制品'}</strong>{instructionScope&&<span>{instructionScope.text}</span>}</div>{instructionScope&&<button type="button" onClick={onClearInstructionScope}>全部制品</button>}</header>
