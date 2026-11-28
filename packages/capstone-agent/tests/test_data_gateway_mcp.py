@@ -852,3 +852,14 @@ def test_slice_window_schema_checks_view_binding_and_selects_continuation():
     assert slice_window_schema({}, {'slice_view_id': view}) is None
     with pytest.raises(GatewayError, match='gateway_output_invalid'):
         slice_window_schema(description, {'slice_view_id': 'other-view'})
+
+
+def test_slice_continuation_admits_only_tokens_without_describing_the_view():
+    gateway = object.__new__(DataGatewayMcp)
+    asyncio.run(gateway._validate_slice_window(None, {}, {
+        'slice_view_id': 'saved-view', 'page_ref': 'issued-cursor',
+    }))
+    with pytest.raises(GatewayError, match='gateway_arguments_invalid'):
+        asyncio.run(gateway._validate_slice_window(None, {}, {
+            'slice_view_id': 'saved-view', 'page_ref': 'issued-cursor', 'page_size': 100,
+        }))
