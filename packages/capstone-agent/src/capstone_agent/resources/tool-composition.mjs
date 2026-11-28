@@ -22,7 +22,7 @@ function refreshReason(options){
     throw Error('/options: retrieval plan needs purpose, output and issued basis_refs');
   return options.refresh_reason;
 }
-export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
+export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
   const records=new Map();
@@ -107,7 +107,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       }
     }
     executionSignal.throwIfAborted();
-    const product=await publishObservationTable({cwd,name:table.name});
+    const product=await publishObservationTable({cwd,name:table.name,maxFileBytes:artifactFileBytes});
     return {isError:false,content:[{type:'text',text:JSON.stringify({result:{...product,preview_path:
       previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages}})}],
       details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
@@ -343,7 +343,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
               }else if(message.kind==='table')value=await prepareObservationTable({cwd,spec:message.spec,resolveRecord});
               else if(message.kind==='table_stage')value=await stageObservationTable({cwd,spec:message.spec,resolveRecord});
               else if(message.kind==='table_progress')value=await readObservationTableProgress({cwd,name:message.name});
-              else if(message.kind==='table_publish')value=await publishObservationTable({cwd,name:message.name});
+              else if(message.kind==='table_publish')value=await publishObservationTable({cwd,name:message.name,maxFileBytes:artifactFileBytes});
               else if(message.kind==='save')value=await saveSemanticContext({cwd,name:message.name,spec:message.spec,records,scope,resolveRecord});
               else if(message.kind==='load')value=await loadSemanticContext({cwd,path:message.path,allowedInputs});
               else if(message.kind==='print'){value=undefined;onProgress(String(message.text).slice(0,policy.output_bytes));}

@@ -219,7 +219,7 @@ export async function publishObservationTablePreview({cwd,name}){
   }finally{db.close();}
 }
 
-export async function publishObservationTable({cwd,name}){
+export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
   const {root,db}=await openPagedTable(cwd,name);
   let temporary;
   try{
@@ -228,21 +228,39 @@ export async function publishObservationTable({cwd,name}){
     const {columns,expected_rows}=JSON.parse(meta.spec);
     if(meta.rows!==expected_rows)throw Error(`Paged table expected ${expected_rows} rows, saved ${meta.rows}`);
     const directory=await tableDirectory(await tableDirectory(root,'out'),'paged-'+name);
-    const path=join(directory,'data.csv');
-    temporary=join(directory,randomUUID()+'.tmp');
-    const digest=createHash('sha256');let bytes=0;
-    function* lines(){
-      yield columns.map(c=>csv(c.name)).join(',')+'\n';
-      for(const row of db.prepare('SELECT line FROM rows ORDER BY id').iterate())yield row.line+'\n';
+    const header=columns.map(column=>csv(column.name)).join(',')+'\n';
+    const headerBytes=Buffer.byteLength(header);
+    const parts=[];
+    const rows=db.prepare('SELECT line FROM rows ORDER BY id').iterate();
+    let next=rows.next();
+    while(!next.done){
+      const path=join(directory,parts.length===0?'data.csv':`data-${parts.length+1}.csv`);
+      temporary=join(directory,randomUUID()+'.tmp');
+      const digest=createHash('sha256').update(header);
+      let bytes=headerBytes,count=0;
+      function* output(){
+        yield header;
+        while(!next.done){
+          const line=next.value.line+'\n';
+          const length=Buffer.byteLength(line);
+          if(bytes+length>maxFileBytes){
+            if(count===0)throw Error('A single CSV record exceeds the file delivery size');
+            break;
+          }
+          digest.update(line);
+          bytes+=length;
+          count++;
+          next=rows.next();
+          yield line;
+        }
+      }
+      await pipeline(output(),createWriteStream(temporary,{flags:'wx'}));
+      await rename(temporary,path);
+      temporary=undefined;
+      parts.push({path,rows:count,size_bytes:bytes,sha256:digest.digest('hex')});
     }
-    function* output(){
-      for(const line of lines()){digest.update(line);bytes+=Buffer.byteLength(line);yield line;}
-    }
-    await pipeline(output(),createWriteStream(temporary,{flags:'wx'}));
-    await rename(temporary,path);
-    temporary=undefined;
-    await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
-    return {path,rows:meta.rows,size_bytes:bytes,sha256:digest.digest('hex')};
+    for(const {path} of parts)await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    return parts.length===1?parts[0]:{rows:meta.rows,parts};
   }finally{
     db.close();
     if(temporary)await unlink(temporary).catch(()=>{});

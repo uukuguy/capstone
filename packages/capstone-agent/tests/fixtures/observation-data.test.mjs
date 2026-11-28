@@ -64,5 +64,10 @@ test('paged tables persist, reject overlapping keys, and publish only at the exa
   assert.equal(await readFile(result.path,'utf8'),'ID,Name\n001,A\n002,C\n');
   assert.deepEqual(await finish(),result);
   assert.equal(JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8')).products.length,1);
+  const split=await publishObservationTable({cwd,name:options.name,maxFileBytes:14});
+  assert.equal(split.rows,2);
+  assert.deepEqual(split.parts.map(part=>part.rows),[1,1]);
+  assert.deepEqual(await Promise.all(split.parts.map(part=>readFile(part.path,'utf8'))),
+    ['ID,Name\n001,A\n','ID,Name\n002,C\n']);
  }finally{await rm(cwd,{recursive:true,force:true});}
 });

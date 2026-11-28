@@ -1607,6 +1607,7 @@ class NativeTaskRunner:
                           'input': task_input, 'taskId': request.task_id, 'skillName': None, 'settings': {}, 'allowedSkills': [],
                           'contextFiles': [], 'mcp': None, 'inventoryOnly': inventory_only,
                           'context': context, 'instructionLimit': limits.native_instruction_count,
+                          'artifactFileBytes': limits.artifact_file_bytes,
                           'deadlineAt': int((time.time() + request.timeout_seconds) * 1000),
                           'adapter_sha256': sha256(b''.join((Path(__file__).parent / name).read_bytes()
                               for name in ('bounded_mcp.py', 'native_mission.py', 'resources/mission-tools.mjs', 'resources/general-sdk.mjs', 'resources/general-mcp.mjs', 'resources/managed-resource-tools.mjs'))).hexdigest()}
