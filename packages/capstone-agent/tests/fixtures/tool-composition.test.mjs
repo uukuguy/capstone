@@ -14,7 +14,7 @@ test('composition reports completed dispatches across success, reuse and local f
  assert.equal(failed.details.completed_leaf_calls,1);
 }));
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createToolCompositionTool,compositionPolicy} from '../../src/capstone_agent/resources/tool-composition.mjs';
@@ -585,4 +585,58 @@ test('abort kills a real Python descendant before the next instruction can run',
     await new Promise(resolve=>setTimeout(resolve,10));
   }
   assert.equal(active,false,'Python descendant remained active after abort');
+}));
+
+test('followPages saves each page and resumes across bounded programs',()=>fixture(async cwd=>{
+  const issued=[];
+  const t=tool(cwd,async(_name,args)=>{
+    if(!Object.hasOwn(args,'cursor'))return native({next:{tool:'read',arguments:{cursor:1}}});
+    issued.push(args.cursor);
+    return native({rows:[args.cursor],next:args.cursor<3?{tool:'read',arguments:{cursor:args.cursor+1}}:null});
+  });
+  const run=async(id,program,max_calls)=>{
+    const result=await t.execute(id,{tools:['read'],program,max_calls});
+    assert.equal(result.isError,false,result.content[0].text);
+    return JSON.parse(result.content[0].text).result;
+  };
+  const first=await run('first',`
+    const root=await tools.call('read',{});
+    const saved=[];
+    const batch=await tools.followPages({ref:root.ref,pointer:'/data/next'},'/data/next',1,
+      async page=>{saved.push(...page.data.rows);});
+    return {saved,...batch};`,2);
+  assert.deepEqual(first.saved,[1]);
+  assert.equal(first.pages,1);
+  assert.ok(first.next.ref);
+  const second=await run('second',`
+    const saved=[];
+    const batch=await tools.followPages(${JSON.stringify(first.next)},'/data/next',2,
+      async page=>{saved.push(...page.data.rows);});
+    return {saved,...batch};`,2);
+  assert.deepEqual(second,{saved:[2,3],pages:2,next:null});
+  assert.deepEqual(issued,[1,2,3]);
+}));
+
+test('followPages resumes from a host-admitted historical receipt in a new executor',()=>fixture(async cwd=>{
+  const path=join(cwd,'receipt.json');
+  const bytes=JSON.stringify({structuredContent:{status:'partial',data:{
+    next:{tool:'read',arguments:{cursor:'bound-page'}},
+  }}});
+  await writeFile(path,bytes);
+  const historical=[{tool_call_id:'saved-call',path,sha256:createHash('sha256').update(bytes).digest('hex')}];
+  const issued=[];
+  const program=`return await tools.followPages({historicalCallId:'saved-call',pointer:'/data/next'},
+    '/data/next',1,async page=>{if(page.data.rows[0]!==1)throw Error('incorrect page');});`;
+  const run=observations=>tool(cwd,async(name,args)=>{issued.push([name,args]);return native({rows:[1]});},
+    {historicalObservations:observations}).execute('restored',{tools:['read'],program});
+  assert.equal((await run([])).isError,true);
+  const restored=await run(historical);
+  assert.equal(restored.isError,false,restored.content[0].text);
+  assert.deepEqual(JSON.parse(restored.content[0].text).result,{pages:1,next:null});
+  assert.deepEqual(issued,[['data_gateway_read',{cursor:'bound-page'}]]);
+  await writeFile(path,bytes+' ');
+  const tampered=await run(historical);
+  assert.equal(tampered.isError,true);
+  assert.match(tampered.content[0].text,/digest changed/);
+  assert.equal(issued.length,1);
 }));

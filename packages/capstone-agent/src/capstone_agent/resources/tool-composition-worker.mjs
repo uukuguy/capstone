@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createToolIdentityResolver} from './tool-identity.mjs';
+import {ObservationPointerError,observationPointer} from './observed-action.mjs';
 let seq=0;const pending=new Map();
 const unconsumed=new Set(),inFlight=new Set();
 function missingAwait(kinds){
@@ -39,6 +40,34 @@ process.on('message',async message=>{
     read:(ref,pointer,page)=>request('read',{ref,pointer,page}),
     inspect:(ref,pointer='')=>request('inspect',{ref,pointer}),
     follow:(ref,pointer)=>request('follow',{ref,pointer}),
+    followPages:async(cursor,nextPointer,maxPages,savePage)=>{
+      const live=typeof cursor?.ref==='string',historical=typeof cursor?.historicalCallId==='string';
+      if(live===historical||typeof cursor.pointer!=='string'||!cursor.pointer.startsWith('/')||
+          typeof nextPointer!=='string'||!nextPointer.startsWith('/')||!Number.isSafeInteger(maxPages)||
+          maxPages<1||maxPages>message.callLimit||typeof savePage!=='function')
+        throw Error('followPages expects an issued action cursor, next-action pointer, page limit and save callback');
+      let next=cursor,pages=0;
+      while(next&&pages<maxPages){
+        const page=next.historicalCallId===undefined
+          ?await tools.follow(next.ref,next.pointer)
+          :await request('follow',{historicalCallId:next.historicalCallId,pointer:next.pointer});
+        if(!page.ok||!['ok','success','partial'].includes(page.status))return {pages,next,blocked:page.ref};
+        let action;
+        try{action=observationPointer(page.value,nextPointer);}catch(error){
+          if(!(error instanceof ObservationPointerError))throw error;
+        }
+        if(action!==undefined&&action!==null&&(!action||typeof action.tool!=='string'||
+            !action.arguments||typeof action.arguments!=='object'||Array.isArray(action.arguments)))
+          throw Error('followPages: next-action pointer did not select an action');
+        const following=action==null?null:{ref:page.ref,pointer:nextPointer};
+        const historicalCursor=following&&page.historicalCallId
+          ?{historicalCallId:page.historicalCallId,pointer:nextPointer}:null;
+        await savePage(page,following,historicalCursor);
+        next=following;
+        pages++;
+      }
+      return {pages,next};
+    },
     describe:name=>message.schemas[identities.resolve(name)],
     saveContext,loadContext,
     help:()=>({
@@ -50,6 +79,7 @@ process.on('message',async message=>{
       python:'await tools.python(code,data) or python(code,data); identical private-workspace helper. Receives JSON stdin and returns stdout as text. It grants no additional tools, source access or host permissions.',
       describe:'tools.describe(admittedName) returns the exact admitted tool contract. Use its inputSchema and the returned result structure; do not guess parameter names or result fields.',
       inspect:'await tools.inspect(issuedRef,pointer="") returns structure and bounded field pointers, not data values. When needed, inspect and read selected fields in the same program.',
+      followPages:'await tools.followPages({ref,pointer},nextPointer,maxPages,async (page,next,history)=>{ /* save page and cursors together */ }); returns {pages,next} or a blocked observation. Continue next in a later program of this task. After recovery, start with {historicalCallId,pointer} only for a host-admitted historical receipt. Stop at the published call limit.',
       follow:'await tools.follow(issuedRef,pointer); executes an unchanged action from an issued observation with grant/schema checks and returned waits. A returned source result reference is not an observation ref.',
     }),
     map:async(items,mapper,options={})=>{
@@ -67,7 +97,7 @@ process.on('message',async message=>{
       }));
       if(failed)throw failure;return out;
     }};
-  for(const name of ['batch','map']){
+  for(const name of ['batch','map','followPages']){
     const operation=tools[name];tools[name]=(...args)=>tracked(name,operation(...args));
   }
   const python=(code,data)=>tracked('python',new Promise((resolve,reject)=>{

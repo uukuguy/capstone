@@ -628,6 +628,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
       cwd:config.toolResultCwd??process.cwd(),catalog:config.dataGateway.catalog,admittedNames:[...selected.keys()],useLedger:gatewayUseLedger(config),
       scope:{task_id:config.researchTaskId,attempt_id:config.researchAttemptId},deadlineAt:config.deadlineAt,
       reuseEligible:reusableGatewayRead,
+      historicalObservations:config.selectedGatewayObservations,
       allowedInputs:(graphBinding?graphSelectedSources(config,graphBinding.action):config.deliveryReviewSources??[]).map(s=>s.path),restore:restoreToolResult,
       validateCalls:(calls,{signal})=>validateGatewayBatch(config,calls,{signal}),
       resolveContracts:(names,options)=>resolveGatewayContracts(config,names,options),

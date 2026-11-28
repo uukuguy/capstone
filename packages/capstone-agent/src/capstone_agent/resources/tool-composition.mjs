@@ -2,7 +2,7 @@ import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {randomUUID,createHash} from 'node:crypto';
 import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
-import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation} from './tool-result-context.mjs';
+import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation} from './tool-result-context.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
 import {observationReadBudgetError} from './observation-read-budget.mjs';
@@ -22,7 +22,7 @@ function refreshReason(options){
     throw Error('/options: retrieval plan needs purpose, output and issued basis_refs');
   return options.refresh_reason;
 }
-export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,allowedInputs=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
+export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
   const records=new Map();
@@ -141,7 +141,18 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                   const ref=randomUUID();batches.set(ref,prepared);value={ref,count:prepared.length};}
               }else{
               if(message.kind==='follow'){
-                const action=observedAction(await sourceRecords(message.ref),message.ref,message.pointer);
+                const historicalId=message.historicalCallId;
+                let action;
+                if(historicalId!==undefined){
+                  const receipt=historicalObservations.find(item=>item.tool_call_id===historicalId);
+                  if(!receipt)throw Error('Historical action is not admitted for this task');
+                  const source=await readHistoricalObservation(receipt);
+                  const historical=new Map([[historicalId,{value:source,
+                    ok:['ok','success','partial'].includes(source.status)}]]);
+                  action=observedAction(historical,historicalId,message.pointer);
+                }else{
+                  action=observedAction(await sourceRecords(message.ref),message.ref,message.pointer);
+                }
                 // No replacement arguments cross the worker boundary.
                 message={...message,kind:'call',...action,options:{refresh_reason:'Follow the exact returned action at its scheduled time'}};
               }
@@ -211,6 +222,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                     rejectedRequests.set(failureKey,{ref,gaps:structuredClone(gaps)});
                   completedCalls.push({ref,tool:message.name,ok,...(message.index!==undefined?{index:message.index}:{}),queued_at:new Date(queuedAt).toISOString(),started_at:new Date(startedAt).toISOString(),ended_at:new Date().toISOString(),...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from}:{}),...(reason?{refresh_reason:reason}:{})});
                   value={...(observed&&typeof observed==='object'?observed:{}),tool:message.name,ref,ok,value:observed,
+                    historicalCallId:native.details?.kind==='external_gateway_observation'?nestedId:undefined,
                     ...(refuseSame?{recovery:'Do not send this request again. Follow scope.suggested_request when present, otherwise equality-constrain scope.fields in order before any time range. limit does not narrow the scan before an aggregate.'}:{}),
                     ...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from,observed_at:native.details.observed_at}:{})};
                   }
@@ -247,7 +259,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             const operation=handleMessage(message);operations.add(operation);
             operation.then(()=>operations.delete(operation),error=>{operations.delete(operation);settle(undefined,error);});
           });
-          child.send({kind:'start',program:input.program,...(direct?{calls:input.calls}:{}),schemas,concurrency,outputBytes:policy.output_bytes});
+          child.send({kind:'start',program:input.program,...(direct?{calls:input.calls}:{}),schemas,concurrency,callLimit:limit,outputBytes:policy.output_bytes});
         });
         const failedCalls=(direct?result:completedCalls).filter(call=>!call.ok);
         const text=JSON.stringify({result:result??null,calls,skipped_calls:skipped,reused_call_count:reused,completed_calls:completedCalls,batch_plans:batchPlans,
