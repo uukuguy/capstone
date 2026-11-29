@@ -13,8 +13,9 @@ def thinking_delta_buffer(emit: Callable[[str], None], *, preview: bool, clock=m
 
 class IdleFlushCallback:
     """Keep the native callback callable and expose its display idle deadline."""
-    def __init__(self, emit, flush_due):
+    def __init__(self, emit, flush_due, *, poll_instructions=None):
         self.emit, self.flush_due = emit, flush_due
+        self.poll_instructions = poll_instructions
 
     def __call__(self, event):
         self.emit(event)

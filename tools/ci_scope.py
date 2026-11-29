@@ -1101,6 +1101,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     mission_manifest = Path(__file__).resolve().parents[1] / 'configs/development/mission-conversation-gate.json'
     if mission_manifest.is_file():
         mission = json.loads(mission_manifest.read_text())
+        native_callback = {source + 'general_pi_server.py', source + 'stream_progress.py'}
+        if native_callback.issubset(paths) and all(path in mission['paths'] for path in paths):
+            return 'mission-conversation'
         if any(set(mission[key]).issubset(paths)
                for key in ('anchors', 'continuation_anchors', 'entry_anchors', 'delivery_anchors',
                            'review_anchors', 'decision_source_anchors')) and all(

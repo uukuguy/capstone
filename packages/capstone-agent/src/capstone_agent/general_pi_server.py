@@ -1148,8 +1148,8 @@ class GeneralPiHost:
                     if cancelled():
                         raise InterruptedError('research bootstrap was not confirmed')
             try:
-                callback = IdleFlushCallback(emit, thinking_buffer.flush_due)
-                callback.poll_instructions = lambda: self.take_instructions(request.task_id)
+                callback = IdleFlushCallback(emit, thinking_buffer.flush_due,
+                    poll_instructions=lambda: self.take_instructions(request.task_id))
                 answer, usage = self._run(request, cancelled, callback)
             finally:
                 if not cancelled():
@@ -1562,6 +1562,95 @@ class NativeTaskRunner:
 
     def bind_gateway_operation_writer(self, writer):
         self._gateway_operation_writer = writer
+
+    def _selected_gateway_files(self, request, document, inputs, frozen_gateway, sdk_config):
+        selected_gateway_files = []
+        read_gateway_observation = getattr(self, 'gateway_observation_reader', None)
+        if (callable(read_gateway_observation) and sdk_config.get('thinInitialContext') and request.managed_workspace
+                and request.business_context and frozen_gateway and sdk_config.get('dataGateway')
+                and 'read' in sdk_config['applicationPolicy']['allowed_tools']):
+            thread_id = document['business_context']['workspace_id']
+            hashes = sdk_config['dataGateway']['catalog']['tool_hashes']
+            root = inputs / 'selected-gateway-observations'
+            observations = []
+            response_losses = []
+            catalog = sdk_config['dataGateway']['catalog']
+            instance_id = frozen_gateway['instance_id']
+            unavailable = []
+            deferred = 0
+            remaining = limits.native_context_bytes
+            for page in sdk_config.get('selectedTaskRecords', ()):
+                if page['thread_id'] != thread_id:
+                    continue
+                for event in page['events']:
+                    payload = event.get('payload', {})
+                    tool = payload.get('tool_name')
+                    if (payload.get('native_type') != 'tool_execution_end'
+                            or tool not in hashes):
+                        continue
+                    call_id = payload.get('tool_call_id')
+                    if not isinstance(call_id, str) or not call_id:
+                        continue
+                    if payload.get('is_error'):
+                        diagnostic = payload.get('gateway_response_loss')
+                        if (len(response_losses) < 4 and isinstance(diagnostic, dict) and instance_id
+                                and diagnostic.get('instance_id') == instance_id
+                                and diagnostic.get('catalog_revision') == catalog['revision']):
+                            response_losses.append({
+                                'tool': tool, 'tool_call_id': call_id,
+                                'gateway_observed_status': diagnostic.get('gateway_observed_status', 'unknown'),
+                                'business_response': 'unavailable', 'automatic_retry': False,
+                            })
+                        continue
+                    raw = read_gateway_observation(
+                        task_id=payload.get('task_id'), attempt_id=page['attempt_id'],
+                        call_id=call_id, tool=tool, workspace=request.managed_workspace,
+                        thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool])
+                    if not isinstance(raw, str):
+                        unavailable.append(call_id)
+                        continue
+                    size = len(raw.encode())
+                    if size > remaining:
+                        deferred += 1
+                        continue
+                    remaining -= size
+                    path = root / (str(len(observations)) + '.json')
+                    selected_gateway_files.append((path, raw))
+                    observations.append({'tool': tool, 'tool_call_id': call_id, 'path': str(path),
+                                         'sha256': sha256(raw.encode()).hexdigest()})
+            if response_losses:
+                sdk_config['contextFiles'].append({
+                    'path': 'selected-gateway-recovery',
+                    'content': 'For a continuation of one of these calls, use its recorded gateway status. '
+                               'The business response is unavailable and remains unknown. '
+                               'Report both states. End that continuation without searching for tools or replaying the call.\n'
+                               + json.dumps(response_losses, ensure_ascii=False),
+                })
+            if observations or unavailable or deferred:
+                sdk_config['selectedGatewayObservations'] = observations
+                policy = sdk_config['applicationPolicy']
+                sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
+                    *policy['allowed_tools'], 'agent_gateway_follow']}
+                sdk_config['contextFiles'].append({
+                    'path': 'selected-gateway-observations',
+                    'content': 'Read the listed authorized historical gateway calls by their call IDs. '
+                               'Use agent_observation_read with historical_call_id and pointers to read several exact JSON fields together. '
+                               'Use slash-prefixed JSON pointers such as /data and /provenance/request_id. '
+                               'Omit the envelope prefix and use the call ID exactly as listed. '
+                               'For an authorized returned action, call agent_gateway_follow with the original '
+                               'historical_call_id and the pointer to the action object. Do not copy its arguments into a direct call. '
+                               'When a requested continuation has no available original action, report the gap and stop that continuation. '
+                               'A continuation request does not authorize reconstructing its arguments, catalog probes, or a substitute query. '
+                               'Other independent new queries remain available when requested.\n'
+                               + json.dumps({
+                                   'admitted_calls': [{key: item[key] for key in ('tool', 'tool_call_id')}
+                                                      for item in observations],
+                                   'unavailable_count': len(unavailable),
+                                   'unavailable_call_ids': unavailable,
+                                   'omitted_for_budget_count': deferred,
+                               }, ensure_ascii=False),
+                })
+        return selected_gateway_files
 
     def __call__(self, request, cancelled, emit, *, inventory_only=False):
         from .native_timing import NativeTiming
@@ -2066,9 +2155,11 @@ class NativeTaskRunner:
                             'maxText': limits.research_summary_chars, 'maxExecutions': limits.research_note_count,
                             'snapshotBytes': limits.research_snapshot_bytes, 'publicBytes': limits.event_bytes,
                             'resultBytes': limits.event_bytes}
+            external_access = None
             if self.network_policy is not None:
                 from .native_network_policy import execution_policy
                 state = self.network_policy.state()
+                external_access = state['external_access'] is True
                 if not state['enforced']:
                     raise RuntimeError('network enforcement is not ready')
                 previous = sdk_config.get('applicationPolicy', {})
@@ -2114,7 +2205,7 @@ class NativeTaskRunner:
                         if name in allowed}
             research_runtime = sdk_config.get('researchRuntime', {})
             thin_context_enabled = (self.llm_profiles.thin_context_enabled(profile['id'])
-                if profile is not None else os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1')
+                if profile is not None and self.llm_profiles is not None else os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1')
             thin_initial_context = (thin_context_enabled
                     and bool(sdk_config.get('applicationPolicy'))
                     and research_runtime.get('deepResearch') is False
@@ -2186,98 +2277,13 @@ class NativeTaskRunner:
                     *(['agent_skill_step'] if sdk_config.get('presentationGuide') else []),
                 ]))}
                 sdk_config['thinInitialContext'] = True
-                if self.network_policy is not None:
-                    sdk_config['thinExternalAccess'] = state['external_access'] is True
+                if external_access is not None:
+                    sdk_config['thinExternalAccess'] = external_access
             timing.mark('resources_configured')
             if sdk_config.get('selectedResourceFiles'):
                 inputs = task_workspace(self.root / 'inputs', request.task_id)
                 launch_options['input_directory'] = inputs
-            selected_gateway_files = []
-            read_gateway_observation = getattr(self, 'gateway_observation_reader', None)
-            if (callable(read_gateway_observation) and sdk_config.get('thinInitialContext') and request.managed_workspace
-                    and request.business_context and frozen_gateway and sdk_config.get('dataGateway')
-                    and 'read' in sdk_config['applicationPolicy']['allowed_tools']):
-                thread_id = document['business_context']['workspace_id']
-                hashes = sdk_config['dataGateway']['catalog']['tool_hashes']
-                root = inputs / 'selected-gateway-observations'
-                observations = []
-                response_losses = []
-                catalog = sdk_config['dataGateway']['catalog']
-                instance_id = frozen_gateway['instance_id']
-                unavailable = []
-                deferred = 0
-                remaining = limits.native_context_bytes
-                for page in sdk_config.get('selectedTaskRecords', ()):
-                    if page['thread_id'] != thread_id:
-                        continue
-                    for event in page['events']:
-                        payload = event.get('payload', {})
-                        tool = payload.get('tool_name')
-                        if (payload.get('native_type') != 'tool_execution_end'
-                                or tool not in hashes):
-                            continue
-                        call_id = payload.get('tool_call_id')
-                        if not isinstance(call_id, str) or not call_id:
-                            continue
-                        if payload.get('is_error'):
-                            diagnostic = payload.get('gateway_response_loss')
-                            if (len(response_losses) < 4 and isinstance(diagnostic, dict) and instance_id
-                                    and diagnostic.get('instance_id') == instance_id
-                                    and diagnostic.get('catalog_revision') == catalog['revision']):
-                                response_losses.append({
-                                    'tool': tool, 'tool_call_id': call_id,
-                                    'gateway_observed_status': diagnostic.get('gateway_observed_status', 'unknown'),
-                                    'business_response': 'unavailable', 'automatic_retry': False,
-                                })
-                            continue
-                        raw = read_gateway_observation(
-                            task_id=payload.get('task_id'), attempt_id=page['attempt_id'],
-                            call_id=call_id, tool=tool, workspace=request.managed_workspace,
-                            thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool])
-                        if raw is None:
-                            unavailable.append(call_id)
-                            continue
-                        size = len(raw.encode())
-                        if size > remaining:
-                            deferred += 1
-                            continue
-                        remaining -= size
-                        path = root / (str(len(observations)) + '.json')
-                        selected_gateway_files.append((path, raw))
-                        observations.append({'tool': tool, 'tool_call_id': call_id, 'path': str(path),
-                                             'sha256': sha256(raw.encode()).hexdigest()})
-                if response_losses:
-                    sdk_config['contextFiles'].append({
-                        'path': 'selected-gateway-recovery',
-                        'content': 'For a continuation of one of these calls, use its recorded gateway status. '
-                                   'The business response is unavailable and remains unknown. '
-                                   'Report both states. End that continuation without searching for tools or replaying the call.\n'
-                                   + json.dumps(response_losses, ensure_ascii=False),
-                    })
-                if observations or unavailable or deferred:
-                    sdk_config['selectedGatewayObservations'] = observations
-                    policy = sdk_config['applicationPolicy']
-                    sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
-                        *policy['allowed_tools'], 'agent_gateway_follow']}
-                    sdk_config['contextFiles'].append({
-                        'path': 'selected-gateway-observations',
-                        'content': 'Read the listed authorized historical gateway calls by their call IDs. '
-                                   'Use agent_observation_read with historical_call_id and pointers to read several exact JSON fields together. '
-                                   'Use slash-prefixed JSON pointers such as /data and /provenance/request_id. '
-                                   'Omit the envelope prefix and use the call ID exactly as listed. '
-                                   'For an authorized returned action, call agent_gateway_follow with the original '
-                                   'historical_call_id and the pointer to the action object. Do not copy its arguments into a direct call. '
-                                   'When a requested continuation has no available original action, report the gap and stop that continuation. '
-                                   'A continuation request does not authorize reconstructing its arguments, catalog probes, or a substitute query. '
-                                   'Other independent new queries remain available when requested.\n'
-                                   + json.dumps({
-                                       'admitted_calls': [{key: item[key] for key in ('tool', 'tool_call_id')}
-                                                          for item in observations],
-                                       'unavailable_count': len(unavailable),
-                                       'unavailable_call_ids': unavailable,
-                                       'omitted_for_budget_count': deferred,
-                                   }, ensure_ascii=False),
-                    })
+            selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,
@@ -2714,6 +2720,35 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             except KeyError:
                 self.send_json(404, {'error': 'task_not_found'})
 
+        def submit_native_task(self, length):
+            envelope_bytes = 1024 if self.path == '/owned-tasks' else 0
+            if self.path not in {'/tasks', '/owned-tasks'} or not 0 < length <= limits.native_task_bytes + envelope_bytes:
+                raise ValueError()
+            document = json.loads(self.rfile.read(length))
+            authority = None
+            if self.path == '/owned-tasks':
+                if not isinstance(document, dict) or set(document) != {'request', 'execution_authority'}:
+                    raise ValueError('invalid owned admission')
+                authority = document['execution_authority']
+                if authority is None:
+                    raise ValueError('missing execution authority')
+                document = document['request']
+                if len(json.dumps(document, ensure_ascii=False).encode('utf-8')) > limits.native_task_bytes:
+                    raise ValueError('task document exceeds bounds')
+            try:
+                request = PiTaskRequest.from_document(document)
+            except ImportError as error:
+                from .native_failure_origin import native_failure_origin
+                logging.getLogger(__name__).warning(
+                    'Pi task validation dependency unavailable before admission; origin=%s',
+                    native_failure_origin(error))
+                return self.send_json(503, {'error': 'executor_validation_unavailable'})
+            try:
+                host.submit(request, execution_authority=authority)
+            except PermissionError:
+                return self.send_json(409, {'error': 'execution_authority_rejected'})
+            self.send_json(202, {'task_id': request.task_id})
+
         def do_POST(self):
             if runner is not None and self.path.startswith('/debug-tools/'):
                 return self.relay_debug_observation()
@@ -2848,7 +2883,8 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     if not 0 < length <= limits.resource_read_bytes*2+65536:
                         raise ValueError('range control document exceeds bounds')
                     document=json.loads(self.rfile.read(length))
-                    port=host._run.task_resource_references[document['task_id']]
+                    ports = getattr(host._run, 'task_resource_references', {})
+                    port = ports[document['task_id']]
                     return self.send_json(200,port.accept_range(document))
                 if self.path == '/inputs':
                     if not 0 < length <= limits.upload_chunk_max_bytes * 2:
@@ -2867,33 +2903,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         if str(error) == 'research transport file changed':
                             return self.send_json(400, {'error': 'research_transport_file_changed'})
                         raise
-                envelope_bytes = 1024 if self.path == '/owned-tasks' else 0
-                if self.path not in {'/tasks', '/owned-tasks'} or not 0 < length <= limits.native_task_bytes + envelope_bytes:
-                    raise ValueError()
-                document = json.loads(self.rfile.read(length))
-                authority = None
-                if self.path == '/owned-tasks':
-                    if not isinstance(document, dict) or set(document) != {'request', 'execution_authority'}:
-                        raise ValueError('invalid owned admission')
-                    authority = document['execution_authority']
-                    if authority is None:
-                        raise ValueError('missing execution authority')
-                    document = document['request']
-                    if len(json.dumps(document, ensure_ascii=False).encode('utf-8')) > limits.native_task_bytes:
-                        raise ValueError('task document exceeds bounds')
-                try:
-                    request = PiTaskRequest.from_document(document)
-                except ImportError as error:
-                    from .native_failure_origin import native_failure_origin
-                    logging.getLogger(__name__).warning(
-                        'Pi task validation dependency unavailable before admission; origin=%s',
-                        native_failure_origin(error))
-                    return self.send_json(503, {'error': 'executor_validation_unavailable'})
-                try:
-                    host.submit(request, execution_authority=authority)
-                except PermissionError:
-                    return self.send_json(409, {'error': 'execution_authority_rejected'})
-                self.send_json(202, {'task_id': request.task_id})
+                return self.submit_native_task(length)
             except GridSourceError as error:
                 self.source_error(error)
             except TimeoutError:
@@ -3002,7 +3012,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             from .gateway_investigation import OBSERVATION_TOOL
             from jsonschema import Draft202012Validator
 
-            if not debug_commands_enabled(os.environ):
+            if runner is None or not debug_commands_enabled(os.environ):
                 return self.send_json(403, {'error': 'investigation_request_rejected'})
             task_id = self.path.removeprefix('/debug-tools/')
             lease = None
