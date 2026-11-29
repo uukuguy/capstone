@@ -31,6 +31,19 @@ class ExecutionQueue:
         self._receipts = {}
         self._borrowed = set()
         self._pending = []
+        self._async_waiters = {}
+
+    @staticmethod
+    def _wake(waiter):
+        if not waiter.done():
+            waiter.set_result(None)
+
+    def _notify_waiters(self):
+        """Called under the condition after queue eligibility changes."""
+        self._condition.notify_all()
+        for waiter in self._async_waiters.values():
+            waiter.get_loop().call_soon_threadsafe(self._wake, waiter)
+        self._async_waiters.clear()
 
     def record(self, receipt, phase, *, provenance=None):
         receipt['events'].append({'phase': phase, 'at': datetime.now(timezone.utc).isoformat(),
@@ -94,13 +107,16 @@ class ExecutionQueue:
                         acquired = True
                         self.record(receipt, 'acquired')
                         break
-                await asyncio.sleep(.005)
+                    waiter = asyncio.get_running_loop().create_future()
+                    self._async_waiters[ticket] = waiter
+                await waiter
             yield ticket
         except asyncio.CancelledError:
             self.record(receipt, 'cancellation_requested')
             raise
         finally:
             with self._condition:
+                self._async_waiters.pop(ticket, None)
                 self._pending = [p for p in self._pending if p[0] is not ticket]
                 try:
                     if acquired:
@@ -109,7 +125,7 @@ class ExecutionQueue:
                     if acquired:
                         del self._active[ticket]
                         del self._receipts[ticket]
-                    self._condition.notify_all()
+                    self._notify_waiters()
 
     @contextmanager
     def acquire(self, receipt, *, resource, read_only=False, cancel=None):
@@ -129,7 +145,7 @@ class ExecutionQueue:
                     self._condition.wait(timeout=.05 if cancel is not None else None)
             except BaseException:
                 self._pending = [p for p in self._pending if p[0] is not ticket]
-                self._condition.notify_all()
+                self._notify_waiters()
                 raise
             self._pending = [p for p in self._pending if p[0] is not ticket]
             self._active[ticket] = (resource, read_only)
@@ -139,7 +155,7 @@ class ExecutionQueue:
             except BaseException:
                 del self._active[ticket]
                 del self._receipts[ticket]
-                self._condition.notify_all()
+                self._notify_waiters()
                 raise
         try:
             yield ticket
@@ -150,4 +166,4 @@ class ExecutionQueue:
                 finally:
                     del self._active[ticket]
                     del self._receipts[ticket]
-                    self._condition.notify_all()
+                    self._notify_waiters()
