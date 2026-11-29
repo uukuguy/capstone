@@ -955,3 +955,34 @@ def test_artifacts_are_host_bound_and_exclude_private_config_and_symlinks(tmp_pa
     assert artifacts[0]['parent_attempt_id'] == 'a1'
     assert artifacts[0]['metadata']['path'] == 'answer.txt'
     assert len(artifacts[0]['metadata']['sha256']) == 64
+
+
+def test_native_pi_launch_protects_inputs_and_sdk_without_world_read(tmp_path):
+    import stat
+    from capstone_agent.general_pi_executor import native_pi_launch
+
+    config_root = tmp_path / 'config'
+    config_root.mkdir()
+    context_ext = tmp_path / 'ext.mjs'
+    context_ext.write_text('export default function() {}')
+
+    ws1 = tmp_path / 'ws1'
+    inputs1 = tmp_path / 'inputs1'
+    native_pi_launch(
+        command=(sys.executable,), workspace=ws1, config_root=config_root,
+        model='m', relay_url='http://127.0.0.1:1/provider/t1', relay_token='tok',
+        context_extension=context_ext, sdk_config={'settings': {}},
+        input_directory=inputs1, finalize_permissions=True,
+    )
+    for item in [inputs1, *inputs1.rglob('*')]:
+        assert (stat.S_IMODE(item.stat().st_mode) & 0o077) == 0
+
+    ws2 = tmp_path / 'ws2'
+    inputs2 = tmp_path / 'inputs2'
+    native_pi_launch(
+        command=(sys.executable,), workspace=ws2, config_root=config_root,
+        model='m', relay_url='http://127.0.0.1:1/provider/t2', relay_token='tok',
+        context_extension=context_ext, sdk_config={'settings': {}},
+        input_directory=inputs2, finalize_permissions=False,
+    )
+    assert stat.S_IMODE(inputs2.stat().st_mode) == 0o700

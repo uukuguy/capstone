@@ -1214,8 +1214,8 @@ def create_host_app(
                         raise HTTPException(422, '请通过会话的 Debug 调查入口提交调试命令。')
                 if isinstance(kind, str) and kind in {
                     "start_case_execution", "retry_case_step", "resume_case_execution",
-                } and thread_service.is_archived(thread_id):
-                    return thread_service.record_rejected_command(command, rejection="thread_archived").to_document()
+                } and await run_in_threadpool(thread_service.is_archived, thread_id):
+                    return (await run_in_threadpool(thread_service.record_rejected_command, command, rejection="thread_archived")).to_document()
                 service = (
                     case_service
                     if case_service is not None and isinstance(kind, str) and kind in {
@@ -1247,10 +1247,8 @@ def create_host_app(
                             await run_in_threadpool(refresh_binding)
                 if scoped_gateway is not None:
                     receipt = await run_in_threadpool(getattr(service, 'submit_gateway_command'), command, scoped_gateway)
-                elif kind in ('reserve_instruction_takeover', 'takeover_instruction'):
-                    receipt = await run_in_threadpool(service.submit_command, command)
                 else:
-                    receipt = service.submit_command(command)
+                    receipt = await run_in_threadpool(service.submit_command, command)
                 if receipt.rejection == 'protocol_upgrade_required':
                     return JSONResponse({'error': 'protocol_upgrade_required', 'minimum_protocol_version': 2}, status_code=409)
                 if receipt.status == 'accepted':
