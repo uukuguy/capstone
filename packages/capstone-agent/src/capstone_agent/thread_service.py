@@ -538,6 +538,19 @@ def _prepare_terminal_transition(
         work_id = claim.task_context.binding.work_id
         original = next((work for work in snapshot.works if work['work_id'] == work_id), None)
         answer = payload.get('answer')
+        if (original and original.get('goal_followup') and 'goal_step_review' in original
+                and isinstance(answer, str) and answer.strip()):
+            work = next(item for item in updated.works if item['work_id'] == work_id)
+            review = dict(work['goal_step_review'])
+            followups = review.get('followups', [])
+            review['followups'] = [*followups[-3:], {
+                'instruction': claim.instruction[:1024], 'answer': answer[:2048],
+                'attempt_id': claim.attempt.attempt_id,
+                'product_refs': list(saved_product_refs[:64]),
+            }]
+            review['product_refs'] = list(dict.fromkeys([
+                *saved_product_refs, *review['product_refs']]))[:64]
+            work['goal_step_review'] = review
         if (original and 'goal_plan' in original and 'pending_goal_control' not in original
                 and not original.get('goal_followup')
                 and isinstance(answer, str) and answer.strip()):

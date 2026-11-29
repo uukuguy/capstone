@@ -11,6 +11,7 @@ export default function GoalControls({goal,plan,planning,objective,disabled,exec
   const [deadline,setDeadline]=useState('')
   const defaultDeadline=()=>new Date(Date.now()+3600000)
   const reviewRetry=goal?.state==='paused'&&goal.reason?.startsWith('goal_review_')
+  const inputRequired=goal?.state==='paused'&&goal.reason==='goal_review_input_required'
   const resumeLimit=goal&&!reviewRetry&&(goal.attempts_admitted>=goal.max_attempts?'原目标已用完执行次数。':Date.parse(goal.deadline_at)<=Date.now()?'原目标已到截止时间。':undefined)
   const canSendFollowup=goal&&['paused','waiting','completed','failed','cancelled'].includes(goal.state)&&goal.reason!=='goal_review_pending'
   const states:Record<string,string>={ready:'等待执行',running:'执行中',waiting:'等待结果',paused:'已暂停',completed:'已完成',failed:'执行失败',cancelled:'已取消'}
@@ -25,10 +26,11 @@ export default function GoalControls({goal,plan,planning,objective,disabled,exec
         : '')
   const actions=goal&&<>
     {(['ready','running'].includes(goal.state)||goal.reason==='goal_review_pending')&&<button type="button" className="thread-control-button" disabled={disabled} onClick={()=>onControl('pause_goal',{})}>暂停目标</button>}
-    {['paused','waiting'].includes(goal.state)&&goal.reason!=='goal_review_pending'&&!resumeLimit&&<button type="button" className="thread-control-button" disabled={disabled||executing} onClick={()=>onControl('resume_goal',{})}>{reviewRetry?'重新复盘已保存成果':'继续原目标'}</button>}
+    {['paused','waiting'].includes(goal.state)&&goal.reason!=='goal_review_pending'&&!resumeLimit&&<button type="button" className="thread-control-button" disabled={disabled||executing} onClick={()=>onControl('resume_goal',{})}>{inputRequired?'恢复目标并复盘':reviewRetry?'重新复盘已保存成果':'继续原目标'}</button>}
   </>
   if(placement==='summary'&&goal)return <>
     <span role="status" title={`已执行 ${goal.attempts_admitted} 次，上限 ${goal.max_attempts} 次`}>Goal · {stateLabel}{progressLabel}</span>
+    {inputRequired&&<span>{plan?.lastDecision}</span>}
     {actions}
   </>
   const reasons:Record<string,string>={user_pause:'用户暂停',objective_revised:'目标已修改，请恢复执行',attempt_budget_exhausted:'已达到执行次数上限',deadline_elapsed:'已到截止时间',goal_planning_failed:'目标规划失败，可恢复后重新规划',goal_review_pending:'本步成果已保存，正在复盘',goal_review_invalid:'复盘结果未通过校验。已保存的回复和制品仍可查看。',goal_receipt_missing:'缺少有效进度回执',attempt_interrupted:'执行中断，需要检查后恢复',attempt_failed:'本次执行失败，可检查已有成果后恢复',attempt_cancelled:'执行已停止'}
@@ -71,7 +73,7 @@ export default function GoalControls({goal,plan,planning,objective,disabled,exec
             references:plan.criterionReferences?.[index]})),
         }}/>
       </section>}
-      {goal.reason&&goal.reason!=='goal_review_pending'&&goal.reason!=='partial_delivery'&&<p>{reviewReasons[goal.reason]||reasons[goal.reason]||
+      {goal.reason&&goal.reason!=='goal_review_pending'&&goal.reason!=='partial_delivery'&&<p>{(inputRequired&&(plan?.lastDecision||'等待补充信息'))||reviewReasons[goal.reason]||reasons[goal.reason]||
         (goal.reason.startsWith('goal_continuation_')?`下一步已保留。${continuationReasons[goal.reason]||'执行条件尚未满足。'}`:goal.reason)}</p>}
       {canSendFollowup&&<p>要继续其他工作，可直接在消息框发送新指令。</p>}
       {!['completed','failed','cancelled'].includes(goal.state)&&<details className="goal-settings">

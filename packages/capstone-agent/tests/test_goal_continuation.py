@@ -122,7 +122,7 @@ def test_service_runs_two_attempts_without_another_user_instruction():
     assert goal['attempts_admitted'] == 2
 
 
-def test_review_exception_continues_saved_next_step():
+def test_review_exception_preserves_delivery_for_reassessment():
     from capstone_agent.thread_service import InMemoryThreadService
     from capstone_agent.session_goal_plan import drain_goal_step_reviews
     from test_thread_work_execution import professional_snapshot, save_work, command
@@ -139,9 +139,9 @@ def test_review_exception_continues_saved_next_step():
         raise TimeoutError('review unavailable')
     assert drain_goal_step_reviews(store, reviewer=failed_review) == 1
     work = store.snapshot('thr_work_exec').works[0]
-    assert work['goal_mode']['state'] == 'ready'
-    assert work['goal_continuation']['next_instruction'] == 'Review draft'
-    assert '复盘发生错误' in work['goal_plan']['last_decision']
+    assert work['goal_mode']['state'] == 'paused'
+    assert 'goal_continuation' not in work
+    assert work['goal_step_review']['answer'] == 'Draft saved'
 
 
 def test_final_review_retries_transient_failure_and_preserves_delivery():
