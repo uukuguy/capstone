@@ -62,10 +62,11 @@ class PostgresStore:
     def __init__(self, dsn):
         self.dsn = dsn
         import psycopg
-        from psycopg.rows import dict_row
+        from psycopg.rows import DictRow, dict_row
         from .postgres_pool import PostgresConnectionPool
 
-        self._pool = PostgresConnectionPool(partial(psycopg.connect, dsn, row_factory=dict_row, connect_timeout=3))
+        self._pool = PostgresConnectionPool(partial(psycopg.Connection[DictRow].connect, dsn,
+                                                   row_factory=dict_row, connect_timeout=3))
 
     def connect(self):
         return self._pool.connection()

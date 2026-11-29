@@ -1109,7 +1109,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         if any(set(mission[key]).issubset(paths)
                for key in ('anchors', 'continuation_anchors', 'entry_anchors', 'delivery_anchors',
                            'review_anchors', 'decision_source_anchors', 'review_context_anchors',
-                           'delegated_receipt_anchors')) and all(
+                           'delegated_receipt_anchors', 'delegation_request_anchors')) and all(
                 path in mission['paths'] or _control_path(path) for path in paths):
             return 'mission-conversation'
     instruction_manifest = Path(__file__).resolve().parents[1] / 'configs/development/instruction-admission-gate.json'
@@ -1171,7 +1171,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     control_manifest = Path(__file__).resolve().parents[1] / 'configs/development/control-delegation-gate.json'
     if control_manifest.is_file():
         control = json.loads(control_manifest.read_text())
-        if any(set(control[key]).issubset(paths) for key in ('anchors', 'recovery_anchors')) and all(
+        if any(set(control[key]).issubset(paths)
+               for key in ('anchors', 'recovery_anchors', 'host_anchors', 'store_anchors')) and all(
                 path in control['paths'] or _control_path(path) for path in paths):
             return 'control-delegation'
     goal_manifest = Path(__file__).resolve().parents[1] / 'configs/development/agent-goal-gate.json'

@@ -58,14 +58,18 @@ test('does not advertise the semantic skill loader without its tool grant',()=>{
   assert.equal(skillSelectionGuidance(config),'');
 });
 
-test('pinned SDK discovers the six native methods and publishes their admitted record tool',async()=>{
+test('pinned SDK discovers the shipped native methods and publishes their admitted record tool',async()=>{
   const sdk=await import(pathToFileURL(resolve('.grid-agent/runtime/pi/source/packages/coding-agent/dist/index.js')).href);
   const loader=new sdk.DefaultResourceLoader({cwd:process.cwd(),agentDir:resolve('.grid-agent/skill-test-empty'),
     settingsManager:sdk.SettingsManager.inMemory({}),noSkills:true,noExtensions:true,noContextFiles:true,
     noPromptTemplates:true,noThemes:true,additionalSkillPaths:[resolve('configs/runtime/general-pi/skills')]});
   await loader.reload();
   const skills=loader.getSkills().skills;
-  assert.equal(skills.length,6);
+  assert.deepEqual(skills.map(skill => skill.name).sort(), [
+    'brainstorming', 'data-investigation', 'data-quality-and-comparability',
+    'service-contract-investigation', 'systematic-debugging',
+    'task-planning-and-tracking', 'verification-before-completion',
+  ]);
   assert.ok(skills.every(skill=>skill.filePath.endsWith('/SKILL.md')));
   const config={allowedSkills:skills.map(s=>s.name),taskSkills:skills,applicationPolicy:{allowed_tools:['agent_skill']}};
   const tools=applicationToolOptions(config,[]).customTools;

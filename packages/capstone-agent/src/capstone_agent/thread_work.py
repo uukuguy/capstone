@@ -629,6 +629,7 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
     elif (not {'text'} <= set(payload) or set(payload)-{'text','context_product_refs'}
             or not isinstance(payload['text'], str) or not payload['text'].strip()):
         raise ThreadProtocolError('Work text is required')
+    refs = None
     if 'context_product_refs' in payload:
         refs = checked_work_product_refs(payload['context_product_refs'])
         if any(item['ref']['thread_id'] != snapshot.thread_id for item in refs):
@@ -696,7 +697,7 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
             context = TaskContext.from_document(work['task_context'])
             work['task_context'] = replace(context, goal_revision=work['goal_revision'],
                                            snapshot_id='task_' + secrets.token_hex(10)).to_document()
-    if 'context_product_refs' in payload:
+    if refs is not None:
         prior = work.get('context_product_refs', [])
         merged = {json.dumps(item,sort_keys=True):item for item in [*prior,*refs]}
         work['context_product_refs'] = checked_work_product_refs(list(merged.values()))
