@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from threading import RLock
+
 from fastapi.testclient import TestClient
 
 from capstone_agent.host_api import create_host_app
@@ -30,6 +32,7 @@ class _Handle:
 
 class _Service:
     def __init__(self) -> None:
+        self._lock = RLock()
         self.created: ThreadSnapshot | None = None
 
     def set_material_store(self, store) -> None:

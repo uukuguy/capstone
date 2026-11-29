@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from capstone_agent.host_api import create_host_app
@@ -25,7 +26,8 @@ class DemoLedger:
         return self.sessions.get(session_id)
 
 
-def test_public_demo_only_opens_public_registered_scripted_cases() -> None:
+@pytest.mark.parametrize("open_threads", [False, True])
+def test_public_demo_only_opens_public_registered_scripted_cases(open_threads: bool) -> None:
     ledger = DemoLedger()
     registry = WorkerRegistry((WorkerSpec(
         "pandapower-static-analysis", ("unused",),
@@ -33,12 +35,14 @@ def test_public_demo_only_opens_public_registered_scripted_cases() -> None:
         provider_cases=("pandapower-scripted-task",),
     ),))
     app = create_host_app(
-        ledger, registry, operator_token="hosted-secret", public_demo=True,
+        ledger, registry, operator_token="hosted-secret", public_demo=True, thread_open_access=open_threads,
         allowed_hosts={"localhost"}, allowed_origins={"http://localhost:5173"},
         repo_root=Path(__file__).resolve().parents[3],
     )
     with TestClient(app, base_url="http://localhost") as client:
-        assert client.get("/api/v1/catalog").status_code == 401
+        assert client.get("/api/v1/catalog").status_code == (200 if open_threads else 401)
+        assert client.post("/api/v1/sessions", json={}).status_code == 401
+        assert client.get("/api/v1/validation/m11").status_code == 401
         credential = client.get("/api/v1/demo-credential")
         assert credential.status_code == 200
         assert credential.headers["cache-control"] == "no-store"

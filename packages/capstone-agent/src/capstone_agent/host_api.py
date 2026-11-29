@@ -188,7 +188,13 @@ def create_host_app(
             demo_authorized = demo_token is not None and hmac.compare_digest(
                 supplied, "Bearer " + demo_token,
             )
-            if not authorized and not demo_authorized and not thread_open_access:
+            path = request.url.path
+            case_session = path == '/api/v1/sessions' or path.startswith('/api/v1/sessions/')
+            demo_resource = case_session or path == '/api/v1/catalog' or path.startswith('/api/v1/cases/')
+            open_workspace = thread_open_access and not supplied and not case_session and path != '/api/v1/validation/m11'
+            if demo_authorized and not demo_resource:
+                response = JSONResponse({"detail": "not found"}, status_code=404)
+            elif not authorized and not demo_authorized and not open_workspace:
                 response = JSONResponse({"error": "unauthorized"}, status_code=401)
             else:
                 request.state.public_demo = demo_authorized
