@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 import hashlib
 import secrets
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from capstone_agent.protocol import Frame
-from capstone_agent.database_connect import connect_database
+from capstone_agent.database_connect import DatabaseConnectionPool, connect_database
 
 
 class Conflict(ValueError):
@@ -155,12 +156,10 @@ class Ledger:
         if not dsn:
             raise ValueError("database URL is required")
         self.dsn = dsn
+        self._pool = DatabaseConnectionPool(self.dsn, row_factory=cast(Any, dict_row))
 
-    def _connect(self) -> psycopg.Connection[dict[str, Any]]:
-        return cast(
-            psycopg.Connection[dict[str, Any]],
-            connect_database(self.dsn, row_factory=cast(Any, dict_row)),
-        )
+    def _connect(self) -> AbstractContextManager[psycopg.Connection[dict[str, Any]]]:
+        return self._pool.connection()
 
     def initialize(self) -> None:
         with self._connect() as connection:
