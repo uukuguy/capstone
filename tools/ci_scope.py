@@ -710,6 +710,7 @@ def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startu
 SESSION_CAPACITY_FILES = {
     'packages/capstone-agent/src/capstone_agent/' + name for name in (
         'thread_worker.py', 'thread_worker_capacity.py', 'thread_service.py',
+        'goal_continuation.py', 'instruction_queue.py',
         'native_hosted_worker.py', 'general_pi_server.py',
         'resources/tool-composition.mjs', 'resources/observation-read-budget.mjs')
 } | {
