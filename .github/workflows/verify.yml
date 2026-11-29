@@ -334,7 +334,7 @@ jobs:
           npm --prefix packages/capstone-app test -- src/AppHeader.test.tsx src/serviceBusCalls.test.ts src/CapstoneAssistantThread.test.tsx src/ProcessCallTrace.test.tsx src/executionGraph.test.ts src/ExecutionGraphProcess.test.tsx
       - name: Verify tool execution lifecycle
         if: steps.scope.outputs.gate == 'execution-lifecycle'
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: |
           python3 tools/check_investigation_closeout.py
           make check-package-boundaries

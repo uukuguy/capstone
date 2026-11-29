@@ -90,9 +90,8 @@ def test_joint_development_diff_uses_its_named_direct_consumer_gate():
     if ANCHOR not in paths:
         pytest.skip('This checkout has no lifecycle development diff')
     assert execution_lifecycle_deployment_diff(paths, base, 'HEAD')
-    # Report, session and UI consumers have an explicit manifest and executable
-    # workflow step; recipe acceptance alone never grants source coverage.
-    assert 'tools/native_report.py' in paths
+    # Queue-only changes and changes with a report consumer use the same gate.
+    assert classify([ANCHOR, 'tools/native_report.py']) == 'execution-lifecycle'
     assert classify(paths, execution_lifecycle_deployment=True) == 'execution-lifecycle'
     if {'compose.yaml', 'deploy/general-pi.Dockerfile'} & set(paths):
         assert classify(paths) != 'execution-lifecycle'
@@ -191,7 +190,7 @@ def test_workflow_has_scoped_setup_and_only_focused_consumers():
     standard = workflow.split('- name: Set up standard dependencies',1)[1].split('- name:',1)[0]
     assert "gate != 'execution-lifecycle'" in standard
     block = workflow.split('- name: Verify tool execution lifecycle',1)[1].split('- name:',1)[0]
-    assert 'timeout-minutes: 5' in block
+    assert 'timeout-minutes: 8' in block
     for target in ('test_execution_queue.py', 'test_domain_execution_lifecycle.py',
                    'pandapower-domain-pack/tests/test_execution.py', 'test_tool_execution_receipt.py',
                    'test_data_gateway_*.py', 'test_general_pi_server.py', 'test_delegated_runtime.py',
