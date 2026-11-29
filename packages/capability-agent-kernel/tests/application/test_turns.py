@@ -925,3 +925,39 @@ def test_multi_binding_reader_rejects_invalid_structure_even_with_matching_diges
             committed.answer_path,
             expected_admission_ref="admission:sha256:" + sha256(content).hexdigest(),
         )
+
+
+def test_turn_controller_forwards_observed_and_failed_capabilities(active_turn):
+    store, workspace, current = active_turn
+    controller = TurnController(
+        store=store,
+        workspace=workspace,
+        bindings={"grid": current.prepared},
+    )
+    store.append(ContextEventDraft(
+        event_type="tool.observation.recorded",
+        turn_id=current.handle.turn_id,
+        payload={
+            "binding_id": "grid", "turn_id": current.handle.turn_id,
+            "capability_id": "topology.branches.list", "ok": True,
+        },
+    ))
+    store.append(ContextEventDraft(
+        event_type="tool.observation.recorded",
+        turn_id=current.handle.turn_id,
+        payload={
+            "binding_id": "grid", "turn_id": current.handle.turn_id,
+            "capability_id": "analysis.powerflow.ac.run", "ok": False,
+        },
+    ))
+    controller.submit(
+        current.handle,
+        answer_output="Checked topology.",
+        referenced_bindings=("grid",),
+        result_refs=(),
+        evidence_refs=(),
+        duration_seconds=1.0,
+    )
+    req = current.prepared.admission.requests[-1]
+    assert req.observed_capabilities == ("topology.branches.list",)
+    assert req.failed_capabilities == ("analysis.powerflow.ac.run",)

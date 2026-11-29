@@ -175,7 +175,7 @@ def _dispatch(
     request: GridCapabilityRequest, workspace: SimulatorWorkspace, services: OperationServices
 ) -> dict[str, Any]:
     if request.capability == "environment.describe":
-        return _environment_describe(services.capability_registry)
+        return _environment_describe(services.capability_registry, services.engine)
     if request.capability == "analysis.operation.list":
         return _analysis_operation_list(services.engine)
     if request.capability == "analysis.operation.describe":
@@ -252,12 +252,15 @@ def _dispatch(
     raise _unsupported_capability(request.capability)
 
 
-def _environment_describe(registry: CapabilityRegistry) -> dict[str, Any]:
+def _environment_describe(
+    registry: CapabilityRegistry,
+    engine: Pandapower340Engine | None = None,
+) -> dict[str, Any]:
     return {
         "protocol": "grid-capability",
         "protocol_version": "1.0",
         "simulator": "grid-simulator",
-        "pandapower_version": "3.4.0",
+        "pandapower_version": engine.version if engine is not None else "3.4.0",
         "executable_capabilities": [
             {
                 "id": contract.id,
