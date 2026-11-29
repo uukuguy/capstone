@@ -319,7 +319,7 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
         deadline = time.monotonic()+90
         while True:
             try:
-                health = httpx.get(origin+'/health/ready', timeout=1).json()
+                health = httpx.get(origin+'/health/ready', headers={'Authorization': 'Bearer fixture-control'}, timeout=1).json()
                 break
             except (httpx.HTTPError, ValueError):
                 state = subprocess.run(['docker', 'inspect', '-f', '{{.State.Status}}', name], capture_output=True, text=True).stdout.strip()
@@ -468,7 +468,7 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
             deadline = time.monotonic() + 90
             while True:
                 try:
-                    new_health = httpx.get(origin + '/health/ready', timeout=1).json()
+                    new_health = httpx.get(origin + '/health/ready', headers={'Authorization': 'Bearer fixture-control'}, timeout=1).json()
                     break
                 except (httpx.HTTPError, ValueError):
                     if time.monotonic() >= deadline or subprocess.run(['docker','inspect','-f','{{.State.Status}}',name],capture_output=True,text=True).stdout.strip() == 'exited':
