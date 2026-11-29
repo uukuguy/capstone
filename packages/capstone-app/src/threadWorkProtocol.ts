@@ -17,6 +17,7 @@ export type SessionGoalPlan = {
   unavailableSteps?:number[]
   criterionVerdicts?:Record<number,'met'|'unmet'|'unknown'>
   criterionReferences?:Record<number,string[]>
+  lastDecision?:string
   closureSummary?:string
 }
 export type TaskHandoff = {thread_id:string;work_id:string;work_revision:number;revision_ref:string;mission_id?:string;mission_revision?:number}
@@ -412,5 +413,6 @@ function parseSessionGoalPlan(value: unknown): SessionGoalPlan {
   return {criteria: plan.criteria, steps, stepIndex,...(receipt.criteria===undefined?{}:{criterionVerdicts}),
     ...(Object.keys(criterionReferences).length?{criterionReferences}:{}),
     ...(unavailableSteps?{unavailableSteps}:{}),
+    ...(typeof receipt.last_decision==='string'?{lastDecision:receipt.last_decision}:{}),
     ...(typeof summary==='string'?{closureSummary:summary}:{})}
 }

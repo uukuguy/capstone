@@ -332,9 +332,8 @@ def test_goal_retries_preparation_once_if_execution_did_not_start(confirmed, err
         return
     assert drain_goal_step_reviews(store, reviewer=lambda *_: {'disposition': 'continue'}) == 1
     work = store.snapshot(thread_id).works[0]
-    assert work['goal_mode']['reason'] == 'partial_delivery'
-    assert 'Preparation did not start the task' in work['goal_plan']['closure_summary']
-    assert work['goal_plan']['criteria'] == [{'index': 0, 'verdict': 'unknown', 'refs': []}]
+    assert work['goal_mode']['state'] == 'paused'
+    assert 'Preparation did not start the task' in work['goal_step_review']['answer']
     assert drain_goal_continuations(store) == 0
 
 
@@ -449,11 +448,16 @@ def test_start_goal_admits_only_the_first_saved_plan_step(invalid_plan, closure,
         assert drain_goal_step_reviews(store, reviewer=lambda *_: progress) == 1
         reader = PostgresThreadService(store.dsn) if storage == 'postgres' else store
         final = reader.snapshot(thread_id).works[0]
+        if closure == 'wait':
+            assert final['goal_mode']['state'] == 'paused'
+            assert final['goal_mode']['reason'] == 'goal_review_input_required'
+            assert final['goal_plan']['last_decision'] == progress['waiting_reason']
+            assert final['goal_step_review']['attempt_id'] == claim.attempt.attempt_id
+            assert drain_goal_continuations(reader) == 0
+            return
         assert final['goal_mode']['state'] == 'completed'
         assert final['goal_mode']['reason'] == 'partial_delivery'
         assert progress['summary'] in final['goal_plan']['closure_summary']
-        if closure == 'wait':
-            assert progress['waiting_reason'] in final['goal_plan']['closure_summary']
         assert final['goal_plan']['criteria'] == expected_criteria
         assert claim.attempt.attempt_id in final['goal_plan']['review_refs']
         assert drain_goal_continuations(reader) == 0
@@ -605,7 +609,19 @@ def test_send_new_instruction_while_goal_review_is_paused(storage, request):
     final, = store.snapshot(thread_id).works
     assert final['goal_mode'] == paused['goal_mode']
     assert final['goal_plan'] == paused['goal_plan']
-    assert final['goal_step_review'] == paused['goal_step_review']
+    assert final['goal_step_review']['attempt_id'] == paused['goal_step_review']['attempt_id']
+    assert final['goal_step_review']['followups'][-1]['answer'] == 'New report and slides'
+    resume = command(store, thread_id, 'resume_goal', 'resume_after_followup',
+        work_id=final['work_id'], revision=final['revision'])
+    assert store.submit_command(resume).status == 'accepted'
+    assert store.claim_attempt('goal_worker', 30) is None
+    def review_again(goal, plan, delivery):
+        assert delivery['followups'][-1]['instruction'] == instructions
+        return {'schema': 'capstone-work-goal-proposal/1', 'disposition': 'wait',
+                'summary': 'New report reviewed.', 'waiting_reason': 'Select the remaining scope.',
+                'next_instruction': None, 'product_refs': []}
+    assert drain_goal_step_reviews(store, reviewer=review_again) == 1
+    assert store.snapshot(thread_id).works[0]['goal_mode']['state'] == 'paused'
     assert store.claim_attempt('followup_worker', 30) is None
 
 

@@ -216,7 +216,7 @@ def test_initial_plan_repairs_invalid_criteria_without_user_input(monkeypatch):
 
 
 @pytest.mark.parametrize("disposition", ["complete", "partial", "wait"])
-def test_premature_closure_runs_the_next_saved_step(monkeypatch, disposition):
+def test_review_disposition_survives_pending_saved_steps(monkeypatch, disposition):
     from capstone_agent import session_goal_plan
 
     proposed = {
@@ -233,13 +233,7 @@ def test_premature_closure_runs_the_next_saved_step(monkeypatch, disposition):
     monkeypatch.setattr(session_goal_plan, '_request_plan_model', lambda *_: proposed)
     result = session_goal_plan.request_step_review(
         {'objective': 'Build a benchmark.'}, {'plan': proposal()}, {'product_refs': ['source.md']})
-    assert result['disposition'] == 'continue'
-    assert result['next_instruction'] == 'Run the benchmark.'
-    assert result['product_refs'] == ['source.md']
-    assert 'criteria' not in result
-    assert result["waiting_reason"] is None
-    if disposition == "wait":
-        assert proposed["waiting_reason"] in result["summary"]
+    assert result == proposed
 
 
 def test_review_request_marks_the_next_saved_step_separately_from_final_criteria(monkeypatch):
@@ -253,7 +247,7 @@ def test_review_request_marks_the_next_saved_step_separately_from_final_criteria
         assert 'A final criterion that a later step will address is not a blocker' in system
         assert 'Use explicit literals and other inputs supplied in the latest objective' in system
         assert 'continue with a clarified repair instruction' in system
-        assert 'Missing user input with no executable work remaining calls for a partial review' in system
+        assert 'Pause for a decision' in system
         assert 'A verified saved product can satisfy a product-existence criterion' in system
         assert request['prior_saved_evidence_refs'] == ['earlier.txt']
         return {'schema': 'capstone-work-goal-proposal/1', 'disposition': 'continue',
@@ -312,8 +306,8 @@ def test_review_accepts_a_continuation_with_admitted_prior_product(monkeypatch):
     assert len(requests) == 1
 
 
-@pytest.mark.parametrize("step_index, disposition", [(0, "continue"), (1, None)])
-def test_review_keeps_saved_products_when_both_model_proposals_are_invalid(monkeypatch, step_index, disposition):
+@pytest.mark.parametrize("step_index", [0, 1])
+def test_review_keeps_saved_products_when_both_model_proposals_are_invalid(monkeypatch, step_index):
     from capstone_agent import session_goal_plan
 
     calls = []
@@ -334,13 +328,7 @@ def test_review_keeps_saved_products_when_both_model_proposals_are_invalid(monke
         {"objective": "Build a benchmark."}, {"plan": plan, "step_index": step_index},
         {"product_refs": ["report.md"]})
     assert len(calls) == 2
-    if disposition == "continue":
-        assert result["disposition"] == disposition
-        assert result["product_refs"] == ["report.md"]
-        assert result["next_instruction"] == plan["steps"][1]["instruction"]
-        assert "criteria" not in result
-    else:
-        assert result is None
+    assert result is None
 
 
 def test_partial_goal_review_records_unmet_criteria_and_explanation():

@@ -424,7 +424,7 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
                                                for item in snapshot.works)), None, work
     if command['kind'] == 'settle_goal_review':
         from .goal_receipts import apply_terminal_goal_proposal, parse_goal_proposal
-        from .session_goal_plan import GoalReviewValidationError, failed_step_delivery, initial_plan_admission
+        from .session_goal_plan import GoalReviewValidationError, initial_plan_admission
         if not initial_plan_admission.get():
             return snapshot, 'goal_plan_admission_required', None
         if (target_work is None or target_work['revision'] != command['target']['expected_revision']
@@ -440,8 +440,6 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
         staged = replace(snapshot, works=works)
         proposal = command['payload'].get('proposal')
         failed = delivery.get('failed') is True
-        if failed and (not isinstance(proposal, dict) or proposal.get('disposition') != 'partial'):
-            proposal = failed_step_delivery(work['goal_plan'], delivery)
         try:
             if failed:
                 proposal = parse_goal_proposal(proposal)
@@ -459,17 +457,13 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
             logging.getLogger(__name__).warning(
                 'Goal review admission failed; attempt_id=%s reason=%s origin=%s',
                 delivery['attempt_id'], reason, native_failure_origin(error))
-            if failed:
-                updated = apply_terminal_goal_proposal(staged, TaskContext.from_document(work['task_context']),
-                    delivery['attempt_id'], failed_step_delivery(work['goal_plan'], delivery), delivery_saved=True,
-                    saved_product_refs=tuple(delivery['product_refs']))
-                reviewed = next(item for item in updated.works if item['work_id'] == work['work_id'])
-                return updated, None, reviewed
             work['goal_step_review'] = delivery
             work['goal_mode'].update(state='paused', reason=reason,
                                      last_settled_attempt_id=delivery['attempt_id'])
             return staged, None, work
         reviewed = next(item for item in updated.works if item['work_id'] == work['work_id'])
+        if proposal['disposition'] == 'wait':
+            reviewed['goal_step_review'] = {**delivery, 'waiting_reason': proposal['waiting_reason'][:512]}
         return updated, None, reviewed
     if command['kind'] in {'admit_goal_plan', 'fail_goal_plan'}:
         from .session_goal_plan import bind_initial_goal_plan, initial_plan_admission
