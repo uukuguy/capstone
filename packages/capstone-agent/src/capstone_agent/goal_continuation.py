@@ -1,5 +1,7 @@
 """Build deterministic commands from durable next-step intent."""
+from collections.abc import Mapping
 from hashlib import sha256
+from typing import Any
 
 
 def drain_goal_continuations(service, limit: int = 32) -> int:
@@ -29,7 +31,7 @@ def drain_goal_continuations(service, limit: int = 32) -> int:
     return admitted
 
 
-def continuation_command(thread_id: str, work: dict) -> dict | None:
+def continuation_command(thread_id: str, work: Mapping[str, Any]) -> dict | None:
     goal, pending = work.get('goal_mode'), work.get('goal_continuation')
     if (not goal or not pending or goal['state'] != 'ready'
             or goal['generation'] != pending['generation']):
