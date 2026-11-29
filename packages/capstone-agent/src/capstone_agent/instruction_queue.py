@@ -1,5 +1,6 @@
 """Pure instruction transitions; callers own durable transactions and lease checks."""
 from copy import deepcopy
+from typing import Literal, overload
 
 
 def supported(binding):
@@ -144,6 +145,14 @@ def acknowledge(queue, attempt_id, identity):
     return result, deepcopy(item), changed
 
 
+@overload
+def access(service, claim, operation: Literal['peek']) -> tuple[dict, ...]: ...
+
+
+@overload
+def access(service, claim, operation: Literal['reserve', 'acknowledge'], identity: str) -> dict | None: ...
+
+
 def access(service, claim, operation, identity=None):
     """Serialize queue changes with command, stop and terminal transactions."""
     from dataclasses import replace
@@ -162,6 +171,8 @@ def access(service, claim, operation, identity=None):
             queue, claim.attempt.attempt_id, identity)
         if not changed:
             return snapshot, item, None
+        if item is None:
+            raise ThreadExecutionError('changed instruction is unavailable')
         works = deepcopy(list(snapshot.works))
         saved = next(item for item in works if item['work_id'] == work['work_id'])
         saved['instruction_queue'] = updated

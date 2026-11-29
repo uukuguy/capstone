@@ -450,6 +450,8 @@ def _recover_workflow_delivery(snapshot, original, payload, artifacts, *, termin
             {**item, 'goal_followup': True} if item['work_id'] == work['work_id'] else item
             for item in snapshot.works))
     updated, restored = transition_work(snapshot, context, attempt_id, 'completed')
+    if restored is None:
+        raise ThreadProtocolError('recovered attempt Work is unavailable')
     if goal_step:
         product_refs = sorted({artifact[key] for artifact in artifacts for key in ('artifact_id', 'file_name')})
         _stage_goal_step_review(restored, attempt_id, payload['answer'], product_refs, [])
@@ -1314,6 +1316,7 @@ def _validate_bounded_json(value: Any, *, name: str, maximum: int) -> None:
 def saved_task_diagram_inputs(service, thread_id, attempt_id, *, focused=False):
     """Read the versioned projection inputs of one completed, model-free Attempt."""
     from .structural_context import checked_authority_references
+    tool_records = []
     if isinstance(service, InMemoryThreadService):
         with service._lock:
             row = dict(service._attempts.get(attempt_id) or {})
@@ -1638,6 +1641,9 @@ from .thread_gateway import ThreadGatewayOwner, historical_binding
 
 
 class NativeExecutionOwner(ThreadGatewayOwner):
+    def read_thread_gateway(self, thread_id):
+        raise NotImplementedError
+
     def submit_mission_review(self, intent):
         from .mission_continuation import admit_review
         return admit_review(self, intent)
@@ -5719,6 +5725,8 @@ class PostgresThreadService(NativeExecutionOwner):
             original = rows[0]
             thread = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE',
                                         (thread_id,)).fetchone()
+            if thread is None:
+                return False
             snapshot = self._snapshot_from_row(thread)
             before = snapshot
             thread.update(model_context_id=original['model_context_id'],
@@ -5823,6 +5831,8 @@ class PostgresThreadService(NativeExecutionOwner):
                 return False
             thread = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE',
                                         (thread_id,)).fetchone()
+            if thread is None:
+                return False
             current = thread['current_attempt']
             if not isinstance(current, dict) or current.get('attempt_id') != attempt_id:
                 return False
