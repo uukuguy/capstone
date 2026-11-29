@@ -313,3 +313,13 @@ def test_all_unavailable_tasks_keep_diagnostics_and_recover_on_recheck():
     mission = command(control, mission, 'delegate_next', {}, 'recovered')
     assert mission['tasks'][0]['state'] == 'dispatching'
     assert 'failure_reason' not in mission['tasks'][0]
+
+
+def test_store_list_missions_only_excludes_plain_goals():
+    from test_contracts import request as goal_request
+    control = service()
+    goal = control.create('team', goal_request())
+    mission = create(control)
+    listed = control.store.list('team', missions_only=True)
+    assert [item['goal_id'] for item in listed] == [mission['mission_id']]
+    assert all(item['goal_id'] != goal['goal_id'] for item in listed)

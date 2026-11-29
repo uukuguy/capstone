@@ -40,6 +40,17 @@ def synchronize(connection, thread):
     use the same lock order, including foreign-key checks on first creation.
     Cursor and rows commit together, including recovery from old event-only data.
     """
+    fast = connection.execute(
+        '''SELECT t.last_event_seq, c.event_seq
+           FROM capstone_threads t
+           LEFT JOIN capstone_resource_projection_cursors c ON c.thread_id = t.thread_id
+           WHERE t.thread_id = %s''',
+        (thread,),
+    ).fetchone()
+    if fast is None:
+        raise ValueError('upload not found in this session')
+    if fast['event_seq'] is not None and fast['event_seq'] >= fast['last_event_seq']:
+        return
     row = connection.execute('SELECT last_event_seq FROM capstone_threads WHERE thread_id=%s FOR UPDATE', (thread,)).fetchone()
     if row is None:
         raise ValueError('upload not found in this session')

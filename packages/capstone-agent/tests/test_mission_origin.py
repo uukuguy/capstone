@@ -46,6 +46,22 @@ def test_intent_creation_and_goal_alias_share_identity_and_thread_link(chat_stor
         event_path = '/api/v1/control/missions/' + mission['mission_id'] + '/events'
         assert client.get(event_path, headers=_auth()).json() == client.get(goal_path + '/events', headers=_auth()).json()
         assert client.get('/api/v1/control/missions', headers=_auth()).json()['schema'] == 'capstone-control-missions/1'
+        goal_req = {
+            'schema': 'capstone-control-goal-create/1',
+            'operation_id': 'plain_goal_' + thread_id,
+            'objective': 'Standalone goal only',
+            'acceptance_criteria': ['Done'],
+            'max_delegations': 1,
+            'deadline_at': '2099-01-01T00:00:00Z',
+            'tasks': [{
+                'task_id': 't1', 'objective': 'Do work', 'delivery_requirements': ['out.txt'],
+                'depends_on': [], 'agent_id': 'capstone', 'mode': 'single', 'max_attempts': 1,
+            }],
+        }
+        plain = client.post('/api/v1/control/goals', headers=_auth(), json=goal_req)
+        assert plain.status_code == 201, plain.text
+        missions_list = client.get('/api/v1/control/missions', headers=_auth()).json()['missions']
+        assert [item['mission_id'] for item in missions_list] == [mission['mission_id']]
         assert client.get('/api/v1/control/missions/' + mission['mission_id'], headers=_auth()).json() == mission
         bad = {**_auth(), 'Capstone-Workspace': 'other'}
         assert client.get('/api/v1/control/missions/' + mission['mission_id'], headers=bad).status_code == 404

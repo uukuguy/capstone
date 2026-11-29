@@ -349,7 +349,7 @@ def register_control_routes(app, *, threads, authorize, wake=None):
     def list_missions(request: Request, limit: int = Query(32, ge=1, le=64), after: str | None = None):
         authorize(request)
         from capstone_control.mission import projection
-        rows = host.service.store.list(request.state.workspace_name, limit + 1, after=after)
+        rows = host.service.store.list(request.state.workspace_name, limit + 1, after=after, missions_only=True)
         return {'schema': 'capstone-control-missions/1',
                 'missions': [projection(host.service, row) for row in rows[:limit]],
                 'next_cursor': rows[limit - 1]['goal_id'] if len(rows) > limit else None}
