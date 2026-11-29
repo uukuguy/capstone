@@ -140,26 +140,31 @@ def test_local_context_preparation_does_not_emit_fake_llm_understanding_events()
                    event.payload.get('response_intent') == '理解当前指令' for event in events)
 
 
-def test_understanding_timeout_names_the_deadline_and_does_not_start_execution() -> None:
+@pytest.mark.parametrize(('error', 'code', 'answer_prefix'), [
+    (TimeoutError('intent recognition deadline expired'), 'intent_deadline_exceeded',
+     '理解当前指令超时。120 秒内没有形成可执行的决策'),
+    (ValueError('invalid intent'), 'intent_recognition_failed', '本次指令识别失败'),
+])
+def test_understanding_failure_names_the_stage_and_does_not_start_execution(error, code, answer_prefix) -> None:
     service = _service()
     _submit(service)
 
     class Factory:
         def plan_intent(self, claim, control, freeze, freeze_decision=None):
-            raise TimeoutError('intent recognition deadline expired')
+            raise error
 
         def __call__(self, claim):
             raise AssertionError('execution must not start')
 
     result = run_pending_attempt(service, Factory(), worker_id='understanding-timeout')
     assert result.status == 'failed'
-    assert result.error_code == 'intent_deadline_exceeded'
+    assert result.error_code == code
     assert result.answer is not None
-    assert result.answer.startswith('理解当前指令超时。120 秒内没有形成可执行的决策')
+    assert result.answer.startswith(answer_prefix)
     assert '运行准备未完成' not in result.answer
     failed = service.read_events('thr_worker', 0).events[-1]
     assert failed.event_type == 'attempt_failed'
-    assert failed.payload['error_code'] == 'intent_deadline_exceeded'
+    assert failed.payload['error_code'] == code
     assert failed.payload['outcome']['execution_state'] == 'confirmed_not_started'
     assert failed.payload['answer'] == result.answer
 

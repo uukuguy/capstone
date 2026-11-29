@@ -176,9 +176,6 @@ def _run_claimed_attempt(
                           else 'llm_route_unavailable'
                           if isinstance(error, DecisionUnavailable) and str(error) == 'llm_route_unavailable'
                           else 'intent_recognition_failed')
-            payload = {'error_code': error_code}
-            if error_code == 'intent_recognition_failed':
-                payload['message'] = '本次请求暂时未能处理，请重试。会话和模型选择已保留。'
             lease.check()
             return _preparation_failure(service, claim, error_code, error=error)
         service.append_runtime_event(claim, event_type="turn_plan_created", payload=plan.to_payload())
@@ -282,13 +279,17 @@ def _preparation_failure(service: ThreadExecutionService, claim: AttemptClaim, c
     from .execution_stages import ExecutionStages, preparation_seconds
     from .native_failure_origin import native_failure_origin
     stages = ExecutionStages(preparation_seconds=preparation_seconds(claim.started_at))
-    answer = (f"理解当前指令超时。{_INTENT_RECOGNITION_SECONDS} 秒内没有形成可执行的决策，因此没有开始后续执行。此前已完成的回答和记录仍保留。"
-              if code == 'intent_deadline_exceeded'
-              else "本次任务未能开始执行。运行准备未完成，因此没有生成新的计算结论。此前已完成的回答和记录仍保留。")
+    if code == 'intent_deadline_exceeded':
+        answer = f"理解当前指令超时。{_INTENT_RECOGNITION_SECONDS} 秒内没有形成可执行的决策，因此没有开始后续执行。此前已完成的回答和记录仍保留。"
+    elif code == 'intent_recognition_failed':
+        answer = "本次指令识别失败，后续执行尚未开始。会话和模型选择已保留，可在本会话重试。"
+    else:
+        answer = "本次任务未能开始执行。运行准备未完成，因此没有生成新的计算结论。此前已完成的回答和记录仍保留。"
     service.finish_attempt(claim, phase="failed", payload={
         "answer": answer, "error_code": code, "result_refs": [], "evidence_refs": [],
         "outcome": {"status": "blocked", "stage": "preparation", "recovery": "unavailable",
-                    **({'execution_state': 'confirmed_not_started'} if code == 'intent_deadline_exceeded' else {})},
+                    **({'execution_state': 'confirmed_not_started'}
+                       if code in ('intent_deadline_exceeded', 'intent_recognition_failed') else {})},
         "task_steps": stages.finish(failed=True),
         **({'failure_origin': native_failure_origin(error)} if error is not None else {}),
         **({'recovery_failure': {'operation': 'rollback_selection',
