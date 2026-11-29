@@ -8725,3 +8725,4 @@ check passed. No CI, integration or remote deployment performed.
 - Goal 末步补派、Native 就绪详情鉴权及 App SSE 解析合入 dev [586a9d35, 313ad864, 3bcad17b]。
 - Dev 合入后台会话保留、并发策略快照与 Goal 识别失败恢复 [36efd49d, e563cfe1, e550ae7b]。Mission 两次恢复均按新决定派发。
 - Mission 双次恢复后交付。三个子任务通过验证，29 份最终产物哈希一致，末步复核经显式恢复结束。
+- local-dev 以 78bb6a1a 重建，四角色镜像一致。Goal 单次执行完成，下载 CSV 和报告并重算合计为 10。
