@@ -1061,6 +1061,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'managed-skills'
     demo_access = {source + 'host_api.py', agent + 'tests/test_public_demo_api.py'}
     if demo_access <= set(paths) <= demo_access | {agent + 'tests/test_thread_creation.py',
+                                                  agent + 'tests/test_debug_command_access.py',
                                                   '.github/workflows/verify.yml', 'tools/ci_scope.py'}:
         return 'demo-access'
     header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
