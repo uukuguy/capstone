@@ -1,0 +1,212 @@
+# Capstone 评审结论与修复交接文档
+
+## 交接元数据与工作区状态
+
+- **评审基线**：`dev` 分支 `6d9a8d92`（2026-11-30）
+- **代码规模基线**：21 个包，非测试代码约 18.8 万行（Python 123,516 行 + TS/TSX 31,187 行 + 嵌入式 `.mjs` 33,512 行），测试代码 135,473 行（测码比约 0.72，Python + TS 测码比约 0.88）。
+- **原始交接时的工作区状态**（基线 `6d9a8d92`）：
+  - 第 1 批与第 2 批修复均保留在本地未提交工作区，共涉及 **45 个已修改文件**与 **1 个新增源码文件**（`packages/pypsa-model-authority/src/pypsa_model_authority/handoff.py`），以及本交接文档。
+  - `docs/status/RESUME-NEXT-SESSION.md` 为本次会话开始前即已存在的未提交修改，全程未做任何改动；后续整理提交时请**务必保留并排除出本次修复提交**。
+  - 尚未执行 `git commit` 或 `git push`。
+
+---
+
+## 本轮文案复核（2026-11-30）
+
+初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
+
+截至 dev `e98af99b`，可核实的交付如下。
+
+| 范围 | 交付与验证 |
+| --- | --- |
+| PyPSA 权威交接、模拟器证据作用域、数据库连接与锁序 | 分别通过 PR #329、#331、#332 合入。持锁期间嵌套读取 Control 仍需单独核查。 |
+| Mission | PR #330 已合入。local-dev 会话 `thr_99cf07fee68afb7d9ebe` 在缺少匹配分区时暂停。独立查询后显式恢复，按验收指令接受的范围给出部分交付。原窗口的抽蓄事件仍待核实。 |
+| Native Pi | PR #334 提交 `d04cd34f` 在 Linux 容器测试中通过 22 项。两个 worker 入口均产生公开终态答复。macOS 门禁通过，合入 dev `e98af99b`。 |
+| Goal | local-dev 会话 `thr_b1fe64722f6411e61788` 已启动双轮人工接手验收。需保留每轮暂停、独立查询、恢复后的派工和终态结论。 |
+
+## 一、两轮评审总体结论
+
+Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission 控制面、Native Pi、多版本研究策略与 PyPSA 多领域包的快速迭代，代码实现层积累了显著的结构债务与生产级隐患。
+
+### 1. 已确认的架构优势
+- **四层所有权骨架清晰**：保持 `Application -> Domain Pack -> Kernel -> Registered Authority` 方向；`packages/capstone-model-capability-spi/src/capstone_model_capability_spi/__init__.py` 与 `capability-agent-kernel` 保持严格领域中立，未发现 pandapower/PyPSA 业务泄漏。
+- **所查权威接口的对象边界**：`pandapowerNet`、`pypsa.Network`、`pandas.DataFrame` 在所查权威执行路径中由 `grid-simulator` 与 `pypsa-model-authority` 持有，所查跨边界调用采用 JSON 子进程协议。
+- **控制面与沙箱底座规范**：`capstone-control` 保持零反向导入 `capstone-agent`，基于 `Goal.revision` CAS、`objective_revision` 与 `FOR UPDATE` 单聚合事务；Native Pi 具备每任务独立 OS UID、`nftables` 按 UID 限流、`pidfd_open` + `/proc` 清理、`O_DIRECTORY|O_NOFOLLOW` 产物采集与 `PinnedGitFetcher` commit pin 防线；前端 `capstone-app` 开启 `strict: true`（0 `any`、0 `@ts-ignore`、0 `dangerouslySetInnerHTML`）。
+
+### 2. 五类系统性问题汇总
+1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 无沙箱执行 JS 与无条件暴露 `python3`（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
+2. **PostgreSQL 并发与性能瓶颈（P0/P1）**：系统性 `threads`/`attempts` AB-BA 锁序反转（第 1 批已修）、事件循环同步 DB 阻塞（第 1 批已修）、缺少核心热路径索引与建表并发锁（第 1 批已修）、部分热路径重复建连（第 2 批增加空闲连接复用；并发连接上限与异常清理仍需验证），但仍保留 `finish_attempt` 持锁内嵌套查 Control、只读路径冗余锁与写放大、`capstone-control` `_operations` JSONB 膨胀问题。
+3. **证据链强契约与重放完整性（P0/P1）**：`grid-simulator` 作用域校验缺口与模型加载二次读盘 TOCTOU、跨运行 `result:`/`evidence:` 在共享工作区被复用、回答正文伪造内联 SHA-256 引用、混合 General Pi + Domain 提权等问题已分两批修复大半；仍剩多处静默吞掉必需持久化/错误级审计异常、v0.2 重放校验与物理目录隔离。
+4. **GB 级企业资源与 Prompt 注入面（P1）**：`resource_projection.py` 读路径无锁快路径（第 1 批已修），但 `POST /complete` 串行重下与非流式 `ObjectStore`、Native 暂存区 3× 磁盘放大及 `4 MiB` 硬编码冲突、过渡期 `content_base64` 载荷、以及多处未随机化/未封装定界符仍未处理。
+5. **God 文件、层边界侵蚀与工程治理（P1/P2/P3）**：`thread_service.py`（6,471 行）、`general_pi_server.py`（3,370 行）、`runner.py`（2,363 行）、`CapstoneAssistantThread.tsx`（1,950 行）高度耦合；`capstone-agent` 与应用包存在领域硬编码及绕过 Pack 直连 Authority；CI/Makefile 漏项在第 1 批已补齐关键门禁，但容器非 root/瘦身、Action SHA 锁定、Ruff/Biome 统一静态检查仍待治理。
+
+---
+
+## 二、已完成修复与验证（第 1 批 + 第 2 批）
+
+### 第 1 批（P0 安全隔离、数据库死锁、PyPSA Handoff 与 CI 门禁）
+
+1. **Native Pi 沙箱与中继安全加固**
+   - `packages/capstone-agent/src/capstone_agent/general_pi_executor.py`：`inputs` 初始目录权限收紧为 `0o700`，`finalize_permissions=True` 时收紧为 `0o500`/`0o400`。
+   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py`：写入阶段传 `finalize_permissions=False`，完成 `chown(0, uid)` 与 `0o550`/`0o440` 后再拉起子进程，消除 `sdk.json` 全局可读窗口；`next-uid` 改为同目录 `NamedTemporaryFile` + `flush` + `fsync` + `0o600` + `os.replace` 原子写入；新增 `_bearer_token`，统一 `relay_presentation_templates`、`relay_managed_resources`、`relay_debug_observation`、`relay_mission_tools`、`relay_domain_tools`、`relay_data_gateway` 6 个中继端点的严格 `Bearer ` 前缀校验。
+   - `packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs`：`tools.python` 输出超限时改用 `child.kill('SIGKILL')` 强制终止，避免进程滞留。
+2. **PostgreSQL 已识别路径锁序调整、热路径索引、事件循环解耦与上传路径校验**
+   - `packages/capstone-agent/src/capstone_agent/thread_resources.py`、`packages/capstone-agent/src/capstone_agent/resource_manifest.py`：显式拒绝 `file_name` 为 `'.'` 或 `'..'`，堵住目录穿越漏洞与 `IsADirectoryError`。
+   - `packages/capstone-agent/src/capstone_agent/thread_service.py`：在 `release_attempt_for_domain`、`_interrupt_expired_attempts`、`append_runtime_event`、`finish_attempt` 四处统一锁序为 `capstone_threads -> capstone_thread_attempts`；在 `_THREAD_SCHEMA` 补齐 3 个热路径索引；在 `initialize()` 中加入 `pg_advisory_xact_lock`。
+   - `packages/capstone-agent/src/capstone_agent/host_api.py`：`submit_thread_command` 中的 `is_archived`、`record_rejected_command` 与 `service.submit_command` 移入 `run_in_threadpool`，解除 FastAPI 事件循环阻塞。
+   - `packages/capstone-agent/src/capstone_agent/resource_projection.py`：为 `synchronize()` 增加无锁游标快路径，避免只读 `GET` 抢占 `capstone_threads FOR UPDATE`。
+3. **Control `/api/v1/control/missions` 过滤修复**
+   - `packages/capstone-control/src/capstone_control/store.py` 与 `packages/capstone-agent/src/capstone_agent/control_host.py`：为 `MemoryStore.list` 与 `PostgresStore.list` 新增 `missions_only: bool = False`，`list_missions` 传入 `missions_only=True`，不再将普通 Goal 伪装为 Mission 返回。
+4. **PyPSA 权威侧 Handoff 校验统一**
+   - 新增 `packages/pypsa-model-authority/src/pypsa_model_authority/handoff.py` 共享校验模块。
+   - 在 `ops_cli.py`、`plan_cli.py`、`sector_cli.py` 接入 `authorize_handoff` 并支持 `--handoff-ledger` 显式传参，同步更新 `pypsa_capacity_planning/profile.py`、`pypsa_sector_coupling/profile.py` 与 `pypsa_power_operations/profile.py`。
+5. **模拟器作用域与 Kernel 观测字段补全**
+   - `packages/grid-simulator/src/grid_simulator/context_scope.py`：对 `result_ref`、`base_result_ref`、`candidate_result_ref` 与 `evidence_ref` 补齐 `application-context-scope.json` 祖先链校验。
+   - `packages/capability-agent-kernel/src/capability_agent/application/turns.py`：在 `TurnController._admit_answer` 补传 `observed_capabilities` 与 `failed_capabilities`。
+6. **CI 门禁与基础 HTTP 安全响应头**
+   - `Makefile`：新增 `test-capstone-control` 并接入 `test` 与 `check-pr`；`check-types` 增加 `npm run check --prefix packages/capstone-app`。
+   - `packages/capstone-app/Caddyfile` 与 `deploy/dev-trial/Caddyfile`：补充 `X-Content-Type-Options: nosniff`、`Referrer-Policy` 与 `X-Frame-Options: DENY`。
+   - `.github/workflows/verify.yml`：补充顶层最小权限 `permissions: { contents: read }`。
+
+### 第 2 批（证据引用隔离、伪造内联引用拦截、TOCTOU 与数据库连接池）
+
+1. **共享 `PandapowerToolService` 工作区跨运行引用隔离**
+   - `packages/capstone-agent/src/capstone_agent/structural_context.py`：`checked_management` 与 `management_for` 校验并透传 `prior_result_refs`（`result:sha256:<64hex>`）。
+   - `packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py`：维护按任务隔离的 `_task_refs`（最多保留 256 个任务）与 `_record_task_refs`；在共享工作区（`workspace_id != task_id`）且无委托执行时，拒绝访问未显式授予（非当前任务产生或未在 `prior_result_refs`/`prior_evidence_refs` 中声明）的 `result:`/`evidence:` 引用。
+   - 回归测试：`packages/pandapower-domain-pack/tests/test_tool_service.py`（`test_shared_workspace_blocks_ungranted_prior_result_refs`）、`packages/capstone-agent/tests/test_main_chain_context.py`（`test_management_for_forwards_prior_result_refs_and_validates`）。
+2. **回答正文伪造内联引用拦截与 General Pi + Domain 混合执行降级**
+   - `packages/pandapower-domain-pack/src/pandapower_domain/answer_admission.py`：新增 `_has_unadmitted_inline_ref`，拒绝在回答正文中出现但未经当次运行准入的内联 `result:sha256:` / `evidence:sha256:` 引用。
+   - `packages/capstone-agent/src/capstone_agent/delegated_runtime.py`：在 `DelegatedRuntime.admit_attempt` 中增加 `_INLINE_SHA_REF` 扫描；当前混合来源降级仅覆盖无显式 business admission、存在 native authority receipt 且已完成的 General 结果含非 Authority 来源的路径（`limited` / `mixed_general_and_authority_execution`）。
+   - 回归测试：`packages/pandapower-domain-pack/tests/test_answer_policy.py`（`test_admission_rejects_fabricated_inline_sha256_references`）、`packages/capstone-agent/tests/test_delegated_runtime.py`（`test_admit_attempt_downgrades_forged_inline_refs_and_mixed_general_authority`）。
+3. **`grid-simulator` 模型加载单次读盘（TOCTOU 修复）与版本号动态读取**
+   - `packages/grid-simulator/src/grid_simulator/models.py`：`_verify_artifact` 直接返回校验后的 `bytes`，由 `_require_with_artifact` 传入 `load_network` 解码，消除校验后再二次读盘的竞态窗口。
+   - `packages/grid-simulator/src/grid_simulator/operations.py`：`_environment_describe` 改为读取 `engine.version`（移除对实际传参场景下硬编码 `"3.4.0"` 的依赖，仅 `engine is None` 时回退）。
+   - 回归测试：`packages/grid-simulator/tests/test_contexts.py`（`test_load_network_reads_model_artifact_once_without_toctou`）。
+4. **线程安全 PostgreSQL 连接池（无外部 `psycopg_pool` 依赖）**
+   - `packages/capstone-agent/src/capstone_agent/database_connect.py`：基于标准库 `queue.LifoQueue` 实现 `DatabaseConnectionPool`、`pooled_database_connection` 与 `close_database_pools`。
+   - `packages/capstone-agent/src/capstone_agent/thread_service.py`、`packages/capstone-agent/src/capstone_agent/ledger.py`、`packages/capstone-control/src/capstone_control/store.py`：接入空闲连接复用（`capstone-control` 通过独立 `_PostgresPool` 保持零 `capstone-agent` 导入边界）。
+   - 回归测试：`packages/capstone-agent/tests/test_database_connect.py`（连接池生命周期测试）、`packages/capstone-agent/tests/test_thread_postgres.py`（新增真实 PostgreSQL 并发用例，原记录中跳过）。锁序替身测试只断言首条加锁 SQL。真实并发用例同步两个线程的起点，但未断言第二条命令的回执或第二次认领结果。
+
+两个实现的队列容量只限制空闲连接数；队列为空时会新建连接。在 Agent 实现中，提交失败或回滚异常后的连接仍会进入释放流程，后续是否复用仅取决于 closed/broken 标志。验收还需覆盖并发上限与事务清理失败。
+
+共享工作区的当次产出许可存于进程内，按任务最多保留 256 项任务记录。进程重启或记录淘汰后，后续调用需要重新取得显式授权。应分别验证未授权引用被拒和仍有效的授权在恢复后可用。
+
+### 已观测的验证结果汇总
+
+#### 第 2 批最终修改后执行的测试（所有目标用例 0 failed）
+
+| 验证范围 | 执行条件 | 观测结果 |
+| --- | --- | --- |
+| `packages/pandapower-domain-pack/tests` | 非沙箱运行 | **163 passed, 0 failed** |
+| `test_domain_execution_lifecycle.py` | 非沙箱运行 | **16 passed, 0 failed** |
+| `packages/grid-simulator/tests` | 沙箱内运行 | **281 passed, 2 skipped, 0 failed**（含 `test_contexts.py` 11 passed） |
+| `packages/capstone-control/tests` + `test_database_connect.py` + `test_agent_delegation.py` + `test_thread_postgres.py` + `test_host_ledger.py` | 沙箱内运行（未设 `CAPSTONE_TEST_DATABASE_URL`） | **125 passed, 79 skipped, 0 failed**（真实 Postgres 用例因缺少数据库环境变量跳过） |
+| `packages/capstone-agent/tests/test_main_chain_context.py` | `-k "not test_goal_continuation_keeps_the_published_catalog_and_selected_refs"` | **24 passed, 2 skipped, 4 deselected, 0 failed**（被排除项在当前 `dev` 上因 `start_goal` 改设 `goal_plan_pending=True, status='ready'` 存在既有失败） |
+| `packages/capstone-agent/tests/test_delegated_runtime.py` | 非沙箱运行（覆盖本地路径校验与 127.0.0.1 HTTP 用例） | **88 passed, 0 failed** |
+
+本轮在干净基线与补丁工作区分别复跑 Goal 续跑用例。两处的 automatic-memory、resume-memory 均在同一行失败（第 420 行），两个 PostgreSQL 参数均跳过。该项可以记为内存后端已复现的基线失败；PostgreSQL 结果待验。
+
+#### 第 1 批完成时执行的其余未再修改包验证（第 2 批未改动下列目录）
+
+| 验证范围 | 执行条件 | 观测结果 |
+| --- | --- | --- |
+| `packages/capability-agent-kernel/tests` | 非沙箱运行 | **691 passed, 0 failed** |
+| `pypsa-model-authority` + 3 个 PyPSA Domain Packs | 沙箱内运行 | **56 passed + 1 passed + 5 passed, 0 failed** |
+| `packages/capstone-agent/tests/fixtures/tool-composition.test.mjs` | `node --test` | **54 passed, 0 failed** |
+| `test_general_pi_executor.py` + `test_general_pi_server.py` | 非沙箱完整运行 | **238 passed, 32 skipped, 0 failed** |
+| `packages/capstone-app` TypeScript 类型检查 | `npm run check --prefix packages/capstone-app` | **0 errors** |
+| `Makefile` 与部署模板检查 | `bash tools/test_makefile_application.sh`；`pytest tools/tests/test_dev_trial_deployment.py` | `test_makefile_application.sh` **通过**；`test_dev_trial_deployment.py` **19 passed, 3 failed**（3 项失败均因沙箱内无 Docker 守护进程导致 `docker compose config` 退出码 125，Caddyfile 检查已通过） |
+| Pyright | `uv run --offline --project packages/pandapower-application pyright` | 全局存在 144 项既有类型错误，第 1 批修改行 **0 新增错误** |
+
+---
+
+## 三、待修复项清单
+
+### 1. P0（高危安全边界与强契约缺口）
+
+1. **`CAPSTONE_THREAD_OPEN_ACCESS` 权限过宽并绕过 `CAPSTONE_PUBLIC_DEMO`**
+   - **位置**：`packages/capstone-agent/src/capstone_agent/host_api.py:185-195`、`compose.yaml:17-23`、`deploy/railway/demo.variables.example:14-15`。
+   - **问题**：当 `thread_open_access=True` 时，调用者省略 `Authorization` 头会导致 `demo_authorized=False` 与 `request.state.public_demo=False`，从而绕过 Public Demo 约束，并开放 `network-policy`、`managed-resources`、`workspace/gateways`、`control` 与 `/debug/*` 等管理面接口；Railway 示例变量模板也未显式设置 `CAPSTONE_DEBUG_COMMANDS=0`。
+2. **跨工作区 IDOR 与 4 类全局共享状态**
+   - **位置**：`packages/capstone-agent/src/capstone_agent/host_api.py:198`、`workspace_scope.py:20-28`、`gateway_connections_http.py:151-165,221`、`network_policy_http.py:24-45`、`grid_source_http.py:90-132`、`ledger.py:71-97`。
+   - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理（含 `POST /api/v1/threads/{id}/gateways/select` 改写全局默认网关）、`network-policy`、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。
+3. **Native Pi 剩余沙箱与宿主机防线**
+   - **位置**：`packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs:109-127`、`packages/capstone-agent/src/capstone_agent/general_pi_server.py:2621-2622`。
+   - **问题**：`tool-composition-worker.mjs` 仍在主 Node 进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文），且禁用 `bash` 时仍无条件暴露 `tools.python`；`/health/ready` 绑定在所有任务 UID 可访问的 `127.0.0.1:8790` 上且无需鉴权即返回配置与能力信息；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
+4. **证据链与持久化强契约剩余缺口**
+   - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
+   - **问题**：
+     - 上述 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 仍捕获或降级必需的证据/轨迹/报告持久化异常与 `severity="error"` 审计诊断，返回成功状态，违背 AGENTS.md“必需回答或证据持久化失败必须为致命错误”的约束。
+     - `trajectory/service.py` v0.2 重放仅查 `digest in path.name` 即标为 `verified`，缺少内容哈希校验。修复前应明确 v0.2 原始记录的摘要输入；包装文件字节可能与当年用于计算引用的载荷不同。
+     - `grid-simulator/evidence.py` 序列化保留键插入顺序。应先确认摘要是否要求忽略键序，并核实历史引用兼容性，再决定是否引入版本化规范。
+     - `domain_tools.py` 物理 `gridctl` 工作目录仍按 `work_scope`/`sha256(model)` 共享（第 2 批已在 `PandapowerToolService` 内存/调用层隔离跨任务引用，但仍建议补充按 `task_id/attempt_id` 隔离物理工作目录）。
+
+---
+
+### 2. P1（性能瓶颈、GB 级企业资源、Prompt 注入、前端 Bug 与层边界）
+
+1. **PostgreSQL 与 `capstone-control` 剩余性能与并发问题**
+   - `packages/capstone-agent/src/capstone_agent/thread_service.py:6076-6100`：`finish_attempt` 持有 `threads` 与 `attempts` 双行锁期间仍调用 `control.service.read(...)` 打开第二个数据库连接并吞掉异常（`except Exception: return True`）。
+   - `snapshot()` 写放大、`list_threads()` N+1 `ensure_session_title` 查询、`read_models()` 只读路径加 `FOR UPDATE`、SSE 每 0.25s–2s 轮询查询、`ControlService.delegation_request()` 3 次独立查库 TOCTOU。
+   - `packages/capstone-control/src/capstone_control/service.py:135` 与 `mission.py:273`：`goal['_operations'][operation_id]['receipt']` 持久化完整聚合投影导致 JSONB $O(N^2)$ 膨胀（应拆独立幂等表），且 `capstone_control_goals` 缺少状态与任务复合索引。
+2. **GB 级企业资源剩余三道坎**
+   - `packages/capstone-agent/src/capstone_agent/thread_resources.py:282-284`：`POST /complete` 在单次 HTTP 请求内串行重新下载全部分块；`ObjectStore.put` 缺少流式/multipart 上传，产物路径将最高 64 MiB 整块加载进内存。
+   - `packages/capstone-agent/src/capstone_agent/native_resource_staging.py:15-126` & `packages/capstone-agent/src/capstone_agent/pi_delegation.py:954-959`：持全局 `self.lock` 拼装多 GB 分块且按 `size_bytes * 3` 预留空间；`pi_delegation.py` 硬编码校验 `CHUNK_BYTES = 4 MiB`，调大 `upload_chunk_bytes` 会抛出 `ValueError('resource staging receipt mismatch')`。
+   - `packages/capstone-agent/src/capstone_agent/thread_materials.py:304-310` & `thread_products.py:337-386`：最高 8 MiB / 64 MiB 的过渡期全文件 `content_base64` 载荷仍在线运行。
+3. **Prompt 注入边界薄弱**
+   - `packages/capstone-agent/src/capstone_agent/thread_products.py:484`：`BEGIN/END HISTORICAL PRODUCT DATA` 定界符无转义、无随机 nonce。
+   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:1804-1834`：远端 MCP 的 `instructions`（16 KiB）与 `provider_guidance`（1 MiB）未经边界封装直接拼入 `contextFiles`。
+   - `packages/capstone-agent/src/capstone_agent/resources/general-data-gateway.mjs:162-174`：直接透传未封装的 `result_json`。
+4. **运行时高频开销与静默逻辑缺陷**
+   - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
+   - `packages/capstone-agent/src/capstone_agent/general_pi_relay.py:188-195`：每请求开启 50 Hz 轮询守护线程。
+   - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
+   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:3206`：读取大请求体前设置 `0.2s` socket timeout。
+   - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
+   - `packages/capstone-agent/src/capstone_agent/thread_worker.py:179-183`：构造的 `payload` 未传给 `_preparation_failure()`。
+   - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。
+   - `packages/capability-agent-kernel/src/capability_agent/application/runner.py:1864-1867`：`_safe_failure()` 存在 `CapabilityAgentError` 与默认分支返回同一字符串的死分支缺陷。
+5. **限流、配额、弱令牌与有副作用 GET**
+   - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
+   - `packages/capstone-agent/src/capstone_agent/hosting.py:94` 允许最短 8 字符 `operator_token`，配合公开 `GET /api/v1/demo-credential` 返回的 `HMAC-SHA256(operator_token, "capstone-public-demo-v1")` 存在离线爆破风险。
+   - `GET /api/v1/thread-access`、`/workbench-preparation` 会触发后台 worker 唤醒，`GET .../debug/.../evidence` 会在 GET 请求中写库。
+6. **前端 `capstone-app` 运行时缺陷**
+   - `packages/capstone-app/src/ThreadWorkAdapter.tsx:420-421`：`pageVisible` 变化触发 effect 清理调用 `store.dispose()` 销毁订阅，与跳过 `store.load()` 的缓存语义冲突。
+   - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：在 JSX render 阶段调用 `getBoundingClientRect()`；`WorkspaceLiveEntry` 与子入口重复请求 `readThreadAccess`；跨组件依赖 6 个无类型 `window` 自定义事件。
+   - `packages/capstone-app/src/api.ts:204` 与 `packages/capstone-app/src/threadHttpTransport.ts:848`：SSE 行解析仅用 `.find(line => line.startsWith('data: '))`，丢失多行 `data:` 与无空格 `data:` 帧；`watchDebugDiagnosis`（`L345`）的 `setTimeout` 未绑定 `AbortSignal`。
+   - 65 处 `<button>` 省略 `type="button"`。
+7. **架构层边界清理**
+   - `capstone-agent` 中硬编码业务与网关前缀：`hosted_validation.py:26-60`、`catalog.py:13-66`、`artifacts.py:183-184`、`worker.py:42-43`、`resource_installation.py:61-217`、`professional_resources.py:23-34`、`gateway_model_artifact.py:156-236`、`data_gateway_mcp.py:214-802`（以及散落 8 个文件的 `data_gateway_` 前缀特判）。
+   - `packages/pandapower-application/src/pandapower_application/hosted.py:27-29` 与 `packages/pypsa-agent/src/pypsa_agent/hosted.py:25-33` 绕过 Domain Pack 直接导入 Authority，漏写 `pyproject.toml` 依赖并硬编码 `Path(__file__).resolve().parents[4]`。
+
+---
+
+### 3. P2 / P3（模块拆解、CI/Docker 加固与测试治理）
+
+1. **超大 God 文件拆解与重复消除**
+   - 后端：`thread_service.py`（6,471 行，抽离纯状态机消除 `PostgresThreadService` 2,811 行与 `InMemoryThreadService` 1,683 行已产生的 7 个方法漂移）、`general_pi_server.py`（3,370 行）、`runner.py`（2,363 行，12 个 `_Legacy*` 适配器与 28 参构造）、`host_api.py`（1,614 行，单闭包 1,558 行 `create_host_app`）；为 Kernel 增加标准子进程 Authority 基类降低 PyPSA 等 Domain Pack 70%+ 复制粘贴；清理 `IntentRuntimeFactory` 遗留路径。
+   - 前端：`packages/capstone-app/src/`（410 文件平铺无子目录，含 1,950 行 `CapstoneAssistantThread.tsx`、1,351 行 `ThreadWorkAdapter.tsx`、1,257 行 `threadProjectionStore.ts`、941 行 `threadHttpTransport.ts`）；对 `/old`（含正则 `ReportDocument`）与 `ThreadFixtureApp.tsx` 做 `React.lazy` 路由拆包；清理漂移的 `pnpm-lock.yaml`。
+   - 冗余资产：`packages/pi-grid-tools`（生产零引用但仍入构建）、`model-request-capture.mjs` 与 `research-tools.mjs` 在 `pi-capability-tools/src/` 与 `capstone-agent/resources/` 间逐字重复、本地 `packages/grid-agent`（373 MB 未跟踪缓存目录）、`docs/` 下大二进制文件（`docs/用户手册 (2).pdf` 5.36 MB、`tools/presentation-templates/state-grid.pptx` 4.76 MB、`capstone-science-hero.png` 2.05 MB）。
+2. **容器、CI 与静态规范加固**
+   - `packages/capstone-app/Caddyfile` 与 `deploy/dev-trial/Caddyfile` 补齐 `CSP` 策略；`packages/capstone-app/Dockerfile` 锁定镜像 digest 与非 root 运行；`deploy/general-pi.Dockerfile`（当前 root 运行、高 capability、`COPY` ~135 文件）与主 `Dockerfile`（打入 `validation/`、`tools/`、`git` 与 4 套 `.venv`）瘦身及最小权限化；同步更新过时的 `deploy/cloud-run/deploy.example.sh`。
+   - `.github/workflows/verify.yml`：Action 改为 SHA 锁定，补 `persist-credentials: false`，将 48 个硬编码 gate 改为声明式配置。
+   - 引入 Ruff（Python）与 Biome/ESLint（TS/JS）消除半压缩单行风格；`make check-types` 补充 `pyrightconfig.validation.json`，并分批清理 `pandapower-application` 既有的 144 项 Pyright 错误。
+3. **测试质量与既有基线债**
+   - 修复 `packages/capstone-agent/tests/test_main_chain_context.py` 中 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs` 的既有 `dev` 失败（因 `thread_work.py:573-574` `start_goal` 改为 `goal_plan_pending=True, status='ready'`）。
+   - 在真实 PostgreSQL（`CAPSTONE_TEST_DATABASE_URL`）环境运行被跳过的 66+ Postgres 用例与第 2 批新增并发锁序测试；在 Linux 容器运行 `CAPSTONE_GENERAL_NATIVE_TESTS=1` 实测 `test_general_pi_native.py`。
+   - 清理 48 个依赖固定 `sleep`/`setTimeout` 的测试文件（改为 `threading.Event` / `vi.useFakeTimers()`），并为主应用 `capstone-app` 补充 Playwright E2E 与 `@axe-core` 测试。
+
+---
+
+## 四、下一会话接续指南
+
+### 1. 建议的后续修复批次划分
+- **第 3 批（P0 剩余收口）**：`CAPSTONE_THREAD_OPEN_ACCESS` 与 `CAPSTONE_PUBLIC_DEMO` 权限边界 + 工作区授权检验 + `/health/ready` 鉴权 + `tool-composition-worker.mjs` JS/Python 沙箱收紧 + 停止吞掉 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 必需持久化与错误级审计异常 + `trajectory/service.py` 内容哈希校验 + 核实证据摘要契约及历史兼容性。
+- **第 4 批（P1 运行时稳定、数据库深层治理与前端 Bug）**：`finish_attempt` 锁外移出 Control 读 + `capstone-control` `_operations` 拆表与索引 + `execution_queue`/`general_pi_relay`/`general_pi_storage`/`general_pi_server` 轮询/超时/锁内 `rglob` + `thread_worker_capacity`/`thread_worker`/`native_hosted_worker`/`_safe_failure` 小缺陷 + 前端 `ThreadWorkAdapter`/`ThreadLiveEntry`/SSE 多行帧/`type="button"`。
+- **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 去全局锁与修 `CHUNK_BYTES` 一致性 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
+- **第 6 批（结构重构、层边界还原与 CI/Docker 现代化）**：God 文件拆解、双状态机合并、`capstone-agent` 去领域硬编码、PyPSA Pack 去重、`Dockerfile`/`verify.yml`/Linter 治理。
+
+### 2. 本地测试与运行环境注意事项
+- **整理提交当前第 1、2 批修复时**：务必不要 `git add docs/status/RESUME-NEXT-SESSION.md`；建议将当前代码改动与本交接文档按实际需要分批暂存，并在提交后按真实 PostgreSQL / Linux 环境补跑被跳过用例。
+- **`uv` 离线缓存**：在 macOS 受限环境中运行 `uv` 时请带 `UV_CACHE_DIR=/tmp/uv-cache uv run --offline --project <pkg> ...`；`grid-simulator` 请使用 `python -m pytest`。
+- **macOS 沙箱边界**：`pandapower-domain-pack`、`capability-agent-kernel`、`test_delegated_runtime.py`、`test_general_pi_executor.py`、`test_general_pi_server.py` 与 `test_domain_execution_lifecycle.py` 因涉及从根目录向下的 `O_NOFOLLOW` 文件打开或 `127.0.0.1` 回环监听，在受限 macOS 沙箱内运行会报假阴性失败，需要在非沙箱下执行验证。
