@@ -152,7 +152,7 @@ def checked_review(value):
     if (not isinstance(source,dict) or set(source)!={'digest','plan_revision','tasks'}
             or not isinstance(source['digest'],str) or re.fullmatch(r'[0-9a-f]{64}',source['digest']) is None
             or type(source['plan_revision']) is not int or source['plan_revision']<1
-            or not isinstance(source['tasks'],list) or not 1<=len(source['tasks'])<=64):
+            or not isinstance(source['tasks'],list) or len(source['tasks'])>64):
         raise ValueError('invalid Mission review boundary')
     if any(not isinstance(task,dict) for task in source['tasks']):
         raise ValueError('invalid Mission review Task projection')
