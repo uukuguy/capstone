@@ -295,6 +295,7 @@ def test_service_terminal_commits_continuation_with_attempt(goal, with_product):
 
 @pytest.mark.parametrize('confirmed', [True, False])
 @pytest.mark.parametrize('error_code, stage', [('intent_deadline_exceeded', 'preparation'),
+                                               ('intent_recognition_failed', 'preparation'),
                                                ('native_launch_not_started', 'execution')])
 def test_goal_retries_preparation_once_if_execution_did_not_start(confirmed, error_code, stage):
     from capstone_agent.goal_continuation import drain_goal_continuations

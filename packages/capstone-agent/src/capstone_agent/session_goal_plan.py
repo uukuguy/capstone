@@ -427,7 +427,8 @@ def retry_unstarted_step(work, attempt_id, payload):
     code = payload.get('error_code')
     if (outcome.get('execution_state') != 'confirmed_not_started'
             or not (code == 'native_launch_not_started'
-                    or (code == 'intent_deadline_exceeded' and outcome.get('stage') == 'preparation'))):
+                    or (code in ('intent_deadline_exceeded', 'intent_recognition_failed')
+                        and outcome.get('stage') == 'preparation'))):
         return False
     goal, plan = work['goal_mode'], work['goal_plan']
     index = plan.get('step_index', 0)
