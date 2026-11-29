@@ -158,7 +158,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
      - pandapower 专用路径复核：`analysis_turns.py` 在写正式答案之前执行 `validate_submission`，拒绝未获准或无法验证的声明引用。提交后的审计保留诊断；回调也可以报告证据与结果关联不一致。该诊断与写入失败的触发条件不同。`tests/analysis/test_turns.py` 共 14 项通过，覆盖写入失败、引用拒绝和审计诊断保存。正文引用与结构化声明之间的一致性仍需单独验证。
      - `trajectory/service.py` 的历史回放原先按文件名匹配摘要。PR #339 按 v0.2 写入端校验实际载荷，并刷新投影缓存版本。覆盖轨迹 API 的本地测试共 330 项通过。
      - 网络事实证据复核（dev `b967bee5`）：`operations._persist_network_fact` 对紧凑 JSON 的 UTF-8 字节计算 SHA-256 并保存；`evidence.get` 读取保存的文本、核验摘要，再解析 JSON。使用相同字段的不同键序实测得到不同摘要。保留当前写入格式，以便同一输入继续生成原有引用。若将来要求按字段语义去重，需另行设计版本与历史读取兼容。该结论限于网络事实证据。运行 `packages/grid-simulator/tests/test_network_evidence.py`，3 项通过，覆盖写后读取、写入失败与未知引用。
-     - `domain_tools.py` 物理 `gridctl` 工作目录仍按 `work_scope`/`sha256(model)` 共享（第 2 批已在 `PandapowerToolService` 内存/调用层隔离跨任务引用，但仍建议补充按 `task_id/attempt_id` 隔离物理工作目录）。
+     - pandapower 工作目录复核（dev `4cecbd24`）：Application 按已校验的模型绑定或宿主冻结的 Work 标识选择 Authority 目录，保证跨尝试读取既有产物；无管理绑定时使用任务标识。Domain Pack 在每个任务的 SQLite 账本中按工作目录保存已获准的引用。3 项定向测试通过：同模型任务复用目录、同一 Work 跨尝试复用目录、服务重启后原任务可读取结果且其他任务的未授权引用被拒绝。最后一项使用测试执行器，仅覆盖语义工具入口。独立进程的文件访问权限仍待核实。若调整物理隔离，验收须同时覆盖已授权引用的跨尝试读取与历史产物回放。
 
 ---
 
