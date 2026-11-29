@@ -105,6 +105,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const commandStorageKey = `${namespace}.${currentId}`
   const client=useMemo(()=>new CapstoneThreadClient(transport),[transport])
   const store = useMemo(() => preparedStore??new ThreadProjectionStore(client, commandStorageKey, { protocolVersion: '2' }), [client, commandStorageKey,preparedStore])
+  useEffect(() => () => store.dispose(), [store])
   const [projection, setProjection] = useState(store.state)
   const [pageVisible,setPageVisible]=useState(()=>document.visibilityState!=='hidden')
   useEffect(()=>{
@@ -417,7 +418,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       }
     }
     void connect()
-    return () => { live = false; controller.abort(); if (timer) clearTimeout(timer); unsubscribe(); store.dispose() }
+    return () => { live = false; controller.abort(); if (timer) clearTimeout(timer); unsubscribe() }
   }, [store, currentId, reload,pageVisible])
   function selectWork(target: string) {
     if (pending || writing.current) return
