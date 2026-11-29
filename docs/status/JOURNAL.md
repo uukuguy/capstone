@@ -8720,3 +8720,5 @@ check passed. No CI, integration or remote deployment performed.
 - Goal 续跑目录、PyPSA 权威交接、Mission 人工待决、Grid 证据隔离已合入 dev [71d84583, 77597ad0, be001635, b2c2fa51]。
 
 - PR332 数据库生命周期修复合入 dev [652c6cf9]。PR334 两入口公开答复经 Linux 实测，macOS 门禁通过后合入 [d04cd34f, e98af99b]。
+
+- Goal 两轮恢复均采用新增口径。公开案例授权、Mission 结算锁序与 v0.2 回放修复合入 dev [8d20752e, 18175e45, 7dbd9b38]。
