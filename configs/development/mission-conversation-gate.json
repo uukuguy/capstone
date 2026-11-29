@@ -1,6 +1,10 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "mission-conversation",
+  "delegation_request_anchors": [
+    "packages/capstone-control/src/capstone_control/service.py",
+    "packages/capstone-control/tests/test_missions.py"
+  ],
   "anchors": [
     "packages/capstone-control/src/capstone_control/mission.py",
     "packages/capstone-agent/src/capstone_agent/native_mission.py"
