@@ -187,6 +187,23 @@ def test_mission_review_rebinds_executor_implementation_only(review_store, grant
     assert original.submission['_native_execution']['identity']['executor_revision'] == 'a' * 64
 
 
+def test_unstarted_review_retries_once_without_repeating_delegated_work(review_store):
+    service, _, workspace, _ = review_store
+    host, mission, _, _ = reserved_review(review_store)
+    for index in range(2):
+        assert drain_mission_reviews(service, workspace=workspace) == 1
+        claim = service.claim_attempt('retry_test', 30)
+        service.finish_attempt(claim, phase='failed', payload={'answer': 'Preparation failed',
+            'error_code': 'intent_recognition_failed',
+            'outcome': {'stage': 'preparation', 'execution_state': 'confirmed_not_started'}})
+        assert drain_mission_reviews(service, workspace=workspace) == 0
+        current = host.service.read_mission(workspace, mission['mission_id'])
+        assert current['delegations_admitted'] == 1
+        assert current['organizer']['reviews_admitted'] == index + 1
+    assert drain_mission_reviews(service, workspace=workspace) == 0
+    assert current['organizer']['suspended']
+
+
 def test_resumed_mission_review_can_follow_a_failed_organizer_attempt(review_store):
     service, thread_id, workspace, _ = review_store
     host, mission, intent, _ = reserved_review(review_store)
