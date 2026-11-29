@@ -1220,6 +1220,31 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if (target == 'dev' and not release and composition_sources.intersection(paths)
             and all(path in composition_files or _control_path(path) for path in paths)):
         return 'tool-composition'
+    paged_export_files = {
+        'packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py',
+        'packages/capstone-agent/src/capstone_agent/general_pi_executor.py',
+        'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
+        'packages/capstone-agent/src/capstone_agent/general_pi_storage.py',
+        'packages/capstone-agent/src/capstone_agent/resources/general-sdk.mjs',
+        'packages/capstone-agent/src/capstone_agent/resources/observation-data.mjs',
+        'packages/capstone-agent/src/capstone_agent/resources/semantic-data-context.mjs',
+        'packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs',
+        'packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs',
+        'packages/capstone-agent/tests/fixtures/observation-data.test.mjs',
+        'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
+        'packages/capstone-agent/tests/test_data_gateway_mcp.py',
+        'packages/capstone-agent/tests/test_general_pi_server.py',
+        'packages/capstone-agent/tests/test_incremental_artifacts.py',
+        'packages/capstone-app/src/NativeArtifactsWorkspace.test.tsx',
+        'packages/capstone-app/src/NativeArtifactsWorkspace.tsx',
+        'packages/capstone-app/src/ThreadProductsWorkspace.tsx',
+        'packages/capstone-app/src/csvMarkdown.ts',
+        'tools/ci_scope.py', 'tools/tests/test_ci_gateway_bindings.py', '.github/workflows/verify.yml',
+    }
+    if (target == 'dev' and not release and composition_sources.intersection(paths)
+            and any(_app_path(path) for path in paths)
+            and all(path in paged_export_files or _control_path(path) for path in paths)):
+        return 'tool-composition'
     if gateway_bindings_paths(paths, deployment=gateway_bindings_deployment, startup=gateway_bindings_startup):
         return 'gateway-bindings'
     if gateway_controls_paths(paths, deployment=gateway_deployment):

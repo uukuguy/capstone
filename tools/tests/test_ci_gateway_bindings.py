@@ -197,3 +197,16 @@ def test_gateway_setup_is_scoped_and_other_gates_keep_standard_setup():
     assert 'make setup' in standard
     assert '- run: make install-pi' in workflow
     assert 'run: make doctor' in workflow
+
+
+def test_paged_export_crosses_agent_and_app_with_a_focused_gate():
+    changes = [
+        SOURCE + 'resources/tool-composition.mjs',
+        SOURCE + 'general_pi_storage.py',
+        'packages/capstone-app/src/NativeArtifactsWorkspace.tsx',
+        'docs/status/JOURNAL.md',
+    ]
+    assert classify(changes) == 'tool-composition'
+    assert classify(changes, target='main') == 'release'
+    assert classify(changes, release=True) == 'release'
+    assert classify([*changes, SOURCE + 'thread_worker.py']) != 'tool-composition'

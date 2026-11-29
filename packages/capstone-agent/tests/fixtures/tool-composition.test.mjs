@@ -14,7 +14,7 @@ test('composition reports completed dispatches across success, reuse and local f
  assert.equal(failed.details.completed_leaf_calls,1);
 }));
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createToolCompositionTool,compositionPolicy} from '../../src/capstone_agent/resources/tool-composition.mjs';
@@ -27,9 +27,9 @@ const catalog={revision:'catalog',tools:{data_gateway_read:{name:'read',inputSch
 
 test('composition advertises both call forms within a bounded model-facing schema',()=>{
  const {description,parameters}=tool('/unused',async()=>{});
- assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=2600);
+ assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=3300);
  assert.match(description,/tools\.help\(\)/);
- assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools']]);
+ assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools'],['paged_table']]);
 });
 
 for(const local of ['return {index:tools.inspect(r.ref)};',
@@ -585,4 +585,92 @@ test('abort kills a real Python descendant before the next instruction can run',
     await new Promise(resolve=>setTimeout(resolve,10));
   }
   assert.equal(active,false,'Python descendant remained active after abort');
+}));
+
+test('followPages saves each page and resumes across bounded programs',()=>fixture(async cwd=>{
+  const issued=[];
+  const t=tool(cwd,async(_name,args)=>{
+    if(!Object.hasOwn(args,'cursor'))return native({next:{tool:'read',arguments:{cursor:1}}});
+    issued.push(args.cursor);
+    return native({rows:[args.cursor],next:args.cursor<3?{tool:'read',arguments:{cursor:args.cursor+1}}:null});
+  });
+  const run=async(id,program,max_calls)=>{
+    const result=await t.execute(id,{tools:['read'],program,max_calls});
+    assert.equal(result.isError,false,result.content[0].text);
+    return JSON.parse(result.content[0].text).result;
+  };
+  const first=await run('first',`
+    const root=await tools.call('read',{});
+    const saved=[];
+    const batch=await tools.followPages({ref:root.ref,pointer:'/data/next'},'/data/next',1,
+      async page=>{saved.push(...page.data.rows);});
+    return {saved,...batch};`,2);
+  assert.deepEqual(first.saved,[1]);
+  assert.equal(first.pages,1);
+  assert.ok(first.next.ref);
+  const second=await run('second',`
+    const saved=[];
+    const batch=await tools.followPages(${JSON.stringify(first.next)},'/data/next',2,
+      async page=>{saved.push(...page.data.rows);});
+    return {saved,...batch};`,2);
+  assert.deepEqual(second,{saved:[2,3],pages:2,next:null});
+  assert.deepEqual(issued,[1,2,3]);
+}));
+
+test('followPages resumes from a host-admitted historical receipt in a new executor',()=>fixture(async cwd=>{
+  const path=join(cwd,'receipt.json');
+  const bytes=JSON.stringify({structuredContent:{status:'partial',data:{
+    next:{tool:'read',arguments:{cursor:'bound-page'}},
+  }}});
+  await writeFile(path,bytes);
+  const historical=[{tool_call_id:'saved-call',path,sha256:createHash('sha256').update(bytes).digest('hex')}];
+  const issued=[];
+  const program=`return await tools.followPages({historicalCallId:'saved-call',pointer:'/data/next'},
+    '/data/next',1,async page=>{if(page.data.rows[0]!==1)throw Error('incorrect page');});`;
+  const run=observations=>tool(cwd,async(name,args)=>{issued.push([name,args]);return native({rows:[1]});},
+    {historicalObservations:observations}).execute('restored',{tools:['read'],program});
+  assert.equal((await run([])).isError,true);
+  const restored=await run(historical);
+  assert.equal(restored.isError,false,restored.content[0].text);
+  assert.deepEqual(JSON.parse(restored.content[0].text).result,{pages:1,next:null});
+  assert.deepEqual(issued,[['data_gateway_read',{cursor:'bound-page'}]]);
+  await writeFile(path,bytes+' ');
+  const tampered=await run(historical);
+  assert.equal(tampered.isError,true);
+  assert.match(tampered.content[0].text,/digest changed/);
+  assert.equal(issued.length,1);
+}));
+
+test('paged table follows gateway partitions through the batch limit and publishes only after exhaustion',()=>fixture(async cwd=>{
+  const issued=[];
+  const t=tool(cwd,async(_name,args,{callId})=>{
+    if(!args.cursor)return native({actions:[{tool:'read',arguments:{cursor:1}},{tool:'read',arguments:{cursor:3}}]});
+    const cursor=args.cursor;
+    issued.push(cursor);
+    const response=native({rows:[{id:String(cursor)}],next:cursor===1?{tool:'read',arguments:{cursor:2}}:null});
+    response.details.tool_call_id=callId;
+    return response;
+  });
+  const plan=await t.execute('plan',{tools:['read'],program:"return (await tools.call('read',{})).ref;"});
+  const ref=JSON.parse(plan.content[0].text).result;
+  const spec={
+    name:'inventory',tool:'read',ref,actions_pointer:'/data/actions',rows_pointer:'/data/rows',
+    next_pointer:'/data/next',columns:['id'],
+    key:'id',expected_rows:3,max_pages:1,
+  };
+  const limited=await t.execute('limited',{max_calls:1,paged_table:spec});
+  assert.equal(limited.isError,true);
+  assert.match(limited.content[0].text,/page budget/);
+  assert.deepEqual(issued,[1]);
+  const manifest=JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8'));
+  assert.equal(manifest.products.length,1);
+  assert.match(manifest.products[0].path,/\/preview\.csv$/);
+  assert.equal(await readFile(join(cwd,manifest.products[0].path),'utf8'),'id\n1\n');
+  const result=await t.execute('export',{max_calls:1,paged_table:{...spec,max_pages:2}});
+  assert.equal(result.isError,false,result.content[0].text);
+  const product=JSON.parse(result.content[0].text).result;
+  assert.equal(product.rows,3);
+  assert.deepEqual(issued,[1,2,3]);
+  assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
+  assert.equal(await readFile(product.preview_path,'utf8'),'id\n1\n');
 }));

@@ -32,6 +32,15 @@ from .bounded_http_loop import run_http
 from .application_capacity import limits, initialize_capacity, current_capacity, CapacityExceeded, observe_capacity, require_capacity
 
 
+PAGED_TABLE_GUIDANCE = (
+    'For a requested complete CSV with a gateway plan that declares complete partition coverage, '
+    'use agent_tools_execute paged_table if admitted. If inactive, find agent_tools_execute through '
+    'agent_runtime_tools and activate it with agent_tool_load. paged_table is a mode of that tool. '
+    'Supply the issued plan reference, the pointer to the returned action array, row and next-action pointers, exact source '
+    'field names for columns, the source key field, and the plan row count. '
+)
+
+
 def _checked_investigation_checkpoint(event, record):
     """Bound neutral attempt-local context delivery receipts, never goal truth."""
     from .tool_execution_receipt import checked_investigation_checkpoint
@@ -636,7 +645,8 @@ class GeneralPiHost:
             from .application_capacity import require_capacity
             require_capacity('context_references', len(sources) + 1, 'direct_observation')
             observation_id = 'observation-' + str(len(sources)) + '-' + digest
-            self.storage.observation(request.task_id, observation_id, body)
+            self.storage.observation(request.task_id, observation_id, body,
+                verified_gateway_call=call_id if gateway_tool and not failed else None)
             if not failed:
                 context.admit_direct_observation(expected_ref, observation_id, digest,
                     tool_call_id=call_id, tool_name=tool_name)
@@ -696,7 +706,8 @@ class GeneralPiHost:
             from .application_capacity import require_capacity
             require_capacity('context_references', len(sources) + 1, 'graph_observation')
             observation_id = 'observation-' + str(len(sources)) + '-' + digest
-            self.storage.observation(request.task_id, observation_id, body)
+            self.storage.observation(request.task_id, observation_id, body,
+                verified_gateway_call=call_id if gateway_tool and not failed else None)
             if not failed:
                 context.admit_observation(expected_ref, observation_id, digest, action_id=action_id)
             record['research_call_hashes'][call_id] = digest
@@ -1016,14 +1027,14 @@ class GeneralPiHost:
                     body = json.dumps(event.get('result', {}), ensure_ascii=False).encode()
                     digest = sha256(body).hexdigest()
                     observation_id = 'observation-' + str(len(sources)) + '-' + digest
-                    self.storage.observation(request.task_id, observation_id, body)
                     source_kind = 'native_tool_observation'
                     metadata = {'tool_name': payload['tool_name'], 'tool_call_id': payload['tool_call_id'],
                                 'output_sha256': digest}
                     if activity:
                         metadata['activity'] = activity
                     details = event.get('result', {}).get('details', {})
-                    if payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error'):
+                    gateway_receipt = details.get('kind') == 'external_gateway_observation'
+                    if gateway_receipt or (payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error')):
                         self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
                     issued = details.get('native_research_source')
                     if request.research_binding is not None and isinstance(issued, dict):
@@ -1053,8 +1064,7 @@ class GeneralPiHost:
                                 raise ValueError('graph observation has no host context')
                             context.admit_observation(expected_ref, observation_id, digest,
                                 action_id=guard.action_for_call(payload['tool_call_id'], payload['tool_name']))
-                    if details.get('kind') == 'external_gateway_observation':
-                        self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
+                    if gateway_receipt:
                         source_kind = 'external_gateway_observation'
                         metadata.update(catalog_revision=details['catalog_revision'],
                             tool_schema_sha256=details['tool_schema_sha256'], gateway_output_sha256=details['output_sha256'])
@@ -1078,6 +1088,9 @@ class GeneralPiHost:
                         source_kind = 'external_mcp_observation'
                         metadata.update(descriptor_sha256=details['descriptor_sha256'],
                             tool_schema_sha256=details['tool_schema_sha256'], mcp_output_sha256=details['output_sha256'])
+                    self.storage.observation(request.task_id, observation_id, body,
+                        verified_gateway_call=payload['tool_call_id'] if source_kind == 'external_gateway_observation'
+                        and not payload.get('is_error') else None)
                     sources.append({'source_id': observation_id, 'task_id': request.task_id,
                         'parent_attempt_id': request.parent_attempt_id, 'kind': source_kind, 'metadata': metadata})
             elif kind == 'message_update':
@@ -1594,6 +1607,7 @@ class NativeTaskRunner:
                           'input': task_input, 'taskId': request.task_id, 'skillName': None, 'settings': {}, 'allowedSkills': [],
                           'contextFiles': [], 'mcp': None, 'inventoryOnly': inventory_only,
                           'context': context, 'instructionLimit': limits.native_instruction_count,
+                          'artifactFileBytes': limits.artifact_file_bytes,
                           'deadlineAt': int((time.time() + request.timeout_seconds) * 1000),
                           'adapter_sha256': sha256(b''.join((Path(__file__).parent / name).read_bytes()
                               for name in ('bounded_mcp.py', 'native_mission.py', 'resources/mission-tools.mjs', 'resources/general-sdk.mjs', 'resources/general-mcp.mjs', 'resources/managed-resource-tools.mjs'))).hexdigest()}
@@ -1828,6 +1842,7 @@ class NativeTaskRunner:
                         'Search only for tools not already known from the current menu or observed publication. '
                         'Use agent_tool_load only to activate inactive tools for direct model calls on the next turn. '
                         'Composition programs select admitted names independently of menu activation; tools.describe reads their exact frozen contracts without an upstream call. '
+                        f'{PAGED_TABLE_GUIDANCE}'
                         'For an inventory request, use summary/default arguments and answer from the returned list; do not expand into unrelated investigations or operations. '
                         'Use the current published tool descriptions and schemas to determine prerequisites and valid combinations; do not assume a fixed discovery or execution sequence. '
                         'For a complex question, use this connected gateway capability snapshot to decompose it into supported actions before choosing execution calls. Read relevant published usage, prerequisites, output types and composition constraints through discovery and exact contracts. Revise the decomposition after observations; do not send the whole question straight to a generic query merely because it is complex. Missing capability metadata remains unknown. Simple questions need no separate planning stage. '
@@ -2132,6 +2147,7 @@ class NativeTaskRunner:
                             'Use bounded reads and reuse saved observations for analysis and reports. Preserve source '
                             'identity, coverage, units and gaps. A view definition and query result have different scopes. '
                             'Use returned references and cursors unchanged with their originating operation and arguments. '
+                           f'{PAGED_TABLE_GUIDANCE}'
                             'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
                             'and reconcile the original call before retrying. If a dependency fails, keep independent '
                             'work and available results. The current grant and contract govern every call.'

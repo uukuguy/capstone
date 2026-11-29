@@ -3,7 +3,7 @@ import {resolve,join,sep,relative} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {observationRecordPointer as pointer,ObservationPointerError as MissingSourceField} from './observed-action.mjs';
 const manifestUpdates=new Map();
-export async function appendProduct(cwd,product){
+export async function appendProduct(cwd,product,{idempotent=false}={}){
   const key=await realpath(cwd),previous=manifestUpdates.get(key)??Promise.resolve();
   const update=previous.catch(()=>{}).then(async()=>{
     const manifestPath=join(key,'.capstone-products.json');let manifest={schema:'capstone-workspace-products/1',products:[]};
@@ -12,6 +12,7 @@ export async function appendProduct(cwd,product){
       manifest=JSON.parse(await readFile(manifestPath,'utf8'));
     }catch(e){if(e.code!=='ENOENT')throw e;}
     if(!Array.isArray(manifest.products))throw Error('Invalid product manifest');
+    if(idempotent&&manifest.products.some(item=>item.path===product.path&&item.role===product.role))return;
     manifest.products.push(product);
     const temporary=join(key,`.capstone-products.${randomUUID()}.tmp`);
     await writeFile(temporary,JSON.stringify(manifest),{flag:'wx'});await rename(temporary,manifestPath);

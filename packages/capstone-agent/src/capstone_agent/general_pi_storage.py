@@ -47,22 +47,24 @@ class GeneralPiStorage:
             path.chmod(0o700)
         sync_directory(root)
 
-    def _write(self, path: Path, data: bytes) -> None:
+    def _write(self, path: Path, data: bytes, *, locator: tuple[Path, bytes] | None = None) -> None:
         with self.lock:
             total = sum(item.stat().st_size for item in self.root.rglob('*') if item.is_file())
             current = path.stat().st_size if path.exists() else 0
-            if total - current + self._reserved_bytes + len(data) > self.max_bytes:
-                raise CapacityExceeded('native_storage_bytes', total - current + self._reserved_bytes + len(data),
-                                       self.max_bytes, 'persistence')
+            requested = total - current + self._reserved_bytes + len(data) + (len(locator[1]) if locator else 0)
+            if requested > self.max_bytes:
+                raise CapacityExceeded('native_storage_bytes', requested, self.max_bytes, 'persistence')
             path.parent.mkdir(mode=0o700, exist_ok=True)
             sync_directory(path.parent.parent)
-            temp = path.with_suffix('.tmp')
-            with temp.open('wb') as stream:
-                os.chmod(temp, 0o600)
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temp.replace(path)
+            entries = ((path, data), locator) if locator else ((path, data),)
+            for target, content in entries:
+                temp = target.with_suffix('.tmp')
+                with temp.open('wb') as stream:
+                    os.chmod(temp, 0o600)
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                temp.replace(target)
             sync_directory(path.parent)
 
     def load(self, task_id: str) -> dict | None:
@@ -81,8 +83,23 @@ class GeneralPiStorage:
                 document['captured_artifacts'] = previous['captured_artifacts']
             self._write(path, json.dumps(document, ensure_ascii=False).encode())
 
-    def observation(self, task_id: str, source_id: str, data: bytes):
-        self._write(self.root / 'observations' / task_id / (source_id + '.json'), data)
+    @staticmethod
+    def _gateway_locator(directory: Path, call_id: str) -> Path:
+        return directory / ('gateway-' + sha256(call_id.encode()).hexdigest() + '.ref')
+
+    def observation(self, task_id: str, source_id: str, data: bytes, *, verified_gateway_call: str | None = None):
+        directory = self.root / 'observations' / task_id
+        if verified_gateway_call is None:
+            self._write(directory / (source_id + '.json'), data)
+            return
+        locator = self._gateway_locator(directory, verified_gateway_call)
+        encoded = source_id.encode('ascii')
+        with self.lock:
+            previous = locator.read_bytes() if locator.exists() else None
+            if previous is not None and previous.rsplit(b'-', 1)[-1] != encoded.rsplit(b'-', 1)[-1]:
+                raise ValueError('Gateway observation call identity changed')
+            self._write(directory / (source_id + '.json'), data,
+                        locator=(locator, encoded) if previous is None else None)
 
     def selected_gateway_observation(self, *, task_id, attempt_id, call_id, tool,
                                      workspace, thread_id, binding, tool_hash):
@@ -90,7 +107,7 @@ class GeneralPiStorage:
         if not isinstance(task_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', task_id):
             return None
         receipt = self.load(task_id)
-        if not receipt or not receipt.get('result'):
+        if not receipt or receipt.get('expired'):
             return None
         request = receipt['request']
         if (request.get('parent_attempt_id') != attempt_id
@@ -98,13 +115,23 @@ class GeneralPiStorage:
                 or (request.get('business_context') or {}).get('workspace_id') != thread_id
                 or (request.get('native_context') or {}).get('gateway_binding') != binding):
             return None
-        for item in receipt['result'].get('sources', ()):
-            metadata = item.get('metadata', {})
-            source_id = item.get('source_id', '')
-            if (metadata.get('tool_call_id') != call_id or metadata.get('tool_name') != tool
-                    or not re.fullmatch(r'observation-[0-9]+-[0-9a-f]{64}', source_id)):
+        directory = self.root / 'observations' / task_id
+        try:
+            locator = self._gateway_locator(directory, call_id).read_text('ascii')
+        except FileNotFoundError:
+            locator = None
+        except (OSError, UnicodeError):
+            return None
+        if locator is None:
+            candidates = [item.get('source_id', '') for item in (receipt.get('result') or {}).get('sources', ())
+                          if item.get('metadata', {}).get('tool_call_id') == call_id
+                          and item.get('metadata', {}).get('tool_name') == tool]
+        else:
+            candidates = [locator]
+        for source_id in candidates:
+            if not re.fullmatch(r'observation-[0-9]+-[0-9a-f]{64}', source_id):
                 continue
-            path = self.root / 'observations' / task_id / (source_id + '.json')
+            path = directory / (source_id + '.json')
             try:
                 with path.open('rb') as stream:
                     body = stream.read(limits.native_context_bytes + 1)
@@ -114,7 +141,8 @@ class GeneralPiStorage:
                 result = json.loads(body)
                 details = result['details']
                 raw = result['content'][0]['text']
-                if (details.get('kind') == 'external_gateway_observation'
+                if (result.get('isError') is not True
+                        and details.get('kind') == 'external_gateway_observation'
                         and details.get('task_id') == task_id
                         and details.get('parent_attempt_id') == attempt_id
                         and details.get('tool_call_id') == call_id and details.get('tool') == tool

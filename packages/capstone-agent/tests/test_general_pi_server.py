@@ -382,6 +382,8 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
     assert 'scope.executed true means the statement was cancelled' not in gateway_context
     assert 'When no next action is returned, select the next operation from the current published contract' in gateway_context
     assert 'A successful tool call does not prove that its job succeeded' in gateway_context
+    assert 'complete partition coverage, use agent_tools_execute paged_table if admitted' in gateway_context
+    assert 'agent_runtime_tools and activate it with agent_tool_load' in gateway_context
     assert 'use this connected gateway capability snapshot to decompose' in gateway_context
     assert 'Missing capability metadata remains unknown' in gateway_context
     assert 'Structured table queries are also a fallback' not in gateway_context
@@ -1847,7 +1849,8 @@ def test_admission_uses_bound_gateway_catalog_instead_of_default(tmp_path, monke
     assert bindings == [('selected', 'bound-instance')]
 
 
-def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp_path):
+@pytest.mark.parametrize('terminal', [False, True])
+def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp_path, terminal):
     import json
     from hashlib import sha256
     from capstone_agent.general_pi_storage import GeneralPiStorage
@@ -1863,14 +1866,22 @@ def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp
     body = json.dumps({'details': details, 'content': [{'type': 'text', 'text': raw}]}).encode()
     source_id = 'observation-0-' + sha256(body).hexdigest()
     storage = GeneralPiStorage(tmp_path)
-    storage.observation(task, source_id, body)
-    storage.save({'task_id': task, 'parent_attempt_id': attempt, 'managed_workspace': 'enterprise',
-                  'business_context': {'workspace_id': 'thread-one'}, 'native_context': {'gateway_binding': binding}},
-                 {'sources': [{'source_id': source_id, 'metadata': {'tool_call_id': call, 'tool_name': tool}}]})
+    request = {'task_id': task, 'parent_attempt_id': attempt, 'managed_workspace': 'enterprise',
+               'business_context': {'workspace_id': 'thread-one'}, 'native_context': {'gateway_binding': binding}}
+    if terminal:
+        storage.save(request, {'sources': [{'source_id': source_id,
+            'metadata': {'tool_call_id': call, 'tool_name': tool}}]})
+        storage.observation(task, source_id, body)
+    else:
+        storage.save(request, None)
+        storage.observation(task, source_id, body, verified_gateway_call=call)
     reopened = GeneralPiStorage(tmp_path)
     assert reopened.selected_gateway_observation(**scope) == raw
     for key, value in [('workspace', 'other'), ('thread_id', 'other'), ('attempt_id', 'other'),
-                       ('call_id', 'other'), ('tool_hash', 'other'), ('binding', {})]:
+                       ('call_id', 'other'), ('tool', 'other'), ('tool_hash', 'other'), ('binding', {})]:
         assert reopened.selected_gateway_observation(**{**scope, key: value}) is None
+    if not terminal:
+        reopened.save(request, {'status': 'failed', 'sources': []})
+        assert reopened.selected_gateway_observation(**scope) == raw
     storage.observation(task, source_id, b'corrupt')
     assert reopened.selected_gateway_observation(**scope) is None

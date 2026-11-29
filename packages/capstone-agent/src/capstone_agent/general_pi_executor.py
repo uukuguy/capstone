@@ -172,6 +172,12 @@ def collect_artifacts(workspace: Path, task_id: str, parent_attempt_id: str, *, 
                 or any(part.is_symlink() for part in [path, *path.parents] if part != workspace.parent)
                 or not path.resolve().is_relative_to(workspace.resolve())):
             continue
+        # Live captures preserve explicitly published tables. Unregistered
+        # CSV/TSV files can be append targets until the final collection.
+        if unchanged is not None and relative.suffix.lower() in {'.csv', '.tsv'}:
+            name = relative.as_posix()
+            if name not in roles or name in unchanged:
+                continue
         mode = path.lstat()
         if not stat.S_ISREG(mode.st_mode):
             continue

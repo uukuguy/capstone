@@ -732,6 +732,12 @@ class DataGatewayMcp:
                 _meta=types.RequestParams.Meta.model_validate(request_metadata)))), types.CallToolResult)
 
     async def _validate_slice_window(self, connection, catalog, arguments):
+        if 'page_ref' in arguments:
+            if (set(arguments) != {'slice_view_id', 'page_ref'} or
+                    not all(isinstance(value, str) and value for value in arguments.values())):
+                raise GatewayError('gateway_arguments_invalid')
+            # The gateway checks the opaque cursor's view and source revision.
+            return
         describe = self.policy['namespace'] + 'describe_slice_view'
         if describe not in catalog['tools']:
             return

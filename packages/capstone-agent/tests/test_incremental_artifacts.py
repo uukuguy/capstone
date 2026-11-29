@@ -186,3 +186,34 @@ def test_running_capture_rejects_foreign_identity_and_completion_claims(change):
     elif change == 'identity':event['executor_identity'] = {'engine':'other'}
     else:event['artifact']['metadata']['delivery_status'] = 'completed'
     with pytest.raises(ValueError):project_native_artifact_capture(claim(), request, event)
+
+
+def test_incremental_capture_leaves_unregistered_csv_until_final_collection(tmp_path):
+    from capstone_agent.general_pi_executor import collect_artifacts
+    out = tmp_path / 'out'
+    out.mkdir()
+    csv = out / 'data.csv'
+    csv.write_text('id\n1\n')
+    assert collect_artifacts(tmp_path, 'task_csv', 'attempt_csv', unchanged={}) == []
+    csv.write_text('id\n1\n2\n')
+    assert collect_artifacts(tmp_path, 'task_csv', 'attempt_csv', unchanged={}) == []
+    artifacts = collect_artifacts(tmp_path, 'task_csv', 'attempt_csv')
+    assert [item['metadata']['path'] for item in artifacts] == ['out/data.csv']
+
+
+def test_registered_csv_keeps_one_live_checkpoint_and_final_bytes(tmp_path):
+    from capstone_agent.general_pi_executor import collect_artifacts
+    import json
+    csv = tmp_path / 'rows.csv'
+    csv.write_text('id\n1\n')
+    (tmp_path / '.capstone-products.json').write_text(json.dumps({
+        'schema': 'capstone-workspace-products/1',
+        'products': [{'path': 'rows.csv', 'role': 'primary'}],
+    }))
+    stamps = {}
+    live = collect_artifacts(tmp_path, 'task_csv', 'attempt_csv', unchanged={}, fingerprints=stamps)
+    assert len(live) == 1
+    csv.write_text('id\n1\n2\n')
+    assert collect_artifacts(tmp_path, 'task_csv', 'attempt_csv', unchanged=stamps) == []
+    final = collect_artifacts(tmp_path, 'task_csv', 'attempt_csv')
+    assert len(final) == 1 and final[0]['artifact_id'] != live[0]['artifact_id']
