@@ -1,6 +1,20 @@
+from unittest.mock import Mock
+
 import pytest
 
-from capstone_agent.session_goal_plan import parse_goal_plan
+from capstone_agent.session_goal_plan import _request_with_transport_retry, parse_goal_plan
+
+
+def test_transport_retry_preserves_last_failure_and_stops_on_validation_errors():
+    request = Mock(side_effect=[TimeoutError(), TimeoutError(), TimeoutError('last request')])
+    with pytest.raises(TimeoutError, match='last request'):
+        _request_with_transport_retry(request)
+    assert request.call_count == 3
+
+    invalid = Mock(side_effect=ValueError('invalid proposal'))
+    with pytest.raises(ValueError, match='invalid proposal'):
+        _request_with_transport_retry(invalid)
+    invalid.assert_called_once_with()
 
 
 def proposal():
