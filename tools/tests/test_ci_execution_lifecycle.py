@@ -90,9 +90,8 @@ def test_joint_development_diff_uses_its_named_direct_consumer_gate():
     if ANCHOR not in paths:
         pytest.skip('This checkout has no lifecycle development diff')
     assert execution_lifecycle_deployment_diff(paths, base, 'HEAD')
-    # Report, session and UI consumers have an explicit manifest and executable
-    # workflow step; recipe acceptance alone never grants source coverage.
-    assert 'tools/native_report.py' in paths
+    # Queue-only changes and changes with a report consumer use the same gate.
+    assert classify([ANCHOR, 'tools/native_report.py']) == 'execution-lifecycle'
     assert classify(paths, execution_lifecycle_deployment=True) == 'execution-lifecycle'
     if {'compose.yaml', 'deploy/general-pi.Dockerfile'} & set(paths):
         assert classify(paths) != 'execution-lifecycle'
