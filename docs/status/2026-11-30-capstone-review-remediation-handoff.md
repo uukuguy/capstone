@@ -157,7 +157,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
      - Kernel 复核（dev `18175e45`）：`test_turns.py` 与 `test_failure_isolation.py` 共 59 项通过。缺少必需证据会拒绝提交；答案或上下文写入失败会回滚；必需完成事件写入失败会返回失败。答案已提交后，轨迹观察器失败会保留正式答案并记录诊断；报告发布失败有独立的不可用状态。将这些路径统一改为致命错误会破坏已验证契约。pandapower 专用的 `analysis_turns.py` 审计诊断及其调用方仍需逐项核对。
      - pandapower 专用路径复核：`analysis_turns.py` 在写正式答案之前执行 `validate_submission`，拒绝未获准或无法验证的声明引用。提交后的审计保留诊断；回调也可以报告证据与结果关联不一致。该诊断与写入失败的触发条件不同。`tests/analysis/test_turns.py` 共 14 项通过，覆盖写入失败、引用拒绝和审计诊断保存。正文引用与结构化声明之间的一致性仍需单独验证。
      - `trajectory/service.py` 的历史回放原先按文件名匹配摘要。PR #339 按 v0.2 写入端校验实际载荷，并刷新投影缓存版本。覆盖轨迹 API 的本地测试共 330 项通过。
-     - `grid-simulator/evidence.py` 序列化保留键插入顺序。应先确认摘要是否要求忽略键序，并核实历史引用兼容性，再决定是否引入版本化规范。
+     - 网络事实证据复核（dev `b967bee5`）：`operations._persist_network_fact` 对紧凑 JSON 的 UTF-8 字节计算 SHA-256 并保存；`evidence.get` 读取保存的文本、核验摘要，再解析 JSON。使用相同字段的不同键序实测得到不同摘要。保留当前写入格式，以便同一输入继续生成原有引用。若将来要求按字段语义去重，需另行设计版本与历史读取兼容。该结论限于网络事实证据。运行 `packages/grid-simulator/tests/test_network_evidence.py`，3 项通过，覆盖写后读取、写入失败与未知引用。
      - `domain_tools.py` 物理 `gridctl` 工作目录仍按 `work_scope`/`sha256(model)` 共享（第 2 批已在 `PandapowerToolService` 内存/调用层隔离跨任务引用，但仍建议补充按 `task_id/attempt_id` 隔离物理工作目录）。
 
 ---
