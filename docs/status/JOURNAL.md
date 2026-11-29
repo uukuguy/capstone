@@ -8706,3 +8706,5 @@ check passed. No CI, integration or remote deployment performed.
 - 08:03 分页导出 57 项及成果面板 15 项定向检查通过 [d9a0234b]。
 
 - 08:06 全工作台门禁类型检查失败；分页导出改用定向门禁，本地 Python 255 项通过、32 项跳过。
+
+- 08:11 PR319 定向 macOS CI 通过，分页导出合入 dev [ecf33b5c]。
