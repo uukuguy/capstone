@@ -373,10 +373,15 @@ jobs:
           uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/test_gateway_connections*.py packages/capstone-agent/tests/test_general_pi_server.py packages/capstone-agent/tests/test_general_pi_native.py packages/capstone-agent/tests/test_pi_delegation.py packages/capstone-agent/tests/test_host_api.py packages/capstone-agent/tests/test_thread_http_api.py packages/capstone-agent/tests/test_network_policy_http.py packages/capstone-agent/tests/test_native_network_policy.py packages/capstone-agent/tests/test_grid_source_http.py packages/capstone-agent/tests/test_grid_electrical_view.py packages/capstone-agent/tests/test_thread_input_catalog.py tools/tests/test_host_runtime_contract.py tools/tests/test_image_layer_order.py -q
       - name: Verify native tool composition
         if: steps.scope.outputs.gate == 'tool-composition'
-        timeout-minutes: 3
+        timeout-minutes: 6
         run: |
           PYTHONPATH=. uv run --project packages/capstone-agent pytest tools/tests/test_ci_gateway_bindings.py -q
           node --test packages/capstone-agent/tests/fixtures/tool-composition.test.mjs packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs packages/capstone-agent/tests/fixtures/gateway-tool-use.test.mjs packages/capstone-agent/tests/fixtures/data-gateway-research.test.mjs
+          node --test packages/capstone-agent/tests/fixtures/observation-data.test.mjs
+          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_data_gateway_mcp.py packages/capstone-agent/tests/test_general_pi_server.py packages/capstone-agent/tests/test_incremental_artifacts.py
+          npm ci --prefix packages/capstone-app
+          npm --prefix packages/capstone-app run check
+          npm --prefix packages/capstone-app test -- src/NativeArtifactsWorkspace.test.tsx
       - name: Verify gateway bindings
         if: steps.scope.outputs.gate == 'gateway-bindings'
         timeout-minutes: 5

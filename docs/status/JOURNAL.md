@@ -8704,3 +8704,5 @@ check passed. No CI, integration or remote deployment performed.
 - 07:33 5174 已部署 CSV 自动分卷；真实回执生成三份，交付收集器均接收 [d9a0234b]。
 
 - 08:03 分页导出 57 项及成果面板 15 项定向检查通过 [d9a0234b]。
+
+- 08:06 全工作台门禁类型检查失败；分页导出改用定向门禁，本地 Python 255 项通过、32 项跳过。
