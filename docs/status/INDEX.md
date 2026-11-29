@@ -1,5 +1,7 @@
 2026-11-30 local-dev 构建来源、镜像和 Goal 回归结果见[环境台账](VERSION-CONTROL.md#环境台账)。
 
+中继租约、后台标签页及 SSE 帧修复的合入记录见[评审清单 P1](2026-11-30-capstone-review-remediation-handoff.md)。
+
 2026-11-30 原始评审、修复核销、Goal 恢复与 Mission 双次人工核对的最终验收见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
 
 2026-11-29 Goal 按证据暂停、人工查数与恢复已合入 dev。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。

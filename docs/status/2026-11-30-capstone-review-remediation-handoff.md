@@ -180,7 +180,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capstone-agent/src/capstone_agent/resources/general-data-gateway.mjs:162-174`：直接透传未封装的 `result_json`。
 4. **运行时高频开销与静默逻辑缺陷**
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
-   - `packages/capstone-agent/src/capstone_agent/general_pi_relay.py:188-195`：每请求开启 50 Hz 轮询守护线程。
+   - PR #358 合入 dev `edd8aaff`。同一中继的活动租约共享一个监视线程，按最早到期时间等待，授权轮换会唤醒监视线程。
    - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
@@ -192,9 +192,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capstone-agent/src/capstone_agent/hosting.py:94` 允许最短 8 字符 `operator_token`，配合公开 `GET /api/v1/demo-credential` 返回的 `HMAC-SHA256(operator_token, "capstone-public-demo-v1")` 存在离线爆破风险。
    - `GET /api/v1/thread-access`、`/workbench-preparation` 会触发后台 worker 唤醒，`GET .../debug/.../evidence` 会在 GET 请求中写库。
 6. **前端 `capstone-app` 运行时缺陷**
-   - `packages/capstone-app/src/ThreadWorkAdapter.tsx:420-421`：`pageVisible` 变化触发 effect 清理调用 `store.dispose()` 销毁订阅，与跳过 `store.load()` 的缓存语义冲突。
+   - PR #344 合入 dev `36efd49d`。标签页可见性变化保留 Thread 投影存储。组件卸载或更换存储时执行清理。
    - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：在 JSX render 阶段调用 `getBoundingClientRect()`；`WorkspaceLiveEntry` 与子入口重复请求 `readThreadAccess`；跨组件依赖 6 个无类型 `window` 自定义事件。
-   - `packages/capstone-app/src/api.ts:204` 与 `packages/capstone-app/src/threadHttpTransport.ts:848`：SSE 行解析仅用 `.find(line => line.startsWith('data: '))`，丢失多行 `data:` 与无空格 `data:` 帧；`watchDebugDiagnosis`（`L345`）的 `setTimeout` 未绑定 `AbortSignal`。
+   - PR #343 合入 dev `3bcad17b`。Session 和 Thread 共用 `eventFrames` 解析多行及无空格数据字段。诊断重连等待接收取消信号。
    - 65 处 `<button>` 省略 `type="button"`。
 7. **架构层边界清理**
    - `capstone-agent` 中硬编码业务与网关前缀：`hosted_validation.py:26-60`、`catalog.py:13-66`、`artifacts.py:183-184`、`worker.py:42-43`、`resource_installation.py:61-217`、`professional_resources.py:23-34`、`gateway_model_artifact.py:156-236`、`data_gateway_mcp.py:214-802`（以及散落 8 个文件的 `data_gateway_` 前缀特判）。
@@ -223,7 +223,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 ### 1. 建议的后续修复批次划分
 - **第 3 批（P0 剩余收口）**：`CAPSTONE_THREAD_OPEN_ACCESS` 与 `CAPSTONE_PUBLIC_DEMO` 权限边界 + 工作区授权检验 + `/health/ready` 鉴权 + `tool-composition-worker.mjs` JS/Python 沙箱收紧 + 停止吞掉 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 必需持久化与错误级审计异常 + `trajectory/service.py` 内容哈希校验 + 核实证据摘要契约及历史兼容性。
-- **第 4 批（P1 运行时稳定、数据库深层治理与前端 Bug）**：`finish_attempt` 锁外移出 Control 读 + `capstone-control` `_operations` 拆表与索引 + `execution_queue`/`general_pi_relay`/`general_pi_storage`/`general_pi_server` 轮询/超时/锁内 `rglob` + `thread_worker_capacity`/`thread_worker`/`native_hosted_worker`/`_safe_failure` 小缺陷 + 前端 `ThreadWorkAdapter`/`ThreadLiveEntry`/SSE 多行帧/`type="button"`。
+- **第 4 批（P1 运行时、数据库与前端）**：按上文核销记录复核剩余持锁读取、Control 幂等记录与索引、异步执行队列、存储目录扫描、worker 异常处理，以及前端布局读取、重复请求和按钮行为。
 - **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 去全局锁与修 `CHUNK_BYTES` 一致性 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
 - **第 6 批（结构重构、层边界还原与 CI/Docker 现代化）**：God 文件拆解、双状态机合并、`capstone-agent` 去领域硬编码、PyPSA Pack 去重、`Dockerfile`/`verify.yml`/Linter 治理。
 
