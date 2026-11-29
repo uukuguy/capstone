@@ -1,9 +1,12 @@
 {
   "anchors": [
+    "packages/pandapower-application/src/pandapower_application/domain_tools.py",
     "packages/capability-agent-kernel/src/capability_agent/application/turns.py",
     "packages/grid-simulator/src/grid_simulator/context_scope.py"
   ],
   "paths": [
+    "packages/pandapower-application/src/pandapower_application/domain_tools.py",
+    "packages/pandapower-application/tests/test_domain_execution_lifecycle.py",
     ".github/workflows/verify.yml",
     "configs/development/grid-artifact-admission-gate.json",
     "packages/capability-agent-kernel/src/capability_agent/application/turns.py",

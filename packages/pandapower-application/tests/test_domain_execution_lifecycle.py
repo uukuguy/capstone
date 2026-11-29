@@ -11,6 +11,8 @@ def test_application_workspace_cannot_be_replaced_by_caller(tmp_path, monkeypatc
         lambda self, document, *, workspace_id: workspaces.append(workspace_id) or {})
     service = PandapowerDomainToolService(workspace_root=tmp_path)
     service.invoke({'task_id': 'owned'}, workspace_id='other')
+    with pytest.raises(ValueError, match='admitted application management binding'):
+        service.invoke({'task_id': 'owned'}, authority_inputs=[{'owner': 'other'}])
     assert workspaces == ['owned']
 
 
