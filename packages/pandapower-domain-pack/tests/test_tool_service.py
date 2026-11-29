@@ -131,3 +131,72 @@ def test_query_delivery_keeps_returned_order_stored_units_and_evidence(tmp_path)
     assert 'p.u.' not in json.dumps(result['rows'])
     result['rows'] = [{'index': 2, 'vm_pu': 1.01, 'extra': 1}]
     assert service.query_delivery(result, arguments, Authority(), [evidence]) is None
+
+
+def test_shared_workspace_blocks_ungranted_prior_result_refs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pandapower_domain.authority import PandapowerArtifactAuthority
+
+    service = PandapowerToolService(workspace_root=tmp_path)
+    service._capabilities = {'solve': 'analysis.powerflow.ac.run', 'query': 'result.dataset.query'}
+    service._read_only = {'solve': False, 'query': True}
+    res_ref = 'result:sha256:' + 'a' * 64
+    ev_ref = 'evidence:sha256:' + 'b' * 64
+    ctx_ref = 'context:sha256:' + 'c' * 64
+    rev_ref = 'revision:sha256:' + 'd' * 64
+    calls = []
+
+    class Executor:
+        def invoke(self, capability, arguments, *, execution_observer, execution_lease=None):
+            calls.append((capability, arguments))
+            execution_observer('execution_started')
+            execution_observer('execution_ended')
+            return {'result_ref': res_ref, 'context_ref': ctx_ref, 'revision_ref': rev_ref}
+
+    service._executors['shared-ws'] = Executor()
+    monkeypatch.setattr(PandapowerArtifactAuthority, 'admit', lambda *args: SimpleNamespace(
+        context=(SimpleNamespace(reference=ctx_ref, document={'revision_ref': rev_ref}),),
+        results=(SimpleNamespace(reference=res_ref, document={}),),
+        evidence=(SimpleNamespace(reference=ev_ref, document={}),),
+    ))
+
+    # task-1 produces res_ref on shared-ws
+    first = service.invoke(
+        {'task_id': 'task-1', 'call_id': 'c1', 'name': 'solve', 'arguments': {'context_ref': ctx_ref}},
+        workspace_id='shared-ws',
+    )
+    assert first['ok'] is True
+
+    # Recreate the service as on worker restart. The host receipt survives it.
+    restarted = PandapowerToolService(workspace_root=tmp_path)
+    restarted._capabilities = service._capabilities
+    restarted._read_only = service._read_only
+    restarted._executors['shared-ws'] = Executor()
+    service = restarted
+    # task-1 can reuse its own produced ref in a later call
+    own_followup = service.invoke(
+        {'task_id': 'task-1', 'call_id': 'c2', 'name': 'query', 'arguments': {'result_ref': res_ref}},
+        workspace_id='shared-ws',
+    )
+    assert own_followup['ok'] is True
+
+    # task-2 without prior_result_refs or authority_inputs cannot touch task-1's ref on shared-ws
+    blocked = service.invoke(
+        {'task_id': 'task-2', 'call_id': 'c3', 'name': 'query', 'arguments': {'result_ref': res_ref}},
+        workspace_id='shared-ws',
+    )
+    assert blocked['ok'] is False
+    assert 'authority_references' not in blocked
+    assert len(calls) == 2
+
+    # task-2 with explicit host-frozen management.prior_result_refs succeeds
+    granted = service.invoke(
+        {
+            'task_id': 'task-2', 'call_id': 'c4', 'name': 'query',
+            'arguments': {'result_ref': res_ref},
+            'management': {'prior_result_refs': [res_ref]},
+        },
+        workspace_id='shared-ws',
+    )
+    assert granted['ok'] is True
+    assert len(calls) == 3

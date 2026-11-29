@@ -159,3 +159,43 @@ def test_context_open_reports_selected_registered_model_source(tmp_path: Path) -
     assert response.result["source"] == "pandapower.networks.case9"
     assert response.result["revision_ref"].startswith("revision:sha256:")
     assert response.result["counts"]["buses"] == 9
+
+
+def test_load_network_reads_model_artifact_once_without_toctou(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from grid_simulator.operations import _environment_describe
+    from grid_simulator.capabilities import CapabilityRegistry
+    from types import SimpleNamespace
+
+    workspace = SimulatorWorkspace(tmp_path)
+    engine = Pandapower340Engine()
+    store = ContextStore(workspace, ModelRegistry(engine))
+    opened = dispatch(_request("context.open", {"model_id": "case9"}), tmp_path)
+    assert opened.ok is True and opened.result is not None
+    context_ref = opened.result["context_ref"]
+    revision_ref = opened.result["revision_ref"]
+    artifact_path = workspace.model_artifact(revision_ref)
+
+    reads = 0
+    original_read_bytes = Path.read_bytes
+
+    def counting_read_bytes(self: Path) -> bytes:
+        nonlocal reads
+        if self == artifact_path:
+            reads += 1
+        return original_read_bytes(self)
+
+    def forbid_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self == artifact_path:
+            raise AssertionError("load_network must decode verified bytes instead of re-reading text")
+        return original_read_text(self, *args, **kwargs)
+
+    original_read_text = Path.read_text
+    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
+    monkeypatch.setattr(Path, "read_text", forbid_read_text)
+
+    net = store.load_network(context_ref)
+    assert len(net.bus) == 9
+    assert reads == 1
+
+    described = _environment_describe(CapabilityRegistry.load_packaged(), SimpleNamespace(version="3.4.9-custom"))
+    assert described["pandapower_version"] == "3.4.9-custom"

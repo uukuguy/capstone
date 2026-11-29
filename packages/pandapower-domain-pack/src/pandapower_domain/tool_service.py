@@ -7,7 +7,8 @@ import json
 import math
 import os
 import re
-from contextlib import ExitStack
+import sqlite3
+from contextlib import ExitStack, closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -63,6 +64,28 @@ class PandapowerToolService:
         self._executors: dict[str, GridctlExecutor] = {}
         self._read_only: dict[str, bool] = {}
         self._queue = source_execution_queue()
+
+    def _task_reference_database(self, task_id):
+        directory = self._receipt_root / task_id
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return directory / 'admitted-references.sqlite3'
+
+    def _record_task_refs(self, task_id, workspace_id, refs):
+        if not refs:
+            return
+        with closing(sqlite3.connect(self._task_reference_database(task_id))) as db, db:
+            db.execute('CREATE TABLE IF NOT EXISTS admitted (workspace TEXT, ref TEXT, PRIMARY KEY (workspace, ref))')
+            db.executemany('INSERT OR IGNORE INTO admitted VALUES (?, ?)', ((workspace_id, ref) for ref in refs))
+
+    def _task_has_refs(self, task_id, workspace_id, refs):
+        if not refs:
+            return True
+        path = self._task_reference_database(task_id)
+        if not path.is_file():
+            return False
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+            return all(db.execute('SELECT 1 FROM admitted WHERE workspace=? AND ref=?',
+                                  (workspace_id, ref)).fetchone() for ref in refs)
 
     def _installed(self):
         if self._profile is None:
@@ -249,6 +272,7 @@ class PandapowerToolService:
         refs = set(_argument_references(arguments))
         owned_inputs = [item for item in authority_inputs if item['authority_id'] == PandapowerArtifactAuthority.authority_id]
         referenced = {ref for ref in refs if not ref.startswith('revision:')}
+        artifact_refs = {ref for ref in referenced if ref.startswith(('result:', 'evidence:'))}
         revisions = refs - referenced
 
         def shared_refs(item):
@@ -268,6 +292,11 @@ class PandapowerToolService:
             try:
                 if linked and (delegated is None or not read_only):
                     raise ValueError('delegated authority input requires a granted read-only tool call')
+                if artifact_refs and delegated is None and workspace_id != task_id:
+                    management = document.get('management') if isinstance(document.get('management'), dict) else {}
+                    grants = set(management.get('prior_result_refs', ())) | set(management.get('prior_evidence_refs', ()))
+                    if not self._task_has_refs(task_id, workspace_id, artifact_refs - grants):
+                        raise ValueError('ungranted historical result or evidence reference')
                 if delegated is not None:
                     if not _TASK_ID.fullmatch(delegated['owner']):
                         raise ValueError('delegated authority owner is invalid')
@@ -311,6 +340,8 @@ class PandapowerToolService:
                                     and item.document.get('revision_ref') == result.get('revision_ref')):
                                 evidence[ref] = item
                     if result_refs or evidence or context_refs:
+                        if workspace_id != task_id and delegated is None:
+                            self._record_task_refs(task_id, workspace_id, result_refs | set(evidence))
                         response['authority_references'] = {
                             'authority_id': authority.authority_id,
                             'capability_id': capability,

@@ -195,7 +195,8 @@ def _checked_work_scope(value):
 def checked_management(value) -> dict:
     """The model identity or Work scope for a Domain Pack workspace."""
 
-    if (not isinstance(value, Mapping) or set(value) - {'prior_evidence_refs', 'authority_inputs'} not in ({'schema', 'model'}, {'schema', 'work_scope'})
+    if (not isinstance(value, Mapping)
+            or set(value) - {'prior_evidence_refs', 'prior_result_refs', 'authority_inputs'} not in ({'schema', 'model'}, {'schema', 'work_scope'})
             or value.get('schema') != 'capstone-structural-context/1'):
         raise ValueError('structural context is invalid')
     evidence = value.get('prior_evidence_refs', [])
@@ -203,7 +204,14 @@ def checked_management(value) -> dict:
             or any(not isinstance(ref, str) or not re.fullmatch(r'evidence:sha256:[0-9a-f]{64}', ref)
                    for ref in evidence)):
         raise ValueError('structural context is invalid')
-    prior = {'prior_evidence_refs': list(dict.fromkeys(evidence))} if evidence else {}
+    prior: dict = {'prior_evidence_refs': list(dict.fromkeys(evidence))} if evidence else {}
+    results = value.get('prior_result_refs', [])
+    if (not isinstance(results, (list, tuple)) or len(results) > 64
+            or any(not isinstance(ref, str) or not re.fullmatch(r'result:sha256:[0-9a-f]{64}', ref)
+                   for ref in results)):
+        raise ValueError('structural context is invalid')
+    if results:
+        prior['prior_result_refs'] = list(dict.fromkeys(results))
     if 'authority_inputs' in value:
         prior['authority_inputs'] = _checked_authority_inputs(value['authority_inputs'])
     if 'work_scope' in value:
@@ -222,7 +230,11 @@ def management_for(structural: Mapping | None) -> dict | None:
     checked = checked_structural_context(structural)
     evidence = list(dict.fromkeys(item['ref'] for item in checked['handles']
         if item['kind'] == 'evidence_ref' and re.fullmatch(r'evidence:sha256:[0-9a-f]{64}', item['ref'])))
-    prior = {'prior_evidence_refs': evidence} if evidence else {}
+    results = list(dict.fromkeys(item['ref'] for item in checked['handles']
+        if item['kind'] == 'result_ref' and re.fullmatch(r'result:sha256:[0-9a-f]{64}', item['ref'])))
+    prior: dict = {'prior_evidence_refs': evidence} if evidence else {}
+    if results:
+        prior['prior_result_refs'] = results
     if 'authority_inputs' in checked:
         prior['authority_inputs'] = checked['authority_inputs']
     if 'work_scope' in checked:
