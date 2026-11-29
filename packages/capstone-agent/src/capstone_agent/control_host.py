@@ -10,6 +10,7 @@ from capstone_control.store import MemoryStore, PostgresStore
 
 from .agent_delegation import AgentDelegations
 from .agent_delegation_store import MemoryDelegations, PostgresDelegations
+from .mission_origin import ActiveMissionConflict
 
 
 class ControlHost:
@@ -31,10 +32,13 @@ class ControlHost:
                 return 'partial_delivery'
             return mission['state']
 
-        return access(self.agent.threads, workspace, origin, mission_id=mission_id, claim=claim,
+        mission = access(self.agent.threads, workspace, origin, mission_id=mission_id, claim=claim,
             create=lambda: self.service.create_mission(workspace, request),
             active_missions=lambda: self.service.store.active_missions_for_thread(workspace, origin['thread_id']),
             read_state=origin_mission_state)
+        if not isinstance(mission, dict) or mission.get('mission_id') != mission_id:
+            raise InvalidTransition('Mission creation receipt is unavailable')
+        return mission
 
     def read_mission(self, workspace, mission_id, *, claim=None):
         mission = self.service.read_mission(workspace, mission_id)
@@ -61,7 +65,7 @@ class ControlHost:
 
     def command_mission(self, workspace, command, *, actor='application:trusted', claim=None,
                         validate_task_equipment=False):
-        from .mission_origin import ActiveMissionConflict, access
+        from .mission_origin import access
         mission_id = command['mission_id']
         mission = self.read_mission(workspace, mission_id, claim=claim)
         excluded_skills = () if claim is None else (claim.submission or {}).get('session_skills', {}).get('excluded', ())
@@ -266,10 +270,14 @@ class ControlHost:
 
     def _command(self, goal, kind, payload):
         operation = 'host_' + fingerprint([goal['goal_id'], goal['revision'], kind, payload])[:32]
-        return self.command_goal(goal['workspace'], {
+        receipt = self.command_goal(goal['workspace'], {
             'schema': 'capstone-control-command/1', 'operation_id': operation,
             'goal_id': goal['goal_id'], 'expected_revision': goal['revision'],
-            'kind': kind, 'payload': payload}, actor='application:saved-products')['goal']
+            'kind': kind, 'payload': payload}, actor='application:saved-products')
+        updated = receipt.get('goal') if isinstance(receipt, dict) else None
+        if not isinstance(updated, dict) or updated.get('goal_id') != goal['goal_id']:
+            raise InvalidTransition('Control command receipt is unavailable')
+        return updated
 
     def _defer_verification(self, goal, task):
         reason = 'delivery_verification_unavailable'
@@ -288,11 +296,14 @@ def configure_control(threads, *, wake=None):
     if existing is not None:
         return existing
     dsn = getattr(threads, 'dsn', None)
-    store = PostgresStore(dsn) if dsn else MemoryStore()
-    registry = PostgresDelegations(dsn) if dsn else MemoryDelegations()
     if dsn:
+        store = PostgresStore(dsn)
+        registry = PostgresDelegations(dsn)
         store.initialize()
         registry.initialize()
+    else:
+        store = MemoryStore()
+        registry = MemoryDelegations()
     def verify(workspace, product):
         from .native_artifact_projection import read_native_artifact
         threads.require_workspace(product['thread_id'], workspace)
@@ -344,7 +355,7 @@ def register_control_routes(app, *, threads, authorize, wake=None):
         except KeyError:
             raise HTTPException(404, 'control resource not found') from None
         except (Conflict, InvalidTransition) as error:
-            if getattr(error, 'code', None) == 'mission_already_active':
+            if isinstance(error, ActiveMissionConflict):
                 raise HTTPException(409, {'code': error.code, 'message': str(error),
                                           'mission_id': error.mission_id}) from None
             raise HTTPException(409, str(error)) from None

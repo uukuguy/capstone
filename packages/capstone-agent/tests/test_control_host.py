@@ -1,7 +1,7 @@
 import pytest
 
 from capstone_agent.control_host import ControlHost, register_control_routes
-from capstone_control.service import ControlService
+from capstone_control.service import ControlService, InvalidTransition
 from capstone_control.store import MemoryStore
 from test_thread_postgres import postgres_thread_service
 
@@ -45,6 +45,16 @@ class Agent:
         return {'sequence': 1, 'state': 'completed', 'summary': 'Saved', 'delivery': {
             'answer_ref': 'answer_' + request['task_id'], 'status': 'completed',
             'products': [{'file_name': name, 'sha256': 'a' * 64, 'size_bytes': 16}]}}
+
+
+@pytest.mark.parametrize('receipt', [None, {'goal': {'goal_id': 'different'}}])
+def test_maintenance_rejects_missing_or_mismatched_receipt(monkeypatch, receipt):
+    service = ControlService(MemoryStore())
+    host = ControlHost(service, Agent(), verify_product=lambda *_: None)
+    goal = service.create('enterprise', goal_request())
+    monkeypatch.setattr(host, 'command_goal', lambda *args, **kwargs: receipt)
+    with pytest.raises(InvalidTransition, match='receipt is unavailable'):
+        host._command(goal, 'delegate_next', {})
 
 
 def test_background_tick_organizes_two_stages_and_waits_for_user_acceptance():
