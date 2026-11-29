@@ -986,7 +986,11 @@ def test_executor_service_binds_identity_and_control_authorization(tmp_path):
     thread.start()
     origin = f'http://127.0.0.1:{server.server_port}'
     try:
-        assert httpx.get(origin + '/health/ready').status_code == 200
+        ready = httpx.get(origin + '/health/ready')
+        assert ready.status_code == 200 and ready.json() == {'status': 'ready'}
+        assert ready.headers['cache-control'] == 'no-store'
+        discovery = httpx.get(origin + '/health/ready', headers={'Authorization': 'Bearer host-secret'})
+        assert discovery.json() == {'identity': host.identity, 'capability': host.capability}
         assert httpx.post(origin + '/tasks', json={}).status_code == 401
         client = HttpGeneralPiExecutor(origin, identity=host.identity, capability=host.capability,
                                       control_token='host-secret')

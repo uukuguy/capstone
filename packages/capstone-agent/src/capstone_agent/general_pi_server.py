@@ -2624,6 +2624,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             data = json.dumps(document).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
+            self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -2638,6 +2639,8 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
 
         def do_GET(self):
             if self.path == '/health/ready':
+                if not self.authorized():
+                    return self.send_json(200, {'status': 'ready'})
                 return self.send_json(200, {'identity': host.identity, 'capability': host.capability})
             if not self.authorized():
                 return self.send_json(401, {'error': 'unauthorized'})
