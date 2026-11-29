@@ -1,3 +1,5 @@
+2026-11-29 Goal 按证据暂停、人工查数与恢复已合入 dev。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
+
 2026-11-29 网关分页导出经 PR319 合入 dev，定向 macOS 检查通过。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
 
 2026-11-27 根目录 dev 与 local-dev 5174 已统一。见[版本台账](VERSION-CONTROL.md#环境台账)。
