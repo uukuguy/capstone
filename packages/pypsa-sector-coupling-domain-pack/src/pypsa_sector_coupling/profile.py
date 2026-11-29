@@ -111,7 +111,7 @@ class SectorExecutor:
             ):
                 raise ValueError("handoff receipt does not authorize this sector solve")
             verify_model(self.source_workspace, self.run_id, reference)
-            passed: dict[str, object] = {"model_ref": reference}
+            passed = dict(arguments)
         request_id = f"pypsa-sector-{uuid4().hex}"
         request = {
             "protocol": "pypsa-sector-capability", "protocol_version": "1.0",
@@ -120,7 +120,8 @@ class SectorExecutor:
         try:
             completed = subprocess.run(
                 [str(self.executable), "request", "--workspace", str(self.workspace),
-                 "--source-workspace", str(self.source_workspace), "--run-id", self.run_id],
+                 "--source-workspace", str(self.source_workspace), "--run-id", self.run_id,
+                 "--handoff-ledger", str(self.workspace.parent.parent / "core" / "context-events.jsonl")],
                 input=json.dumps(request, ensure_ascii=False, separators=(",", ":")) + "\n",
                 text=True, capture_output=True, timeout=self.timeout_seconds,
                 shell=False, check=False, env=self.environment,
