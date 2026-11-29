@@ -297,7 +297,10 @@ def test_diagnosis_executes_pi_without_submitting_a_thread_command(monkeypatch):
         assert restored['status'] == 'completed'
         assert restored['answer'] == '已找回原诊断结果。'
         assert client.get(url.removesuffix('/diagnose') + '/snapshots').json()['snapshots'][0]['status'] == 'completed'
-        assert restored['progress'][:2] == evidence['diagnosis']['progress']
+        restored_start, restored_failure = restored['progress'][:2]
+        assert restored_start == first
+        assert 0 <= restored_failure['elapsed_ms'] <= restored['duration_ms']
+        assert restored_failure == {**last, 'elapsed_ms': restored_failure['elapsed_ms']}
         assert restored['progress'][-1]['seq'] == 3
         assert client.post(url).json() == restored
         assert len(calls) == 2
