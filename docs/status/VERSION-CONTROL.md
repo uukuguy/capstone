@@ -1562,7 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| local-dev-review-20261130 | 78bb6a1a | main | Goal 与 Mission 人工核对验收 | local-dev 已重建，Goal 回归通过 | 结论任务使用前序已验收文件，Goal 复核可纠正无效产物引用。[验收记录](2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
+| local-dev-review-20261130 | 631f8d59 | main | Goal 复核与 Mission 委派 | local-dev 重建通过 | Goal 有界恢复，Mission 从同一次读取组装委派。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | mission-user-decision | be001635 | main | Mission 将待决事项交还用户 | PR330 合入，macOS CI 通过 | 保留子任务回执，恢复先复盘。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-gap-decision | 17ab2217 | main | 缺口报告交付后核对待决事项 | PR326 合入，macOS CI 通过 | 保留报告，待用户决定后收口。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-final-step-merge | 625dd007 | main | Goal 末步恢复 | PR323 合入，macOS CI 通过 | 本机补数后恢复到完成并核验文件。 | shared-agent |
@@ -1858,7 +1858,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| local-dev-review-20261130 | 本机后端来源 | dev | Goal 末步校验产物引用；Mission 双次恢复后按决定派发 | 本机 Goal 完成，CSV 回读合计为 10。 |
+| local-dev-review-20261130 | 本机后端来源 | dev | Goal 保留传输错误；Mission 按同一修订委派 | API 与三个 worker 同镜像，两个 Mission 重建后均可回读。 |
 | mission-user-decision | 历史本机来源 | dev | 首轮委派说明证据需求；等待用户决定时暂停 Mission | PR330 内存与 PostgreSQL 路径通过。 |
 | goal-gap-decision | 历史开发来源 | dev | 缺口报告可独立交付；待决事项阻止结题 | PR326 真实模型复核。 |
 | goal-final-step-merge | 历史开发来源 | dev | 单步计划补数后继续执行；保留原目标验收条件 | PR323 真实会话通过。 |
@@ -2119,6 +2119,27 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 373 | 控制面按目标身份核对 Mission 创建和维护回执 | fix/control-host-receipt-contract | dev | MERGED | 合入 4792939b。 |
+| 372 | 明确 Goal 复核重试与产品上下文校验的返回路径 | fix/goal-review-contract-types | dev | MERGED | 合入 631f8d59。 |
+| 371 | Mission 从同一控制快照构建 Agent 委派请求 | fix/mission-single-delegation-snapshot | dev | MERGED | 合入 9099a1eb。 |
+| 370 | 在抽蓄执行方案中记录两次试运行的数据边界 | docs/pumped-storage-pilot-scope | dev | MERGED | 合入 28dcb7e7。 |
+| 368 | 核销评审清单中已合入的中继和 App 修复 | docs/reconcile-relay-app-review | dev | MERGED | 合入 c48fa2a6。 |
+| 366 | Report worker error types and bound slot recovery delay | fix/worker-slot-diagnostics | dev | MERGED | 合入 eede38db。 |
+| 364 | Clarify native server admission and callback contracts | fix/native-server-type-boundaries | dev | MERGED | 合入 815d6345。 |
+| 367 | 记录 Mission 显式恢复的两次真实交付 | docs/mission-explicit-resume-evidence | dev | MERGED | 合入 751ee6c6。 |
+| 365 | Recover an unstarted Mission organizer without repeating agent work | fix/mission-unstarted-review-retry | dev | MERGED | 合入 e096ec5b。 |
+| 362 | Validate delegated runtime receipts and transfer diagnostics | fix/delegated-runtime-contracts | dev | MERGED | 合入 816f5f02。 |
+| 361 | Resume Mission planning before the first task exists | fix/mission-empty-plan-resume | dev | MERGED | 合入 381a91c7。 |
+| 363 | Validate pandapower projection and authority-input contracts | fix/pandapower-projection-contract | dev | MERGED | 合入 567fc6ec。 |
+| 360 | Correct native executor mapping and range-reader contracts | fix/native-range-reader-contract | dev | MERGED | 合入 b73fb13b。 |
+| 358 | Wake relay leases on grant changes and deadlines | fix/relay-grant-notification | dev | MERGED | 合入 edd8aaff。 |
+| 359 | Record live Mission decision evidence and the pause regression | docs/mission-live-review-evidence | dev | MERGED | 合入 149a965c。 |
+| 357 | Keep a paused Mission suspended during independent instructions | fix/mission-explicit-resume | dev | MERGED | 合入 6c050b75。 |
+| 356 | Honor the native request timeout for Provider uploads | fix/relay-upload-timeout | dev | MERGED | 合入 9169ea9f。 |
+| 352 | Bind selected Mission user decisions to delegated tasks | feat/mission-decision-source | dev | MERGED | 合入 df07815d。 |
+| 354 | Correct the pandapower storage isolation review | docs/domain-workspace-review | dev | MERGED | 合入 0675712f。 |
+| 353 | Record network fact digest compatibility in remediation review | docs/review-evidence-byte-contract | dev | MERGED | 合入 4cecbd24。 |
+| 351 | Align the development overview with the verified local-dev runtime | docs/review-integrated-runtime | dev | MERGED | 合入 b967bee5。 |
 | 350 | Mission 终态验收 | docs/mission-settlement-result | dev | MERGED | 合入 78bb6a1a。 |
 | 349 | Goal 终态产物引用修复 | fix/goal-review-product-check | dev | MERGED | 合入 2d1ede56。 |
 | 348 | 双次人工恢复记录 | docs/mission-two-handoff-verification | dev | MERGED | 合入 32e18367。 |
@@ -2511,7 +2532,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建仓库 `78bb6a1a`，App 产品源码 `3a2c9942` | API 与三个 worker 同镜像 9d17f394a3e8，HTTP 就绪 200 | App http://127.0.0.1:5174/，构建记录的 repositoryRevision 为 78bb6a1a。真实 Goal 完成并下载 CSV 和报告。 |
+| local-dev | 后端构建仓库 `631f8d59`，App 报告版本 `4792939b` | API 与三个 worker 同镜像 a12574e9802d，HTTP 就绪 200 | App http://127.0.0.1:5174/ 返回 200。重建后两次 Mission 的交付记录可回读。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
