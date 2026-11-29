@@ -6,6 +6,7 @@
     "packages/capstone-agent/src/capstone_agent/native_mission.py"
   ],
   "paths": [
+    "packages/capstone-agent/tests/test_artifact_transfer_recovery.py",
     "packages/capstone-agent/src/capstone_agent/mission_decision_source.py",
     "packages/capstone-agent/tests/test_mission_decision_source.py",
     "docs/superpowers/plans/2026-11-23-execution-continuity-remediation.md",
@@ -129,5 +130,9 @@
   "decision_source_anchors": [
     "packages/capstone-agent/src/capstone_agent/mission_decision_source.py",
     "packages/capstone-agent/tests/test_mission_decision_source.py"
+  ],
+  "delegated_receipt_anchors": [
+    "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
+    "packages/capstone-agent/tests/test_artifact_transfer_recovery.py"
   ]
 }

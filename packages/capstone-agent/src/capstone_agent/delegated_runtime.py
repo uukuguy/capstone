@@ -451,7 +451,7 @@ class DelegatedRuntime:
                 'native_type': 'investigation_checkpoint' if investigation_checkpoint is not None else 'model_request_pool' if model_progress else 'llm_pool_call' if pool_progress else kind if isinstance(kind, str) else 'unknown',
                 **({'investigation_checkpoint': investigation_checkpoint} if investigation_checkpoint is not None else {}),
                 **({'model_request_pool':dict(model_request_pool)} if model_progress else {}),
-                **({'model_context_usage':dict(context_usage)} if context_progress else {}),
+                **({'model_context_usage':dict(cast(Mapping, context_usage))} if context_progress else {}),
                 **({'runtime_phase': {key: cast(Mapping, runtime_phase)[key] for key in
                     ('name', 'state', 'reason', 'elapsed_ms', 'will_retry', 'first_kept_entry_id', 'tokens_before')
                     if key in cast(Mapping, runtime_phase)}
@@ -634,7 +634,7 @@ class DelegatedRuntime:
                 except ValueError:
                     raw = None
                 report = checked_business_report(raw.get('task_state_report')) if isinstance(raw, dict) else None
-                if report is not None and isinstance(raw.get('answer'), str) and raw['answer'].strip() == bundle.answer:
+                if isinstance(raw, dict) and report is not None and isinstance(raw.get('answer'), str) and raw['answer'].strip() == bundle.answer:
                     self.task_state_report = (bundle.answer, report)
             if bundle.summary:
                 self.answer_core_bundle = (bundle.answer, bundle.summary)
@@ -723,7 +723,7 @@ class DelegatedRuntime:
                 on_event({'event_type': 'native_artifact_published', 'runtime_mode': self.runtime_mode,
                           'visibility': 'public', 'payload': {'artifact': artifact}})
             pending = retry
-            if pending:
+            if pending and control is not None:
                 if not interrupted:
                     self._emit(on_event, {'task_id': task_id,
                         'transport': {'operation': 'artifact_transfer'},
@@ -905,8 +905,12 @@ class DelegatedRuntime:
             if (claim.submission or {}).get('_mission') is not None:
                 from .control_host import configure_control
                 mission_host = configure_control(instruction_service)
-                mission_operation = lambda name, args, operation_id: mission_host.mission_operation(
-                    claim, name, args, operation_id=operation_id)
+                def apply_mission_operation(name, args, operation_id):
+                    receipt = mission_host.mission_operation(claim, name, args, operation_id=operation_id)
+                    if not isinstance(receipt, dict):
+                        raise ValueError('Mission operation did not return a receipt')
+                    return receipt
+                mission_operation = apply_mission_operation
             control = NodeControl(heartbeat, control.deadline,
                 instructions=lambda: instruction_service.peek_instructions(claim),
                 reserve_instruction=lambda identity: instruction_service.reserve_instruction(claim, identity),
