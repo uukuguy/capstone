@@ -78,10 +78,14 @@ class PandapowerDomainToolService(PandapowerToolService):
         if (topology.get('context_ref') != context_ref
                 or topology.get('revision_ref') != context['revision_ref']):
             raise ValueError('task diagram context changed')
+        branches = topology.get('branches')
+        if not isinstance(branches, list) or any(not isinstance(branch, dict)
+                or not isinstance(branch.get('id'), str) for branch in branches):
+            raise ValueError('task diagram branches are invalid')
         diagram = {'schema': 'capstone-network-diagram/1.0',
                 'model': {'id': context['model_id'], 'revision': context['revision_ref'], 'source': authority.authority_id},
                 'coordinate_system': topology['coordinate_system'], 'buses': topology['buses'],
-                'branches': topology['branches'], 'disconnections': project_base_disconnections(topology)}
+                'branches': branches, 'disconnections': project_base_disconnections(topology)}
 
         if not dataset_views:
             for call in reversed(document.get('tool_calls', ())):
@@ -110,13 +114,17 @@ class PandapowerDomainToolService(PandapowerToolService):
                     continue
                 if (ranked.get('result_ref') == reference and ranked.get('context_ref') == context_ref
                         and ranked.get('revision_ref') == context['revision_ref']):
-                    selected = [row['branch_ref'] for row in ranked['branches'][:20]]
+                    ranking = ranked.get('branches')
+                    if not isinstance(ranking, list) or any(not isinstance(row, dict)
+                            or not isinstance(row.get('branch_ref'), str) for row in ranking[:20]):
+                        continue
+                    selected = [row['branch_ref'] for row in ranking[:20]]
                     ranked_views.append((reference, result, selected))
                     break
 
         focus = []
         overlay = None
-        known = {branch['id'] for branch in topology['branches']}
+        known = {branch['id'] for branch in branches}
         for reference, result, selected in reversed(dataset_views or ranked_views):
             if result.get('revision_ref') != context['revision_ref']:
                 continue
@@ -146,9 +154,11 @@ class PandapowerDomainToolService(PandapowerToolService):
         return {'schema': 'capstone-network-view/2.0', 'ordinal': 1, 'diagram': diagram,
                 'layer': {'focus_ids': focus, 'next_focus_ids': [], 'overlay': overlay}}
 
-    def invoke(self, document: dict, *, workspace_id: str | None = None) -> dict:
+    def invoke(self, document: dict, *, workspace_id: str | None = None, authority_inputs=()) -> dict:
         # The application derives workspace ownership from the admitted document.
         del workspace_id
+        if authority_inputs:
+            raise ValueError('authority inputs require an admitted application management binding')
         from capstone_agent.structural_context import checked_management
 
         target = domain_workspace_id(document)
