@@ -8714,3 +8714,5 @@ check passed. No CI, integration or remote deployment performed.
 - 09:38 5174 实测两次暂停；修正续轮读取补充文件所需的来源 Attempt [fee2b809]。
 
 - 末步补数后可派发新指令，实测下载乘积 323 [625dd007，052e0081]。
+
+- 抽蓄缺数报告误结题；结算前核对用户待决事项，保留原回执 [502fa88b]。
