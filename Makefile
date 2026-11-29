@@ -171,7 +171,11 @@ doctor:
 
 CAPSTONE_PORT ?= 8766
 
-test: test-agent test-simulator test-tools test-capstone-agent test-model-capability-spi test-capstone-app test-capstone-client test-makefile-application test-local-rebuild test-verification-targets test-kernel test-domain-package test-generic-tools test-inventory test-pypsa test-workbench
+test: test-agent test-simulator test-tools test-capstone-agent test-capstone-control test-model-capability-spi test-capstone-app test-capstone-client test-makefile-application test-local-rebuild test-verification-targets test-kernel test-domain-package test-generic-tools test-inventory test-pypsa test-workbench
+
+.PHONY: test-capstone-control
+test-capstone-control:
+	uv run --project packages/capstone-agent pytest packages/capstone-control/tests -q
 
 .PHONY: test-model-capability-spi
 test-model-capability-spi:
@@ -243,6 +247,7 @@ test-tools: check-runtime-risk test-issue-automation
 
 check-types: check-workbench
 	uv run --project packages/pandapower-application pyright
+	npm run check --prefix packages/capstone-app
 
 check-types-validation:
 	uv run --project packages/pandapower-application pyright -p pyrightconfig.validation.json
@@ -257,7 +262,7 @@ check-iteration:
 
 # Verify the formal applications. The retired compatibility CLI suite remains
 # in check-release while its shared runtime code is moved to its owning layer.
-check-pr: check-package-boundaries check-types test-pandapower-application test-simulator test-tools test-capstone-agent test-model-capability-spi test-capstone-app test-capstone-client test-local-rebuild test-verification-targets test-kernel test-domain-package test-generic-tools test-inventory test-pypsa test-workbench test-registered-workers
+check-pr: check-package-boundaries check-types test-pandapower-application test-simulator test-tools test-capstone-agent test-capstone-control test-model-capability-spi test-capstone-app test-capstone-client test-local-rebuild test-verification-targets test-kernel test-domain-package test-generic-tools test-inventory test-pypsa test-workbench test-registered-workers
 
 test-pandapower-application:
 	uv run --project packages/pandapower-application python -m pytest packages/pandapower-application/tests --ignore=packages/pandapower-application/tests/e2e --ignore=packages/pandapower-application/tests/cli --ignore=packages/pandapower-application/tests/compat --ignore=packages/pandapower-application/tests/test_console_target.py --ignore=packages/pandapower-application/tests/contract/test_application_instantiation_baseline.py -q
