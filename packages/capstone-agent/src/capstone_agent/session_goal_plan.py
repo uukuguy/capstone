@@ -337,10 +337,9 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
                 proposal = parse_goal_proposal(response)
             except ValueError as error:
                 raise GoalReviewValidationError("goal_review_schema_invalid", str(error)) from error
-            if (proposal["disposition"] == "continue"
-                    and not set(proposal["product_refs"]) <= {*delivery.get("product_refs", ()), *prior_products}):
+            if not set(proposal["product_refs"]) <= {*delivery.get("product_refs", ()), *prior_products}:
                 raise GoalReviewValidationError("goal_review_reference_unavailable",
-                    "A continuation may select only products admitted in the current delivery or prior_saved_product_refs.")
+                    "Select only products admitted in the current delivery or prior_saved_product_refs.")
             qualify_planned_review(plan, proposal, refs, objective=goal["objective"],
                                    remaining_attempts=remaining, followups=delivery.get("followups", ()))
             if proposal["disposition"] in {"complete", "partial"}:

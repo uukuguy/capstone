@@ -277,7 +277,12 @@ def test_review_request_marks_the_next_saved_step_separately_from_final_criteria
     assert result['next_instruction'] == 'Run the benchmark.'
 
 
-def test_review_repairs_invalid_criteria_before_settlement(monkeypatch):
+@pytest.mark.parametrize(("invalid_fields", "repair"), [
+    ({"criteria": []}, "invalid Goal criterion review"),
+    ({"product_refs": ["unsaved.csv"]},
+     "Select only products admitted in the current delivery or prior_saved_product_refs."),
+])
+def test_review_repairs_invalid_closure_before_settlement(monkeypatch, invalid_fields, repair):
     import json
     from capstone_agent import session_goal_plan
 
@@ -293,14 +298,14 @@ def test_review_repairs_invalid_criteria_before_settlement(monkeypatch):
         if system.startswith("Check whether"):
             return {"waiting_reason": None}
         requests.append(json.loads(content))
-        return {**valid, "criteria": []} if len(requests) == 1 else valid
+        return {**valid, **invalid_fields} if len(requests) == 1 else valid
 
     monkeypatch.setattr(session_goal_plan, "_request_plan_model", reviewer)
     assert session_goal_plan.request_step_review(
         {"objective": "Build a benchmark."}, plan, {"product_refs": []}) == valid
     assert len(requests) == 2
     assert "repair" not in requests[0]
-    assert requests[1]["repair"] == "invalid Goal criterion review"
+    assert requests[1]["repair"] == repair
 
 
 def test_review_accepts_a_continuation_with_admitted_prior_product(monkeypatch):
