@@ -18,6 +18,22 @@ def test_native_intent_policy_is_a_file_for_a_pack_manifest(tmp_path):
     assert path.read_text(encoding='utf-8') == profile.application_policy.load()
 
 
+def test_native_intent_policy_preserves_each_profile_snapshot(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from capstone_agent.native_hosted_worker import native_intent_policy_path
+
+    def publish(text):
+        profile = SimpleNamespace(application_policy=SimpleNamespace(load=lambda: text))
+        return native_intent_policy_path(profile, tmp_path)
+
+    policies = ['first policy', '第二份策略'] * 8
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        paths = list(pool.map(publish, policies))
+    assert len(set(paths)) == 2
+    assert [path.read_text(encoding='utf-8') for path in paths] == policies
+    assert set(tmp_path.iterdir()) == set(paths)
+
+
 def test_native_recognizer_binds_each_attempt_model_selection(tmp_path, monkeypatch):
     from pathlib import Path
     from capstone_agent import native_hosted_worker, runtime, pi_intent

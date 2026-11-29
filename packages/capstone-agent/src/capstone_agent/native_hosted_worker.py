@@ -3,7 +3,9 @@
 This process has no Authority or professional model catalog. The isolated Pi
 host retains its existing private control and Provider transport boundaries.
 """
+import hashlib
 import os
+import tempfile
 import threading
 import re
 from collections.abc import Mapping
@@ -61,8 +63,17 @@ def native_intent_policy_path(profile, workspace: Path) -> Path:
         raise RuntimeError('native intent policy is unavailable')
     workspace = Path(workspace)
     workspace.mkdir(parents=True, exist_ok=True)
-    path = workspace / 'system-policy.md'
-    path.write_text(text, encoding='utf-8')
+    content = text.encode('utf-8')
+    path = workspace / f'system-policy-{hashlib.sha256(content).hexdigest()}.md'
+    if path.is_file():
+        return path
+    with tempfile.NamedTemporaryFile(dir=workspace, delete=False) as staging:
+        try:
+            staging.write(content)
+            staging.flush()
+            os.replace(staging.name, path)
+        finally:
+            Path(staging.name).unlink(missing_ok=True)
     return path
 
 
