@@ -1,0 +1,25 @@
+{
+  "anchors": [
+    "packages/capability-agent-kernel/src/capability_agent/application/turns.py",
+    "packages/grid-simulator/src/grid_simulator/context_scope.py"
+  ],
+  "paths": [
+    ".github/workflows/verify.yml",
+    "configs/development/grid-artifact-admission-gate.json",
+    "packages/capability-agent-kernel/src/capability_agent/application/turns.py",
+    "packages/capability-agent-kernel/tests/application/test_turns.py",
+    "packages/capstone-agent/src/capstone_agent/structural_context.py",
+    "packages/capstone-agent/tests/test_main_chain_context.py",
+    "packages/grid-simulator/src/grid_simulator/context_scope.py",
+    "packages/grid-simulator/src/grid_simulator/models.py",
+    "packages/grid-simulator/src/grid_simulator/operations.py",
+    "packages/grid-simulator/tests/test_context_scope.py",
+    "packages/grid-simulator/tests/test_contexts.py",
+    "packages/pandapower-domain-pack/src/pandapower_domain/answer_admission.py",
+    "packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py",
+    "packages/pandapower-domain-pack/tests/test_answer_policy.py",
+    "packages/pandapower-domain-pack/tests/test_tool_service.py",
+    "tools/ci_scope.py",
+    "tools/test_grid_artifact_admission.sh"
+  ]
+}
