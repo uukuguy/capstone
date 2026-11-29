@@ -46,8 +46,17 @@ def origin_instructions(threads, workspace, mission_id, origin, work_id, *, even
                 ORDER BY e.event_seq DESC LIMIT 16""",
                 (thread_id, work_id, mission_id, list(event_ids) or None, list(event_ids))).fetchall()
         pairs = [(threads._event_from_row(row), row['submission_snapshot']) for row in rows]
-    return [decision_source(e, s, mission_id=mission_id, origin=origin, work_id=work_id,
-                            attempt_id=e.attempt_id, event_id=e.event_id) for e, s in pairs]
+    sources = []
+    for event, submission in pairs:
+        try:
+            source = decision_source(event, submission, mission_id=mission_id, origin=origin,
+                                     work_id=work_id, attempt_id=event.attempt_id, event_id=event.event_id)
+        except ValueError:
+            if event_ids:
+                raise
+            continue
+        sources.append(source)
+    return sources
 
 
 def decision_source(event, submission, *, mission_id, origin, work_id, attempt_id, event_id):

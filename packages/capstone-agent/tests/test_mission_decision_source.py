@@ -1,9 +1,10 @@
 from hashlib import sha256
+from threading import Lock
 from types import SimpleNamespace
 
 import pytest
 
-from capstone_agent.mission_decision_source import decision_source
+from capstone_agent.mission_decision_source import decision_source, origin_instructions
 
 
 def test_only_original_user_input_from_the_bound_mission_supplies_decision_text():
@@ -23,3 +24,13 @@ def test_only_original_user_input_from_the_bound_mission_supplies_decision_text(
     for changed in ({'_mission_review': {}}, {'input': {'text': text.strip()}}):
         with pytest.raises(ValueError):
             decision_source(event, {**submission, **changed}, **identity)
+
+    legacy = SimpleNamespace(**{**vars(event), 'event_id': 'legacy', 'attempt_id': 'old'})
+    ledger = SimpleNamespace(_lock=Lock(), _events=[event, legacy],
+        _attempts={'attempt': {'submission': submission},
+                   'old': {'submission': {**submission, 'input': {}}}},
+        require_workspace=lambda *_: None)
+    scope = (ledger, 'workspace', 'mission', origin, 'work')
+    assert origin_instructions(*scope) == [result]
+    with pytest.raises(ValueError):
+        origin_instructions(*scope, event_ids=['legacy'])
