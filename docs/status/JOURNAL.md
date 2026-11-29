@@ -8674,3 +8674,33 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-27 19:01 CST — 76fec45c keeps unconfigured LLM presets selectable and validates configuration before sending.
 
 - 2026-11-27 19:51 CST — 60ead270 improves outstanding work delivery and preserves native child cancellation found in the IEEE 39 debug package.
+
+## 2026-11-28
+
+- 19:45 逐页 CSV 接受原字段名，减少模型构造主键和列映射错误 [d27c57a9]。
+
+- 19:48 指引模型从运行时目录加载分片导出，避免误查网关目录 [6bfb8ea7]。
+
+- 23:17 续页引用直接派发，省去每页查询视图详情 [e88f6311]。
+
+## 2026-11-29
+
+- 03:50 限制 CSV 中间快照并显示部分记录，避免大表导出耗尽容量 [d0ed00ca]。
+
+- 03:54 成果面板复用大表样本解码，5174 母线 CSV 显示 500 条、19 列 [3fc3cad4]。
+
+- 04:56 分页导出首批登记预览，同执行器续页沿用检查点，57 项检查通过 [a0ffe65d]。
+
+- 05:00 确认容器重启丢失导出检查点；恢复接口只读取终态回执。
+
+- 05:06 5174 重建就绪，Vivaldi 原页刷新，执行器导出源码与候选一致 [a0ffe65d]。
+
+- 06:54 已验证网关页无需终态即可按原调用读取，为重启续接保留来源 [3f0de450]。
+
+- 06:55 5174 已部署回执索引，Vivaldi 原会话可打开；自动导出恢复待联验 [3f0de450]。
+
+- 07:31 大表按交付容量自动分卷，380666 条母线回执生成三份 CSV [d9a0234b]。
+
+- 07:33 5174 已部署 CSV 自动分卷；真实回执生成三份，交付收集器均接收 [d9a0234b]。
+
+- 08:03 分页导出 57 项及成果面板 15 项定向检查通过 [d9a0234b]。
