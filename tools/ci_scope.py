@@ -1118,6 +1118,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     native_chat_paths = native_chat_sources | {
         f'packages/capstone-agent/tests/test_{name}.py'
         for name in ('general_pi_relay', 'general_pi_server', 'workbench_llm_profiles', 'relay_backpressure')}
+    policy_snapshot = {source + 'native_hosted_worker.py', agent + 'tests/test_native_session_profile.py'}
+    if policy_snapshot <= set(paths) and all(
+            path in policy_snapshot or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
+            or _control_path(path) for path in paths):
+        return 'native-chat-request'
     endpoint_anchors = {
         'packages/capstone-agent/src/capstone_agent/general_pi_relay.py',
         'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
