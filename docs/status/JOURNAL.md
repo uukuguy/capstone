@@ -8729,3 +8729,4 @@ check passed. No CI, integration or remote deployment performed.
 - df07815d：Mission 子 Goal 及交付文件保留人工决定原文；真实会话发现暂停期间可提前派工，进入 #357 修复。
 - 4cecbd24、0675712f：复核网络事实摘要与跨任务引用授权，订正评审文案。
 - 9169ea9f：Provider 上传使用配置超时，400 毫秒分段上传及流式响应通过验证。
+- 381a91c7：原会话与新会话的 Mission 均显式恢复并交付，下载正文保留人工口径。
