@@ -190,7 +190,7 @@ def test_workflow_has_scoped_setup_and_only_focused_consumers():
     standard = workflow.split('- name: Set up standard dependencies',1)[1].split('- name:',1)[0]
     assert "gate != 'execution-lifecycle'" in standard
     block = workflow.split('- name: Verify tool execution lifecycle',1)[1].split('- name:',1)[0]
-    assert 'timeout-minutes: 5' in block
+    assert 'timeout-minutes: 8' in block
     for target in ('test_execution_queue.py', 'test_domain_execution_lifecycle.py',
                    'pandapower-domain-pack/tests/test_execution.py', 'test_tool_execution_receipt.py',
                    'test_data_gateway_*.py', 'test_general_pi_server.py', 'test_delegated_runtime.py',
