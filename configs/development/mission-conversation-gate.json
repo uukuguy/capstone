@@ -134,5 +134,9 @@
   "delegated_receipt_anchors": [
     "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
     "packages/capstone-agent/tests/test_artifact_transfer_recovery.py"
+  ],
+  "review_context_anchors": [
+    "packages/capstone-agent/src/capstone_agent/native_mission.py",
+    "packages/capstone-agent/tests/test_native_mission.py"
   ]
 }
