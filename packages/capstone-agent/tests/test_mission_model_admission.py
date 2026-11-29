@@ -17,6 +17,26 @@ def task(identity='next_task', **changes):
         mode='single', max_attempts=1, **changes)
 
 
+def test_prepare_task_binds_the_selected_user_instruction(chat_store):
+    import json
+    threads, thread_id = chat_store
+    threads.set_native_executor(native_executor())
+    host = configure_control(threads)
+    host.create_mission('enterprise', request(thread_id, 'decision_binding'))
+    text = '保留缺失。\n不得跨年替代。'
+    threads.submit_command(command(threads, thread_id, 'send_message', 'record_decision', payload={'text': text}))
+    claim = threads.claim_attempt('organizer', 60)
+    current = host.mission_operation(claim, 'agent_mission_read', {}, operation_id='read')
+    selected, = current['origin_instruction_refs']
+    prepared = host.mission_operation(claim, 'agent_mission_prepare_task', {
+        'expected_revision': current['revision'], 'task': {**task(), 'origin_instruction_refs': [selected['event_id']]}
+    }, operation_id='prepare')
+    objective = prepared['mission']['tasks'][0]['objective']
+    source, = json.loads(objective.split('ledger records):\n')[1])
+    assert source['text'] == text and source['event_id'] == selected['event_id']
+    assert source['thread_id'] == thread_id and source['attempt_id'] == claim.attempt.attempt_id
+
+
 @pytest.mark.parametrize('name', ['agent_mission_prepare_task', 'agent_mission_update_plan'])
 @pytest.mark.parametrize('invalid', ['resource_kind', 'stale_revision', 'unknown_id', 'unknown_restriction'])
 def test_model_unavailable_equipment_is_recorded_without_admission(chat_store, name, invalid):

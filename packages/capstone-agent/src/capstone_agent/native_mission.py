@@ -46,6 +46,8 @@ REF = obj(dict(schema={'const': 'capstone-mission-equipment-reference/1'},
     kind={'enum': ['capability', 'resource_profile', 'resource', 'skill']}, id=IDENTITY,
     revision=dict(type='string', minLength=1, maxLength=256)))
 TASK = obj(dict(task_id=IDENTITY, objective=TEXT,
+    origin_instruction_refs=dict(type='array', items=IDENTITY, uniqueItems=True, maxItems=16,
+        description='Select origin_instruction_refs event IDs from agent_mission_read when the Task needs exact user instructions or decisions. The host binds their original text and source identities into the delegated objective.'),
     delivery_requirements=dict(type='array', items=TEXT, minItems=1, maxItems=64),
     depends_on=dict(type='array', items=IDENTITY, uniqueItems=True, maxItems=64,
         description='List required predecessor Tasks. Omit for a new independent Task or to keep saved dependencies.'),

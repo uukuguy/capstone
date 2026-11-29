@@ -21,6 +21,9 @@ def request(thread_id, operation='mission_create', **origin):
 def test_intent_creation_and_goal_alias_share_identity_and_thread_link(chat_store):
     threads, thread_id = chat_store
     with TestClient(_app(threads), base_url='http://localhost') as client:
+        collection = '/api/v1/control/missions'
+        before = client.get(collection, headers=_auth()).json()['missions']
+        existing_ids = {item['mission_id'] for item in before}
         created = client.post('/api/v1/control/missions', headers=_auth(), json=request(thread_id))
         assert created.status_code == 201, created.text
         mission = created.json()
@@ -61,7 +64,10 @@ def test_intent_creation_and_goal_alias_share_identity_and_thread_link(chat_stor
         plain = client.post('/api/v1/control/goals', headers=_auth(), json=goal_req)
         assert plain.status_code == 201, plain.text
         missions_list = client.get('/api/v1/control/missions', headers=_auth()).json()['missions']
-        assert [item['mission_id'] for item in missions_list] == [mission['mission_id']]
+        listed_ids = {item['mission_id'] for item in missions_list}
+        assert listed_ids == existing_ids | {mission['mission_id']}
+        assert len(missions_list) == len(listed_ids)
+        assert plain.json()['goal_id'] not in listed_ids
         assert client.get('/api/v1/control/missions/' + mission['mission_id'], headers=_auth()).json() == mission
         bad = {**_auth(), 'Capstone-Workspace': 'other'}
         assert client.get('/api/v1/control/missions/' + mission['mission_id'], headers=bad).status_code == 404
