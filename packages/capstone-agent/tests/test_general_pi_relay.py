@@ -234,11 +234,16 @@ def test_stream_relay_does_not_count_protocol_overhead_as_a_document_limit(tmp_p
     for item in (server, upstream):
         Thread(target=item.serve_forever, daemon=True).start()
     try:
-        result = httpx.post(f'http://127.0.0.1:{server.server_port}/provider/task/chat/completions',
-            json={'model': 'fixture', 'stream': True,
+        request_body = json.dumps({'model': 'fixture', 'stream': True,
                   'messages': [{'role': 'system', 'content': 'PRIVATE_PROMPT'}, {'role': 'user', 'content': 'PRIVATE_USER'}],
-                  'tools': [{'type': 'function', 'function': {'name': 'PRIVATE_TOOL'}}]},
-            headers={'Authorization': 'Bearer grant'}, timeout=5)
+                  'tools': [{'type': 'function', 'function': {'name': 'PRIVATE_TOOL'}}]}).encode()
+        def upload():
+            yield request_body[:1]
+            time.sleep(0.4)
+            yield request_body[1:]
+        result = httpx.post(f'http://127.0.0.1:{server.server_port}/provider/task/chat/completions',
+            content=upload(), headers={'Authorization': 'Bearer grant', 'Content-Length': str(len(request_body))},
+            timeout=5)
         assert result.status_code == 200
         assert result.content == payload
         timings = [json.loads(line) for line in capsys.readouterr().err.splitlines()
