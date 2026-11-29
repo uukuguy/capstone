@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import ThreadLiveEntry from './ThreadLiveEntry'
+import {ThreadProjectionStore} from './threadProjectionStore'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState({}, '', '/') })
 it('releases the Work event subscription in a hidden browser tab and catches up on return',async()=>{
@@ -15,7 +16,8 @@ it('releases the Work event subscription in a hidden browser tab and catches up 
     return readFallback(url,snapshot)||response(snapshot)
   })
   vi.stubGlobal('fetch',fetcher)
-  render(<ThreadLiveEntry threadId="thr_a" mode="work"/>)
+  const dispose = vi.spyOn(ThreadProjectionStore.prototype, 'dispose')
+  const view = render(<ThreadLiveEntry threadId="thr_a" mode="work"/>)
   await waitFor(()=>expect(streams).toHaveLength(1))
   vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
   fireEvent(document,new Event('visibilitychange'))
@@ -24,6 +26,9 @@ it('releases the Work event subscription in a hidden browser tab and catches up 
   fireEvent(document,new Event('visibilitychange'))
   await waitFor(()=>expect(streams).toHaveLength(2))
   expect(streams[1].aborted).toBe(false)
+  expect(dispose).not.toHaveBeenCalled()
+  view.unmount()
+  expect(dispose).toHaveBeenCalledTimes(1)
   vi.restoreAllMocks()
 })
 it('returns to workspace selection when same-space navigation removes the thread parameter',async()=>{
