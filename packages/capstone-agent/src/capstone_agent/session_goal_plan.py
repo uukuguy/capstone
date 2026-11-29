@@ -297,9 +297,18 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
     for attempt in range(2):
         try:
             response = _request_plan_model(system, json.dumps(request, ensure_ascii=False))
-            if (next_instruction is not None and isinstance(response, dict)
-                    and response.get("disposition") == "continue" and "remaining_steps" not in response):
-                response = {**response, "next_instruction": next_instruction}
+            if isinstance(response, dict) and response.get("disposition") == "continue":
+                suffix = response.get("remaining_steps")
+                if isinstance(suffix, list) and suffix and isinstance(suffix[0], dict):
+                    response = {**response, "next_instruction": suffix[0].get("instruction")}
+                elif "remaining_steps" not in response:
+                    if next_instruction is not None:
+                        response = {**response, "next_instruction": next_instruction}
+                    elif delivery.get("followups") and response.get("next_instruction"):
+                        response = {**response, "remaining_steps": [{
+                            "instruction": response["next_instruction"],
+                            "expected_result": steps[index]["expected_result"],
+                        }]}
             try:
                 proposal = parse_goal_proposal(response)
             except ValueError as error:
