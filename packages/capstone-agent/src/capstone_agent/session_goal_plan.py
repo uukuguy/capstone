@@ -206,7 +206,8 @@ def request_initial_plan(objective: str, *, max_steps: int | None = None, model_
                                        "revision": model_context.model_revision,
                                        "implementation_family": model_context.implementation_family},
         }, ensure_ascii=False)
-    for attempt in range(2):
+    corrected = False
+    while True:
         response = _request_plan_model(system, content)
         if isinstance(response, dict) and 'objective' in response:
             # The application owns the objective. A provider may echo it as metadata.
@@ -217,8 +218,9 @@ def request_initial_plan(objective: str, *, max_steps: int | None = None, model_
                 raise ValueError(f"Plan exceeds the limit of {max_steps} steps")
             return plan
         except ValueError as error:
-            if attempt:
+            if corrected:
                 raise
+            corrected = True
             system += f' The previous proposal was rejected. Correct this validation error: {error}.'
 
 
@@ -363,6 +365,17 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
 
 
 
+def _request_with_transport_retry(request, *args, **kwargs):
+    import httpx
+
+    for _ in range(2):
+        try:
+            return request(*args, **kwargs)
+        except (TimeoutError, httpx.TransportError):
+            continue
+    return request(*args, **kwargs)
+
+
 def drain_initial_goal_plans(service, *, planner=None) -> int:
     """Process one idle Thread per scan and leave stale plans for the next scan."""
     from datetime import datetime, timezone
@@ -381,16 +394,12 @@ def drain_initial_goal_plans(service, *, planner=None) -> int:
         try:
             if expired:
                 raise ValueError("Goal planning deadline elapsed")
-            import httpx
-            for attempt in range(3):
-                try:
-                    proposal = (request_initial_plan(work["goal"], model_context=snapshot.active_model_context,
-                                                     max_steps=goal["max_attempts"]-goal["attempts_admitted"])
-                                if planner is None else planner(work["goal"]))
-                    break
-                except (TimeoutError, httpx.TransportError):
-                    if attempt == 2:
-                        raise
+            if planner is None:
+                proposal = _request_with_transport_retry(request_initial_plan, work["goal"],
+                    model_context=snapshot.active_model_context,
+                    max_steps=goal["max_attempts"]-goal["attempts_admitted"])
+            else:
+                proposal = _request_with_transport_retry(planner, work["goal"])
             command = initial_plan_command(thread_id, work, proposal)
         except Exception as error:
             from .native_failure_origin import native_failure_origin
@@ -545,14 +554,8 @@ def drain_goal_step_reviews(service, *, reviewer=request_step_review) -> int:
         if work is None:
             continue
         try:
-            import httpx
-            for attempt in range(3):
-                try:
-                    proposal = reviewer(work["goal_mode"], work["goal_plan"], work["goal_step_review"])
-                    break
-                except (TimeoutError, httpx.TransportError):
-                    if attempt == 2:
-                        raise
+            proposal = _request_with_transport_retry(reviewer, work["goal_mode"], work["goal_plan"],
+                                                     work["goal_step_review"])
         except Exception as error:
             from .native_failure_origin import native_failure_origin
             import logging
