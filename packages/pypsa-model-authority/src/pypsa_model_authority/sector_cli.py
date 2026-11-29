@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 os.environ.setdefault("POLARS_MAX_THREADS", "4")
 
+from pypsa_model_authority.handoff import authorize_handoff
 from pypsa_model_authority.sector_coupling import (
     SectorError, PUBLISHED_SECTOR, execute_sector,
 )
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     request_parser.add_argument("--workspace", type=Path, required=True)
     request_parser.add_argument("--source-workspace", type=Path, required=True)
     request_parser.add_argument("--run-id", required=True)
+    request_parser.add_argument("--handoff-ledger", type=Path, default=None)
     options = parser.parse_args(argv)
 
     request_id = "unknown"
@@ -60,8 +62,19 @@ def main(argv: list[str] | None = None) -> int:
                 "executable_capabilities": [{"id": name} for name in PUBLISHED_SECTOR],
             }
         else:
+            arguments = authorize_handoff(
+                request.capability,
+                request.arguments,
+                options.workspace,
+                options.source_workspace,
+                options.run_id,
+                purpose="sector",
+                capability_family="sector",
+                error_cls=SectorError,
+                handoff_ledger=options.handoff_ledger,
+            )
             result = execute_sector(
-                request.capability, request.arguments,
+                request.capability, arguments,
                 options.workspace, options.source_workspace, run_id=options.run_id,
             )
     except SectorError as exc:

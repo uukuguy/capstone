@@ -16,6 +16,7 @@ os.environ.setdefault("POLARS_MAX_THREADS", "4")
 from pypsa_model_authority.capacity_planning import (
     PlanningError, PUBLISHED_PLANNING, execute_planning,
 )
+from pypsa_model_authority.handoff import authorize_handoff
 
 
 class PlanningRequest(BaseModel):
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     request_parser.add_argument("--workspace", type=Path, required=True)
     request_parser.add_argument("--source-workspace", type=Path, required=True)
     request_parser.add_argument("--run-id", required=True)
+    request_parser.add_argument("--handoff-ledger", type=Path, default=None)
     options = parser.parse_args(argv)
 
     request_id = "unknown"
@@ -60,8 +62,19 @@ def main(argv: list[str] | None = None) -> int:
                 "executable_capabilities": [{"id": name} for name in PUBLISHED_PLANNING],
             }
         else:
+            arguments = authorize_handoff(
+                request.capability,
+                request.arguments,
+                options.workspace,
+                options.source_workspace,
+                options.run_id,
+                purpose="planning",
+                capability_family="planning",
+                error_cls=PlanningError,
+                handoff_ledger=options.handoff_ledger,
+            )
             result = execute_planning(
-                request.capability, request.arguments,
+                request.capability, arguments,
                 options.workspace, options.source_workspace, run_id=options.run_id,
             )
     except PlanningError as exc:
