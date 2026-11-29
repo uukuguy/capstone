@@ -745,6 +745,7 @@ def session_capacity_deployment_diff(paths: list[str], base: str, head: str) -> 
 
 def session_capacity_paths(paths: list[str], *, deployment: bool = False) -> bool:
     anchors = {'packages/capstone-agent/src/capstone_agent/thread_worker.py',
+               'packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py',
                'packages/capstone-agent/src/capstone_agent/resources/observation-read-budget.mjs'}
     return bool(set(paths) & anchors) and all(
         path in SESSION_CAPACITY_FILES or path in GOVERNANCE_FILES or path in DOC_FILES

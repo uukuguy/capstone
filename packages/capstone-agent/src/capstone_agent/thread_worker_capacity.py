@@ -22,27 +22,30 @@ def serve_attempt_slots(run: Callable[[], object | None], *, capacity: int,
             finished = {future for future in active if future.done()}
             active -= finished
             skipped = False
+            wait_before_scan = False
             for future in finished:
                 try:
                     if future.result() is not None:
                         scan = True
                     else:
                         skipped = True
-                except Exception:
+                except Exception as error:
                     # Do not expose exception text or stop unrelated attempts.
-                    _LOG.warning('Thread execution slot failed; retrying after poll interval')
-                    stop.wait(poll_seconds)
+                    _LOG.warning('Thread execution slot failed (%s); retrying after poll interval', type(error).__name__)
+                    wait_before_scan = True
                     scan = True
             try:
                 if skipped and pending is not None and pending():
                     scan = True
+                    wait_before_scan = True
+                if wait_before_scan:
                     stop.wait(poll_seconds)
                 if reconcile is not None:
                     reconcile()
                 if not active and sweep is not None:
                     sweep()
-            except Exception:
-                _LOG.warning('Thread worker maintenance failed; retrying after poll interval')
+            except Exception as error:
+                _LOG.warning('Thread worker maintenance failed (%s); retrying after poll interval', type(error).__name__)
                 scan = True
                 stop.wait(poll_seconds)
                 continue

@@ -120,7 +120,7 @@ def test_known_pending_attempt_is_retried_without_a_second_wake(monkeypatch, cap
     assert not worker.is_alive()
 
 
-def test_concurrent_worker_recovers_from_slot_error_and_does_not_scan_idle_ledger(monkeypatch):
+def test_concurrent_worker_recovers_from_slot_error_and_does_not_scan_idle_ledger(monkeypatch, caplog):
     from time import sleep
     stop, wake, completed, idle = Event(), Event(), Event(), Event()
     calls = []
@@ -144,6 +144,8 @@ def test_concurrent_worker_recovers_from_slot_error_and_does_not_scan_idle_ledge
     worker.start()
     try:
         assert idle.wait(3)
+        assert 'Thread execution slot failed (RuntimeError)' in caplog.text
+        assert 'private internal failure' not in caplog.text
         count = len(calls)
         sleep(0.05)
         assert len(calls) == count
