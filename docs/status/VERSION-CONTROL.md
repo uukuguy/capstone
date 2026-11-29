@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| local-dev-review-20261130 | 78bb6a1a | main | Goal 与 Mission 人工核对验收 | local-dev 已重建，Goal 回归通过 | 结论任务使用前序已验收文件，Goal 复核可纠正无效产物引用。[验收记录](2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | mission-user-decision | be001635 | main | Mission 将待决事项交还用户 | PR330 合入，macOS CI 通过 | 保留子任务回执，恢复先复盘。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-gap-decision | 17ab2217 | main | 缺口报告交付后核对待决事项 | PR326 合入，macOS CI 通过 | 保留报告，待用户决定后收口。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-final-step-merge | 625dd007 | main | Goal 末步恢复 | PR323 合入，macOS CI 通过 | 本机补数后恢复到完成并核验文件。 | shared-agent |
@@ -1857,7 +1858,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| mission-user-decision | 本机后端来源 | dev | 首轮委派说明证据需求；等待用户决定时暂停 Mission | PR330 内存与 PostgreSQL 路径通过。 |
+| local-dev-review-20261130 | 本机后端来源 | dev | Goal 末步校验产物引用；Mission 双次恢复后按决定派发 | 本机 Goal 完成，CSV 回读合计为 10。 |
+| mission-user-decision | 历史本机来源 | dev | 首轮委派说明证据需求；等待用户决定时暂停 Mission | PR330 内存与 PostgreSQL 路径通过。 |
 | goal-gap-decision | 历史开发来源 | dev | 缺口报告可独立交付；待决事项阻止结题 | PR326 真实模型复核。 |
 | goal-final-step-merge | 历史开发来源 | dev | 单步计划补数后继续执行；保留原目标验收条件 | PR323 真实会话通过。 |
 | goal-binding-merge-20261129 | 开发集成与本机来源 | dev | 人工查数结果保留来源；恢复后可读取选中的文件 | PR322 定向验收。 |
@@ -2117,6 +2119,25 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 350 | Mission 终态验收 | docs/mission-settlement-result | dev | MERGED | 合入 78bb6a1a。 |
+| 349 | Goal 终态产物引用修复 | fix/goal-review-product-check | dev | MERGED | 合入 2d1ede56。 |
+| 348 | 双次人工恢复记录 | docs/mission-two-handoff-verification | dev | MERGED | 合入 32e18367。 |
+| 347 | Goal 识别失败恢复 | fix/review-intent-failure-answer | dev | MERGED | 合入 e550ae7b。 |
+| 346 | 原始评审核销 | docs/review-status-reconcile | dev | MERGED | 合入 7e6ce6ed。 |
+| 345 | 并发策略快照 | fix/review-native-policy-snapshot | dev | MERGED | 合入 e563cfe1。 |
+| 344 | 后台会话保留 | fix/review-thread-visibility | dev | MERGED | 合入 36efd49d。 |
+| 343 | 流式事件帧解析 | fix/review-sse-framing | dev | MERGED | 合入 3bcad17b。 |
+| 342 | Native 就绪详情鉴权 | fix/review-native-readiness | dev | MERGED | 合入 313ad864。 |
+| 341 | Goal 末步补派 | fix/goal-final-step-repair | dev | MERGED | 合入 586a9d35。 |
+| 340 | Goal 验收记录 | docs/review-goal-acceptance | dev | MERGED | 合入 7f52fb96。 |
+| 339 | 历史回放校验 | fix/review-historical-integrity | dev | MERGED | 合入 7dbd9b38。 |
+| 338 | Mission 结算锁序 | fix/review-mission-settlement-lock | dev | MERGED | 合入 18175e45。 |
+| 337 | 演示凭证范围 | fix/review-demo-route-scope | dev | MERGED | 合入 8d20752e。 |
+| 336 | 开发门禁与响应头 | fix/review-dev-gates | dev | MERGED | 合入 9d3cabe9。 |
+| 335 | 评审交接 | docs/review-handoff-reconciliation | dev | MERGED | 合入 b660c847。 |
+| 334 | Native 执行修复 | fix/review-native-execution | dev | MERGED | 合入 e98af99b。 |
+| 332 | 数据库连接与锁序 | fix/review-database-lifecycle | dev | MERGED | 合入 652c6cf9。 |
+| 333 | 控制图更新 | docs/review-mission-integration | dev | MERGED | 合入 2ecf974a。 |
 | 331 | Grid 证据准入 | fix/review-grid-artifact-admission | dev | MERGED | b2c2fa51，macOS 46309262576 通过。 |
 | 330 | Mission 人工接管 | fix/mission-evidence-directed-dispatch | dev | MERGED | be001635，macOS 46308728948 通过。 |
 | 329 | PyPSA handoff | fix/review-pypsa-handoff | dev | MERGED | 77597ad0，macOS 46308870053 通过。 |
@@ -2490,7 +2511,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | API、worker `be001635`，App 运行于主开发工作区 | API 与 worker 同镜像 70cd8456e733，健康检查通过 | App http://127.0.0.1:5174/，根目录 dev 规范重建。 |
+| local-dev | 后端构建仓库 `78bb6a1a`，App 产品源码 `3a2c9942` | API 与三个 worker 同镜像 9d17f394a3e8，HTTP 就绪 200 | App http://127.0.0.1:5174/，构建记录的 repositoryRevision 为 78bb6a1a。真实 Goal 完成并下载 CSV 和报告。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
