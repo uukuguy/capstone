@@ -7,6 +7,7 @@ uv run --project packages/capstone-agent pytest packages/capstone-control/tests 
 uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/test_answer_presentation.py -q
 uv run --project packages/capstone-agent python -m pytest -q \
   packages/capstone-agent/tests/test_enterprise_normal_chat.py \
+  packages/capstone-agent/tests/test_mission_decision_source.py \
   packages/capstone-agent/tests/test_instruction_queue.py \
   packages/capstone-agent/tests/test_goal_continuation.py
 uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/test_mission_origin.py packages/capstone-agent/tests/test_mission_equipment.py packages/capstone-agent/tests/test_mission_continuation.py packages/capstone-agent/tests/test_mission_delivery_verification.py packages/capstone-agent/tests/test_native_mission.py packages/capstone-agent/tests/test_agent_delegation.py packages/capstone-agent/tests/test_native_graph_context.py packages/capstone-agent/tests/test_pi_delegation.py packages/capstone-agent/tests/test_general_pi_server.py packages/capstone-agent/tests/test_general_pi_executor.py packages/capstone-agent/tests/test_delegation_resources.py packages/capstone-agent/tests/test_intent_runtime.py packages/capstone-agent/tests/test_delegation_resource_alias.py packages/capstone-agent/tests/test_mission_resource_protocol.py packages/capstone-agent/tests/test_mission_model_admission.py packages/capstone-agent/tests/test_thread_resources.py packages/capstone-agent/tests/test_resource_range_transport.py -q
