@@ -1,5 +1,53 @@
 """Project one selected user command from the Mission origin ledger."""
 from hashlib import sha256
+from itertools import islice
+import json
+
+
+def bind_task_instructions(threads, workspace, mission_id, origin, work_id, task):
+    if 'origin_instruction_refs' not in task:
+        return task
+    task = dict(task)
+    ids = task.pop('origin_instruction_refs')
+    if not isinstance(ids, list) or len(ids) > 16 or not all(isinstance(i, str) and i for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError('Invalid Mission origin instruction selection')
+    if ids:
+        sources = origin_instructions(threads, workspace, mission_id, origin, work_id, event_ids=ids)
+        indexed = {s['event_id']: s for s in sources}
+        if set(ids) != set(indexed):
+            raise ValueError('Selected Mission origin instruction is unavailable')
+        task['objective'] += '\n\nSelected origin user instructions (ledger records):\n' + json.dumps(
+            [indexed[i] for i in ids], ensure_ascii=False)
+    return task
+
+
+def origin_instructions(threads, workspace, mission_id, origin, work_id, *, event_ids=()):
+    """Read recent references or resolve selected immutable events in the bound Work."""
+    thread_id = origin['thread_id']
+    threads.require_workspace(thread_id, workspace)
+    if hasattr(threads, '_lock'):
+        with threads._lock:
+            candidates = ((e, threads._attempts[e.attempt_id].get('submission') or {})
+                for e in reversed(threads._events) if e.thread_id == thread_id
+                and e.event_type == 'command_accepted' and e.payload.get('work_id') == work_id
+                and e.attempt_id in threads._attempts and (not event_ids or e.event_id in event_ids))
+            pairs = list(islice(((e, s) for e, s in candidates
+                if (s.get('_mission') or {}).get('mission_id') == mission_id and '_mission_review' not in s
+                and e.visibility == 'public' and e.payload.get('kind') in {'send_auto', 'send_message'}), 16))
+    else:
+        with threads._connect() as connection:
+            rows = connection.execute("""SELECT e.*, a.submission_snapshot FROM capstone_thread_events e
+                JOIN capstone_thread_attempts a USING(thread_id, attempt_id)
+                WHERE e.thread_id=%s AND e.event_type='command_accepted' AND e.visibility='public'
+                AND e.payload->>'work_id'=%s AND e.payload->>'kind' IN ('send_auto','send_message')
+                AND a.submission_snapshot->'_mission'->>'mission_id'=%s
+                AND NOT (a.submission_snapshot ? '_mission_review')
+                AND (%s::text[] IS NULL OR e.event_id=ANY(%s::text[]))
+                ORDER BY e.event_seq DESC LIMIT 16""",
+                (thread_id, work_id, mission_id, list(event_ids) or None, list(event_ids))).fetchall()
+        pairs = [(threads._event_from_row(row), row['submission_snapshot']) for row in rows]
+    return [decision_source(e, s, mission_id=mission_id, origin=origin, work_id=work_id,
+                            attempt_id=e.attempt_id, event_id=e.event_id) for e, s in pairs]
 
 
 def decision_source(event, submission, *, mission_id, origin, work_id, attempt_id, event_id):
