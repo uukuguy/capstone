@@ -1,4 +1,4 @@
-2026-11-30 原始评审、截至 PR #347 的修复核销及 Goal/Mission 两次暂停和恢复记录见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
+2026-11-30 原始评审、修复核销、Goal 恢复与 Mission 双次人工核对的最终验收见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
 
 2026-11-29 Goal 按证据暂停、人工查数与恢复已合入 dev。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
 
