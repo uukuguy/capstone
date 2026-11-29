@@ -34,22 +34,20 @@ from capability_agent.trajectory.replay import ReplayEventLike
 
 
 class _HistoricalArtifacts:
-    """Only admits v0.2 result/evidence references backed by their named file."""
+    """Verify the authority payload written by the v0.2 simulator."""
 
     def __init__(self, run_root: Path) -> None:
         self.run_root = run_root
 
     def verify(self, reference: str) -> SimpleNamespace:
-        if not (reference.startswith("result:sha256:") or reference.startswith("evidence:sha256:")):
+        verifier = ContentReferenceVerifier(self.run_root)
+        if reference.startswith("result:sha256:"):
+            verifier.verify_result(reference)
+        elif reference.startswith("evidence:sha256:"):
+            verifier.verify_evidence(reference)
+        else:
             raise RuntimeError("historical artifact reference is unavailable")
-        digest = reference.rsplit(":", 1)[-1]
-        matches = tuple(self.run_root.glob("evidence/**/*.json"))
-        for path in matches:
-            # v0.2 references name a content-addressed domain record; the JSON
-            # wrapper itself is not necessarily hashed as the reference payload.
-            if digest in path.name:
-                return SimpleNamespace(authority="gridctl", integrity="verified")
-        raise RuntimeError("historical artifact digest is unavailable")
+        return SimpleNamespace(authority="gridctl", integrity="verified")
 
     def verify_reference(self, reference: str) -> object:
         raise RuntimeError("v0.2 references are not native artifact pointers")

@@ -1059,6 +1059,13 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                 agent + 'tests/test_managed_resource_transport.py',
             } for path in paths):
         return 'managed-skills'
+    projection_root = 'packages/pandapower-application/'
+    projection_paths = {projection_root + 'src/pandapower_application/trajectory/' + filename
+                        for filename in ('service.py', 'materialize.py')}
+    if set(paths).intersection(projection_paths) and all(
+            path in projection_paths or path.startswith(projection_root + 'tests/trajectory/')
+            or path in {'.github/workflows/verify.yml', 'tools/ci_scope.py'} for path in paths):
+        return 'trajectory-projection'
     demo_access = {source + 'host_api.py', agent + 'tests/test_public_demo_api.py'}
     if demo_access <= set(paths) <= demo_access | {agent + 'tests/test_thread_creation.py',
                                                   agent + 'tests/test_debug_command_access.py',
