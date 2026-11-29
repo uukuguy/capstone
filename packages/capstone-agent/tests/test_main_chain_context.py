@@ -398,6 +398,8 @@ def test_only_completed_legacy_work_can_offer_saved_execution_receipts(backend, 
 def test_goal_continuation_keeps_the_published_catalog_and_selected_refs(backend, route, request):
     from capstone_agent.goal_continuation import drain_goal_continuations
 
+    from capstone_agent.session_goal_plan import drain_goal_step_reviews, drain_initial_goal_plans
+
     executor = governed_executor()
     if backend == 'memory':
         store = open_store(executor, session_type='enterprise-research')
@@ -416,6 +418,10 @@ def test_goal_continuation_keeps_the_published_catalog_and_selected_refs(backend
         work_id=work['work_id'], revision=work['revision'], payload={
             'objective': 'Calculate then read a result', 'max_attempts': 2,
             'deadline_at': '2099-01-01T00:00:00Z'})).status == 'accepted'
+    assert drain_initial_goal_plans(store, planner=lambda _: {
+        'schema': 'capstone-session-goal-plan/1', 'criteria': ['Calculated result read'],
+        'steps': [{'instruction': 'Calculate the result', 'expected_result': 'Result with evidence'},
+                  {'instruction': 'Read the result', 'expected_result': 'Verified answer'}]}) == 1
     first = store.claim_attempt('native', 30, 'native')
     assert first is not None and first.application_catalog is not None
     result = 'result:sha256:' + 'a' * 64
@@ -426,10 +432,10 @@ def test_goal_continuation_keeps_the_published_catalog_and_selected_refs(backend
         'result_refs': [result], 'evidence_refs': [proof, decoy],
         'authority_references': [{'authority_id': 'registered', 'capability_id': 'calculate',
                                  'result_refs': [result], 'evidence_refs': [proof, decoy],
-                                 'context_refs': [context_ref]}],
-        'goal_proposal': {'schema': 'capstone-work-goal-proposal/1', 'disposition': 'continue',
+                                 'context_refs': [context_ref]}]})
+    assert drain_goal_step_reviews(store, reviewer=lambda *_: {'schema': 'capstone-work-goal-proposal/1', 'disposition': 'continue',
             'summary': 'Saved the calculation', 'next_instruction': 'Read the result',
-            'waiting_reason': None, 'product_refs': [], 'authority_refs': [result, proof, context_ref]}})
+            'waiting_reason': None, 'product_refs': [], 'authority_refs': [result, proof, context_ref]}) == 1
     store._catalog_context = None
     if route == 'automatic':
         assert drain_goal_continuations(store) == 1
