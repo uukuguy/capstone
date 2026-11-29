@@ -1106,7 +1106,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
             return 'mission-conversation'
         if any(set(mission[key]).issubset(paths)
                for key in ('anchors', 'continuation_anchors', 'entry_anchors', 'delivery_anchors',
-                           'review_anchors', 'decision_source_anchors')) and all(
+                           'review_anchors', 'decision_source_anchors', 'review_context_anchors')) and all(
                 path in mission['paths'] or _control_path(path) for path in paths):
             return 'mission-conversation'
     instruction_manifest = Path(__file__).resolve().parents[1] / 'configs/development/instruction-admission-gate.json'
@@ -1133,7 +1133,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-agent/tests/test_relay_backpressure.py',
     }
     relay_request_anchors = {source + 'general_pi_server.py', agent + 'tests/test_general_pi_relay.py'}
-    if any(anchors.issubset(paths) for anchors in (native_chat_sources, endpoint_anchors, relay_request_anchors)) and all(
+    relay_lease_anchors = {source + 'general_pi_relay.py', agent + 'tests/test_general_pi_relay.py'}
+    if any(anchors.issubset(paths) for anchors in (native_chat_sources, endpoint_anchors, relay_request_anchors, relay_lease_anchors)) and all(
             path in native_chat_paths or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
             or _control_path(path) for path in paths):
         return 'native-chat-request'
@@ -1209,7 +1210,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     range_manifest = Path(__file__).resolve().parents[1] / 'configs/development/resource-ranges-gate.json'
     if range_manifest.is_file():
         ranges = json.loads(range_manifest.read_text())
-        if set(ranges['anchors']).issubset(paths) and all(
+        if any(set(ranges[key]).issubset(paths) for key in ('anchors', 'reader_anchors')) and all(
                 path in ranges['paths'] or _control_path(path) for path in paths):
             return 'resource-ranges'
     rows_manifest = Path(__file__).resolve().parents[1] / 'configs/development/result-rows-gate.json'

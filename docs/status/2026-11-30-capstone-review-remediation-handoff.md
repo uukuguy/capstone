@@ -15,10 +15,12 @@
 
 初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
 
-截至 dev `e550ae7b`，可核实的交付如下。真实会话记录对应各自运行时使用的版本。
+截至 dev `9169ea9f`，可核实的交付如下。真实会话记录对应各自运行时使用的版本。
 
 | 范围 | 交付与验证 |
 | --- | --- |
+| Mission 的人工决定原文 | PR #352 合入 dev `df07815d`。local-dev 会话 `thr_0ac1291853d4f1c3b6ed` 的子 Goal 收到来源事件 `evt_77911ba3f14e8d24` 及用户原文。下载的 Markdown 为 11,027 字节，SHA-256 为 `a8cbcc0f6bd66ee68f3776236acb3fa9b3514e2987e53ddfa052114897e4b0c2`。逐字节比对确认报告保留双空格和换行。 |
+| Mission 暂停期间独立查询 | 同一会话在用户显式恢复之前出现 `mission.prepare_task → mission.ready → command.delegate_next`。原文传递通过，暂停边界验收失败。PR #357 针对这一具体路径；复验须检查独立指令完成后仍为暂停、首次派工晚于显式恢复、子任务按新决定交付。 |
 | 暂停期间的会话与并发策略 | PR #344 保留页面进入后台后的 Thread 状态。PR #345 为并发指令原子发布按内容区分的策略文件。两项均通过 macOS 检查并合入。 |
 | Goal 准备阶段恢复 | PR #347 在指令识别失败且 worker 确认执行尚未开始时，允许 Goal 在已有预算内重试一次。合入后在 dev 复跑 8 项针对性测试通过。 |
 | Mission 双次人工核对 | local-dev 主会话 `thr_9aecd047210808702c23` 两次进入 `paused / organizer_waiting_user`。第一次显式恢复后派发单日窗口核查，第二次显式恢复后派发结论任务 `conclusion-20260601`。两次决定均为验收输入。 |
@@ -180,7 +182,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
    - `packages/capstone-agent/src/capstone_agent/general_pi_relay.py:188-195`：每请求开启 50 Hz 轮询守护线程。
    - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
-   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:3206`：读取大请求体前设置 `0.2s` socket timeout。
+   - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
    - `packages/capstone-agent/src/capstone_agent/thread_worker.py:179-183`：构造的 `payload` 未传给 `_preparation_failure()`。
    - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。

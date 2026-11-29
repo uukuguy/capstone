@@ -5,6 +5,21 @@ import pytest
 from jsonschema import ValidationError
 
 
+def test_resumed_planning_review_accepts_empty_task_boundary_and_checks_digest():
+    from capstone_agent.native_mission import checked_review
+    from capstone_control.service import fingerprint
+
+    boundary = {'plan_revision': 1, 'tasks': []}
+    intent = dict(schema='capstone-mission-review-intent/1', workspace='enterprise', mission_id='mission_1',
+                  review_id='review_1', origin={'thread_id': 'thread_1'}, objective='Plan after user input',
+                  deadline_at='2099-01-01T00:00:00Z', revision=2,
+                  boundary={**boundary, 'digest': fingerprint(boundary)})
+    assert checked_review(intent) == intent
+    intent['boundary']['plan_revision'] += 1
+    with pytest.raises(ValueError, match='digest changed'):
+        checked_review(intent)
+
+
 def test_mission_calls_are_exact_bounded_and_receipts_are_idempotent():
     from capstone_agent.native_mission import MissionTaskChannel
     channel = MissionTaskChannel()

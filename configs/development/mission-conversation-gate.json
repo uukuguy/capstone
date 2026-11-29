@@ -130,5 +130,9 @@
   "decision_source_anchors": [
     "packages/capstone-agent/src/capstone_agent/mission_decision_source.py",
     "packages/capstone-agent/tests/test_mission_decision_source.py"
+  ],
+  "review_context_anchors": [
+    "packages/capstone-agent/src/capstone_agent/native_mission.py",
+    "packages/capstone-agent/tests/test_native_mission.py"
   ]
 }

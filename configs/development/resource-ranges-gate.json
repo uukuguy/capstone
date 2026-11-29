@@ -2,6 +2,8 @@
   "schema": "capstone-development-gate/1",
   "gate": "resource-ranges",
   "anchors": ["packages/capstone-agent/src/capstone_agent/resource_range_reads.py"],
+  "reader_anchors": ["packages/capstone-agent/src/capstone_agent/pi_delegation.py",
+                     "packages/capstone-agent/tests/test_native_resource_references.py"],
   "paths": [
     ".github/workflows/verify.yml",
     "configs/development/resource-ranges-gate.json",
