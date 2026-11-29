@@ -1,3 +1,5 @@
+2026-11-30 评审批次、已合入修复及 Goal/Mission 真实会话见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
+
 2026-11-29 Goal 按证据暂停、人工查数与恢复已合入 dev。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
 
 2026-11-29 网关分页导出经 PR319 合入 dev，定向 macOS 检查通过。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
