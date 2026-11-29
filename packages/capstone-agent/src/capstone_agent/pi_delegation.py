@@ -161,9 +161,13 @@ def _json_document(value: object, *, native_events: bool = False, native_result:
     return document
 
 
+def _freeze_mapping(value: Mapping) -> Mapping:
+    return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+
+
 def _freeze(value):
     if isinstance(value, dict):
-        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
+        return _freeze_mapping(value)
     if isinstance(value, list):
         return tuple(_freeze(v) for v in value)
     return value
@@ -492,8 +496,8 @@ class HttpGeneralPiExecutor:
         if type(poll_interval_seconds) not in {int, float} or not 0 < poll_interval_seconds <= 1:
             raise ValueError("Pi polling interval is invalid")
         self._origin = origin.rstrip("/")
-        self._identity = _freeze(identity)
-        self._capability = _freeze(_json_document(capability))
+        self._identity = _freeze_mapping(identity)
+        self._capability = _freeze_mapping(_json_document(capability))
         self._poll_interval = poll_interval_seconds
         self._exchange_timeout = limits.native_exchange_seconds if exchange_timeout_seconds is None else exchange_timeout_seconds
         self._cancel_timeout = limits.native_cancel_seconds if cancellation_timeout_seconds is None else cancellation_timeout_seconds
@@ -508,10 +512,10 @@ class HttpGeneralPiExecutor:
 
     @property
     def capability(self):
-        current = cast(Mapping, self._capability)
+        current = self._capability
         if current.get('gateway_connections') is True:
             publication = self._call('GET', '/gateway-publication', timeout=3, total_timeout=5)
-            self._capability = _freeze({**current, 'data_gateway': publication})
+            self._capability = _freeze_mapping({**current, 'data_gateway': publication})
         return self._capability
 
     def gateway_connections(self):
@@ -1210,6 +1214,8 @@ class HttpGeneralPiExecutor:
                 if not isinstance(range_requests,list) or len(range_requests)>limits.rpc_batch_requests:
                     raise ValueError('range requests exceed bounds')
                 if range_requests:
+                    if resource_reader is None:
+                        raise ValueError('resource reader is unavailable')
                     import base64
                     from .native_resource_ranges import checked_request,checked_reply
                     catalog={item['resource_id']:_json_document(item) for item in

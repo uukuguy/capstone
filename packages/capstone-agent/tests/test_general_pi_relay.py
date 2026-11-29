@@ -205,6 +205,30 @@ def test_relay_grants_bound_concurrency_and_revoke_active_connections():
         right.close()
 
 
+def test_shared_deadline_watcher_wakes_for_new_deadlines_and_rotated_grants(monkeypatch):
+    from capstone_agent import general_pi_relay as module
+    starts = []
+    def watcher(*args, **kwargs):
+        starts.append(kwargs['target'])
+        return Thread(*args, **kwargs)
+    monkeypatch.setattr(module, 'Thread', watcher)
+    relay = module.ProviderRelay(max_requests=2)
+    with socket.socket() as a, socket.socket() as b:
+        relay.register('first', 'first-grant', time.monotonic()+30)
+        first = relay.acquire('first', 'first-grant', a)
+        relay.register('second', 'second-grant', time.monotonic()+0.2)
+        second = relay.acquire('second', 'second-grant', b)
+        try:
+            assert second.cancelled.wait(2)
+            assert not first.cancelled.is_set()
+            relay.register('first', 'replacement', time.monotonic()+30)
+            assert first.cancelled.wait(2)
+            assert len(starts) == 1
+        finally:
+            relay.release(first)
+            relay.release(second)
+
+
 def test_stream_relay_does_not_count_protocol_overhead_as_a_document_limit(tmp_path, capsys):
     import json
     from capstone_agent.native_timing import NativeTiming
@@ -234,11 +258,16 @@ def test_stream_relay_does_not_count_protocol_overhead_as_a_document_limit(tmp_p
     for item in (server, upstream):
         Thread(target=item.serve_forever, daemon=True).start()
     try:
-        result = httpx.post(f'http://127.0.0.1:{server.server_port}/provider/task/chat/completions',
-            json={'model': 'fixture', 'stream': True,
+        request_body = json.dumps({'model': 'fixture', 'stream': True,
                   'messages': [{'role': 'system', 'content': 'PRIVATE_PROMPT'}, {'role': 'user', 'content': 'PRIVATE_USER'}],
-                  'tools': [{'type': 'function', 'function': {'name': 'PRIVATE_TOOL'}}]},
-            headers={'Authorization': 'Bearer grant'}, timeout=5)
+                  'tools': [{'type': 'function', 'function': {'name': 'PRIVATE_TOOL'}}]}).encode()
+        def upload():
+            yield request_body[:1]
+            time.sleep(0.4)
+            yield request_body[1:]
+        result = httpx.post(f'http://127.0.0.1:{server.server_port}/provider/task/chat/completions',
+            content=upload(), headers={'Authorization': 'Bearer grant', 'Content-Length': str(len(request_body))},
+            timeout=5)
         assert result.status_code == 200
         assert result.content == payload
         timings = [json.loads(line) for line in capsys.readouterr().err.splitlines()

@@ -13,12 +13,27 @@
 
 ## 本轮文案复核（2026-11-30）
 
+### Mission 显式恢复复测
+
+local-dev 使用 dev 修订 `381a91c7`。操作员在 Mission 暂停期间提交独立指令，补充 D-07 的缺失值和分母口径，随后显式恢复 Mission。两次运行均交付。下载的 Markdown 均逐字保留口径中的双空格和换行。
+
+| 会话 | 终态与修订号 | 下载字节数 | SHA-256 |
+| --- | --- | ---: | --- |
+| 原会话 `thr_220614f26491bba324a7` | delivered，34 | 8372 | `253204a6aa9a02be3c56367507ed664bf1ee12aeb8b71ea1a783737044c81d94` |
+| 新会话 `thr_2c775abf71e3b2d86f28` | delivered，30 | 5093 | `ceb83e53f6abf8627466aab28f7242fc8d4e7a7a1e72adffd3fdee1f04cb327e` |
+
+本机复核目录为 `runs/review-remediation-20261130/explicit-resume-retest/`。其中 `after-rebuild/` 和 `fresh-session/` 分别保存恢复前后事件、最终状态和下载正文。本次验证覆盖人工口径随委派进入交付物。全国半年数据覆盖与逐个例归因仍待业务数据验证。
+
+### 原评审核销
+
 初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
 
-截至 dev `e550ae7b`，可核实的交付如下。真实会话记录对应各自运行时使用的版本。
+截至 dev `9169ea9f`，可核实的交付如下。真实会话记录对应各自运行时使用的版本。
 
 | 范围 | 交付与验证 |
 | --- | --- |
+| Mission 的人工决定原文 | PR #352 合入 dev `df07815d`。local-dev 会话 `thr_0ac1291853d4f1c3b6ed` 的子 Goal 收到来源事件 `evt_77911ba3f14e8d24` 及用户原文。下载的 Markdown 为 11,027 字节，SHA-256 为 `a8cbcc0f6bd66ee68f3776236acb3fa9b3514e2987e53ddfa052114897e4b0c2`。逐字节比对确认报告保留双空格和换行。 |
+| Mission 暂停期间独立查询 | 同一会话在用户显式恢复之前出现 `mission.prepare_task → mission.ready → command.delegate_next`。原文传递通过，暂停边界验收失败。PR #357 针对这一具体路径；复验须检查独立指令完成后仍为暂停、首次派工晚于显式恢复、子任务按新决定交付。 |
 | 暂停期间的会话与并发策略 | PR #344 保留页面进入后台后的 Thread 状态。PR #345 为并发指令原子发布按内容区分的策略文件。两项均通过 macOS 检查并合入。 |
 | Goal 准备阶段恢复 | PR #347 在指令识别失败且 worker 确认执行尚未开始时，允许 Goal 在已有预算内重试一次。合入后在 dev 复跑 8 项针对性测试通过。 |
 | Mission 双次人工核对 | local-dev 主会话 `thr_9aecd047210808702c23` 两次进入 `paused / organizer_waiting_user`。第一次显式恢复后派发单日窗口核查，第二次显式恢复后派发结论任务 `conclusion-20260601`。两次决定均为验收输入。 |
@@ -158,7 +173,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
      - pandapower 专用路径复核：`analysis_turns.py` 在写正式答案之前执行 `validate_submission`，拒绝未获准或无法验证的声明引用。提交后的审计保留诊断；回调也可以报告证据与结果关联不一致。该诊断与写入失败的触发条件不同。`tests/analysis/test_turns.py` 共 14 项通过，覆盖写入失败、引用拒绝和审计诊断保存。正文引用与结构化声明之间的一致性仍需单独验证。
      - `trajectory/service.py` 的历史回放原先按文件名匹配摘要。PR #339 按 v0.2 写入端校验实际载荷，并刷新投影缓存版本。覆盖轨迹 API 的本地测试共 330 项通过。
      - 网络事实证据复核（dev `b967bee5`）：`operations._persist_network_fact` 对紧凑 JSON 的 UTF-8 字节计算 SHA-256 并保存；`evidence.get` 读取保存的文本、核验摘要，再解析 JSON。使用相同字段的不同键序实测得到不同摘要。保留当前写入格式，以便同一输入继续生成原有引用。若将来要求按字段语义去重，需另行设计版本与历史读取兼容。该结论限于网络事实证据。运行 `packages/grid-simulator/tests/test_network_evidence.py`，3 项通过，覆盖写后读取、写入失败与未知引用。
-     - `domain_tools.py` 物理 `gridctl` 工作目录仍按 `work_scope`/`sha256(model)` 共享（第 2 批已在 `PandapowerToolService` 内存/调用层隔离跨任务引用，但仍建议补充按 `task_id/attempt_id` 隔离物理工作目录）。
+     - pandapower 工作目录复核（dev `4cecbd24`）：Application 按已校验的模型绑定或宿主冻结的 Work 标识选择 Authority 目录，保证跨尝试读取既有产物；无管理绑定时使用任务标识。Domain Pack 在每个任务的 SQLite 账本中按工作目录保存已获准的引用。3 项定向测试通过：同模型任务复用目录、同一 Work 跨尝试复用目录、服务重启后原任务可读取结果且其他任务的未授权引用被拒绝。最后一项使用测试执行器，仅覆盖语义工具入口。独立进程的文件访问权限仍待核实。若调整物理隔离，验收须同时覆盖已授权引用的跨尝试读取与历史产物回放。
 
 ---
 
@@ -180,7 +195,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
    - `packages/capstone-agent/src/capstone_agent/general_pi_relay.py:188-195`：每请求开启 50 Hz 轮询守护线程。
    - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
-   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:3206`：读取大请求体前设置 `0.2s` socket timeout。
+   - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
    - `packages/capstone-agent/src/capstone_agent/thread_worker.py:179-183`：构造的 `payload` 未传给 `_preparation_failure()`。
    - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。

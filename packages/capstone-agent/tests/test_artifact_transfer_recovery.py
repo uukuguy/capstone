@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from capstone_agent.delegated_runtime import DelegatedRuntime
+from capstone_agent.delegated_runtime import DelegatedRuntime, PartialArtifactDelivery
 from capstone_agent.pi_delegation import PiArtifactTransportUnavailable
 from capstone_agent.request_intent import NodeControl
 
@@ -35,8 +35,9 @@ def test_publication_recovers_same_file_after_connection_loss(monkeypatch):
         NodeControl(lambda: None, time.monotonic() + 2))
     assert attempts == [artifact] * 3
     assert [e.get('child_status') for e in events] == [
-        'transport_interrupted', 'transport_restored', None]
-    assert events[-1]['event_type'] == 'native_artifact_published'
+        'transport_interrupted', None, 'transport_restored']
+    assert events[1]['event_type'] == 'native_artifact_published'
+    assert events[1]['payload']['artifact'] == artifact
 
 
 @pytest.mark.parametrize('error', [OSError('identity changed'), InterruptedError('cancelled')])
@@ -46,12 +47,18 @@ def test_permanent_failure_or_user_cancel_never_publishes(monkeypatch, error):
         calls.append(1)
         raise error
     runtime, _ = setup_publication(monkeypatch, retain)
-    with pytest.raises(type(error)):
+    cancelled = isinstance(error, InterruptedError)
+    with pytest.raises(InterruptedError if cancelled else PartialArtifactDelivery) as caught:
         runtime._publish_artifacts(SimpleNamespace(task_id='task'),
             SimpleNamespace(parent_attempt_id='attempt', timeout_seconds=2), events.append,
             NodeControl(lambda: None, time.monotonic() + 2))
     assert calls == [1]
-    assert events == []
+    if cancelled:
+        assert events == []
+    else:
+        assert caught.value.__cause__ is error
+        assert [event['child_status'] for event in events] == ['artifact_transfer_failed']
+        assert events[0]['artifact_id'] == 'report'
 
 
 def test_user_can_cancel_during_transfer_recovery(monkeypatch):

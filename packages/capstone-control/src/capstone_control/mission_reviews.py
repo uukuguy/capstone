@@ -195,7 +195,7 @@ def acknowledge(service, workspace, mission_id, review_id, binding):
     return transact(service,workspace,mission_id,review_id,'bound',apply)
 
 
-def finish(service,workspace,mission_id,review_id,attempt_id,phase,*,recovered=False):
+def finish(service,workspace,mission_id,review_id,attempt_id,phase,*,recovered=False,preparation_not_started=False):
     if phase not in {'completed','failed','cancelled','interrupted'}:
         raise ValueError('terminal organizer Attempt phase required')
     def apply(goal,record):
@@ -225,6 +225,12 @@ def finish(service,workspace,mission_id,review_id,attempt_id,phase,*,recovered=F
             outcome='no_progress'
         record['state']=outcome
         record['finish']=dict(review_id=review_id,attempt_id=attempt_id,phase=phase,state=outcome)
+        if (phase == 'failed' and preparation_not_started and not record.get('retry_of')
+                and recovery_allowed(service, goal, review_id) and not state['suspended']
+                and state['reviews_admitted'] < state['max_reviews'] and goal['state'] == 'waiting_review'):
+            queue_boundary(goal, explicit_operation='retry_' + review_id)
+            record_for(goal, state['current_review_id'])['retry_of'] = review_id
+            return deepcopy(record['finish'])
         if phase in {'cancelled','interrupted','failed'}:
             state['suspended']=True
             record['reason']='organizer_'+phase

@@ -146,6 +146,24 @@ class ProviderRelay:
         self.timings = {}
         self.lock = RLock()
         self.available = Condition(self.lock)
+        self._watching = False
+
+    def _watch_leases(self):
+        while True:
+            with self.available:
+                leases = [lease for lease in self.active if not lease.cancelled.is_set() and not lease.released.is_set()]
+                if not leases:
+                    self._watching = False
+                    return
+                now = time.monotonic()
+                expired = [lease for lease in leases if lease.deadline <= now
+                           or self.grants.get(lease.task_id) != lease.grant]
+                if not expired:
+                    self.available.wait(timeout=min(lease.deadline for lease in leases) - now)
+                    continue
+            for lease in expired:
+                if not lease.released.is_set():
+                    lease.abort()
 
     def register(self, task_id, grant, deadline, *, timing=None):
         if not grant or not math.isfinite(deadline) or deadline <= time.monotonic():
@@ -181,18 +199,19 @@ class ProviderRelay:
                     raise CapacityExceeded(*blocked, 'relay_admission', mode=current_capacity().mode)
                 # This is resource scheduling, including in debug mode. The
                 # task grant/deadline stays authoritative while it waits.
-                self.available.wait(timeout=min(.1, max(.001, deadline-time.monotonic())))
+                self.available.wait(timeout=max(0, deadline-time.monotonic()))
             lease = RelayLease(task_id, grant, deadline, downstream, channel=channel, local_slot=local_slot)
             lease.timing = self.timings.get(task_id)
             self.active.add(lease)
-        def watch():
-            while not lease.released.wait(0.02):
-                with self.lock:
-                    valid = self.grants.get(task_id) == grant and time.monotonic() < deadline
-                if not valid:
-                    lease.abort()
-                    break
-        Thread(target=watch, daemon=True).start()
+            if not self._watching:
+                self._watching = True
+                try:
+                    Thread(target=self._watch_leases, daemon=True).start()
+                except RuntimeError:
+                    self._watching = False
+                    self.active.remove(lease)
+                    raise
+            self.available.notify_all()
         return lease
 
     def release(self, lease):

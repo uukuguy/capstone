@@ -109,6 +109,12 @@ class ControlHost:
         if name == 'agent_mission_read':
             if arguments:
                 raise ValueError('Mission read takes no arguments')
+            from .mission_decision_source import origin_instructions
+            sources = origin_instructions(self.agent.threads, workspace, mission_id, mission['origin'],
+                                          claim.task_context.binding.work_id)
+            mission['origin_instruction_refs'] = [
+                {'event_id': s['event_id'], 'attempt_id': s['attempt_id'], 'preview': s['text'][:160]}
+                for s in sources]
             return mission
         if name == 'agent_mission_control':
             if set(arguments) != {'expected_revision', 'action'} or arguments['action'] not in {'pause', 'resume', 'cancel'}:
@@ -134,6 +140,15 @@ class ControlHost:
         if name not in kinds or 'expected_revision' not in arguments:
             raise ValueError('unsupported Mission operation')
         payload = {key: value for key, value in arguments.items() if key != 'expected_revision'}
+        if name in {'agent_mission_update_plan', 'agent_mission_prepare_task'}:
+            from .mission_decision_source import bind_task_instructions
+            tasks = payload.get('tasks', []) if name == 'agent_mission_update_plan' else [payload['task']]
+            bound = [bind_task_instructions(self.agent.threads, workspace, mission_id, mission['origin'],
+                                            claim.task_context.binding.work_id, task) for task in tasks]
+            if name == 'agent_mission_prepare_task':
+                payload['task'] = bound[0]
+            else:
+                payload['tasks'] = bound
         return self.command_mission(workspace, {
             'schema': 'capstone-control-mission-command/1', 'operation_id': operation_id,
             'mission_id': mission_id, 'expected_revision': arguments['expected_revision'],
