@@ -1059,6 +1059,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                 agent + 'tests/test_managed_resource_transport.py',
             } for path in paths):
         return 'managed-skills'
+    header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
+    if header_paths <= set(paths) <= header_paths | {'Makefile', '.github/workflows/verify.yml', 'tools/ci_scope.py'}:
+        return 'dev-gate-headers'
     native_manifest = Path(__file__).resolve().parents[1] / 'configs/development/native-execution-review-gate.json'
     if native_manifest.is_file():
         native_scope = json.loads(native_manifest.read_text())
