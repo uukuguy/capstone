@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| goal-gap-decision | 17ab2217 | main | 缺口报告交付后核对待决事项 | PR326 合入，macOS CI 通过 | 保留报告，待用户决定后收口。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-final-step-merge | 625dd007 | main | Goal 末步恢复 | PR323 合入，macOS CI 通过 | 本机补数后恢复到完成并核验文件。 | shared-agent |
 | goal-binding-merge-20261129 | 354180d7 | main | Goal 恢复时绑定补查文件 | PR322 合入，macOS CI 通过 | 保存选中文件的产出 Attempt。[PR 交付关联](#pr-交付关联) | shared-agent |
 | goal-review-merge-20261129 | cc47b645 | main | Goal 按证据暂停与恢复 | PR321 合入，macOS 专项通过 | 缺少输入暂停，恢复后重评。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
@@ -1855,7 +1856,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| goal-final-step-merge | 本机来源 | dev | 单步计划补数后继续执行；保留原目标验收条件 | PR323 真实会话通过。 |
+| goal-gap-decision | 本机来源 | dev | 缺口报告可独立交付；待决事项阻止结题 | PR326 真实模型复核。 |
+| goal-final-step-merge | 历史开发来源 | dev | 单步计划补数后继续执行；保留原目标验收条件 | PR323 真实会话通过。 |
 | goal-binding-merge-20261129 | 开发集成与本机来源 | dev | 人工查数结果保留来源；恢复后可读取选中的文件 | PR322 定向验收。 |
 | goal-review-merge-20261129 | 开发集成 | dev | 复盘决定暂停或继续；目标满足时直接结算 | PR321 已合入。 |
 | goal-review-source-20261129 | 本机来源 | fix/goal-evidence-review | 普通查询可在暂停期间完成；恢复原目标时重新判断 | macOS 定向检查通过。 |
@@ -2113,6 +2115,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 326 | Goal 缺口报告结算 | fix/goal-open-decision | dev | MERGED | 合并 17ab2217，macOS CI 46274355351 通过。 |
 | 323 | Goal 末步补数恢复 | fix/goal-final-step-resume | dev | MERGED | 合并 625dd007，macOS CI 46212681713 通过。本机实测交付 323。 |
 | 322 | Goal 人工补查文件来源 | fix/goal-followup-artifact-binding | dev | MERGED | 合并 354180d7，受检 fee2b809，macOS CI 46212129496 通过。 |
 | 321 | Goal 复盘与暂停恢复 | fix/goal-evidence-review | dev | MERGED | 合并 cc47b645，受检 20a888d7，macOS CI 46211621578 通过。 |
@@ -2481,7 +2484,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | API、worker `625dd007`，App 产品来源 `052e0081` | API 与 worker 同镜像 308f15d42c9b，健康检查通过 | App http://127.0.0.1:5174/，根目录 dev 规范重建。 |
+| local-dev | API、worker `17ab2217`，App 产品来源 `9b6ae5a9` | API 与 worker 同镜像 76c2fd5f7c0f，健康检查通过 | App http://127.0.0.1:5174/，根目录 dev 规范重建。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
