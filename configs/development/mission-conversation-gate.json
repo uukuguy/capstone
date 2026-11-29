@@ -6,6 +6,7 @@
     "packages/capstone-agent/src/capstone_agent/native_mission.py"
   ],
   "paths": [
+    "packages/capstone-agent/src/capstone_agent/stream_progress.py",
     "packages/capstone-agent/tests/test_artifact_transfer_recovery.py",
     "packages/capstone-agent/src/capstone_agent/mission_decision_source.py",
     "packages/capstone-agent/tests/test_mission_decision_source.py",
