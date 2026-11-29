@@ -31,7 +31,7 @@ def test_manifest_lock_covers_general_environment_and_preserves_shared_pins():
     roots = {normalize(item['requirement'].split('==')[0]) for item in manifest['packages']}
     assert roots == {'numpy', 'pandas', 'scipy', 'statsmodels', 'scikit-learn', 'matplotlib', 'seaborn',
         'plotly', 'pillow', 'openpyxl', 'xlsxwriter', 'pyarrow', 'duckdb', 'pypdf', 'pdfplumber',
-        'python-docx', 'python-pptx', 'beautifulsoup4', 'lxml', 'jinja2', 'requests', 'httpx', 'pyyaml', 'tabulate'}
+        'python-docx', 'python-pptx', 'beautifulsoup4', 'lxml', 'defusedxml', 'jinja2', 'requests', 'httpx', 'pyyaml', 'tabulate'}
     resolved = {normalize(name): version for name, version in re.findall(r'^([\w.-]+)==([^\s;]+)', lock, re.M)}
     assert roots <= resolved.keys()
     assert not {'pandapower', 'pypsa', 'torch', 'tensorflow', 'transformers', 'jax'}.intersection(resolved)
