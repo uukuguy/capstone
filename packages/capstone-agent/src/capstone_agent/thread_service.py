@@ -3021,6 +3021,8 @@ class InMemoryThreadService(NativeExecutionOwner):
             raise ValueError("attempt terminal phase is invalid")
         _validate_bounded_json(payload, name="attempt.payload", maximum=limits.control_document_bytes)
         write_id = _terminal_write_identity(claim, phase, payload)
+        organizer_active = phase in {'completed', 'failed'} and _mission_owns_queued_input(
+            self, claim.workspace_name, claim.submission)
         with self._lock:
             before = self._snapshot
             previous = self._attempts.get(claim.attempt.attempt_id)
@@ -3056,19 +3058,18 @@ class InMemoryThreadService(NativeExecutionOwner):
                 work_snapshot, current_attempt=None, last_event_seq=event.event_seq,
                 result_projections=work_snapshot.result_projections,
             )
-            self._append_replacement(before, terminal, record, terminal_payload=payload)
+            self._append_replacement(before, terminal, record, terminal_payload=payload, organizer_active=organizer_active)
             record['terminal_write_id'] = write_id
             snapshot = self._snapshot
         from .session_title_summary import schedule_completed_title
         schedule_completed_title(self, claim, phase, snapshot)
         return snapshot
 
-    def _append_replacement(self, before, terminal, record, *, terminal_payload=None):
+    def _append_replacement(self, before, terminal, record, *, terminal_payload=None, organizer_active=False):
         from .instruction_queue import prepare_replacement
         replacement = prepare_replacement(before, self._snapshot, terminal.attempt_id, record.get('submission'),
                                           phase=terminal.phase, terminal_payload=terminal_payload,
-                                          organizer_active=(terminal.phase in {'completed', 'failed'} and
-                                              _mission_owns_queued_input(self,self._workspace_name,record.get('submission'))),
+                                          organizer_active=organizer_active,
                                           queued_attachments=lambda work, command: self._queued_attachments.get((work, command), []))
         if replacement is None:
             return
@@ -6015,6 +6016,8 @@ class PostgresThreadService(NativeExecutionOwner):
             raise ValueError("attempt terminal phase is invalid")
         _validate_bounded_json(payload, name="attempt.payload", maximum=limits.control_document_bytes)
         write_id = _terminal_write_identity(claim, phase, payload)
+        organizer_active = phase in {'completed', 'failed'} and _mission_owns_queued_input(
+            self, claim.workspace_name, claim.submission)
         with self._connect() as connection:
             thread = connection.execute(
                 "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
@@ -6088,13 +6091,13 @@ class PostgresThreadService(NativeExecutionOwner):
             ).fetchone()
             assert updated is not None
             snapshot = self._append_replacement_postgres(
-                connection, updated, before, terminal, attempt, terminal_payload=payload)
+                connection, updated, before, terminal, attempt, terminal_payload=payload, organizer_active=organizer_active)
         from .session_title_summary import schedule_completed_title
         schedule_completed_title(self, claim, phase, snapshot)
         return snapshot
 
     def _append_replacement_postgres(self, connection, thread, before, terminal, source, *, terminal_payload=None,
-                                     recovered_work_id=None):
+                                     recovered_work_id=None, organizer_active=False):
         from .instruction_queue import prepare_replacement
         settled = self._snapshot_from_row(thread)
         # The destination owns continuation once it reserves the source Attempt.
@@ -6110,8 +6113,7 @@ class PostgresThreadService(NativeExecutionOwner):
         prepared = prepare_replacement(before, settled, terminal.attempt_id, source['submission_snapshot'],
                                        phase=terminal.phase, terminal_payload=terminal_payload,
                                        queued_attachments=queued_attachments, recovered_work_id=recovered_work_id,
-                                       organizer_active=(terminal.phase in {'completed', 'failed'} and
-                                           _mission_owns_queued_input(self,thread['workspace_name'],source['submission_snapshot'])))
+                                       organizer_active=organizer_active)
         if prepared is None:
             return settled
         snapshot, attempt, task_context, submission, accepted = prepared
