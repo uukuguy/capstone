@@ -1059,6 +1059,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                 agent + 'tests/test_managed_resource_transport.py',
             } for path in paths):
         return 'managed-skills'
+    native_manifest = Path(__file__).resolve().parents[1] / 'configs/development/native-execution-review-gate.json'
+    if native_manifest.is_file():
+        native_scope = json.loads(native_manifest.read_text())
+        if set(native_scope['anchors']) <= set(paths) <= set(native_scope['paths']):
+            return 'native-execution-review'
     retirement_manifest = Path(__file__).resolve().parents[1] / 'configs/development/research-mode-retirement-gate.json'
     if retirement_manifest.is_file():
         retirement = json.loads(retirement_manifest.read_text())
