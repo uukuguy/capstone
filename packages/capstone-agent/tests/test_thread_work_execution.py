@@ -55,6 +55,33 @@ def save_work(store, thread_id, name='save'):
     return store.snapshot(thread_id).to_document()['works'][-1]
 
 
+def test_mission_ownership_check_precedes_settlement_lock(execution_store, monkeypatch):
+    from capstone_agent import thread_service
+
+    store, thread_id = execution_store
+    work = save_work(store, thread_id)
+    receipt = store.submit_command(command(store, thread_id, 'start_work', 'lock_order',
+        work_id=work['work_id'], revision=work['revision']))
+    assert receipt.status == 'accepted'
+    claim = store.claim_attempt('settlement_worker', 30)
+    observations = []
+
+    def check_ownership(service, workspace, submission):
+        if isinstance(service, InMemoryThreadService):
+            assert not service._lock._is_owned()
+        else:
+            with service._connect() as connection:
+                row = connection.execute('SELECT thread_id FROM capstone_threads WHERE thread_id=%s FOR UPDATE NOWAIT',
+                                         (thread_id,)).fetchone()
+                assert row['thread_id'] == thread_id
+        observations.append(workspace)
+        return False
+
+    monkeypatch.setattr(thread_service, '_mission_owns_queued_input', check_ownership)
+    store.finish_attempt(claim, phase='completed', payload={'answer': 'Done'})
+    assert observations == [claim.workspace_name]
+
+
 def test_durable_instruction_reservation_and_admission(queue_store):
     from capstone_agent.thread_service import ThreadExecutionError
     store, thread_id = queue_store
