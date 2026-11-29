@@ -8716,3 +8716,5 @@ check passed. No CI, integration or remote deployment performed.
 - 末步补数后可派发新指令，实测下载乘积 323 [625dd007，052e0081]。
 
 - 抽蓄缺数报告误结题；结算前核对用户待决事项，保留原回执 [502fa88b]。
+
+- Goal 续跑目录、PyPSA 权威交接、Mission 人工待决、Grid 证据隔离已合入 dev [71d84583, 77597ad0, be001635, b2c2fa51]。
