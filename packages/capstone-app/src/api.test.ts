@@ -70,7 +70,7 @@ describe('CapstoneClient', () => {
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(encoder.encode(': keepalive\n\nid: 2\nevent: ready\ndata: {"schema":"capstone-session-event/1.0","session_id":"session-one","sequence":2,"event":"ready","payload":{}}\n'))
+        controller.enqueue(encoder.encode(': keepalive\n\nid: 2\nevent: ready\ndata:{"schema":"capstone-session-event/1.0",\r\ndata:"session_id":"session-one","sequence":2,"event":"ready","payload":{}}\r\n\r'))
         controller.enqueue(encoder.encode('\nid: 2\nevent: ready\ndata: {"schema":"capstone-session-event/1.0","session_id":"session-one","sequence":2,"event":"ready","payload":{}}\n\nid: 3\nevent: completed\ndata: {"schema":"capstone-session-event/1.0","session_id":"session-one","sequence":3,"event":"completed","payload":{}}\n\n'))
         controller.close()
       },

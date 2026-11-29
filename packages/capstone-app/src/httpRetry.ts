@@ -1,7 +1,7 @@
 import {applicationCapacity} from './applicationCapacity'
 import {observeServerClock} from './serverClock'
 
-function waitForRetry(ms: number, signal?: AbortSignal | null): Promise<void> {
+export function waitForRetry(ms: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve() }, ms)
     function abort() { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')) }
