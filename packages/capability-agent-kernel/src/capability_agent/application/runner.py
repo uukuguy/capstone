@@ -25,7 +25,6 @@ from capability_agent.application.context_store import ApplicationContextStore
 from capability_agent.application.context_models import ContextEventDraft, PORTABLE_ID_PATTERN
 from capability_agent.application.errors import (
     ApplicationConfigurationError,
-    CapabilityAgentError,
     PresentationError,
 )
 from capability_agent.application.output import (
@@ -1862,8 +1861,6 @@ def _binding_profile(binding: object | None) -> object | None:
 
 
 def _safe_failure(error: BaseException) -> str:
-    if isinstance(error, CapabilityAgentError):
-        return f"{type(error).__name__}: application execution failed"
     return f"{type(error).__name__}: application execution failed"
 
 
