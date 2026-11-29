@@ -129,7 +129,7 @@ def test_worker_starts_with_references_then_reads_only_requested_resource(monkey
     assert len(receipts) == int(unavailable)
 
 
-@pytest.mark.parametrize('failure',[None,'unavailable','capacity','debug_capacity','cancelled','persistence'])
+@pytest.mark.parametrize('failure',[None,'unavailable','capacity','debug_capacity','cancelled','persistence','no_reader'])
 def test_worker_polls_ranges_without_whole_file_staging(monkeypatch,failure):
     import time
     from types import SimpleNamespace
@@ -168,6 +168,11 @@ def test_worker_polls_ranges_without_whole_file_staging(monkeypatch,failure):
     executor._call=call
     executor.stage_resources=lambda *args,**kwargs:pytest.fail('whole file staging must not run')
     monkeypatch.setattr(PiTaskResult,'from_document',lambda *args:SimpleNamespace(status='completed'))
+    if failure == 'no_reader':
+        with pytest.raises(ValueError, match='resource reader is unavailable'):
+            executor.execute(request, NodeControl(lambda:None,time.monotonic()+2), lambda _:None)
+        assert not delivered
+        return
     if failure in {'debug_capacity','cancelled'}:
         from capstone_agent.application_capacity import CapacityExceeded
         with pytest.raises(CapacityExceeded if failure=='debug_capacity' else InterruptedError):
