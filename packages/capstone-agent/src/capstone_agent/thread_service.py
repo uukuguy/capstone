@@ -13,6 +13,7 @@ from .workspace_scope import DEFAULT_WORKSPACE, workspace_name as normalize_work
 from .thread_input import admission_submission, freeze_activated_submission
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 import hashlib
 import json
 import re
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
 from capstone_model_capability_spi import ModelCapabilitySelection
 
 import psycopg
-from capstone_agent.database_connect import connect_database
+from capstone_agent.database_connect import DatabaseConnectionPool, connect_database
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -3649,6 +3650,12 @@ ALTER TABLE capstone_thread_attempts DROP CONSTRAINT IF EXISTS capstone_thread_a
 CREATE INDEX IF NOT EXISTS capstone_thread_attempts_pending_idx
     ON capstone_thread_attempts(created_at, attempt_id)
     WHERE phase = 'accepted' AND lease_token IS NULL;
+CREATE INDEX IF NOT EXISTS capstone_thread_events_attempt_seq_idx
+    ON capstone_thread_events (thread_id, attempt_id, event_seq);
+CREATE INDEX IF NOT EXISTS capstone_thread_attempts_phase_lease_idx
+    ON capstone_thread_attempts (phase, lease_deadline);
+CREATE INDEX IF NOT EXISTS capstone_thread_attempts_thread_id_idx
+    ON capstone_thread_attempts (thread_id);
 """
 
 
@@ -4050,6 +4057,7 @@ class PostgresThreadService(NativeExecutionOwner):
         self._model_catalog = model_catalog
         self._catalog_context: Mapping[str, object] | None = None
         self._available_families: FamilyAvailability = None
+        self._pool = DatabaseConnectionPool(self.dsn, row_factory=cast(Any, dict_row))
 
     def set_capability_catalog(self, capability_catalog: ThreadCapabilityCatalog) -> None:
         if not callable(getattr(capability_catalog, "resolve", None)):
@@ -4069,17 +4077,15 @@ class PostgresThreadService(NativeExecutionOwner):
             json.loads(_canonical(catalog_context)),
         )
 
-    def _connect(self) -> psycopg.Connection[dict[str, Any]]:
-        return cast(
-            psycopg.Connection[dict[str, Any]],
-            connect_database(self.dsn, row_factory=cast(Any, dict_row)),
-        )
+    def _connect(self) -> AbstractContextManager[psycopg.Connection[dict[str, Any]]]:
+        return self._pool.connection()
 
     def initialize(self) -> None:
         from .resource_projection import SCHEMA as resource_schema
         from .session_pins import SCHEMA as pin_schema
         from .debug_investigations import SCHEMA as investigation_schema
         with self._connect() as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(hashtext('capstone-thread-schema/1'))")
             for statement in (_THREAD_SCHEMA + resource_schema + pin_schema + investigation_schema).split(";\n"):
                 if statement.strip():
                     connection.execute(statement)
@@ -5382,6 +5388,12 @@ class PostgresThreadService(NativeExecutionOwner):
         family = _identifier(implementation_family, name='implementation_family')
         handoff = domain_execution_record(family, execution)
         with self._connect() as connection:
+            thread = connection.execute(
+                'SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE',
+                (claim.thread_id,),
+            ).fetchone()
+            if thread is None:
+                raise ThreadNotFound(claim.thread_id)
             attempt = connection.execute(
                 """SELECT * FROM capstone_thread_attempts
                    WHERE attempt_id = %s AND thread_id = %s AND lease_token = %s AND phase = 'running'
@@ -5390,12 +5402,6 @@ class PostgresThreadService(NativeExecutionOwner):
             ).fetchone()
             if attempt is None:
                 raise ThreadExecutionError('attempt lease is unavailable')
-            thread = connection.execute(
-                'SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE',
-                (claim.thread_id,),
-            ).fetchone()
-            if thread is None:
-                raise ThreadNotFound(claim.thread_id)
             current = thread['current_attempt']
             if not isinstance(current, dict) or current.get('attempt_id') != claim.attempt.attempt_id:
                 raise ThreadExecutionError('attempt snapshot is inconsistent')
@@ -5849,8 +5855,9 @@ class PostgresThreadService(NativeExecutionOwner):
         interrupted = 0
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT a.*, a.lease_deadline <= clock_timestamp() AS contact_delayed
+                """SELECT a.attempt_id, a.thread_id, (a.lease_deadline <= clock_timestamp()) AS contact_delayed
                    FROM capstone_thread_attempts a
+                   JOIN capstone_threads t ON t.thread_id = a.thread_id
                    WHERE a.phase = 'running' AND a.lease_token IS NOT NULL AND (
                       EXISTS (SELECT 1 FROM capstone_thread_events e
                           WHERE e.thread_id=a.thread_id AND e.attempt_id=a.attempt_id
@@ -5866,16 +5873,23 @@ class PostgresThreadService(NativeExecutionOwner):
                             AND e.payload->>'status' IN ('completed','failed','cancelled')
                             AND e.payload->>'owner_fingerprint'=encode(sha256(convert_to(a.lease_token,'UTF8')),'hex'))))
                 """ + (" AND a.thread_id = %s" if thread_id is not None else "") +
-                " ORDER BY a.lease_deadline, a.attempt_id FOR UPDATE OF a SKIP LOCKED",
+                " ORDER BY a.lease_deadline, a.attempt_id FOR UPDATE OF t SKIP LOCKED",
                 (thread_id,) if thread_id is not None else (),
             ).fetchall()
-            for attempt in rows:
+            for item in rows:
                 thread = connection.execute(
                     "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
-                    (attempt["thread_id"],),
+                    (item["thread_id"],),
                 ).fetchone()
                 if thread is None:
                     raise ThreadExecutionError("attempt thread is unavailable")
+                attempt = connection.execute(
+                    "SELECT * FROM capstone_thread_attempts WHERE attempt_id = %s AND phase = 'running' FOR UPDATE",
+                    (item["attempt_id"],),
+                ).fetchone()
+                if attempt is None:
+                    continue
+                contact_delayed = item["contact_delayed"]
                 current = thread["current_attempt"]
                 if not isinstance(current, dict) or current.get("attempt_id") != attempt["attempt_id"]:
                     raise ThreadExecutionError("attempt snapshot is inconsistent")
@@ -5887,7 +5901,7 @@ class PostgresThreadService(NativeExecutionOwner):
                     (attempt['thread_id'], attempt['attempt_id'], sorted(_WORKER_EXIT_EVENTS),
                      _owner_fingerprint(attempt['lease_token']))).fetchall()}
                 diagnostics = markers & _WORKER_EXIT_EVENTS
-                if attempt['contact_delayed'] and connection.execute(
+                if contact_delayed and connection.execute(
                     """SELECT 1 FROM capstone_thread_events WHERE thread_id=%s AND attempt_id=%s
                        AND visibility='diagnostic' AND event_type='attempt_native_recovery_checked'
                        AND payload->>'status' IN ('completed','failed','cancelled')
@@ -5895,7 +5909,7 @@ class PostgresThreadService(NativeExecutionOwner):
                     (attempt['thread_id'], attempt['attempt_id'], _owner_fingerprint(attempt['lease_token']))).fetchone():
                     diagnostics.add('native_terminal_confirmed')
                 if not diagnostics & {'attempt_worker_diagnostic', 'native_terminal_confirmed'}:
-                    if attempt['contact_delayed'] and 'attempt_contact_delayed' not in markers:
+                    if contact_delayed and 'attempt_contact_delayed' not in markers:
                         notice = self._make_attempt_event(thread, AttemptSnapshot.from_document(current),
                             event_seq=thread['last_event_seq'] + 1,
                             event_type='attempt_contact_delayed', payload=_CONTACT_DELAYED)
@@ -5954,6 +5968,12 @@ class PostgresThreadService(NativeExecutionOwner):
         if visibility not in {"public", "diagnostic"}:
             raise ThreadProtocolError("event visibility is invalid")
         with self._connect() as connection:
+            thread = connection.execute(
+                "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
+                (claim.thread_id,),
+            ).fetchone()
+            if thread is None:
+                raise ThreadNotFound(claim.thread_id)
             attempt = connection.execute(
                 """SELECT * FROM capstone_thread_attempts
                    WHERE attempt_id = %s AND thread_id = %s AND lease_token = %s AND phase = 'running'
@@ -5962,12 +5982,6 @@ class PostgresThreadService(NativeExecutionOwner):
             ).fetchone()
             if attempt is None:
                 raise ThreadExecutionError("attempt lease is unavailable")
-            thread = connection.execute(
-                "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
-                (claim.thread_id,),
-            ).fetchone()
-            if thread is None:
-                raise ThreadNotFound(claim.thread_id)
             current = thread["current_attempt"]
             if not isinstance(current, dict) or current.get("attempt_id") != claim.attempt.attempt_id:
                 raise ThreadExecutionError("attempt snapshot is inconsistent")
@@ -6002,6 +6016,12 @@ class PostgresThreadService(NativeExecutionOwner):
         _validate_bounded_json(payload, name="attempt.payload", maximum=limits.control_document_bytes)
         write_id = _terminal_write_identity(claim, phase, payload)
         with self._connect() as connection:
+            thread = connection.execute(
+                "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
+                (claim.thread_id,),
+            ).fetchone()
+            if thread is None:
+                raise ThreadNotFound(claim.thread_id)
             attempt = connection.execute(
                 """SELECT * FROM capstone_thread_attempts
                    WHERE attempt_id = %s AND thread_id = %s FOR UPDATE""",
@@ -6011,12 +6031,6 @@ class PostgresThreadService(NativeExecutionOwner):
             if not replay and (attempt is None or attempt['phase'] != 'running'
                                or attempt['lease_token'] != claim.lease_token):
                 raise ThreadExecutionError("attempt lease is unavailable")
-            thread = connection.execute(
-                "SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE",
-                (claim.thread_id,),
-            ).fetchone()
-            if thread is None:
-                raise ThreadNotFound(claim.thread_id)
             if replay:
                 return self._snapshot_from_row(thread)
             current = thread["current_attempt"]

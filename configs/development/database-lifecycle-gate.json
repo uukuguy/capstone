@@ -1,0 +1,22 @@
+{
+  "anchors": [
+    "packages/capstone-control/src/capstone_control/postgres_pool.py"
+  ],
+  "paths": [
+    ".github/workflows/verify.yml",
+    "configs/development/database-lifecycle-gate.json",
+    "packages/capstone-agent/src/capstone_agent/control_host.py",
+    "packages/capstone-agent/src/capstone_agent/database_connect.py",
+    "packages/capstone-agent/src/capstone_agent/ledger.py",
+    "packages/capstone-agent/src/capstone_agent/resource_projection.py",
+    "packages/capstone-agent/src/capstone_agent/thread_service.py",
+    "packages/capstone-agent/tests/test_database_connect.py",
+    "packages/capstone-agent/tests/test_mission_origin.py",
+    "packages/capstone-agent/tests/test_thread_postgres.py",
+    "packages/capstone-control/src/capstone_control/postgres_pool.py",
+    "packages/capstone-control/src/capstone_control/store.py",
+    "packages/capstone-control/tests/test_missions.py",
+    "tools/ci_scope.py",
+    "tools/test_database_lifecycle.sh"
+  ]
+}

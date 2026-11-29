@@ -1,5 +1,6 @@
 """Atomic aggregate storage. Callbacks never perform external execution."""
 from copy import deepcopy
+from functools import partial
 from threading import RLock
 
 from .events import build_event, event_page, page_bounds
@@ -45,13 +46,14 @@ class MemoryStore:
                 and goal['state'] not in {'accepted', 'cancelled'}
                 and not (goal['state'] == 'delivered' and goal.get('reason') == 'partial_delivery'))[:2]
 
-    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True):
+    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False):
         with self._lock:
             return deepcopy([value for (owner, goal_id), value in sorted(self._values.items(),
                 key=lambda item: (item[0][1], item[0][0]))
                 if (workspace is None or workspace == owner)
                 and (after is None or goal_id > after)
                 and (include_missions or '_mission' not in value)
+                and (not missions_only or '_mission' in value)
                 and (not active_only or value['state'] in ACTIVE_STATES)][:limit])
 
 
@@ -59,11 +61,14 @@ class PostgresStore:
     """Control owns its table and connection, never Agent ledger rows."""
     def __init__(self, dsn):
         self.dsn = dsn
-
-    def connect(self):
         import psycopg
         from psycopg.rows import dict_row
-        return psycopg.connect(self.dsn, row_factory=dict_row)
+        from .postgres_pool import PostgresConnectionPool
+
+        self._pool = PostgresConnectionPool(partial(psycopg.connect, dsn, row_factory=dict_row, connect_timeout=3))
+
+    def connect(self):
+        return self._pool.connection()
 
     def initialize(self):
         with self.connect() as connection:
@@ -124,15 +129,16 @@ class PostgresStore:
                 raise KeyError(goal_id)
             return row['document']
 
-    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True):
+    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False):
         with self.connect() as connection:
             rows = connection.execute('''SELECT document FROM capstone_control_goals
                 WHERE (%s::text IS NULL OR workspace=%s)
                 AND (%s::text IS NULL OR goal_id>%s)
                 AND (NOT %s OR document->>'state'=ANY(%s))
                 AND (%s OR NOT (document ? '_mission'))
+                AND (NOT %s OR (document ? '_mission'))
                 ORDER BY goal_id,workspace LIMIT %s''',
-                (workspace, workspace, after, after, active_only, sorted(ACTIVE_STATES), include_missions, limit)).fetchall()
+                (workspace, workspace, after, after, active_only, sorted(ACTIVE_STATES), include_missions, missions_only, limit)).fetchall()
             return [row['document'] for row in rows]
 
     def active_missions_for_thread(self, workspace, thread_id):

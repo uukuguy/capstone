@@ -1000,3 +1000,136 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
         assert drain_goal_step_reviews(service, reviewer=review) == 0
         assert drain_goal_continuations(service) == 1
         assert service.claim_attempt('native-owner', 30).instruction == 'Write report'
+
+
+def test_postgres_initialize_acquires_advisory_lock_and_creates_hot_indexes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statements: list[str] = []
+
+    class FakeConn:
+        def __enter__(self) -> FakeConn:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def execute(self, sql: str, *_args: object) -> MagicMock:
+            statements.append(sql)
+            return MagicMock()
+
+    service = PostgresThreadService("fake-dsn")
+    monkeypatch.setattr(service, "_connect", lambda: FakeConn())
+    service.initialize()
+
+    assert any("pg_advisory_xact_lock" in sql for sql in statements)
+    joined = "\n".join(statements)
+    assert "capstone_thread_events_attempt_seq_idx" in joined
+    assert "capstone_thread_attempts_phase_lease_idx" in joined
+    assert "capstone_thread_attempts_thread_id_idx" in joined
+
+
+def test_postgres_attempt_mutations_lock_threads_before_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from capstone_agent.thread_protocol import AttemptSnapshot, ModelContextSnapshot
+    from capstone_agent.thread_service import AttemptClaim
+
+    def _claim() -> AttemptClaim:
+        model_context = ModelContextSnapshot(
+            id="ctx_1",
+            model_id="ieee39",
+            model_revision="rev1",
+            implementation_family="native",
+            selection_revision="sel1",
+        )
+        attempt = AttemptSnapshot(
+            turn_id="turn_1",
+            attempt_id="att_1",
+            phase="running",
+            target_model_context_id="ctx_1",
+        )
+        return AttemptClaim(
+            thread_id="thr_lock_order",
+            run_id="run_lock",
+            attempt=attempt,
+            kind="send_auto",
+            instruction="hi",
+            model_context_id="ctx_1",
+            selection_revision="sel1",
+            lease_token="lease_tok",
+            model_context=model_context,
+        )
+
+    def _run_and_collect_lock_order(action: str) -> list[str]:
+        lock_queries: list[str] = []
+
+        class FakeConn:
+            def __enter__(self) -> FakeConn:
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+            def execute(self, sql: str, *_args: object) -> MagicMock:
+                if "FOR UPDATE" in sql:
+                    lock_queries.append(sql)
+                cur = MagicMock()
+                cur.fetchone.return_value = None
+                return cur
+
+        service = PostgresThreadService("fake-dsn")
+        monkeypatch.setattr(service, "_connect", lambda: FakeConn())
+        with pytest.raises(Exception):
+            if action == "append":
+                service.append_runtime_event(_claim(), event_type="model_delta", payload={"text": "x"})
+            elif action == "finish":
+                service.finish_attempt(_claim(), phase="completed", payload={"answer": "ok"})
+            else:
+                service.release_attempt_for_domain(_claim(), "pandapower")
+        return lock_queries
+
+    for action in ("append", "finish", "release"):
+        queries = _run_and_collect_lock_order(action)
+        assert queries and "capstone_threads" in queries[0]
+        assert "capstone_thread_attempts" not in queries[0]
+
+
+def test_postgres_concurrent_claim_and_attempt_finish_do_not_deadlock(
+    postgres_thread_service: tuple[PostgresThreadService, str],
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    service, thread_id = postgres_thread_service
+    service.create_thread(_snapshot(thread_id))
+    assert service.submit_command(_command(thread_id)).status == "accepted"
+    claim = service.claim_attempt("worker-a", 30)
+    assert claim is not None
+
+    svc_a = PostgresThreadService(service.dsn)
+    svc_b = PostgresThreadService(service.dsn)
+    barrier = threading.Barrier(2)
+
+    def worker_finish() -> None:
+        barrier.wait(timeout=5)
+        svc_a.append_runtime_event(claim, event_type="model_delta", payload={"text": "delta"})
+        svc_a.finish_attempt(claim, phase="completed", payload={"answer": "done"})
+
+    def worker_submit_and_claim() -> None:
+        barrier.wait(timeout=5)
+        svc_b.submit_command({
+            **_command(thread_id),
+            "command_id": "cmd_concurrent_next",
+            "idempotency_key": "idem_concurrent_next",
+            "kind": "cancel_live_attempt",
+            "expected_event_seq": 2,
+            "payload": {},
+        })
+        svc_b.claim_attempt("worker-b", 30)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_a = pool.submit(worker_finish)
+        f_b = pool.submit(worker_submit_and_claim)
+        f_a.result(timeout=10)
+        f_b.result(timeout=10)
