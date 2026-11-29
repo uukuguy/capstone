@@ -704,7 +704,13 @@ class GeneralPiProcess:
         with self._stop_lock:
             try:
                 self._stop_process()
-            except Exception:
+            except Exception as error:
+                from .native_failure_origin import native_failure_origin
+
+                logging.getLogger(__name__).warning(
+                    'Native process cleanup unconfirmed; exception_type=%s origin=%s',
+                    type(error).__name__, native_failure_origin(error),
+                )
                 raise NativeProcessCleanupUnconfirmed() from None
 
     def _stop_process(self) -> None:

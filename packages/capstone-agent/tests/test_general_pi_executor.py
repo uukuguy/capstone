@@ -64,10 +64,10 @@ print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','stopReason
 
 
 @pytest.fixture(autouse=True)
-def single_child_cleanup(monkeypatch):
+def single_child_cleanup(monkeypatch, request):
     # This module's RPC fixtures create one child and no descendants. The macOS test
     # host can deny group signals; Linux retains the real group cleanup path.
-    if sys.platform != 'darwin':
+    if sys.platform != 'darwin' or request.function is test_failed_stop_keeps_process_handle_for_cleanup_retry:
         return
     from capstone_agent.general_pi_executor import GeneralPiProcess
     def stop_fixture(process):
@@ -156,7 +156,7 @@ def test_cancellation_stops_process_while_output_callback_is_blocked(tmp_path, s
     assert failures and isinstance(failures[0], InterruptedError if reason == 'cancelled' else TimeoutError)
 
 
-def test_failed_stop_keeps_process_handle_for_cleanup_retry(tmp_path, monkeypatch):
+def test_failed_stop_keeps_process_handle_for_cleanup_retry(tmp_path, monkeypatch, caplog):
     from types import SimpleNamespace
     from capstone_agent import general_pi_executor as module
     process = module.GeneralPiProcess(('unused',), {}, tmp_path)
@@ -165,11 +165,13 @@ def test_failed_stop_keeps_process_handle_for_cleanup_retry(tmp_path, monkeypatc
     def denied(*_):
         raise PermissionError('cleanup unavailable')
     monkeypatch.setattr(module.os, 'killpg', denied)
-    with pytest.raises(PermissionError):
-        process._stop_process()
+    with pytest.raises(module.NativeProcessCleanupUnconfirmed):
+        process.stop()
+    assert 'PermissionError' in caplog.text and '_stop_process' in caplog.text
+    assert 'cleanup unavailable' not in caplog.text
     assert process.process is child
     monkeypatch.setattr(module.os, 'killpg', lambda *_:None)
-    process._stop_process()
+    process.stop()
     assert process.process is None
 
 
