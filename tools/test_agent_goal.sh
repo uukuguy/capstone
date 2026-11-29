@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 : "${CAPSTONE_TEST_DATABASE_URL:?A disposable PostgreSQL database is required}"
 export PYTHONPATH=.
 uv run --project packages/capstone-agent pytest \
+  packages/capstone-agent/tests/test_main_chain_context.py \
   packages/capstone-agent/tests/test_session_goal_plan.py \
   packages/capstone-agent/tests/test_goal_mode.py \
   packages/capstone-agent/tests/test_goal_receipts.py \
