@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 
@@ -47,7 +48,7 @@ def test_intent_only_mission_uses_same_identity_and_needs_explicit_readiness():
     assert mission['state'] == 'ready'
 
 
-def test_mission_origin_placement_is_forwarded_only_for_goal_tasks():
+def test_mission_origin_placement_is_forwarded_only_for_goal_tasks(monkeypatch):
     control = service()
     mission = create(control, acceptance_criteria=['Saved'])
     with pytest.raises(ContractError, match='requires Goal mode'):
@@ -57,7 +58,11 @@ def test_mission_origin_placement_is_forwarded_only_for_goal_tasks():
     mission = command(control, mission, 'ready', {}, 'ready')
     goal = command(control, mission, 'delegate_next', {}, 'dispatch')
     delegation = goal['tasks'][0]['delegation']
+    read = Mock(wraps=control.store.read)
+    monkeypatch.setattr(control.store, 'read', read)
     request = control.delegation_request('team', mission['mission_id'], delegation['delegation_id'])
+    read.assert_called_once_with('team', mission['mission_id'])
+    assert request['mission_origin'] == mission['origin']
     assert request['placement'] == 'origin'
     assert request['mode'] == 'goal'
 
