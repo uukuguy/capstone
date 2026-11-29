@@ -14,7 +14,7 @@ from capability_agent.trajectory.canonical import canonical_json_bytes
 from pandapower_application.trajectory.projection_models import ProjectedRun
 
 
-PROJECTION_SCHEMA = "trajectory-projection/3.0"
+PROJECTION_SCHEMA = "trajectory-projection/3.1"
 
 
 @dataclass(frozen=True, slots=True)

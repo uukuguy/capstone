@@ -55,6 +55,31 @@ def test_imported_event_keeps_null_time_and_importer_integrity_label() -> None:
     assert event.source.integrity == "importer-integrity"
 
 
+@pytest.mark.parametrize("kind", ["result", "evidence"])
+def test_historical_reference_checks_v02_payload(tmp_path, kind):
+    import hashlib
+    import json
+    from pandapower_application.trajectory.service import _HistoricalArtifacts
+
+    body = {"context_ref": "context1", "revision_ref": "revision1"}
+    if kind == "evidence":
+        body.update(evidence_type="network_fact", capability_id="model.constraints.describe")
+    digest = hashlib.sha256(json.dumps(body, separators=(",", ":")).encode()).hexdigest()
+    reference = f"{kind}:sha256:{digest}"
+    if kind == "result":
+        path = tmp_path / "evidence/results" / f"powerflow-{digest}.json"
+        body = {"result_ref": reference, **body}
+    else:
+        path = tmp_path / "evidence/network-facts" / f"network-fact-{digest}.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(body, indent=2))
+    verifier = _HistoricalArtifacts(tmp_path)
+    assert verifier.verify(reference).integrity == "verified"
+    path.write_text(json.dumps({**body, "revision_ref": "revision2"}))
+    with pytest.raises(RuntimeError, match="digest"):
+        verifier.verify(reference)
+
+
 def test_projection_service_opens_legacy_run_without_writing_source(tmp_path) -> None:
     from .test_legacy_v02 import _fixture, _digests
 
