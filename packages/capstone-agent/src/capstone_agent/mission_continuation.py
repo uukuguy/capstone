@@ -161,7 +161,12 @@ def find_review(service, intent):
             source = (record.get('submission') or {}).get('_mission_review')
             if source != intent:
                 raise ThreadProtocolError('Mission review identity was reused with different source')
-            return _binding(intent, record['task_context'].binding.work_id, attempt_id), record['attempt'].phase
+            phase = record['attempt'].phase
+            if phase == 'failed':
+                terminal = next((e.payload for e in reversed(service._events) if e.thread_id == thread_id
+                                 and e.attempt_id == attempt_id and e.event_type == 'attempt_failed'), {})
+                phase = _failed_review_phase(terminal)
+            return _binding(intent, record['task_context'].binding.work_id, attempt_id), phase
     with service._connect() as connection:
         record = connection.execute("""SELECT a.phase,a.submission_snapshot,a.task_context_snapshot,
             a.phase='interrupted' AND EXISTS (
@@ -170,7 +175,12 @@ def find_review(service, intent):
                   AND recovery.event_type='attempt_delivery_recovered'
                   AND recovery.visibility='public'
                   AND length(btrim(recovery.payload->>'answer')) > 0
-            ) AS recovered
+            ) AS recovered,
+            CASE WHEN a.phase='failed' THEN (
+                SELECT jsonb_build_object('outcome',e.payload->'outcome','error_code',e.payload->'error_code')
+                FROM capstone_thread_events e WHERE e.thread_id=a.thread_id AND e.attempt_id=a.attempt_id
+                AND e.event_type='attempt_failed' ORDER BY e.event_seq DESC LIMIT 1
+            ) END AS failure
             FROM capstone_thread_attempts a WHERE a.thread_id=%s AND a.attempt_id=%s""",
             (thread_id, attempt_id)).fetchone()
         if record is None:
@@ -178,7 +188,17 @@ def find_review(service, intent):
         if (record['submission_snapshot'] or {}).get('_mission_review') != intent:
             raise ThreadProtocolError('Mission review identity was reused with different source')
         phase = 'recovered' if record['recovered'] else record['phase']
+        if phase == 'failed':
+            phase = _failed_review_phase(record['failure'] or {})
         return _binding(intent, record['task_context_snapshot']['binding']['work_id'], attempt_id), phase
+
+
+def _failed_review_phase(payload):
+    outcome = payload.get('outcome') or {}
+    if (payload.get('error_code') in {'intent_recognition_failed', 'intent_deadline_exceeded'}
+            and outcome.get('stage') == 'preparation' and outcome.get('execution_state') == 'confirmed_not_started'):
+        return 'preparation_not_started'
+    return 'failed'
 
 
 def _origin_ready(service, intent):
@@ -372,6 +392,9 @@ def drain_mission_reviews(service, limit=32, *, workspace=None):
                 if settled is None:
                     host.service.finish_mission_review(workspace, mission_id, review_id,
                         attempt_id=binding['attempt_id'], phase='interrupted')
+            elif phase == 'preparation_not_started':
+                host.service.finish_mission_review(workspace, mission_id, review_id,
+                    attempt_id=binding['attempt_id'], phase='failed', preparation_not_started=True)
             elif phase in TERMINAL:
                 host.service.finish_mission_review(workspace, mission_id, review_id,
                     attempt_id=binding['attempt_id'], phase=phase)
