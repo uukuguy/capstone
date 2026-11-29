@@ -1106,7 +1106,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
             return 'mission-conversation'
         if any(set(mission[key]).issubset(paths)
                for key in ('anchors', 'continuation_anchors', 'entry_anchors', 'delivery_anchors',
-                           'review_anchors', 'decision_source_anchors', 'review_context_anchors')) and all(
+                           'review_anchors', 'decision_source_anchors', 'review_context_anchors',
+                           'delegated_receipt_anchors')) and all(
                 path in mission['paths'] or _control_path(path) for path in paths):
             return 'mission-conversation'
     instruction_manifest = Path(__file__).resolve().parents[1] / 'configs/development/instruction-admission-gate.json'
