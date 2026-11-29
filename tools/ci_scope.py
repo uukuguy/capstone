@@ -1129,7 +1129,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
         'packages/capstone-agent/tests/test_relay_backpressure.py',
     }
-    if (native_chat_sources.issubset(paths) or endpoint_anchors.issubset(paths)) and all(
+    relay_request_anchors = {source + 'general_pi_server.py', agent + 'tests/test_general_pi_relay.py'}
+    if any(anchors.issubset(paths) for anchors in (native_chat_sources, endpoint_anchors, relay_request_anchors)) and all(
             path in native_chat_paths or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
             or _control_path(path) for path in paths):
         return 'native-chat-request'

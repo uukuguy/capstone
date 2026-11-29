@@ -3225,11 +3225,11 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             except RuntimeError:
                 return self.send_json(503, {'error': 'relay_capacity_reached'})
             try:
-                self.connection.settimeout(0.2)
                 length = int(self.headers.get('Content-Length', '0'))
                 if not 0 < length <= limits.provider_request_bytes:
                     raise ValueError()
                 body = self.rfile.read(length)
+                self.connection.settimeout(0.2)
                 document = json.loads(body)
                 selected_model = selected['model'] if selected else runner.model
                 selected_upstream = selected['base_url'] if selected else upstream
