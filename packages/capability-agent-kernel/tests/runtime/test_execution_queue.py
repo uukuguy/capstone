@@ -5,6 +5,38 @@ import pytest
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
+@pytest.mark.parametrize('mode', ['sync', 'async', 'cancel'])
+def test_observer_can_wait_for_an_independent_lease(mode):
+    queue = ExecutionQueue(capacity=2)
+    phases = []
+    def independent():
+        with queue.acquire(queue.receipt(task_id='other', call_id='other'), resource='other'):
+            pass
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def observer(receipt):
+            phases.append(receipt['events'][-1]['phase'])
+            pool.submit(independent).result(timeout=2)
+
+        receipt = queue.receipt(task_id='task', call_id='observed', observer=observer)
+        if mode == 'async':
+            async def run():
+                async with queue.acquire_async(receipt, resource='observed'):
+                    pass
+            asyncio.run(run())
+        elif mode == 'cancel':
+            from concurrent.futures import CancelledError
+            cancel = Event()
+            cancel.set()
+            with pytest.raises(CancelledError), queue.acquire(receipt, resource='observed', cancel=cancel):
+                pytest.fail('cancelled work started')
+        else:
+            with queue.acquire(receipt, resource='observed'):
+                pass
+    assert phases == (['submitted', 'queued', 'cancellation_requested'] if mode == 'cancel'
+                      else ['submitted', 'queued', 'acquired', 'released'])
+
+
 def test_synchronous_release_wakes_async_waiter_without_polling(monkeypatch):
     queue = ExecutionQueue(capacity=1)
     queued = Event()

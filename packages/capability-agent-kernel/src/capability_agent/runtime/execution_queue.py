@@ -94,8 +94,8 @@ class ExecutionQueue:
         """Share leases across event loops without blocking them or starting threads."""
         ticket = object()
         acquired = False
+        self.record(receipt, 'queued')
         with self._condition:
-            self.record(receipt, 'queued')
             self._pending.append((ticket, resource, read_only))
         try:
             while True:
@@ -105,23 +105,23 @@ class ExecutionQueue:
                         self._active[ticket] = (resource, read_only)
                         self._receipts[ticket] = receipt
                         acquired = True
-                        self.record(receipt, 'acquired')
                         break
                     waiter = asyncio.get_running_loop().create_future()
                     self._async_waiters[ticket] = waiter
                 await waiter
+            self.record(receipt, 'acquired')
             yield ticket
         except asyncio.CancelledError:
             self.record(receipt, 'cancellation_requested')
             raise
         finally:
-            with self._condition:
-                self._async_waiters.pop(ticket, None)
-                self._pending = [p for p in self._pending if p[0] is not ticket]
-                try:
-                    if acquired:
-                        self.record(receipt, 'released')
-                finally:
+            try:
+                if acquired:
+                    self.record(receipt, 'released')
+            finally:
+                with self._condition:
+                    self._async_waiters.pop(ticket, None)
+                    self._pending = [p for p in self._pending if p[0] is not ticket]
                     if acquired:
                         del self._active[ticket]
                         del self._receipts[ticket]
@@ -130,17 +130,18 @@ class ExecutionQueue:
     @contextmanager
     def acquire(self, receipt, *, resource, read_only=False, cancel=None):
         ticket = object()
+        self.record(receipt, 'queued')
         with self._condition:
-            self.record(receipt, 'queued')
             self._pending.append((ticket, resource, read_only))
             def ready():
                 return self._ready(ticket, resource, read_only)
             try:
                 while True:
                     if cancel is not None and cancel.is_set():
-                        self.record(receipt, 'cancellation_requested')
-                        raise CancelledError('execution cancelled before acquisition')
+                        cancelled = True
+                        break
                     if ready():
+                        cancelled = False
                         break
                     self._condition.wait(timeout=.05 if cancel is not None else None)
             except BaseException:
@@ -148,22 +149,22 @@ class ExecutionQueue:
                 self._notify_waiters()
                 raise
             self._pending = [p for p in self._pending if p[0] is not ticket]
-            self._active[ticket] = (resource, read_only)
-            self._receipts[ticket] = receipt
+            if cancelled:
+                self._notify_waiters()
+            else:
+                self._active[ticket] = (resource, read_only)
+                self._receipts[ticket] = receipt
+        if cancelled:
+            self.record(receipt, 'cancellation_requested')
+            raise CancelledError('execution cancelled before acquisition')
+        try:
+            self.record(receipt, 'acquired')
             try:
-                self.record(receipt, 'acquired')
-            except BaseException:
+                yield ticket
+            finally:
+                self.record(receipt, 'released')
+        finally:
+            with self._condition:
                 del self._active[ticket]
                 del self._receipts[ticket]
                 self._notify_waiters()
-                raise
-        try:
-            yield ticket
-        finally:
-            with self._condition:
-                try:
-                    self.record(receipt, 'released')
-                finally:
-                    del self._active[ticket]
-                    del self._receipts[ticket]
-                    self._notify_waiters()
