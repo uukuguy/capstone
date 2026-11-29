@@ -8723,3 +8723,4 @@ check passed. No CI, integration or remote deployment performed.
 
 - Goal 两轮恢复均采用新增口径。公开案例授权、Mission 结算锁序与 v0.2 回放修复合入 dev [8d20752e, 18175e45, 7dbd9b38]。
 - Goal 末步补派、Native 就绪详情鉴权及 App SSE 解析合入 dev [586a9d35, 313ad864, 3bcad17b]。
+- Dev 合入后台会话保留、并发策略快照与 Goal 识别失败恢复 [36efd49d, e563cfe1, e550ae7b]。Mission 两次恢复均按新决定派发。
