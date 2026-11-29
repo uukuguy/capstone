@@ -1065,11 +1065,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         if set(retirement['anchors']).issubset(paths) and all(
                 path in retirement['paths'] or _control_path(path) for path in paths):
             return 'research-mode-retirement'
-    grid_manifest = Path(__file__).resolve().parents[1] / 'configs/development/grid-artifact-admission-gate.json'
-    if grid_manifest.is_file():
-        grid_scope = json.loads(grid_manifest.read_text())
-        if set(paths).intersection(grid_scope['anchors']) and set(paths) <= set(grid_scope['paths']):
-            return 'grid-artifact-admission'
+    for gate in ('grid-artifact-admission', 'database-lifecycle'):
+        manifest = Path(__file__).resolve().parents[1] / 'configs/development' / f'{gate}-gate.json'
+        if manifest.is_file():
+            scope = json.loads(manifest.read_text())
+            if set(paths).intersection(scope['anchors']) and set(paths) <= set(scope['paths']):
+                return gate
     reference_manifest = Path(__file__).resolve().parents[1] / 'configs/development/harness-references-gate.json'
     if reference_manifest.is_file():
         references = json.loads(reference_manifest.read_text())
