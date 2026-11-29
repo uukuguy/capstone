@@ -1388,3 +1388,49 @@ def test_gateway_response_loss_survives_public_event_without_private_fields():
     saved = [event.payload['gateway_response_loss'] for event in events
              if 'gateway_response_loss' in event.payload]
     assert saved == [diagnostic]
+
+
+def test_admit_attempt_downgrades_forged_inline_refs_and_mixed_general_authority():
+    from capstone_agent import delegated_runtime
+    from capstone_agent.structural_context import AUTHORITY_REFERENCE_SOURCE
+
+    res_ref = 'result:sha256:' + 'a' * 64
+    ev_ref = 'evidence:sha256:' + 'b' * 64
+    forged_ref = 'result:sha256:' + 'f' * 64
+    authority_source = {
+        'source_id': 'auth-1', 'task_id': 'task-1', 'parent_attempt_id': 'att-1',
+        'kind': AUTHORITY_REFERENCE_SOURCE,
+        'metadata': {
+            'authority_id': 'gridctl', 'capability_id': 'analysis.run',
+            'result_refs': [res_ref], 'evidence_refs': [ev_ref],
+        },
+    }
+    native_source = {
+        'source_id': 'nat-1', 'task_id': 'task-1', 'parent_attempt_id': 'att-1',
+        'kind': 'native_tool_observation',
+        'metadata': {'tool_call_id': 'c1', 'tool_name': 'bash'},
+    }
+
+    def _runtime(sources):
+        rt = object.__new__(delegated_runtime.DelegatedRuntime)
+        rt._resources = {}
+        rt._business_admissions = []
+        rt._business_started = False
+        rt._decision = None
+        rt._statuses = {'g1': 'completed'}
+        rt._general_results = {'g1': PiTaskResult(
+            'task-1', 'att-1', Executor.identity,
+            'completed', 'Done', sources, (), {},
+        )}
+        return rt
+
+    pure = _runtime((authority_source,)).admit_attempt(None, f'Result {res_ref}', (), (), ())
+    assert pure.mode == 'authority_backed' and pure.assurance == 'lineage_verified'
+
+    forged = _runtime((authority_source,)).admit_attempt(None, f'Fabricated {forged_ref}', (), (), ())
+    assert forged.mode == 'limited' and forged.assurance == 'limited'
+    assert 'unadmitted_inline_reference' in forged.diagnostic_codes
+
+    mixed = _runtime((authority_source, native_source)).admit_attempt(None, f'Result {res_ref}', (), (), ())
+    assert mixed.mode == 'limited' and mixed.assurance == 'limited'
+    assert 'mixed_general_and_authority_execution' in mixed.diagnostic_codes

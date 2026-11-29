@@ -411,3 +411,23 @@ def test_write_before_ack_failure_remains_reclaimable(chat_store):
     assert objects.contents
     ResourceUploads(service, objects).cancel(thread, uid)
     assert not objects.contents
+
+
+@pytest.mark.parametrize('bad_name', ['.', '..'])
+def test_resource_upload_and_manifest_reject_dot_filenames(chat_store, bad_name):
+    from hashlib import sha256
+    from capstone_agent.resource_manifest import checked_resource
+    service, thread = chat_store
+    uploads = ResourceUploads(service, MemoryObjectStore(), chunk_bytes=4)
+    with pytest.raises(ValueError, match='invalid upload metadata'):
+        uploads.begin(thread, bad_name, 4, 'dot-upload')
+    with pytest.raises(ValueError, match='invalid resource manifest'):
+        checked_resource({
+            'schema': 'capstone-resource/1',
+            'resource_id': 'resource_' + 'a' * 32,
+            'version': 1,
+            'thread_id': 'thr_demo_39',
+            'file_name': bad_name,
+            'size_bytes': 4,
+            'sha256': sha256(b'abcd').hexdigest(),
+        })

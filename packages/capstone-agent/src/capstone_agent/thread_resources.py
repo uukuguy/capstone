@@ -88,7 +88,7 @@ class ResourceUploads:
         if type(size) is int and size > self.max_file_bytes:
             raise CapacityExceeded('upload_file_bytes', size, self.max_file_bytes, 'resource.upload.begin', mode=current_capacity().mode)
         if (not isinstance(name, str) or not name or len(name.encode()) > 255
-                or PurePosixPath(name).name != name or '\\' in name
+                or name in {'.', '..'} or PurePosixPath(name).name != name or '\\' in name
                 or any(ord(c) < 32 or ord(c) == 127 for c in name)
                 or type(draft) is not bool or type(size) is not int or not 0 < size <= self.max_file_bytes
                 or not isinstance(request_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', request_id)):

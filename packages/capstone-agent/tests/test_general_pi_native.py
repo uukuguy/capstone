@@ -215,8 +215,9 @@ def test_real_general_pi_builtin_bash_isolated_and_same_for_both_entrypoints(tmp
                         'type': 'function', 'function': {'name': 'get_network_info', 'arguments': '{}'}}]}
                     reason = 'tool_calls'
                 else:
-                    assert 'No pandapower network' in previous[-1]['content']
-                    delta, reason = {'role': 'assistant', 'content': 'Private MCP state is empty.'}, 'stop'
+                    assert 'get_network_info' not in {tool['function']['name'] for tool in document['tools']}
+                    assert 'Tool get_network_info not found' in previous[-1]['content']
+                    delta, reason = {'role': 'assistant', 'content': 'The general task has no grid tool access.'}, 'stop'
             elif 'Cancel inherited pipes' in str(document['messages']):
                 command = "python -c 'import os,time; pid=os.fork(); os.setsid() if pid==0 else None; time.sleep(120) if pid==0 else None'"
                 delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_block',
@@ -304,6 +305,7 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
             '--cap-add=SETUID', '--cap-add=SETGID', '--cap-add=CHOWN', '--cap-add=DAC_OVERRIDE', '--cap-add=KILL',
             '--security-opt=no-new-privileges', '--memory=512m', '--pids-limit=128',
             '--read-only', '--tmpfs', '/var/lib/general-pi/tasks:rw,nosuid,size=256m,mode=0711',
+            '--tmpfs', '/var/lib/general-pi/inputs:rw,nosuid,size=64m,mode=0711',
             '--mount', 'type=volume,src=' + volumes[0] + ',dst=/var/lib/general-pi/profiles,volume-nocopy',
             '--mount', 'type=volume,src=' + volumes[1] + ',dst=/opt/general/.grid-agent/runtime,volume-nocopy',
             '--tmpfs', '/tmp:rw,nosuid,noexec,size=64m', '--tmpfs', '/var/lib/general-pi/receipts:rw,nosuid,size=64m,mode=0700',
@@ -430,10 +432,15 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
                 assert 'ieee39' in str(calls[before]['messages'])
                 assert 'capstone-business-context/1' in str(calls[before]['messages'])
                 assert 'model_revision' not in str(calls[before]['messages'])
-            public_events = service.read_events(current.thread_id, 0).events
-            streamed_text = ''.join(event.payload['text'] for event in public_events
-                                    if event.event_type == 'assistant_text_delta')
-            assert streamed_text == 'Native general task complete.'
+            page = service.read_events(current.thread_id, 0)
+            public_events = list(page.events)
+            while page.has_more:
+                page = service.read_events(current.thread_id, page.next_event_seq)
+                public_events.extend(page.events)
+            terminal_answers = [event.payload['answer'] for event in public_events
+                                if event.event_type == 'attempt_completed' and event.visibility == 'public'
+                                and event.attempt_id == current.attempt.attempt_id]
+            assert terminal_answers == [result.answer]
             receipts = [event.payload for event in public_events
                         if event.event_type == 'runtime_event']
             assert any(receipt.get('child_status') == 'completed' for receipt in receipts)
@@ -449,6 +456,7 @@ make_server(host,control_token='fixture-control',address=('0.0.0.0',8790),runner
                 '--cap-add=SETUID', '--cap-add=SETGID', '--cap-add=CHOWN', '--cap-add=DAC_OVERRIDE', '--cap-add=KILL',
                 '--security-opt=no-new-privileges', '--memory=512m', '--pids-limit=128', '--read-only',
                 '--tmpfs', '/var/lib/general-pi/tasks:rw,nosuid,size=256m,mode=0711',
+                '--tmpfs', '/var/lib/general-pi/inputs:rw,nosuid,size=64m,mode=0711',
                 '--tmpfs', '/var/lib/general-pi/receipts:rw,nosuid,size=64m,mode=0700',
                 '--tmpfs', '/tmp:rw,nosuid,noexec,size=64m',
                 '--mount', 'type=volume,src=' + volumes[0] + ',dst=/var/lib/general-pi/profiles,volume-nocopy',

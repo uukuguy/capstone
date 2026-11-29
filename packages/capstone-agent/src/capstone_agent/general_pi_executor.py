@@ -233,7 +233,8 @@ def native_pi_launch(*, command: tuple[str, ...], workspace: Path, config_root: 
                      context_extension: Path, sdk_config: dict | None = None,
                      input_directory: Path | None = None,
                      context_policy: dict | None = None,
-                     model_reasoning: bool = False) -> tuple[tuple[str, ...], dict[str, str]]:
+                     model_reasoning: bool = False,
+                     finalize_permissions: bool = True) -> tuple[tuple[str, ...], dict[str, str]]:
     """Load native managed config; no business launcher or developer HOME."""
     if not command or any(not isinstance(part, str) or not part for part in command):
         raise ValueError('General Pi command is invalid')
@@ -292,7 +293,7 @@ def native_pi_launch(*, command: tuple[str, ...], workspace: Path, config_root: 
         # A task can replace paths inside its writable output directory. Keep
         # accepted inputs under the root-owned parent instead.
         inputs = input_directory if input_directory is not None else workspace.parent / ('.inputs-' + workspace.name)
-        inputs.mkdir(mode=0o755)
+        inputs.mkdir(mode=0o700)
         settings = sdk_values.get('settings', {})
         if policy is not None:
             settings['compaction'] = {**settings.get('compaction', {}), **compaction_settings(policy)}
@@ -388,8 +389,9 @@ def native_pi_launch(*, command: tuple[str, ...], workspace: Path, config_root: 
         if sdk_values.get('mcp') is not None:
             sdk_values['mcp']['input_root'] = str(inputs)
         path.write_text(json.dumps(sdk_values))
-        for item in [inputs, *inputs.rglob('*')]:
-            item.chmod(0o555 if item.is_dir() else 0o444)
+        if finalize_permissions:
+            for item in [inputs, *inputs.rglob('*')]:
+                item.chmod(0o500 if item.is_dir() else 0o400)
         argv = (command[0], str(Path(__file__).parent / 'resources/general-sdk.mjs'), str(path))
     return argv, environment
 

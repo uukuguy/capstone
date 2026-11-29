@@ -19,6 +19,7 @@ def checked_resource(value):
             or not isinstance(value['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', value['sha256'])
             or not isinstance(value['file_name'], str) or not value['file_name']
             or len(value['file_name'].encode()) > 255
+            or value['file_name'] in {'.', '..'}
             or PurePosixPath(value['file_name']).name != value['file_name']
             or '\\' in value['file_name'] or any(ord(c) < 32 or ord(c) == 127 for c in value['file_name'])):
         raise ValueError('invalid resource manifest')

@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import threading
 import time
 
@@ -1885,3 +1886,38 @@ def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp
         assert reopened.selected_gateway_observation(**scope) == raw
     storage.observation(task, source_id, b'corrupt')
     assert reopened.selected_gateway_observation(**scope) is None
+
+
+def test_bearer_token_requires_bearer_prefix_and_next_uid_is_atomic(tmp_path):
+    import os
+    import stat
+    from tempfile import NamedTemporaryFile
+    from capstone_agent.general_pi_server import _bearer_token
+    from capstone_agent.general_pi_relay import ProviderRelay
+
+    assert _bearer_token(None) == ''
+    assert _bearer_token('raw-secret') == ''
+    assert _bearer_token('Bearer raw-secret') == 'raw-secret'
+
+    relay = ProviderRelay()
+    relay.register('t-relay', 'secret-grant', time.monotonic() + 30)
+    with pytest.raises(PermissionError):
+        relay.acquire('t-relay', _bearer_token('secret-grant'), object(), channel='gateway')
+    lease = relay.acquire('t-relay', _bearer_token('Bearer secret-grant'), object(), channel='gateway')
+    relay.release(lease)
+
+    counter = tmp_path / 'receipts' / 'next-uid'
+    counter.parent.mkdir(parents=True, exist_ok=True)
+    counter.write_text('10042')
+    uid = int(counter.read_text())
+    assert uid == 10042
+    with NamedTemporaryFile('w', dir=counter.parent, encoding='utf-8', delete=False) as h:
+        tmp = Path(h.name)
+        h.write(str(uid + 1))
+        h.flush()
+        os.fsync(h.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, counter)
+    assert counter.read_text() == '10043'
+    assert stat.S_IMODE(counter.stat().st_mode) == 0o600
+    assert [p.name for p in counter.parent.iterdir()] == ['next-uid']

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
 import json
+import re
 import time
 from typing import Any, cast
 from .application_capacity import CapacityExceeded, limits, observe_capacity
@@ -21,6 +22,7 @@ from .thread_network import normalize_thread_network_projection
 
 BUSINESS_OPERATIONS = frozenset({'business_read', 'business_execute'})
 SHORTENED_NOTICE = '\n\n[Reply shortened. Complete task results are retained in the saved records.]'
+_INLINE_SHA_REF = re.compile(r'\b(?:result|evidence):sha256:[0-9a-f]{64}\b')
 
 
 def child_failure_code(error: BaseException) -> str:
@@ -1084,7 +1086,22 @@ class DelegatedRuntime:
             mode, assurance = ('authority_backed', 'lineage_verified') if evidence else ('offline_information', 'deterministic_information')
             if refs and not evidence:
                 mode, assurance = 'limited', 'limited'
-            codes = tuple(dict.fromkeys(code for item in self._business_admissions for code in item.diagnostic_codes))
+            extra_codes: list[str] = []
+            admitted_refs = set(refs) | set(evidence)
+            if any(ref not in admitted_refs for ref in _INLINE_SHA_REF.findall(answer)):
+                mode, assurance = 'limited', 'limited'
+                extra_codes.append('unadmitted_inline_reference')
+            if not self._business_admissions and any(
+                source['kind'] != AUTHORITY_REFERENCE_SOURCE
+                for result in self._general_results.values() if result.status == 'completed'
+                for source in result.to_document()['sources']
+            ):
+                mode, assurance = 'limited', 'limited'
+                extra_codes.append('mixed_general_and_authority_execution')
+            codes = tuple(dict.fromkeys([
+                *(code for item in self._business_admissions for code in item.diagnostic_codes),
+                *extra_codes,
+            ]))
             projections: dict[str, Mapping[str, object]] = {}
             for admitted in self._business_admissions:
                 for item in admitted.result_projections:

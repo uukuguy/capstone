@@ -1,0 +1,24 @@
+{
+  "anchors": [
+    "packages/capstone-agent/src/capstone_agent/general_pi_executor.py",
+    "packages/capstone-agent/src/capstone_agent/delegated_runtime.py"
+  ],
+  "paths": [
+    ".github/workflows/verify.yml",
+    "configs/development/native-execution-review-gate.json",
+    "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
+    "packages/capstone-agent/src/capstone_agent/general_pi_executor.py",
+    "packages/capstone-agent/src/capstone_agent/general_pi_server.py",
+    "packages/capstone-agent/src/capstone_agent/host_api.py",
+    "packages/capstone-agent/src/capstone_agent/resource_manifest.py",
+    "packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs",
+    "packages/capstone-agent/src/capstone_agent/thread_resources.py",
+    "packages/capstone-agent/tests/test_delegated_runtime.py",
+    "packages/capstone-agent/tests/test_general_pi_executor.py",
+    "packages/capstone-agent/tests/test_general_pi_native.py",
+    "packages/capstone-agent/tests/test_general_pi_server.py",
+    "packages/capstone-agent/tests/test_thread_resources.py",
+    "tools/ci_scope.py",
+    "tools/test_native_execution_review.sh"
+  ]
+}

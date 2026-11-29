@@ -108,7 +108,7 @@ process.on('message',async message=>{
   }
   const python=(code,data)=>tracked('python',new Promise((resolve,reject)=>{
     const child=spawn('python3',['-c',code],{stdio:['pipe','pipe','pipe']});let output='',error='';
-    child.stdout.on('data',b=>{output+=b;if(Buffer.byteLength(output)>message.outputBytes){child.kill();reject(Error('Python output budget exceeded'));}});
+    child.stdout.on('data',b=>{output+=b;if(Buffer.byteLength(output)>message.outputBytes){child.kill('SIGKILL');reject(Error('Python output budget exceeded'));}});
     child.stderr.on('data',b=>{error=(error+b).slice(-4096);});child.on('error',reject);
     child.on('close',code=>code===0?resolve(output):reject(Error(error||`Python exited ${code}`)));
     child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify(data));

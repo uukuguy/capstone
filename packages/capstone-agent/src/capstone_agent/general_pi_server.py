@@ -17,6 +17,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
@@ -39,6 +40,12 @@ PAGED_TABLE_GUIDANCE = (
     'Supply the issued plan reference, the pointer to the returned action array, row and next-action pointers, exact source '
     'field names for columns, the source key field, and the plan row count. '
 )
+
+
+def _bearer_token(header: str | None) -> str:
+    if not isinstance(header, str) or not header.startswith('Bearer '):
+        return ''
+    return header[7:]
 
 
 def _checked_investigation_checkpoint(event, record):
@@ -1572,8 +1579,20 @@ class NativeTaskRunner:
             uid = int(counter.read_text()) if counter.exists() else 10000
             if uid >= 2**31 - 1:
                 raise RuntimeError('General Pi task identities exhausted')
-            counter.write_text(str(uid + 1))
-            counter.chmod(0o600)
+            counter.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path: Path | None = None
+            try:
+                with NamedTemporaryFile('w', dir=counter.parent, encoding='utf-8', delete=False) as handle:
+                    tmp_path = Path(handle.name)
+                    handle.write(str(uid + 1))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.chmod(tmp_path, 0o600)
+                os.replace(tmp_path, counter)
+            except BaseException:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+                raise
             grant = secrets.token_urlsafe(32)
             self.relay.register(request.task_id, grant, time.monotonic() + request.timeout_seconds, timing=timing)
             if profile is not None:
@@ -2265,7 +2284,7 @@ class NativeTaskRunner:
                 relay_url=self.relay_origin + '/provider/' + request.task_id, relay_token=grant,
                 context_extension=Path(__file__).parent / 'resources' / 'general-context.mjs',
                 sdk_config=sdk_config, context_policy=profile.get('context_policy') if profile else None,
-                **launch_options)
+                finalize_permissions=False, **launch_options)
             for path, raw in selected_gateway_files:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(raw, encoding='utf-8')
@@ -2891,7 +2910,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 return self.send_json(404, {'error': 'presentation_task_unavailable'})
             try:
                 lease = runner.relay.acquire(task_id,
-                    self.headers.get('Authorization', '').removeprefix('Bearer '),
+                    _bearer_token(self.headers.get('Authorization')),
                     self.connection, channel='gateway')
             except PermissionError:
                 return self.send_json(401, {'error': 'unauthorized'})
@@ -2938,7 +2957,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if runner is None or getattr(runner,'managed_resource_service',None) is None:
                 return self.send_json(503,{'error':'resource_management_unavailable','executed':False})
             task_id=self.path.removeprefix('/managed-resource-tasks/')
-            grant=self.headers.get('Authorization','').removeprefix('Bearer ')
+            grant=_bearer_token(self.headers.get('Authorization'))
             lease=None
             try:
                 lease=runner.relay.acquire(task_id,grant,self.connection,channel='gateway')
@@ -2986,7 +3005,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             lease = None
             call_id = None
             try:
-                grant = self.headers.get('Authorization', '').removeprefix('Bearer ')
+                grant = _bearer_token(self.headers.get('Authorization'))
                 lease = runner.relay.acquire(task_id, grant, self.connection, channel='gateway')
                 with host._lock:
                     record = host._tasks[task_id]
@@ -3022,7 +3041,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if runner is None or len(parts) != 3 or not parts[2]:
                 return self.send_json(404, {'error': 'mission_tool_unavailable'})
             task_id = parts[2]
-            grant = self.headers.get('Authorization', '').removeprefix('Bearer ')
+            grant = _bearer_token(self.headers.get('Authorization'))
             try:
                 lease = runner.relay.acquire(task_id, grant, self.connection, channel='gateway')
             except PermissionError:
@@ -3047,7 +3066,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if runner is None or len(parts) != 3 or not parts[2]:
                 return self.send_json(404, {'error': 'domain_tool_unavailable'})
             task_id = parts[2]
-            grant = self.headers.get('Authorization', '').removeprefix('Bearer ')
+            grant = _bearer_token(self.headers.get('Authorization'))
             try:
                 lease = runner.relay.acquire(task_id, grant, self.connection, channel='gateway')
             except PermissionError:
@@ -3127,7 +3146,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if runner is None or gateway is None or len(parts) != 3 or not parts[2]:
                 return self.send_json(404, {'error': 'gateway_unavailable'})
             task_id = parts[2]
-            grant = self.headers.get('Authorization', '').removeprefix('Bearer ')
+            grant = _bearer_token(self.headers.get('Authorization'))
             try:
                 lease = runner.relay.acquire(task_id, grant, self.connection, channel='gateway')
             except PermissionError:
