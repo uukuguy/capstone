@@ -87,8 +87,8 @@ CATALOG = {
     'agent_mission_conclude': dict(description='Assess every current acceptance criterion once against actual saved results. Include exact verified product artifact/hash or saved answer references for every met verdict; report not_met or unknown honestly. Requires current plan revision and no active execution; all-met delivery additionally requires all Tasks verified. Continue any independent executable tasks before concluding. When none remain, any not_met/unknown closes with a saved partial delivery. Full delivery remains subject to user acceptance.',
         inputSchema=obj(dict(expected_revision=REVISION,plan_revision=PLAN_REVISION,summary=dict(type='string',minLength=1,maxLength=4096),
             criteria_verdicts=dict(type='array',items=CRITERION_VERDICT,minItems=1,maxItems=64)))),
-    'agent_mission_wait': dict(description='Wait for an admitted Task boundary, then finish this organizer turn. The actual boundary resumes organization. Continue independent work when available. If missing user input leaves no executable work, conclude with saved partial delivery.',
-        inputSchema=obj(dict(expected_revision=REVISION,until={'enum':['task_boundary']},reason=dict(type='string',minLength=1,maxLength=4096)))),
+    'agent_mission_wait': dict(description='Wait for an admitted Task boundary, then finish this organizer turn. The actual boundary resumes organization. Continue independent work when available. If further work depends on a user decision, wait until user and state the concrete question.',
+        inputSchema=obj(dict(expected_revision=REVISION,until={'enum':['task_boundary','user']},reason=dict(type='string',minLength=1,maxLength=4096)))),
 }
 
 
@@ -105,7 +105,7 @@ def mission_entry_guidance(instruction):
         'Use separate Tasks for independently verifiable results and explicit depends_on for required '
         'handoffs. Prefer delegation to child conversations for complex work when the granted '
         'capabilities and resources support it. Explain the selected execution structure in the '
-        'organizer update. Keep each Task linked to its contribution to the Mission. '
+        'organizer update. For the first delegation identify the open question, which registered agent can answer it and why, the evidence to return, and which later decision depends on it. Revise pending work after inspecting that evidence. '
         + TASK_MODE_GUIDANCE + ' '
         'Use the registered Mission tools to record the acceptance criteria and executable work. '
         'Use this one-turn direct execution path only for a simple Instruction. When work needs '
@@ -116,7 +116,7 @@ def mission_entry_guidance(instruction):
         'so the host can verify the saved delivery. For delegated execution, release the admitted work '
         'and let the host resume the organizer at the next task boundary. '
         'Use verified saved results to conclude. Continue independent work when possible, '
-        'and record any unmet criteria in a partial conclusion.'
+        'and wait for the user when a decision is required. Reserve partial closure for an authorized conclusion with gaps.'
     )
 
 

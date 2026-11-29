@@ -747,18 +747,29 @@ def test_autonomous_mission_review_cannot_replace_acceptance_criteria(review_sto
     assert host.read_mission(workspace, mission['mission_id'], claim=claim) == current
 
 
-def test_autonomous_mission_cannot_suspend_for_user_input(review_store):
+def test_autonomous_mission_hands_off_and_resumes_for_review(review_store):
     service, _, workspace, _ = review_store
     host, mission, intent, _ = reserved_review(review_store)
     assert service.submit_mission_review(intent) is not None
+    drain_mission_reviews(service, workspace=workspace)
     claim = service.claim_attempt('reviewer', 30)
     current = host.read_mission(workspace, mission['mission_id'], claim=claim)
-    with pytest.raises(ValueError, match='partial delivery'):
-        host.mission_operation(claim, 'agent_mission_wait', {
-            'expected_revision': current['revision'], 'until': 'user',
-            'reason': 'The source file is missing',
-        }, operation_id='ask_user')
-    assert host.read_mission(workspace, mission['mission_id'], claim=claim) == current
+    receipt = host.mission_operation(claim, 'agent_mission_wait', {
+        'expected_revision': current['revision'], 'until': 'user',
+        'reason': 'Which source can supply the missing records?',
+    }, operation_id='ask_user')
+    paused = host.read_mission(workspace, mission['mission_id'])
+    assert paused['state'] == receipt['mission']['state'] == 'paused'
+    assert paused['tasks'] == current['tasks']
+    service.finish_attempt(claim, phase='completed', payload={'answer': 'Please supply the missing records.'})
+    drain_mission_reviews(service, workspace=workspace)
+    paused = host.read_mission(workspace, mission['mission_id'])
+    assert paused['state'] == 'paused'
+    resumed = host.command_mission(workspace, {
+        'schema': 'capstone-control-mission-command/1', 'operation_id': 'resume_after_input',
+        'mission_id': mission['mission_id'], 'expected_revision': paused['revision'],
+        'kind': 'resume', 'payload': {}})
+    assert resumed['mission']['state'] == 'waiting_review'
 
 
 def test_review_plan_receipt_replays_after_user_changes_criteria(review_store):
