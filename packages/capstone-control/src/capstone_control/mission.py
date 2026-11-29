@@ -337,6 +337,8 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
             return goal, old['receipt']
         if goal['revision'] != document['expected_revision']:
             raise Conflict('stale Mission revision')
+        if model_turn is not None and goal['state'] in {'paused', 'pausing'}:
+            raise InvalidTransition('Mission is paused. Continue independent work until the user explicitly resumes it.')
         if model_turn == 'review':
             if (kind == 'update_plan' and 'acceptance_criteria' in payload
                     and payload['acceptance_criteria'] != goal['acceptance_criteria']):
@@ -353,7 +355,7 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
                 raise InvalidTransition('legacy Goal needs explicit Mission origin association before planning')
             if kind == 'ready':
                 object_fields(payload, set())
-                if goal['state'] not in {'planning','waiting_review'} and not (goal['state'] == 'paused' and not goal['_mission'].get('activated')):
+                if goal['state'] not in {'planning','waiting_review'}:
                     raise InvalidTransition('only a planning Mission can become ready')
                 available = dispatch_ready(service, goal)
                 if not available and not any(dependency_ready_tasks(goal)):
@@ -495,6 +497,7 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
                 goal.update(state='paused',reason='organizer_waiting_user')
         elif kind in {'pause', 'cancel', 'resume', 'delegate_next'}:
             if kind=='resume' and '_mission' in goal and (goal['state']=='waiting_review'
+                    or (goal['state'] == 'paused' and not goal['_mission'].get('activated'))
                     or goal.get('reason') == 'organizer_waiting_user' or has_partial_delivery(goal)):
                 object_fields(payload,set())
                 from .mission_reviews import explicit_resume

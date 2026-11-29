@@ -149,11 +149,19 @@ def test_pausing_a_plan_cannot_bypass_explicit_readiness():
     mission = command(control, mission, 'prepare_task', {'task': task()})
     mission = command(control, mission, 'pause', {}, 'pause')
     with pytest.raises(InvalidTransition):
-        command(control, mission, 'resume', {}, 'resume')
+        command(control, mission, 'ready', {}, 'premature_ready')
+    for kind in ('prepare_task', 'ready', 'resume', 'delegate_next'):
+        with pytest.raises(InvalidTransition, match='explicitly resumes'):
+            control.command_mission('team', dict(schema='capstone-control-mission-command/1',
+                operation_id='auto_' + kind, mission_id=mission['mission_id'], expected_revision=mission['revision'],
+                kind=kind, payload={}), model_turn='instruction')
     with pytest.raises(InvalidTransition):
         control.command('team', dict(schema='capstone-control-command/1', operation_id='legacy_resume',
             goal_id=mission['mission_id'], expected_revision=mission['revision'], kind='resume', payload={}))
-    assert command(control, mission, 'ready', {}, 'explicit_ready')['state'] == 'ready'
+    resumed = command(control, mission, 'resume', {}, 'resume')
+    assert resumed['state'] == 'waiting_review'
+    assert resumed['tasks'][0]['state'] == 'pending'
+    assert command(control, resumed, 'ready', {}, 'explicit_ready')['state'] == 'ready'
 
 
 def test_reference_availability_is_rechecked_at_dispatch_and_restrictions_cannot_relax():
