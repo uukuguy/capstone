@@ -19,7 +19,8 @@ def test_plan_exposes_a_distinct_first_instruction():
     assert plan["steps"][0]["instruction"] == "Verify the source data."
 
 
-def test_final_step_resume_admits_a_new_instruction_after_user_input(monkeypatch):
+@pytest.mark.parametrize("followups", [[], [{"attempt_id": "attempt_input", "product_refs": []}]])
+def test_final_step_admits_a_repair_instruction_with_or_without_later_user_input(monkeypatch, followups):
     from capstone_agent import session_goal_plan
 
     response = {"schema": "capstone-work-goal-proposal/1", "disposition": "continue",
@@ -27,7 +28,7 @@ def test_final_step_resume_admits_a_new_instruction_after_user_input(monkeypatch
                 "waiting_reason": None, "product_refs": []}
     monkeypatch.setattr(session_goal_plan, "_request_plan_model", lambda *_: response)
     plan = {"plan": proposal(), "step_index": 1, "plan_revision": 1}
-    delivery = {"followups": [{"attempt_id": "attempt_input", "product_refs": []}]}
+    delivery = {"followups": followups}
     review = session_goal_plan.request_step_review({"objective": "Build a benchmark."}, plan, delivery)
     assert review["remaining_steps"] == [{"instruction": response["next_instruction"],
                                           "expected_result": "Saved results."}]
