@@ -1,4 +1,4 @@
-2026-11-30 local-dev 构建来源、镜像和 Goal 回归结果见[环境台账](VERSION-CONTROL.md#环境台账)。
+2026-11-30 local-dev 的后端与 App 来源、镜像及 Mission 重建回读结果见[环境台账](VERSION-CONTROL.md#环境台账)。
 
 中继租约、后台标签页及 SSE 帧修复的合入记录见[评审清单 P1](2026-11-30-capstone-review-remediation-handoff.md)。
 
