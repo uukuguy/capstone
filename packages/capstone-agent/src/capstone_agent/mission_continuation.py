@@ -31,6 +31,8 @@ def review_cancel_requested(service, claim):
         mission = host.service.read_mission(claim.workspace_name, review['mission_id'])
     except KeyError:
         return True
+    if mission.get('reason') == 'organizer_waiting_user' and mission['state'] == 'paused':
+        return False  # Let the organizer finish delivering its handoff question.
     return mission['state'] in {'paused', 'pausing', 'cancelled', 'cancelling', 'accepted'}
 
 
@@ -53,7 +55,7 @@ def review_instruction(intent):
     return ('Review the admitted Mission boundary with the registered Mission tools. '
             'Continue any executable independent tasks, or conclude with saved results and any gaps. '
             'For a settled failed task, update the plan by removing it and proposing a new task ID if repair is possible. '
-            'Preserve the current acceptance criteria exactly. If an explicit requirement cannot be met, report it in a partial conclusion. '
+            'Preserve the current acceptance criteria exactly. Use agent_mission_wait until user when a missing input or material decision needs the user. Preserve saved results and ask the specific question. '
             'Do not pause a settled plan to replan. '
             'This is an application continuation, not a new user message.\n' +
             json.dumps(source, ensure_ascii=False, sort_keys=True))

@@ -147,6 +147,10 @@ class ContextStore:
         )
 
     def require(self, context_ref: str) -> OpenedContext:
+        context, _ = self._require_with_artifact(context_ref)
+        return context
+
+    def _require_with_artifact(self, context_ref: str) -> tuple[OpenedContext, bytes]:
         expected_digest = _parse_context_ref(context_ref)
         document_path = self._workspace.context_document(context_ref)
         if not document_path.is_file():
@@ -160,15 +164,13 @@ class ContextStore:
         except (json.JSONDecodeError, TypeError, ValidationError) as exc:
             raise ContextIntegrityError("context document is invalid") from exc
         self._verify_metadata(context)
-        self._verify_artifact(context.revision_ref)
-        return context
+        raw_artifact = self._verify_artifact(context.revision_ref)
+        return context, raw_artifact
 
     def load_network(self, context_ref: str):
-        context = self.require(context_ref)
-        artifact_path = self._workspace.model_artifact(context.revision_ref)
-        payload = artifact_path.read_text(encoding="utf-8")
-        self._verify_metadata(context)
+        context, raw_artifact = self._require_with_artifact(context_ref)
         try:
+            payload = raw_artifact.decode("utf-8")
             if context.origin == "imported":
                 from grid_simulator.artifact_import import decode_network
                 return decode_network(payload)
@@ -236,13 +238,15 @@ class ContextStore:
             if lineage.get("parent_revision_ref") != parent.revision_ref:
                 raise ContextIntegrityError("derived revision parent does not match")
 
-    def _verify_artifact(self, revision_ref: str) -> None:
+    def _verify_artifact(self, revision_ref: str) -> bytes:
         expected_digest = _parse_revision_ref(revision_ref)
         artifact_path = self._workspace.model_artifact(revision_ref)
         if not artifact_path.is_file():
             raise ContextIntegrityError("model artifact is unavailable")
-        if fingerprint(artifact_path.read_bytes()) != expected_digest:
+        raw = artifact_path.read_bytes()
+        if fingerprint(raw) != expected_digest:
             raise ContextIntegrityError("model artifact digest does not match revision")
+        return raw
 
 
 def _parse_context_ref(context_ref: str) -> str:

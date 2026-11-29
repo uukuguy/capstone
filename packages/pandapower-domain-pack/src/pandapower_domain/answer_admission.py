@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from hashlib import sha256
+import re
 import stat
 
 from capability_agent.domain.answer_admission import (
@@ -27,6 +28,14 @@ class PandapowerAnswerAdmissionPolicy:
         self._guide_index = GuideIndex.load(guide_root) if guide_root is not None else None
 
     def admit(self, request: AnswerAdmissionInput) -> AnswerAdmissionDecision:
+        admitted = set(request.result_refs) | set(request.evidence_refs)
+        if _has_unadmitted_inline_ref(request.answer_output, admitted):
+            return AnswerAdmissionDecision(
+                mode="limited",
+                assurance="limited",
+                answer_output=request.answer_output,
+                diagnostic_codes=("unadmitted_inline_reference",),
+            )
         if request.result_refs or request.evidence_refs:
             return AnswerAdmissionDecision(
                 mode="authority_backed",
@@ -89,6 +98,13 @@ _READ_ONLY_MODEL_CAPABILITIES = frozenset({
     "model.dataset.describe", "model.dataset.query", "model.element.get",
     "topology.components.get",
 })
+
+
+_INLINE_SHA_REF = re.compile(r"\b(?:result|evidence):sha256:[0-9a-f]{64}\b")
+
+
+def _has_unadmitted_inline_ref(answer_output: str, admitted_refs: set[str]) -> bool:
+    return any(ref not in admitted_refs for ref in _INLINE_SHA_REF.findall(answer_output))
 
 
 def _is_read_only_model_observation(request: AnswerAdmissionInput) -> bool:

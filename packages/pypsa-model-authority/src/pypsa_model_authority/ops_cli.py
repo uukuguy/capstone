@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -14,10 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 os.environ.setdefault("POLARS_MAX_THREADS", "4")
 
+from pypsa_model_authority.handoff import authorize_handoff
 from pypsa_model_authority.power_operations import (
     OperationError, PUBLISHED_OPERATIONS, execute_operation,
 )
-from pypsa_model_authority.references import verify_model
 
 
 class OperationsRequest(BaseModel):
@@ -37,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     request_parser.add_argument("--workspace", type=Path, required=True)
     request_parser.add_argument("--source-workspace", type=Path, required=True)
     request_parser.add_argument("--run-id", required=True)
+    request_parser.add_argument("--handoff-ledger", type=Path, default=None)
     options = parser.parse_args(argv)
 
     request_id = "unknown"
@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                 options.workspace,
                 options.source_workspace,
                 options.run_id,
+                handoff_ledger=options.handoff_ledger,
             )
             result = execute_operation(
                 request.capability, arguments,
@@ -92,68 +93,27 @@ def _authorize_handoff(
     target_workspace: Path,
     source_workspace: Path,
     run_id: str,
+    *,
+    handoff_ledger: Path | None = None,
 ) -> dict[str, object]:
     """Validate the application-issued handoff before entering the solver."""
-    expected = {"reference", "handoff_ref"}
+    extra_fields: set[str] = set()
     if capability == "operations.security_dispatch":
-        expected.add("outage_set_id")
+        extra_fields.add("outage_set_id")
     if capability == "operations.ac_validate":
-        expected.add("dispatch_result_ref")
-    if set(arguments) != expected:
-        raise OperationError("invalid_arguments", "operation arguments do not match the contract")
-    reference = arguments["reference"]
-    handoff_ref = arguments["handoff_ref"]
-    if not isinstance(reference, str) or not reference.startswith("pypsa-model:sha256:"):
-        raise OperationError("invalid_arguments", "model reference is invalid")
-    if not isinstance(handoff_ref, str) or not handoff_ref.startswith("handoff:sha256:"):
-        raise OperationError("invalid_arguments", "handoff receipt is invalid")
-    receipt = _find_handoff(target_workspace.parent.parent / "core" / "context-events.jsonl", handoff_ref)
-    if (
-        receipt.get("run_id") != run_id
-        or receipt.get("source_binding_id") != source_workspace.name
-        or receipt.get("target_binding_id") != target_workspace.name
-        or receipt.get("reference") != reference
-        or receipt.get("reference_kind") != "model"
-        or receipt.get("purpose") != "operations"
-        or receipt.get("capability_family") != "operations"
-        or receipt.get("authority_id") != "pypsamodelctl"
-        or receipt.get("revision_digest") != reference.removeprefix("pypsa-model:sha256:")
-    ):
-        raise OperationError("invalid_handoff", "handoff receipt does not authorize this operation")
-    try:
-        verify_model(source_workspace, run_id, reference)
-    except Exception as exc:
-        raise OperationError("invalid_model_ref", "model reference is unavailable in the current run") from exc
-    passed: dict[str, object] = {"model_ref": reference}
-    for key in ("outage_set_id", "dispatch_result_ref"):
-        if key in arguments:
-            passed[key] = arguments[key]
-    return passed
-
-
-def _find_handoff(path: Path, receipt_ref: str) -> dict[str, object]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        raise OperationError("invalid_handoff", "handoff ledger is unavailable") from exc
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        payload = event.get("payload") if isinstance(event, dict) else None
-        receipt = payload.get("receipt") if isinstance(payload, dict) else None
-        if not isinstance(payload, dict) or payload.get("receipt_ref") != receipt_ref or not isinstance(receipt, dict):
-            continue
-        encoded = (
-            json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            + "\n"
-        ).encode("utf-8")
-        expected = "handoff:sha256:" + hashlib.sha256(encoded).hexdigest()
-        if expected != receipt_ref:
-            raise OperationError("invalid_handoff", "handoff receipt integrity failed")
-        return receipt
-    raise OperationError("invalid_handoff", "handoff receipt is unavailable")
+        extra_fields.add("dispatch_result_ref")
+    return authorize_handoff(
+        capability,
+        arguments,
+        target_workspace,
+        source_workspace,
+        run_id,
+        purpose="operations",
+        capability_family="operations",
+        extra_fields=extra_fields,
+        error_cls=OperationError,
+        handoff_ledger=handoff_ledger,
+    )
 
 
 def _respond(

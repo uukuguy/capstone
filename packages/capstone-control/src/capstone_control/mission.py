@@ -337,8 +337,6 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
             return goal, old['receipt']
         if goal['revision'] != document['expected_revision']:
             raise Conflict('stale Mission revision')
-        if model_turn is not None and kind == 'wait' and payload.get('until') == 'user':
-            raise InvalidTransition('Continue executable work or report missing input in a partial delivery.')
         if model_turn == 'review':
             if (kind == 'update_plan' and 'acceptance_criteria' in payload
                     and payload['acceptance_criteria'] != goal['acceptance_criteria']):
@@ -490,11 +488,14 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
             state=organizer(goal)
             state['disposition']=dict(kind='wait',until=payload['until'],reason=payload['reason'],revision=goal['revision']+1)
             if payload['until']=='user':
+                if any(task['state'] in {'dispatching', 'running', 'waiting', 'resume_requested', 'revoke_requested'}
+                       for task in goal['tasks']):
+                    raise InvalidTransition('Wait for the active Task boundary before handing control to the user.')
                 state['suspended']=True
-                goal.update(state='waiting',reason='organizer_waiting_user')
+                goal.update(state='paused',reason='organizer_waiting_user')
         elif kind in {'pause', 'cancel', 'resume', 'delegate_next'}:
             if kind=='resume' and '_mission' in goal and (goal['state']=='waiting_review'
-                    or has_partial_delivery(goal)):
+                    or goal.get('reason') == 'organizer_waiting_user' or has_partial_delivery(goal)):
                 object_fields(payload,set())
                 from .mission_reviews import explicit_resume
                 explicit_resume(service,goal,document['operation_id'])

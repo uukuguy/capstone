@@ -585,3 +585,26 @@ def test_missing_bundle_summary_uses_only_the_final_admitted_answer():
         'answer_core_summary': 'Recovered summary',
     }
     assert seen == ['saved formal answer']
+
+
+def test_management_for_forwards_prior_result_refs_and_validates():
+    from types import SimpleNamespace
+    from capstone_agent.structural_context import (
+        checked_management,
+        management_for,
+        structural_context_for,
+    )
+
+    res_ref = 'result:sha256:' + 'a' * 64
+    claim = SimpleNamespace(
+        thread_id='thr_one', run_id='run_one', model_context=None,
+        task_context=SimpleNamespace(binding=SimpleNamespace(work_id='work_one')),
+        attempt='att_one', prior_results=(SimpleNamespace(result_ref=res_ref),),
+    )
+    structural = structural_context_for(claim)
+    management = management_for(structural)
+    assert management is not None
+    assert management['prior_result_refs'] == [res_ref]
+    assert checked_management(management)['prior_result_refs'] == [res_ref]
+    with pytest.raises(ValueError, match='structural context'):
+        checked_management({**management, 'prior_result_refs': ['result:bad']})

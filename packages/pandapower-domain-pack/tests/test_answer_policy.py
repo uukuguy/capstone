@@ -227,3 +227,34 @@ def test_admission_does_not_accept_failed_or_analysis_observation_without_lineag
 
     assert failed.mode == "limited"
     assert analysis.mode == "limited"
+
+
+def test_admission_rejects_fabricated_inline_sha256_references() -> None:
+    policy = PandapowerAnswerAdmissionPolicy()
+    admitted_res = "result:sha256:" + "a" * 64
+    admitted_ev = "evidence:sha256:" + "b" * 64
+    forged_res = "result:sha256:" + "f" * 64
+    forged_ev = "evidence:sha256:" + "e" * 64
+
+    clean = policy.admit(AnswerAdmissionInput(
+        question="Run powerflow",
+        answer_output=f"Solved {admitted_res} ({admitted_ev}).",
+        result_refs=(admitted_res,),
+        evidence_refs=(admitted_ev,),
+    ))
+    assert clean.mode == "authority_backed"
+    assert clean.assurance == "lineage_verified"
+
+    for bad_answer in (
+        f"Solved {admitted_res} and fabricated {forged_res}.",
+        f"Checked {forged_ev}.",
+    ):
+        rejected = policy.admit(AnswerAdmissionInput(
+            question="Run powerflow",
+            answer_output=bad_answer,
+            result_refs=(admitted_res,),
+            evidence_refs=(admitted_ev,),
+        ))
+        assert rejected.mode == "limited"
+        assert rejected.assurance == "limited"
+        assert rejected.diagnostic_codes == ("unadmitted_inline_reference",)

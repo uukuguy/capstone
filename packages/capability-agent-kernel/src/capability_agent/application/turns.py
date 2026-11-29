@@ -671,6 +671,16 @@ class TurnController:
                          and record.get("capability_id") in informational_capabilities)
                 for record in observations
             ),
+            observed_capabilities=tuple(
+                record["capability_id"]
+                for record in observations
+                if isinstance(record.get("capability_id"), str) and record.get("ok") is True
+            ),
+            failed_capabilities=tuple(
+                record["capability_id"]
+                for record in observations
+                if isinstance(record.get("capability_id"), str) and record.get("ok") is False
+            ),
         )
         try:
             decision = policy.admit(request)

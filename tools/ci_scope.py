@@ -886,6 +886,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    handoff = 'packages/pypsa-model-authority/src/pypsa_model_authority/handoff.py'
+    if handoff in paths:
+        handoff_paths = {handoff, 'tools/ci_scope.py', '.github/workflows/verify.yml',
+                         'packages/pypsa-model-authority/tests/test_cli.py'}
+        handoff_paths.update('packages/pypsa-model-authority/src/pypsa_model_authority/' + name
+                             for name in ('ops_cli.py', 'plan_cli.py', 'sector_cli.py'))
+        for pack in ('capacity_planning', 'power_operations', 'sector_coupling'):
+            handoff_paths.add(f"packages/pypsa-{pack.replace('_', '-')}-domain-pack/src/pypsa_{pack}/profile.py")
+        if set(paths) <= handoff_paths:
+            return 'pypsa-handoff'
     debug_mount_paths = {'compose.yaml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
                          'tools/tests/test_dev_trial_deployment.py'}
     if target == 'dev' and debug_deployment and all(path in debug_mount_paths or _control_path(path) for path in paths):
@@ -1055,6 +1065,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         if set(retirement['anchors']).issubset(paths) and all(
                 path in retirement['paths'] or _control_path(path) for path in paths):
             return 'research-mode-retirement'
+    grid_manifest = Path(__file__).resolve().parents[1] / 'configs/development/grid-artifact-admission-gate.json'
+    if grid_manifest.is_file():
+        grid_scope = json.loads(grid_manifest.read_text())
+        if set(paths).intersection(grid_scope['anchors']) and set(paths) <= set(grid_scope['paths']):
+            return 'grid-artifact-admission'
     reference_manifest = Path(__file__).resolve().parents[1] / 'configs/development/harness-references-gate.json'
     if reference_manifest.is_file():
         references = json.loads(reference_manifest.read_text())
