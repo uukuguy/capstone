@@ -346,3 +346,15 @@ def test_partial_goal_review_records_unmet_criteria_and_explanation():
     value['criteria'][0]['refs'] = ['unadmitted.md']
     with pytest.raises(ValueError, match='saved references'):
         qualify_planned_review(bound, value, ())
+
+
+def test_continuation_keeps_the_producing_attempt_for_selected_followup_files():
+    from capstone_agent.session_goal_plan import qualify_planned_review
+
+    progress = {'disposition': 'continue', 'next_instruction': 'Run the benchmark.',
+                'product_refs': ['observations.csv']}
+    followups = [{'attempt_id': 'attempt_slice', 'product_refs': ['observations.csv']},
+                 {'attempt_id': 'attempt_other', 'product_refs': ['unrelated.csv']}]
+    reviewed = qualify_planned_review({'plan': proposal()}, progress, ['observations.csv'],
+                                      attempt_id='attempt_original', followups=followups)
+    assert reviewed['review_refs'] == ['attempt_original', 'attempt_slice', 'observations.csv']

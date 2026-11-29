@@ -192,7 +192,7 @@ def settle_goal_proposal(value: object, proposal: object, *, objective_revision:
 
 
 def apply_terminal_goal_proposal(snapshot, context, attempt_id, proposal, *,
-                                 saved_product_refs, delivery_saved, saved_authority_refs=()):
+                                 saved_product_refs, delivery_saved, saved_authority_refs=(), followups=()):
     """Prepare Work goal state for the caller's terminal transaction."""
     works = deepcopy(list(snapshot.works))
     work = next(item for item in works if item['work_id'] == context.binding.work_id)
@@ -211,7 +211,7 @@ def apply_terminal_goal_proposal(snapshot, context, attempt_id, proposal, *,
         work['goal_plan'] = qualify_planned_review(
             work['goal_plan'], progress, (*saved_product_refs, *saved_authority_refs),
             objective=goal['objective'], attempt_id=attempt_id,
-            remaining_attempts=goal['max_attempts'] - goal['attempts_admitted'])
+            remaining_attempts=goal['max_attempts'] - goal['attempts_admitted'], followups=followups)
     if plan is not None and progress['disposition'] == 'wait':
         settled.update(state='paused', reason='goal_review_input_required')
         work['goal_plan']['last_decision'] = progress['waiting_reason'][:512]
