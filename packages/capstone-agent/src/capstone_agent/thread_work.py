@@ -448,7 +448,8 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
                     raise ValueError('failed attempt cannot establish a satisfied criterion')
             updated = apply_terminal_goal_proposal(staged, TaskContext.from_document(work['task_context']),
                 delivery['attempt_id'], proposal, delivery_saved=True,
-                saved_product_refs=tuple(delivery['product_refs']), saved_authority_refs=tuple(delivery['authority_refs']))
+                saved_product_refs=tuple(delivery['product_refs']), saved_authority_refs=tuple(delivery['authority_refs']),
+                followups=delivery.get('followups', ()))
         except ValueError as error:
             from .native_failure_origin import native_failure_origin
             import logging

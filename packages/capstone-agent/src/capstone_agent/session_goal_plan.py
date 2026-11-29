@@ -309,7 +309,7 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
                 raise GoalReviewValidationError("goal_review_reference_unavailable",
                     "A continuation may select only products admitted in the current delivery or prior_saved_product_refs.")
             qualify_planned_review(plan, proposal, refs, objective=goal["objective"],
-                                   remaining_attempts=remaining)
+                                   remaining_attempts=remaining, followups=delivery.get("followups", ()))
             return proposal
         except ValueError as error:
             if attempt == 0:
@@ -440,11 +440,16 @@ def continue_after_failed_step(work, attempt_id):
 
 
 def qualify_planned_review(plan: dict, progress: dict, saved_refs, *, objective: str = "", attempt_id=None,
-                           remaining_attempts: int | None = None) -> dict:
+                           remaining_attempts: int | None = None, followups=()) -> dict:
     """Advance the saved plan using only references the host has admitted."""
     known_refs = set(plan.get("review_refs", ()))
     if attempt_id is not None:
         known_refs.add(attempt_id)
+    selected_products = set(progress['product_refs'])
+    criterion_refs = {ref for criterion in progress.get('criteria', ()) for ref in criterion['refs']}
+    for item in followups:
+        if selected_products.intersection(item['product_refs']) or item['attempt_id'] in criterion_refs:
+            known_refs.add(item['attempt_id'])
     available = known_refs.union(saved_refs)
     selected = set(progress["product_refs"]).union(progress.get("authority_refs", ()))
     if not selected <= available:
