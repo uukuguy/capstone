@@ -15,14 +15,18 @@
 
 初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
 
-截至 dev `e98af99b`，可核实的交付如下。
+截至 dev `7dbd9b38`，可核实的交付如下。
 
 | 范围 | 交付与验证 |
 | --- | --- |
-| PyPSA 权威交接、模拟器证据作用域、数据库连接与锁序 | 分别通过 PR #329、#331、#332 合入。持锁期间嵌套读取 Control 仍需单独核查。 |
+| PyPSA 权威交接、模拟器证据作用域、数据库连接与锁序 | 分别通过 PR #329、#331、#332 合入。PR #338 将任务结算时的 Mission 队列归属读取移到 Thread 加锁之前，内存与 PostgreSQL 两种存储均通过锁边界验证。 |
 | Mission | PR #330 已合入。local-dev 会话 `thr_99cf07fee68afb7d9ebe` 在缺少匹配分区时暂停。独立查询后显式恢复，按验收指令接受的范围给出部分交付。原窗口的抽蓄事件仍待核实。 |
 | Native Pi | PR #334 提交 `d04cd34f` 在 Linux 容器测试中通过 22 项。两个 worker 入口均产生公开终态答复。macOS 门禁通过，合入 dev `e98af99b`。 |
-| Goal | local-dev 会话 `thr_b1fe64722f6411e61788` 已启动双轮人工接手验收。需保留每轮暂停、独立查询、恢复后的派工和终态结论。 |
+| Goal | local-dev 会话 `thr_b1fe64722f6411e61788` 两次暂停并显式恢复。第一次独立查询将窗口定为北京时间 6 月 1 日全天，恢复派工引用 `attempt_37906e4bec53af66`。第二次确定原位保留缺失，禁用插值和跨年替代，恢复派工要求保存决定并区分已核实覆盖与未能判断的异常。 |
+| 开发门禁与公开案例 | PR #336 补充 Control 测试、App 类型检查和 HTTP 响应头。PR #337 限制演示凭证的路由范围；跨工作区授权另行核查。 |
+| 历史回放 | PR #339 已合入。v0.2 结果按剔除自引用字段后的载荷验证，证据按完整载荷验证。330 项本地轨迹测试通过。 |
+
+Goal 共派发 6 条 Instruction。末步复核曾进入 `goal_review_unavailable`，显式重试复核后达到 `completed`，未重跑取数。通过成果下载接口核对了结论正文、过程 JSON、96 行 CSV 和决定记录的 SHA-256。四项指标各缺失 1440/1440，六个四小时段均无法判定。末次执行工作区缺少结论文件副本；已从原任务的成果接口取回该文件。该验收只覆盖单站、缺数及两次人工决策。
 
 ## 一、两轮评审总体结论
 
@@ -136,8 +140,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 4. **证据链与持久化强契约剩余缺口**
    - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
    - **问题**：
-     - 上述 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 仍捕获或降级必需的证据/轨迹/报告持久化异常与 `severity="error"` 审计诊断，返回成功状态，违背 AGENTS.md“必需回答或证据持久化失败必须为致命错误”的约束。
-     - `trajectory/service.py` v0.2 重放仅查 `digest in path.name` 即标为 `verified`，缺少内容哈希校验。修复前应明确 v0.2 原始记录的摘要输入；包装文件字节可能与当年用于计算引用的载荷不同。
+     - Kernel 复核（dev `18175e45`）：`test_turns.py` 与 `test_failure_isolation.py` 共 59 项通过。缺少必需证据会拒绝提交；答案或上下文写入失败会回滚；必需完成事件写入失败会返回失败。答案已提交后，轨迹观察器失败会保留正式答案并记录诊断；报告发布失败有独立的不可用状态。将这些路径统一改为致命错误会破坏已验证契约。pandapower 专用的 `analysis_turns.py` 审计诊断及其调用方仍需逐项核对。
+     - pandapower 专用路径复核：`analysis_turns.py` 在写正式答案之前执行 `validate_submission`，拒绝未获准或无法验证的声明引用。提交后的审计保留诊断；回调也可以报告证据与结果关联不一致。该诊断与写入失败的触发条件不同。`tests/analysis/test_turns.py` 共 14 项通过，覆盖写入失败、引用拒绝和审计诊断保存。正文引用与结构化声明之间的一致性仍需单独验证。
+     - `trajectory/service.py` 的历史回放原先按文件名匹配摘要。PR #339 按 v0.2 写入端校验实际载荷，并刷新投影缓存版本。覆盖轨迹 API 的本地测试共 330 项通过。
      - `grid-simulator/evidence.py` 序列化保留键插入顺序。应先确认摘要是否要求忽略键序，并核实历史引用兼容性，再决定是否引入版本化规范。
      - `domain_tools.py` 物理 `gridctl` 工作目录仍按 `work_scope`/`sha256(model)` 共享（第 2 批已在 `PandapowerToolService` 内存/调用层隔离跨任务引用，但仍建议补充按 `task_id/attempt_id` 隔离物理工作目录）。
 

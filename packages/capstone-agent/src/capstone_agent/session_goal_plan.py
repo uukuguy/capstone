@@ -328,7 +328,7 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
                 elif "remaining_steps" not in response:
                     if next_instruction is not None:
                         response = {**response, "next_instruction": next_instruction}
-                    elif delivery.get("followups") and response.get("next_instruction"):
+                    elif (next_index is None or delivery.get("followups")) and response.get("next_instruction"):
                         response = {**response, "remaining_steps": [{
                             "instruction": response["next_instruction"],
                             "expected_result": steps[index]["expected_result"],
