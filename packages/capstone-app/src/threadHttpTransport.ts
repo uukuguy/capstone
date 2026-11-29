@@ -1,3 +1,4 @@
+import {eventFrames} from './eventStream'
 import {checkResourceReadCursor,parseResourceRead,parseResourceReadPage} from './resourceReads'
 import {parseRowPage,parseRowSelection} from './resultRowSelection'
 import {sha256Hex} from './browserDigest'
@@ -8,7 +9,7 @@ import { parseEventEnvelope, type EventEnvelope } from './threadProtocol'
 import { parseGridSourcePage, parseGridSourceScopes, type GridSourceQuery } from './gridSource'
 import type { ThreadCommand, ThreadTransport, ThreadTransportState } from './threadClient'
 import { parseThreadDescriptor, parseThreadListPage, type ThreadListPage, type ThreadDescriptor } from './threadManagement'
-import { fetchWithReadRetry } from './httpRetry'
+import { fetchWithReadRetry, waitForRetry } from './httpRetry'
 import { parseAttemptRecords } from './attemptRecords'
 import { parseProcessProducts } from './processProducts'
 import {parseInstructionTakeover,type WorkCommand} from './threadWorkProtocol'
@@ -342,7 +343,7 @@ export class HttpThreadTransport implements ThreadTransport {
       const update = result.finding as {summary?: unknown} | undefined
       onProgress(typeof update?.summary === 'string' ? update.summary :
         result.status === 'queued' ? '等待诊断执行' : 'Pi 正在核对证据', report)
-      await new Promise(resolve => setTimeout(resolve, 1000))
+      await waitForRetry(1000, signal)
       result = await this.request(path, {signal: requestSignal(5000)}) as Record<string, unknown>
     }
     const report = debugProgressReport(result)
@@ -831,42 +832,21 @@ export class HttpThreadTransport implements ThreadTransport {
       signal,
     )
     if (!response.body) throw new Error('Thread 事件流不可用')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
     let cursor = afterEventSeq
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
-        let boundary: number
-        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-          assertCapacity(new TextEncoder().encode(frame).byteLength,'event_bytes','transport.sse.frame')
-          const data = frame.split('\n').find((line) => line.startsWith('data: '))
-          if (!data) continue
-          const eventName = frame.split('\n').find((line) => line.startsWith('event: '))?.slice(7)
-          const payload = JSON.parse(data.slice(6)) as unknown
-          if(eventName==='thinking_preview') {onPreview?.(parseThinkingPreview(payload,threadId));continue}
-          if (eventName === 'protocol_upgrade_required') throw responseError(409, payload)
-          if (eventName === 'resync_required') {
-            throw new ThreadTransportError(409, 'Thread SSE requires resync.', payload)
-          }
-          const event = parseEventEnvelope(payload)
-          if (event.threadId !== threadId) throw new Error('Thread 事件身份无效')
-          if (event.eventSeq <= cursor) continue
-          cursor = event.eventSeq
-          if (event.eventType === 'attempt_completed' && event.visibility === 'public' && event.attemptId)
-            recordAnswerArrival(event.attemptId)
-          yield event
-        }
-        assertCapacity(new TextEncoder().encode(buffer).byteLength,'event_bytes','transport.sse.buffer')
+    for await (const {data, eventName} of eventFrames(response.body)) {
+      const payload = JSON.parse(data) as unknown
+      if(eventName==='thinking_preview') {onPreview?.(parseThinkingPreview(payload,threadId));continue}
+      if (eventName === 'protocol_upgrade_required') throw responseError(409, payload)
+      if (eventName === 'resync_required') {
+        throw new ThreadTransportError(409, 'Thread SSE requires resync.', payload)
       }
-    } finally {
-      await reader.cancel().catch(() => undefined)
-      reader.releaseLock()
+      const event = parseEventEnvelope(payload)
+      if (event.threadId !== threadId) throw new Error('Thread 事件身份无效')
+      if (event.eventSeq <= cursor) continue
+      cursor = event.eventSeq
+      if (event.eventType === 'attempt_completed' && event.visibility === 'public' && event.attemptId)
+        recordAnswerArrival(event.attemptId)
+      yield event
     }
   }
 }

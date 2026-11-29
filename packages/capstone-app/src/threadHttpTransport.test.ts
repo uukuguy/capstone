@@ -81,7 +81,7 @@ describe('HttpThreadTransport', () => {
   it('delivers named thinking previews without advancing the durable stream cursor',async()=>{
     const preview={thread_id:'thr_demo_39',attempt_id:'attempt_live',batch_id:'batch',text:'Live',created_at:'2026-11-05T00:00:00Z'}
     const durable={event_id:'evt_1',event_seq:1,event_type:'assistant_thinking_delta',event_version:1,thread_id:preview.thread_id,attempt_id:preview.attempt_id,run_id:'run_001',occurred_at:preview.created_at,visibility:'public',payload:{text:'Live',preview_batch_ids:['batch']}}
-    const stream=`event: thinking_preview\ndata: ${JSON.stringify(preview)}\n\ndata: ${JSON.stringify(durable)}\n\n`
+    const stream=`event:thinking_preview\ndata:${JSON.stringify(preview)}\n\ndata: ${JSON.stringify(durable)}\n\n`
     const transport=new HttpThreadTransport('','',vi.fn<typeof fetch>().mockResolvedValue(new Response(stream)))
     const received=vi.fn(),events=[]
     for await(const event of transport.streamEvents(preview.thread_id,0,undefined,received))events.push(event)

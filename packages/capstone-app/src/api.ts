@@ -1,3 +1,4 @@
+import {eventFrames} from './eventStream'
 import {applicationCapacity} from './applicationCapacity'
 import type {
   Catalog, CommittedTurn, CreatedSession, NetworkDiagram, NetworkStory, NetworkView, SessionEvent, SessionStatus,
@@ -187,33 +188,15 @@ export class CapstoneClient {
       { signal },
     )
     if (!response.body) throw new Error('事件流不可用')
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
     let cursor = after
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
-        if (buffer.length > applicationCapacity('event_bytes')) throw new Error('事件帧超过允许大小')
-        let boundary: number
-        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-          const data = frame.split('\n').find((line) => line.startsWith('data: '))
-          if (!data) continue
-          const event = JSON.parse(data.slice(6)) as SessionEvent
-          if (!Number.isSafeInteger(event.sequence) || event.sequence <= cursor) continue
-          if (event.schema !== 'capstone-session-event/1.0' || event.session_id !== sessionId) {
-            throw new Error('事件身份无效')
-          }
-          cursor = event.sequence
-          yield event
-        }
+    for await (const {data} of eventFrames(response.body)) {
+      const event = JSON.parse(data) as SessionEvent
+      if (!Number.isSafeInteger(event.sequence) || event.sequence <= cursor) continue
+      if (event.schema !== 'capstone-session-event/1.0' || event.session_id !== sessionId) {
+        throw new Error('事件身份无效')
       }
-    } finally {
-      reader.releaseLock()
+      cursor = event.sequence
+      yield event
     }
   }
 }
