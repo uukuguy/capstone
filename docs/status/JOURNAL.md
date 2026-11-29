@@ -8708,3 +8708,9 @@ check passed. No CI, integration or remote deployment performed.
 - 08:06 全工作台门禁类型检查失败；分页导出改用定向门禁，本地 Python 255 项通过、32 项跳过。
 
 - 08:11 PR319 定向 macOS CI 通过，分页导出合入 dev [ecf33b5c]。
+
+- 09:32 Goal 复盘保留缺数暂停和用户查数结果，避免自动推进旧计划 [20a888d7]。
+
+- 09:38 5174 实测两次暂停；修正续轮读取补充文件所需的来源 Attempt [fee2b809]。
+
+- 末步补数后可派发新指令，实测下载乘积 323 [625dd007，052e0081]。

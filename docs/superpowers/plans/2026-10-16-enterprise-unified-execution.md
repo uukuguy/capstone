@@ -1283,3 +1283,10 @@ minutes or longer still requires explicit approval for each run. Runner queue ti
 is separate from execution time. Scope and release constraints remain unchanged.
 Local AGENTS links, CLAUDE symlink, whitespace and doctor checks pass. Next: integrate
 through the lightweight macOS docs gate. This does not alter PR138's tested source.
+
+### 2026-11-29 Goal execution
+
+PRs #321 and #322 integrated evidence-based step review and follow-up artifact
+binding into dev. A Goal can pause for input, accept separate Instructions and
+review the new evidence on resume. The next business check uses one station
+and one data slice from the [pumped-storage analysis case](../specs/2026-11-29-pumped-storage-utilization-analysis.md).
