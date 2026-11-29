@@ -8722,3 +8722,4 @@ check passed. No CI, integration or remote deployment performed.
 - PR332 数据库生命周期修复合入 dev [652c6cf9]。PR334 两入口公开答复经 Linux 实测，macOS 门禁通过后合入 [d04cd34f, e98af99b]。
 
 - Goal 两轮恢复均采用新增口径。公开案例授权、Mission 结算锁序与 v0.2 回放修复合入 dev [8d20752e, 18175e45, 7dbd9b38]。
+- Goal 末步补派、Native 就绪详情鉴权及 App SSE 解析合入 dev [586a9d35, 313ad864, 3bcad17b]。

@@ -15,10 +15,13 @@
 
 初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
 
-截至 dev `7dbd9b38`，可核实的交付如下。
+截至 dev `3bcad17b`，可核实的交付如下。真实会话记录对应各自运行时使用的版本。
 
 | 范围 | 交付与验证 |
 | --- | --- |
+| Goal 末步复核 | PR #341 允许复核者在最后一步给出后续 Instruction，并沿用当前步骤的预期结果。覆盖范围为计划更新逻辑。 |
+| Native Pi 就绪接口 | PR #342 已合入。匿名请求仅收到 `{"status":"ready"}`，持控制令牌的请求可读取身份与能力。两种响应均禁止缓存。 |
+| App 流式消息 | PR #343 已合入。SSE 解析覆盖跨读取边界的换行、多行数据和单事件大小限制。 |
 | PyPSA 权威交接、模拟器证据作用域、数据库连接与锁序 | 分别通过 PR #329、#331、#332 合入。PR #338 将任务结算时的 Mission 队列归属读取移到 Thread 加锁之前，内存与 PostgreSQL 两种存储均通过锁边界验证。 |
 | Mission | PR #330 已合入。local-dev 会话 `thr_99cf07fee68afb7d9ebe` 在缺少匹配分区时暂停。独立查询后显式恢复，按验收指令接受的范围给出部分交付。原窗口的抽蓄事件仍待核实。 |
 | Native Pi | PR #334 提交 `d04cd34f` 在 Linux 容器测试中通过 22 项。两个 worker 入口均产生公开终态答复。macOS 门禁通过，合入 dev `e98af99b`。 |
@@ -28,7 +31,7 @@
 
 Goal 共派发 6 条 Instruction。末步复核曾进入 `goal_review_unavailable`，显式重试复核后达到 `completed`，未重跑取数。通过成果下载接口核对了结论正文、过程 JSON、96 行 CSV 和决定记录的 SHA-256。四项指标各缺失 1440/1440，六个四小时段均无法判定。末次执行工作区缺少结论文件副本；已从原任务的成果接口取回该文件。该验收只覆盖单站、缺数及两次人工决策。
 
-## 一、两轮评审总体结论
+## 一、两轮评审总体结论（原评审基线）
 
 Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission 控制面、Native Pi、多版本研究策略与 PyPSA 多领域包的快速迭代，代码实现层积累了显著的结构债务与生产级隐患。
 
@@ -38,6 +41,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 - **控制面与沙箱底座规范**：`capstone-control` 保持零反向导入 `capstone-agent`，基于 `Goal.revision` CAS、`objective_revision` 与 `FOR UPDATE` 单聚合事务；Native Pi 具备每任务独立 OS UID、`nftables` 按 UID 限流、`pidfd_open` + `/proc` 清理、`O_DIRECTORY|O_NOFOLLOW` 产物采集与 `PinnedGitFetcher` commit pin 防线；前端 `capstone-app` 开启 `strict: true`（0 `any`、0 `@ts-ignore`、0 `dangerouslySetInnerHTML`）。
 
 ### 2. 五类系统性问题汇总
+
+以下五项保留原评审时的判定。执行修复前请对照上表核销已合入的范围，特别是 Native Pi 就绪接口、Mission 结算前的队列读取及 v0.2 回放。跨工作区授权、其他持锁读取及物理目录隔离仍需各自的验证记录。
 1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 无沙箱执行 JS 与无条件暴露 `python3`（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
 2. **PostgreSQL 并发与性能瓶颈（P0/P1）**：系统性 `threads`/`attempts` AB-BA 锁序反转（第 1 批已修）、事件循环同步 DB 阻塞（第 1 批已修）、缺少核心热路径索引与建表并发锁（第 1 批已修）、部分热路径重复建连（第 2 批增加空闲连接复用；并发连接上限与异常清理仍需验证），但仍保留 `finish_attempt` 持锁内嵌套查 Control、只读路径冗余锁与写放大、`capstone-control` `_operations` JSONB 膨胀问题。
 3. **证据链强契约与重放完整性（P0/P1）**：`grid-simulator` 作用域校验缺口与模型加载二次读盘 TOCTOU、跨运行 `result:`/`evidence:` 在共享工作区被复用、回答正文伪造内联 SHA-256 引用、混合 General Pi + Domain 提权等问题已分两批修复大半；仍剩多处静默吞掉必需持久化/错误级审计异常、v0.2 重放校验与物理目录隔离。
