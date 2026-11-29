@@ -25,8 +25,8 @@ class PostgresDelegations:
 
     def connect(self):
         import psycopg
-        from psycopg.rows import dict_row
-        return psycopg.connect(self.dsn, row_factory=dict_row)
+        from psycopg.rows import DictRow, dict_row
+        return psycopg.Connection[DictRow].connect(self.dsn, row_factory=dict_row)
 
     def initialize(self):
         with self.connect() as connection:
@@ -42,6 +42,8 @@ class PostgresDelegations:
                 ON CONFLICT DO NOTHING''', (workspace, operation_id))
             row = connection.execute('''SELECT document FROM capstone_agent_delegations
                 WHERE workspace=%s AND operation_id=%s FOR UPDATE''', (workspace, operation_id)).fetchone()
+            if row is None:
+                raise KeyError(operation_id)
             updated, result = change(row['document'] or None)
             connection.execute('''UPDATE capstone_agent_delegations SET document=%s
                 WHERE workspace=%s AND operation_id=%s''', (Jsonb(updated), workspace, operation_id))
