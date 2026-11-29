@@ -115,7 +115,6 @@ def resource_reader_for(service, claim):
             claim.thread_id, claim.attempt.attempt_id, control.task_id, canonical, request,
             checkpoint=control.checkpoint, source=upload_source(canonical))
 
-    read_resource.read_range = read_range
     def record_delivery(task_id, manifest):
         from .delegation_resources import delivery_receipt as delegated_receipt, DELIVERY_EVENT
         delegated = delegated_receipt(claim, task_id, manifest)
@@ -126,5 +125,6 @@ def resource_reader_for(service, claim):
         receipt = delivery_receipt(claim, task_id, manifest)
         if receipt is not None:
             service.append_runtime_event(claim, event_type=EVENT, payload=receipt, visibility='public')
-    read_resource.record_delivery = record_delivery
+    setattr(read_resource, 'read_range', read_range)
+    setattr(read_resource, 'record_delivery', record_delivery)
     return read_resource
