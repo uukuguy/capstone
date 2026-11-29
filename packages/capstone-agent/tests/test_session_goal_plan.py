@@ -244,7 +244,7 @@ def test_review_disposition_survives_pending_saved_steps(monkeypatch, dispositio
     elif disposition == "wait":
         proposed.pop("criteria")
         proposed["waiting_reason"] = "Source signature needs verification."
-    monkeypatch.setattr(session_goal_plan, '_request_plan_model', lambda *_: proposed)
+    monkeypatch.setattr(session_goal_plan, '_request_plan_model', lambda system, _: {"waiting_reason": None} if system.startswith("Check whether") else proposed)
     result = session_goal_plan.request_step_review(
         {'objective': 'Build a benchmark.'}, {'plan': proposal()}, {'product_refs': ['source.md']})
     assert result == proposed
@@ -289,6 +289,8 @@ def test_review_repairs_invalid_criteria_before_settlement(monkeypatch):
                  for index, _ in enumerate(plan["plan"]["criteria"])]}
 
     def reviewer(system, content):
+        if system.startswith("Check whether"):
+            return {"waiting_reason": None}
         requests.append(json.loads(content))
         return {**valid, "criteria": []} if len(requests) == 1 else valid
 
@@ -372,3 +374,24 @@ def test_continuation_keeps_the_producing_attempt_for_selected_followup_files():
     reviewed = qualify_planned_review({'plan': proposal()}, progress, ['observations.csv'],
                                       attempt_id='attempt_original', followups=followups)
     assert reviewed['review_refs'] == ['attempt_original', 'attempt_slice', 'observations.csv']
+
+def test_coverage_delivery_cannot_close_a_pending_user_decision(monkeypatch):
+    from capstone_agent import session_goal_plan
+
+    proposed = {"schema": "capstone-work-goal-proposal/1", "disposition": "complete",
+                "summary": "Coverage audit delivered.", "waiting_reason": None,
+                "next_instruction": None, "product_refs": ["coverage.csv"],
+                "criteria": [{"index": 0, "verdict": "met", "refs": ["coverage.csv"]}]}
+    def model(system, content):
+        if system.startswith("Check whether"):
+            return {"waiting_reason": "Which source should supply the missing period?"}
+        return proposed
+
+    monkeypatch.setattr(session_goal_plan, "_request_plan_model", model)
+    review = session_goal_plan.request_step_review(
+        {"objective": "Check the sample. Wait for my decision if coverage is missing."},
+        {"plan": proposal()}, {"product_refs": ["coverage.csv"]})
+    assert review["disposition"] == "wait"
+    assert review["product_refs"] == ["coverage.csv"]
+    assert review["waiting_reason"]
+    assert "criteria" not in review
