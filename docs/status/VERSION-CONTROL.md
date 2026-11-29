@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| goal-final-step-merge | 625dd007 | main | Goal 末步恢复 | PR323 合入，macOS CI 通过 | 本机补数后恢复到完成并核验文件。 | shared-agent |
 | goal-binding-merge-20261129 | 354180d7 | main | Goal 恢复时绑定补查文件 | PR322 合入，macOS CI 通过 | 保存选中文件的产出 Attempt。[PR 交付关联](#pr-交付关联) | shared-agent |
 | goal-review-merge-20261129 | cc47b645 | main | Goal 按证据暂停与恢复 | PR321 合入，macOS 专项通过 | 缺少输入暂停，恢复后重评。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-review-source-20261129 | 20a888d7 | feature | Goal 人工核对与最终交付 | 定向后端及 App 检查通过 | 保存原 Work 的暂停问题与补充结果。[PR 交付关联](#pr-交付关联) | local-dev |
@@ -1854,6 +1855,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| goal-final-step-merge | 本机来源 | dev | 单步计划补数后继续执行；保留原目标验收条件 | PR323 真实会话通过。 |
 | goal-binding-merge-20261129 | 开发集成与本机来源 | dev | 人工查数结果保留来源；恢复后可读取选中的文件 | PR322 定向验收。 |
 | goal-review-merge-20261129 | 开发集成 | dev | 复盘决定暂停或继续；目标满足时直接结算 | PR321 已合入。 |
 | goal-review-source-20261129 | 本机来源 | fix/goal-evidence-review | 普通查询可在暂停期间完成；恢复原目标时重新判断 | macOS 定向检查通过。 |
