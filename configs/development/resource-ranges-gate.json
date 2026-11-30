@@ -5,6 +5,8 @@
   "continuation_anchors": ["packages/capstone-agent/src/capstone_agent/continuation_resources.py"],
   "staging_anchors": ["packages/capstone-agent/src/capstone_agent/pi_delegation.py",
                       "packages/capstone-agent/tests/test_native_resource_staging.py"],
+  "server_staging_anchors": ["packages/capstone-agent/src/capstone_agent/native_resource_staging.py",
+                             "packages/capstone-agent/tests/test_native_resource_staging.py"],
   "reader_anchors": ["packages/capstone-agent/src/capstone_agent/pi_delegation.py",
                      "packages/capstone-agent/tests/test_native_resource_references.py"],
   "paths": [
@@ -21,6 +23,7 @@
     "packages/capstone-agent/src/capstone_agent/application_capacity.py",
     "packages/capstone-agent/src/capstone_agent/resources/application-capacity.json",
     "packages/capstone-agent/src/capstone_agent/native_resource_ranges.py",
+    "packages/capstone-agent/src/capstone_agent/native_resource_staging.py",
     "packages/capstone-agent/src/capstone_agent/native_task_context.py",
     "packages/capstone-agent/src/capstone_agent/native_resource_references.py",
     "packages/capstone-agent/src/capstone_agent/general_pi_server.py",

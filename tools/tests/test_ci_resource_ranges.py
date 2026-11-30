@@ -13,7 +13,7 @@ def test_resource_range_gate_is_focused():
     assert classify(paths, release=True) == 'release'
     assert classify(paths + ['packages/grid-simulator/src/grid_simulator/engine.py']) != 'resource-ranges'
     assert classify(paths + ['packages/capstone-agent/src/capstone_agent/intent_runtime.py']) != 'resource-ranges'
-    anchor_sets = [manifest[key] for key in ('anchors', 'reader_anchors', 'continuation_anchors')]
+    anchor_sets = [manifest[key] for key in ('anchors', 'reader_anchors', 'continuation_anchors', 'staging_anchors', 'server_staging_anchors')]
     for group in anchor_sets:
         assert classify(group) == 'resource-ranges'
     assert classify(manifest['reader_anchors'][:1]) != 'resource-ranges'
