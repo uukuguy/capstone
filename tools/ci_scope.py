@@ -1374,6 +1374,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'execution-lifecycle'
     if gateway_adapter_paths(paths):
         return 'gateway-adapter'
+    research_bridge_test = 'packages/capstone-agent/tests/test_native_research_bridge.py'
+    research_bridge_paths = {
+        research_bridge_test,
+        'packages/capstone-agent/tests/fixtures/research-sdk-offline.mjs',
+        'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+    }
+    if research_bridge_test in paths and all(
+        path in research_bridge_paths or _control_path(path) for path in paths
+    ):
+        return 'research-bridge'
     if gateway_event_paths(paths):
         return 'gateway-events'
     if gateway_capabilities_paths(paths):

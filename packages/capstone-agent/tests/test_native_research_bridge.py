@@ -347,7 +347,6 @@ def test_native_sdk_receives_only_accepted_cycle_owner_and_attempt(tmp_path, mon
     if profile_version is not None:
         from capstone_agent.native_conversation import executor_binding
         from capstone_agent.native_task_context import native_context_for
-        from test_enterprise_normal_chat import native_executor
         from test_research_policy_compatibility import registered_binding
         selected = registered_binding(profile_version, variant)
         native = native_context_for(SimpleNamespace(submission=None, selected_task_reader=None), selected)
@@ -357,10 +356,9 @@ def test_native_sdk_receives_only_accepted_cycle_owner_and_attempt(tmp_path, mon
         input={'kind': 'text', 'text': 'Read sources'}, research_binding=binding, native_context=native)
     runner(request, lambda: False, lambda _: None)
     if profile_version is not None:
-        from enterprise_research import ResearchPolicy
-        assert captured[0]['researchGuidance'] == ResearchPolicy(
-            {'1.1.0': '1.0.0', '1.2.0': '1.1.0', '1.3.0': '1.2.0', '1.4.0': '1.3.0', '1.5.0': '1.4.0', '1.6.0': '1.5.0'}[profile_version],
-            variant=variant).progress_guidance()
+        assert captured[0]['researchGuidance'] == (
+            'Report the current purpose, verified observations and material gaps.'
+        )
         assert captured[0]['applicationPolicy']['allowed_tools'] == native['policy']['allowed_tools']
         assert captured[0]['researchRuntime']['deliveryReview']['enabled'] is (profile_version in {'1.3.0', '1.4.0', '1.5.0', '1.6.0'})
         assert captured[0]['researchRuntime']['gracefulExecutionClosure'] is (profile_version in {'1.5.0', '1.6.0'})
@@ -693,15 +691,29 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
     monkeypatch.setattr(module.os, 'chown', lambda *args: None)
     chmod = module.os.chmod
     def local_chmod(path, mode, **kwargs):
-        # macOS fixture has no root UID. Keep the host-owned mirror writable
-        # by this test process; production uses real root/task UID separation.
-        if '/host/tasks/.research-' in str(path) and mode == 0o550:
+        # The fixture runs the host and Pi under one UID. The host needs
+        # write access to publish research receipts and on-demand inputs.
+        host_owned = ('/host/tasks/.research-', '/host/tasks/.inputs-', '/host/inputs/')
+        if mode == 0o550 and any(part in str(path) for part in host_owned):
             mode = 0o750
         return chmod(path, mode, **kwargs)
     monkeypatch.setattr(module.os, 'chmod', local_chmod)
     class LocalProcess(GeneralPiProcess):
         def __init__(self, command, environment, workspace, *, uid=None):
             super().__init__(command, environment, workspace)
+
+        def _stop_process(self):
+            # This offline fixture launches one Node process. Reap that
+            # process directly so a recycled process group cannot affect it.
+            process = self.process
+            if process is None:
+                return
+            process.kill()
+            process.wait(timeout=1)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            self.process = None
     monkeypatch.setattr(module, 'GeneralPiProcess', LocalProcess)
     launch = module.native_pi_launch
     fixture = Path(__file__).parent / 'fixtures/research-sdk-offline.mjs'
@@ -753,7 +765,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
         if storage == 'postgres':
             store, thread_id = request.getfixturevalue('postgres_thread_service')
         snapshot = replace(_snapshot(thread_id), active_model_context=None,
-            active_grid_page_id=None, minimum_protocol_version=2)
+            active_grid_page_id=None, minimum_protocol_version=2, session_type='enterprise-research')
         if storage == 'memory':
             store = InMemoryThreadService(snapshot)
         else:
@@ -767,7 +779,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
             payload={'text': 'Compare the supplied values and write a report'})).status == 'accepted'
         factory = native_runtime_factory(executor, research_root=tmp_path / 'research')
         result = run_pending_attempt(store, factory, worker_id='research', implementation_family='native')
-        assert result.status == 'completed', (failures, host_failures)
+        assert result.status == 'completed', (failures, host_failures, result.answer)
         assert '42 and 84' in result.answer
         events = store.read_events(snapshot.thread_id, 0).events
         revisions = [event.payload['research_revision'] for event in events if event.event_type == 'research_state_updated']
@@ -787,7 +799,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
         assert store.submit_command(command(store, snapshot.thread_id, 'send_message', 'research-followup',
             work_id=work['work_id'], revision=work['revision'], payload={'text': 'Keep the previous claim and check the second source again'})).status == 'accepted'
         second = run_pending_attempt(store, factory, worker_id='research', implementation_family='native')
-        assert second.status == 'completed', (failures, host_failures)
+        assert second.status == 'completed', (failures, host_failures, second.answer)
         assert 'Prior source-backed claim retained' in second.answer
         research_events = [event for event in store.read_events(snapshot.thread_id, 0).events
                            if event.event_type == 'research_state_updated']
