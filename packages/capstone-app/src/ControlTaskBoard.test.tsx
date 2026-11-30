@@ -54,3 +54,17 @@ it('isolates selection identity across objective and task revisions',()=>{
  expect(taskIdentity(g,t)).not.toBe(taskIdentity(g,{...t,revision:2}))
  expect(taskIdentity(g,t)).not.toBe(taskIdentity({...g,workspace:'other'},t))
 })
+
+it('opens a handoff on the paused child question and respects later operator selection',()=>{
+ const question='应使用哪个时间窗？'
+ const paused={...task('切片','paused'),observation:{sequence:3,state:'paused',summary:question},
+   delegation:{delegation_id:'d2',binding:{thread_id:'thr_child',work_id:'work_child'}}}
+ const mission={...goal([task('早期任务','failed'),paused]),state:'paused',reason:'agent_paused'}
+ const open=vi.fn()
+ render(<ControlTaskBoard goal={mission} disabled={false} onOpenThread={open} onVerify={vi.fn()}/>)
+ expect(screen.getByText(question)).toBeTruthy()
+ fireEvent.click(screen.getByRole('button',{name:'打开阶段 2 会话'}))
+ expect(open).toHaveBeenCalledWith('thr_child','work_child')
+ fireEvent.click(screen.getByRole('button',{name:'查看任务：早期任务'}))
+ expect(screen.queryByText(question)).toBeNull()
+})
