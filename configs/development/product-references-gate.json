@@ -2,6 +2,7 @@
   "schema": "capstone-development-gate/1",
   "gate": "product-references",
   "context_anchors": [
+    "packages/capstone-agent/src/capstone_agent/thread_deliveries.py",
     "packages/capstone-agent/src/capstone_agent/thread_products.py",
     "packages/capstone-agent/tests/test_thread_products.py"
   ],
@@ -28,6 +29,7 @@
     "packages/capstone-agent/src/capstone_agent/product_index_reader.py",
     "packages/capstone-agent/src/capstone_agent/product_index_service.py",
     "packages/capstone-agent/src/capstone_agent/product_index_worker.py",
+    "packages/capstone-agent/src/capstone_agent/thread_deliveries.py",
     "packages/capstone-agent/src/capstone_agent/thread_products.py",
     "packages/capstone-agent/src/capstone_agent/thread_service.py",
     "packages/capstone-agent/tests/test_product_block_identity.py",
