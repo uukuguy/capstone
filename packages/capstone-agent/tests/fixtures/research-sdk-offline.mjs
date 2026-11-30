@@ -7,9 +7,10 @@ const config = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const sdk = await import(pathToFileURL(config.sdk).href);
 const ai = await import(pathToFileURL(resolve(dirname(config.sdk), '../../ai/dist/index.js')).href);
 const {runManagedSession} = await import(pathToFileURL(process.argv[3]).href);
-const files = config.contextFiles.filter(file => file.path.endsWith('.csv'));
+const files = config.resourceReferences.filter(file => file.file_name.endsWith('.csv'))
+ .sort((a, b) => a.file_name.localeCompare(b.file_name));
 assert.equal(files.length, 2);
-const sources = files.map(file => file.content.match(/material:material_[a-f0-9]{32}:[a-f0-9]{64}/)[0]);
+const sources = files.map(file => `resource:${file.resource_id}:${file.version}:${file.sha256}`);
 const previous = JSON.parse(readFileSync(resolve(config.researchChannelPath, 'view.json'), 'utf8')).state;
 const continuation = previous?.revision === 2;
 const model = {id: config.model, name: 'Offline research', provider: 'capstone-general',
@@ -18,11 +19,12 @@ const model = {id: config.model, name: 'Offline research', provider: 'capstone-g
  cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}};
 let round = 0;
 const tool = (id, name, arguments_) => ({type:'toolCall',id,name,arguments:arguments_});
+const openSource = (id, index) => tool(id, 'agent_resource_open', {resource_id: files[index].resource_id});
 const runtime = {getModel:()=>model, hasConfiguredAuth:()=>true,
  getAuth:async()=>({auth:{apiKey:'offline-fixture'}}), isUsingOAuth:()=>false,
  streamSimple(_model, context) {
-  assert.match(context.systemPrompt, /agent_research_update/);
-  assert.match(context.systemPrompt, /Research methods and source checks/);
+  assert.ok(context.tools.some(tool => tool.name === 'agent_research_update'));
+  assert.ok(config.researchGuidance);
   const summaries = context.messages.filter(message => JSON.stringify(message.content).includes('Committed research state (agent judgments'));
   if (continuation || round >= 2) {
    assert.equal(summaries.length, 1, 'exactly one committed summary before model request');
@@ -33,13 +35,15 @@ const runtime = {getModel:()=>model, hasConfiguredAuth:()=>true,
   const observed = id => JSON.stringify(results.find(message => message.toolCallId === id)?.content);
   let content;
   if (continuation) {
-   if (round === 0) content = [tool('read-followup','read',{path:files[1].path})];
+   if (round === 0) content = [openSource('read-followup', 1)];
    else if (round === 1) {
-    const observedRef = observed('read-followup').match(/native-observation:pi-[a-f0-9]{64}:[a-f0-9]{64}/)[0];
+    assert.match(observed('read-followup'), /84/);
+    assert.ok(observed('read-followup').includes(sources[1]));
+    const observedRef = sources[1];
     content = [tool('research-followup','agent_research_update',{expected_revision:2,changes:{
      claims:[...previous.claims,{claim_id:'followup',statement:'The second source still gives 84',status:'supported',refs:[observedRef]}]}})];
    } else content = [{type:'text',text:'Prior source-backed claim retained; the second source remains 84.'}];
-  } else if (round === 0) content = [tool('read-a','read',{path:files[0].path}),
+  } else if (round === 0) content = [openSource('read-a', 0),
     tool('progress','agent_task_progress',{kind:'goal',text:'Compare both source versions'})];
   else if (round === 1) {
    assert.match(observed('read-a'), /42/);
@@ -50,11 +54,11 @@ const runtime = {getModel:()=>model, hasConfiguredAuth:()=>true,
     'a goal receipt after reading does not suppress the next source-observation reminder');
    content = [tool('research-one','agent_research_update',{expected_revision:0, changes:{goal:'Compare the supplied sources',
     claims:[{claim_id:'value',statement:'First source gives 42',status:'supported',refs:[sources[0]]}]} }),
-    tool('read-b','read',{path:files[1].path})];
+    openSource('read-b', 1)];
   } else if (round === 2) {
    assert.match(observed('read-b'), /84/);
-   const observedRef = observed('read-b').match(/native-observation:pi-[a-f0-9]{64}:[a-f0-9]{64}/)?.[0];
-   assert.ok(observedRef, 'fresh real tool result supplies a host-bound source reference');
+   const observedRef = sources[1];
+   assert.ok(observed('read-b').includes(observedRef), 'resource receipt must identify the original source');
    content = [tool('research-two','agent_research_update',{expected_revision:1, changes:{
     claims:[{claim_id:'value',statement:'A single consistent value is not established: sources give 42 and 84',status:'refuted',refs:[sources[0],observedRef]}],
     open_questions:['Which source is current?'], notes:[{note_id:'method-change',text:'Retain both source values; ask for the current version instead of averaging.',refs:sources}]} })];

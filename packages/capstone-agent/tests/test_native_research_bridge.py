@@ -691,9 +691,10 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
     monkeypatch.setattr(module.os, 'chown', lambda *args: None)
     chmod = module.os.chmod
     def local_chmod(path, mode, **kwargs):
-        # macOS fixture has no root UID. Keep the host-owned mirror writable
-        # by this test process; production uses real root/task UID separation.
-        if '/host/tasks/.research-' in str(path) and mode == 0o550:
+        # The fixture runs the host and Pi under one UID. The host needs
+        # write access to publish research receipts and on-demand inputs.
+        host_owned = ('/host/tasks/.research-', '/host/tasks/.inputs-', '/host/inputs/')
+        if mode == 0o550 and any(part in str(path) for part in host_owned):
             mode = 0o750
         return chmod(path, mode, **kwargs)
     monkeypatch.setattr(module.os, 'chmod', local_chmod)
@@ -751,7 +752,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
         if storage == 'postgres':
             store, thread_id = request.getfixturevalue('postgres_thread_service')
         snapshot = replace(_snapshot(thread_id), active_model_context=None,
-            active_grid_page_id=None, minimum_protocol_version=2)
+            active_grid_page_id=None, minimum_protocol_version=2, session_type='enterprise-research')
         if storage == 'memory':
             store = InMemoryThreadService(snapshot)
         else:
@@ -765,7 +766,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
             payload={'text': 'Compare the supplied values and write a report'})).status == 'accepted'
         factory = native_runtime_factory(executor, research_root=tmp_path / 'research')
         result = run_pending_attempt(store, factory, worker_id='research', implementation_family='native')
-        assert result.status == 'completed', (failures, host_failures)
+        assert result.status == 'completed', (failures, host_failures, result.answer)
         assert '42 and 84' in result.answer
         events = store.read_events(snapshot.thread_id, 0).events
         revisions = [event.payload['research_revision'] for event in events if event.event_type == 'research_state_updated']
@@ -785,7 +786,7 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
         assert store.submit_command(command(store, snapshot.thread_id, 'send_message', 'research-followup',
             work_id=work['work_id'], revision=work['revision'], payload={'text': 'Keep the previous claim and check the second source again'})).status == 'accepted'
         second = run_pending_attempt(store, factory, worker_id='research', implementation_family='native')
-        assert second.status == 'completed', (failures, host_failures)
+        assert second.status == 'completed', (failures, host_failures, second.answer)
         assert 'Prior source-backed claim retained' in second.answer
         research_events = [event for event in store.read_events(snapshot.thread_id, 0).events
                            if event.event_type == 'research_state_updated']
