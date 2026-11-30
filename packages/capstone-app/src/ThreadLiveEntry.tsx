@@ -1,6 +1,6 @@
 import {applicationCapacity} from './applicationCapacity'
 import { Activity, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import ThreadFixtureApp from './ThreadFixtureApp'
+import ThreadFixtureApp from './LazyThreadFixtureApp'
 import { CapstoneThreadClient } from './threadClient'
 import { CapstoneClient } from './api'
 import { HttpThreadTransport, isThreadVersionError,ThreadTransportError } from './threadHttpTransport'
