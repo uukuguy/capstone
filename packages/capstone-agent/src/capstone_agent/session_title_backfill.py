@@ -155,6 +155,17 @@ def ensure_session_title(service, thread_id):
                 service._snapshot = replace(snapshot, session_title=title, last_event_seq=seq)
             return service._snapshot
     with service._connect() as connection:
+        row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s', (thread_id,)).fetchone()
+        if row is None:
+            return None
+        snapshot = service._snapshot_from_row(row)
+        if _busy(snapshot) or (snapshot.session_title and snapshot.session_title.source == 'user'):
+            return snapshot
+        title = _title(snapshot, row['created_at'], _postgres_source(connection, thread_id))
+        if title == snapshot.session_title:
+            return snapshot
+        # A writer can advance the Thread between reads. Recompute from the
+        # locked row and its events before persisting the proposed title.
         row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE SKIP LOCKED', (thread_id,)).fetchone()
         if row is None:
             return None
