@@ -469,3 +469,22 @@ def test_postgres_index_reuses_one_read_connection_for_the_whole_page(postgres_t
     # Existing public snapshot recovery/title reads plus one page transaction;
     # this count must not grow with the number of terminal or artifact entries.
     assert len(calls) <= 5
+
+
+def test_historical_context_boundaries_are_fresh_and_cover_source_metadata():
+    from capstone_agent.thread_products import render_product_context
+    context = {'file_name': 'retained.md', 'content': 'first line\nsecond line'}
+    notice = {'unavailable_products': ['selected version missing']}
+    def check():
+        value = render_product_context([context, notice])
+        lines = value.splitlines()
+        starts = [line for line in lines if line.startswith('BEGIN HISTORICAL PRODUCT DATA ')]
+        assert len(starts) == 2 and starts[0] == starts[1]
+        boundary = starts[0].split()[-1]
+        end = 'END HISTORICAL PRODUCT DATA ' + boundary
+        first, second, last = value.split(end)
+        assert first.index(starts[0]) < first.index('retained.md') < first.index(context['content'])
+        assert second.index(starts[1]) < second.index('selected version missing')
+        assert 'Use the available source versions' in last
+        return boundary
+    assert check() != check()
