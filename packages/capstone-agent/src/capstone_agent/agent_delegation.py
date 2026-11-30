@@ -401,7 +401,19 @@ class AgentDelegations:
                             current['resume_limit'] = (
                                 f"子 Goal 已用完 {goal['max_attempts']} 次 Instruction 配额。"
                                 "请核对已保存的输入和产物，调整剩余任务的执行安排。")
-                        else:
+                        elif work.get('mission_equipment') is not None:
+                            from .mission_equipment import origin_binding, registry_revision
+                            try:
+                                equipment_binding, _ = origin_binding(
+                                    self.threads, workspace, {'thread_id': binding['thread_id']})
+                            except ValueError:
+                                equipment_binding = {}
+                            if (work.get('mission_equipment_binding_revision')
+                                    != registry_revision(equipment_binding)):
+                                current['resume_limit'] = (
+                                    '子 Goal 的工具注册版本已变化。已保存的成果可继续查阅。'
+                                    '请核对可用工具，再派发剩余工作。')
+                        if not current.get('resume_limit'):
                             self._command(binding['thread_id'], work, 'resume_goal', operation_id)
                 elif goal and goal['state'] not in {'completed', 'cancelled', 'failed'}:
                     self._command(binding['thread_id'], work, kind + '_goal', operation_id)
