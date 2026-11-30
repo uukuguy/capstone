@@ -8861,3 +8861,4 @@ check passed. No CI, integration or remote deployment performed.
 - local-dev 已就绪，安装镜像通过三个阶段的电网数据读取权限验证 [6c9e2bfb]
 - 真实任务 Worker 完整读取 1 GiB 已发布资源，只读权限和摘要通过 [a378368b]
 - 核对 Goal 恢复与 Mission 双次人工交接，51 份产物通过发布摘要验证 [08108ace]
+- 模拟器证据同步或替换失败时清理临时文件，macOS 专项通过 [21a34d86]

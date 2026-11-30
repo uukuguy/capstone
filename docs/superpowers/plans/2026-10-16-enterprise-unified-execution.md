@@ -1512,4 +1512,5 @@ existing evidence and remove the failed write's temporary file if possible.
 
 - [x] Inject file sync and replacement failures. Verify the existing evidence
   stays intact and no temporary file remains.
-- [ ] Pass the focused simulator evidence gate and integrate into dev.
+- [x] Pass the focused simulator evidence gate and integrate into dev.
+  Merge `21a34d86` passed macOS. All 39 local tests passed.
