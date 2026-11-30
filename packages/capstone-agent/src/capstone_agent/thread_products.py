@@ -427,6 +427,8 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
     try:
         selected = checked_selections(payload['context_product_refs'])
         materials = list((submission or {}).get('_materials', []))
+        material_sources = list((submission or {}).get('_material_sources', []))
+        resources = list((submission or {}).get('_resource_manifests', []))
         professional = snapshot.active_model_context is not None
         contexts = []
         selected_bytes = 0
@@ -449,12 +451,11 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
                     data = (_json(result['projection']) if result['projection'] is not None else
                             _json(result['record']) if result['record'] is not None else result['content'])
                     if rows is not None:
-                        from .result_row_selection import selected_document, identity
+                        from .result_row_selection import selected_document
                         from .result_projection import ResultProjection
                         from .result_table_store import ResultTableStore
                         data = _json(selected_document(ResultProjection.from_document(result['projection']), rows,
                             ResultTableStore(service._material_objects)))
-                        result['selection_id'] = identity(rows)
                 data.decode('utf-8')
                 original_size = result.get('original_size', len(data))
                 excerpt = selection.get('excerpt')
@@ -489,20 +490,46 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
                     contexts.append(context)
                     admitted.append(selection)
                     continue
-                observe_capacity('inline_material_count', len(materials)+1, phase='product.context.materials')
+                material_count = len(materials) + len(material_sources)
+                material_bytes = sum(item['size_bytes'] for item in [*materials, *material_sources])
+                observe_capacity('inline_material_count', material_count + 1, phase='product.context.materials')
                 observe_capacity('product_bytes', selected_bytes + len(data), phase='product.context.materials')
-                observe_capacity('inline_material_bytes', sum(item['size_bytes'] for item in materials)+len(data), phase='product.context.materials')
-                if (len(materials) >= limits.inline_material_count or selected_bytes + len(data) > limits.product_bytes
-                        or sum(item['size_bytes'] for item in materials) + len(data) > limits.inline_material_bytes):
+                observe_capacity('inline_material_bytes', material_bytes + len(data), phase='product.context.materials')
+                if (material_count >= limits.inline_material_count or selected_bytes + len(data) > limits.product_bytes
+                        or material_bytes + len(data) > limits.inline_material_bytes):
                     raise ValueError('product context is unavailable')
+                digest = sha256(data).hexdigest()
                 material = {'schema': 'capstone-thread-material/1', 'thread_id': snapshot.thread_id,
-                    'material_id': 'material_' + (result['selection_id'] if local is not None or rows is not None else sha256(_json(selection['ref'])).hexdigest())[:32],
+                    'material_id': 'material_' + sha256(_json(['historical-product', selection, digest])).hexdigest()[:32],
                     'file_name': name, 'display_name': entry['title'], 'media_type': entry['media_type'],
-                    'size_bytes': len(data), 'sha256': sha256(data).hexdigest(), 'content_base64': base64.b64encode(data).decode(),
+                    'size_bytes': len(data), 'sha256': digest,
                     'source_product': provenance}
                 if local is None and selection['ref']['origin'] == 'native_file' and len(data) == original_size:
                     material['source_artifact'] = source
-                materials.append(material)
+                if data:
+                    from .continuation_resources import material_resource
+                    from .thread_materials import _key
+                    manifest = material_resource(material)
+                    objects = service._material_objects
+                    if objects is None:
+                        raise ValueError('product context storage is unavailable')
+                    key = _key(snapshot.thread_id, material)
+                    try:
+                        objects.put(key, data, entry['media_type'])
+                    except Exception as error:
+                        # Create-only stores can reject an already saved selection.
+                        try:
+                            retained = objects.get(key, len(data))
+                        except Exception:
+                            raise OSError('selected product storage is unavailable') from error
+                        if retained != data:
+                            raise ValueError('selected product storage identity changed') from error
+                    material_sources.append(material)
+                    resources.append(manifest)
+                else:
+                    # An excerpt can end before its first full UTF-8 character.
+                    # The resource transport currently requires positive length.
+                    materials.append({**material, 'content_base64': ''})
                 admitted.append(selection)
                 selected_bytes += len(data)
             except CapacityExceeded:
@@ -520,6 +547,8 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
         if len(render_product_context(contexts).encode()) > limits.native_context_bytes:
             return submission, 'product_context_unavailable'
         return {**(submission or {}), 'context_product_refs': admitted, '_materials': materials,
+                **({'_material_sources': material_sources} if material_sources else {}),
+                **({'_resource_manifests': resources} if resources else {}),
                 **({'_unavailable_product_selections': unavailable} if unavailable else {}),
                 **({'_material_notices': [*(submission or {}).get('_material_notices', []), *notices][:64]}
                    if notices and not professional else {}),

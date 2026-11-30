@@ -145,8 +145,9 @@ def test_same_parent_distinct_row_materials_keep_independent_identity():
         minimum_protocol_version=2,active_grid_page_id=None,current_attempt=None)
     frozen,reason=freeze_product_selection(store,snapshot,{'context_product_refs':selected},{})
     assert reason is None
-    assert len({m['material_id'] for m in frozen['_materials']})==2
-    assert [m['source_product']['row_selection'] for m in frozen['_materials']]==[s['row_selection'] for s in selected]
+    assert frozen['_materials']==[]
+    assert len({m['material_id'] for m in frozen['_material_sources']})==2
+    assert [m['source_product']['row_selection'] for m in frozen['_material_sources']]==[s['row_selection'] for s in selected]
 
 
 def test_row_request_stream_limit_and_duplicate_fields():
@@ -254,7 +255,7 @@ def test_postgres_professional_v2_work_save_start_rows(postgres_thread_service,m
     before=reopened.snapshot(thread_id)
     bad_start=command(reopened,thread_id,'start_work','unavailable_rows',work_id=work['work_id'],revision=work['revision'])
     with monkeypatch.context() as patch:
-        patch.setattr(products,'resolve_product',missing)
+        patch.setattr(products,'_read_product',missing)
         assert reopened.submit_command(bad_start).rejection=='product_context_unavailable'
     assert reopened.snapshot(thread_id)==before
     start=command(reopened,thread_id,'start_work','selected_rows',work_id=work['work_id'],revision=work['revision'])

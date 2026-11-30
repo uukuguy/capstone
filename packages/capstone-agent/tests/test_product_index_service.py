@@ -9,8 +9,8 @@ from test_thread_deliveries import native_file
 
 
 def test_admitted_paragraph_retry_survives_deleted_source(postgres_thread_service):
-    import base64
     from dataclasses import replace
+    from capstone_agent.continuation_resources import resource_reader_for
     from test_thread_products import generated_native_file
     from test_thread_work_execution import command
 
@@ -20,6 +20,7 @@ def test_admitted_paragraph_retry_survives_deleted_source(postgres_thread_servic
     data, executor = generated_native_file(threads, thread, b'Keep this paragraph.\n\nExclude this paragraph.\n')
     entry = next(e for e in product_index(threads, thread)['products'] if e['ref']['origin'] == 'native_file')
     objects = MemoryObjectStore()
+    threads.set_material_store(objects)
     key = artifact_object_key(entry['source'])
     objects.put(key, data, 'text/markdown')
     jobs = ProductIndexJobs(threads.dsn)
@@ -52,8 +53,10 @@ def test_admitted_paragraph_retry_survives_deleted_source(postgres_thread_servic
         service.resolve_selection(thread, selection)
     assert threads.submit_command(send) == receipt
     claim = threads.claim_attempt('retry-test', 30, 'native')
-    material, = claim.submission['_materials']
-    assert base64.b64decode(material['content_base64']) == b'Keep this paragraph.\n'
+    material, = claim.submission['_material_sources']
+    manifest, = claim.submission['_resource_manifests']
+    assert claim.submission['_materials'] == []
+    assert b''.join(resource_reader_for(threads, claim)(manifest)) == b'Keep this paragraph.\n'
     assert material['source_product']['local_selection'] == selection
     assert 'source_artifact' not in material
 
@@ -100,6 +103,7 @@ def test_service_runs_retained_product_through_real_database_and_child(postgres_
     from dataclasses import replace
     from capstone_agent.thread_products import freeze_product_selection, checked_selections
     threads.set_product_index_service(restored)
+    threads.set_material_store(objects)
     second_block = restored.blocks(thread, created['job_id'], offset=1, limit=1)['blocks'][0]
     second = {**selection, 'block_id': second_block['block_id'], 'content_digest': second_block['content_digest']}
     selected = [{'ref': ref, 'purpose': 'historical-context', 'local_selection': item}
@@ -108,11 +112,13 @@ def test_service_runs_retained_product_through_real_database_and_child(postgres_
                        minimum_protocol_version=2, active_grid_page_id=None, current_attempt=None)
     frozen, reason = freeze_product_selection(threads, snapshot, {'context_product_refs': selected}, {})
     assert reason is None
-    import base64
-    assert [base64.b64decode(item['content_base64']) for item in frozen['_materials']] == [b'First paragraph.\n', b'Second paragraph.\n']
-    assert len({item['material_id'] for item in frozen['_materials']}) == 2
-    assert all('source_artifact' not in item for item in frozen['_materials'])
-    assert frozen['_materials'][0]['source_product']['local_selection'] == selection
+    from capstone_agent.thread_materials import _key
+    materials = frozen['_material_sources']
+    assert frozen['_materials'] == []
+    assert [objects.get(_key(thread, item), item['size_bytes']) for item in materials] == [b'First paragraph.\n', b'Second paragraph.\n']
+    assert len({item['material_id'] for item in materials}) == 2
+    assert all('source_artifact' not in item for item in materials)
+    assert materials[0]['source_product']['local_selection'] == selection
     professional, reason = freeze_product_selection(threads, threads.snapshot(thread),
         {'context_product_refs': selected}, {})
     assert reason is None

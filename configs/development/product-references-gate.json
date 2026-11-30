@@ -7,6 +7,11 @@
     "packages/capstone-agent/tests/test_thread_products.py"
   ],
   "block_anchors": ["packages/capstone-agent/src/capstone_agent/product_blocks.py"],
+  "selection_anchors": [
+    "packages/capstone-agent/src/capstone_agent/thread_products.py",
+    "packages/capstone-agent/tests/test_thread_products.py",
+    "packages/capstone-agent/tests/test_result_row_selection.py"
+  ],
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/product_index_service.py"
   ],
@@ -49,6 +54,11 @@
     "packages/capstone-agent/tests/test_product_index_service.py",
     "packages/capstone-agent/tests/test_product_index_worker.py",
     "packages/capstone-agent/tests/test_thread_products.py",
+    "packages/capstone-agent/tests/test_result_row_selection.py",
+    "packages/capstone-agent/tests/test_thread_materials.py",
+    "packages/capstone-agent/tests/test_goal_continuation.py",
+    "tools/ci_scope.py",
+    "tools/test_product_references.sh",
     "packages/capstone-agent/uv.lock",
     "packages/capstone-app/src/CapstoneAssistantThread.tsx",
     "packages/capstone-app/src/ProductParagraphPicker.test.tsx",
