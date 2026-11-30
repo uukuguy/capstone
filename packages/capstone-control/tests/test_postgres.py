@@ -133,3 +133,48 @@ def test_thread_lookup_skips_terminal_missions_before_limiting(stored):
                                (workspace, str(index), Jsonb(document)))
     assert store.active_missions_for_thread(workspace, 'thread') == ['3', '4']
     assert store.active_missions_for_thread(workspace, 'other') == []
+
+
+def test_legacy_operations_migrate_and_replay_original_receipts(stored):
+    from psycopg.types.json import Jsonb
+    store, workspace = stored
+    service = ControlService(store, now=lambda: NOW)
+    goal = service.create(workspace, request())
+    params = (workspace, goal['goal_id'])
+    pause = command(goal, 'pause', 'pause-history')
+    receipt = service.command(workspace, pause)
+    # Recreate the pre-migration representation, with two distinct revisions.
+    with store.connect() as connection:
+        operations = {row['operation_id']: row['document'] for row in connection.execute(
+            'SELECT operation_id,document FROM capstone_control_operations WHERE workspace=%s AND goal_id=%s', params)}
+        assert len(operations) == 2
+        connection.execute('DELETE FROM capstone_control_operations WHERE workspace=%s AND goal_id=%s', params)
+        connection.execute("""UPDATE capstone_control_goals SET document=jsonb_set(document,'{_operations}',%s)
+            WHERE workspace=%s AND goal_id=%s""", (Jsonb(operations), *params))
+    restarted = ControlService(PostgresStore(store.dsn), now=lambda: NOW)
+    assert restarted.create(workspace, request()) == goal
+    assert restarted.command(workspace, pause) == receipt
+    assert restarted.read(workspace, goal['goal_id'])['state'] == 'paused'
+    with store.connect() as connection:
+        row = connection.execute("""SELECT document ? '_operations' AS embedded
+            FROM capstone_control_goals WHERE workspace=%s AND goal_id=%s""", params).fetchone()
+        assert not row['embedded']
+        assert connection.execute('SELECT count(*) AS n FROM capstone_control_operations WHERE workspace=%s AND goal_id=%s',
+                                  params).fetchone()['n'] == 2
+
+
+def test_mission_create_replays_planning_receipt_after_task_added(stored):
+    from test_missions import task
+    store, workspace = stored
+    service = ControlService(store, now=lambda: NOW)
+    create = dict(schema='capstone-control-mission-create/1', operation_id='create',
+                  objective='Check measurements', origin={'thread_id': 'thread'})
+    mission = service.create_mission(workspace, create)
+    prepare = dict(schema='capstone-control-mission-command/1', operation_id='prepare',
+                   mission_id=mission['mission_id'], expected_revision=mission['revision'],
+                   kind='prepare_task', payload={'task': task()})
+    receipt = service.command_mission(workspace, prepare)
+    restarted = ControlService(PostgresStore(store.dsn), now=lambda: NOW)
+    assert restarted.create_mission(workspace, create) == mission
+    assert restarted.command_mission(workspace, prepare) == receipt
+    assert restarted.read_mission(workspace, mission['mission_id'])['tasks'] == receipt['mission']['tasks']

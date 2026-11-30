@@ -80,6 +80,11 @@ class PostgresStore:
             connection.execute("""CREATE INDEX IF NOT EXISTS capstone_control_mission_origin_idx
                 ON capstone_control_goals (workspace, (document#>>'{_mission,origin,thread_id}'), goal_id)
                 WHERE document#>>'{_mission,origin,thread_id}' IS NOT NULL""")
+            connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_operations (
+                workspace text NOT NULL, goal_id text NOT NULL, operation_id text NOT NULL,
+                document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id, operation_id),
+                FOREIGN KEY(workspace, goal_id) REFERENCES capstone_control_goals(workspace, goal_id)
+                ON DELETE CASCADE)''')
             connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_events (
                 workspace text NOT NULL, goal_id text NOT NULL, sequence bigint NOT NULL,
                 document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id, sequence),
@@ -95,7 +100,30 @@ class PostgresStore:
             row = connection.execute('''SELECT document FROM capstone_control_goals
                 WHERE workspace=%s AND goal_id=%s FOR UPDATE''', (workspace, goal_id)).fetchone()
             current = row['document'] or None
+            operation_id = (event or {}).get('operation_id')
+            previous = None
+            if current is not None:
+                # Move legacy receipts under the same aggregate lock. Failure
+                # of this transition rolls the migration back with its event.
+                legacy = current.pop('_operations', {})
+                if legacy:
+                    connection.execute('''INSERT INTO capstone_control_operations
+                        (workspace,goal_id,operation_id,document)
+                        SELECT %s,%s,key,value FROM jsonb_each(%s::jsonb)''',
+                        (workspace, goal_id, Jsonb(legacy)))
+                if operation_id is not None:
+                    previous = connection.execute('''SELECT document FROM capstone_control_operations
+                        WHERE workspace=%s AND goal_id=%s AND operation_id=%s''',
+                        (workspace, goal_id, operation_id)).fetchone()
+                current['_operations'] = {operation_id: previous['document']} if previous else {}
             updated, result = change(deepcopy(current))
+            operations = updated.pop('_operations', {})
+            if operations and previous is None:
+                if operation_id is None or set(operations) != {operation_id}:
+                    raise ValueError('Control operation receipt identity mismatch')
+                connection.execute('''INSERT INTO capstone_control_operations
+                    (workspace,goal_id,operation_id,document) VALUES (%s,%s,%s,%s)''',
+                    (workspace, goal_id, operation_id, Jsonb(operations[operation_id])))
             recorded = build_event(current, updated, event)
             if recorded is not None:
                 connection.execute('''INSERT INTO capstone_control_events
