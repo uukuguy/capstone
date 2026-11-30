@@ -1,4 +1,5 @@
 """Bounded private Pi receipts and products, with durable replay tombstones."""
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import math
@@ -224,7 +225,8 @@ class GeneralPiStorage:
         except (OSError, ValueError) as error:
             raise ArtifactPersistenceError(saved) from error
 
-    def read_artifact(self, task_id: str, artifact_id: str) -> bytes:
+    @contextmanager
+    def open_artifact(self, task_id: str, artifact_id: str):
         with self.lock:
             receipt = self.load(task_id)
             result = None if receipt is None else receipt.get('result')
@@ -232,10 +234,24 @@ class GeneralPiStorage:
             metadata = next((item['metadata'] for item in artifacts if item['artifact_id'] == artifact_id), None)
             if metadata is None:
                 raise KeyError('General Pi work product is unavailable')
-            data = (self.root / 'artifacts' / task_id / artifact_id).read_bytes()
-            if len(data) > limits.artifact_file_bytes or sha256(data).hexdigest() != metadata['sha256']:
+            source = (self.root / 'artifacts' / task_id / artifact_id).open('rb')
+        # Published files are replaced atomically. The open descriptor pins
+        # this version through verification, concurrent cleanup and transfer.
+        with source:
+            size = os.fstat(source.fileno()).st_size
+            if size > limits.artifact_file_bytes or size != metadata['size_bytes']:
                 raise OSError('General Pi work product verification failed')
-            return data
+            digest = sha256()
+            while chunk := source.read(64 * 1024):
+                digest.update(chunk)
+            if digest.hexdigest() != metadata['sha256']:
+                raise OSError('General Pi work product verification failed')
+            source.seek(0)
+            yield source, size
+
+    def read_artifact(self, task_id: str, artifact_id: str) -> bytes:
+        with self.open_artifact(task_id, artifact_id) as (source, _):
+            return source.read()
 
     def captured_artifacts(self, task_id: str) -> list[dict]:
         receipt = self.load(task_id)
