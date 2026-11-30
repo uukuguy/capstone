@@ -442,3 +442,43 @@ def test_coverage_delivery_cannot_close_a_pending_user_decision(monkeypatch):
     assert review["product_refs"] == ["coverage.csv"]
     assert review["waiting_reason"]
     assert "criteria" not in review
+
+
+def test_goal_planning_and_review_skip_deleted_candidates():
+    from types import SimpleNamespace
+    from capstone_agent.session_goal_plan import drain_goal_step_reviews, drain_initial_goal_plans
+    from capstone_agent.thread_service import ThreadNotFound
+
+    work = {'work_id': 'work_one', 'revision': 1, 'goal': 'Check the evidence',
+            'goal_mode': {'state': 'ready', 'reason': 'goal_review_pending', 'generation': 1,
+                          'objective_revision': 1, 'deadline_at': '2099-01-01T00:00:00Z',
+                          'objective': 'Check the evidence', 'max_attempts': 3, 'attempts_admitted': 0},
+            'goal_plan_pending': True}
+    plan = {'schema': 'capstone-session-goal-plan/1', 'criteria': ['Evidence checked'],
+            'steps': [{'instruction': 'Read evidence', 'expected_result': 'Checked evidence'}]}
+
+    class Service:
+        def __init__(self):
+            self.commands = []
+
+        def goal_continuation_candidates(self, limit, **phase):
+            return ['thr_missing_at_snapshot', 'thr_missing_at_admission', 'thr_live']
+
+        def snapshot(self, thread_id):
+            if thread_id == 'thr_missing_at_snapshot':
+                raise ThreadNotFound(thread_id)
+            return SimpleNamespace(current_attempt=None, works=[work])
+
+        def submit_initial_goal_plan(self, command):
+            if command['thread_id'] == 'thr_missing_at_admission':
+                raise ThreadNotFound(command['thread_id'])
+            self.commands.append(command)
+            return SimpleNamespace(status='accepted')
+
+    service = Service()
+    assert drain_initial_goal_plans(service, planner=lambda _: plan) == 1
+    work.update(goal_plan={}, goal_step_review={'attempt_id': 'attempt_one'})
+    work['goal_mode']['state'] = 'waiting'
+    assert drain_goal_step_reviews(service, reviewer=lambda *_: None) == 1
+    assert [(c['thread_id'], c['kind']) for c in service.commands] == [
+        ('thr_live', 'admit_goal_plan'), ('thr_live', 'settle_goal_review')]

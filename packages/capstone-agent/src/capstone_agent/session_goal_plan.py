@@ -387,10 +387,14 @@ def _request_with_transport_retry(request, *args, **kwargs):
 def drain_initial_goal_plans(service, *, planner=None) -> int:
     """Process one idle Thread per scan and leave stale plans for the next scan."""
     from datetime import datetime, timezone
+    from .thread_service import ThreadNotFound
 
     admitted = 0
     for thread_id in service.goal_continuation_candidates(limit=8, include_planning=True):
-        snapshot = service.snapshot(thread_id)
+        try:
+            snapshot = service.snapshot(thread_id)
+        except ThreadNotFound:
+            continue
         if snapshot.current_attempt is not None:
             continue
         work = next((item for item in snapshot.works if item.get("goal_plan_pending")
@@ -424,7 +428,10 @@ def drain_initial_goal_plans(service, *, planner=None) -> int:
                 "target": {"kind": "work", "id": work["work_id"], "expected_revision": work["revision"]},
                 "payload": {"reason": "deadline_elapsed" if expired else "goal_planning_failed"},
             }
-        receipt = service.submit_initial_goal_plan(command)
+        try:
+            receipt = service.submit_initial_goal_plan(command)
+        except ThreadNotFound:
+            continue
         if receipt is not None and receipt.status == "accepted":
             admitted += command["kind"] == "admit_goal_plan"
         break
@@ -553,8 +560,13 @@ def qualify_planned_review(plan: dict, progress: dict, saved_refs, *, objective:
 
 
 def drain_goal_step_reviews(service, *, reviewer=request_step_review) -> int:
+    from .thread_service import ThreadNotFound
+
     for thread_id in service.goal_continuation_candidates(limit=8, include_review=True):
-        snapshot = service.snapshot(thread_id)
+        try:
+            snapshot = service.snapshot(thread_id)
+        except ThreadNotFound:
+            continue
         if snapshot.current_attempt is not None:
             continue
         work = next((item for item in snapshot.works if "goal_step_review" in item
@@ -573,12 +585,16 @@ def drain_goal_step_reviews(service, *, reviewer=request_step_review) -> int:
             )
             proposal = None
         identity = f'{work["work_id"]}_{work["revision"]}'
-        receipt = service.submit_initial_goal_plan({
+        command = {
             "schema": "capstone-command/2", "command_id": f"cmd_review_{identity}",
             "idempotency_key": f"goal_review_{identity}", "thread_id": thread_id,
             "kind": "settle_goal_review",
             "target": {"kind": "work", "id": work["work_id"], "expected_revision": work["revision"]},
             "payload": {"proposal": proposal, "attempt_id": work["goal_step_review"]["attempt_id"]},
-        })
+        }
+        try:
+            receipt = service.submit_initial_goal_plan(command)
+        except ThreadNotFound:
+            continue
         return int(receipt is not None and receipt.status == "accepted")
     return 0
