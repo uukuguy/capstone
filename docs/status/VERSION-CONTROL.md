@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| review-local-readback | a90606b9 | main | local-dev · 会话与交付物回读 | 重建后 6 份产物字节核对通过 | 一个 Goal、两个 Mission 的终态和修订记录均可回读。[环境台账](#环境台账) | local-dev |
 | goal-material-readback | 4c0f7485 | main | Goal 后续指令读取历史产物 | local-dev 实测通过 | 同名源文件按所选版本读取，独立核对摘要与数据字段。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | local-dev-review-20261130 | 631f8d59 | main | Goal 复核与 Mission 委派 | local-dev 重建通过 | Goal 有界恢复，Mission 从同一次读取组装委派。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | mission-user-decision | be001635 | main | Mission 将待决事项交还用户 | PR330 合入，macOS CI 通过 | 保留子任务回执，恢复先复盘。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
@@ -1859,7 +1860,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| goal-material-readback | 本机后端来源 | dev | Goal 续行保留精确版本；后续指令读取所选材料 | 本机原会话仅选择两个历史产物，下载报告与原件一致。 |
+| review-local-readback | 本机后端来源 | dev | 修复存储计数与会话入口；补全应用依赖 | 4 份 Goal 和 2 份 Mission 产物的摘要及长度一致。 |
+| goal-material-readback | 历史本机来源 | dev | Goal 续行保留精确版本；后续指令读取所选材料 | 本机原会话仅选择两个历史产物，下载报告与原件一致。 |
 | local-dev-review-20261130 | 本机后端来源 | dev | Goal 保留传输错误；Mission 按同一修订委派 | API 与三个 worker 同镜像，两个 Mission 重建后均可回读。 |
 | mission-user-decision | 历史本机来源 | dev | 首轮委派说明证据需求；等待用户决定时暂停 Mission | PR330 内存与 PostgreSQL 路径通过。 |
 | goal-gap-decision | 历史开发来源 | dev | 缺口报告可独立交付；待决事项阻止结题 | PR326 真实模型复核。 |
@@ -2121,6 +2123,16 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 408 | 统一应用 API 与 worker 配置目录 | fix/hosted-runtime-root | dev | MERGED | 合入 8886b177。 |
+| 407 | 核对存储与会话评审结论 | docs/reconcile-storage-and-navigation | dev | MERGED | 合入 a90606b9。 |
+| 406 | 声明直接 Authority 依赖 | fix/app-authority-dependencies | dev | MERGED | 合入 c121b95c。 |
+| 405 | 声明操作按钮类型 | fix/app-button-intent | dev | MERGED | 合入 286ec33a。 |
+| 404 | 复用首次访问查询 | fix/reuse-prepared-thread-access | dev | MERGED | 合入 43836100。 |
+| 403 | 移除过期切换遮罩 | fix/session-transition-layout | dev | MERGED | 合入 487600fa。 |
+| 401 | 复用不可变目录计数 | perf/pi-storage-quota-scan | dev | MERGED | 合入 7d892ee7。 |
+| 402 | 复核策略并发与 Mission 原文 | docs/reconcile-policy-mission-evidence | dev | MERGED | 合入 e1d0d3c5。 |
+| 400 | 修正复制期间配额计数 | fix/pi-reserved-storage-accounting | dev | MERGED | 合入 331ce048。 |
+| 399 | Goal 与 Mission 控制图 | docs/goal-mission-control-refresh | dev | MERGED | 合入 aafb0127。 |
 | 398 | 历史产物独立读取验收 | docs/selected-source-retest | dev | MERGED | 合入 1a8f8fc7。 |
 | 397 | 核实 Worker 异常恢复与存储扫描开销 | docs/worker-capacity-review | dev | MERGED | 合入 6703d573。 |
 | 396 | 核实全国抽蓄更正产物与两项历史评审结论 | docs/national-goal-source-verification | dev | MERGED | 合入 8eb91f0b。 |
@@ -2559,7 +2571,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建仓库 `4c0f7485`，App 报告版本 `2e133a9d` | API 与三个 worker 同镜像 5c1742510442，Native Pi 镜像 6ddb0367b216 | App http://127.0.0.1:5174/ 使用根目录 Vite 进程。原会话直接选取两个历史产物并交付，摘要和指定字段均通过核验。 |
+| local-dev | 后端构建仓库 `a90606b9`，App 报告版本 `c121b95c` | API 与三个 worker 同镜像 a0db807c9829，Native Pi 镜像 e248edade4bf | 本机 5174 就绪，重建前后一个 Goal 与两个 Mission 的状态一致，六份交付物重新下载核验通过。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
