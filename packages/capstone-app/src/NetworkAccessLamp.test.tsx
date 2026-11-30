@@ -23,3 +23,13 @@ test('unavailable backend is shown as unknown, not confirmed closed', async () =
   await screen.findByRole('switch', {name:/外网状态暂不可用/})
   expect(screen.queryByRole('switch', {name:/外网已关闭/})).toBeNull()
 })
+
+test('shows an enforced hosted policy without exposing an update action', async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({external_access:true,enforced:true,can_change:false}))
+  render(<NetworkAccessLamp fetcher={fetcher} />)
+  const button = await screen.findByRole<HTMLButtonElement>('switch', {name:/外网已开启.*仅操作员/})
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(fetcher.mock.calls[0][1].method).toBe('GET')
+})
