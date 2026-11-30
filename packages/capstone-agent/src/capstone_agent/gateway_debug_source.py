@@ -8,6 +8,7 @@ import stat
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from pydantic import AnyUrl
 
@@ -54,7 +55,7 @@ def _verify_archive(path, revision):
             raise ValueError('Invalid source file index')
         for name, digest in files.items():
             with archive.open(name) as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
+                if hashlib.file_digest(cast(zipfile.ZipExtFile, stream), 'sha256').hexdigest() != digest:
                     raise ValueError('Invalid source file checksum')
         return len(files)
 

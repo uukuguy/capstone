@@ -1,12 +1,22 @@
 """Thread-scoped investigation register. Gateway credentials stay outside public records."""
 from copy import deepcopy
+from collections.abc import Callable
 from threading import RLock
+from typing import NotRequired, TypedDict
 from uuid import uuid4
 from hashlib import sha256
 import asyncio
 import json
 import re
 from psycopg.types.json import Jsonb
+
+
+class GatewayDiagnosisEvidence(TypedDict):
+    status: str
+    investigation_id: NotRequired[str]
+    truncated: NotRequired[bool]
+    receipts: NotRequired[list[dict]]
+    logs: NotRequired[dict]
 
 
 def evidence_digest(document):
@@ -442,7 +452,8 @@ class InvestigationRegister:
         selected = {event['event_seq']: event for event in page['events'] if event['event_seq'] <= through}
         failure = observation.get('first_failure')
         if failure is None and page['has_more']:
-            failure = self._observe(thread_id, observation['attempt_id'], through=through)['first_failure']
+            observed = self._observe(thread_id, observation['attempt_id'], through=through)
+            failure = observed.get('first_failure') if observed else None
         if failure and failure['seq'] not in selected:
             failure_page = reader.read(after=failure['seq'] - 1, limit=4)
             selected.update((event['event_seq'], event) for event in failure_page['events']
@@ -494,7 +505,7 @@ class InvestigationRegister:
         )
         profile = getattr(executor, 'capability', {}).get('resource_profiles', {}).get('direct_pi', {})
         task_fields = {}
-        read_debug_records = None
+        read_debug_records: Callable[[str, dict, str], dict] | None = None
         if profile.get('revision'):
             from .business_context import BusinessContext
             from .native_task_context import POLICY_TEXT
@@ -527,7 +538,7 @@ class InvestigationRegister:
                                    | {'payload': summary, 'payload_projection': 'bounded_summary'})
                 return {key: page[key] for key in ('schema', 'thread_id', 'attempt_id', 'historical_only', 'next_after', 'has_more')} | {'events': visible}
 
-            def read_debug_records(name, arguments, operation_id):
+            def read_admitted_debug_records(name, arguments, operation_id):
                 query = arguments.get('query', {})
                 if name != 'agent_debug_observe':
                     return {'code': 'investigation_request_invalid'}
@@ -675,6 +686,7 @@ class InvestigationRegister:
                 record_supplied_evidence([event['event_seq'] for event in page['events']])
                 return page
 
+            read_debug_records = read_admitted_debug_records
             pages = []
             cursor = 0
             for index in range(8):
@@ -891,7 +903,7 @@ class InvestigationRegister:
                 sources[repository] = {'status': 'archive_verified', 'revision': revision}
         return sources
 
-    def _diagnosis_gateway_evidence(self, workspace, thread_id, investigation_id, executor):
+    def _diagnosis_gateway_evidence(self, workspace, thread_id, investigation_id, executor) -> GatewayDiagnosisEvidence:
         from .pi_delegation import PiHTTPFailure
 
         binding = self.historical_gateway(workspace, thread_id, investigation_id)
@@ -913,8 +925,10 @@ class InvestigationRegister:
         truncated = bool(page.get('next_cursor')) or len(receipts) > 4
         receipts = [{key: row[key] for key in fields if key in row}
                     for row in receipts[:4] if isinstance(row, dict)]
-        evidence = {'status': 'available' if receipts else 'no_bound_records',
-                    'truncated': truncated, 'receipts': receipts}
+        evidence: GatewayDiagnosisEvidence = {
+            'status': 'available' if receipts else 'no_bound_records',
+            'truncated': truncated, 'receipts': receipts,
+        }
         identified = [row for row in receipts if isinstance(row.get('client_call_id'), str) and row['client_call_id']]
         if not identified:
             return evidence
