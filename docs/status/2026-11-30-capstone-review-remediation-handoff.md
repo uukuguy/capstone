@@ -13,6 +13,12 @@
 
 ## 本轮文案复核（2026-11-30）
 
+### Goal 恢复后采用新窗口和分母
+
+local-dev `a90606b9` 的新会话 `thr_643a47ea1275af440348` 使用合成样本。Goal 在第二条 Instruction 后进入 `paused`。操作员用独立指令将窗口从 11 月 1 日改为 11 月 2 日 00:00–01:00，确认均值只计有效样本。独立指令完成时 Goal 仍暂停，派发计数保持为 2。显式恢复后，Goal 从计划第 1 版调整至第 3 版，累计派发 6 次并达到 `completed`。
+
+从服务端下载的 CSV 有 4 个 15 分钟点位，功率依次为 12、空值、18、30 MW。按 3 个有效样本复算均值为 20 MW，按全部 4 个点位复算覆盖率为 75%，与报告一致。暂停、独立指令、恢复回执和交付物保存在本机 `runs/review-remediation-20261130/dev-a90606b9/fresh-goal/`。
+
 ### Goal 同名文件实际读取验收
 
 旧运行版本的全国抽蓄会话 `thr_0c01a299fe4834463a11` 在第七次派工后到达 completed。终态报告仍将末日补查的 50,400 个分钟点计入未查。独立核对补查后的覆盖表得到 3,852,000 个实查无记录分钟点与 14,244,480 个未查分钟点，实测数据不足以判定全国异常事件数。该会话的终态报告未通过内容验收。
@@ -239,7 +245,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #405（dev `286ec33a`）给 73 个带点击处理器的操作按钮显式设置 `type="button"`。类型检查与 12 个文件中的 222 项测试通过。
 7. **架构层边界清理**
    - `capstone-agent` 中硬编码业务与网关前缀：`hosted_validation.py:26-60`、`catalog.py:13-66`、`artifacts.py:183-184`、`worker.py:42-43`、`resource_installation.py:61-217`、`professional_resources.py:23-34`、`gateway_model_artifact.py:156-236`、`data_gateway_mcp.py:214-802`（以及散落 8 个文件的 `data_gateway_` 前缀特判）。
-   - `packages/pandapower-application/src/pandapower_application/hosted.py:27-29` 与 `packages/pypsa-agent/src/pypsa_agent/hosted.py:25-33` 绕过 Domain Pack 直接导入 Authority，漏写 `pyproject.toml` 依赖并硬编码 `Path(__file__).resolve().parents[4]`。
+   - PR #406（dev `c121b95c`）补全两个应用直接使用的 Authority 包依赖。PR #408（dev `8886b177`）统一 pandapower 与 PyPSA 的 hosted API 和 worker 配置目录解析，四个入口均通过显式 `CAPSTONE_REPO_ROOT` 检查，17 项定向测试通过。
+   - Application 负责选择已注册绑定。PyPSA 目录缺少源摘要时，`RegisteredPyPSAThreadCatalog.resolve` 调用 `load_registered_model` 并在应用内计算摘要。Authority 侧的修订标识契约仍需核查。
 
 ---
 
