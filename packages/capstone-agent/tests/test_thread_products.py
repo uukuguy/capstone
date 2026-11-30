@@ -346,7 +346,10 @@ def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailabl
     from capstone_agent.thread_products import freeze_product_selection
     snapshot = store.snapshot('thr_demo_39')
     selection = {'ref': entry['ref'], 'purpose': 'historical-context'}
-    _, reason = freeze_product_selection(store, snapshot, {'context_product_refs': [selection]}, {})
+    from unittest.mock import patch
+    with patch.object(executor, 'read_artifact', wraps=executor.read_artifact) as read:
+        _, reason = freeze_product_selection(store, snapshot, {'context_product_refs': [selection]}, {})
+    read.assert_not_called()
     assert reason == 'product_context_unavailable'
     excerpt = {**selection, 'excerpt': {'max_bytes': 100}}
     # A professional excerpt consumes verified bytes directly inside the host.
