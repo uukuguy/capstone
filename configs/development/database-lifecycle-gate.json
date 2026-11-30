@@ -1,11 +1,14 @@
 {
   "anchors": [
+    "packages/capstone-agent/tests/test_host_api.py",
     "packages/capstone-agent/tests/test_thread_model_workspace.py",
     "packages/capstone-control/src/capstone_control/postgres_pool.py",
     "packages/capstone-agent/tests/test_thread_work_execution.py",
     "packages/capstone-agent/tests/test_session_title_backfill.py"
   ],
   "paths": [
+    "packages/capstone-agent/src/capstone_agent/host_api.py",
+    "packages/capstone-agent/tests/test_host_api.py",
     ".github/workflows/verify.yml",
     "configs/development/database-lifecycle-gate.json",
     "packages/capstone-agent/src/capstone_agent/control_host.py",
