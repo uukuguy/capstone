@@ -14,10 +14,10 @@ def resource(data=b'original bytes', char='a'):
             'version':1,'file_name':'data.csv','size_bytes':len(data),'sha256':sha256(data).hexdigest()}
 
 
-def setup(tmp_path):
+def setup(tmp_path, file_name='data.csv'):
     staging=NativeResourceStaging(tmp_path/'staging')
     inputs=tmp_path/'inputs';inputs.mkdir()
-    manifest=resource()
+    manifest={**resource(), 'file_name':file_name}
     port=NativeResourceReferences(tmp_path/'port',inputs, 'task', [manifest],staging,os.getuid(),os.getgid())
     return port,staging,manifest
 
@@ -61,8 +61,9 @@ def test_unavailable_selected_resource_returns_a_local_error_instead_of_pending_
     assert json.loads(receipt.read_text())=={'ok':False,'error':'resource_unavailable'}
 
 
-def test_only_requested_exact_resource_is_materialized_and_receipted(tmp_path):
-    port,staging,manifest=setup(tmp_path)
+@pytest.mark.parametrize('file_name', ['data.csv', '.source.tmp'])
+def test_only_requested_exact_resource_is_materialized_and_receipted(tmp_path, file_name):
+    port,staging,manifest=setup(tmp_path, file_name)
     receipt=request(port,manifest)
     assert port.pending()==[manifest]
     assert not receipt.exists()
@@ -74,6 +75,7 @@ def test_only_requested_exact_resource_is_materialized_and_receipted(tmp_path):
     assert result['ok'] is True and result['resource']==manifest
     from pathlib import Path
     target=Path(result['path'])
+    assert target.name==file_name
     assert target.read_bytes()==b'original bytes'
     assert target.is_relative_to(port.inputs)
     assert target.stat().st_mode&0o222==0

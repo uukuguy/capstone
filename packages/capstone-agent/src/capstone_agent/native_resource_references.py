@@ -96,7 +96,8 @@ class NativeResourceReferences:
         directory.mkdir(parents=True,exist_ok=True)
         for path in (directory.parent,directory):
             os.chown(path,os.getuid(),self.gid);path.chmod(0o750)
-        target=directory/resource['file_name'];temporary=directory/'.source.tmp'
+        target=directory/resource['file_name']
+        temporary=directory.with_suffix('.tmp')
         digest,size=sha256(),0
         try:
             with source.open('rb') as incoming,temporary.open('xb') as outgoing:
