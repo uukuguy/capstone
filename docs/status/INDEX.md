@@ -4,7 +4,7 @@
 
 Goal 恢复的本地部署版本与首条派发记录见[版本台账](VERSION-CONTROL.md)。
 
-2026-11-30 原始评审、PostgreSQL 线程存储与并发锁序验证、Goal 续行双存储与同名文件复验、全国抽蓄报告与直接选取历史产物的验收、Mission 人工核对与 D-08 切片交付见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
+2026-11-30 原始评审、pandapower 正文引用发布校验、PostgreSQL 线程存储与并发锁序验证、Goal 续行双存储与同名文件复验、全国抽蓄报告与直接选取历史产物的验收、Mission 人工核对与 D-08 切片交付见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
 
 Goal 合成切片恢复后的窗口、分母和交付数值复算、Mission 显式恢复后的首次委派与 D-07 逐字引用复验及 Kernel 和队列合入见同一交接记录的后续合入与复验。
 
