@@ -21,6 +21,7 @@
     "packages/capstone-agent/src/capstone_agent/product_series_source.py",
     "packages/capstone-agent/src/capstone_agent/product_series_store.py",
     "packages/capstone-agent/tests/test_artifacts.py",
+    "packages/capstone-agent/tests/test_artifact_transfer_recovery.py",
     "packages/capstone-agent/tests/test_product_comparison.py",
     "packages/capstone-agent/tests/test_product_series.py",
     "packages/capstone-agent/tests/test_product_series_http.py",
