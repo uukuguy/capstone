@@ -45,6 +45,12 @@ local-dev 修订 `4e2098e8` 上，Mission `goal_41429932ea133797a36d31a5dd602517
 
 原会话普通指令完成了第一轮结题，但未取得子任务文件的只读输入。显式恢复部分交付后，组织者复核取得两份文件的读取授权。事件 448 为授权记录，449 为复核请求。组织者读到实际文件后，将报告内容由“无法核实”更新为“达成”。最终三项裁定依次为未达成、达成、达成，Mission 以 `delivered / partial_delivery` 结题。第一代暂停前未保存默认说明，第二代才补存；两代子线程不同。报告第 9 节将补存解释为目录登记矛盾，此项表述有误。终态与逐项说明见本机 `runs/review-remediation-20261130/pr425-live/review-readback-outcome.json`。
 
+#### 第一代子任务暂停前保存说明与恢复配额
+
+local-dev `87ab4fec` 上的新 Mission `goal_c910a67dc988a40d6a878c151ecafa26` 经操作员纠正提前等待后完成首次派发。第一代子任务在事件 34 首次发布 `default_stats_notes.md`。交还前最后一次发布为事件 144，文件为 4,634 字节。暂停观察序号为 159。操作员在同一子会话独立保存 `operator_slice.md`，事件 234 发布了 4,962 字节的切片。两个文件均通过下载、字节数与 SHA-256 校验。回执保存在本机 `runs/review-remediation-20261130/dev-87ab4fec-fresh-child-handoff/pre-replan-verified-inputs.json`。
+
+显式恢复时，第一代子 Goal 已用完两次 Instruction 配额。原任务仍绑定同一子会话，未派出计算指令。组织者随后接收切片与配额说明，尝试在暂停期间更新计划，控制层拒绝了该操作。此次核对确认了文件保存顺序和恢复受阻的原因，最终计算与组织者结题仍待实测。
+
 #### 组织者发起核对
 
 local-dev `8886b177` 新建 Mission `goal_95ad4fb527e9eb50b93dc887b91c3801`。控制事件第 3 条暂停，第 4 条显式恢复，第 7 条更新计划，第 10 条首次委派 Agent。暂停期间的独立指令已完成，恢复前没有委派。子任务通过核验，Mission 在修订 19 达到 `delivered`。
