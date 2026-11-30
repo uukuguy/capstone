@@ -23,6 +23,8 @@ PR #391 合入 dev `554608a6`。local-dev 重建后，API 与 worker 使用同�
 
 同一全国会话随后分别测试了两条更正路径。直接选择两个历史产物时，PostgreSQL 提交快照保存了完整的两份输入，但该指令交付的报告称无法读取材料。经会话材料接口重新上传原件后，指令 `attempt_d730483fd731a91d` 完成，产物 `final_gap_report.md` 的 SHA-256 为 `59c10265c9fdcb9f30f3b834c265db72242a45ca20880739bae3320037e8f94f`。逐行比对 33 个省网并独立汇总 75 行覆盖表，实查无记录与未查分别为 3,852,000 和 14,244,480 个分钟点。该报告完成原窗口的缺口交付，全国事件数仍无法判定。
 
+PR #395 合入 dev `4c0f7485` 后重新构建 local-dev。API 与 worker 镜像一致，Native Pi 材料暂存代码和 SDK 代码均与主线摘要一致。第一次复测同时载入了上传副本。第二次在同一会话显式清空上传材料选择，提交快照仅有两个所选历史产物，资源清单为空。指令 `attempt_c4bbe5b0702a3143` 到达 completed。下载的 `isolated_source_check.md` 摘要为 `92302981e015ab7e3bb324c464a12f193c27e3336633ece2930fbf637672fd4d`。文件大小、两份摘要、材料路径、第 13 个省网对象福建的 ID、空基线引用和末日引用、JSON 第三个键及值类型均与原件独立读取结果一致。此次验收覆盖从原会话直接选择历史产物进行后续核查的路径。
+
 ### Mission 显式恢复复测
 
 local-dev 修订 `4ffedf23` 的 D-08 合成切片会话 `thr_0d51e5913d138ce24acb` 在组织者复核重试后到达 delivered，修订号 34。人工决定随委派进入 Markdown，下载文件共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。独立复算得到平均功率 20 MW、窗口覆盖率 75%。本机证据保存在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
