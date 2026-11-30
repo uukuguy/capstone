@@ -127,6 +127,15 @@ def test_native_product_survives_executor_upgrade_then_host_retention_expiry():
     assert first['content_base64'] == second['content_base64']
     assert objects.contents
 
+    from unittest.mock import Mock
+    from capstone_agent.thread_products import _read_product
+    objects.get = Mock(side_effect=AssertionError('whole-file read'))
+    excerpt = _read_product(service, objects, 'thr_demo_39', entry['ref'],
+        executor=executor, selection={'excerpt': {'max_bytes': 6}})
+    assert excerpt['content'] == b'<html>'
+    assert excerpt['original_size'] == entry['byte_size']
+    objects.get.assert_not_called()
+
 
 def test_native_and_delivery_keep_scope_versions_and_provenance():
     service, objects = _service(), MemoryObjectStore()
