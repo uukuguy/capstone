@@ -305,6 +305,10 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
         'steps, the delivered products and any gaps. Do not echo the plan or individual delivery.'
     )
     prior_products = reviewed_product_refs(plan)
+    if delivery.get("followups"):
+        system += (' The independent work may already satisfy a planned request for input. '
+                   'On continue, explicitly select next_saved_instruction only if still needed, '
+                   'or supply remaining_steps starting with the work now needed.')
     if failed:
         system += (' The execution failed. Preserve verified products and propose a bounded repair or wait '
                    'for user direction. A failed attempt cannot establish a satisfied criterion.')
@@ -329,6 +333,10 @@ def request_step_review(goal: dict, plan: dict, delivery: dict) -> dict | None:
                     response = {**response, "next_instruction": suffix[0].get("instruction")}
                 elif "remaining_steps" not in response:
                     if next_instruction is not None:
+                        if delivery.get("followups") and response.get("next_instruction") != next_instruction:
+                            raise GoalReviewValidationError("goal_review_next_step_invalid",
+                                "After user input, explicitly select the still-needed saved instruction "
+                                "or return remaining_steps for the revised plan.")
                         response = {**response, "next_instruction": next_instruction}
                     elif (next_index is None or delivery.get("followups")) and response.get("next_instruction"):
                         response = {**response, "remaining_steps": [{

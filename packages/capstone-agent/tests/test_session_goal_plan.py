@@ -291,6 +291,33 @@ def test_review_request_marks_the_next_saved_step_separately_from_final_criteria
     assert result['next_instruction'] == 'Run the benchmark.'
 
 
+def test_review_after_followup_repairs_changed_instruction_before_dispatch(monkeypatch):
+    import json
+    from capstone_agent import session_goal_plan
+
+    requests = []
+    instruction = 'Compute the benchmark with the confirmed slice.'
+    def reviewer(system, content):
+        request = json.loads(content)
+        requests.append(request)
+        response = {'schema': 'capstone-work-goal-proposal/1', 'disposition': 'continue',
+                    'summary': 'Slice confirmed', 'next_instruction': instruction,
+                    'waiting_reason': None, 'product_refs': ['slice.csv']}
+        if 'repair' in request:
+            response['remaining_steps'] = [{'instruction': instruction,
+                                            'expected_result': 'Confirmed slice report'}]
+        return response
+
+    monkeypatch.setattr(session_goal_plan, '_request_plan_model', reviewer)
+    result = session_goal_plan.request_step_review(
+        {'objective': 'Build a benchmark.'}, {'plan': proposal(), 'plan_revision': 1},
+        {'product_refs': ['slice.csv'], 'followups': [
+            {'attempt_id': 'attempt_input', 'product_refs': ['slice.csv']}]})
+    assert len(requests) == 2
+    assert result['next_instruction'] == instruction
+    assert result['remaining_steps'][0]['instruction'] == instruction
+
+
 @pytest.mark.parametrize(("invalid_fields", "repair"), [
     ({"criteria": []}, "invalid Goal criterion review"),
     ({"product_refs": ["unsaved.csv"]},
