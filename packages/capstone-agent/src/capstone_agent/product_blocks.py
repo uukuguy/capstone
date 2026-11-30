@@ -47,7 +47,7 @@ def build_index(parent_ref, content: bytes, *, max_input_bytes: int, max_blocks:
     result = {'schema': 'capstone-product-block-index/1', 'parent_ref': parent,
               'parser_id': parser_id, 'blocks': [], 'limitations': []}
     for position, token in enumerate(tokens):
-        if token.type != 'paragraph_open' or token.level != 0:
+        if token.type != 'paragraph_open' or token.level != 0 or token.map is None:
             continue
         inline = tokens[position + 1]
         children = list(_descendants(inline))

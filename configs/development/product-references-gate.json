@@ -1,6 +1,7 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "product-references",
+  "block_anchors": ["packages/capstone-agent/src/capstone_agent/product_blocks.py"],
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/product_index_service.py"
   ],
