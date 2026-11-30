@@ -21,6 +21,7 @@ export default function ControlTaskBoard({goal,disabled,onOpenThread,onVerify,se
  const selection=controlledSelection===undefined?localSelection:controlledSelection
  const setSelection=(identity:string)=>{setLocalSelection(identity);onSelect?.(identity)}
  const selected=goal.tasks.find(t=>taskIdentity(goal,t)===selection)
+   ??(goal.state==='paused'&&goal.reason==='agent_paused'?goal.tasks.find(t=>t.state==='paused'):undefined)
    ??goal.tasks.find(t=>['active','review'].includes(taskColumn(t.state)))??goal.tasks[0]
  const index=goal.tasks.indexOf(selected),binding=selected?.delegation?.binding
  const waiting=(task:ControlTask)=>task.depends_on.filter(id=>goal.tasks.find(t=>t.task_id===id)?.state!=='verified')
