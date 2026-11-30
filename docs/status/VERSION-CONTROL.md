@@ -2165,6 +2165,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 536 | 记录 1 GiB Worker 验收 | docs/gib-worker-acceptance | dev | MERGED | 合入 08108ace。macOS 文档门禁通过。 |
+| 535 | 记录托管电网数据验收 | docs/hosted-grid-source-acceptance | dev | MERGED | 合入 a378368b。macOS 文档门禁通过。 |
 | 534 | 托管部署级电网数据授权 | fix/hosted-grid-source-authorization | dev | MERGED | 合入 6c9e2bfb。macOS 访问门禁通过。 |
 | 533 | 记录托管网关验收 | docs/hosted-gateway-authorization-acceptance | dev | MERGED | 合入 c94f9676。macOS 文档门禁通过。 |
 | 532 | 托管网关默认值授权 | fix/hosted-gateway-default-authorization | dev | MERGED | 合入 e170a7dc。macOS 访问边界门禁通过。 |

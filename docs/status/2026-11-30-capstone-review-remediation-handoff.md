@@ -372,6 +372,12 @@ local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7ec
 
 组织者取得三个文件的交付引用，并实际回读文件。最终 revision 20 为 `delivered`，计划结论为 `satisfied`，七项标准均为 `met`。可在本地证据目录 `runs/review-remediation-20261130/pr449-live/` 核对 `organizer-readback-events.json` 和 `settlement.json`。此前部分交付的 Mission 各自保留原裁定。
 
+### 当前 dev 的恢复与产物复核
+
+在 dev `08108ace` 与临时 PostgreSQL 上复跑 Goal 和 Mission 的恢复及决策来源检查。68 项通过，3 项仅适用于 PostgreSQL 的情形在内存参数组合中跳过。全国 Goal 在 local-dev 仍为 completed，版本 52，核验版缺口报告的发布摘要一致。
+
+实际 Mission `goal_30eaabe2e2b564de315e6ad55ad656d4` 保留两次暂停和显式恢复。第一次人工指令将下一次委派限定到张河湾 6 月 1 日全天，第二次确认保留缺失并限定结论。复核了暂停与恢复回执，以及后续子任务保留的两次决定。终态为 delivered，计划结论 satisfied，版本 103。三个子任务的 5、17 和 29 份产物均实际下载，大小和 SHA-256 与发布记录一致。回执见 `runs/review-remediation-20261130/dev-08108ace-two-handoff-mission-readback.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
