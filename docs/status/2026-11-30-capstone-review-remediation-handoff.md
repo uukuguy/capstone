@@ -131,7 +131,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 子进程的 JS/Python 操作系统隔离待验，组合工具注册已核实要求 bash 与 write 授权（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
 2. **PostgreSQL 并发与性能瓶颈（P0/P1）**：系统性 `threads`/`attempts` AB-BA 锁序反转（第 1 批已修）、事件循环同步 DB 阻塞（第 1 批已修）、缺少核心热路径索引与建表并发锁（第 1 批已修）、部分热路径重复建连（第 2 批增加空闲连接复用；并发连接上限与异常清理仍需验证），但仍保留 `finish_attempt` 持锁内嵌套查 Control、只读路径冗余锁与写放大、`capstone-control` `_operations` JSONB 膨胀问题。
 3. **证据链强契约与重放完整性（P0/P1）**：`grid-simulator` 作用域校验缺口与模型加载二次读盘 TOCTOU、跨运行 `result:`/`evidence:` 在共享工作区被复用、回答正文伪造内联 SHA-256 引用、混合 General Pi + Domain 提权等问题已分两批修复大半；仍剩多处静默吞掉必需持久化/错误级审计异常、v0.2 重放校验与物理目录隔离。
-4. **GB 级企业资源与模型上下文（P1）**：分块协商、暂存恢复、历史产物及网关正文边界已有定向验证，详见下文。当前暂存配额按文件大小的三倍预留；一次 1 GiB 单文件实测的拼装峰值为 2 GiB。并发峰值、同步完成请求延迟及仍返回整文件 `content_base64` 的入口需分别核查。
+4. **GB 级企业资源与模型上下文（P1）**：分块协商、暂存恢复、历史产物及网关正文边界已定向验证。分块清理中断后，1 GiB 资源实测同时占用 3 GiB，现有生命周期应保留三倍预留。本地双任务并发及同步完成请求的测量见下文。云端延迟和仍返回整文件 `content_base64` 的入口需分别核查。
 5. **God 文件、层边界侵蚀与工程治理（P1/P2/P3）**：`thread_service.py`（6,471 行）、`general_pi_server.py`（3,370 行）、`runner.py`（2,363 行）、`CapstoneAssistantThread.tsx`（1,950 行）高度耦合；`capstone-agent` 与应用包存在领域硬编码及绕过 Pack 直连 Authority；CI/Makefile 漏项在第 1 批已补齐关键门禁，但容器非 root/瘦身、Action SHA 锁定、Ruff/Biome 统一静态检查仍待治理。
 
 ---
@@ -313,6 +313,10 @@ PR #468–#471 已合入 dev。事件分页从 PostgreSQL 取当前事件序号�
 PR #454、#456–#460 已合入。客户端按服务端回执分块，并在读取源文件前校验已接收的编号。服务端持久保存分块大小，重启时可恢复旧版上传。独立任务可在其他任务拼装文件时登记资源；容量预留与删除仍同步执行。重复提交单块无需遍历目录，完成后清理中断可重试。合并后的 dev 运行 `packages/capstone-agent/tests/test_native_resource_staging.py`，29 项通过。
 
 三倍暂存容量预留仍存在。上传完成时的全文件同步校验、对象存储流式写入和执行目录的文件副本分别需要验证。在该提交上，macOS 本地进程将 1 GiB 合成文件按 256 块实际写入暂存区。分块写入 3.09 秒，完成拼装 1.19 秒。拼装期间采样的有效载荷文件长度合计最高 2 GiB，进程峰值 RSS 40.25 MiB。输出文件 SHA-256 回读一致，剩余分块为零。证据文件为 `runs/review-remediation-20261130/dev-306e820b-staging-gib.json`。此测量覆盖本地暂存层；在同一版本上，执行目录另生成 1 GiB 的只读副本，耗时 0.83 秒。local-dev 的 HTTP 上传实测使用独立 Thread，经 PostgreSQL 与对象存储提交 256 块耗时 13.04 秒，同步完成请求耗时 2.46 秒，HTTP 全量回读耗时 2.91 秒。源文件、发布回执和回读的 SHA-256 一致。两次测量分别保存在 `dev-306e820b-materialize-gib.json` 和 `dev-306e820b-http-published-gib.json`（同一证据目录）。并发负载与云环境延迟仍待实测。
+
+**容量预留复核。** 在 dev `9c26205a` 上暂存 1 GiB 文件，发布 ready 后、首次删除分块时注入中断。通过正常资源引用请求取得只读执行副本并复算摘要。此时 256 个分块、拼装文件和执行副本各占 1 GiB，逻辑字节与文件系统报告的已分配字节合计均为 3,221,225,472。重试完成后分块清零，剩余两份文件共 2 GiB。该恢复路径支持保留当前三倍配额。本机回执为 `runs/review-remediation-20261130/pr484-cleanup-copy-overlap.json`。
+
+在 `2ed0f20e` 上，两个任务各拼装 1 GiB，拼装时间重叠 1.58 秒，暂存目录采样到约 3.98 GiB 的有效载荷。local-dev 两个独立 Thread 各上传 256 块，同步完成请求分别耗时 2.55 秒、2.54 秒，全量回读摘要均一致。回执在同目录的 `pr484-parallel-gib.json`、`dev-pr484-http-concurrent-1.json`、`dev-pr484-http-concurrent-2.json`。此组时延只覆盖本地双任务样本。
 
 ### Mission 人工核对后完整交付
 
