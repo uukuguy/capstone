@@ -155,7 +155,7 @@ class GatewayConnectionRegistry:
         with self._lock:
             return self._access
 
-    def access_for(self, connection_id=None, instance_id=None, *, refresh=False):
+    def access_for(self, connection_id=None, instance_id=None, *, refresh=False, cached_only=False):
         """Resolve a session source without changing the default connection."""
         with self._mutation:
             self._ensure_open()
@@ -170,6 +170,12 @@ class GatewayConnectionRegistry:
                 if item is None:
                     raise GatewayError('gateway_connection_not_found')
                 access = (self._access if identifier == self._document.get('selected_id') else None) or self._accesses.get(identifier)
+                if cached_only:
+                    if access is None:
+                        raise GatewayError('gateway_bound_instance_unavailable')
+                    if instance_id is not None and access.publication()['identity'].get('instance_id') != instance_id:
+                        raise GatewayError('gateway_instance_changed')
+                    return identifier, access
                 config = deepcopy(item['connection'])
             if access is None:
                 access = self._prepare(config)
@@ -182,13 +188,14 @@ class GatewayConnectionRegistry:
                 raise GatewayError('gateway_instance_changed')
             return identifier, access
 
-    def publication_for(self, binding=None, *, refresh=False):
+    def publication_for(self, binding=None, *, refresh=False, cached_only=False):
         if binding is not None and binding.get('locked') and not binding.get('instance_id'):
             return {'available': False, 'reason': 'not_configured'}
         if binding is None and self._document.get('selected_id') is None:
             return {'available': False, 'reason': 'not_configured'}
         identifier, access = self.access_for((binding or {}).get('connection_id'),
-            (binding or {}).get('instance_id') if (binding or {}).get('locked') else None, refresh=refresh)
+            (binding or {}).get('instance_id') if (binding or {}).get('locked') else None,
+            refresh=refresh, cached_only=cached_only)
         return {**access.publication(), 'connection_id': identifier}
 
     def snapshot(self):

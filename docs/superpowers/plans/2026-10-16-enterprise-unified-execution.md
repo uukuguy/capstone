@@ -1444,6 +1444,8 @@ into the Debug preparation request.
 - [x] Gate archive synchronization and live contract refresh on POST. Preserve
   the exact bound gateway and source revision checks.
 - [x] Use POST from the Debug App and handle a GET-only legacy host explicitly.
-- [ ] Verify the status path on a cold gateway cache so GET does not open a
+- [x] Verify the status path on a cold gateway cache so GET does not open a
   connection or update gateway state.
+- [x] Verify the cached-only request through the private executor HTTP contract.
+  The local backend run passed 460 checks with 32 conditional skips.
 - [ ] Run the focused gate and verify the merged local deployment.

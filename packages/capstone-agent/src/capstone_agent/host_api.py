@@ -755,7 +755,7 @@ def create_host_app(
             if callable(reader):
                 binding = thread_service.read_thread_gateway(thread_id)
                 try:
-                    response = reader(binding, refresh=refresh)
+                    response = reader(binding, refresh=True) if refresh else reader(binding, cached_only=True)
                     if isinstance(response, dict):
                         publication = response
                 except (RuntimeError, ValueError, OSError):

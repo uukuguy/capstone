@@ -2568,9 +2568,12 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     return await cache_gateway_source(session, Path('/opt/capstone-debug-library'))
             return run_http(asyncio.wait_for(sync(), timeout=90))
         if action == 'publication':
-            if not isinstance(document, dict) or set(document) - {'binding', 'refresh'}:
+            if (not isinstance(document, dict) or set(document) - {'binding', 'refresh', 'cached_only'}
+                    or ('cached_only' in document and type(document['cached_only']) is not bool)
+                    or (document.get('cached_only') is True and document.get('refresh') is True)):
                 raise GatewayError('gateway_connection_input_invalid')
-            return registry.publication_for(document.get('binding'), refresh=document.get('refresh') is True)
+            return registry.publication_for(document.get('binding'), refresh=document.get('refresh') is True,
+                                            cached_only=document.get('cached_only') is True)
         if action is None:
             # Health recovery prepares in the background. Apply it without a
             # network request here and never replace an active task's source.

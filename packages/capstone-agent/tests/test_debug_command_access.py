@@ -616,8 +616,8 @@ def test_debug_source_sync_requires_post_and_uses_bound_revision(monkeypatch, tm
     refreshes = []
 
     class Executor:
-        def thread_gateway_publication(self, binding, *, refresh):
-            refreshes.append(refresh)
+        def thread_gateway_publication(self, binding, *, refresh=False, cached_only=False):
+            refreshes.append((refresh, cached_only))
             return {'available': True, 'connection_id': 'selected', 'catalog': {
                 'instance': {'instance_id': 'live', 'source_sha256': revision}}}
 
@@ -640,5 +640,5 @@ def test_debug_source_sync_requires_post_and_uses_bound_revision(monkeypatch, tm
         assert client.post(path).json()['status'] == 'matched'
         assert client.get(path).json()['status'] == 'matched'
         assert client.post(path).json()['status'] == 'matched'
-    assert refreshes == [False, True, False, True]
+    assert refreshes == [(False, True), (True, False), (False, True), (True, False)]
     assert calls == [('selected', 'live', revision)]

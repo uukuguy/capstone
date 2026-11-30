@@ -82,6 +82,23 @@ def test_session_access_does_not_change_default_or_dispose_prior_client(registry
     assert path.exists()
 
 
+def test_cached_publication_never_prepares_or_updates_gateway_state(registry):
+    identifier = registry.add(entry())['entries'][0]['id']
+    before = registry.snapshot()
+    prepares = Client.prepares
+    with pytest.raises(GatewayError, match='gateway_bound_instance_unavailable'):
+        registry.publication_for({'connection_id': identifier}, cached_only=True)
+    assert registry.snapshot() == before
+    assert Client.prepares == prepares
+
+    expected = registry.publication_for({'connection_id': identifier})
+    before = registry.snapshot()
+    prepares = Client.prepares
+    assert registry.publication_for({'connection_id': identifier}, cached_only=True) == expected
+    assert registry.snapshot() == before
+    assert Client.prepares == prepares
+
+
 def test_contract_reload_is_distinct_from_health_and_keeps_selected_access(registry):
     identifier = registry.add(entry())['entries'][0]['id']
     registry.select(identifier)

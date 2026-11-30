@@ -1136,6 +1136,9 @@ def test_gateway_controls_refresh_actual_publication_and_preserve_active_task_so
     class Registry:
         current_access = Access('first')
         selected = 'first'
+        def publication_for(self, binding, *, refresh, cached_only):
+            assert (binding, refresh, cached_only) == ({'connection_id': 'first'}, False, True)
+            return self.current_access.publication()
         def snapshot(self):
             return {'schema': 'capstone-gateway-connections/1', 'revision': 1,
                     'selected_id': self.selected, 'entries': [], 'checking': False}
@@ -1169,6 +1172,8 @@ def test_gateway_controls_refresh_actual_publication_and_preserve_active_task_so
         assert httpx.get(origin + '/gateway-connections', headers=headers).status_code == 200
         client = HttpGeneralPiExecutor(origin, identity=host.identity, capability=host.capability, control_token='host-secret')
         assert client.capability['data_gateway']['identity']['instance_name'] == 'first'
+        cached = client.thread_gateway_publication({'connection_id': 'first'}, cached_only=True)
+        assert cached['identity']['instance_name'] == 'first'
         host._tasks['active'] = {'status': 'running'}
         assert httpx.post(origin + '/gateway-connections/select', headers=headers, json={'id': 'second'}).status_code == 409
         assert runner.gateway.name == 'first'
