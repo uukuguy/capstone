@@ -402,6 +402,32 @@ def test_unrelated_task_can_stage_during_assembly(tmp_path, monkeypatch):
         assert complete.result()['sha256'] == resource['sha256']
 
 
+def test_completion_retry_reuses_assembly_after_ready_publication_interruption(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    store = NativeResourceStaging(tmp_path)
+    resource = manifest(b'x')
+    request = {'task_id': 'publication', 'resource': resource}
+    store.control({**request, 'operation': 'part', 'index': 0, 'content_base64': 'eA=='})
+    directory = tmp_path / 'publication' / resource['resource_id']
+    replace = Path.replace
+    def interrupt_marker(path, destination):
+        if destination == directory / 'ready':
+            raise OSError('publication interrupted')
+        return replace(path, destination)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, 'replace', interrupt_marker)
+        with pytest.raises(OSError, match='publication interrupted'):
+            store.control({**request, 'operation': 'complete'})
+    assert not (directory / 'ready').exists()
+    inode = (directory / 'content').stat().st_ino
+    resumed = NativeResourceStaging(tmp_path)
+    assert resumed.control({**request, 'operation': 'complete'})['sha256'] == resource['sha256']
+    assert resumed.source('publication', resource).stat().st_ino == inode
+    assert resumed.source('publication', resource).read_bytes() == b'x'
+    assert not list(directory.glob('*.part'))
+
+
 def test_completion_retry_reclaims_parts_after_interrupted_cleanup(tmp_path, monkeypatch):
     from pathlib import Path
 

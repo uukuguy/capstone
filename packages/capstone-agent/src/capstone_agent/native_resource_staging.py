@@ -150,6 +150,11 @@ class NativeResourceStaging:
                     raise ValueError('resource staging is incomplete')
                 digest = sha256()
                 temporary = directory / 'content.tmp'
+                content = directory / 'content'
+                if content.exists():
+                    # A previous assembly finished before its ready marker was published.
+                    # Reuse that file while rebuilding from the retained parts.
+                    content.replace(temporary)
                 with temporary.open('wb') as target:
                     for index in range(count):
                         data = (directory / f'{index}.part').read_bytes()
@@ -158,8 +163,10 @@ class NativeResourceStaging:
                 if digest.hexdigest() != resource['sha256']:
                     temporary.unlink()
                     raise ValueError('resource digest mismatch')
-                temporary.replace(directory / 'content')
-                ready.write_text(resource['sha256'])
+                temporary.replace(content)
+                pending_ready = directory / 'ready.tmp'
+                pending_ready.write_text(resource['sha256'])
+                pending_ready.replace(ready)
             # Completion can be retried after publishing ready but before cleanup.
             for pattern in ('*.part', '*.legacy'):
                 for part in directory.glob(pattern):
