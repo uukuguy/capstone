@@ -1563,7 +1563,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
 | hosted-network-policy | f63f1e49 | main | 托管外网策略授权 | macOS 门禁及独立 PostgreSQL 检查通过 | 托管修改全局外网策略要求操作员凭证，本机保留开关。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
-| hosted-gateway-default | e170a7dc | main | 托管网关选择与共享默认值授权 | macOS 门禁、独立 PostgreSQL 及安装镜像检查通过 | 托管匿名选择只绑定当前 Thread，共享网关管理要求操作员凭证。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| hosted-gateway-default | e170a7dc | main | 托管网关选择与共享默认值授权 | macOS 门禁、独立 PostgreSQL 及安装镜像检查通过 | 托管匿名选择只绑定当前 Thread，共享网关管理要求操作员凭证。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
+| hosted-grid-source | 6c9e2bfb | main | 托管部署级电网数据授权 | macOS 访问门禁与安装镜像权限检查通过 | 托管部署级读取需要操作员权限，工作台通过当前 Thread 读取。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | debug-source-sync-post | 046c8472 | main | 调试源码显式同步 | macOS 调试门禁通过 | GET 读取网关缓存；POST 刷新契约并同步缺失归档。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | workbench-preparation-post | b4cef947 | main | 工作台显式准备 | macOS 本地开发入口门禁通过 | GET 只读访问状态；POST 准备已配置 worker 并返回就绪流。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | debug-observation-types | 23042f1b | main | Debug 与 Native 类型检查 | macOS 调试门禁通过，Pyright 零错误 | 校验调试响应格式；保留 Linux 进程身份核对。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
@@ -1881,7 +1882,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
 | hosted-network-policy | 已验收研发里程碑 | dev | 托管修改使用操作员凭证；App 显示实际策略及权限 | macOS 门禁与安装镜像权限矩阵通过。 |
-| hosted-gateway-default | 当前本机构建来源 | dev | 托管匿名选择仅绑定当前 Thread；全局网关管理要求操作员凭证 | macOS 门禁与安装镜像权限矩阵通过。 |
+| hosted-gateway-default | 已验收研发里程碑 | dev | 托管匿名选择仅绑定当前 Thread；全局网关管理要求操作员凭证 | macOS 门禁与安装镜像权限矩阵通过。 |
+| hosted-grid-source | 当前本机构建来源 | dev | 部署级读取需要操作员权限；工作台通过当前 Thread 读取 | macOS 访问门禁与安装镜像权限检查通过。 |
 | debug-source-sync-post | 已验收研发里程碑 | dev | 调试状态只读网关缓存；归档同步由 POST 显式发起 | macOS 门禁与已缓存版本的部署回读通过。 |
 | workbench-preparation-post | 已验收研发里程碑 | dev | 访问模式通过 GET 查询；worker 通过 POST 准备 | macOS 门禁及三个 worker 的部署就绪流通过。 |
 | debug-observation-types | 已验收研发里程碑 | dev | 调试响应格式检查；Native 保留 PID 归属校验 | macOS 门禁、Linux 进程清理与导出回读通过。 |
@@ -2163,6 +2165,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 534 | 托管部署级电网数据授权 | fix/hosted-grid-source-authorization | dev | MERGED | 合入 6c9e2bfb。macOS 访问门禁通过。 |
+| 533 | 记录托管网关验收 | docs/hosted-gateway-authorization-acceptance | dev | MERGED | 合入 c94f9676。macOS 文档门禁通过。 |
 | 532 | 托管网关默认值授权 | fix/hosted-gateway-default-authorization | dev | MERGED | 合入 e170a7dc。macOS 访问边界门禁通过。 |
 | 530 | 托管外网策略授权 | fix/hosted-network-policy-authorization | dev | MERGED | 合入 f63f1e49。macOS 访问边界门禁通过。 |
 | 528 | 调试源码显式同步 | fix/debug-source-explicit-sync | dev | MERGED | 合入 046c8472。macOS 调试门禁通过。 |
@@ -2670,7 +2674,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `e170a7dc` | API 和三类 worker 同镜像 27bb1dba1cb1 | 规范重建就绪，安装镜像网关权限矩阵通过。 |
+| local-dev | 后端构建 `6c9e2bfb` | API 和三类 worker 同镜像 6c655aa3178b | 规范重建就绪，安装镜像的部署级及 Thread 电网数据权限检查通过。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |

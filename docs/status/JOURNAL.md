@@ -8856,3 +8856,6 @@ check passed. No CI, integration or remote deployment performed.
 - 22:06 托管会话选择只绑定当前 Thread，共享网关管理受控 [8d52d552]
 - 22:09 PR #532 通过访问边界门禁并合入 dev [e170a7dc]
 - local-dev 重建就绪，安装镜像内三个阶段配置的网关选择与写权限矩阵通过 [e170a7dc]
+- PR #533 合入 dev，记录托管网关的安装验证 [c94f9676]
+- PR #534 通过 macOS 访问门禁并合入 dev，托管部署级电网读取要求操作员权限 [6c9e2bfb]
+- local-dev 已就绪，安装镜像通过三个阶段的电网数据读取权限验证 [6c9e2bfb]

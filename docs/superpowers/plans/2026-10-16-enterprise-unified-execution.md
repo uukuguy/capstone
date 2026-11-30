@@ -1304,8 +1304,11 @@ matched the original bytes. The final review attempt owns the Goal state.
 Both saved Mission sessions remained `delivered`. Their reports were
 downloaded again and matched the original bytes and SHA-256, including the
 operator's exact wording. Local receipts are in
-`runs/review-remediation-20261130/dev-cb2d07e6/`. The nationwide 177-day
-coverage check and case-by-case attribution remain open.
+`runs/review-remediation-20261130/dev-cb2d07e6/`. The nationwide Goal delivered a verified 177-day coverage gap report after
+checking November 24. All 33 provincial scopes remain undetermined. The
+available snapshot lacks evidence for case-by-case attribution. The report
+and its publication receipt are in
+`runs/review-remediation-20261130/national-gateway-goal/`.
 
 ### 2026-11-30 Deferred resource verification
 
@@ -1490,4 +1493,6 @@ The workbench uses the current Thread's gateway binding. Local access keeps
 its existing authorization behavior.
 
 - [x] Verify the authorization matrix against a synthetic grid source.
-- [ ] Pass the scoped access gate and verify the installed local entry point.
+- [x] Pass the scoped access gate and verify the installed local entry point.
+  Merge `6c9e2bfb` passed the macOS gate. The rebuilt local image passed
+  the three stage profiles with a synthetic source.
