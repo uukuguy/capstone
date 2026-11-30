@@ -11,6 +11,7 @@ from .thread_materials import _mutate, _write_event
 from .application_capacity import CapacityExceeded, current_capacity, limits
 
 EVENTS = ['resource_upload_started', 'resource_part_reserved', 'resource_part_stored', 'resource_upload_cancelled', 'resource_published', 'command_accepted']
+MEMORY_EVENTS = {*EVENTS, 'resource_verification_requested'}
 
 
 class ResourceUploads:
@@ -32,7 +33,7 @@ class ResourceUploads:
             return [self.service._event_from_row(row) for row in rows]
         if hasattr(self.service, '_lock'):
             self.service._check_thread(thread)
-            return [e for e in self.service._events if e.thread_id == thread and e.event_type in EVENTS]
+            return [e for e in self.service._events if e.thread_id == thread and e.event_type in MEMORY_EVENTS]
         with self.service._connect() as opened:
             return self._events(thread, opened)
 
@@ -59,6 +60,8 @@ class ResourceUploads:
                 state['reserved'][p['index']] = p
             elif state is not None and event.event_type == 'resource_part_stored':
                 state['parts'][p['index']] = p
+            elif state is not None and event.event_type == 'resource_verification_requested':
+                state['verification'] = p['operation']
             elif state is not None and event.event_type == 'resource_upload_cancelled':
                 state['state'] = p['state']
             elif state is not None and event.event_type == 'resource_published':
@@ -268,6 +271,37 @@ class ResourceUploads:
         if len(data) != part['size_bytes'] or sha256(data).hexdigest() != part['sha256']:
             raise ValueError('resource part integrity failed')
         return data
+
+    def request_completion(self, thread, uid):
+        """Admit a durable verification operation without accessing object bytes."""
+        def admit(snapshot, connection):
+            state = self._state(thread, uid, connection)
+            if state['state'] == 'complete':
+                return state['resource']
+            self._editable(state)
+            count = (state['size_bytes'] + state['chunk_bytes'] - 1) // state['chunk_bytes']
+            parts = state['parts']
+            if len(parts) != count or any(index not in parts for index in range(count)):
+                raise ValueError('upload is incomplete')
+            manifest = {
+                'parts': [parts[index] for index in range(count)],
+                'replacement_id': state.get('replacement_id'),
+                'expected_version': state.get('expected_version', 0),
+                'size_bytes': state['size_bytes'],
+            }
+            operation = {'schema': 'capstone-resource-verification/1', 'upload_id': uid,
+                         'state': 'queued', 'manifest_sha256': sha256(
+                             json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()
+                         ).hexdigest()}
+            if connection is not None:
+                from .resource_projection import admit_verification
+                return admit_verification(connection, thread, uid, operation)
+            if 'verification' in state:
+                return state['verification']
+            _write_event(self.service, snapshot, 'resource_verification_requested',
+                         {'upload_id': uid, 'operation': operation})
+            return operation
+        return _mutate(self.service, thread, admit)
 
     def complete(self, thread, uid):
         self.service.snapshot(thread)

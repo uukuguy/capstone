@@ -1,4 +1,5 @@
 """Resource uploads persist bounded parts and publish verified immutable versions."""
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 
 import pytest
@@ -7,6 +8,31 @@ from capstone_agent.artifacts import MemoryObjectStore
 from capstone_agent.thread_resources import ResourceUploads
 from test_enterprise_normal_chat import chat_store
 from test_thread_postgres import postgres_thread_service
+
+
+def test_deferred_completion_reuses_one_operation_without_reading_objects(chat_store):
+    service, thread = chat_store
+
+    class Store(MemoryObjectStore):
+        def get(self, *args):
+            pytest.fail('admission must not read object data')
+
+    uploads = ResourceUploads(service, Store(), chunk_bytes=4)
+    uid = uploads.begin(thread, 'data.csv', 8, 'deferred-completion')['upload_id']
+    uploads.part(thread, uid, 0, b'1234')
+    with pytest.raises(ValueError, match='incomplete'):
+        uploads.request_completion(thread, uid)
+    uploads.part(thread, uid, 1, b'5678')
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = executor.map(lambda _: uploads.request_completion(thread, uid), range(2))
+
+    assert first == second
+    assert first['upload_id'] == uid
+    assert first['state'] == 'queued'
+    reopened = ResourceUploads(service, Store(), chunk_bytes=4)
+    assert reopened.request_completion(thread, uid) == first
+    assert uploads.status(thread, uid)['resource'] is None
 
 
 def test_replacement_keeps_exact_versions_readable(chat_store):

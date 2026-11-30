@@ -30,7 +30,22 @@ CREATE TABLE IF NOT EXISTS capstone_resource_parts (
 );
 CREATE INDEX IF NOT EXISTS capstone_resource_uploads_page_idx
     ON capstone_resource_uploads (thread_id,published_seq) WHERE published_seq IS NOT NULL;
+CREATE TABLE IF NOT EXISTS capstone_resource_verifications (
+    thread_id text NOT NULL,
+    upload_id text NOT NULL,
+    operation jsonb NOT NULL,
+    PRIMARY KEY (thread_id, upload_id),
+    FOREIGN KEY (thread_id, upload_id) REFERENCES capstone_resource_uploads(thread_id,upload_id) ON DELETE CASCADE
+);
 """
+
+
+def admit_verification(connection, thread, uid, operation):
+    connection.execute('''INSERT INTO capstone_resource_verifications (thread_id,upload_id,operation)
+        VALUES (%s,%s,%s) ON CONFLICT (thread_id,upload_id) DO NOTHING''',
+        (thread, uid, Jsonb(operation)))
+    return connection.execute('''SELECT operation FROM capstone_resource_verifications
+        WHERE thread_id=%s AND upload_id=%s''', (thread, uid)).fetchone()['operation']
 
 
 def synchronize(connection, thread):
