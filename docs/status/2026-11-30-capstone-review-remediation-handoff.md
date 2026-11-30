@@ -13,6 +13,14 @@
 
 ## 本轮文案复核（2026-11-30）
 
+### Goal 同名文件实际读取验收
+
+旧运行版本的全国抽蓄会话 `thr_0c01a299fe4834463a11` 在第七次派工后到达 completed。终态报告仍将末日补查的 50,400 个分钟点计入未查。独立核对补查后的覆盖表得到 3,852,000 个实查无记录分钟点与 14,244,480 个未查分钟点，实测数据不足以判定全国异常事件数。该会话的终态报告未通过内容验收。
+
+PR #391 合入 dev `554608a6`。local-dev 重建后，API 与 worker 使用同一镜像 `sha256:34d68327dc4122b47c4f75df899326be2dba2763d43d84c032423e79a4c9e2c7`。新会话 `thr_8d496fd033624ad9fbbc` 先发布 138 字节的合成基线 CSV，暂停期间独立指令发布同名 29 字节文件。显式恢复后计划修订为 2，第二条 Instruction 以具体产物 ID 读取新版并交付 validation.md，Goal 到达 completed。下载核验确认 177 天、254,880 分钟点与输入 SHA-256 `aa68ac2d9925b6719f9430431116ae179ee3af8b1fbaa9709a60ea594de7d579`。该验收覆盖同名产物的跨指令版本绑定。
+
+原始事件、下载报告与摘要在本机 `runs/review-remediation-20261130/national-gateway-goal/`，新版复测在其 `version-binding-retest/` 子目录。
+
 ### Mission 显式恢复复测
 
 local-dev 修订 `4ffedf23` 的 D-08 合成切片会话 `thr_0d51e5913d138ce24acb` 在组织者复核重试后到达 delivered，修订号 34。人工决定随委派进入 Markdown，下载文件共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。独立复算得到平均功率 20 MW、窗口覆盖率 75%。本机证据保存在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
