@@ -1,5 +1,6 @@
 """Publication retries transport failures without executing research again."""
 import time
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -25,10 +26,12 @@ def setup_publication(monkeypatch, retain):
 
 def test_publication_recovers_same_file_after_connection_loss(monkeypatch):
     attempts, events = [], []
+    content = b'verified report'
     def retain(store, executor, artifact):
         attempts.append(artifact)
         if len(attempts) < 3:
             raise PiArtifactTransportUnavailable('interrupted')
+        return content
     runtime, artifact = setup_publication(monkeypatch, retain)
     runtime._publish_artifacts(SimpleNamespace(task_id='task'),
         SimpleNamespace(parent_attempt_id='attempt', timeout_seconds=2), events.append,
@@ -37,7 +40,10 @@ def test_publication_recovers_same_file_after_connection_loss(monkeypatch):
     assert [e.get('child_status') for e in events] == [
         'transport_interrupted', None, 'transport_restored']
     assert events[1]['event_type'] == 'native_artifact_published'
-    assert events[1]['payload']['artifact'] == artifact
+    assert events[1]['payload']['artifact'] == {
+        **artifact,
+        'verified_prefix': {'size_bytes': len(content), 'sha256': sha256(content).hexdigest()},
+    }
 
 
 @pytest.mark.parametrize('error', [OSError('identity changed'), InterruptedError('cancelled')])

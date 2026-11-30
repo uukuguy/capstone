@@ -1,5 +1,5 @@
 """Bounded object adapters used by exact adoption verification."""
-from io import BytesIO
+from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -29,6 +29,17 @@ def test_gcs_stream_pins_generation_before_reading():
     assert list(store.iter_bytes('key', chunk_size=3)) == [b'abc',b'def',b'gh']
     blob.reload.assert_called_once()
     blob.open.assert_called_once_with('rb', chunk_size=3)
+    assert stream.closed
+
+
+def test_gcs_stream_rejects_non_binary_data_and_closes():
+    store = GCSObjectStore.__new__(GCSObjectStore)
+    stream = StringIO('unexpected text')
+    blob = Mock()
+    blob.open.return_value = stream
+    store.bucket = SimpleNamespace(blob=Mock(return_value=blob))
+    with pytest.raises(OSError, match='non-binary'):
+        next(store.iter_bytes('key', chunk_size=3))
     assert stream.closed
 
 
