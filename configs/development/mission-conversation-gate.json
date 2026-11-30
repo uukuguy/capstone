@@ -6,7 +6,6 @@
     "packages/capstone-control/src/capstone_control/service.py"
   ],
   "anchors": [
-    "packages/capstone-control/src/capstone_control/mission.py",
     "packages/capstone-agent/src/capstone_agent/native_mission.py"
   ],
   "paths": [
