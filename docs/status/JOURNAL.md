@@ -8784,3 +8784,5 @@ check passed. No CI, integration or remote deployment performed.
 - d0a7baee、df7a29c1：已同步工作区与已确认标题使用只读查询，减少行锁和重复回填。
 
 - 2026-11-30 | local-dev 93312d99 | Mission 49ffb13c 暂停后接收独立切片，恢复原子 Goal，组织者回读产物，revision 20 delivered，七项验收通过。详见评审交接记录。
+
+- 2026-11-30 | 306e820b | PR #454、#456–#460 合入 dev，29 项暂存测试通过。已核销分块协商、重启续传、并发与清理重试。
