@@ -2,7 +2,8 @@
   "anchors": [
     "packages/capstone-agent/tests/test_thread_model_workspace.py",
     "packages/capstone-control/src/capstone_control/postgres_pool.py",
-    "packages/capstone-agent/tests/test_thread_work_execution.py"
+    "packages/capstone-agent/tests/test_thread_work_execution.py",
+    "packages/capstone-agent/tests/test_session_title_backfill.py"
   ],
   "paths": [
     ".github/workflows/verify.yml",
@@ -13,6 +14,7 @@
     "packages/capstone-agent/src/capstone_agent/resource_projection.py",
     "packages/capstone-agent/src/capstone_agent/thread_service.py",
     "packages/capstone-agent/tests/test_database_connect.py",
+    "packages/capstone-agent/tests/test_session_title_backfill.py",
     "packages/capstone-agent/tests/test_mission_origin.py",
     "packages/capstone-agent/tests/test_thread_postgres.py",
     "packages/capstone-agent/tests/test_thread_model_workspace.py",
