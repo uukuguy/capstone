@@ -110,7 +110,8 @@ def _snapshot(value):
     return result
 
 
-def register_gateway_connection_routes(app, *, executor_provider, authorize, thread_service=None):
+def register_gateway_connection_routes(app, *, executor_provider, authorize, can_manage_registry,
+                                       thread_service=None):
     async def invoke(action=None, document=None):
         try:
             def native():
@@ -157,6 +158,8 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, thr
     def register(action):
         async def control(request: Request):
             authorize(request)
+            if not can_manage_registry(request):
+                raise HTTPException(403, 'operator access required')
             return await invoke(action, await body(request, action))
         app.add_api_route('/api/v1/workspace/gateways/' + action, control, methods=['POST'],
                           name='gateway_connections_' + action)
@@ -209,16 +212,16 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, thr
     @app.post('/api/v1/threads/{thread_id}/gateways/select')
     async def select_thread_gateway(thread_id: str, request: Request):
         authorize(request)
+        update_default = can_manage_registry(request)
         document = await body(request, 'select')
         def select():
             from .thread_gateway import publication_binding
             from .thread_protocol import ThreadProtocolError
             executor = executor_provider()
             publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
-            # The sidebar switch is the registered choice a later new session
-            # reads. Persist it before this conversation is bound, so a busy
-            # registry leaves both this conversation and the default unchanged.
-            executor.control_gateway_connections('select', {'id': document['id']})
+            if update_default:
+                # Preserve the shared default for callers who manage it.
+                executor.control_gateway_connections('select', {'id': document['id']})
             try:
                 thread_service.select_thread_gateway(thread_id, publication_binding(publication))
             except ThreadProtocolError:

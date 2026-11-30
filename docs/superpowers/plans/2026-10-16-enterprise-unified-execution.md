@@ -1467,3 +1467,15 @@ available.
 - [x] Pass the public access gate and verify the installed local entry point.
   Merge `f63f1e49` passed the installed HTTP access matrix with a synthetic
   executor and the real local read of the enforced policy.
+
+### 2026-11-30 Hosted gateway registry authorization
+
+Owner capstone-agent. Branch `fix/hosted-gateway-default-authorization`
+targets dev. Scope hosted anonymous selection to its current Thread. The
+deployment's gateway registry and default require operator access. Retain
+the local default selection workflow.
+
+- [x] Check deployment permission before any global gateway management call.
+- [x] Keep Thread selection available, and change the shared default only
+  for callers who can manage the registry.
+- [ ] Verify the access gate and the installed local admission paths.
