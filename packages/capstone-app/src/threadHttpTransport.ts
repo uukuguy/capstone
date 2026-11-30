@@ -387,7 +387,7 @@ export class HttpThreadTransport implements ThreadTransport {
   async debugEvidence(threadId: string, investigationId: string, snapshotId?: string) {
     const query = snapshotId ? '?snapshot_id=' + encodeURIComponent(snapshotId) : ''
     const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/debug/investigations/${encodeURIComponent(investigationId)}/evidence${query}`
-    const response = await this.streamRequest(path)
+    const response = await this.streamRequest(path, undefined, snapshotId ? 'GET' : 'POST')
     return boundedResponseText(response, 'event_page_bytes', applicationCapacity('event_page_bytes'))
   }
   async reviewDebugExport(threadId: string, investigationId: string, snapshotId: string,
@@ -464,9 +464,9 @@ export class HttpThreadTransport implements ThreadTransport {
     return body
   }
 
-  private async streamRequest(path: string, signal?: AbortSignal): Promise<Response> {
+  private async streamRequest(path: string, signal?: AbortSignal, method?: 'GET' | 'POST'): Promise<Response> {
     const response = await fetchWithReadRetry(this.base + path, {
-      signal, credentials: 'omit', cache: 'no-store',
+      signal, method, credentials: 'omit', cache: 'no-store',
       headers: { ...this.workspaceHeaders, ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         ...(this.versionAdvertised || this.protocolVersion === '2' ? { [THREAD_VERSION_HEADER]: this.protocolVersion } : {}) },
     }, this.fetcher)

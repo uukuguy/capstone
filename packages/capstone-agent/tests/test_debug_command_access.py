@@ -73,7 +73,7 @@ def test_session_handoff_http_checks_export_and_workspace(monkeypatch):
         observation = investigation.json()['observation']
         assert observation['scope'] == 'session' and observation['attempt_id'] == claim.attempt.attempt_id
         owner = investigation.json()['investigation_id']
-        evidence = client.get(f'{debug_path}/investigations/{owner}/evidence', headers=auth)
+        evidence = client.post(f'{debug_path}/investigations/{owner}/evidence', headers=auth)
         assert evidence.status_code == 200, evidence.text
         gateway = evidence.json()['data_gateway']
         assert gateway['events'] == []
@@ -252,7 +252,10 @@ def test_diagnosis_executes_pi_without_submitting_a_thread_command(monkeypatch):
         assert response.json()['status'] == 'queued'
         monkeypatch.setenv('CAPSTONE_DEBUG_TIMELINE_EXPORT', '1')
         export_url = f'{path}/investigations/{identity}/evidence'
-        queued_snapshot = client.get(export_url).json()['snapshot_id']
+        assert client.get(export_url).status_code == 404
+        assert client.get(export_url.removesuffix('/evidence') + '/snapshots').json()['snapshots'] == []
+        queued_snapshot = client.post(export_url).json()['snapshot_id']
+        assert client.get(export_url).json()['snapshot_id'] == queued_snapshot
         assert not calls
         assert response.json()['attempt_id'] == claim.attempt.attempt_id
         assert client.post(f'{path}/investigations/{identity}/diagnose').json() == response.json()
@@ -274,6 +277,8 @@ def test_diagnosis_executes_pi_without_submitting_a_thread_command(monkeypatch):
         retained = client.get(export_url, params={'snapshot_id': queued_snapshot})
         assert retained.json()['diagnosis']['status'] == 'queued'
         assert retained.json()['snapshot_id'] == queued_snapshot
+        assert client.post(export_url, params={'snapshot_id': queued_snapshot}).status_code == 422
+        assert client.get(export_url.removesuffix('/evidence') + '/snapshots').json()['snapshots'] == saved
         monkeypatch.setenv('CAPSTONE_DEBUG_TIMELINE_EXPORT', '0')
         assert client.get(export_url, params={'snapshot_id': queued_snapshot}).status_code == 403
         assert evidence['diagnosis']['source_evidence'] == {
@@ -530,7 +535,7 @@ def test_export_requires_permission_and_excludes_event_payloads(monkeypatch):
         finding = start.json()['observation']
         records = debug + '/investigations/' + start.json()['investigation_id'] + '/records'
         evidence = records.removesuffix('/records') + '/evidence'
-        exported = client.get(evidence)
+        exported = client.post(evidence)
         assert exported.status_code == 200
         assert exported.json()['observation'] == finding
         assert exported.json()['data_gateway']['status'] == 'export_unavailable'

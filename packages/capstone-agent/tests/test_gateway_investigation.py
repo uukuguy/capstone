@@ -307,7 +307,7 @@ def test_export_is_scoped_to_explicit_policy_and_safe_fields(policy, monkeypatch
             legacy = client.get(url, params={'snapshot_id': legacy_snapshot['snapshot_id']}).json()
             assert legacy['data_gateway'] == {'status': 'snapshot_gateway_evidence_unavailable',
                                                'events': [], 'scope': 'snapshot'}
-            response = client.get(url)
+            response = client.post(url)
             assert response.status_code == 200
             before = tmp_path / 'before.json'
             before.write_bytes(response.content)
@@ -346,7 +346,7 @@ def test_export_is_scoped_to_explicit_policy_and_safe_fields(policy, monkeypatch
             assert frozen['data_gateway']['events'] == [{'state': 'unknown'}]
             assert 'client_call_id' not in json.dumps(frozen)
             candidate = tmp_path / 'candidate.json'
-            updated = client.get(url)
+            updated = client.post(url)
             assert updated.json()['snapshot_id'] != snapshot
             candidate.write_bytes(updated.content)
             comparison = subprocess.run([sys.executable, str(tools / 'compare_debug_timelines.py'),

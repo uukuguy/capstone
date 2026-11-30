@@ -618,6 +618,7 @@ def create_host_app(
                         break
 
         @app.get('/api/v1/threads/{thread_id}/debug/investigations/{investigation_id}/evidence')
+        @app.post('/api/v1/threads/{thread_id}/debug/investigations/{investigation_id}/evidence')
         def export_investigation_evidence(thread_id: str, investigation_id: str, request: Request,
                 snapshot_id: Annotated[str | None, Query(pattern='^[0-9a-f]{64}$')] = None):
             require_debug(request)
@@ -626,8 +627,17 @@ def create_host_app(
             reader = getattr(native_artifact_executor, 'debug_observation', None)
             try:
                 scope = (request.state.workspace_name, thread_id, investigation_id)
-                document = (investigations.read_export_snapshot(*scope, snapshot_id) if snapshot_id
-                            else investigations.save_export_snapshot(*scope, gateway_reader=reader))
+                if request.method == 'POST':
+                    if snapshot_id is not None:
+                        raise HTTPException(422, '读取指定调查快照请使用 GET。')
+                    document = investigations.save_export_snapshot(*scope, gateway_reader=reader)
+                else:
+                    if snapshot_id is None:
+                        saved = investigations.recent_export_snapshots(*scope)
+                        if not saved:
+                            raise HTTPException(404, '尚无已保存的调查快照，请先导出。')
+                        snapshot_id = saved[0]['snapshot_id']
+                    document = investigations.read_export_snapshot(*scope, snapshot_id)
                 document = investigation_export(*scope, document, reader)
             except (KeyError, ThreadNotFound):
                 raise HTTPException(404, '找不到本会话的调查或执行记录。') from None

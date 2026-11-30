@@ -1387,3 +1387,15 @@ to use its bounded historical-context contract.
   a file matching its admitted bytes. On dev `7507e47d`, a real Goal paused,
   accepted an independent instruction with a historical CSV, and finished after
   explicit resume. The saved CSV and resource manifest digests matched.
+
+### 2026-11-30 Debug evidence export
+
+Owner capstone-agent and capstone-app. Branch `fix/debug-evidence-read-only`
+targets dev. Separate snapshot creation from reading for investigation exports.
+
+- [x] Use POST to create an export snapshot. GET retrieves the named or latest
+  retained snapshot without creating one. Return 404 if none exists.
+- [x] Route App export to POST and retained downloads to GET. Preserve the
+  export flag, authorization, response shape and retained digest checks.
+- [ ] Verify the focused debug-investigations gate, integrate into dev, then
+  verify the deployment entry point against the merged revision.
