@@ -157,3 +157,18 @@ def test_concurrent_worker_recovers_from_slot_error_and_does_not_scan_idle_ledge
         wake.set()
         worker.join(3)
     assert not worker.is_alive()
+
+
+def test_empty_queue_skips_claims_on_wake():
+    from capstone_agent.thread_worker_capacity import serve_attempt_slots
+    stop, wake = Event(), Event()
+    calls = []
+    def pending():
+        calls.append('pending')
+        stop.set()
+        return False
+    def claim():
+        calls.append('claim')
+    serve_attempt_slots(claim, capacity=8, stop=stop, wake=wake,
+                        poll_seconds=.01, pending=pending)
+    assert calls == ['pending']

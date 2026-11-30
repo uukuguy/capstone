@@ -396,7 +396,7 @@ def serve_thread_attempts(
                 capacity=max_concurrent_attempts, stop=stop, wake=wake_event,
                 poll_seconds=poll_seconds, sweep=getattr(runtime_factory, 'sweep_idle', None),
                 reconcile=reconcile_recovery,
-                pending=has_pending,
+                pending=has_pending if callable(getattr(service, 'has_pending_attempts', None)) else None,
             )
             return
         while not stop.is_set():

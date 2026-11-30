@@ -44,6 +44,9 @@ def serve_attempt_slots(run: Callable[[], object | None], *, capacity: int,
                     reconcile()
                 if not active and sweep is not None:
                     sweep()
+                if scan and len(active) < capacity and pending is not None:
+                    scan = pending()
+
             except Exception as error:
                 _LOG.warning('Thread worker maintenance failed (%s); retrying after poll interval', type(error).__name__)
                 scan = True
