@@ -41,19 +41,36 @@ class GeneralPiStorage:
         self.root = root
         self.retention, self.max_receipts, self.max_bytes = retention_seconds, max_receipts, max_bytes
         self.lock = RLock()
-        self._reserved_bytes = 0
+        self._copy_reservations: dict[Path, int] = {}
         for path in [root, *(root / name for name in ('records', 'observations', 'artifacts', 'captures'))]:
             path.mkdir(parents=True, mode=0o700, exist_ok=True)
             path.chmod(0o700)
         sync_directory(root)
 
+    def _check_space(self, additional: int, check=lambda: None) -> None:
+        """Called under the storage lock. Reservations cover active temporary files."""
+        requested = additional + sum(self._copy_reservations.values())
+        for item in self.root.rglob('*'):
+            check()
+            if item not in self._copy_reservations and item.is_file():
+                requested += item.stat().st_size
+        if requested > self.max_bytes:
+            raise CapacityExceeded('native_storage_bytes', requested, self.max_bytes, 'persistence')
+
+    def _publish_copy(self, temporary: Path, target: Path) -> None:
+        with self.lock:
+            os.link(temporary, target)
+            self._copy_reservations[temporary] = 0
+
+    def _release_copy(self, temporary: Path) -> None:
+        with self.lock:
+            del self._copy_reservations[temporary]
+            temporary.unlink(missing_ok=True)
+
     def _write(self, path: Path, data: bytes, *, locator: tuple[Path, bytes] | None = None) -> None:
         with self.lock:
-            total = sum(item.stat().st_size for item in self.root.rglob('*') if item.is_file())
             current = path.stat().st_size if path.exists() else 0
-            requested = total - current + self._reserved_bytes + len(data) + (len(locator[1]) if locator else 0)
-            if requested > self.max_bytes:
-                raise CapacityExceeded('native_storage_bytes', requested, self.max_bytes, 'persistence')
+            self._check_space(len(data) - current + (len(locator[1]) if locator else 0))
             path.parent.mkdir(mode=0o700, exist_ok=True)
             sync_directory(path.parent.parent)
             entries = ((path, data), locator) if locator else ((path, data),)
@@ -224,21 +241,18 @@ class GeneralPiStorage:
         data = json.dumps(artifact, ensure_ascii=False).encode()
         if len(data)>4096:raise ValueError('General Pi capture manifest exceeds bounds')
         with self.lock:
-            total = sum(item.stat().st_size for item in self.root.rglob('*') if item.is_file())
-            if total + self._reserved_bytes + len(data)>self.max_bytes:
-                raise CapacityExceeded('native_storage_bytes', total+self._reserved_bytes+len(data), self.max_bytes, 'persistence')
-            self._reserved_bytes += len(data)
+            self._check_space(len(data))
+            self._copy_reservations[temporary] = len(data)
         try:
             check()
             with temporary.open('xb') as output:
                 os.chmod(temporary, 0o600)
                 output.write(data);output.flush();os.fsync(output.fileno())
             admitted()
-            os.link(temporary, target)
+            self._publish_copy(temporary, target)
             sync_directory(folder)
         finally:
-            temporary.unlink(missing_ok=True)
-            with self.lock:self._reserved_bytes -= len(data)
+            self._release_copy(temporary)
 
     def artifact_file(self, task_id: str, source: Path, artifact: dict, *, workspace: Path | None = None, check=lambda:None) -> None:
         """Copy cooperatively without holding the shared receipt lock."""
@@ -257,14 +271,9 @@ class GeneralPiStorage:
         folder.mkdir(mode=0o700, exist_ok=True)
         target, temporary = folder / artifact_id, folder / ('.' + uuid4().hex)
         with self.lock:
-            total = 0
-            for item in self.root.rglob('*'):
-                check()
-                if item.is_file():total += item.stat().st_size
             reserved = 0 if target.exists() else size
-            if total + self._reserved_bytes + reserved > self.max_bytes:
-                raise CapacityExceeded('native_storage_bytes', total + self._reserved_bytes + reserved, self.max_bytes, 'persistence')
-            self._reserved_bytes += reserved
+            self._check_space(reserved, check)
+            self._copy_reservations[temporary] = reserved
         try:
             check()
             if workspace is not None:
@@ -304,7 +313,7 @@ class GeneralPiStorage:
                     raise OSError('General Pi artifact identity has different bytes')
             else:
                 check()
-                try:os.link(temporary, target)
+                try:self._publish_copy(temporary, target)
                 except FileExistsError:
                     # Another final/live copy can seal the same immutable version.
                     with target.open('rb') as existing:
@@ -314,8 +323,7 @@ class GeneralPiStorage:
                     if actual.hexdigest() != digest:raise OSError('General Pi artifact identity changed')
                 sync_directory(folder)
         finally:
-            temporary.unlink(missing_ok=True)
-            with self.lock:self._reserved_bytes -= reserved
+            self._release_copy(temporary)
 
     def sweep(self, active: set[str]) -> set[str]:
         """Expire contents; retain finite hash tombstones to forbid blind replay."""

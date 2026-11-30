@@ -233,6 +233,7 @@ jobs:
         timeout-minutes: 7
         run: |
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_general_pi_executor.py -k review_source_preserves_historical_material_excerpt
+          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_native_graph_context.py
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_native_environment.py packages/capstone-agent/tests/test_query_delivery.py
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_general_pi_server.py -k 'query_delivery or executor_identity or private_data'
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_main_chain_context.py -k recovered_deepseek_formal_answer

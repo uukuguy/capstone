@@ -361,6 +361,30 @@ def test_context_rejects_escape_private_and_symlinks(tmp_path, path):
     assert context.handle(request)['ok'] is False
 
 
+def test_streaming_quota_counts_reserved_copy_once(tmp_path):
+    from hashlib import sha256
+    from capstone_agent.application_capacity import CapacityExceeded
+
+    data = b'x' * (2 * 1024 * 1024)
+    source = tmp_path / 'source'
+    source.write_bytes(data)
+    storage = GeneralPiStorage(tmp_path / 'storage', max_bytes=len(data) + 8)
+    artifact = {'artifact_id': 'file-A', 'metadata': {'size_bytes': len(data), 'sha256': sha256(data).hexdigest()}}
+    observed = []
+
+    def concurrent_observation():
+        if observed or not any(p.stat().st_size for p in (storage.root / 'artifacts/task_A').glob('.*')):
+            return
+        storage.observation('task_B', 'observation', b'12345678')
+        observed.append(True)
+
+    storage.artifact_file('task_A', source, artifact, check=concurrent_observation)
+    assert observed
+    assert (storage.root / 'artifacts/task_A/file-A').read_bytes() == data
+    with pytest.raises(CapacityExceeded):
+        storage.observation('task_B', 'extra', b'x')
+
+
 def test_streaming_storage_rejects_changed_blob_and_never_reads_whole_file(tmp_path, monkeypatch):
     storage = GeneralPiStorage(tmp_path / 'storage')
     source = tmp_path / 'large.bin'
