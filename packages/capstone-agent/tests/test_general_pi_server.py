@@ -241,6 +241,12 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
         started_at='2026-10-21T06:00:00Z'), selected)
     assert native['tool_composition'] == COMPOSITION_POLICY
     assert 'agent_tools_execute' in native['policy']['allowed_tools']
+    unexpected_prefix = {**selected, 'capability': {**selected['capability'],
+        'data_gateway': {'available': False},
+        'native_builtin_tools': ['bash', 'write', 'data_gateway_unregistered']}}
+    unregistered = native_context_for(SimpleNamespace(submission=None, selected_task_reader=None,
+        started_at='2026-10-21T06:00:00Z'), unexpected_prefix)
+    assert 'agent_tools_execute' not in unregistered['policy']['allowed_tools']
     native['policy']['allowed_tools'].remove('data_gateway_other')
     instruction = 'Prepare the useful requested output'
     if mission_case in {'bound start', 'unbound start'}:
