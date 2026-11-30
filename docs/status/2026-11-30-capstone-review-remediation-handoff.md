@@ -218,9 +218,11 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 ### 1. P0（高危安全边界与强契约缺口）
 
-1. **`CAPSTONE_THREAD_OPEN_ACCESS` 权限过宽并绕过 `CAPSTONE_PUBLIC_DEMO`**
+1. **开放 Thread 的管理路由授权范围与公开演示凭证**
    - **位置**：`packages/capstone-agent/src/capstone_agent/host_api.py:185-195`、`compose.yaml:17-23`、`deploy/railway/demo.variables.example:14-15`。
    - **问题**：当 `thread_open_access=True` 时，调用者省略 `Authorization` 头会导致 `demo_authorized=False` 与 `request.state.public_demo=False`，从而绕过 Public Demo 约束，并开放 `network-policy`、`managed-resources`、`workspace/gateways`、`control` 与 `/debug/*` 等管理面接口；Railway 示例变量模板也未显式设置 `CAPSTONE_DEBUG_COMMANDS=0`。
+   - 正式 Sessions 入口复核（dev `a99e85c5`）：`test_public_demo_api.py` 在开放 Thread 开、关两种配置下均通过。匿名 Sessions 创建返回 401；演示凭证仅能创建已登记的 scripted case，指定 Provider、模型或未登记案例均返回 403。演示凭证访问操作员私有 Session 的结果、报告、证据及写入入口返回 404。此项排除了通过该 Sessions 入口取得 Provider 的原评审推断。管理路由的授权范围仍须逐项核查。
+   - Railway 模板分别声明 `cloud-development` 和 `user-trial`。按 `debug_commands_enabled` 实现，试用阶段即使省略 debug 开关也会禁用调试命令；云开发阶段默认启用。模板配置不能证明线上实际环境变量。
 2. **跨工作区 IDOR 与 4 类全局共享状态**
    - **位置**：`packages/capstone-agent/src/capstone_agent/host_api.py:198`、`workspace_scope.py:20-28`、`gateway_connections_http.py:151-165,221`、`network_policy_http.py:24-45`、`grid_source_http.py:90-132`、`ledger.py:71-97`。
    - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理（含 `POST /api/v1/threads/{id}/gateways/select` 改写全局默认网关）、`network-policy`、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。

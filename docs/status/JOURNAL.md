@@ -8790,3 +8790,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-30 | 306e820b | local-dev 1 GiB HTTP 发布并回读，SHA-256 一致；同步完成请求耗时 2.46 秒。
 
 - 2026-11-30 | 53eb9c10 | SDK 入口验证撤去 bash 后组合工具消失，纠正原评审；子进程操作系统隔离仍待核实。
+
+- 2026-11-30 | a99e85c5 | 双配置 Sessions 入口验证演示凭证的 Provider 限制，区分开放 Thread 管理路由与试用阶段调试开关。
