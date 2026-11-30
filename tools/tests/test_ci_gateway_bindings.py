@@ -9,6 +9,14 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = 'packages/capstone-agent/src/capstone_agent/'
 
 
+def test_gateway_guidance_sdk_route_requires_the_direct_consumers():
+    paths = [SOURCE + 'general_pi_server.py', 'packages/capstone-agent/tests/test_general_pi_server.py',
+             'packages/capstone-agent/tests/fixtures/provider-guidance-sdk.mjs']
+    assert classify(paths) == 'gateway-bindings'
+    assert classify(paths[:-1]) != 'gateway-bindings'
+    assert classify(paths + [SOURCE + 'thread_worker.py']) != 'gateway-bindings'
+
+
 def test_capability_discovery_and_selection_use_a_focused_gate():
     paths = [SOURCE + name for name in (
         'resources/general-tool-discovery.mjs', 'general_pi_server.py',
