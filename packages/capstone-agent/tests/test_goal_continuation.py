@@ -324,3 +324,32 @@ def test_recovered_goal_handoff_reply_preserves_saved_plan():
     assert 'goal_step_review' not in restored.works[0]
     advanced = replace(interrupted, works=({**interrupted.works[0], 'revision': payload['work']['revision'] + 1},))
     assert _recover_workflow_delivery(advanced, original, {'answer':'Saved result'}, ()) == (advanced, {})
+
+
+def test_archived_thread_is_excluded_from_goal_planning_until_restored(postgres_thread_service):
+    from test_thread_work_execution import command, professional_snapshot, save_work
+
+    store, thread_id = postgres_thread_service
+    store.create_thread(professional_snapshot(thread_id))
+    work = save_work(store, thread_id)
+    receipt = store.submit_command(command(store, thread_id, 'start_goal', 'archive_pending_goal',
+        work_id=work['work_id'], revision=work['revision'], payload={
+            'objective': work['goal'], 'max_attempts': 5,
+            'deadline_at': '2099-01-01T00:00:00Z'}))
+    assert receipt.status == 'accepted'
+    assert store.goal_continuation_candidates(include_planning=True) == [thread_id]
+
+    from capstone_agent.session_goal_plan import initial_plan_command
+    pending = store.snapshot(thread_id).works[0]
+    planned = initial_plan_command(thread_id, pending, {
+        'schema': 'capstone-session-goal-plan/1', 'criteria': ['Verified report'],
+        'steps': [{'instruction': 'Write report', 'expected_result': 'Report'}]})
+
+    store.set_archived(thread_id, True)
+    assert store.goal_continuation_candidates(include_planning=True) == []
+    rejected = store.submit_initial_goal_plan(planned)
+    assert rejected.rejection == 'thread_archived'
+
+    store.set_archived(thread_id, False)
+    assert store.goal_continuation_candidates(include_planning=True) == [thread_id]
+    assert store.submit_initial_goal_plan(planned).status == 'accepted'

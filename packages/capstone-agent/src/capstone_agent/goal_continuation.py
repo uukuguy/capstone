@@ -18,7 +18,7 @@ def drain_goal_continuations(service, limit: int = 32) -> int:
                 if receipt is None:
                     continue
                 admitted += receipt.status == 'accepted'
-                if receipt.status == 'rejected' and receipt.rejection != 'revision_conflict':
+                if receipt.status == 'rejected' and receipt.rejection not in {'revision_conflict', 'thread_archived'}:
                     reason = receipt.rejection or 'unavailable'
                     record = getattr(service, 'submit_initial_goal_plan', None)
                     if callable(record):
