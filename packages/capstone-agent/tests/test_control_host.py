@@ -128,7 +128,8 @@ def test_concurrent_api_worker_bootstrap_initializes_owned_tables(postgres_threa
         with psycopg.connect(threads.dsn) as connection:
             rows = connection.execute('SELECT tablename FROM pg_tables WHERE schemaname=%s', (schema,)).fetchall()
         assert {row[0] for row in rows} == {
-            'capstone_control_goals', 'capstone_control_events', 'capstone_agent_delegations'}
+            'capstone_control_goals', 'capstone_control_events', 'capstone_control_operations',
+            'capstone_agent_delegations'}
     finally:
         with psycopg.connect(threads.dsn) as connection:
             connection.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
