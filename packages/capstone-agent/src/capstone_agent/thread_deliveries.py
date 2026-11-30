@@ -4,6 +4,7 @@ This application adapter publishes documents, not another execution runtime.
 Process records remain instruction-scoped; only an explicit delivery request
 creates a task-scoped artifact. Content uses the existing private ObjectStore.
 """
+from contextlib import closing
 from dataclasses import replace
 from collections.abc import Mapping
 from hashlib import sha256
@@ -161,8 +162,15 @@ def _prepare(objects, snapshot, events, request, native_reader=None, source_inpu
     try:
         key = _key(snapshot.thread_id, document)
         objects.put(key, content, document['media_type'])
-        saved = objects.get(key, maximum)
-        if len(saved) != len(content) or sha256(saved).hexdigest() != document['content_digest']:
+        saved_size = 0
+        saved_digest = sha256()
+        with closing(objects.iter_bytes(key, chunk_size=64 * 1024)) as chunks:
+            for chunk in chunks:
+                saved_size += len(chunk)
+                if saved_size > document['byte_size']:
+                    raise ValueError('delivery storage verification failed')
+                saved_digest.update(chunk)
+        if saved_size != document['byte_size'] or saved_digest.hexdigest() != document['content_digest']:
             raise ValueError('delivery storage verification failed')
     except Exception:
         raise OSError('delivery object storage failed') from None

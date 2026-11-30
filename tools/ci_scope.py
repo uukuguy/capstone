@@ -1253,7 +1253,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     rows_manifest = Path(__file__).resolve().parents[1] / 'configs/development/result-rows-gate.json'
     if rows_manifest.is_file():
         rows = json.loads(rows_manifest.read_text())
-        if set(rows['anchors']).issubset(paths) and all(
+        if any(set(rows[key]).issubset(paths) for key in ('anchors', 'delivery_anchors')) and all(
                 path in rows['paths'] or _control_path(path) for path in paths):
             return 'result-rows'
     adoption_manifest = Path(__file__).resolve().parents[1] / 'configs/development/product-adoption-gate.json'

@@ -4,6 +4,8 @@
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/result_row_selection.py"
   ],
+  "delivery_anchors": ["packages/capstone-agent/src/capstone_agent/thread_deliveries.py",
+                       "packages/capstone-agent/tests/test_thread_deliveries.py"],
   "paths": [
     ".github/workflows/verify.yml",
     "configs/development/result-rows-gate.json",
