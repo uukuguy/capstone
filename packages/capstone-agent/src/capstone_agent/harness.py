@@ -156,7 +156,7 @@ def _core_summary_payload(runtime: object, answer: str, admitted_answer: str, re
     summarize = getattr(runtime, 'summarize_answer', None)
     if callable(summarize):
         summary = summarize(admitted_answer)
-        if summary:
+        if isinstance(summary, str) and summary:
             return {'answer_core_summary': summary}
     return {}
 
@@ -731,6 +731,118 @@ class HarnessAttemptRunner:
         with AttemptLeaseRenewal(self._service, claim, self._lease_seconds) as lease:
             return self._run(claim, lease)
 
+    def _publish_network_projection(
+        self, claim: AttemptClaim, lease: AttemptLeaseRenewal,
+        result_refs: tuple[str, ...], evidence_refs: tuple[str, ...],
+    ) -> None:
+        network_projection = getattr(self._runtime, "network_projection", None)
+        if getattr(self._runtime, "network_projection_enabled", False) and callable(
+            network_projection
+        ):
+            lease.check()
+            project_network = cast(
+                Callable[
+                    [AttemptClaim, tuple[str, ...], tuple[str, ...], tuple[Mapping[str, object], ...]],
+                    Mapping[str, object] | None,
+                ],
+                network_projection,
+            )
+            projection = project_network(
+                claim, result_refs, evidence_refs, tuple(self._tool_events),
+            )
+            if projection is None:
+                self._service.append_runtime_event(
+                    claim,
+                    event_type="network_layer_unavailable",
+                    payload={"ordinal": 1, "code": getattr(self._runtime, "network_projection_failure_code", "projection_unavailable")},
+                    visibility="public",
+                )
+            else:
+                self._service.append_runtime_event(
+                    claim,
+                    event_type="network_diagram",
+                    payload={"diagram": projection["diagram"]},
+                    visibility="public",
+                )
+                self._service.append_runtime_event(
+                    claim,
+                    event_type="network_layer",
+                    payload={
+                        "ordinal": projection["ordinal"],
+                        "layer": projection["layer"],
+                    },
+                    visibility="public",
+                )
+
+    def _publish_task_diagram(
+        self, claim: AttemptClaim, lease: AttemptLeaseRenewal, candidate: AdmittedAttemptAnswer | None,
+    ) -> None:
+        task_diagram = getattr(self._runtime, 'admitted_task_diagram', None)
+        if candidate is not None and candidate.authority_references and callable(task_diagram):
+            lease.check()
+            try:
+                view = cast(Mapping[str, object] | None, task_diagram(claim, candidate.authority_references))
+                if view is not None:
+                    self._service.append_runtime_event(claim, event_type='network_diagram',
+                        payload={'diagram': view['diagram']}, visibility='public')
+                    self._service.append_runtime_event(claim, event_type='network_layer',
+                        payload={'ordinal': view['ordinal'], 'layer': view['layer'], 'projection_version': 2},
+                        visibility='public')
+            except (OSError, TypeError, ValueError):
+                pass
+
+    def _publish_shadow_decision(
+        self, claim: AttemptClaim, plan: TurnPlan | None,
+    ) -> None:
+        if plan is not None and plan.shadow_decision is not None:
+            shadow_payload: dict[str, object] = {"status": "pending"}
+            if plan.shadow_decision.done():
+                try:
+                    shadow = plan.shadow_decision.result()
+                    shadow_payload = {"status": "completed", "route": shadow.route, "source": shadow.source}
+                except Exception as error:
+                    from .native_failure_origin import native_failure_origin
+                    shadow_payload = {"status": "unavailable", "failure_origin": native_failure_origin(error)}
+            self._service.append_runtime_event(claim, event_type="turn_router_shadow", payload=shadow_payload, visibility="diagnostic")
+
+    def _release_domain_handoff(self, claim: AttemptClaim) -> bool:
+        handoff = getattr(self._runtime, 'pending_domain_handoff', None)
+        if isinstance(handoff, Mapping) and isinstance(handoff.get('implementation_family'), str):
+            release = getattr(self._service, 'release_attempt_for_domain', None)
+            if not callable(release):
+                raise HarnessRuntimeConfigurationError('domain execution handoff is unavailable')
+            release(claim, handoff['implementation_family'], execution={
+                'role': handoff.get('role'),
+                'parent_text': handoff.get('parent_text') or '',
+                'node_text': handoff.get('node_text') or '',
+            })
+            from .thread_worker import _wake_released_family
+            _wake_released_family(handoff['implementation_family'])
+            return True
+        return False
+
+    def _prompt_attempt(
+        self, claim: AttemptClaim, persist: Callable[[Mapping[str, object]], None],
+        heartbeat: Callable[[], None],
+    ) -> str:
+        goal_mode = False
+        if claim.task_context is not None:
+            work = next((item for item in self._service.snapshot(claim.thread_id).works
+                if item['work_id'] == claim.task_context.binding.work_id), None)
+            goal_mode = (work is not None and 'goal_mode' in work and 'goal_plan' not in work
+                         and not work.get('goal_followup'))
+        prompt = self._runtime.prompt
+        if goal_mode:
+            from functools import partial
+            from .goal_receipts import prompt_goal_runtime
+            prompt = partial(prompt_goal_runtime, self._runtime)
+        return prompt(
+            claim.instruction,
+            correlation_id=claim.attempt.attempt_id,
+            on_event=persist,
+            on_heartbeat=heartbeat,
+        )
+
     def _run(self, claim: AttemptClaim, lease: AttemptLeaseRenewal) -> HarnessAttemptResult:
         from .goal_receipts import GoalProposalCapture
         goal_progress = GoalProposalCapture()
@@ -786,37 +898,10 @@ class HarnessAttemptRunner:
             if self._service.cancel_requested(claim):
                 raise _AttemptCancelled
             self._stages.mark_execution_entry()
-            goal_mode = False
-            if claim.task_context is not None:
-                work = next((item for item in self._service.snapshot(claim.thread_id).works
-                    if item['work_id'] == claim.task_context.binding.work_id), None)
-                goal_mode = (work is not None and 'goal_mode' in work and 'goal_plan' not in work
-                             and not work.get('goal_followup'))
-            prompt = self._runtime.prompt
-            if goal_mode:
-                from functools import partial
-                from .goal_receipts import prompt_goal_runtime
-                prompt = partial(prompt_goal_runtime, self._runtime)
-            answer = prompt(
-                claim.instruction,
-                correlation_id=claim.attempt.attempt_id,
-                on_event=persist,
-                on_heartbeat=heartbeat,
-            )
+            answer = self._prompt_attempt(claim, persist, heartbeat)
             if self._service.cancel_requested(claim):
                 raise _AttemptCancelled
-            handoff = getattr(self._runtime, 'pending_domain_handoff', None)
-            if isinstance(handoff, Mapping) and isinstance(handoff.get('implementation_family'), str):
-                release = getattr(self._service, 'release_attempt_for_domain', None)
-                if not callable(release):
-                    raise HarnessRuntimeConfigurationError('domain execution handoff is unavailable')
-                release(claim, handoff['implementation_family'], execution={
-                    'role': handoff.get('role'),
-                    'parent_text': handoff.get('parent_text') or '',
-                    'node_text': handoff.get('node_text') or '',
-                })
-                from .thread_worker import _wake_released_family
-                _wake_released_family(handoff['implementation_family'])
+            if self._release_domain_handoff(claim):
                 return HarnessAttemptResult('released', None, None)
             lease.check()
             if not isinstance(answer, str) or not answer.strip():
@@ -932,69 +1017,11 @@ class HarnessAttemptRunner:
                 terminal_payload['task_state_report'] = task_report[1]
             admitted_answer = presentation.value
             terminal_payload["answer"] = admitted_answer
-            if plan is not None and plan.shadow_decision is not None:
-                shadow_payload: dict[str, object] = {"status": "pending"}
-                if plan.shadow_decision.done():
-                    try:
-                        shadow = plan.shadow_decision.result()
-                        shadow_payload = {"status": "completed", "route": shadow.route, "source": shadow.source}
-                    except Exception as error:
-                        from .native_failure_origin import native_failure_origin
-                        shadow_payload = {"status": "unavailable", "failure_origin": native_failure_origin(error)}
-                self._service.append_runtime_event(claim, event_type="turn_router_shadow", payload=shadow_payload, visibility="diagnostic")
+            self._publish_shadow_decision(claim, plan)
             if admission is not None:
                 terminal_payload["admission"] = admission
-            network_projection = getattr(self._runtime, "network_projection", None)
-            if getattr(self._runtime, "network_projection_enabled", False) and callable(
-                network_projection
-            ):
-                lease.check()
-                project_network = cast(
-                    Callable[
-                        [AttemptClaim, tuple[str, ...], tuple[str, ...], tuple[Mapping[str, object], ...]],
-                        Mapping[str, object] | None,
-                    ],
-                    network_projection,
-                )
-                projection = project_network(
-                    claim, result_refs, evidence_refs, tuple(self._tool_events),
-                )
-                if projection is None:
-                    self._service.append_runtime_event(
-                        claim,
-                        event_type="network_layer_unavailable",
-                        payload={"ordinal": 1, "code": getattr(self._runtime, "network_projection_failure_code", "projection_unavailable")},
-                        visibility="public",
-                    )
-                else:
-                    self._service.append_runtime_event(
-                        claim,
-                        event_type="network_diagram",
-                        payload={"diagram": projection["diagram"]},
-                        visibility="public",
-                    )
-                    self._service.append_runtime_event(
-                        claim,
-                        event_type="network_layer",
-                        payload={
-                            "ordinal": projection["ordinal"],
-                            "layer": projection["layer"],
-                        },
-                        visibility="public",
-                    )
-            task_diagram = getattr(self._runtime, 'admitted_task_diagram', None)
-            if candidate is not None and candidate.authority_references and callable(task_diagram):
-                lease.check()
-                try:
-                    view = task_diagram(claim, candidate.authority_references)
-                    if view is not None:
-                        self._service.append_runtime_event(claim, event_type='network_diagram',
-                            payload={'diagram': view['diagram']}, visibility='public')
-                        self._service.append_runtime_event(claim, event_type='network_layer',
-                            payload={'ordinal': view['ordinal'], 'layer': view['layer'], 'projection_version': 2},
-                            visibility='public')
-                except (OSError, TypeError, ValueError):
-                    pass
+            self._publish_network_projection(claim, lease, result_refs, evidence_refs)
+            self._publish_task_diagram(claim, lease, candidate)
             lease.check()
             terminal_commit_started = True
             terminal_payload['task_steps'] = self._stages.finish()
