@@ -318,8 +318,10 @@ def test_mission_skill_delegation_uses_typed_invocation(postgres_thread_service)
         threads.delete_thread(binding['thread_id'])
 
 
-@pytest.mark.parametrize('budget', [1, 3])
-def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_service, budget):
+@pytest.mark.parametrize(('budget', 'expired'), [(1, False), (3, True), (3, False)])
+def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_service, monkeypatch, budget, expired):
+    from datetime import datetime
+    from capstone_agent import agent_delegation
     from test_enterprise_normal_chat import native_executor
     threads, _ = postgres_thread_service
     threads.set_native_executor(native_executor())
@@ -337,10 +339,16 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_serv
         threads.finish_attempt(first, phase='cancelled', payload={})
         paused = agent.control('enterprise', d, 'pause', 'pause-1')
         assert paused['state'] == 'paused'
+        if expired:
+            class DeadlineClock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return cls(2099, 1, 1, tzinfo=tz)
+            monkeypatch.setattr(agent_delegation, 'datetime', DeadlineClock)
         resumed = agent.control('enterprise', d, 'resume', 'resume-1')
-        if budget == 1:
+        if expired or budget == 1:
             assert resumed['state'] == 'paused'
-            assert '已用完 1 次 Instruction 配额' in resumed['summary']
+            assert ('执行期限已到' if expired else '已用完 1 次 Instruction 配额') in resumed['summary']
             assert AgentDelegations(threads, registry).observe('enterprise', d) == resumed
             assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
             assert threads.claim_attempt('resume-test', 60) is None

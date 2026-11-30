@@ -8779,3 +8779,4 @@ check passed. No CI, integration or remote deployment performed.
 - 7ec09c66：Goal 恢复后首条指令使用独立切片，最终交付经摘要核验的 20 MW、75% 报告和 CSV。
 - f735d09e、4e2098e8：子 Agent 的核对问题传至 Mission；新旧任务暂停后均可显式恢复原委派。
 - cb47304f、89a10b3f：修正产物索引存储类型，发布前核验 pandapower 正文中的结果与证据引用。
+- aee87d02：子 Goal 恢复受配额或期限限制时，Mission 保留实际原因，供组织者重排。
