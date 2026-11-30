@@ -1522,7 +1522,8 @@ Thread deleted during continuation lookup or admission and process the next
 candidate in the same scan.
 
 - [x] Verify both deletion boundaries with a later eligible Thread.
-- [ ] Pass the scoped Goal gate and verify the merged revision.
+- [x] Pass the scoped Goal gate and verify the merged revision. Merge
+  `880955bc` passed the macOS Goal gate. The focused local run passed 235 tests.
 
 ### 2026-11-30 Goal admission for archived Threads
 

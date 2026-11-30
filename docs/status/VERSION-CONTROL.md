@@ -1566,7 +1566,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | hosted-gateway-default | e170a7dc | main | 托管网关选择与共享默认值授权 | macOS 门禁、独立 PostgreSQL 及安装镜像检查通过 | 托管匿名选择只绑定当前 Thread，共享网关管理要求操作员凭证。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | hosted-grid-source | 6c9e2bfb | main | 托管部署级电网数据授权 | macOS 访问门禁与安装镜像权限检查通过 | 托管部署级读取需要操作员权限，工作台通过当前 Thread 读取。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | simulator-evidence-write | 21a34d86 | main | 模拟器证据写入失败清理 | macOS 专项及安装镜像验证通过 | 保留旧证据并清理失败写入的临时文件。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
-| goal-archive-resume | 8fd70e15 | main | Goal 归档与恢复 | macOS Goal 门禁与安装镜像验证通过 | 归档期间排除候选，恢复后接纳待处理命令。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| goal-archive-resume | 8fd70e15 | main | Goal 归档与恢复 | macOS Goal 门禁与安装镜像验证通过 | 归档期间排除候选，恢复后接纳待处理命令。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
+| goal-deleted-candidate | 880955bc | main | Goal 续行候选删除竞态 | macOS Goal 门禁与安装镜像验证通过 | 跳过已删除候选并继续同一批次。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | debug-source-sync-post | 046c8472 | main | 调试源码显式同步 | macOS 调试门禁通过 | GET 读取网关缓存；POST 刷新契约并同步缺失归档。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | workbench-preparation-post | b4cef947 | main | 工作台显式准备 | macOS 本地开发入口门禁通过 | GET 只读访问状态；POST 准备已配置 worker 并返回就绪流。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | debug-observation-types | 23042f1b | main | Debug 与 Native 类型检查 | macOS 调试门禁通过，Pyright 零错误 | 校验调试响应格式；保留 Linux 进程身份核对。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
@@ -1887,7 +1888,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | hosted-gateway-default | 已验收研发里程碑 | dev | 托管匿名选择仅绑定当前 Thread；全局网关管理要求操作员凭证 | macOS 门禁与安装镜像权限矩阵通过。 |
 | hosted-grid-source | 已验收研发里程碑 | dev | 部署级读取需要操作员权限；工作台通过当前 Thread 读取 | macOS 访问门禁与安装镜像权限检查通过。 |
 | simulator-evidence-write | 已验收研发里程碑 | dev | 保留旧证据并返回原错误；清理临时文件后可重试 | macOS 专项、安装镜像故障注入和 Goal/Mission 产物回读通过。 |
-| goal-archive-resume | 当前本机构建来源 | dev | 归档期间排除 Goal 候选；恢复后接纳原规划命令 | macOS 门禁和安装镜像的独立 PostgreSQL 验证通过。 |
+| goal-archive-resume | 已验收研发里程碑 | dev | 归档期间排除 Goal 候选；恢复后接纳原规划命令 | macOS 门禁和安装镜像的独立 PostgreSQL 验证通过。 |
+| goal-deleted-candidate | 当前本机构建来源 | dev | 跳过已删除的续行候选；同一批次继续处理下一条 | macOS 门禁与安装镜像的两种删除竞态验证通过。 |
 | debug-source-sync-post | 已验收研发里程碑 | dev | 调试状态只读网关缓存；归档同步由 POST 显式发起 | macOS 门禁与已缓存版本的部署回读通过。 |
 | workbench-preparation-post | 已验收研发里程碑 | dev | 访问模式通过 GET 查询；worker 通过 POST 准备 | macOS 门禁及三个 worker 的部署就绪流通过。 |
 | debug-observation-types | 已验收研发里程碑 | dev | 调试响应格式检查；Native 保留 PID 归属校验 | macOS 门禁、Linux 进程清理与导出回读通过。 |
@@ -2169,6 +2171,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 543 | Goal 续行删除竞态 | fix/goal-deleted-candidate | dev | MERGED | 合入 880955bc。macOS Goal 门禁通过。 |
+| 542 | Goal 归档与恢复验收 | docs/goal-archive-acceptance | dev | MERGED | 合入 eabaf8b9。macOS 文档门禁通过。 |
 | 541 | Goal 归档与恢复竞态 | fix/goal-archived-candidates | dev | MERGED | 合入 8fd70e15。macOS Goal 门禁通过。 |
 | 540 | 记录安装镜像证据验收 | docs/simulator-evidence-runtime | dev | MERGED | 合入 708d021d。macOS 文档门禁通过。 |
 | 539 | 记录模拟器证据恢复 | docs/simulator-evidence-acceptance | dev | MERGED | 合入 801bde1f。macOS 文档门禁通过。 |
@@ -2685,7 +2689,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `8fd70e15` | API 和三类 worker 同镜像 7686d5a92808 | 规范重建就绪，Goal 归档与恢复安装验证通过。 |
+| local-dev | 后端构建 `880955bc` | API 和三类 worker 同镜像 d4ce4662e1b2 | 规范重建就绪，Goal 删除竞态安装验证通过。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |

@@ -386,6 +386,12 @@ PR #541 合入 dev `8fd70e15`。PostgreSQL 与内存实现均从 Goal 规划、�
 
 local-dev 从 `8fd70e15` 重建，API 与三类 Worker 同镜像 `7686d5a92808`。安装镜像使用独立 PostgreSQL 和离线模型配置验证归档候选排除、竞态拒绝和恢复后同一命令接纳。回执见 `runs/review-remediation-20261130/pr541-installed-archive.json`。
 
+### Goal 续行候选删除竞态
+
+PR #543 合入 dev `880955bc`。候选扫描后，如果 Thread 在快照读取或提交期间被删除，续行会跳过该候选，并继续处理同一批次的下一条。回归注入两种删除时序，确认后续有效候选获准。独立 PostgreSQL 与 Goal 直接调用方共 235 项通过，macOS Goal 门禁通过。
+
+local-dev 从 `880955bc` 重建，API 与三类 Worker 同镜像 `d4ce4662e1b2`，均通过健康检查。安装镜像使用合成候选验证读取前和提交前删除 Thread，下一条候选仍获准。回执见 `runs/review-remediation-20261130/pr543-installed-candidate.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
