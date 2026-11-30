@@ -888,6 +888,14 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    hosted_paths = 'packages/capstone-agent/src/capstone_agent/hosted_paths.py'
+    if hosted_paths in paths:
+        consumers = {f'packages/{owner}/src/{module}/{entry}.py'
+                     for owner, module in (('pandapower-application', 'pandapower_application'),
+                                           ('pypsa-agent', 'pypsa_agent'))
+                     for entry in ('hosted', 'worker')}
+        if set(paths) <= consumers | {hosted_paths, 'tools/ci_scope.py', '.github/workflows/verify.yml'}:
+            return 'hosted-paths'
     handoff = 'packages/pypsa-model-authority/src/pypsa_model_authority/handoff.py'
     if handoff in paths:
         handoff_paths = {handoff, 'tools/ci_scope.py', '.github/workflows/verify.yml',

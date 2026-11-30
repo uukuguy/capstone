@@ -18,6 +18,7 @@ from capstone_agent.kernel_capability_preparation import AuthorityModelBinding
 from capstone_agent.kernel_pi_session import PreparedKernelPiRpcSessionBuilder
 from capstone_agent.intent_runtime import with_intent_runtime
 from capstone_agent.pi_intent import NativeConversationPiSessionBuilder
+from capstone_agent.hosted_paths import hosted_application_root
 from capstone_agent.runtime import build_runtime_host, load_runtime_environment, resolve_harness_llm, resolve_recognition_llm
 from capstone_agent.thread_service import ThreadModelDescriptor
 from capstone_agent.thread_application import ThreadApplicationAssembly
@@ -30,7 +31,7 @@ from .thread_capabilities import PYPSA_PROFILE_DESCRIPTOR, build_pypsa_thread_ap
 from .thread_binding import bind_thread_tool_catalog, verify_bound_model_reference, resolve_bound_model_revision
 
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = hosted_application_root()
 DEFAULT_MODEL_ID = "regional-six-bus"
 
 

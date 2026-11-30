@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from capstone_agent.worker import PreparedWorker, read_verified_reference, serve_application
 from capstone_agent.prompt_hints import build_case_prompt_decorator
+from capstone_agent.hosted_paths import hosted_application_root
 from capstone_agent.runtime import load_runtime_environment
 from capability_agent.runtime.catalog import ProviderCatalog
 
@@ -19,7 +20,7 @@ from pandapower_application.network_story import ProviderTopologyPlanner, build_
 from pandapower_application.network_view import build_grid_network_view
 
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = hosted_application_root()
 APPLICATION_ID = "pandapower-static-analysis"
 CASES = frozenset({"pandapower-scripted-task", "pandapower-scripted-test"})
 
