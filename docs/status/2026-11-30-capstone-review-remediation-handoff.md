@@ -244,7 +244,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `GET /api/v1/thread-access`、`/workbench-preparation` 会触发后台 worker 唤醒，`GET .../debug/.../evidence` 会在 GET 请求中写库。
 6. **前端 `capstone-app` 运行时缺陷**
    - PR #344 合入 dev `36efd49d`。标签页可见性变化保留 Thread 投影存储。组件卸载或更换存储时执行清理。
-   - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：原切换遮罩及其布局读取已由 PR #403（dev `487600fa`）移除。PR #404（dev `43836100`）让子入口首次连接复用父入口取得的访问模式，独立入口、恢复与重试重新查询服务端。10 项会话入口测试通过。自定义事件的类型仍待核查。
+   - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：原切换遮罩及其布局读取已由 PR #403（dev `487600fa`）移除。PR #404（dev `43836100`）让子入口首次连接复用父入口取得的访问模式，独立入口、恢复与重试重新查询服务端。10 项会话入口测试通过。PR #412（dev `db6d7dd9`）为 9 个窗口事件的发布与监听补充类型检查，44 项定向测试通过。
    - PR #343 合入 dev `3bcad17b`。Session 和 Thread 共用 `eventFrames` 解析多行及无空格数据字段。诊断重连等待接收取消信号。
    - PR #405（dev `286ec33a`）给 73 个带点击处理器的操作按钮显式设置 `type="button"`。类型检查与 12 个文件中的 222 项测试通过。
 7. **架构层边界清理**
@@ -258,8 +258,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 1. **超大 God 文件拆解与重复消除**
    - 后端：`thread_service.py`（6,471 行，抽离纯状态机消除 `PostgresThreadService` 2,811 行与 `InMemoryThreadService` 1,683 行已产生的 7 个方法漂移）、`general_pi_server.py`（3,370 行）、`runner.py`（2,363 行，12 个 `_Legacy*` 适配器与 28 参构造）、`host_api.py`（1,614 行，单闭包 1,558 行 `create_host_app`）；为 Kernel 增加标准子进程 Authority 基类降低 PyPSA 等 Domain Pack 70%+ 复制粘贴；清理 `IntentRuntimeFactory` 遗留路径。
-   - 前端：`packages/capstone-app/src/`（410 文件平铺无子目录，含 1,950 行 `CapstoneAssistantThread.tsx`、1,351 行 `ThreadWorkAdapter.tsx`、1,257 行 `threadProjectionStore.ts`、941 行 `threadHttpTransport.ts`）；对 `/old`（含正则 `ReportDocument`）与 `ThreadFixtureApp.tsx` 做 `React.lazy` 路由拆包；清理漂移的 `pnpm-lock.yaml`。
-   - 冗余资产：`packages/pi-grid-tools`（生产零引用但仍入构建）、`model-request-capture.mjs` 与 `research-tools.mjs` 在 `pi-capability-tools/src/` 与 `capstone-agent/resources/` 间逐字重复、本地 `packages/grid-agent`（373 MB 未跟踪缓存目录）、`docs/` 下大二进制文件（`docs/用户手册 (2).pdf` 5.36 MB、`tools/presentation-templates/state-grid.pptx` 4.76 MB、`capstone-science-hero.png` 2.05 MB）。
+   - 前端：`packages/capstone-app/src/`（410 文件平铺无子目录，含 1,950 行 `CapstoneAssistantThread.tsx`、1,351 行 `ThreadWorkAdapter.tsx`、1,257 行 `threadProjectionStore.ts`、941 行 `threadHttpTransport.ts`）；PR #413（dev `0e9ed195`）将旧案例页和会话视图拆成两个按需加载入口。生产清单确认两者均在首屏静态依赖之外，48 项路由与会话测试通过，浏览器复核旧案例页和离线会话页均可打开。PR #415（dev `070d10d2`）移除缺少 fflate 的 pnpm 锁文件，npm 离线全新安装及生产构建通过。
+   - 冗余资产：PR #416（dev `63fa75d8`）从后端镜像排除 `packages/pi-grid-tools`，源码兼容测试继续使用该包。候选镜像中 npm 安装层从 340 MB 降至 171 MB；断网容器成功加载正式扩展。其余待核查项包括 `model-request-capture.mjs` 与 `research-tools.mjs` 在 `pi-capability-tools/src/` 与 `capstone-agent/resources/` 间逐字重复、本地 `packages/grid-agent`（373 MB 未跟踪缓存目录）、`docs/` 下大二进制文件（`docs/用户手册 (2).pdf` 5.36 MB、`tools/presentation-templates/state-grid.pptx` 4.76 MB、`capstone-science-hero.png` 2.05 MB）。
 2. **容器、CI 与静态规范加固**
    - `packages/capstone-app/Caddyfile` 与 `deploy/dev-trial/Caddyfile` 补齐 `CSP` 策略；`packages/capstone-app/Dockerfile` 锁定镜像 digest 与非 root 运行；`deploy/general-pi.Dockerfile`（当前 root 运行、高 capability、`COPY` ~135 文件）与主 `Dockerfile`（打入 `validation/`、`tools/`、`git` 与 4 套 `.venv`）瘦身及最小权限化；同步更新过时的 `deploy/cloud-run/deploy.example.sh`。
    - `.github/workflows/verify.yml`：Action 改为 SHA 锁定，补 `persist-credentials: false`，将 48 个硬编码 gate 改为声明式配置。

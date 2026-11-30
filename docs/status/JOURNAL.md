@@ -8772,3 +8772,4 @@ check passed. No CI, integration or remote deployment performed.
 - dev 7d892ee7、487600fa、43836100、286ec33a：核对目录扫描、会话切换、访问查询与按钮修复记录。
 - c121b95c、8886b177：补全 Authority 依赖并统一 hosted 配置目录。a90606b9 新 Goal 恢复后采用操作员切片完成交付。
 - 17134a66：PyPSA 模型修订摘要归属 Authority。8886b177 新 Mission 在显式恢复后完成原文委派与交付。
+- db6d7dd9、0e9ed195、070d10d2、63fa75d8：记录窗口事件、路由加载、锁文件及后端镜像的验证结果。
