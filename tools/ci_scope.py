@@ -1130,6 +1130,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         if set(references['anchors']).issubset(paths) and all(
                 path in references['paths'] or _control_path(path) for path in paths):
             return 'harness-references'
+    control_manifest = Path(__file__).resolve().parents[1] / 'configs/development/control-delegation-gate.json'
+    control = json.loads(control_manifest.read_text()) if control_manifest.is_file() else None
+    if control and set(control['recovery_anchors']).issubset(paths) and all(
+            path in control['paths'] or _control_path(path) for path in paths):
+        return 'control-delegation'
     mission_manifest = Path(__file__).resolve().parents[1] / 'configs/development/mission-conversation-gate.json'
     if mission_manifest.is_file():
         mission = json.loads(mission_manifest.read_text())
@@ -1198,11 +1203,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         if set(board['anchors']).issubset(paths) and all(
                 path in board['paths'] or _control_path(path) for path in paths):
             return 'control-task-board'
-    control_manifest = Path(__file__).resolve().parents[1] / 'configs/development/control-delegation-gate.json'
-    if control_manifest.is_file():
-        control = json.loads(control_manifest.read_text())
+    if control:
         if any(set(control[key]).issubset(paths)
-               for key in ('anchors', 'recovery_anchors', 'host_anchors', 'store_anchors', 'reconcile_anchors', 'observation_anchors')) and all(
+               for key in ('anchors', 'host_anchors', 'store_anchors', 'reconcile_anchors', 'observation_anchors')) and all(
                 path in control['paths'] or _control_path(path) for path in paths):
             return 'control-delegation'
     goal_manifest = Path(__file__).resolve().parents[1] / 'configs/development/agent-goal-gate.json'
