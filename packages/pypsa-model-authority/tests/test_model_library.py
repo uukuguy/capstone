@@ -10,10 +10,10 @@ import pypsa
 import pytest
 
 from pypsa_model_authority import model_library
-from pypsa_model_authority.catalog import list_registered_models
+from pypsa_model_authority.catalog import PROJECT_MODEL_IDS, list_registered_models, load_registered_model
 from pypsa_model_authority.operations import execute
 from pypsa_model_authority.power_operations import execute_operation
-from pypsa_model_authority.store import ModelStore, ModelStoreError
+from pypsa_model_authority.store import ModelStore, ModelStoreError, canonical_bytes
 
 
 def test_official_examples_cover_pinned_pypsa_network_api() -> None:
@@ -31,6 +31,13 @@ def test_official_examples_cover_pinned_pypsa_network_api() -> None:
     assert all(item["source_kind"] == "official-pypsa-netcdf" for item in catalog[-6:])
     with pytest.raises(model_library.ModelLibraryError, match="not registered"):
         model_library.get_official_example("pypsa-example/unknown")
+
+
+def test_project_model_revisions_match_canonical_source() -> None:
+    records = {row["catalog_id"]: row for row in list_registered_models()}
+    for catalog_id in PROJECT_MODEL_IDS:
+        digest = hashlib.sha256(canonical_bytes(load_registered_model(catalog_id))).hexdigest()
+        assert records[catalog_id]["source_sha256"] == digest
 
 
 def test_installer_rejects_bad_bytes_and_symlink_without_publishing(tmp_path, monkeypatch) -> None:

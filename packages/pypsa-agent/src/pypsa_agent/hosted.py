@@ -6,7 +6,6 @@ remain owned by :mod:`capstone_agent.hosted`.
 
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -23,8 +22,7 @@ from capstone_agent.runtime import build_runtime_host, load_runtime_environment,
 from capstone_agent.thread_service import ThreadModelDescriptor
 from capstone_agent.thread_application import ThreadApplicationAssembly
 from capstone_model_capability_spi import ModelCapabilitySelection
-from pypsa_model_authority.catalog import list_registered_models, load_registered_model
-from pypsa_model_authority.store import canonical_bytes
+from pypsa_model_authority.catalog import list_registered_models
 
 from .profile import build_profile
 from .thread_capabilities import PYPSA_PROFILE_DESCRIPTOR, build_pypsa_thread_application
@@ -52,11 +50,7 @@ class RegisteredPyPSAThreadCatalog:
         record = self._records.get(selected)
         if record is None:
             raise LookupError(f"registered PyPSA model was not found: {selected}")
-        source_digest = record.get("source_sha256")
-        if not isinstance(source_digest, str):
-            source_digest = hashlib.sha256(
-                canonical_bytes(load_registered_model(selected))
-            ).hexdigest()
+        source_digest = record["source_sha256"]
         return ThreadModelDescriptor(
             model_id=selected,
             model_revision=f"revision:sha256:{source_digest}",

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from functools import cache
 from importlib.resources import files
 
 from pypsa_model_authority import model_library
+from pypsa_model_authority.store import canonical_bytes
 
 
 PROJECT_MODEL_IDS = (
@@ -17,11 +20,17 @@ PROJECT_MODEL_IDS = (
 )
 
 
+@cache
+def _project_source_digest(catalog_id: str) -> str:
+    return hashlib.sha256(canonical_bytes(load_registered_model(catalog_id))).hexdigest()
+
+
 def list_registered_models() -> tuple[dict[str, object], ...]:
     project: tuple[dict[str, object], ...] = tuple({
         "catalog_id": catalog_id,
         "display_name": catalog_id.replace("-", " ").title(),
         "source_kind": "capstone-registered-json", "installed": True,
+        "source_sha256": _project_source_digest(catalog_id),
     } for catalog_id in PROJECT_MODEL_IDS)
     official: list[dict[str, object]] = []
     for entry in model_library.list_official_examples():
