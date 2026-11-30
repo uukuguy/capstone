@@ -101,3 +101,21 @@ def test_event_page_before_first_recorded_event(stored):
     assert page['events'] == []
     with pytest.raises(ValueError, match='page boundary'):
         store.read_events(workspace, 'legacy', through=1)
+
+
+def test_command_retry_preserves_aggregate_row_version(stored):
+    store, workspace = stored
+    service = ControlService(store, now=lambda: NOW)
+    goal = service.create(workspace, request())
+    pause = command(goal, 'pause', 'pause-idempotently')
+    receipt = service.command(workspace, pause)
+
+    def row_version():
+        with store.connect() as connection:
+            return connection.execute('''SELECT xmin::text AS version FROM capstone_control_goals
+                WHERE workspace=%s AND goal_id=%s''', (workspace, goal['goal_id'])).fetchone()['version']
+
+    original = row_version()
+    assert service.command(workspace, pause) == receipt
+    assert service.create(workspace, request()) == goal
+    assert row_version() == original

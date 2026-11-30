@@ -1194,7 +1194,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     events_manifest = Path(__file__).resolve().parents[1] / 'configs/development/control-events-gate.json'
     if events_manifest.is_file():
         events = json.loads(events_manifest.read_text())
-        if set(events['anchors']).issubset(paths) and all(
+        if any(set(events[key]).issubset(paths) for key in ('anchors', 'store_anchors')) and all(
                 path in events['paths'] or _control_path(path) for path in paths):
             return 'control-events'
     board_manifest = Path(__file__).resolve().parents[1] / 'configs/development/control-task-board-gate.json'

@@ -98,8 +98,11 @@ class PostgresStore:
                 connection.execute('''INSERT INTO capstone_control_events
                     (workspace,goal_id,sequence,document) VALUES (%s,%s,%s,%s)''',
                     (workspace, goal_id, recorded['sequence'], Jsonb(recorded)))
-            connection.execute('''UPDATE capstone_control_goals SET document=%s
-                WHERE workspace=%s AND goal_id=%s''', (Jsonb(updated), workspace, goal_id))
+            connection.execute('''UPDATE capstone_control_goals AS goal SET document=candidate.document
+                FROM (VALUES (%s::jsonb)) AS candidate(document)
+                WHERE goal.workspace=%s AND goal.goal_id=%s
+                AND goal.document IS DISTINCT FROM candidate.document''',
+                (Jsonb(updated), workspace, goal_id))
             return deepcopy(result)
 
     def read_events(self, workspace, goal_id, *, after=0, limit=50, through=None):

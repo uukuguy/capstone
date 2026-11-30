@@ -2,6 +2,7 @@
   "schema": "capstone-development-gate/1",
   "gate": "control-events",
   "anchors": ["packages/capstone-control/src/capstone_control/events.py", "packages/capstone-control/src/capstone_control/store.py"],
+  "store_anchors": ["packages/capstone-control/src/capstone_control/store.py", "packages/capstone-control/tests/test_postgres.py"],
   "paths": [
     "configs/development/control-events-gate.json",
     "tools/test_control_events.sh",
