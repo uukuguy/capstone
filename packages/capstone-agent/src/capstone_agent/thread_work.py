@@ -539,8 +539,11 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
                 if 'goal_mode' not in work:
                     return snapshot, 'goal_unavailable', None
                 if (command['kind'] == 'resume_goal' and 'goal_step_review' in work
-                        and work['goal_mode']['state'] == 'paused' and not command['payload']):
-                    goal = {**work['goal_mode'], 'state': 'waiting', 'reason': 'goal_review_pending'}
+                        and work['goal_mode']['state'] == 'paused'):
+                    goal = work['goal_mode']
+                    if command['payload']:
+                        goal = control_goal(goal, 'resume_goal', command['payload'], now=now)
+                    goal = {**goal, 'state': 'waiting', 'reason': 'goal_review_pending'}
                 else:
                     goal = control_goal(work['goal_mode'], command['kind'], command['payload'], now=now)
                 if (command['kind'] == 'revise_goal_objective' and work['goal_mode']['state'] != 'paused'

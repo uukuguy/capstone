@@ -5,7 +5,7 @@ export function goalObjectiveFromInput(text:string):string|null{
   return match?(match[1]||'').trim():null
 }
 
-export function goalControlFromInput(text:string):{kind:GoalControl;payload:Record<string,string>}|null{
+export function goalControlFromInput(text:string):{kind:GoalControl;payload:Record<string,string|number>}|null{
   const action=/^\/goal\s+(resume|pause|revise)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if(!action)return null
   const objective=action[2]?.trim()
@@ -13,7 +13,20 @@ export function goalControlFromInput(text:string):{kind:GoalControl;payload:Reco
     if(!objective)throw new ThreadProtocolError('请在 /goal revise 后写明修改后的目标。')
     return {kind:'revise_goal_objective',payload:{objective}}
   }
-  if(objective)throw new ThreadProtocolError('目标暂停和恢复命令无需附加内容。')
+  if(action[1]==='resume' && objective){
+    const args=objective.split(/\s+/)
+    const limits:Record<string,string|number>={}
+    for(let i=0;i<args.length;i+=2){
+      const value=args[i+1]
+      if(args[i]==='--max-attempts' && !('max_attempts' in limits) && /^[1-9]\d*$/.test(value||'') && Number.isSafeInteger(Number(value))){
+        limits.max_attempts=Number(value)
+      }else if(args[i]==='--deadline' && !('deadline_at' in limits) && value?.endsWith('Z') && Number.isFinite(Date.parse(value))){
+        limits.deadline_at=new Date(value).toISOString()
+      }else throw new ThreadProtocolError('请使用 --max-attempts 指定总次数，或用 --deadline 指定 UTC 截止时间。')
+    }
+    return {kind:'resume_goal',payload:limits}
+  }
+  if(objective)throw new ThreadProtocolError('目标暂停命令无需附加内容。')
   return {kind:action[1]==='resume'?'resume_goal':'pause_goal',payload:{}}
 }
 

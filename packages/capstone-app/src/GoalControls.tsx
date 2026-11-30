@@ -82,7 +82,7 @@ export default function GoalControls({goal,plan,planning,objective,disabled,exec
         <button type="button" disabled={disabled||!revised.trim()||revised===goal.objective} onClick={()=>onControl('revise_goal_objective',{objective:revised})}>保存目标修改</button>
         <button type="button" disabled={disabled} onClick={()=>onControl('cancel_goal',{})}>取消目标</button>
       </details>}
-      {['paused','waiting'].includes(goal.state)&&goal.reason!=='goal_review_pending'&&resumeLimit&&<p>{resumeLimit}</p>}
+      {['paused','waiting'].includes(goal.state)&&goal.reason!=='goal_review_pending'&&resumeLimit&&<p>{resumeLimit}可在消息框用 /goal resume 指定新的总次数（--max-attempts）或 UTC 截止时间（--deadline）。</p>}
       {placement!=='details'&&actions}
     </>:<>
       <button type="button" disabled={disabled||!objective.trim()||!Number.isSafeInteger(budget)||budget<1||(deadline!==''&&!Number.isFinite(Date.parse(deadline+'Z')))}
