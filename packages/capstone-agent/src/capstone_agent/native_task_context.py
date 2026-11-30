@@ -11,6 +11,10 @@ from functools import lru_cache
 from importlib.resources import files
 from .native_document_types import TEXT_DOCUMENT_TYPES
 
+
+class MissionEquipmentChanged(ValueError):
+    """The delegated selection belongs to a different registry revision."""
+
 POLICY_TEXT = ('Answer the current user message using its conversation context. '
     'General knowledge is not an Authority result. Do not claim model calculations '
     'or external retrieval without an admitted source. External lookup is disabled. '
@@ -435,7 +439,7 @@ def native_context_for(claim, binding):
     if selection is not None:
         from .native_mission import equipment_tools, registry_revision,resource_protocol_tools
         if submission.get('_mission_equipment_binding_revision') != registry_revision(public_document(binding)):
-            raise ValueError('Mission equipment registry changed before execution')
+            raise MissionEquipmentChanged('Mission equipment registry changed before execution')
         protocol=resource_protocol_tools(tools,submission.get('_resource_manifests',[]))
         tools = equipment_tools(tools, selection,protocol_tools=protocol)
     return checked_native_context({'policy': {'schema': 'capstone-conversation-policy/1',

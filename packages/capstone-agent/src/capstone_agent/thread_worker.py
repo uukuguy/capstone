@@ -16,6 +16,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 from .attempt_lease import AttemptLeaseRenewal
+from .native_task_context import MissionEquipmentChanged
 from .harness import HarnessAttemptResult, HarnessAttemptRunner, HarnessRuntime, HarnessRuntimeConfigurationError
 from .thread_service import AttemptClaim, ThreadExecutionService
 from .turn_router import DecisionUnavailable, DefaultTurnRouter, TurnPlan, TurnRouter, routing_input_for_claim
@@ -171,6 +172,7 @@ def _run_claimed_attempt(
             error_code = ('intent_deadline_exceeded'
                           if isinstance(error, TimeoutError) and str(error) == 'intent recognition deadline expired'
                           else 'runtime_configuration_invalid' if isinstance(error, HarnessRuntimeConfigurationError)
+                          else 'mission_equipment_changed' if isinstance(error, MissionEquipmentChanged)
                           else 'ordinary_conversation_disabled'
                           if isinstance(error, DecisionUnavailable) and str(error) == 'ordinary_conversation_disabled'
                           else 'llm_route_unavailable'
@@ -283,13 +285,15 @@ def _preparation_failure(service: ThreadExecutionService, claim: AttemptClaim, c
         answer = f"理解当前指令超时。{_INTENT_RECOGNITION_SECONDS} 秒内没有形成可执行的决策，因此没有开始后续执行。此前已完成的回答和记录仍保留。"
     elif code == 'intent_recognition_failed':
         answer = "本次指令识别失败，后续执行尚未开始。会话和模型选择已保留，可在本会话重试。"
+    elif code == 'mission_equipment_changed':
+        answer = "子任务绑定的工具注册版本已变化，本次执行尚未开始。请在 Mission 中核对当前可用工具并重新派发任务。"
     else:
         answer = "本次任务未能开始执行。运行准备未完成，因此没有生成新的计算结论。此前已完成的回答和记录仍保留。"
     service.finish_attempt(claim, phase="failed", payload={
         "answer": answer, "error_code": code, "result_refs": [], "evidence_refs": [],
         "outcome": {"status": "blocked", "stage": "preparation", "recovery": "unavailable",
                     **({'execution_state': 'confirmed_not_started'}
-                       if code in ('intent_deadline_exceeded', 'intent_recognition_failed') else {})},
+                       if code in ('intent_deadline_exceeded', 'intent_recognition_failed', 'mission_equipment_changed') else {})},
         "task_steps": stages.finish(failed=True),
         **({'failure_origin': native_failure_origin(error)} if error is not None else {}),
         **({'recovery_failure': {'operation': 'rollback_selection',
