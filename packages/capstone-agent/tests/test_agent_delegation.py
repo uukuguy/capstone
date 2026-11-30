@@ -18,12 +18,12 @@ def delegation():
         deadline_at='2099-01-01T00:00:00Z', context_products=[])
 
 
-def admit_delegated_goal_plan(threads, instruction):
+def admit_delegated_goal_plan(threads, instruction, *, max_steps=2):
     from capstone_agent.session_goal_plan import drain_initial_goal_plans
     assert drain_initial_goal_plans(threads, planner=lambda _: {
         'schema': 'capstone-session-goal-plan/1', 'criteria': ['Draft verified'],
         'steps': [{'instruction': instruction + ' using the supplied source.', 'expected_result': 'Saved draft'},
-                  {'instruction': 'Check the saved draft.', 'expected_result': 'Verified draft'}],
+                  {'instruction': 'Check the saved draft.', 'expected_result': 'Verified draft'}][:max_steps],
     }) == 1
 
 
@@ -318,25 +318,41 @@ def test_mission_skill_delegation_uses_typed_invocation(postgres_thread_service)
         threads.delete_thread(binding['thread_id'])
 
 
-def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_service):
+@pytest.mark.parametrize(('budget', 'expired'), [(1, False), (3, True), (3, False)])
+def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_service, monkeypatch, budget, expired):
+    from datetime import datetime
+    from capstone_agent import agent_delegation
     from test_enterprise_normal_chat import native_executor
     threads, _ = postgres_thread_service
     threads.set_native_executor(native_executor())
     registry = PostgresDelegations(threads.dsn)
     registry.initialize()
     agent = AgentDelegations(threads, registry)
-    d = {**delegation(), 'mode': 'goal', 'max_attempts': 3}
+    d = {**delegation(), 'mode': 'goal', 'max_attempts': budget}
     binding = agent.delegate('enterprise', d)
     d['binding'] = binding
     try:
-        admit_delegated_goal_plan(threads, d['objective'])
+        admit_delegated_goal_plan(threads, d['objective'], max_steps=budget)
         first = threads.claim_attempt('pause-test', 60)
         assert first is not None
         assert agent.control('enterprise', d, 'pause', 'pause-1')['state'] == 'running'
         threads.finish_attempt(first, phase='cancelled', payload={})
         paused = agent.control('enterprise', d, 'pause', 'pause-1')
         assert paused['state'] == 'paused'
+        if expired:
+            class DeadlineClock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return cls(2099, 1, 1, tzinfo=tz)
+            monkeypatch.setattr(agent_delegation, 'datetime', DeadlineClock)
         resumed = agent.control('enterprise', d, 'resume', 'resume-1')
+        if expired or budget == 1:
+            assert resumed['state'] == 'paused'
+            assert ('执行期限已到' if expired else '已用完 1 次 Instruction 配额') in resumed['summary']
+            assert AgentDelegations(threads, registry).observe('enterprise', d) == resumed
+            assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
+            assert threads.claim_attempt('resume-test', 60) is None
+            return
         assert resumed['state'] == 'running'
         assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
         second = threads.claim_attempt('resume-test', 60)

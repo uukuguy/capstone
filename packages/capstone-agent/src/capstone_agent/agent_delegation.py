@@ -358,6 +358,8 @@ class AgentDelegations:
         summary = work.get('goal_mode', {}).get('reason') or work.get('blocked_reason') or state
         if state == 'paused' and summary == 'goal_review_input_required':
             summary = (work.get('goal_step_review') or {}).get('waiting_reason') or summary
+        if state in {'paused', 'waiting'} and current.get('resume_limit'):
+            summary = current['resume_limit']
         return {'sequence': sequence, 'state': state, 'summary': summary,
                 'delivery': delivery, **({'recovered': True} if recovered else {})}
 
@@ -378,6 +380,7 @@ class AgentDelegations:
                                      or current['request']['mode'] != 'goal'):
                 raise DelegationRevoked('delegation cannot resume')
             current['control'] = None if kind == 'resume' else kind
+            current.pop('resume_limit', None)
             current['control_receipts'][operation_id] = kind
             binding = current['binding']
             if binding is not None:
@@ -387,10 +390,15 @@ class AgentDelegations:
                 if kind == 'resume':
                     if goal is None or goal['state'] not in {'paused', 'waiting', 'running', 'ready'}:
                         raise DelegationRevoked('Agent goal cannot resume')
-                    if (goal['state'] in {'paused', 'waiting'} and
-                            goal['attempts_admitted'] < goal['max_attempts'] and
-                            datetime.fromisoformat(goal['deadline_at']) > datetime.now(timezone.utc)):
-                        self._command(binding['thread_id'], work, 'resume_goal', operation_id)
+                    if goal['state'] in {'paused', 'waiting'}:
+                        if datetime.fromisoformat(goal['deadline_at']) <= datetime.now(timezone.utc):
+                            current['resume_limit'] = '子 Goal 的执行期限已到，请核对剩余工作并调整计划。'
+                        elif goal['attempts_admitted'] >= goal['max_attempts']:
+                            current['resume_limit'] = (
+                                f"子 Goal 已用完 {goal['max_attempts']} 次 Instruction 配额。"
+                                "请核对已保存的输入和产物，调整剩余任务的执行安排。")
+                        else:
+                            self._command(binding['thread_id'], work, 'resume_goal', operation_id)
                 elif goal and goal['state'] not in {'completed', 'cancelled', 'failed'}:
                     self._command(binding['thread_id'], work, kind + '_goal', operation_id)
                 elif (snapshot.current_attempt is not None and
