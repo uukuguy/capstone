@@ -46,6 +46,8 @@
     "packages/capstone-app/src/ProductReferenceChips.test.tsx",
     "packages/capstone-app/src/ProductReferenceChips.tsx",
     "packages/capstone-app/src/ThreadProductsWorkspace.tsx",
+    "packages/capstone-app/src/ThreadFixtureApp.tsx",
+    "packages/capstone-app/src/ThreadWorkExecution.test.tsx",
     "packages/capstone-app/src/ThreadWorkAdapter.tsx",
     "packages/capstone-app/src/productBlocks.test.ts",
     "packages/capstone-app/src/productBlocks.ts",

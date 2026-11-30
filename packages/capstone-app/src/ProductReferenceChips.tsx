@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {productRefKey,productSelectionKey,type ContextProductRef,type ProductEntry,type ProductRef,type ProductResolution} from './threadProducts'
 import './threadProducts.css'
 
-export type ProductReferenceReader=(ref:ProductRef,signal?:AbortSignal)=>Promise<ProductResolution>
+export type ProductReferenceReader=(ref:ProductRef,signal?:AbortSignal)=>Promise<Pick<ProductResolution,'entry'>>
 export default function ProductReferenceChips({selections,read,onRemove,disabled,readOnly=false,onOpen}:{selections:readonly ContextProductRef[];read?:ProductReferenceReader;onRemove:(key:string)=>void;disabled?:boolean;readOnly?:boolean;onOpen?:(ref:ProductRef)=>void}) {
   const [entries,setEntries]=useState<Record<string,ProductEntry>>({})
   const [errors,setErrors]=useState<Set<string>>(new Set())

@@ -86,6 +86,14 @@ export function parseProductIndex(value:unknown,threadId:string):ProductIndex {
   if(new Set(products.map(item=>productRefKey(item.ref))).size!==products.length)throw new Error('成果目录重复')
   return {products,hasMore:page.has_more,nextCursor:page.next_cursor as string|null}
 }
+export function parseProductMetadata(value:unknown,ref:ProductRef) {
+  const body=object(value)
+  if(body.schema!=='capstone-product-metadata/1')throw new Error('成果信息无效')
+  const entry=parseProductEntry(body.entry,ref.thread_id)
+  if(productRefKey(entry.ref)!==productRefKey(ref))throw new Error('成果版本已变化')
+  return {entry}
+}
+
 /** File bytes are checked independently; admitted projections remain host-verified contracts. */
 export async function parseProductResolution(value:unknown,ref:ProductRef):Promise<ProductResolution> {
   const body=object(value)

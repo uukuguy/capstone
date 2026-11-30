@@ -15,7 +15,7 @@ import { parseProcessProducts } from './processProducts'
 import {parseInstructionTakeover,type WorkCommand} from './threadWorkProtocol'
 import {parseNativeArtifact,parseNativeArtifacts,type NativeArtifact} from './nativeArtifacts'
 import {recordAnswerArrival} from './answerRenderTiming'
-import {compareRowIds,parseProductIndex,parseProductRef,parseProductResolution,parseContextProductRefs,type ProductQuery,type ProductRef} from './threadProducts'
+import {compareRowIds,parseProductIndex,parseProductRef,parseProductResolution,parseProductMetadata,parseContextProductRefs,type ProductQuery,type ProductRef} from './threadProducts'
 import {object,parseSeries,parseComparison,type SeriesCommand} from './productSeries'
 import {parseBlockJob,parseBlockPage} from './productBlocks'
 import {transferResource,parseStoredResources} from './resourceUploads'
@@ -646,6 +646,11 @@ export class HttpThreadTransport implements ThreadTransport {
     const limit=Math.min(20,applicationCapacity('product_page_items'))
     const page=parseBlockPage(await this.request(`${path}/${encodeURIComponent(job.job_id)}/blocks?offset=${offset}&limit=${limit}`,{signal}),ref,job.job_id,offset)
     return {job,page}
+  }
+  async readProductMetadata(reference:ProductRef,signal?:AbortSignal) {
+    const ref=parseProductRef(reference)
+    const body=await this.request(`${this.resourcePath}/${encodeURIComponent(ref.thread_id)}/product-index/resolve?metadata_only=true`,{method:'POST',body:JSON.stringify({ref}),signal})
+    return parseProductMetadata(body,ref)
   }
   async resolveProduct(reference:ProductRef,signal?:AbortSignal) {
     const ref=parseProductRef(reference)

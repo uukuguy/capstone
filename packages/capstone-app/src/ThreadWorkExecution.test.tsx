@@ -173,6 +173,7 @@ function authority({ lostStart = false, lostCancel = false, lostMessage=false, l
     if(parsed.pathname.endsWith('/product-index'))return response({schema:'capstone-product-index/1',thread_id:'thr_work',products:indexedProducts(),has_more:false,next_cursor:null})
     if(parsed.pathname.endsWith('/product-index/resolve')){
       const {ref}=JSON.parse(String(init?.body)),entry=indexedProducts().find(item=>item.ref.product_id===ref.product_id)
+      if(parsed.searchParams.get('metadata_only')==='true')return response({schema:'capstone-product-metadata/1',entry})
       return response({schema:'capstone-product-resolution/1',entry,content_base64:entry?.ref.origin==='native_file'?'aGVsbG8=':null,projection:null,record:entry?.ref.origin==='process_record'?entry.source:null})
     }
     if(parsed.pathname.includes('/artifacts/'))return new Response('hello',{headers:{'Content-Type':'text/markdown'}})
