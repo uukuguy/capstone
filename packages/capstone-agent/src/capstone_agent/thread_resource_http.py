@@ -2,11 +2,11 @@
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from .thread_resources import ResourceUploads
-from .thread_service import ThreadNotFound
+from .thread_service import PostgresThreadService, ThreadNotFound
 from .application_capacity import CapacityExceeded, current_capacity, require_capacity, limits as capacity_limits
 
 
@@ -127,9 +127,21 @@ def register_resource_routes(app, *, service, objects, authorize, uploads=None):
         return await invoke(uploads.part, thread_id, upload_id, index, bytes(data))
 
     @app.post('/api/v1/threads/{thread_id}/resource-uploads/{upload_id}/complete')
-    async def complete(thread_id: str, upload_id: str, request: Request):
+    async def complete(thread_id: str, upload_id: str, request: Request, deferred: bool = False):
         check(request)
+        if deferred and isinstance(service, PostgresThreadService):
+            result = await invoke(uploads.request_completion, thread_id, upload_id)
+            if result['schema'] == 'capstone-resource-verification/1':
+                return JSONResponse(result, status_code=202)
+            return result
         return await invoke(uploads.complete, thread_id, upload_id)
+
+    @app.get('/api/v1/threads/{thread_id}/resource-uploads/{upload_id}/verification')
+    async def verification(thread_id: str, upload_id: str, request: Request):
+        check(request)
+        if not isinstance(service, PostgresThreadService):
+            raise HTTPException(404, 'resource verification is unavailable')
+        return await invoke(uploads.completion_status, thread_id, upload_id)
 
     @app.delete('/api/v1/threads/{thread_id}/resource-uploads/{upload_id}')
     async def cancel(thread_id: str, upload_id: str, request: Request):

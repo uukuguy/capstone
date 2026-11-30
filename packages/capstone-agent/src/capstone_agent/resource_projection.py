@@ -49,8 +49,20 @@ def admit_verification(connection, thread, uid, operation):
     connection.execute('''INSERT INTO capstone_resource_verifications (thread_id,upload_id,operation)
         VALUES (%s,%s,%s) ON CONFLICT (thread_id,upload_id) DO NOTHING''',
         (thread, uid, Jsonb(operation)))
-    return connection.execute('''SELECT operation FROM capstone_resource_verifications
-        WHERE thread_id=%s AND upload_id=%s''', (thread, uid)).fetchone()['operation']
+    return verification_status(connection, thread, uid)
+
+
+def verification_status(connection, thread, uid):
+    row = connection.execute('''SELECT operation FROM capstone_resource_verifications
+        WHERE thread_id=%s AND upload_id=%s''', (thread, uid)).fetchone()
+    return row['operation'] if row else None
+
+
+def cancel_verification(connection, thread, uid, state):
+    connection.execute('''UPDATE capstone_resource_verifications
+        SET available_at=NULL, lease_token=NULL, operation=operation || %s
+        WHERE thread_id=%s AND upload_id=%s AND available_at IS NOT NULL''',
+        (Jsonb({'state': state}), thread, uid))
 
 
 def claim_verification(connection, token, lease_seconds):

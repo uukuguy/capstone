@@ -308,6 +308,26 @@ class ResourceUploads:
     def complete(self, thread, uid):
         return self._complete(thread, uid)
 
+    def completion_status(self, thread, uid):
+        from .resource_projection import verification_status
+
+        with self.service._connect() as connection:
+            state = self._state(thread, uid, connection, include_parts=False)
+            if state['state'] == 'complete':
+                return state['resource']
+            operation = verification_status(connection, thread, uid)
+            if operation is not None and operation['state'] == 'complete':
+                state = self._state(thread, uid, connection, include_parts=False)
+                if state['state'] == 'complete':
+                    return state['resource']
+        if operation is None:
+            raise ValueError('resource verification has not been requested')
+        if state['state'] in ('cancelled', 'expired'):
+            return {**operation, 'state': state['state']}
+        if state['expires_at'] <= time.time() and operation['state'] in ('queued', 'running'):
+            return {**operation, 'state': 'expired'}
+        return operation
+
     def verify_claim(self, claim, *, check):
         from .resource_projection import settle_verification
 
@@ -373,8 +393,12 @@ class ResourceUploads:
                 if queued_attachment_pinned(self.service, snapshot, state['resource'], connection):
                     raise ValueError('queued attachments cannot be cancelled before withdrawing the instruction')
             if state['state'] in ('uploading', 'complete'):
+                terminal = 'expired' if expired else 'cancelled'
                 _write_event(self.service, snapshot, 'resource_upload_cancelled',
-                    {'upload_id': uid, 'state': 'expired' if expired else 'cancelled'}, connection)
+                    {'upload_id': uid, 'state': terminal}, connection)
+                if connection is not None:
+                    from .resource_projection import cancel_verification
+                    cancel_verification(connection, thread, uid, terminal)
             return state
         state = _mutate(self.service, thread, apply)
         for part in (state['reserved'] | state['parts']).values():

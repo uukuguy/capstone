@@ -8826,3 +8826,4 @@ check passed. No CI, integration or remote deployment performed.
 - 19:38 真实 Native 文件回读与前缀摘要通过，安装代码经 MinIO 验证 64 MiB [4e97b5af]
 - 19:45 登记持久上传校验操作，重复完成请求复用同一回执，78 项定向检查通过 [e90fe638]
 - 19:47 加入 PostgreSQL 校验租约和结算校验，38 项资源测试通过 [efd69d26]
+- 19:48 后台校验独立于 Thread 调度，85 项资源及 worker 检查通过 [59c578b1]

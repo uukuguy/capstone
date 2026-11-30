@@ -23,6 +23,21 @@ function checked(value:unknown,file:File):ResourceUpload {
   return item
 }
 
+function waitForVerificationPoll(signal?:AbortSignal):Promise<void> {
+  signal?.throwIfAborted()
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{
+      signal?.removeEventListener('abort',abort)
+      resolve()
+    },1000)
+    function abort(){
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort',abort,{once:true})
+  })
+}
+
 export async function transferResource(request:Request,path:string,file:File,options:ResourceTransferOptions) {
   assertCapacity(file.size,'upload_file_bytes')
   const {signal}=options
@@ -47,7 +62,15 @@ export async function transferResource(request:Request,path:string,file:File,opt
     }
     confirmed+=part.size;options.onProgress?.(confirmed,file.size)
   }
-  const resource=await request(`${path}/${upload.upload_id}/complete`,{method:'POST',signal}) as {schema?:string;resource_id?:string;version?:number;file_name?:string;size_bytes?:number;sha256?:string}
+  const uploadPath=`${path}/${upload.upload_id}`
+  type CompletionReply = {schema?:string;upload_id?:string;state?:string;resource_id?:string;version?:number;file_name?:string;size_bytes?:number;sha256?:string}
+  let resource=await request(`${uploadPath}/complete?deferred=true`,{method:'POST',signal}) as CompletionReply
+  while(resource?.schema==='capstone-resource-verification/1'){
+    if(resource.upload_id!==upload.upload_id)throw new Error('校验回执与当前上传不一致')
+    if(resource.state!=='queued'&&resource.state!=='running')throw new Error('资源校验未完成，请检查上传状态')
+    await waitForVerificationPoll(signal)
+    resource=await request(`${uploadPath}/verification`,{signal}) as CompletionReply
+  }
   if(resource?.schema!=='capstone-resource/1'||resource.resource_id!==upload.upload_id.replace('upload_','resource_')
     ||resource.version!==1||resource.file_name!==file.name||resource.size_bytes!==file.size
     ||!resource.sha256||!/^[a-f0-9]{64}$/.test(resource.sha256))throw new Error('资源保存回执无效，请重试确认')

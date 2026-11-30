@@ -114,6 +114,42 @@ def test_verification_worker_checks_bytes_outside_thread_lock(postgres_thread_se
     assert not verify_next(uploads, stop)
 
 
+def test_deferred_http_publishes_after_worker_and_cancels_pending_upload(postgres_thread_service):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent.resource_verification_worker import verify_next
+    from capstone_agent.thread_resource_http import register_resource_routes
+    from test_thread_postgres import _snapshot
+
+    service, thread = postgres_thread_service
+    service.create_thread(_snapshot(thread))
+    objects = MemoryObjectStore()
+    uploads = ResourceUploads(service, objects, chunk_bytes=4)
+    app = FastAPI()
+    register_resource_routes(app, service=service, objects=objects, authorize=lambda _: None, uploads=uploads)
+    base = f'/api/v1/threads/{thread}/resource-uploads'
+    with TestClient(app) as client:
+        def queue(request_id):
+            uid = uploads.begin(thread, 'data.csv', 4, request_id)['upload_id']
+            uploads.part(thread, uid, 0, b'abcd')
+            path = f'{base}/{uid}'
+            response = client.post(f'{path}/complete?deferred=true')
+            assert response.status_code == 202
+            assert response.json()['state'] == 'queued'
+            assert client.get(f'{path}/verification').json() == response.json()
+            return path
+
+        cancelled = queue('async-cancel')
+        assert client.delete(cancelled).status_code == 200
+        assert client.get(f'{cancelled}/verification').json()['state'] == 'cancelled'
+        pending = queue('async-publish')
+        assert verify_next(uploads, Event())
+        result = client.get(f'{pending}/verification').json()
+        assert result['sha256'] == sha256(b'abcd').hexdigest()
+        assert client.post(f'{pending}/complete').json() == result
+        assert not verify_next(uploads, Event())
+
+
 def test_replacement_keeps_exact_versions_readable(chat_store):
     service, thread = chat_store
     uploads = ResourceUploads(service, MemoryObjectStore(), chunk_bytes=4)
