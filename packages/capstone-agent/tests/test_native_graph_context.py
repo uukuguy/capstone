@@ -361,6 +361,32 @@ def test_context_rejects_escape_private_and_symlinks(tmp_path, path):
     assert context.handle(request)['ok'] is False
 
 
+def test_observation_quota_reuses_sealed_directory_total_and_sees_new_products(tmp_path, monkeypatch):
+    from capstone_agent.application_capacity import CapacityExceeded
+
+    storage = GeneralPiStorage(tmp_path / 'storage', max_bytes=1024)
+    folder = storage.root / 'artifacts' / 'completed-task'
+    folder.mkdir()
+    (folder / 'first').write_bytes(b'a' * 500)
+    scans = []
+    import os
+    original = os.scandir
+
+    def track(directory):
+        if directory == folder:
+            scans.append(directory)
+        return original(directory)
+
+    monkeypatch.setattr(os, 'scandir', track)
+    storage.observation('current', 'point', b'v1')
+    storage.observation('current', 'point', b'v2')
+    assert len(scans) == 1
+    (folder / 'second').write_bytes(b'b' * 522)
+    with pytest.raises(CapacityExceeded):
+        storage.observation('current', 'point', b'new')
+    assert len(scans) == 2
+
+
 def test_streaming_quota_counts_reserved_copy_once(tmp_path):
     from hashlib import sha256
     from capstone_agent.application_capacity import CapacityExceeded
