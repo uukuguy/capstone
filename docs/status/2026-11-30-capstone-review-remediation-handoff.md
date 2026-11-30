@@ -246,7 +246,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 1. **PostgreSQL 与 `capstone-control` 剩余性能与并发问题**
    - PR #338 已将 `finish_attempt` 的 Mission 队列归属读取移至结算锁之前。其他持锁读取仍须按调用点核查。
-   - PR #499 已合入 dev（`005e8b24`）。正常 SSE 轮询只读取协议版本和游标，追平后跳过事件页查询，压缩后仍可返回重同步快照。64 项 PostgreSQL Thread 测试通过。同库交替运行新旧方法各 300 次，空闲轮询中位耗时从 0.132 ms 降至 0.070 ms。local-dev 的 4 路并发有限请求和单连接 follow 推送通过。证据见本机 `runs/review-remediation-20261130/pr499-idle-bench.json`、`pr499-live-sse.json` 和 `pr499-live-sse-follow.json`。云端负载与其他 `snapshot()` 调用的写入仍需单独核查。
+   - PR #499 已合入 dev（`005e8b24`）。正常 SSE 轮询只读取协议版本和游标，追平后跳过事件页查询，压缩后仍可返回重同步快照。64 项 PostgreSQL Thread 测试通过。同库交替运行新旧方法各 300 次，空闲轮询中位耗时从 0.132 ms 降至 0.070 ms。local-dev 的 4 路并发有限请求和单连接 follow 推送通过。证据见本机 `runs/review-remediation-20261130/pr499-idle-bench.json`、`pr499-live-sse.json` 和 `pr499-live-sse-follow.json`。云端负载仍需实测。
+   - PR #501 已合入 dev（`41135249`）。PostgreSQL 测试确认首次记录心跳延迟后，随后三次快照读取保留 Thread 和 Attempt 行版本及事件序号，原执行者仍可结算。标题回填测试确认锁竞争时读取可返回，首次回填后再次读取保留行版本。local-dev 另对标题已确认的真实会话连续读取 40 次，行版本和事件序号均保持。证据见 `runs/review-remediation-20261130/pr499-settled-snapshot-writes.json`。
    - PR #447 使已同步的模型工作区可以在写事务持有 Thread 行锁时读取，迁移和修复仍加锁重读。PR #448 使会话列表直接读取用户标题和最近命名事件已确认的自动标题，其他记录仍可触发逐行回填。两个改动已合入 dev，联合数据库检查 243 项通过。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
    - `packages/capstone-control/src/capstone_control/service.py:135` 与 `mission.py:273`：`goal['_operations'][operation_id]['receipt']` 持久化完整聚合投影导致 JSONB $O(N^2)$ 膨胀（应拆独立幂等表），且 `capstone_control_goals` 缺少状态与任务复合索引。
 2. **GB 级企业资源剩余三道坎**
