@@ -8881,3 +8881,5 @@ check passed. No CI, integration or remote deployment performed.
 - 将意图快照持久化测试接入 PostgreSQL 执行恢复门禁 [516fe984]
 - 用现行流式存储接口验证取消后不发布成果 [633e676a]
 - 合入意图持久化与增量成果取消回归检查 [6a3db10b]
+- 子 Goal 恢复时校验设备版本并复用一次目录刷新 [55a77d07]
+- 固定本地镜像对应源码，保留总览部署来源连线 [b786ea60]
