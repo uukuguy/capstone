@@ -70,6 +70,8 @@ def test_backend_installs_dependencies_pi_and_models_before_source():
     assert not any("packages/pi-grid-tools" in step for step in steps)
     assert "packages/pi-grid-tools" in (ROOT / ".dockerignore").read_text().splitlines()
     assert any("python deploy/install_pinned_pi.py" in step for step in earlier)
+    managed = earlier[index_of(earlier, '-m capstone_agent.resource_installation')]
+    assert managed.startswith('RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv ')
     assert any("COPY deploy/local-model-assets/ /opt/capstone-models/" in step for step in earlier)
     assert any("pypsa_model_authority.model_library install --all" in step for step in earlier)
     assert all("COPY packages/ packages/" not in step for step in earlier)

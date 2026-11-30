@@ -807,3 +807,16 @@ def test_research_bridge_fixtures_select_disposable_postgres_gate():
     assert classify_changes(paths) == 'research-bridge'
     assert classify_changes(paths, target='main') == 'release'
     assert classify_changes(paths + ['packages/capstone-agent/src/capstone_agent/thread_service.py']) != 'research-bridge'
+
+
+def test_backend_packaging_gate_limits_managed_cache_change(monkeypatch):
+    from tools.ci_scope import backend_extension_install_only
+
+    before = 'FROM example\nRUN UV_PYTHON_INSTALL_DIR=/app/.grid-agent/runtime/python'
+    after = before.replace('RUN UV_', 'RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv '
+                           + chr(92) + '\n    UV_')
+    documents = {'base:Dockerfile': before, 'head:Dockerfile': after}
+    monkeypatch.setattr(subprocess, 'check_output', lambda args, **kwargs: documents[args[-1]])
+    assert backend_extension_install_only(['Dockerfile', 'tools/tests/test_image_layer_order.py'], 'base', 'head')
+    documents['head:Dockerfile'] += '\nUSER root'
+    assert not backend_extension_install_only(['Dockerfile'], 'base', 'head')

@@ -1460,18 +1460,25 @@ def packaged_research_resources_only(paths: list[str], base: str, head: str) -> 
 
 def backend_extension_install_only(paths: list[str], base: str, head: str) -> bool:
     build_files = {'Dockerfile', '.dockerignore'}
-    if not build_files <= set(paths) <= build_files | {
-        'tools/tests/test_image_layer_order.py', 'tools/ci_scope.py', '.github/workflows/verify.yml'
+    if 'Dockerfile' not in paths or not set(paths) <= build_files | {
+        'tools/tests/test_image_layer_order.py', 'tools/tests/test_ci_scope.py',
+        'tools/ci_scope.py', '.github/workflows/verify.yml'
     }:
         return False
     def source(revision: str, path: str) -> str:
         return subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
     before = source(base, 'Dockerfile')
+    after = source(head, 'Dockerfile')
+    if '.dockerignore' not in paths:
+        installer = 'RUN UV_PYTHON_INSTALL_DIR=/app/.grid-agent/runtime/python'
+        mount = 'RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv'
+        replacement = mount + ' ' + chr(92) + '\n    ' + installer.removeprefix('RUN ')
+        return before.count(installer) == 1 and after == before.replace(installer, replacement)
     lines = [line for line in before.splitlines() if 'packages/pi-grid-tools' not in line]
     expected = '\n'.join(line.removesuffix(' ' + chr(92)) if line.strip().startswith(
         'npm ci --prefix packages/pi-capability-tools') else line for line in lines) + '\n'
     ignore = source(head, '.dockerignore').splitlines(keepends=True)
-    return (source(head, 'Dockerfile') == expected and ignore.count('packages/pi-grid-tools\n') == 1
+    return (after == expected and ignore.count('packages/pi-grid-tools\n') == 1
             and ''.join(line for line in ignore if line != 'packages/pi-grid-tools\n') == source(base, '.dockerignore'))
 
 

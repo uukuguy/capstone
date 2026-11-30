@@ -53,7 +53,8 @@ COPY packages/capstone-agent/src/capstone_agent/resource_installation.py package
 COPY packages/capstone-agent/src/capstone_agent/runtime_resources.py packages/capstone-agent/src/capstone_agent/runtime_resources.py
 COPY configs/runtime/power-samples.lock.json configs/runtime/prepared-mcp-v1.schema.json configs/runtime/
 COPY tools/power_sample_smoke.py tools/power_sample_smoke.py
-RUN UV_PYTHON_INSTALL_DIR=/app/.grid-agent/runtime/python \
+RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv \
+    UV_PYTHON_INSTALL_DIR=/app/.grid-agent/runtime/python \
     PYTHONPATH=/app/packages/capstone-agent/src \
     /app/packages/capstone-agent/.venv/bin/python -m capstone_agent.resource_installation --config-root configs/runtime
 
