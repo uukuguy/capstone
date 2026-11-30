@@ -101,3 +101,16 @@ def test_public_report_drops_local_artifact_link_targets(ledger: Ledger, tmp_pat
     public = service.read_report(session.session_id)
     assert public == "# Report\r\n- 查看证据\n末行"
     assert "../domains" not in public
+
+
+def test_object_store_reads_exact_interior_range_and_rejects_short_reads():
+    from capstone_agent.artifacts import MemoryObjectStore
+    import pytest
+
+    store = MemoryObjectStore()
+    store.put('example', b'012345', 'application/octet-stream')
+    assert store.get_range('example', offset=2, length=3) == b'234'
+    with pytest.raises(ValueError):
+        store.get_range('example', offset=-1, length=3)
+    with pytest.raises(OSError):
+        store.get_range('example', offset=4, length=3)

@@ -17,6 +17,18 @@ MAX_ARTIFACT_BYTES = 2_000_000
 from .application_capacity import limits
 
 
+def _range_end(offset: int, length: int) -> int:
+    if type(offset) is not int or offset < 0 or type(length) is not int or length < 1:
+        raise ValueError('invalid object byte range')
+    return offset + length - 1
+
+
+def _exact_range(data: bytes, length: int) -> bytes:
+    if len(data) != length:
+        raise OSError('object byte range length mismatch')
+    return data
+
+
 class ObjectStore(Protocol):
     def delete(self, key: str) -> None: ...
     def put(self, key: str, content: bytes, mime: str) -> None: ...
@@ -24,6 +36,8 @@ class ObjectStore(Protocol):
     def put_file(self, key: str, source: BinaryIO, mime: str) -> None: ...
 
     def get(self, key: str, limit: int) -> bytes: ...
+
+    def get_range(self, key: str, *, offset: int, length: int) -> bytes: ...
 
     def iter_bytes(self, key: str, *, chunk_size: int): ...
 
@@ -45,6 +59,10 @@ class MemoryObjectStore:
 
     def delete(self, key: str) -> None:
         self.contents.pop(key, None)
+
+    def get_range(self, key: str, *, offset: int, length: int) -> bytes:
+        end = _range_end(offset, length)
+        return _exact_range(self.contents[key][offset:end + 1], length)
 
     def iter_bytes(self, key: str, *, chunk_size: int):
         if type(chunk_size) is not int or chunk_size < 1:
@@ -81,6 +99,17 @@ class S3ObjectStore:
         body = self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
         try:
             return body.read(limit + 1)
+        finally:
+            body.close()
+
+    def get_range(self, key: str, *, offset: int, length: int) -> bytes:
+        end = _range_end(offset, length)
+        response = self.client.get_object(Bucket=self.bucket, Key=key, Range=f'bytes={offset}-{end}')
+        body = response['Body']
+        try:
+            if not re.fullmatch(rf'bytes {offset}-{end}/[0-9]+', response.get('ContentRange', '')):
+                raise OSError('object byte range response mismatch')
+            return _exact_range(body.read(length + 1), length)
         finally:
             body.close()
 
@@ -121,6 +150,10 @@ class GCSObjectStore:
 
     def get(self, key: str, limit: int) -> bytes:
         return self.bucket.blob(key).download_as_bytes(start=0, end=limit)
+
+    def get_range(self, key: str, *, offset: int, length: int) -> bytes:
+        end = _range_end(offset, length)
+        return _exact_range(self.bucket.blob(key).download_as_bytes(start=offset, end=end, raw_download=True), length)
 
     def iter_bytes(self, key: str, *, chunk_size: int):
         if type(chunk_size) is not int or chunk_size < 1:

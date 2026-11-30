@@ -85,7 +85,15 @@ def test_service_runs_retained_product_through_real_database_and_child(postgres_
     selection = {'schema': 'capstone-local-product-selection/1', 'parent_ref': ref,
         'index_ref': page['index_ref'], 'block_id': block['block_id'],
         'content_digest': block['content_digest'], 'purpose': 'historical-context'}
-    resolved = restored.resolve_selection(thread, selection)
+    from capstone_agent.product_index_reader import index_source_metadata
+    from unittest.mock import patch
+    key = index_source_metadata(threads, thread, ref, max_bytes=budgets['max_input_bytes'])['object_key']
+    get = objects.get
+    def get_index_only(object_key, limit):
+        assert object_key != key, 'selection read the full source'
+        return get(object_key, limit)
+    with patch.object(objects, 'get', side_effect=get_index_only):
+        resolved = restored.resolve_selection(thread, selection)
     assert resolved['content'] == b'First paragraph.\n'
     assert resolved['dependencies'] == []
     assert 'receipt' not in resolved

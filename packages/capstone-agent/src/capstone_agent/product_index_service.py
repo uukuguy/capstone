@@ -1,4 +1,5 @@
 """Compose application index operations; callers authorize each Thread request."""
+from hashlib import sha256
 import math
 
 from .product_blocks import parser_identity
@@ -51,7 +52,6 @@ class ProductIndexService:
     def resolve_selection(self, thread_id, selection):
         """Resolve an admitted index and exact source; caller authorizes Thread access."""
         from .product_block_identity import selection_identity
-        from .product_blocks import resolve_block, resolve_dependencies
         identity = selection_identity(selection)
         parent = selection['parent_ref']
         if parent['thread_id'] != thread_id:
@@ -61,14 +61,28 @@ class ProductIndexService:
         if (index['parent_ref'] != parent or index['index_ref'] != selection['index_ref']
                 or index['parser_id'] != row['parser_id']):
             raise ValueError('selection index identity mismatch')
-        content = read_index_source(self.threads, self.objects, thread_id, parent,
-                                    max_bytes=self.budgets['max_input_bytes'])
         metadata = index_source_metadata(self.threads, thread_id, parent,
                                          max_bytes=self.budgets['max_input_bytes'])
-        args = (index, content, selection['block_id'], selection['content_digest'])
+        matches = [block for block in index['blocks'] if block['block_id'] == selection['block_id']]
+        if len(matches) != 1 or matches[0]['content_digest'] != selection['content_digest']:
+            raise ValueError('paragraph selection identity mismatch')
+        block = matches[0]
+
+        def read_fragment(fragment):
+            start, end = fragment['byte_start'], fragment['byte_end']
+            if not 0 <= start < end <= metadata['size_bytes']:
+                raise ValueError('paragraph range is outside the source')
+            try:
+                data = self.objects.get_range(metadata['object_key'], offset=start, length=end - start)
+            except OSError as error:
+                raise ValueError('paragraph range unavailable') from error
+            if len(data) != end - start or sha256(data).hexdigest() != fragment['content_digest']:
+                raise ValueError('paragraph range content changed')
+            return data
+
         return {'selection_id': identity, 'entry': metadata['entry'],
-                'original_size': len(content), 'content': resolve_block(*args),
-                'dependencies': resolve_dependencies(*args)}
+                'original_size': metadata['size_bytes'], 'content': read_fragment(block),
+                'dependencies': [read_fragment(fragment) for fragment in block['dependencies']]}
 
     def blocks(self, thread_id, job_id, *, offset, limit):
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= limits.product_page_items:
