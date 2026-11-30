@@ -10,17 +10,30 @@ from .goal_mode import parse_goal_mode
 
 
 def published_goal_refs(events, attempt_id):
-    refs = set()
+    artifacts = []
     for event in events:
         if event.get('attempt_id') != attempt_id or event.get('event_type') != 'native_artifact_published':
             continue
         artifact = event.get('payload', {}).get('artifact', {})
         if artifact.get('source_status') != 'completed':
             continue
-        for key in ('artifact_id', 'file_name'):
-            value = artifact.get(key)
-            if isinstance(value, str) and value.strip():
-                refs.add(value)
+        artifacts.append(artifact)
+    return goal_artifact_refs(artifacts)
+
+
+def goal_artifact_refs(artifacts):
+    """Allow name-based selection only for names with one artifact identity."""
+    refs = set()
+    by_name = {}
+    for artifact in artifacts:
+        identity = artifact.get('artifact_id')
+        if not isinstance(identity, str) or not identity.strip():
+            continue
+        refs.add(identity)
+        name = artifact.get('file_name')
+        if isinstance(name, str) and name.strip():
+            by_name.setdefault(name, set()).add(identity)
+    refs.update(name for name, identities in by_name.items() if len(identities) == 1)
     return tuple(sorted(refs))
 
 

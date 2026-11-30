@@ -453,7 +453,8 @@ def _recover_workflow_delivery(snapshot, original, payload, artifacts, *, termin
     if restored is None:
         raise ThreadProtocolError('recovered attempt Work is unavailable')
     if goal_step:
-        product_refs = sorted({artifact[key] for artifact in artifacts for key in ('artifact_id', 'file_name')})
+        from .goal_receipts import goal_artifact_refs
+        product_refs = list(goal_artifact_refs(artifacts))
         _stage_goal_step_review(restored, attempt_id, payload['answer'], product_refs, [])
     attempt = AttemptSnapshot(original['turn_id'], attempt_id, 'completed', None, snapshot.runtime_mode)
     return settle_task_state(updated, {'work_id': restored['work_id'], 'work': project_work(updated, restored)},
