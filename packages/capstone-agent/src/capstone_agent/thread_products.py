@@ -320,7 +320,7 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None):
+def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False):
     ref = checked_ref(ref)
     if ref['thread_id'] != thread_id:
         raise ValueError('cross-Thread product references are not authorized')
@@ -330,6 +330,8 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
                   if entry['ref'] == ref), None)
     if entry is None:
         raise ValueError('product version is unavailable')
+    if metadata_only:
+        return {'schema': 'capstone-product-metadata/1', 'entry': entry}
     content, projection, record = None, None, None
     source = entry['source']
     if ref['origin'] == 'native_file':
@@ -558,7 +560,7 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
             raise HTTPException(422, 'invalid product index request') from None
 
     @app.post('/api/v1/threads/{thread_id}/product-index/resolve')
-    async def read_product(thread_id: str, request: Request):
+    async def read_product(thread_id: str, request: Request, metadata_only: bool = False):
         authorize(request)
         try:
             body = await request.body()
@@ -569,7 +571,8 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
             if not isinstance(value, dict) or set(value) != {'ref'}:
                 raise ValueError('invalid product request')
             from starlette.concurrency import run_in_threadpool
-            return await run_in_threadpool(resolve_product, service, objects, thread_id, value['ref'], executor=executor_provider())
+            return await run_in_threadpool(resolve_product, service, objects, thread_id, value['ref'],
+                executor=None if metadata_only else executor_provider(), metadata_only=metadata_only)
         except ThreadNotFound:
             raise HTTPException(404, 'thread not found') from None
         except CapacityExceeded:

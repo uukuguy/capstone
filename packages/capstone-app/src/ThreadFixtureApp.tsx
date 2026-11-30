@@ -872,7 +872,7 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
     {inspectedProductAttempt&&client&&<AnswerDetailSheet title="执行详情" answerLabel="所选成果的来源指令" onClose={()=>setInspectedProductAttempt(undefined)}><AttemptRecordPanel attemptId={inspectedProductAttempt} read={(id,after)=>client.attemptRecords(threadId,id,after)}/></AnswerDetailSheet>}
     {snapshot && <>
           <CapstoneAssistantThread resultHistoryNotice={resultProjectionHistoryText(snapshot)} emptyState={workspace ? <div className="workspace-conversation-empty"><span className="eyebrow">A SPACE FOR YOUR WORK</span><strong>从一个问题开始，<br />让工作逐步成形。</strong><p>提出目标，补充资料，或继续一项研究。</p></div> : undefined} storageKey={storageKey} hasOlderHistory={projection.hasOlderHistory} historyLoading={projection.historyLoading}
-            productReferenceReader={client?(ref,signal)=>client.resolveProduct(ref,signal):undefined} requestedProductReference={requestedReference?.selection.ref.thread_id===threadId?requestedReference:undefined}
+            productReferenceReader={client?(ref,signal)=>client.readProductMetadata(ref,signal):undefined} requestedProductReference={requestedReference?.selection.ref.thread_id===threadId?requestedReference:undefined}
             instructionProductScopes={instructionProductScopesFromEvents(events)}
             onOpenInstructionProducts={workspace&&client?scope=>{setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedFile(undefined);setResourceView(client.supportsProductIndex?'products':'native-files');setResourcePanelOpen(true)}:undefined}
             onOpenNativeArtifact={workspace&&client?openFile:undefined}

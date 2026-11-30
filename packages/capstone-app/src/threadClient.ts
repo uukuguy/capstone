@@ -36,6 +36,7 @@ import type {SeriesClient} from './productSeries'
 export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClient>, ResourceReadClient {
   readProductIndex?(threadId:string,query?:ProductQuery,signal?:AbortSignal):Promise<ProductIndex>
   readProductBlocks?:BlockReader
+  readProductMetadata?(ref:ProductRef,signal?:AbortSignal):Promise<Pick<ProductResolution,'entry'>>
   resolveProduct?(ref:ProductRef,signal?:AbortSignal):Promise<ProductResolution>
   uploadThreadMaterial?(threadId:string,file:File,signal?:AbortSignal):Promise<unknown>
   removeThreadMaterial?(threadId:string,materialId:string,signal?:AbortSignal):Promise<unknown>
@@ -114,6 +115,10 @@ export class CapstoneThreadClient {
   async productIndex(threadId:string,query:ProductQuery={},signal?:AbortSignal):Promise<ProductIndex>{
     if(!this.transport.readProductIndex)throw new Error('当前服务未提供统一成果目录')
     return this.transport.readProductIndex(threadId,query,signal)
+  }
+  async readProductMetadata(ref:ProductRef,signal?:AbortSignal):Promise<Pick<ProductResolution,'entry'>>{
+    if(this.transport.readProductMetadata)return this.transport.readProductMetadata(ref,signal)
+    return this.resolveProduct(ref,signal)
   }
   async resolveProduct(ref:ProductRef,signal?:AbortSignal):Promise<ProductResolution>{
     if(!this.transport.resolveProduct)throw new Error('当前服务未提供成果读取')

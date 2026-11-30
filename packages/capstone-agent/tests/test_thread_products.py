@@ -65,6 +65,8 @@ def test_generated_text_documents_can_be_selected_without_execution(name, media)
     source, executor = native_file(service, 'thr_demo_39', b'<text>Saved content</text>', name=name)
     entry = next(item for item in product_index(service, 'thr_demo_39')['products'] if item['ref']['origin'] == 'native_file')
     assert entry['media_type'] == media
+    metadata = resolve_product(service, None, 'thr_demo_39', entry['ref'], metadata_only=True)
+    assert metadata == {'schema': 'capstone-product-metadata/1', 'entry': entry}
     assert entry['capabilities']['select'] is True
     resolved = resolve_product(service, MemoryObjectStore(), 'thr_demo_39', entry['ref'], executor=executor)
     import base64

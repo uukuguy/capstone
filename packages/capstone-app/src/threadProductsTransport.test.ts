@@ -30,6 +30,11 @@ it('reads a scoped index and resolves an exact ref through authenticated transpo
   expect(String(fetcher.mock.calls[1][0])).not.toContain('private-token')
   fetcher.mockResolvedValueOnce(Response.json({schema:'capstone-product-resolution/1',entry,content_base64:'d3Jvbmc=',projection:null}))
   await expect(transport.resolveProduct(ref)).rejects.toThrow(/校验/)
+  fetcher.mockResolvedValueOnce(Response.json({schema:'capstone-product-metadata/1',entry}))
+  expect((await transport.readProductMetadata(ref)).entry.title).toBe('analysis.txt')
+  expect(new URL(String(fetcher.mock.calls.at(-1)?.[0])).searchParams.get('metadata_only')).toBe('true')
+  fetcher.mockResolvedValueOnce(Response.json({schema:'capstone-product-metadata/1',entry:{...entry,ref:{...ref,event_seq:13}}}))
+  await expect(transport.readProductMetadata(ref)).rejects.toThrow(/版本/)
 })
 
 it('binds prepared rows to requested parent table and row ids',async()=>{
