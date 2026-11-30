@@ -50,6 +50,11 @@ def test_debug_library_mount_uses_the_debug_gate_without_hiding_other_compose_ch
 def test_thin_context_has_a_focused_dev_gate():
     from tools.ci_scope import classify as classify_changes
 
+    material_paths = ['packages/capstone-agent/' + path for path in (
+        'src/capstone_agent/general_pi_executor.py', 'src/capstone_agent/resources/general-sdk.mjs',
+        'tests/general-sdk-capacity.test.mjs', 'tests/test_general_pi_executor.py')]
+    assert classify_changes(material_paths) == 'thin-context'
+
     paths = [
         'compose.yaml',
         'packages/capstone-agent/src/capstone_agent/data_gateway_relay.py',
