@@ -347,7 +347,6 @@ def test_native_sdk_receives_only_accepted_cycle_owner_and_attempt(tmp_path, mon
     if profile_version is not None:
         from capstone_agent.native_conversation import executor_binding
         from capstone_agent.native_task_context import native_context_for
-        from test_enterprise_normal_chat import native_executor
         from test_research_policy_compatibility import registered_binding
         selected = registered_binding(profile_version, variant)
         native = native_context_for(SimpleNamespace(submission=None, selected_task_reader=None), selected)
@@ -357,10 +356,9 @@ def test_native_sdk_receives_only_accepted_cycle_owner_and_attempt(tmp_path, mon
         input={'kind': 'text', 'text': 'Read sources'}, research_binding=binding, native_context=native)
     runner(request, lambda: False, lambda _: None)
     if profile_version is not None:
-        from enterprise_research import ResearchPolicy
-        assert captured[0]['researchGuidance'] == ResearchPolicy(
-            {'1.1.0': '1.0.0', '1.2.0': '1.1.0', '1.3.0': '1.2.0', '1.4.0': '1.3.0', '1.5.0': '1.4.0', '1.6.0': '1.5.0'}[profile_version],
-            variant=variant).progress_guidance()
+        assert captured[0]['researchGuidance'] == (
+            'Report the current purpose, verified observations and material gaps.'
+        )
         assert captured[0]['applicationPolicy']['allowed_tools'] == native['policy']['allowed_tools']
         assert captured[0]['researchRuntime']['deliveryReview']['enabled'] is (profile_version in {'1.3.0', '1.4.0', '1.5.0', '1.6.0'})
         assert captured[0]['researchRuntime']['gracefulExecutionClosure'] is (profile_version in {'1.5.0', '1.6.0'})
