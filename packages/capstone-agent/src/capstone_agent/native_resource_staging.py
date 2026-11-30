@@ -160,7 +160,9 @@ class NativeResourceStaging:
                     raise ValueError('resource digest mismatch')
                 temporary.replace(directory / 'content')
                 ready.write_text(resource['sha256'])
-                for part in (*directory.glob('*.part'), *directory.glob('*.legacy')):
+            # Completion can be retried after publishing ready but before cleanup.
+            for pattern in ('*.part', '*.legacy'):
+                for part in directory.glob(pattern):
                     part.unlink()
             return {'resource_id': resource['resource_id'], 'sha256': resource['sha256'], 'size_bytes': resource['size_bytes']}
 

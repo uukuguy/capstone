@@ -385,3 +385,26 @@ def test_unrelated_task_can_stage_during_assembly(tmp_path, monkeypatch):
         finally:
             release.set()
         assert complete.result()['sha256'] == resource['sha256']
+
+
+def test_completion_retry_reclaims_parts_after_interrupted_cleanup(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    store = NativeResourceStaging(tmp_path)
+    resource = manifest(b'x')
+    request = {'task_id': 'cleanup', 'resource': resource}
+    store.control({**request, 'operation': 'part', 'index': 0, 'content_base64': 'eA=='})
+    unlink = Path.unlink
+    def interrupted(path, *args, **kwargs):
+        if path.suffix == '.part':
+            raise OSError('cleanup interrupted')
+        return unlink(path, *args, **kwargs)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, 'unlink', interrupted)
+        with pytest.raises(OSError, match='cleanup interrupted'):
+            store.control({**request, 'operation': 'complete'})
+    assert list(tmp_path.rglob('*.part'))
+    resumed = NativeResourceStaging(tmp_path)
+    assert resumed.control({**request, 'operation': 'complete'})['sha256'] == resource['sha256']
+    assert resumed.source('cleanup', resource).read_bytes() == b'x'
+    assert not list(tmp_path.rglob('*.part'))
