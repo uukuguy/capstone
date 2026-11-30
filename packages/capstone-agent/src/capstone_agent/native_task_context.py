@@ -349,17 +349,18 @@ def native_context_for(claim, binding):
     diagnosis = binding['capability'].get('systematic_diagnosis')
     if diagnosis == DIAGNOSIS_POLICY:
         tools.update(DIAGNOSIS_TOOLS)
+    gateway_tools = ()
     if binding['application_profile']['profile_id'] == 'enterprise-research':
         gateway = binding['capability'].get('data_gateway', {})
         if gateway.get('available'):
-            tools.update(gateway['catalog']['tools'])
+            gateway_tools = tuple(gateway['catalog']['tools'])
+            tools.update(gateway_tools)
     from .native_research_bridge import research_tools_for_profile
     tools.update(research_tools_for_profile(binding['application_profile']['profile_id'],
                                            binding['application_profile']['profile_version']))
     from .native_tool_composition import COMPOSITION_POLICY, COMPOSITION_TOOLS
     composition = (binding['capability'].get('tool_composition') == COMPOSITION_POLICY
-        and binding['application_profile']['profile_id'] == 'enterprise-research'
-        and {'bash', 'write'} <= tools and any(name.startswith('data_gateway_') for name in tools))
+        and bool(gateway_tools) and {'bash', 'write'} <= tools)
     if composition:
         tools.update(COMPOSITION_TOOLS)
     submission = claim.submission or {}
