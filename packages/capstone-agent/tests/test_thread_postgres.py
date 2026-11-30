@@ -588,6 +588,23 @@ def test_postgres_thread_store_allows_owner_to_commit_after_missed_heartbeat(
     assert service.interrupt_expired_attempts() == 0
     assert service.snapshot(thread_id).current_attempt.attempt_id == claim.attempt.attempt_id
     assert service.read_events(thread_id, 0).events[-1].event_type == "attempt_contact_delayed"
+
+    def row_versions():
+        with psycopg.connect(service.dsn) as connection:
+            return connection.execute(
+                "SELECT t.xmin::text, a.xmin::text, t.last_event_seq "
+                "FROM capstone_threads t JOIN capstone_thread_attempts a USING (thread_id) "
+                "WHERE t.thread_id=%s AND a.attempt_id=%s",
+                (thread_id, claim.attempt.attempt_id),
+            ).fetchone()
+
+    settled = row_versions()
+    for _ in range(3):
+        assert service.snapshot(thread_id).current_attempt.attempt_id == claim.attempt.attempt_id
+    assert row_versions() == settled
+    assert sum(event.event_type == "attempt_contact_delayed"
+               for event in service.read_events(thread_id, 0).events) == 1
+
     service.append_runtime_event(claim, event_type='assistant_text_delta', payload={'text': 'late'})
     service.finish_attempt(claim, phase="completed", payload={"answer": "late but owned"})
     assert service.read_events(thread_id, 0).events[-1].event_type == "attempt_completed"
