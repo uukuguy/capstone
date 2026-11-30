@@ -400,6 +400,8 @@ PR #545 合入 dev `614f5722`。初始规划和步骤复核在读取快照或提
 
 PR #546 合入 dev `5ca3bd59`。组合工具按已发布网关目录及现有 `bash`、`write` 授权开放。回归测试核对未注册的同前缀工具不会触发准入。本机网关与 Native Server 定向测试 224 项通过、32 项按条件跳过，网关中继与委派测试 242 项通过。RPC 测试改用资源引用核对上传材料原始字节、只读权限、显式摘录及历史记录回读。内存和临时 PostgreSQL 两种后端均通过，更新后的 macOS 门禁通过。
 
+local-dev 从 `5ca3bd59` 重建后，API 与三类 Worker 均就绪，共用镜像 `1d8455d00f01`。安装探针验证已注册工具、未注册同前缀工具和缺少 `bash` 授权三种情形。全国抽蓄 Goal 报告重新下载后摘要一致。Mission 在版本 103 保持 `delivered / satisfied`，三个子任务的 51 份产物重新下载后，大小和摘要均与发布记录一致。回执见 `runs/review-remediation-20261130/` 下的 `pr546-installed-composition.json`、`pr546-goal-report-readback.json` 和 `pr546-mission-readback.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分

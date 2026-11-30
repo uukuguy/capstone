@@ -8870,3 +8870,5 @@ check passed. No CI, integration or remote deployment performed.
 - Native 组合工具依据已发布网关目录开放，防止名称前缀扩大授权 [9461ba28]
 - Goal 规划和复核跳过已删除候选，安装镜像探针通过 [614f5722]
 - 网关组合工具准入通过 macOS 和安装镜像复验 [5ca3bd59]
+- 工作清单登记 Goal 规划修复的合入与安装复验 [2d644da5]
+- 最新镜像回读 Goal 报告和 Mission 51 份产物，摘要一致 [5ca3bd59]
