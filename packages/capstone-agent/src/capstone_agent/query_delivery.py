@@ -45,16 +45,17 @@ def answer_with_query_deliveries(answer: object, deliveries: object, *,
         fenced = _FORMAL_FENCE.fullmatch(raw)
         candidate = fenced.group(1) if fenced else raw
         try:
-            bundle = json.loads(candidate)
+            decoded = json.loads(candidate)
+            if isinstance(decoded, dict) and isinstance(decoded.get('answer'), str):
+                bundle = decoded
         except json.JSONDecodeError:
             if candidate.startswith('{'):
                 return answer
-    bundled = isinstance(bundle, dict) and isinstance(bundle.get('answer'), str)
-    draft = bundle['answer'] if bundled else answer
+    draft = bundle['answer'] if bundle is not None else answer
     prose = '\n'.join(line for line in draft.splitlines() if not _TABLE_LINE.match(line)).strip()
     body = '\n\n'.join(tables)
     amended = f'{prose}\n\n{body}' if prose else body
-    if bundled:
+    if bundle is not None:
         return json.dumps({**bundle, 'answer': amended}, ensure_ascii=False)
     return amended
 
