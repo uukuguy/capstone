@@ -297,6 +297,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #480 已为托管与试用 App 加入 CSP 的 base-uri、object-src 和 frame-ancestors 限制，两个配置均在 Caddy 容器验证健康及静态响应。PR #481 锁定托管 App 两阶段镜像摘要，并随独立源码导出选定版本的容量配置。实际镜像中 Caddy 以 UID 65534 提供首页与健康接口。Native Pi 与后端镜像的权限及瘦身需按各自职责继续核查；Cloud Run 部署示例另行复核。
    - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
    - PR #506 合入 dev `5fcee94c`。独立的 `make check-types-validation` 从 29 项错误降至零。新增定向 macOS 门禁，覆盖 M11 矩阵、真实 pandapower 与 PyPSA Authority 场景和治理检查。本机两项 M5 生命周期回归通过。其他 Python 类型问题和 Ruff、Biome/ESLint 治理仍待核查。
+   - PR #509 和 #510 已合入。Harness 执行、规则决策及 pandapower 结果契约的定向类型检查通过。dev `40022925` 的 Python 主配置还报告 30 项错误，较 `5fcee94c` 减少 7 项。独立 PostgreSQL 中 Goal、Mission 和 Harness 交叉回归通过 368 项，3 项按条件跳过。本机记录见 `runs/review-remediation-20261130/dev-40022925-python-types.log` 和 `runs/review-remediation-20261130/dev-40022925-goal-mission-harness.log`。
+   - PR #511 合入 dev `6d0483c8`。对象存储读取契约返回字节迭代器，GCS 适配层遇到非字节读取会关闭流并报错。另对发布重试核验返回字节的前缀摘要。140 项本地 Python 测试及 macOS 定向门禁通过。合入后主 Python 配置报告 29 项错误。local-dev 重建通过，API 与三类 worker 的镜像均为 `f0edc1047b93`。
 3. **测试质量与既有基线债**
    - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
    - dev `429fa121` 使用独立 PostgreSQL 16 运行完整 `test_thread_postgres.py`，64 项通过，耗时 8.70 秒，覆盖并发认领与结束执行的锁序用例。记录见 `runs/review-remediation-20261130/thread-postgres-429fa121.log`。
