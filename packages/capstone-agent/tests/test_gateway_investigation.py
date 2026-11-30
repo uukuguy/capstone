@@ -290,11 +290,15 @@ def test_export_is_scoped_to_explicit_policy_and_safe_fields(policy, monkeypatch
         legacy_snapshot = register.save_export_snapshot(claim.workspace_name, claim.thread_id,
                                                         investigation['investigation_id'])
 
+        malformed_grant = False
+
         def read(binding, workspace, investigation_id, operation, query):
             assert (binding, workspace, investigation_id) == (
                 {'instance_id': 'fixture'}, claim.workspace_name, investigation['investigation_id'])
             if operation == 'authorize_snapshot_export':
                 assert set(query) == {'client_call_ids'}
+                if malformed_grant:
+                    return []
             return asyncio.run(run(workspace, investigation_id, operation, query))
 
         app = create_host_app(_Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
@@ -365,6 +369,12 @@ def test_export_is_scoped_to_explicit_policy_and_safe_fields(policy, monkeypatch
             hidden = client.get(url, params={'snapshot_id': snapshot}).json()
             assert hidden['data_gateway']['events'] == []
             assert hidden['data_gateway']['truncated'] is True
+            malformed_grant = True
+            malformed = client.get(url, params={'snapshot_id': snapshot})
+            assert malformed.status_code == 200
+            assert malformed.json()['data_gateway']['status'] == 'read_unavailable'
+            assert malformed.json()['data_gateway']['events'] == []
+            malformed_grant = False
             deployment_policy = 'undeclared'
             assert client.delete(approval, headers=headers).status_code == 204
             denied = client.get(url, params={'snapshot_id': snapshot}).json()

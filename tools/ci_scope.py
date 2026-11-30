@@ -831,6 +831,7 @@ DEBUG_DEV_FILES = {
     'debug_session_handoff.py',
     'debug_sources.py',
     'gateway_debug_source.py',
+    'general_pi_executor.py',
     'gateway_diagnostics.py',
     'gateway_investigation.py',
     'general_pi_server.py',

@@ -1401,3 +1401,21 @@ targets dev. Separate snapshot creation from reading for investigation exports.
   verify the deployment entry point against the merged revision. Local-dev
   at `346800ef` saved one snapshot and returned the same verified export
   for latest and exact GET requests.
+
+### 2026-11-30 Debug observation type contracts
+
+Owner capstone-agent. Branch `fix/debug-observation-types` targets dev.
+Restore static checking at the stored observation, archive and executor
+response boundaries. Preserve the current-run evidence scope and retained
+export behavior.
+
+- [x] Give the projected gateway evidence and optional tool callback explicit
+  contracts. Preserve absence as a valid state at the reader boundary.
+  The first candidate reduces Pyright errors from 29 to 24. Debug tests pass
+  70 checks with one PostgreSQL-only skip.
+- [x] Verify remaining executor response errors against the actual transport
+  contracts. Reject invalid shapes at their owning boundary.
+- [x] Compare the repository Pyright baseline and run the scoped diagnostic
+  and export tests before integration. Pyright reports zero errors on macOS.
+  The focused Python run passed 303 checks with one PostgreSQL-only skip.
+- [ ] Integrate after the macOS diagnostic gate and verify the deployed source.

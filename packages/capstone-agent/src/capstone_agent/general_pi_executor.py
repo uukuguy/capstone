@@ -421,14 +421,14 @@ def _kill_task_process(uid: int, pid: int) -> None:
     # Pin the process before checking its UID. A recycled numeric PID must not
     # turn cleanup of one task into a signal to another task's process.
     try:
-        descriptor = os.pidfd_open(pid)
+        descriptor = getattr(os, 'pidfd_open')(pid)
     except ProcessLookupError:
         return
     try:
         try:
             if Path(f'/proc/{pid}').stat().st_uid != uid:
                 return
-            signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+            getattr(signal, 'pidfd_send_signal')(descriptor, signal.SIGKILL)
         except (ProcessLookupError, FileNotFoundError):
             pass
     finally:
