@@ -298,6 +298,12 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 ---
 
+### Mission 人工核对后完整交付
+
+local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7eca`。子 Goal 先保存默认统计说明，再暂停交还用户。暂停期间独立 Instruction 保存了人工切片。显式恢复后，子 Goal 沿用原 Thread 和 Work，按新增口径提交统计报告。四个合成测点为 16、缺失、24、32 MW，有效点均值为 24 MW，覆盖率为 75%。
+
+组织者取得三个文件的交付引用，并实际回读文件。最终 revision 20 为 `delivered`，计划结论为 `satisfied`，七项标准均为 `met`。可在本地证据目录 `runs/review-remediation-20261130/pr449-live/` 核对 `organizer-readback-events.json` 和 `settlement.json`。此前部分交付的 Mission 各自保留原裁定。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分

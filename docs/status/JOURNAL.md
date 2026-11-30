@@ -8782,3 +8782,5 @@ check passed. No CI, integration or remote deployment performed.
 - aee87d02：子 Goal 恢复受配额或期限限制时，Mission 保留实际原因，供组织者重排。
 - 23abff86：原 Mission 配额受限后重排并部分交付，保存五项裁定和报告读回记录。
 - d0a7baee、df7a29c1：已同步工作区与已确认标题使用只读查询，减少行锁和重复回填。
+
+- 2026-11-30 | local-dev 93312d99 | Mission 49ffb13c 暂停后接收独立切片，恢复原子 Goal，组织者回读产物，revision 20 delivered，七项验收通过。详见评审交接记录。
