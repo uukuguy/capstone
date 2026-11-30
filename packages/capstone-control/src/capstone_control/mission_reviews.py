@@ -16,7 +16,7 @@ def boundary(goal):
     tasks=[]
     for task in goal['tasks']:
         item={key:deepcopy(task[key]) for key in ('task_id','revision','objective','state','generation','delivery','verification')}
-        if task['state'] in {'failed','blocked'} and task.get('observation'):
+        if task['state'] in {'failed','blocked','paused'} and task.get('observation'):
             item['observation']={key:deepcopy(task['observation'][key]) for key in ('state','summary')}
         if 'failure_reason' in task:
             item['failure_reason'] = task['failure_reason']

@@ -411,4 +411,7 @@ class AgentDelegations:
         if current['binding'] is None:
             return {'sequence': 1, 'state': 'cancelled' if kind == 'cancel' else 'paused',
                     'summary': 'revoked before admission', 'delivery': None}
-        return self.observe(workspace, {**delegation, 'binding': current['binding']})
+        observation = self.observe(workspace, {**delegation, 'binding': current['binding']})
+        if kind == 'resume' and current.get('resume_limit') and observation['state'] in {'paused', 'waiting'}:
+            observation['resume_limited'] = True
+        return observation

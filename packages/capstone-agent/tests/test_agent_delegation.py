@@ -349,7 +349,9 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(postgres_thread_serv
         if expired or budget == 1:
             assert resumed['state'] == 'paused'
             assert ('执行期限已到' if expired else '已用完 1 次 Instruction 配额') in resumed['summary']
-            assert AgentDelegations(threads, registry).observe('enterprise', d) == resumed
+            assert resumed['resume_limited'] is True
+            assert AgentDelegations(threads, registry).observe('enterprise', d) == {
+                key: value for key, value in resumed.items() if key != 'resume_limited'}
             assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
             assert threads.claim_attempt('resume-test', 60) is None
             return

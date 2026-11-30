@@ -277,7 +277,7 @@ def create(service, workspace, request):
 
 
 def confirmed_task_pause(goal, task):
-    return (goal['state'] == 'paused' and task['state'] == 'paused' and
+    return (goal['state'] in {'paused', 'waiting_review'} and task['state'] == 'paused' and
             task.get('delegation') is not None and
             (task['delegation'].get('requested_control') == 'pause' or
              (task.get('observation') or {}).get('state') == 'paused'))

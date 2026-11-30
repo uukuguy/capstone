@@ -55,6 +55,14 @@ def test_child_goal_pause_hands_back_mission_until_explicit_resume(existing_summ
     resumed = mission['tasks'][0]['delegation']
     assert resumed['delegation_id'] == delegation_id and resumed['binding'] == binding
     assert resumed['requested_control'] == 'resume'
+    limited = dict(sequence=3, state='paused', summary='Instruction budget exhausted', delivery=None)
+    control.observe('team', mission_id, delegation_id, limited, resume_limited=True)
+    mission = control.read_mission('team', mission_id)
+    assert mission['state'] == 'waiting_review'
+    assert mission['tasks'][0]['state'] == 'paused'
+    revised = command(control, mission, 'prepare_task', {'task': {**child, 'max_attempts': 4}}, 'replan')
+    assert revised['tasks'][0]['delegation_history'][-1]['binding'] == binding
+    assert revised['acceptance_criteria'] == mission['acceptance_criteria']
 
 
 def test_intent_only_mission_uses_same_identity_and_needs_explicit_readiness():
