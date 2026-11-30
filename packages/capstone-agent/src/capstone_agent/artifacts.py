@@ -29,6 +29,17 @@ def _exact_range(data: bytes, length: int) -> bytes:
     return data
 
 
+def verified_text_prefix(content: bytes) -> dict | None:
+    prefix = content[:limits.product_excerpt_bytes]
+    if not prefix:
+        return None
+    try:
+        content.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+    return {'size_bytes': len(prefix), 'sha256': hashlib.sha256(prefix).hexdigest()}
+
+
 class ObjectStore(Protocol):
     def delete(self, key: str) -> None: ...
     def put(self, key: str, content: bytes, mime: str) -> None: ...
