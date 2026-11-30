@@ -654,7 +654,20 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   async resolveProduct(reference:ProductRef,signal?:AbortSignal) {
     const ref=parseProductRef(reference)
-    const body=await this.request(`${this.resourcePath}/${encodeURIComponent(ref.thread_id)}/product-index/resolve`,{method:'POST',body:JSON.stringify({ref}),signal},applicationCapacity('ui_product_resolution_bytes'),'ui_product_resolution_bytes')
+    const path=`${this.resourcePath}/${encodeURIComponent(ref.thread_id)}/product-index/resolve`
+    if(ref.origin==='native_file'||ref.origin==='task_delivery'){
+      const {entry}=await this.readProductMetadata(ref,signal)
+      if(entry.byte_size===null)throw new Error('文件大小缺失')
+      assertCapacity(entry.byte_size,'product_bytes','product.resolve.bytes')
+      const response=await this.fetcher(this.base+path,{signal,method:'POST',body:JSON.stringify({ref}),credentials:'omit',cache:'no-store',
+        headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),
+          'Capstone-Thread-Version':this.protocolVersion,'Content-Type':'application/json',Accept:'application/octet-stream'}})
+      await this.checkWorkspace(response)
+      await checkResponseVersion(response,this.protocolVersion)
+      const bytes=await verifiedFileBytes(response,entry.byte_size,ref.digest,'product_bytes')
+      return {entry,bytes,projection:null,record:null}
+    }
+    const body=await this.request(path,{method:'POST',body:JSON.stringify({ref}),signal},applicationCapacity('ui_product_resolution_bytes'),'ui_product_resolution_bytes')
     return parseProductResolution(body,ref)
   }
 
