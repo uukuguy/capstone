@@ -888,6 +888,15 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    catalog = 'packages/pypsa-model-authority/src/pypsa_model_authority/catalog.py'
+    if catalog in paths and set(paths) <= {
+        catalog, 'packages/pypsa-model-authority/tests/test_model_library.py',
+        'packages/pypsa-agent/src/pypsa_agent/hosted.py',
+        'packages/pypsa-agent/src/pypsa_agent/thread_catalog_export.py',
+        'packages/pypsa-agent/tests/test_thread_catalog_export.py',
+        'tools/ci_scope.py', '.github/workflows/verify.yml',
+    }:
+        return 'pypsa-catalog'
     hosted_paths = 'packages/capstone-agent/src/capstone_agent/hosted_paths.py'
     if hosted_paths in paths:
         consumers = {f'packages/{owner}/src/{module}/{entry}.py'

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from collections.abc import Sequence
 
-from pypsa_model_authority.catalog import list_registered_models, load_registered_model
-from pypsa_model_authority.store import canonical_bytes
+from pypsa_model_authority.catalog import list_registered_models
 
 
 _MAX_MODELS = 128
@@ -16,13 +14,9 @@ _MAX_MODELS = 128
 
 def _revision_ref(record: dict[str, object]) -> str:
     digest = record.get("source_sha256")
-    if not isinstance(digest, str):
-        catalog_id = record.get("catalog_id")
-        if not isinstance(catalog_id, str):
-            raise ValueError("registered PyPSA catalog record is invalid")
-        digest = hashlib.sha256(canonical_bytes(load_registered_model(catalog_id))).hexdigest()
     if (
-        len(digest) != 64
+        not isinstance(digest, str)
+        or len(digest) != 64
         or any(character not in "0123456789abcdef" for character in digest)
     ):
         raise ValueError("registered PyPSA model revision is invalid")
