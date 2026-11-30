@@ -98,7 +98,6 @@ jobs:
             unzip -p "$RUNNER_TEMP"/research-package/*.whl "capstone_agent/resources/$name" | cmp - "packages/pi-capability-tools/src/$name"
           done
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_native_research_bridge.py -k image_uses_canonical_tools
-          node --test packages/capstone-agent/tests/fixtures/thinking-stream.test.mjs
       - name: Verify backend extension packaging
         if: steps.scope.outputs.gate == 'backend-extension-install'
         run: |
@@ -260,6 +259,9 @@ jobs:
           uv sync --project packages/pandapower-domain-pack
       - run: make install-pi
         if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'gateway-adapter'
+      - name: Exercise request capture with installed Pi
+        if: steps.scope.outputs.gate == 'research-resource-packaging'
+        run: node --test packages/capstone-agent/tests/fixtures/thinking-stream.test.mjs
       - name: Verify thin context and domain delivery
         if: steps.scope.outputs.gate == 'thin-context'
         timeout-minutes: 7
