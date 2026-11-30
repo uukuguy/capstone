@@ -21,6 +21,14 @@ case "$app_environment" in
   *) fail "App environment must be local-dev or local-demo" ;;
 esac
 export CAPSTONE_APP_ENVIRONMENT="$app_environment"
+CAPSTONE_SOURCE_REVISION=development
+if backend_head="$(git -C "$repo_root" rev-parse --verify HEAD)" &&
+   backend_changes="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- \
+     Dockerfile .dockerignore packages configs validation tools scripts schemas third-party-notices deploy)" &&
+   [ -z "$backend_changes" ]; then
+  CAPSTONE_SOURCE_REVISION="$backend_head"
+fi
+export CAPSTONE_SOURCE_REVISION
 if [ "$app_environment" = local-dev ]; then
   source_options=()
   if [ -n "${CAPSTONE_DEBUG_GATEWAY_RELEASE:-}" ]; then

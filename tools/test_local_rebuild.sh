@@ -12,6 +12,7 @@ cat > "$scratch/bin/docker" <<'SH'
 printf '%s\n' "$*" >> "$CAPSTONE_TEST_CALLS"
 case "$*" in
   *' config --format json') printf '{"services":{"general-pi":{"volumes":[{"type":"bind","source":"%s","target":"/run/capstone-private/resource-policy","read_only":true}]}}}\n' "$CAPSTONE_TEST_POLICY_DIR" ;;
+  *' build api '*) printf 'backend revision %s\n' "${CAPSTONE_SOURCE_REVISION:-missing}" >> "$CAPSTONE_TEST_CALLS" ;;
   *' port api 8766') printf '127.0.0.1:8767\n' ;;
   *' ps -q api') printf 'api-container\n' ;;
   *' ps -q worker-pypsa') printf 'worker-pypsa-container\n' ;;
@@ -19,6 +20,13 @@ case "$*" in
   *' ps -q worker') printf 'worker-container\n' ;;
   'inspect -f {{.Image}} api-container'|'inspect -f {{.Image}} worker-container'|'inspect -f {{.Image}} worker-pypsa-container'|'inspect -f {{.Image}} worker-native-container')
     printf 'sha256:same-image\n' ;;
+esac
+SH
+cat > "$scratch/bin/git" <<'SH'
+#!/usr/bin/env bash
+case "$3" in
+  rev-parse) printf '%s\n' 0123456789012345678901234567890123456789 ;;
+  status) printf '%s' "${CAPSTONE_TEST_BACKEND_DIRTY:-}" ;;
 esac
 SH
 cat > "$scratch/bin/curl" <<'SH'
@@ -51,7 +59,7 @@ case "$1" in
 esac
 exec "$CAPSTONE_TEST_REAL_PYTHON" "$@"
 SH
-chmod +x "$scratch/bin/docker" "$scratch/bin/curl" "$scratch/bin/uv" "$scratch/bin/python3"
+chmod +x "$scratch/bin/docker" "$scratch/bin/curl" "$scratch/bin/uv" "$scratch/bin/python3" "$scratch/bin/git"
 
 export CAPSTONE_TEST_CALLS="$scratch/calls"
 export CAPSTONE_TEST_STAGE_SCRIPT="$scratch/stage.py"
@@ -62,6 +70,7 @@ PATH="$scratch/bin:$PATH" "$repo_root/deploy/rebuild_local.sh" > "$scratch/outpu
 grep -Eq 'package_debug_sources.py.*--output .*local-debug-sources' "$CAPSTONE_TEST_CALLS"
 grep -Eq -- '--env-file .* config --quiet' "$CAPSTONE_TEST_CALLS"
 grep -Eq -- '--env-file .* build api' "$CAPSTONE_TEST_CALLS"
+grep -Fxq 'backend revision 0123456789012345678901234567890123456789' "$CAPSTONE_TEST_CALLS"
 grep -Eq -- '--env-file .* up --no-build --force-recreate --wait -d' "$CAPSTONE_TEST_CALLS"
 grep -Eq -- 'http://127.0.0.1:8767/health/ready' "$CAPSTONE_TEST_CALLS"
 grep -Eq 'App:.*http://.*:5174/' "$scratch/output"
@@ -83,7 +92,8 @@ fi
 
 # Skipping the App does not require or probe its metadata.
 : > "$CAPSTONE_TEST_CALLS"
-CAPSTONE_START_APP=0 PATH="$scratch/bin:$PATH" "$repo_root/deploy/rebuild_local.sh" > "$scratch/output"
+CAPSTONE_TEST_BACKEND_DIRTY=' M Dockerfile' CAPSTONE_START_APP=0 PATH="$scratch/bin:$PATH" "$repo_root/deploy/rebuild_local.sh" > "$scratch/output"
+grep -Fxq 'backend revision development' "$CAPSTONE_TEST_CALLS"
 if grep -Eq '/__capstone-build' "$CAPSTONE_TEST_CALLS"; then
   echo 'local rebuild probed an App that was explicitly skipped' >&2
   exit 1

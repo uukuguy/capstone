@@ -67,6 +67,8 @@ x-host-service: &host-service
   build: &backend-build
     context: .
     target: ${CAPSTONE_BACKEND_BUILD_TARGET:-release}
+    args:
+      CAPSTONE_SOURCE_REVISION: ${CAPSTONE_SOURCE_REVISION:-development}
   restart: unless-stopped
   environment: *host-environment
   depends_on:
