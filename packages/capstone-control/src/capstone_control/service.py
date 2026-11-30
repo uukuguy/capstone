@@ -427,12 +427,13 @@ class ControlService:
             raise ContractError('unsupported Control command kind')
 
     def _delegate(self, goal):
+        candidates = goal['tasks']
         if '_mission' in goal:
             if not goal['_mission'].get('activated'):
                 raise InvalidTransition('Mission requires explicit readiness before execution')
             from .mission import dispatch_ready
-            available = dispatch_ready(self, goal)
-            if (any(task.get('equipment') or task.get('restrictions') for task in available)
+            candidates = dispatch_ready(self, goal)
+            if (any(task.get('equipment') or task.get('restrictions') for task in candidates)
                     and not self.mission_execution_adapter):
                 raise InvalidTransition('Mission equipment needs a registered Agent execution adapter before dispatch')
         if goal['state'] not in {'ready', 'running'}:
@@ -446,7 +447,6 @@ class ControlService:
             goal.update(state='paused', reason='delegation_budget_exhausted')
             return
         completed = {t['task_id'] for t in goal['tasks'] if t['state'] == 'verified'}
-        candidates = available if '_mission' in goal else goal['tasks']
         task = next((t for t in candidates if t['state'] == 'pending'
                      and set(t['depends_on']) <= completed), None)
         if task is None:
