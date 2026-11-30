@@ -262,6 +262,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #501 已合入 dev（`41135249`）。PostgreSQL 测试确认首次记录心跳延迟后，随后三次快照读取保留 Thread 和 Attempt 行版本及事件序号，原执行者仍可结算。标题回填测试确认锁竞争时读取可返回，首次回填后再次读取保留行版本。local-dev 另对标题已确认的真实会话连续读取 40 次，行版本和事件序号均保持。证据见 `runs/review-remediation-20261130/pr499-settled-snapshot-writes.json`。
    - PR #447 使已同步的模型工作区可以在写事务持有 Thread 行锁时读取，迁移和修复仍加锁重读。PR #448 使会话列表直接读取用户标题和最近命名事件已确认的自动标题，其他记录仍可触发逐行回填。两个改动已合入 dev，联合数据库检查 243 项通过。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
    - PR #471（dev `e0a7aefe`）已将幂等回执从活跃聚合迁至独立表，保留原回执的精确重放。迁移及真实 Mission 重放证据见下文。独立表保存历史完整回执，其长期存储成本仍待测量。
+   - 在 local-dev `26810f79` 的只读事务中，独立表含 62 条回执，JSON 文本共 1,390,826 字节，表、索引和 TOAST 共占 737,280 字节。67 个聚合中仍有 63 个保存非空旧回执映射，共 600 条、7,774,790 字节回执文本。现行事务在该聚合下次写入时迁移旧映射。此抽样仅含本地单时点统计，长期增长和托管容量仍待验证。汇总回执在本机 `runs/review-remediation-20261130/control-operation-storage-*.txt`。
+   - 同一数据库只读对照包含 12 条活跃聚合。去除旧回执后，JSON 文本从 566,169 字节降至 136,486 字节。两种查询各交替执行 120 次，测量包含查询、取回及客户端解码。中位数从 11.911 ms 降至 9.741 ms，P95 从 12.910 ms 降至 10.437 ms。其余字段逐项一致。样本见本机 `runs/review-remediation-20261130/control-operation-storage-read-latency.json`。
+   - PR #559 合入 dev `f7277497`，macOS Control 专项通过。该变更将旧回执从 PostgreSQL 单条和列表读结果中剔除。临时 PostgreSQL 上 123 项 Control 测试通过，其中特别核对读操作保留存储原样，后续写事务仍能迁移并精确重放。local-dev 从该提交重建，API 和三类 Worker 共用镜像 `b82a07dadd15`。同一探针验证单条与列表读取剔除旧回执，数据库聚合保持原样。回执为本机 `runs/review-remediation-20261130/pr559-installed-control-projection.json`。
    - PR #507 合入 dev `14f5c278`。活跃队列使用固定状态谓词和部分索引。152 项定向检查和 macOS 门禁通过，覆盖分页、工作区及 Mission 筛选。在临时 PostgreSQL 14 中，含 20,000 个已结算 Goal 和 128 个活跃 Goal 的样本里，通用预备语句直接从新索引读取 128 个活跃 Goal。原查询过滤了 20,000 条记录。样本计划见本机 `runs/review-remediation-20261130/dev-6b60b230-control-active-prepared.log` 与 `runs/review-remediation-20261130/control-active-list-implementation-plan.log`。
 2. **GB 级企业资源剩余三道坎**
    - PR #516 合入 dev `970ccb60`。App 通过延迟完成请求登记持久操作，Native worker 独立执行分块校验，资源只有在发布事务通过后才可使用。并发登记复用操作，租约过期可接管，旧领取者不可发布。旧客户端的同步接口保留原回执。本机 41 项后端资源和 92 项 App 检查通过，macOS 门禁通过。正式报告仍使用 `ObjectStore.put_file` 流式写入。
@@ -414,7 +417,11 @@ PR #550 合入 dev `8cdf9153`。Native Pi 生产事件时按当前任务的已�
 
 local-dev 从 `6a3db10b` 重建并就绪，API 与三类 Worker 共用镜像 `68e5f70ff7f7`。安装镜像的合成探针确认，观测采集额度为零时，已登记的非前缀工具仍能生成来源视图。回执见本机 `runs/review-remediation-20261130/pr550-installed-gateway-event.json`。
 
-较广的工作台门禁报出 17 项失败，在合入前 dev `5706f833` 逐项复现。PR #551 合入 dev `6a3db10b`，修正其中两项。意图持久化验证运行中持有者错过心跳后仍能提交，失去所有权后请求被拒绝。增量成果取消测试通过流式存储接口验证取消后不写入。macOS 执行恢复门禁通过，耗时 3 分 23 秒。旧研究桥的 15 项失败继续核查。
+较广的工作台门禁报出 17 项失败，在合入前 dev `5706f833` 逐项复现。PR #551 合入 dev `6a3db10b`，修正其中两项。意图持久化验证运行中持有者错过心跳后仍能提交，失去所有权后请求被拒绝。增量成果取消测试通过流式存储接口验证取消后不写入。macOS 执行恢复门禁通过，耗时 3 分 23 秒。其余 15 项来自旧研究桥。PR #558 合入 dev `7622ba86`。显式研究会话用固定 Pi SDK 按需读取原始文件，验证已提交研究修订进入后续模型请求，并核对续问和报告发布。本机临时 PostgreSQL 54 项通过，macOS 专项复验通过。
+
+PR #556 合入 dev `26810f79`，macOS 网关事件专项检查通过。Native 宿主在确认网关回执后标记事件来源。HTTP 解析与委派投影可识别已登记但名称无旧前缀的工具，旧执行器事件仍按原格式读取。
+
+local-dev 从 `26810f79` 重建后，API 与三类 Worker 均就绪，共用镜像 `f28a14553fa7`。安装镜像的合成探针验证，已登记工具生成的电气视图带有宿主来源标记，并通过 Native HTTP 事件解析。委派投影另由专项回归覆盖。回执见本机 `runs/review-remediation-20261130/pr556-installed-gateway-provenance.json`。
 
 ### 开放式 Mission 规划与重建恢复
 
