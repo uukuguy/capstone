@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| native-stream-publication | 4e97b5af | main | Native 产物分块发布 | macOS 定向门禁通过，候选 MinIO 回读成功 | 增量、终态与退出恢复沿同一分块写入和回读路径发布产物。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | harness-storage-contracts | 6d0483c8 | main | Harness 与对象存储契约 | macOS 定向门禁通过 | 恢复 Harness 执行类型分析，明确对象存储分块读取及产物重试契约。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | control-active-runtime | 14f5c278 | main | Control 活跃列表 local-dev | API 和三类 worker 就绪，PostgreSQL 可见新索引 | 宿主与 API 镜像中的 Control 存储实现摘要一致。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | control-active-list | d93abeea | main | Control 活跃列表索引 | macOS 专项通过，local-dev App 版本端点已观察 | PostgreSQL 使用部分索引直接读取活跃记录，保留现有筛选和排序。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | — |
@@ -1870,6 +1871,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| native-stream-publication | 当前研发与本机构建来源 | dev | 产物按块下载并校验摘要；对象存储按块回读并计算文本前缀 | macOS 定向门禁通过。 |
 | harness-storage-contracts | 当前研发与本机构建来源 | dev | Harness 执行及 pandapower 结果恢复定向类型检查；对象存储读取保持二进制边界 | PR #509 至 #511 的 macOS 门禁通过。 |
 | control-active-runtime | 本机后端构建来源 | dev | Control 活跃列表使用部分索引；API 与三类 worker 使用同一镜像 | local-dev 就绪，现有 PostgreSQL 已创建索引。 |
 | control-active-list | 本机 App 观测来源 | dev | 活跃列表使用固定的状态谓词；通用预备语句使用部分索引 | 定向 macOS 门禁通过。 |
@@ -2143,6 +2145,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 514 | Native 产物分块发布 | perf/native-artifact-stream-publication | dev | MERGED | 合入 4e97b5af。分块发布与退出恢复通过 macOS 门禁，候选 MinIO 验证通过。 |
 | 511 | 对象存储分块读取契约 | fix/object-store-iterator-contract | dev | MERGED | 合入 6d0483c8。二进制迭代器类型及产物传输重试通过定向门禁。 |
 | 510 | pandapower 结果契约 | fix/pandapower-result-types | dev | MERGED | 合入 34df697b。修复四项类型错误，领域包及 macOS 定向检查通过。 |
 | 509 | Harness 执行类型分析 | fix/harness-execution-types | dev | MERGED | 合入 40022925。修复三项类型错误，macOS 门禁与 Goal/Mission 交叉回归通过。 |
@@ -2640,7 +2643,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端和 App 源码 `6d0483c8` | API 和 worker 镜像 f0edc1047b93，Native Pi 镜像 8b842b2d3ef2 | 真实 Goal 显式恢复后完成。Mission 改派并交付，原文及文件摘要通过核验。 |
+| local-dev | 后端构建 `4e97b5af`，App 版本 `c03a7302`，两者 Git 树一致 | API 和 worker 镜像 a130960f82e7，Native Pi 镜像 d014d972d86e | 规范重建就绪。API 镜像内发布源码摘要与 dev 一致。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
