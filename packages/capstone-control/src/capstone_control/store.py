@@ -62,21 +62,30 @@ class PostgresStore:
     def __init__(self, dsn):
         self.dsn = dsn
         import psycopg
+        from psycopg import sql
         from psycopg.rows import DictRow, dict_row
         from .postgres_pool import PostgresConnectionPool
 
         self._pool = PostgresConnectionPool(partial(psycopg.Connection[DictRow].connect, dsn,
                                                    row_factory=dict_row, connect_timeout=3))
+        # The index and query must use the same fixed predicate so PostgreSQL
+        # can select the partial index even for a generic prepared plan.
+        self._active_predicate = sql.SQL("document->>'state'=ANY({}::text[])").format(
+            sql.Literal(sorted(ACTIVE_STATES)))
 
     def connect(self):
         return self._pool.connection()
 
     def initialize(self):
+        from psycopg import sql
+
         with self.connect() as connection:
             connection.execute("SELECT pg_advisory_xact_lock(hashtext('capstone-control-schema/1'))")
             connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_goals (
                 workspace text NOT NULL, goal_id text NOT NULL,
                 document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id))''')
+            connection.execute(sql.SQL('''CREATE INDEX IF NOT EXISTS capstone_control_active_goal_idx
+                ON capstone_control_goals (goal_id, workspace) WHERE {}''').format(self._active_predicate))
             connection.execute("""CREATE INDEX IF NOT EXISTS capstone_control_mission_origin_idx
                 ON capstone_control_goals (workspace, (document#>>'{_mission,origin,thread_id}'), goal_id)
                 WHERE document#>>'{_mission,origin,thread_id}' IS NOT NULL""")
@@ -166,15 +175,19 @@ class PostgresStore:
             return row['document']
 
     def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False):
+        from psycopg import sql
+
+        state_filter = sql.SQL('AND {}').format(self._active_predicate) if active_only else sql.SQL('')
+        query = sql.SQL('''SELECT document FROM capstone_control_goals
+            WHERE (%s::text IS NULL OR workspace=%s)
+            AND (%s::text IS NULL OR goal_id>%s)
+            {}
+            AND (%s OR NOT (document ? '_mission'))
+            AND (NOT %s OR (document ? '_mission'))
+            ORDER BY goal_id,workspace LIMIT %s''').format(state_filter)
         with self.connect() as connection:
-            rows = connection.execute('''SELECT document FROM capstone_control_goals
-                WHERE (%s::text IS NULL OR workspace=%s)
-                AND (%s::text IS NULL OR goal_id>%s)
-                AND (NOT %s OR document->>'state'=ANY(%s))
-                AND (%s OR NOT (document ? '_mission'))
-                AND (NOT %s OR (document ? '_mission'))
-                ORDER BY goal_id,workspace LIMIT %s''',
-                (workspace, workspace, after, after, active_only, sorted(ACTIVE_STATES), include_missions, missions_only, limit)).fetchall()
+            rows = connection.execute(query, (workspace, workspace, after, after,
+                                               include_missions, missions_only, limit)).fetchall()
             return [row['document'] for row in rows]
 
     def active_missions_for_thread(self, workspace, thread_id):
