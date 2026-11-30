@@ -151,14 +151,17 @@ def checked_review(value):
     if not isinstance(value['review_id'],str) or re.fullmatch(IDENTITY['pattern'],value['review_id']) is None:
         raise ValueError('invalid Mission review identity')
     source=value['boundary']
-    if (not isinstance(source,dict) or set(source)!={'digest','plan_revision','tasks'}
+    if (not isinstance(source,dict) or set(source)-{'review_products'}!={'digest','plan_revision','tasks'}
             or not isinstance(source['digest'],str) or re.fullmatch(r'[0-9a-f]{64}',source['digest']) is None
             or type(source['plan_revision']) is not int or source['plan_revision']<1
             or not isinstance(source['tasks'],list) or len(source['tasks'])>64):
         raise ValueError('invalid Mission review boundary')
     if any(not isinstance(task,dict) for task in source['tasks']):
         raise ValueError('invalid Mission review Task projection')
-    original={key:source[key] for key in ('plan_revision','tasks')}
+    if 'review_products' in source and (not isinstance(source['review_products'], list) or
+            any(not isinstance(p, dict) or p.get('source_status') != 'completed' for p in source['review_products'])):
+        raise ValueError('invalid Mission review products')
+    original={key:item for key,item in source.items() if key!='digest'}
     if sha256(json.dumps(original,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()).hexdigest()!=source['digest']:
         raise ValueError('Mission review boundary digest changed')
     require_capacity('native_context_bytes',len(json.dumps(value).encode()),'mission_review_context')

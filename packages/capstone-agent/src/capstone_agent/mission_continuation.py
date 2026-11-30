@@ -268,6 +268,7 @@ def admit_review(service, intent):
     products = [deepcopy(product) for task in intent['boundary']['tasks']
                 if task.get('state') in {'delivered', 'verified'}
                 for product in (task.get('delivery') or {}).get('products', [])]
+    products.extend(intent['boundary'].get('review_products', []))
     products = list({(product['thread_id'], product['attempt_id'], product['artifact_id'], product['sha256']):
                      product for product in products}.values())
     grants = []

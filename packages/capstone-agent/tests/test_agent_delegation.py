@@ -389,6 +389,9 @@ def test_goal_delivery_keeps_admitted_products_from_earlier_attempts(monkeypatch
 
     monkeypatch.setattr(agent_delegation, 'read_saved_attempt_delivery', read)
     assert agent_delegation.goal_delivery_products(None, binding, work, [current]) == [early, current]
+    work['latest_attempt_id'] = 'attempt_early'
+    work['goal_plan']['review_refs'].append('private.txt')
+    assert agent_delegation.goal_delivery_products(None, binding, work, [], paused_review=True) == [early]
     work['goal_mode']['generation'] = 2
     assert agent_delegation.goal_delivery_products(None, binding, work, [current]) == [current]
 

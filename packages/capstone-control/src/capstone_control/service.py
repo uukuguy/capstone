@@ -236,7 +236,10 @@ class ControlService:
 
     def observe(self, workspace, goal_id, delegation_id, observation, *, recovered=False, resume_limited=False):
         from .contracts import text
-        object_fields(observation, {'sequence', 'state', 'summary', 'delivery'})
+        fields = {'sequence', 'state', 'summary', 'delivery'}
+        if 'review_products' in observation:
+            fields.add('review_products')
+        object_fields(observation, fields)
         if type(observation['sequence']) is not int or observation['sequence'] < 0:
             raise ContractError('nonnegative observation sequence required')
         if observation['state'] not in {'running', 'waiting', 'paused', 'completed', 'failed', 'cancelled', 'unknown'}:
@@ -247,6 +250,14 @@ class ControlService:
             if goal is None:
                 raise KeyError(goal_id)
             task = self._delegated_task(goal, delegation_id)
+            if 'review_products' in observation:
+                products = observation['review_products']
+                binding = task['delegation']['binding']
+                if (observation['state'] != 'paused' or task['mode'] != 'goal' or not binding
+                        or not isinstance(products, list) or not all(
+                            isinstance(p, dict) and p.get('source_status') == 'completed'
+                            and all(p.get(k) == v for k, v in binding.items()) for p in products)):
+                    raise ContractError('invalid paused Goal review products')
             if task['delegation']['binding'] is None and not (
                     task['state'] == 'revoke_requested' and
                     observation['state'] in {'paused', 'cancelled'}):
@@ -277,6 +288,10 @@ class ControlService:
             if task['state'] not in {'running', 'waiting', 'resume_requested', 'revoke_requested'} and not accepts_recovery:
                 return goal, public(goal)
             task['observation'] = deepcopy(observation)
+            if observation.get('review_products') and '_mission' in goal:
+                saved = goal['_mission'].setdefault('review_products', {})
+                for product in observation['review_products']:
+                    saved[fingerprint(product)] = deepcopy(product)
             state = observation['state']
             review_resume = (resume_limited and '_mission' in goal and task['state'] == 'resume_requested'
                              and task['delegation']['requested_control'] == 'resume' and state in {'paused', 'waiting'})
