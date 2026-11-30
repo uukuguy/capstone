@@ -8766,3 +8766,6 @@ check passed. No CI, integration or remote deployment performed.
 - d5094671：补验暂存材料路径与精简上下文门禁，提交 #395 复验。
 - bf7b5440：记录 Worker 槽位和存储扫描实测结果，#397 合入 dev 6703d573。
 - 4c0f7485：#395 合入 dev，重建 local-dev，显式清空上传材料后通过历史产物读取验收。
+- 07c301f0：#398 原会话历史产物核验记录合入 dev 1a8f8fc7。
+- 54eb3d65：#399 同步本机部署来源与控制图，合入 dev aafb0127。
+- bfecb403：#400 修复复制期间配额重复计数，合入 dev 331ce048。

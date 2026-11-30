@@ -78,7 +78,7 @@ Goal 验收原始记录在本机 `runs/review-remediation-20261130/dev-cb2d07e6/
 
 **最终验收。** local-dev 会话 `thr_9aecd047210808702c23` 的 Mission `goal_30eaabe2e2b564de315e6ad55ad656d4` 达到 `delivered / satisfied`。覆盖核查、单日窗口核实、结论交付三个子任务均达到 `verified`。主会话已给出可见结论。最终子任务的 29 份产物均从成果接口下载并核对了大小和 SHA-256。单日没有可读实测来源，21 个滚动窗口均无法判定。177 天的范围尚未逐日扫描。
 
-末步复核曾因产物引用未获准而暂停。验收人员显式恢复子 Goal 后，仅重试复核，子 Goal 以两次执行达到 `completed`。这次会话使用修复前的运行时。两条人工决定原文均能在主会话的命令及执行记录中逐字核对。子任务的决定文件只取得委派转述，尚需验证原文引用随委派传递。
+末步复核曾因产物引用未获准而暂停。验收人员显式恢复子 Goal 后，仅重试复核，子 Goal 以两次执行达到 `completed`。这次会话使用修复前的运行时。两条人工决定原文均能在主会话的命令及执行记录中逐字核对，子任务的决定文件只取得委派转述。后续 D-07 复测在原会话和新会话均核对了交付物中的决定原文，包括双空格和换行，详见上文“Mission 显式恢复复测”。
 
 Goal 共派发 6 条 Instruction。末步复核曾进入 `goal_review_unavailable`，显式重试复核后达到 `completed`，未重跑取数。通过成果下载接口核对了结论正文、过程 JSON、96 行 CSV 和决定记录的 SHA-256。四项指标各缺失 1440/1440，六个四小时段均无法判定。末次执行工作区缺少结论文件副本；已从原任务的成果接口取回该文件。该验收只覆盖单站、缺数及两次人工决策。
 
@@ -225,7 +225,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - Worker 槽位异常已由 `593bc574` 记录类型，并在同批完成后统一退避。dev `8eb91f0b` 复跑 `test_thread_worker_capacity.py` 共 10 项通过，覆盖并行执行、空闲等待、锁竞争后的重试及异常类型可见性。唤醒后仍会按空闲槽位数提交领取操作；高并发下的数据库开销待测量。
    - Thread worker 准备失败路径已复核至 dev `f003cad0`。调用方传入错误码及原异常，`_preparation_failure` 统一构造并提交包含回答、阶段及错误来源的终态记录。原评审所指的未使用局部 payload 已移除。
-   - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。
+   - Native worker 的策略文件并发覆盖项已由 PR #345 修复。dev `331ce048` 上复跑 `test_native_session_profile.py` 共 19 项通过。其中 4 个线程交错发布两种策略 16 次，最终得到两个按摘要命名的文件，各次返回路径的内容均与请求一致，目录内无临时文件。
+   - PR #400 已合入 dev `331ce048`。复制产物时，临时文件与预留空间原会重复计入配额。回归验证复制 2 MiB 文件期间恰好用满额度的观测写入成功，再增加 1 字节即拒绝。全目录扫描开销另行核查。
    - Kernel 的 `_safe_failure()` 已在 `e8e94921` 删除重复分支。dev `f003cad0` 保留单一返回路径，公开错误使用异常类型和固定说明。
 5. **限流、配额、弱令牌与有副作用 GET**
    - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
