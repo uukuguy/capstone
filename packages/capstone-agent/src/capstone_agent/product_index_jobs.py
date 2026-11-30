@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from .thread_products import checked_ref
@@ -35,7 +35,7 @@ class ProductIndexJobs:
         self.dsn = dsn
 
     def _connect(self):
-        return psycopg.connect(self.dsn, row_factory=dict_row)
+        return psycopg.Connection[DictRow].connect(self.dsn, row_factory=dict_row)
 
     def initialize(self):
         with self._connect() as connection:

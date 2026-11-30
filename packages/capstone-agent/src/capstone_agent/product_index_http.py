@@ -11,15 +11,15 @@ from .thread_protocol import ThreadProtocolError
 
 
 def register_product_index_routes(app, *, service, authorize, wake_worker=None):
-    def wake(thread_id):
+    def wake(callback, thread_id):
         try:
-            wake_worker(thread_id)
+            callback(thread_id)
         except Exception:
             logging.getLogger(__name__).warning('Product index worker wake failed')
 
     def schedule(result, thread_id, background):
         if wake_worker is not None and result['state'] in {'queued', 'running'}:
-            background.add_task(wake, thread_id)
+            background.add_task(wake, wake_worker, thread_id)
         return result
 
     async def invoke(method, *args, **kwargs):

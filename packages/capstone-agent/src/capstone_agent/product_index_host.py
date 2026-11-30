@@ -6,7 +6,7 @@ import os
 import uuid
 
 from .product_index_jobs import ProductIndexJobs
-from .product_index_service import ProductIndexService
+from .product_index_service import ProductIndexService, validate_index_budgets
 
 
 def configured_product_indexes(environ, threads, objects):
@@ -25,14 +25,14 @@ def configured_product_indexes(environ, threads, objects):
             raise ValueError('index configuration too large')
         budgets = json.loads(raw, object_pairs_hook=unique)
         # Validate before touching the database or object store.
-        service = ProductIndexService(threads, objects, None, budgets=budgets)
+        validate_index_budgets(budgets)
     except (ValueError, TypeError, RecursionError):
         raise ValueError('invalid product index configuration') from None
     if threads is None or objects is None:
         raise ValueError('product index storage is required')
     jobs = ProductIndexJobs(threads.dsn)
     jobs.initialize()
-    service.jobs = jobs
+    service = ProductIndexService(threads, objects, jobs, budgets=budgets)
     threads.set_product_index_service(service)
     return service
 
