@@ -79,6 +79,40 @@ def test_resume_cannot_bypass_limits_or_terminal_state(goal, patch):
                      'resume_goal', {}, now=datetime(2026, 11, 16, tzinfo=timezone.utc))
 
 
+def test_explicit_resume_limits_preserve_consumed_attempts(goal):
+    from capstone_agent.goal_mode import control_goal
+    now = datetime(2026, 11, 16, tzinfo=timezone.utc)
+    original = {**goal, 'state': 'paused', 'reason': 'attempt_budget_exhausted',
+                'attempts_admitted': 4, 'deadline_at': '2000-01-01T00:00:00Z'}
+    extension = {'max_attempts': 6, 'deadline_at': '2099-01-01T00:00:00Z'}
+    resumed = control_goal(original, 'resume_goal', extension, now=now)
+    assert resumed['state'] == 'ready'
+    assert resumed['attempts_admitted'] == 4 and resumed['max_attempts'] == 6
+    assert resumed['generation'] == original['generation']
+    for payload in ({'max_attempts': 6}, {'deadline_at': extension['deadline_at']},
+                    {**extension, 'attempts_admitted': 0}):
+        with pytest.raises(ValueError):
+            control_goal(original, 'resume_goal', payload, now=now)
+
+
+def test_limit_extension_through_command_service_is_idempotent(goal):
+    snapshot = saved_work()
+    work = {**snapshot.works[0], 'goal_mode': {**goal, 'state': 'paused',
+            'reason': 'attempt_budget_exhausted', 'attempts_admitted': goal['max_attempts']},
+            'goal_plan_pending': True}
+    store = InMemoryThreadService(replace(snapshot, works=(work,)))
+    command = {'schema': 'capstone-command/2', 'command_id': 'cmd_extend_goal',
+        'idempotency_key': 'key_extend_goal', 'thread_id': snapshot.thread_id,
+        'kind': 'resume_goal', 'target': {'kind': 'work', 'id': work['work_id'],
+        'expected_revision': work['revision']}, 'payload': {'max_attempts': 6}}
+    receipt = store.submit_command(command)
+    assert receipt.status == 'accepted' and store.submit_command(command) == receipt
+    revised = store.snapshot(snapshot.thread_id).works[0]
+    assert revised['goal_mode']['max_attempts'] == 6
+    assert revised['goal_mode']['attempts_admitted'] == goal['max_attempts']
+    assert revised['goal_mode']['state'] == 'ready' and revised['goal_plan_pending']
+
+
 def test_revision_invalidates_prior_generation_without_resetting_budget(goal):
     from capstone_agent.goal_mode import control_goal
     revised = control_goal({**goal, 'attempts_admitted': 2}, 'revise_goal_objective',

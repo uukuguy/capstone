@@ -65,7 +65,11 @@ def control_goal(value: object, command: str, payload: dict, *, now: datetime) -
                     generation=goal['generation'] + 1,
                     state='paused', reason='objective_revised')
     else:
-        if payload:
+        if command == 'resume_goal':
+            if set(payload) - {'max_attempts', 'deadline_at'}:
+                raise ValueError('invalid goal resume payload')
+            goal = parse_goal_mode({**goal, **payload})
+        elif payload:
             raise ValueError('goal control payload must be empty')
         if command == 'pause_goal':
             goal.update(state='paused', reason='user_pause')

@@ -17,6 +17,9 @@ describe('goal mode protocol',()=>{
   })
   it('routes explicit Goal pause, resume and revision independently of starting a new Goal',()=>{
     expect(goalControlFromInput('/goal resume')).toEqual({kind:'resume_goal',payload:{}})
+    expect(goalControlFromInput('/goal resume --max-attempts 12 --deadline 2099-01-01T00:00:00Z')).toEqual({
+      kind:'resume_goal',payload:{max_attempts:12,deadline_at:'2099-01-01T00:00:00.000Z'}})
+    expect(()=>goalControlFromInput('/goal resume --max-attempts 0')).toThrow()
     expect(goalControlFromInput('/goal pause')).toEqual({kind:'pause_goal',payload:{}})
     expect(goalControlFromInput('/goal revise 仅使用已批准的样本')).toEqual({
       kind:'revise_goal_objective',payload:{objective:'仅使用已批准的样本'},
