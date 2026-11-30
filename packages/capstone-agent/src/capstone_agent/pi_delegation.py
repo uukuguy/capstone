@@ -531,8 +531,9 @@ class HttpGeneralPiExecutor:
         if cast(Mapping, self._capability).get('gateway_connections') is True:
             return self.control_gateway_connections('reload', {})
 
-    def thread_gateway_publication(self, binding=None, *, refresh=False):
-        return self.control_gateway_connections('publication', {'binding': binding, 'refresh': refresh})
+    def thread_gateway_publication(self, binding=None, *, refresh=False, cached_only=False):
+        return self.control_gateway_connections('publication', {'binding': binding, 'refresh': refresh,
+            **({'cached_only': True} if cached_only else {})})
 
     def debug_observation(self, binding, workspace, investigation_id, operation, query):
         return self._call('POST', '/gateway-connections/debug-observation',
