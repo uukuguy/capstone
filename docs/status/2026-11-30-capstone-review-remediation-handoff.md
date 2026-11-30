@@ -230,8 +230,10 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #530 合入 dev `f63f1e49`。托管开放工作台可读取执行器生效的外网策略，修改全局策略需已有操作员凭证。本机手动开关保留。无权修改的客户端在 App 中看到只读状态。独立 PostgreSQL 下 192 项访问边界测试通过，App 定向测试及 TypeScript 检查通过。macOS 门禁通过。
    - local-dev 从 `f63f1e49` 重建。安装镜像内用合成执行器核对本机、云研发及用户试用配置，托管匿名写入返回 403，操作员写入通过。实际本地入口只读回执显示外网关闭、策略生效、允许本机手动修改。回执见 `runs/review-remediation-20261130/pr530-installed-policy.json` 与同目录 `pr530-live-policy.json`。本项未对托管部署执行验证。
 2. **跨工作区 IDOR 与 4 类全局共享状态**
+   - PR #532 合入 dev `e170a7dc`。托管匿名会话可选择已登记网关，选择仅进入当前 Thread 的绑定。全局网关管理操作要求操作员凭证，本机共享默认值行为保留。独立 PostgreSQL 上 225 项相关检查通过，macOS 访问边界门禁通过。工作区成员关系与全局读取范围仍待核实。
+   - local-dev 从 e170a7dc 重建就绪。安装镜像用合成注册表核对三个阶段配置。本机保留共享默认值行为，两种托管配置的匿名全局写入均返回 403，操作员写入均通过。回执见 `runs/review-remediation-20261130/pr532-installed-gateway.json`。远端阶段尚未执行本项验证。
    - **位置**：`packages/capstone-agent/src/capstone_agent/host_api.py:198`、`workspace_scope.py:20-28`、`gateway_connections_http.py:151-165,221`、`network_policy_http.py:24-45`、`grid_source_http.py:90-132`、`ledger.py:71-97`。
-   - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理（含 `POST /api/v1/threads/{id}/gateways/select` 改写全局默认网关）、`network-policy`、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。
+   - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理及 `network-policy` 的全局读取范围、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。
 3. **Native Pi 剩余沙箱与宿主机防线**
    - **位置**：`packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs:109-127`、`packages/capstone-agent/src/capstone_agent/general_pi_server.py:2621-2622`。
    - **问题**：`tool-composition-worker.mjs` 在 fork 出的 Node 子进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文）；原评审认为禁用 `bash` 时仍会暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。

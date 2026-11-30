@@ -1478,4 +1478,6 @@ the local default selection workflow.
 - [x] Check deployment permission before any global gateway management call.
 - [x] Keep Thread selection available, and change the shared default only
   for callers who can manage the registry.
-- [ ] Verify the access gate and the installed local admission paths.
+- [x] Verify the access gate and installed local admission paths. Merge
+  `e170a7dc` passed the macOS gate. The local image passed all three stage
+  configurations with a synthetic registry.
