@@ -422,6 +422,14 @@ local-dev 从 `6a3db10b` 重建并就绪，API 与三类 Worker 共用镜像 `68
 
 重建后子 Goal 的已完成尝试保留，下一尝试在执行前报告 `mission_equipment_changed`。Mission 在修订 24 转为暂停。对照保存的执行绑定确认执行器版本变更，网关投影同时存在连接与会话字段差异。现有恢复入口检查期限和执行次数，再提交原绑定，没有在提交前告知设备摘要变化。恢复验收需验证组织者收到具体原因并可使用现行注册设备重新派发，原任务证据须可回读。
 
+PR #553 合入 dev `55a77d07`，macOS 委派门禁通过，耗时 3 分 57 秒。子 Goal 恢复时刷新一次网关目录，使用同一份目录完成校验和入队。目录或执行器版本变化时，恢复交回组织者复核。独立 PostgreSQL 通过六项恢复场景；安装镜像的合成探针验证设备变化时无新尝试且重放回执一致。
+
+local-dev 从 `55a77d07` 重建就绪，API 和三类 Worker 共用镜像 `ec73771e53bf`。张河湾 Mission 的真实恢复先触发子 Goal 配额限制。组织者复核后保存计划修订 6，实际启动新子 Goal。原九份产物保留并逐份通过摘要校验；新子 Goal 已发布三份通过摘要校验的文件。恢复阶段回执见本机 `runs/review-remediation-20261130/pr553-acceptance-summary.md` 与同目录的 Mission 回执。
+
+后续回读确认张河湾 Mission 在修订 98 到达 `delivered`，采用第 6 版计划。三个替换后的阶段均完成验证，五项交付标准均达成。独立核验复查了网关目录和目标窗口。目录缺少 2026 年分区，目标窗口查询未取得有效样本，业务结论为数据不足，待核实。
+
+最终交付包括 HTML、Markdown、JSON 和四张 CSV 表。七份文件的下载字节数与 SHA-256 均与发布回执一致。本机产物在 `runs/review-remediation-20261130/mission-open-planning-final/`，终态审计在同级的 `mission-open-planning-delivery-audit.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
