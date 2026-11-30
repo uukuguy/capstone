@@ -8764,3 +8764,5 @@ check passed. No CI, integration or remote deployment performed.
 - d0a929f3：核验全国缺口更正报告并核销两项过期评审结论。
 - 8eb91f0b：#396 合入 dev；复跑 Worker 槽位测试 10 项通过，确认存储写入随目录规模变慢。
 - d5094671：补验暂存材料路径与精简上下文门禁，提交 #395 复验。
+- bf7b5440：记录 Worker 槽位和存储扫描实测结果，#397 合入 dev 6703d573。
+- 4c0f7485：#395 合入 dev，重建 local-dev，显式清空上传材料后通过历史产物读取验收。
