@@ -77,6 +77,9 @@ class PostgresStore:
             connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_goals (
                 workspace text NOT NULL, goal_id text NOT NULL,
                 document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id))''')
+            connection.execute("""CREATE INDEX IF NOT EXISTS capstone_control_mission_origin_idx
+                ON capstone_control_goals (workspace, (document#>>'{_mission,origin,thread_id}'), goal_id)
+                WHERE document#>>'{_mission,origin,thread_id}' IS NOT NULL""")
             connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_events (
                 workspace text NOT NULL, goal_id text NOT NULL, sequence bigint NOT NULL,
                 document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id, sequence),
