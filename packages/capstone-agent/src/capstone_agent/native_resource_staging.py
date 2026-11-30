@@ -94,12 +94,12 @@ class NativeResourceStaging:
                 temporary.replace(chunk_file)
             count = (resource['size_bytes'] + chunk_bytes - 1) // chunk_bytes
             ready = directory / 'ready'
-            received = list(range(count)) if ready.exists() else sorted(int(p.stem) for p in directory.glob('*.part'))
             operation = value['operation']
             if operation == 'unavailable':
                 (directory/'unavailable').write_text('resource_unavailable')
                 return {'resource_id':resource['resource_id'],'available':False}
             if operation == 'status':
+                received = list(range(count)) if ready.exists() else sorted(int(p.stem) for p in directory.glob('*.part'))
                 return {'resource_id': resource['resource_id'], 'chunk_bytes': chunk_bytes, 'received_parts': received}
             if operation == 'part':
                 index = value['index']
@@ -126,6 +126,7 @@ class NativeResourceStaging:
             if operation != 'complete':
                 raise ValueError('invalid staging operation')
             if not ready.exists():
+                received = sorted(int(p.stem) for p in directory.glob('*.part'))
                 if received != list(range(count)):
                     raise ValueError('resource staging is incomplete')
                 digest = sha256()
