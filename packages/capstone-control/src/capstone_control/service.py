@@ -260,9 +260,18 @@ class ControlService:
                 # acknowledgement. Its sequence belongs to the old child.
                 old = None
             if old is not None and observation['sequence'] <= old['sequence']:
-                if observation['sequence'] == old['sequence'] and observation != old:
+                if observation['sequence'] < old['sequence']:
+                    return goal, public(goal)
+                # Older Missions kept a paused child in the reconciliation queue.
+                legacy_pause = ('_mission' in goal and goal['reason'] == 'agent_paused'
+                                and goal['state'] == task['state'] == 'waiting' and task['mode'] == 'goal'
+                                and old['state'] == observation['state'] == 'paused'
+                                and old['delivery'] is None and observation['delivery'] is None
+                                and task['delegation'].get('requested_control') is None)
+                if observation != old and not (legacy_pause and old['summary'] == 'goal_review_input_required'):
                     raise Conflict('observation sequence has different content')
-                return goal, public(goal)
+                if not legacy_pause:
+                    return goal, public(goal)
             accepts_recovery = (recovered and observation['state'] == 'completed'
                                 and self._awaits_recovered_delivery(goal, task))
             if task['state'] not in {'running', 'waiting', 'resume_requested', 'revoke_requested'} and not accepts_recovery:
@@ -288,9 +297,10 @@ class ControlService:
                 task['state'] = 'failed' if state == 'failed' else 'blocked'
                 goal.update(state='paused', reason='delegation_' + state)
             elif state in {'waiting', 'paused'}:
-                task['state'] = 'waiting'
+                handed_back = state == 'paused' and '_mission' in goal and task['mode'] == 'goal'
+                task['state'] = 'paused' if handed_back else 'waiting'
                 task['delegation']['requested_control'] = None
-                goal.update(state='waiting', reason='agent_' + state)
+                goal.update(state=task['state'], reason='agent_' + state)
             elif state == 'running':
                 task['state'] = 'running'
                 task['delegation']['requested_control'] = None
