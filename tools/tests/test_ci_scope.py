@@ -237,6 +237,16 @@ ADAPTIVE_PATHS = [
 ]
 
 
+def test_thread_validation_gate_preserves_product_and_release_scope():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = ['validation/thread/m11_session.py', 'validation/test_m11_session.py',
+             'tools/ci_scope.py', '.github/workflows/verify.yml']
+    assert classify_changes(paths) == 'thread-validation'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/thread_service.py']) == 'product'
+
+
 def test_adaptive_agent_selects_complete_owned_consumers_and_keeps_release_gate():
     assert classify(ADAPTIVE_PATHS) == 'adaptive-agent'
     assert classify(ADAPTIVE_PATHS, target='main') == 'release'

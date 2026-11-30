@@ -60,6 +60,8 @@ def wait_attempt(session: HttpThreadSession, attempt_id: str, context_id: str,
 def _check_attempt(snapshot: ThreadSnapshot, events: tuple[EventEnvelope, ...], *,
                    attempt_id: str, family: str) -> dict[str, object]:
     model = snapshot.active_model_context
+    if model is None:
+        raise ValueError("validation_active_model_missing")
     completed = next(event for event in events if event.event_type == "attempt_completed")
     result_refs = completed.payload.get("result_refs")
     evidence_refs = completed.payload.get("evidence_refs")
@@ -120,7 +122,7 @@ def run_matrix(session: HttpThreadSession) -> list[dict[str, object]]:
             raise ValueError("validation_attempt_target_missing")
         attempt_id = receipt.target["attempt_id"]
         active = session.snapshot().active_model_context
-        if active.model_id != MODELS[family] or active.implementation_family != family:
+        if active is None or active.model_id != MODELS[family] or active.implementation_family != family:
             raise ValueError("validation_active_model_mismatch")
         events = wait_attempt(session, attempt_id, active.id, active.selection_revision,
                               after=before.last_event_seq, require_topology=family == "pypsa")

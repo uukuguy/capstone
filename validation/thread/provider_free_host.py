@@ -23,6 +23,7 @@ from capstone_agent.thread_service import InMemoryThreadService
 from capstone_agent.thread_protocol import ThreadSnapshot
 from capstone_agent.thread_worker import run_pending_attempt
 from capstone_agent.session import WorkerRegistry
+from capstone_agent.workspace_scope import DEFAULT_WORKSPACE, workspace_name as normalize_workspace_name
 from capstone_model_capability_spi import ModelCapabilitySelection
 
 from .http_runner import HttpThreadSession
@@ -46,11 +47,13 @@ class _BootstrapService(InMemoryThreadService):
             "last_event_seq": 0, "base_event_seq": 0,
         }))
 
-    def create_thread(self, snapshot):
+    def create_thread(self, snapshot: ThreadSnapshot, *, workspace_name: str = DEFAULT_WORKSPACE) -> ThreadSnapshot:
+        name = normalize_workspace_name(workspace_name)
         with self._lock:
             if self._snapshot.thread_id != "thr_bootstrap":
                 raise ValueError("in-memory provider-free host already has a thread")
             self._snapshot = snapshot
+            self._workspace_name = name
             return snapshot
 
 

@@ -64,7 +64,7 @@ def test_m11_uses_real_hosted_authority_without_provider(monkeypatch, tmp_path: 
     def forbidden(*args, **kwargs):
         raise AssertionError("Provider construction must not run")
 
-    for name in ("resolve_llm", "build_runtime_host", "PreparedKernelPiRpcSessionBuilder"):
+    for name in ("resolve_harness_llm", "resolve_recognition_llm", "build_runtime_host", "PreparedKernelPiRpcSessionBuilder"):
         monkeypatch.setattr(hosted, name, forbidden)
     factory = getattr(hosted, f"build_registered_{family}_thread_application")
     monkeypatch.setattr(ProviderFreeThreadHost, "_build_assembly", lambda self: factory())
@@ -76,7 +76,7 @@ def test_m11_uses_real_hosted_authority_without_provider(monkeypatch, tmp_path: 
             snapshot = session.snapshot()
             assert snapshot.active_model_context.id == initial.active_model_context.id
             events = session.events().events
-            assert events[-1].event_type != "attempt_failed", [event.to_document() for event in events]
+            assert events[-1].event_type != "attempt_failed", events[-1].payload
             assert any(event.event_type == "attempt_completed" for event in events)
             assert snapshot.result_projections
         if family == "pypsa":
