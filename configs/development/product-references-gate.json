@@ -14,6 +14,8 @@
     "compose.yaml",
     "configs/development/product-references-gate.json",
     "packages/capstone-agent/pyproject.toml",
+    "packages/capstone-agent/src/capstone_agent/artifacts.py",
+    "packages/capstone-agent/tests/test_artifacts.py",
     "packages/capstone-agent/src/capstone_agent/cli.py",
     "packages/capstone-agent/src/capstone_agent/host_api.py",
     "packages/capstone-agent/src/capstone_agent/product_block_identity.py",

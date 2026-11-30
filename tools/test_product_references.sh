@@ -11,6 +11,7 @@ uv run --project packages/capstone-agent pytest \
   packages/capstone-agent/tests/test_product_index_process.py \
   packages/capstone-agent/tests/test_product_index_reader.py \
   packages/capstone-agent/tests/test_product_index_worker.py \
+  packages/capstone-agent/tests/test_artifacts.py \
   packages/capstone-agent/tests/test_product_index_service.py \
   packages/capstone-agent/tests/test_thread_products.py \
   packages/capstone-agent/tests/test_thread_input.py \
