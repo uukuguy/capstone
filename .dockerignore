@@ -14,6 +14,7 @@ README*
 deploy/cloud-run
 deploy/railway
 packages/capstone-app
+packages/pi-grid-tools
 packages/trajectory-workbench
 .venv
 **/.venv
