@@ -538,24 +538,24 @@ def _prepare_terminal_transition(
                     work_payload['work'] = work
                 works.append(work)
             updated = replace(updated, works=tuple(works))
-    if phase == 'completed' and claim.task_context is not None and 'goal_proposal' not in payload:
+    if phase in ('completed', 'failed') and claim.task_context is not None and 'goal_proposal' not in payload:
         work_id = claim.task_context.binding.work_id
         original = next((work for work in snapshot.works if work['work_id'] == work_id), None)
         answer = payload.get('answer')
-        if (original and original.get('goal_followup') and 'goal_step_review' in original
-                and isinstance(answer, str) and answer.strip()):
+        if original and original.get('goal_followup') and 'goal_step_review' in original:
             work = next(item for item in updated.works if item['work_id'] == work_id)
             review = dict(work['goal_step_review'])
             followups = review.get('followups', [])
             review['followups'] = [*followups[-3:], {
-                'instruction': claim.instruction[:1024], 'answer': answer[:2048],
+                'instruction': claim.instruction[:1024], 'answer': answer[:2048] if isinstance(answer, str) else '',
+                **({'failed': True} if phase == 'failed' else {}),
                 'attempt_id': claim.attempt.attempt_id,
                 'product_refs': list(saved_product_refs[:64]),
             }]
             review['product_refs'] = list(dict.fromkeys([
                 *saved_product_refs, *review['product_refs']]))[:64]
             work['goal_step_review'] = review
-        if (original and 'goal_plan' in original and 'pending_goal_control' not in original
+        if (phase == 'completed' and original and 'goal_plan' in original and 'pending_goal_control' not in original
                 and not original.get('goal_followup')
                 and isinstance(answer, str) and answer.strip()):
             from .structural_context import checked_authority_references

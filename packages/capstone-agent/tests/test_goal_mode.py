@@ -619,7 +619,8 @@ def test_legacy_commands_cannot_bypass_goal_control(goal, kind):
 
 
 @pytest.mark.parametrize('storage', ['memory', 'postgres'])
-def test_send_new_instruction_while_goal_review_is_paused(storage, request):
+@pytest.mark.parametrize('phase', ['completed', 'failed'])
+def test_send_new_instruction_while_goal_review_is_paused(storage, phase, request):
     from dataclasses import replace
     from test_enterprise_normal_chat import native_executor
     from test_thread_postgres import _snapshot
@@ -661,12 +662,15 @@ def test_send_new_instruction_while_goal_review_is_paused(storage, request):
     assert followup.instruction == instructions
     assert followup.task_context.binding == first.task_context.binding
     assert any(message['content'] == 'Initial findings' for message in followup.conversation_context.messages)
-    store.finish_attempt(followup, phase='completed', payload={'answer': 'New report and slides'})
+    answer = 'New report and slides' if phase == 'completed' else 'Report generation interrupted'
+    store.finish_attempt(followup, phase=phase, payload={'answer': answer})
     final, = store.snapshot(thread_id).works
     assert final['goal_mode'] == paused['goal_mode']
     assert final['goal_plan'] == paused['goal_plan']
     assert final['goal_step_review']['attempt_id'] == paused['goal_step_review']['attempt_id']
-    assert final['goal_step_review']['followups'][-1]['answer'] == 'New report and slides'
+    assert final['goal_step_review']['followups'][-1]['answer'] == answer
+    if phase == 'failed':
+        assert final['goal_step_review']['followups'][-1]['failed']
     resume = command(store, thread_id, 'resume_goal', 'resume_after_followup',
         work_id=final['work_id'], revision=final['revision'])
     assert store.submit_command(resume).status == 'accepted'
