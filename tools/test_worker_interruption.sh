@@ -14,6 +14,7 @@ uv run --project packages/capstone-agent pytest \
   packages/capstone-agent/tests/test_enterprise_context.py \
   packages/capstone-agent/tests/test_thread_attempts.py \
   packages/capstone-agent/tests/test_attempt_lease_deadline.py \
+  packages/capstone-agent/tests/test_intent_decision_persistence.py \
   packages/capstone-agent/tests/test_attempt_failure_delivery.py \
   packages/capstone-agent/tests/test_artifact_transfer_recovery.py \
   packages/capstone-agent/tests/test_harness.py \
