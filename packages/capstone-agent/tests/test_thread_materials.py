@@ -4,14 +4,42 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from capstone_agent.artifacts import MemoryObjectStore
+from capstone_agent.continuation_resources import resource_reader_for
 from capstone_agent.thread_materials import upload_material, remove_material, material_page, register_material_routes
 from test_enterprise_normal_chat import chat_store, native_executor
 from test_thread_postgres import postgres_thread_service
 from test_thread_work_execution import command
 
 
+def test_material_reference_admission_does_not_read_objects(chat_store):
+    store, thread = chat_store
+
+    class Store(MemoryObjectStore):
+        reads = []
+
+        def get(self, key, limit):
+            self.reads.append(key)
+            return super().get(key, limit)
+
+    objects = Store()
+    store.set_native_executor(native_executor())
+    store.set_material_store(objects)
+    content = b'item,value\nA,42\n'
+    material = upload_material(store, objects, thread, 'facts.csv', content)
+    objects.reads.clear()
+    receipt = store.submit_command(command(store, thread, 'send_message', 'material_ref',
+        payload={'text': 'Read the uploaded CSV', 'material_refs': [material['material_id']]}))
+    assert receipt.status == 'accepted'
+    assert objects.reads == []
+    claim = store.claim_attempt('material-reader', 30, 'native')
+    assert not claim.submission.get('_materials')
+    manifest, = claim.submission['_resource_manifests']
+    assert manifest['sha256'] == material['sha256']
+    remove_material(store, thread, material['material_id'])
+    assert b''.join(resource_reader_for(store, claim)(manifest)) == content
+
+
 def test_multi_megabyte_csvs_reach_native_context_without_truncation(chat_store):
-    import base64
     from capstone_agent.native_task_context import native_context_for
     store, thread_id = chat_store
     objects = MemoryObjectStore()
@@ -25,8 +53,31 @@ def test_multi_megabyte_csvs_reach_native_context_without_truncation(chat_store)
     assert receipt.status == 'accepted'
     claim = store.claim_attempt('large_materials', 30, 'native')
     context = native_context_for(claim, claim.submission['_native_execution'])
-    assert len(context['materials']) == 3
-    assert all(base64.b64decode(item['content_base64']) == data for item in context['materials'])
+    assert not context.get('materials')
+    manifests = context['resource_manifests']
+    assert len(manifests) == 3
+    read = resource_reader_for(store, claim)
+    assert all(b''.join(read(item)) == data for item in manifests)
+
+
+def test_legacy_material_snapshot_still_builds_native_context(chat_store):
+    from base64 import b64encode
+    from dataclasses import replace
+    from capstone_agent.native_task_context import native_context_for
+
+    store, thread = chat_store
+    objects = MemoryObjectStore()
+    store.set_material_store(objects)
+    store.set_native_executor(native_executor())
+    data = b'legacy material'
+    material = upload_material(store, objects, thread, 'legacy.txt', data)
+    receipt = store.submit_command(command(store, thread, 'send_message', 'legacy_material',
+        payload={'text': 'Replay', 'material_refs': []}))
+    assert receipt.status == 'accepted'
+    claim = store.claim_attempt('legacy-material', 30, 'native')
+    saved = {**material, 'content_base64': b64encode(data).decode('ascii')}
+    legacy = replace(claim, submission={**claim.submission, '_materials': [saved]})
+    assert native_context_for(legacy, legacy.submission['_native_execution'])['materials'] == [saved]
 
 
 def test_material_total_budget_still_rejects_before_persistence(chat_store):
@@ -261,11 +312,12 @@ def test_utf8_generated_document_is_frozen_as_readonly_material(chat_store, name
     receipt = store.submit_command(command(store, thread_id, 'send_message', 'text_document', payload={'text': 'Read this document'}))
     assert receipt.status == 'accepted'
     claim = store.claim_attempt('documents', 30, 'native')
-    import base64
-    assert base64.b64decode(claim.submission['_materials'][0]['content_base64']) == b'<text>Actual saved bytes</text>'
     from capstone_agent.native_task_context import native_context_for
     context = native_context_for(claim, claim.submission['_native_execution'])
-    assert context['materials'] == list(claim.submission['_materials'])
+    assert not context.get('materials')
+    manifest, = context['resource_manifests']
+    assert manifest['file_name'] == name
+    assert b''.join(resource_reader_for(store, claim)(manifest)) == b'<text>Actual saved bytes</text>'
 
 
 def test_material_is_persistent_default_input_and_removal_preserves_frozen_claim(chat_store):
@@ -281,11 +333,11 @@ def test_material_is_persistent_default_input_and_removal_preserves_frozen_claim
     assert receipt.status == 'accepted'
     claim = store.claim_attempt('materials', 30, 'native')
     assert claim is not None
-    accepted = claim.submission['_materials']
+    accepted = claim.submission['_material_sources']
     assert accepted[0]['material_id'] == material['material_id']
     remove_material(store, thread_id, material['material_id'])
     assert material_page(store, thread_id)['materials'] == []
-    assert claim.submission['_materials'] == accepted
+    assert claim.submission['_material_sources'] == accepted
     store.finish_attempt(claim, phase='failed', payload={'error_code': 'fixture_done'})
     work = store.snapshot(thread_id).works[0]
     assert store.submit_command(command(store, thread_id, 'send_message', 'material_next',
@@ -337,34 +389,31 @@ def test_foreign_material_ref_rejects_before_work_or_pending_selection_changes(c
     assert store.snapshot(thread_id).current_attempt is None
 
 
-def test_implicit_material_failure_keeps_other_materials_and_diagnostic(chat_store):
-    from capstone_agent.thread_materials import freeze_material_submission
+def test_missing_material_does_not_block_reading_other_admitted_materials(chat_store):
+    from capstone_agent.continuation_resources import ContinuationResourceUnavailable
 
     store, thread_id = chat_store
     objects = MemoryObjectStore()
     store.set_material_store(objects)
+    store.set_native_executor(native_executor())
     good = upload_material(store, objects, thread_id, 'good.txt', b'good')
     bad = upload_material(store, objects, thread_id, 'bad.txt', b'bad')
-    original_get = objects.get
-
-    def read(key, limit):
-        if bad['material_id'] in key:
-            raise OSError('unavailable')
-        return original_get(key, limit)
-
-    objects.get = read
-    submission, rejection = freeze_material_submission(store, store.snapshot(thread_id), {}, {})
-    assert rejection is None
-    assert [item['material_id'] for item in submission['_materials']] == [good['material_id']]
-    assert 'bad.txt' in submission['_material_notices'][0]
-    submission, rejection = freeze_material_submission(store, store.snapshot(thread_id),
-        {'material_refs': [bad['material_id'], good['material_id']]}, {})
-    assert rejection is None
-    assert submission['material_refs'] == [good['material_id']]
-    assert 'bad.txt' in submission['_material_notices'][0]
-    _, rejection = freeze_material_submission(store, store.snapshot(thread_id),
-                                               {'material_refs': [bad['material_id']]}, {})
-    assert rejection == 'material_unavailable'
+    receipt = store.submit_command(command(store, thread_id, 'send_message', 'material_access',
+        payload={'text': 'Read both', 'material_refs': [bad['material_id'], good['material_id']]}))
+    assert receipt.status == 'accepted'
+    claim = store.claim_attempt('materials', 30, 'native')
+    bad_manifest, good_manifest = claim.submission['_resource_manifests']
+    bad_key = next(key for key in objects.contents if bad['material_id'] in key)
+    objects.contents[bad_key] = b'BAD'
+    read = resource_reader_for(store, claim)
+    with pytest.raises(ValueError, match='identity changed'):
+        b''.join(read(bad_manifest))
+    del objects.contents[bad_key]
+    with pytest.raises(ContinuationResourceUnavailable):
+        b''.join(read(bad_manifest))
+    with pytest.raises(ValueError, match='not admitted'):
+        b''.join(read({**good_manifest, 'sha256': 'a' * 64}))
+    assert b''.join(read(good_manifest)) == b'good'
 
 
 @pytest.mark.parametrize('corrupt', [False, True])

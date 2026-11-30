@@ -11,6 +11,7 @@ uv run --project packages/capstone-agent pytest \
   packages/capstone-agent/tests/test_native_resource_references.py \
   packages/capstone-agent/tests/test_native_resource_staging.py \
   packages/capstone-agent/tests/test_thread_resources.py \
+  packages/capstone-agent/tests/test_thread_materials.py \
   packages/capstone-agent/tests/test_general_pi_server.py \
   packages/capstone-agent/tests/test_pi_delegation.py \
   packages/capstone-agent/tests/test_application_capacity.py \

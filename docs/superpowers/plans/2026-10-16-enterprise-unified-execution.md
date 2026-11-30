@@ -1339,3 +1339,27 @@ receipt is `runs/review-remediation-20261130/dev-4e97b5af-upload-completion-conc
 Next implement the durable operation contract and its competing-claim tests.
 The Native artifact streaming delivery is tracked separately in
 [the review evidence](../../status/2026-11-30-capstone-review-remediation-handoff.md).
+
+### 2026-11-30 Legacy material references
+
+Owner capstone-agent. Branch `feat/thread-material-references` targets `dev`.
+The acceptance boundary is admission and Native access for already uploaded
+Thread materials. On `970ccb60`, an 8 MiB material generated an 11,184,812-byte
+Base64 field and read object storage under the Thread lock. Local evidence is
+in `runs/review-remediation-20261130/dev-970ccb60-inline-material-baseline.json`.
+
+1. Freeze the admitted Thread material identity, digest, size, and name.
+   Use a versioned resource manifest and retain its typed source in the
+   submission. Check explicit selection and ownership during admission.
+2. Use the existing Native read-only resource transport to open the exact
+   admitted object. Derive the object key from the frozen identity and verify
+   the digest and size. Surface an unavailable source at read time. Keep the
+   legacy reader for already admitted Base64 snapshots.
+3. Verify memory and PostgreSQL admission with object reads disabled. Verify
+   Native range and whole-file semantics as applicable, removal after
+   admission, damaged bytes, foreign references, and legacy snapshot replay.
+   Then verify a real Goal or Mission continuation against a saved material.
+
+Next implement descriptor admission and the exact reader in one candidate.
+Selected product Base64 compatibility is a separate consumer in the review
+record and remains open.
