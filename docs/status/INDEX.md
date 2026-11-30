@@ -1,6 +1,6 @@
 2026-11-30 local-dev 的后端与 App 来源、镜像及 Mission 重建回读结果见[环境台账](VERSION-CONTROL.md#环境台账)。
 
-中继租约、后台标签页及 SSE 帧修复的合入记录见[评审清单 P1](2026-11-30-capstone-review-remediation-handoff.md)。
+中继租约、后台标签页、SSE 帧修复及异步执行队列轮询的核销记录见[评审清单 P1](2026-11-30-capstone-review-remediation-handoff.md)。
 
 2026-11-30 原始评审、Goal 续行双存储复验、Mission 人工核对与 D-08 合成切片交付校验见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
 
