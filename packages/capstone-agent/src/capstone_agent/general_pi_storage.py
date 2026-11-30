@@ -42,6 +42,7 @@ class GeneralPiStorage:
         self.retention, self.max_receipts, self.max_bytes = retention_seconds, max_receipts, max_bytes
         self.lock = RLock()
         self._copy_reservations: dict[Path, int] = {}
+        self._sealed_sizes: dict[Path, tuple[tuple[int, int, int], int]] = {}
         for path in [root, *(root / name for name in ('records', 'observations', 'artifacts', 'captures'))]:
             path.mkdir(parents=True, mode=0o700, exist_ok=True)
             path.chmod(0o700)
@@ -50,16 +51,55 @@ class GeneralPiStorage:
     def _check_space(self, additional: int, check=lambda: None) -> None:
         """Called under the storage lock. Reservations cover active temporary files."""
         requested = additional + sum(self._copy_reservations.values())
-        for item in self.root.rglob('*'):
-            check()
-            if item not in self._copy_reservations and item.is_file():
-                requested += item.stat().st_size
+        for item in self.root.iterdir():
+            if item.name in ('artifacts', 'captures') and item.is_dir() and not item.is_symlink():
+                for folder in item.iterdir():
+                    check()
+                    if folder.is_dir() and not folder.is_symlink():
+                        requested += self._sealed_size(folder, check)
+                    elif folder.is_file():
+                        requested += folder.stat().st_size
+            else:
+                requested += self._scan_size(item, check)
         if requested > self.max_bytes:
             raise CapacityExceeded('native_storage_bytes', requested, self.max_bytes, 'persistence')
+
+    def _scan_size(self, path: Path, check) -> int:
+        check()
+        if path in self._copy_reservations:
+            return 0
+        if path.is_file():
+            return path.stat().st_size
+        if path.is_symlink() or not path.is_dir():
+            return 0
+        return sum(self._scan_size(item, check) for item in path.iterdir())
+
+    def _sealed_size(self, folder: Path, check) -> int:
+        # Published artifacts and capture manifests are immutable. Their directory
+        # changes whenever the host links or removes a published version.
+        info = folder.stat()
+        stamp = (info.st_dev, info.st_ino, info.st_ctime_ns)
+        cached = self._sealed_sizes.get(folder)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        total = 0
+        reusable = True
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                check()
+                if not entry.name.startswith('.') and entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+                else:
+                    total += self._scan_size(Path(entry.path), check)
+                    reusable = False
+        if reusable:
+            self._sealed_sizes[folder] = (stamp, total)
+        return total
 
     def _publish_copy(self, temporary: Path, target: Path) -> None:
         with self.lock:
             os.link(temporary, target)
+            self._sealed_sizes.pop(target.parent, None)
             self._copy_reservations[temporary] = 0
 
     def _release_copy(self, temporary: Path) -> None:
@@ -338,6 +378,7 @@ class GeneralPiStorage:
                     continue
                 # Deletion frees space before the compact record replaces full input.
                 for kind in ('observations', 'artifacts', 'captures'):
+                    self._sealed_sizes.pop(self.root / kind / path.stem, None)
                     shutil.rmtree(self.root / kind / path.stem, ignore_errors=True)
                 self._write(path, json.dumps({'request_hash': receipt['request_hash'],
                     'request': None, 'result': None, 'expired': True}).encode())
