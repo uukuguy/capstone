@@ -133,3 +133,12 @@ def test_saved_product_names_come_only_from_current_attempt_publications():
         {'attempt_id':'other','event_type':'native_artifact_published',
         'payload':{'artifact':{'artifact_id':'other','file_name':'foreign.md','source_status':'completed'}}}]
     assert set(published_goal_refs(events,'attempt_one'))=={'artifact_one','draft.md'}
+
+
+def test_goal_artifact_refs_distinguish_same_named_products():
+    from capstone_agent.goal_receipts import goal_artifact_refs
+
+    old = {'artifact_id': 'artifact_old', 'file_name': 'coverage.csv'}
+    new = {'artifact_id': 'artifact_new', 'file_name': 'coverage.csv'}
+    assert set(goal_artifact_refs([old, old])) == {'artifact_old', 'coverage.csv'}
+    assert set(goal_artifact_refs([old, new])) == {'artifact_old', 'artifact_new'}
