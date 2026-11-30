@@ -264,7 +264,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #471（dev `e0a7aefe`）已将幂等回执从活跃聚合迁至独立表，保留原回执的精确重放。迁移及真实 Mission 重放证据见下文。独立表保存历史完整回执，其长期存储成本仍待测量。
    - 在 local-dev `26810f79` 的只读事务中，独立表含 62 条回执，JSON 文本共 1,390,826 字节，表、索引和 TOAST 共占 737,280 字节。67 个聚合中仍有 63 个保存非空旧回执映射，共 600 条、7,774,790 字节回执文本。现行事务在该聚合下次写入时迁移旧映射。此抽样仅含本地单时点统计，长期增长和托管容量仍待验证。汇总回执在本机 `runs/review-remediation-20261130/control-operation-storage-*.txt`。
    - 同一数据库只读对照包含 12 条活跃聚合。去除旧回执后，JSON 文本从 566,169 字节降至 136,486 字节。两种查询各交替执行 120 次，测量包含查询、取回及客户端解码。中位数从 11.911 ms 降至 9.741 ms，P95 从 12.910 ms 降至 10.437 ms。其余字段逐项一致。样本见本机 `runs/review-remediation-20261130/control-operation-storage-read-latency.json`。
-   - PR #559 候选将旧回执从 PostgreSQL 单条和列表读结果中剔除。临时 PostgreSQL 上 123 项 Control 测试通过，其中特别核对读操作保留存储原样，后续写事务仍能迁移并精确重放。当前安装镜像复现了旧字段仍进入读结果，合入后需用同一安装探针复验。
+   - PR #559 合入 dev `f7277497`，macOS Control 专项通过。该变更将旧回执从 PostgreSQL 单条和列表读结果中剔除。临时 PostgreSQL 上 123 项 Control 测试通过，其中特别核对读操作保留存储原样，后续写事务仍能迁移并精确重放。local-dev 从该提交重建，API 和三类 Worker 共用镜像 `b82a07dadd15`。同一探针验证单条与列表读取剔除旧回执，数据库聚合保持原样。回执为本机 `runs/review-remediation-20261130/pr559-installed-control-projection.json`。
    - PR #507 合入 dev `14f5c278`。活跃队列使用固定状态谓词和部分索引。152 项定向检查和 macOS 门禁通过，覆盖分页、工作区及 Mission 筛选。在临时 PostgreSQL 14 中，含 20,000 个已结算 Goal 和 128 个活跃 Goal 的样本里，通用预备语句直接从新索引读取 128 个活跃 Goal。原查询过滤了 20,000 条记录。样本计划见本机 `runs/review-remediation-20261130/dev-6b60b230-control-active-prepared.log` 与 `runs/review-remediation-20261130/control-active-list-implementation-plan.log`。
 2. **GB 级企业资源剩余三道坎**
    - PR #516 合入 dev `970ccb60`。App 通过延迟完成请求登记持久操作，Native worker 独立执行分块校验，资源只有在发布事务通过后才可使用。并发登记复用操作，租约过期可接管，旧领取者不可发布。旧客户端的同步接口保留原回执。本机 41 项后端资源和 92 项 App 检查通过，macOS 门禁通过。正式报告仍使用 `ObjectStore.put_file` 流式写入。
