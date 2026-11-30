@@ -103,6 +103,32 @@ def test_event_page_before_first_recorded_event(stored):
         store.read_events(workspace, 'legacy', through=1)
 
 
+def test_active_list_index_and_filters(stored):
+    from psycopg.types.json import Jsonb
+
+    store, workspace = stored
+    with store.connect() as connection:
+        for goal_id, document in (
+            ('a', {'state': 'accepted'}),
+            ('b', {'state': 'ready'}),
+            ('c', {'state': 'waiting_review', '_mission': {}}),
+            ('d', {'state': 'paused'}),
+        ):
+            connection.execute('INSERT INTO capstone_control_goals VALUES (%s,%s,%s)',
+                               (workspace, goal_id, Jsonb(document)))
+        assert connection.execute(
+            "SELECT to_regclass('capstone_control_active_goal_idx') AS name"
+        ).fetchone()['name'] == 'capstone_control_active_goal_idx'
+
+    assert [item['state'] for item in store.list(workspace, active_only=True)] == ['ready', 'waiting_review']
+    assert [item['state'] for item in store.list(workspace, 1, active_only=True)] == ['ready']
+    assert [item['state'] for item in store.list(workspace, active_only=True, after='b')] == ['waiting_review']
+    assert [item['state'] for item in store.list(workspace, active_only=True, include_missions=False)] == ['ready']
+    assert [item['state'] for item in store.list(workspace, active_only=True, missions_only=True)] == ['waiting_review']
+    assert [item['state'] for item in store.list(workspace)] == ['accepted', 'ready', 'waiting_review', 'paused']
+    assert store.list(workspace + '_other', active_only=True) == []
+
+
 def test_command_retry_preserves_aggregate_row_version(stored):
     store, workspace = stored
     service = ControlService(store, now=lambda: NOW)
