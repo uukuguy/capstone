@@ -16,7 +16,7 @@ DOC_FILES = {"README.md", "README.zh-CN.md", "AGENTS.md", "CLAUDE.md",
              "deploy/intranet/README.md",
              "tools/render_project_overview.py"}
 GOVERNANCE_FILES = {"tools/tests/test_ci_presentation_library.py",".github/workflows/verify.yml", "tools/ci_scope.py",
-                    "configs/development/issue-automation.json",
+                    ".github/workflows/issue-automation.yml", "configs/development/issue-automation.json",
                     "configs/development/harness-references-gate.json", "tools/test_harness_references.sh",
                     "tools/tests/test_ci_scope.py", "tools/tests/test_ci_workbench_scope.py",
                     "tools/tests/test_verification_targets.py", "tools/tests/test_ci_gateway_controls.py",

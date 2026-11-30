@@ -189,6 +189,9 @@ def test_verify_workflow_installs_pinned_uv_and_declares_release_matrix() -> Non
     standard = workflow.split('- name: Set up standard dependencies', 1)[1].split('- name:', 1)[0]
     assert "if: steps.scope.outputs.gate != 'gateway-bindings'" in standard
     assert 'run: make setup' in standard
+    assert "steps.scope.outputs.gate != 'docs'" in standard
+    install_pi = workflow.split('      - run: make install-pi\n', 1)[1].splitlines()[0]
+    assert "steps.scope.outputs.gate != 'docs'" in install_pi
     assert 'run: make check-pr' in workflow
     assert 'run: make check-release build-capstone-app' in workflow
     assert 'branches: [dev, main]' in workflow
@@ -346,3 +349,13 @@ def test_pyright_is_pinned_in_the_project_and_frozen_lock() -> None:
     ]
     assert len(pyright_packages) == 1
     assert pyright_packages[0]["version"] == "1.1.408"
+
+
+def test_workflow_actions_use_full_commit_pins():
+    import re
+
+    for workflow in sorted((ROOT / '.github/workflows').glob('*.yml')):
+        for action in re.findall(r'^\s*(?:-\s*)?uses:\s*(\S+)', workflow.read_text(), re.M):
+            if action.startswith(('./', 'docker://')):
+                continue
+            assert re.fullmatch(r'[^@]+@[0-9a-f]{40}', action), (workflow.name, action)

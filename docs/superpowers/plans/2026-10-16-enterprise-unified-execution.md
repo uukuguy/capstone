@@ -1353,6 +1353,16 @@ organizer to receive the equipment change before another attempt is queued,
 retain prior task products, and dispatch remaining work with valid equipment.
 See [the run evidence](../../status/2026-11-30-capstone-review-remediation-handoff.md).
 
+PR #553 merged into dev at `55a77d07`. The installed probe confirmed that a
+changed equipment revision returns control to the organizer before enqueue.
+In the real Mission, the original child reached its attempt limit after
+rebuild. The organizer saved plan revision 6 and dispatched a replacement
+child. Nine prior products remained available. The Mission reached
+`delivered` with five criteria met and seven final files verified by digest.
+The gateway had no applicable 2026 partition. The report records the data
+gap and leaves the business event undetermined. PR #555 merged the final
+acceptance record into dev at `3ea6c04d`.
+
 ### 2026-11-30 Legacy material references
 
 Owner capstone-agent. Branch `feat/thread-material-references` targets `dev`.

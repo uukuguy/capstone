@@ -241,6 +241,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - **问题**：`tool-composition-worker.mjs` 在 fork 出的 Node 子进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文）；原评审认为禁用 `bash` 时仍会暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
    - dev `53eb9c10` 复核：正式 SDK 在注册 `agent_tools_execute` 前检查组合策略、网关、组合工具授权以及 `bash` 和 `write` 两项授权。已有应用入口用例实际执行获准的组合请求，再移除 `bash`，确认组合工具从工具列表消失。worker 由宿主 fork，模型程序在子进程内运行。该测试使用模拟网关，验证范围是工具注册；子进程实际操作系统权限、宿主隔离与部署配置仍待核查。核查入口为 `tests/fixtures/data-gateway-research.test.mjs` 中的 `registered composition reaches actual application wrapper`。
    - local-dev 运行配置核对（源码 `e0a7aefe`）：Native Pi 容器为非 privileged，根文件系统只读，使用容器默认 PID 命名空间。Compose 先丢弃全部 capabilities，再向宿主服务添加 CHOWN、DAC_OVERRIDE、KILL、NET_ADMIN、SETGID 和 SETUID。容器内诊断进程显示 `NoNewPrivs=1`、`Seccomp=2`。读取挂载选项得到 `/proc rw,nosuid,nodev,noexec,relatime`，未设置 `hidepid=2`。另在同一镜像通过正式启动函数 `GeneralPiProcess.run` 启动只读自身状态的诊断程序，使用一次性任务 UID。实测四个 UID/GID 字段均为指定任务身份，补充组为空，有效 capabilities 为零，NoNewPrivs 与 seccomp 过滤均生效。证据见 `runs/review-remediation-20261130/post471-native-child-status.json`。该探针未运行完整模型任务；云端配置与进程可见性仍待核验。
+   - 云研发公开 API 的 `/health/ready` 经进程级代理返回 HTTP 200 和 `ready`。直连在 12 秒内无响应，Railway 控制面返回未授权。本次只确认公开就绪，部署源码、Worker 镜像与 Native Pi 运行权限仍未验证。本机回执为 `runs/review-remediation-20261130/cloud-dev-public-readiness.txt`。
 4. **证据链与持久化强契约剩余缺口**
    - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
    - **问题**：
@@ -319,7 +320,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - 本机 `packages/grid-agent` 占 373 MB，Git 跟踪文件数为零。版本库跟踪的演示模板位于 `tools/presentation-templates/state-grid.pptx`，首页图片位于 `packages/capstone-app/public/capstone-science-hero.png`。原清单中的 `docs/用户手册 (2).pdf` 未列入本次 dev 的 Git 索引。
 2. **容器、CI 与静态规范加固**
    - PR #480 已为托管与试用 App 加入 CSP 的 base-uri、object-src 和 frame-ancestors 限制，两个配置均在 Caddy 容器验证健康及静态响应。PR #481 锁定托管 App 两阶段镜像摘要，并随独立源码导出选定版本的容量配置。实际镜像中 Caddy 以 UID 65534 提供首页与健康接口。Native Pi 与后端镜像的权限及瘦身需按各自职责继续核查；Cloud Run 部署示例另行复核。
+   - local-dev `f7277497` 的后端镜像为 8,658,790,826 字节。层归因发现托管资源安装保留 968,590,075 字节 uv 下载缓存。PR #562 候选复用构建缓存挂载，该层从 2.05 GB 降至 1.08 GB。断网容器以非 root 用户验证托管资源回执和全部 6 个固定 PyPSA 资产，另执行样例 MCP 的加载、查询、审计和潮流计算。10 个工具的摘要与固定记录一致，样例潮流收敛。此验收仅覆盖候选镜像，local-dev 源码仍以上述实际部署为准。
    - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
+   - PR #561 合入 dev `312b6c01`，macOS 治理门禁通过。该变更将手动只读 Issue 工作流的两个 Action 固定到已在开发验证中使用的提交。新增回归先在旧配置上失败，再以相同治理门禁在本机通过 295 项，3 项按条件跳过。
    - PR #506 合入 dev `5fcee94c`。独立的 `make check-types-validation` 从 29 项错误降至零。新增定向 macOS 门禁，覆盖 M11 矩阵、真实 pandapower 与 PyPSA Authority 场景和治理检查。本机两项 M5 生命周期回归通过。其他 Python 类型问题和 Ruff、Biome/ESLint 治理仍待核查。
    - PR #509 和 #510 已合入。Harness 执行、规则决策及 pandapower 结果契约的定向类型检查通过。dev `40022925` 的 Python 主配置还报告 30 项错误，较 `5fcee94c` 减少 7 项。独立 PostgreSQL 中 Goal、Mission 和 Harness 交叉回归通过 368 项，3 项按条件跳过。本机记录见 `runs/review-remediation-20261130/dev-40022925-python-types.log` 和 `runs/review-remediation-20261130/dev-40022925-goal-mission-harness.log`。
    - PR #511 合入 dev `6d0483c8`。对象存储读取契约返回字节迭代器，GCS 适配层遇到非字节读取会关闭流并报错。另对发布重试核验返回字节的前缀摘要。140 项本地 Python 测试及 macOS 定向门禁通过。合入后主 Python 配置报告 29 项错误。local-dev 重建通过，API 与三类 worker 的镜像均为 `f0edc1047b93`。
@@ -368,6 +371,8 @@ PR #520 合入 dev `7507e47d`。显式选取的非空历史内容保存到 Threa
 local-dev 从该合并提交规范重建，API 与三类 worker 的镜像均为 `b46740a55d85`。新的真实 Goal `thr_c55b7146991ed8c6a0cd` 暂停后，操作员发独立指令，从另一 Work 显式选取合成 CSV。下载的副本和源文件逐字节一致。PostgreSQL 快照中内嵌材料数为 0，来源和资源清单的摘要匹配。回执见 `runs/review-remediation-20261130/pr520-live-goal/ledger.json`。
 
 显式恢复后，原 Goal 在第三次派工后达到 `completed`。下载报告引用确认后的切片，两个合成测点 12 MW 和 30 MW 的均值为 21 MW。报告下载摘要与发布记录一致。终态和验收回执位于同一目录的 `settlement.json` 和 `verified.json`。
+
+同一 #520 Goal 随后经显式恢复达到 `completed`。使用人工确认的合成切片计算平均功率 21 MW。local-dev 从 `f7277497` 重建后回读人工确认的 CSV 和最终报告，两份文件的字节数与 SHA-256 均与原交付一致。回执见本机 `runs/review-remediation-20261130/pr559-historical-product-goal-readback.json`。
 
 ### Mission 人工核对后完整交付
 
