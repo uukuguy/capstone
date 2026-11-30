@@ -4471,14 +4471,20 @@ class PostgresThreadService(NativeExecutionOwner):
         if type(after_event_seq) is not int or after_event_seq < 0:
             raise ThreadProtocolError("event cursor is invalid")
         with self._connect() as connection:
-            thread = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR SHARE', (thread_id,)).fetchone()
+            thread = connection.execute(
+                'SELECT base_event_seq, last_event_seq, minimum_protocol_version '
+                'FROM capstone_threads WHERE thread_id=%s FOR SHARE', (thread_id,),
+            ).fetchone()
             if thread is None:
                 raise ThreadNotFound(thread_id)
-            snapshot = self._snapshot_from_row(thread)
-            if snapshot.minimum_protocol_version > protocol_version:
+            if thread['minimum_protocol_version'] > protocol_version:
                 raise ThreadProtocolUpgradeRequired()
-            if after_event_seq < snapshot.base_event_seq:
-                raise ThreadResyncRequired(snapshot)
+            if after_event_seq < thread['base_event_seq']:
+                row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s',
+                                         (thread_id,)).fetchone()
+                raise ThreadResyncRequired(self._snapshot_from_row(row))
+            if after_event_seq >= thread['last_event_seq']:
+                return _bounded_event_page(thread_id, after_event_seq, thread['last_event_seq'], ())
             rows = connection.execute(
                 """WITH sizes AS (
                      SELECT event_seq, octet_length(payload::text) + 1024 AS bytes
@@ -4495,7 +4501,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 (thread_id, after_event_seq, limits.history_page_items, thread_id, limits.event_page_bytes - 1024),
             ).fetchall()
         events = tuple(self._event_from_row(row) for row in rows)
-        return _bounded_event_page(thread_id, after_event_seq, snapshot.last_event_seq, events)
+        return _bounded_event_page(thread_id, after_event_seq, thread['last_event_seq'], events)
 
     def read_network_events(self, thread_id: str, *, context_id: str | None = None, attempt_id: str | None = None) -> dict[str, Any]:
         snapshot = self.snapshot(thread_id)

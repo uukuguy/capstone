@@ -405,7 +405,7 @@ def test_postgres_application_transition_rejects_existing_command_without_duplic
 
 
 def test_postgres_thread_store_persists_snapshot_events_and_receipts(
-    postgres_thread_service: tuple[PostgresThreadService, str],
+    postgres_thread_service: tuple[PostgresThreadService, str], monkeypatch,
 ) -> None:
     service, thread_id = postgres_thread_service
     service.create_thread(_snapshot(thread_id))
@@ -414,7 +414,13 @@ def test_postgres_thread_store_persists_snapshot_events_and_receipts(
     assert accepted.status == "accepted"
     assert service.submit_command(_command(thread_id)) == accepted
     assert service.snapshot(thread_id).last_event_seq == 1
-    page = service.read_events(thread_id, 0)
+    from unittest.mock import Mock
+    with monkeypatch.context() as scope:
+        projection = Mock(side_effect=AssertionError('normal event read built a snapshot'))
+        scope.setattr(service, '_snapshot_from_row', projection)
+        page = service.read_events(thread_id, 0)
+        assert service.read_events(thread_id, 1).events == ()
+        projection.assert_not_called()
     assert page.next_event_seq == 1
     assert page.events[0].event_type == "command_accepted"
 
