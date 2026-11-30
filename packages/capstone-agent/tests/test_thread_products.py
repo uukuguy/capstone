@@ -146,6 +146,13 @@ def test_native_and_delivery_keep_scope_versions_and_provenance():
     import base64
     assert base64.b64decode(resolved['content_base64']) == b'# Actual report\n'
     assert resolved['entry']['source']['artifact_id'] == receipt.target['delivery']['artifact_id']
+    from unittest.mock import Mock
+    from capstone_agent.thread_products import _read_product
+    objects.get = Mock(side_effect=AssertionError('whole-file read'))
+    result = _read_product(service, objects, 'thr_demo_39', delivery['ref'],
+        selection={'excerpt': {'max_bytes': 8}})
+    assert result['content'] == b'# Actual'
+    objects.get.assert_not_called()
     bad = deepcopy(file['ref']); bad['digest'] = '0' * 64
     with pytest.raises(ValueError):
         resolve_product(service, objects, 'thr_demo_39', bad, executor=executor)
