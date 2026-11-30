@@ -380,6 +380,12 @@ local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7ec
 
 实际 Mission `goal_30eaabe2e2b564de315e6ad55ad656d4` 保留两次暂停和显式恢复。第一次人工指令将下一次委派限定到张河湾 6 月 1 日全天，第二次确认保留缺失并限定结论。复核了暂停与恢复回执，以及后续子任务保留的两次决定。终态为 delivered，计划结论 satisfied，版本 103。三个子任务的 5、17 和 29 份产物均实际下载，大小和 SHA-256 与发布记录一致。回执见 `runs/review-remediation-20261130/dev-08108ace-two-handoff-mission-readback.json`。
 
+### Goal 归档与恢复
+
+PR #541 合入 dev `8fd70e15`。PostgreSQL 与内存实现均从 Goal 规划、复核和续行候选中排除归档 Thread。归档发生在候选扫描与提交之间时，待处理命令返回暂时拒绝，恢复后仍可接纳同一命令。两次故障注入分别复现了归档候选和拒绝回执占用命令标识。独立 PostgreSQL 和 CI 路由共 198 项通过，macOS Goal 门禁通过。local-dev 的只读统计未发现旧版保存的此类拒绝回执。
+
+local-dev 从 `8fd70e15` 重建，API 与三类 Worker 同镜像 `7686d5a92808`。安装镜像使用独立 PostgreSQL 和离线模型配置验证归档候选排除、竞态拒绝和恢复后同一命令接纳。回执见 `runs/review-remediation-20261130/pr541-installed-archive.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
