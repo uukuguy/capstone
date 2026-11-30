@@ -8773,3 +8773,6 @@ check passed. No CI, integration or remote deployment performed.
 - c121b95c、8886b177：补全 Authority 依赖并统一 hosted 配置目录。a90606b9 新 Goal 恢复后采用操作员切片完成交付。
 - 17134a66：PyPSA 模型修订摘要归属 Authority。8886b177 新 Mission 在显式恢复后完成原文委派与交付。
 - db6d7dd9、0e9ed195、070d10d2、63fa75d8：记录窗口事件、路由加载、锁文件及后端镜像的验证结果。
+- 57f7fab0、429fa121：Goal 达到执行上限后交还用户，支持显式调整额度和期限。
+- 429fa121：真实会话在暂停期间完成独立切片，恢复后交付 20 MW、75% 的合成样本报告；首条续行仍重复索取切片。
+- 6f3fc7b7：收到独立输入后明确选择续行指令。36 项测试通过，模型回放选中已保存切片。
