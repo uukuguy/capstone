@@ -320,7 +320,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - 本机 `packages/grid-agent` 占 373 MB，Git 跟踪文件数为零。版本库跟踪的演示模板位于 `tools/presentation-templates/state-grid.pptx`，首页图片位于 `packages/capstone-app/public/capstone-science-hero.png`。原清单中的 `docs/用户手册 (2).pdf` 未列入本次 dev 的 Git 索引。
 2. **容器、CI 与静态规范加固**
    - PR #480 已为托管与试用 App 加入 CSP 的 base-uri、object-src 和 frame-ancestors 限制，两个配置均在 Caddy 容器验证健康及静态响应。PR #481 锁定托管 App 两阶段镜像摘要，并随独立源码导出选定版本的容量配置。实际镜像中 Caddy 以 UID 65534 提供首页与健康接口。Native Pi 与后端镜像的权限及瘦身需按各自职责继续核查；Cloud Run 部署示例另行复核。
-   - local-dev `f7277497` 的后端镜像为 8,658,790,826 字节。层归因发现托管资源安装保留 968,590,075 字节 uv 下载缓存。PR #562 候选复用构建缓存挂载，该层从 2.05 GB 降至 1.08 GB。断网容器以非 root 用户验证托管资源回执和全部 6 个固定 PyPSA 资产，另执行样例 MCP 的加载、查询、审计和潮流计算。10 个工具的摘要与固定记录一致，样例潮流收敛。此验收仅覆盖候选镜像，local-dev 源码仍以上述实际部署为准。
+   - PR #562 合入 dev `f16e3ca0`，macOS 打包门禁通过。候选镜像复用构建缓存挂载，托管资源安装层从 2.05 GB 降至 1.08 GB。断网候选容器验证 6 个固定 PyPSA 资产和 10 个 MCP 工具摘要，样例潮流收敛。
+   - local-dev 从 `f16e3ca0` 规范重建。API 和三类 Worker 健康，共用镜像 `16aa96fe7ccd`。镜像由 8,658,790,826 字节降至 7,690,210,666 字节，均为 63 层。安装探针验证托管资源摘要和下载缓存未进入镜像，并回读已交付 Mission。回执位于 `runs/review-remediation-20261130/` 的 `pr562-local-source.txt`、`pr562-installed-resource-cache.txt` 和 `pr562-mission-final-readback.json`。本次部署来源由构建记录确认，镜像内源码标记仍为 `development`。
    - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
    - PR #561 合入 dev `312b6c01`，macOS 治理门禁通过。该变更将手动只读 Issue 工作流的两个 Action 固定到已在开发验证中使用的提交。新增回归先在旧配置上失败，再以相同治理门禁在本机通过 295 项，3 项按条件跳过。
    - PR #506 合入 dev `5fcee94c`。独立的 `make check-types-validation` 从 29 项错误降至零。新增定向 macOS 门禁，覆盖 M11 矩阵、真实 pandapower 与 PyPSA Authority 场景和治理检查。本机两项 M5 生命周期回归通过。其他 Python 类型问题和 Ruff、Biome/ESLint 治理仍待核查。

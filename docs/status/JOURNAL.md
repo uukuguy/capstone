@@ -8893,3 +8893,5 @@ check passed. No CI, integration or remote deployment performed.
 - 记录后端镜像缓存归因、断网运行验证和 CI 固定版本检查 [ea9933af]
 - 核对云研发公开就绪与受限部署证据 [74066c04]
 - 将张河湾 Mission 最终交付回执补入产品执行计划 [b3173cdc]
+## 2026-12-01
+- 05:37 合入后端资源构建缓存。规范重建和四角色同镜像验收通过，镜像减少 968,580,160 字节，Mission 交付回读通过 [f16e3ca0]。
