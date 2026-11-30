@@ -1431,4 +1431,6 @@ to prepare the available workers.
   `/api/v1/thread-access`. Remove the worker wake from that read.
 - [x] Move the existing worker preparation stream to POST. Preserve its bounded
   cold-start retry, cancellation and fallback to access discovery on an older host.
-- [ ] Pass the focused dev gate and verify the deployed methods and stream.
+- [x] Pass the focused dev gate and verify the deployed methods and stream.
+  Merge `b4cef947` passed the macOS gate and the local HTTP probe for all
+  three configured worker roles.
