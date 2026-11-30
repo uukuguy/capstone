@@ -15,6 +15,8 @@
 
 ### Mission 显式恢复复测
 
+local-dev 修订 `4ffedf23` 的 D-08 合成切片会话 `thr_0d51e5913d138ce24acb` 在组织者复核重试后到达 delivered，修订号 34。人工决定随委派进入 Markdown，下载文件共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。独立复算得到平均功率 20 MW、窗口覆盖率 75%。本机证据保存在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
+
 local-dev 使用 dev 修订 `381a91c7`。操作员在 Mission 暂停期间提交独立指令，补充 D-07 的缺失值和分母口径，随后显式恢复 Mission。两次运行均交付。下载的 Markdown 均逐字保留口径中的双空格和换行。
 
 | 会话 | 终态与修订号 | 下载字节数 | SHA-256 |
@@ -239,7 +241,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `.github/workflows/verify.yml`：Action 改为 SHA 锁定，补 `persist-credentials: false`，将 48 个硬编码 gate 改为声明式配置。
    - 引入 Ruff（Python）与 Biome/ESLint（TS/JS）消除半压缩单行风格；`make check-types` 补充 `pyrightconfig.validation.json`，并分批清理 `pandapower-application` 既有的 144 项 Pyright 错误。
 3. **测试质量与既有基线债**
-   - 修复 `packages/capstone-agent/tests/test_main_chain_context.py` 中 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs` 的既有 `dev` 失败（因 `thread_work.py:573-574` `start_goal` 改为 `goal_plan_pending=True, status='ready'`）。
+   - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
    - 在真实 PostgreSQL（`CAPSTONE_TEST_DATABASE_URL`）环境运行被跳过的 66+ Postgres 用例与第 2 批新增并发锁序测试；在 Linux 容器运行 `CAPSTONE_GENERAL_NATIVE_TESTS=1` 实测 `test_general_pi_native.py`。
    - 清理 48 个依赖固定 `sleep`/`setTimeout` 的测试文件（改为 `threading.Event` / `vi.useFakeTimers()`），并为主应用 `capstone-app` 补充 Playwright E2E 与 `@axe-core` 测试。
 
