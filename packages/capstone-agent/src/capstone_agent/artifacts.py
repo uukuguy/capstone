@@ -7,7 +7,8 @@ import json
 import re
 import secrets
 from pathlib import Path
-from typing import Protocol
+from tempfile import TemporaryFile
+from typing import BinaryIO, Protocol
 
 from capstone_agent.ledger import ArtifactRecord, Ledger
 
@@ -20,6 +21,8 @@ class ObjectStore(Protocol):
     def delete(self, key: str) -> None: ...
     def put(self, key: str, content: bytes, mime: str) -> None: ...
 
+    def put_file(self, key: str, source: BinaryIO, mime: str) -> None: ...
+
     def get(self, key: str, limit: int) -> bytes: ...
 
     def iter_bytes(self, key: str, *, chunk_size: int): ...
@@ -30,6 +33,9 @@ class MemoryObjectStore:
 
     def __init__(self) -> None:
         self.contents: dict[str, bytes] = {}
+
+    def put_file(self, key: str, source: BinaryIO, mime: str) -> None:
+        self.put(key, source.read(), mime)
 
     def put(self, key: str, content: bytes, mime: str) -> None:
         self.contents[key] = content
@@ -60,6 +66,9 @@ class S3ObjectStore:
         self.bucket = bucket
         self.client = boto3.client("s3", endpoint_url=endpoint_url,
                                    region_name=region_name)
+
+    def put_file(self, key: str, source: BinaryIO, mime: str) -> None:
+        self.client.upload_fileobj(source, self.bucket, key, ExtraArgs={"ContentType": mime})
 
     def put(self, key: str, content: bytes, mime: str) -> None:
         self.client.put_object(Bucket=self.bucket, Key=key, Body=content,
@@ -101,6 +110,9 @@ class GCSObjectStore:
         from google.cloud import storage
 
         self.bucket = storage.Client().bucket(bucket)
+
+    def put_file(self, key: str, source: BinaryIO, mime: str) -> None:
+        self.bucket.blob(key).upload_from_file(source, content_type=mime, if_generation_match=0)
 
     def put(self, key: str, content: bytes, mime: str) -> None:
         self.bucket.blob(key).upload_from_string(
@@ -186,13 +198,26 @@ class ArtifactService:
         run_dir = (application_root / session.run_id).resolve()
         if not resolved.is_relative_to(run_dir) or not resolved.is_file():
             raise ValueError("report is outside current run")
-        with resolved.open("rb") as stream:
-            content = stream.read(limits.delivery_file_bytes + 1)
-        if len(content) > limits.delivery_file_bytes:
-            raise ValueError("artifact exceeds size limit")
-        public_text = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", content.decode("utf-8"))
-        self._save(session_id, "report", None, public_text.encode("utf-8"),
-                   "text/markdown; charset=utf-8")
+        maximum = limits.delivery_file_bytes
+        digest = hashlib.sha256()
+        mime = "text/markdown; charset=utf-8"
+        key = "objects/" + secrets.token_hex(24)
+        with resolved.open("rb") as stream, TemporaryFile("w+b") as projected:
+            remaining = maximum
+            while line := stream.readline(remaining + 1):
+                remaining -= len(line)
+                if remaining < 0:
+                    raise ValueError("artifact exceeds size limit")
+                text = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", line.decode("utf-8"))
+                data = text.encode("utf-8")
+                projected.write(data)
+                digest.update(data)
+            size = projected.tell()
+            projected.seek(0)
+            self.store.put_file(key, projected, mime)
+        self.ledger.save_artifact(ArtifactRecord(
+            session_id, session.run_id, "report", None, key, digest.hexdigest(), mime, size,
+        ))
 
     def read_report(self, session_id: str) -> str | None:
         content = self._read(session_id, "report", None)

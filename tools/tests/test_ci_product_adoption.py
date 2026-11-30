@@ -10,5 +10,6 @@ def test_adoption_gate_is_focused_and_release_is_preserved():
     assert classify(manifest['paths'], target='main') == 'release'
     assert classify(manifest['paths']+['packages/grid-simulator/src/grid_simulator/engine.py']) != 'product-adoption'
     assert classify(manifest['source_anchors']) == 'product-adoption'
-    anchors = set(manifest['anchors'] + manifest['source_anchors'])
+    assert classify(manifest['report_anchors']) == 'product-adoption'
+    anchors = set(manifest['anchors'] + manifest['source_anchors'] + manifest['report_anchors'])
     assert classify([p for p in manifest['paths'] if p not in anchors]) != 'product-adoption'

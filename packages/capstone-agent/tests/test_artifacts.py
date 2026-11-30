@@ -95,9 +95,9 @@ def test_public_report_drops_local_artifact_link_targets(ledger: Ledger, tmp_pat
                         Frame(session.session_id, 1, "ready", {"run_id": "run-links"}))
     report = tmp_path / "run-links" / "output" / "report.md"
     report.parent.mkdir(parents=True)
-    report.write_text("# Report\n- [查看证据](../domains/evidence.json)\n", encoding="utf-8")
+    report.write_bytes("# Report\r\n- [查看证据](../domains/evidence.json)\n末行".encode())
     service = ArtifactService(ledger, MemoryObjectStore(), tmp_path)
     service.save_report(session.session_id, report)
     public = service.read_report(session.session_id)
-    assert "查看证据" in public
+    assert public == "# Report\r\n- 查看证据\n末行"
     assert "../domains" not in public
