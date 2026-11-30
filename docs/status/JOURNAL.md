@@ -8863,3 +8863,5 @@ check passed. No CI, integration or remote deployment performed.
 - 核对 Goal 恢复与 Mission 双次人工交接，51 份产物通过发布摘要验证 [08108ace]
 - 模拟器证据同步或替换失败时清理临时文件，macOS 专项通过 [21a34d86]
 - 本地安装镜像通过证据写入故障恢复及 Goal/Mission 产物回读 [21a34d86]
+- Goal 归档候选与恢复竞态修复通过定向门禁并合入 dev [8fd70e15]
+- 安装镜像通过 Goal 归档排除及同一命令恢复验证 [8fd70e15]

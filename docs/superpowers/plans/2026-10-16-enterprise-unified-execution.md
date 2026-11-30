@@ -1521,4 +1521,6 @@ Owner capstone-agent. Branch `fix/goal-archived-candidates` targets dev.
 Match in-memory and PostgreSQL candidate selection for archived Threads.
 
 - [x] Verify that archive hides a pending Goal and restore makes it eligible.
-- [ ] Pass the focused Goal gate and integrate into dev.
+- [x] Pass the focused Goal gate and integrate into dev. Merge `8fd70e15`
+  passed the macOS Goal gate. A command rejected during archive is eligible
+  after restoring the Thread.
