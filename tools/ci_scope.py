@@ -1338,6 +1338,23 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     return gate
 
 
+def backend_extension_install_only(paths: list[str], base: str, head: str) -> bool:
+    build_files = {'Dockerfile', '.dockerignore'}
+    if not build_files <= set(paths) <= build_files | {
+        'tools/tests/test_image_layer_order.py', 'tools/ci_scope.py', '.github/workflows/verify.yml'
+    }:
+        return False
+    def source(revision: str, path: str) -> str:
+        return subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
+    before = source(base, 'Dockerfile')
+    lines = [line for line in before.splitlines() if 'packages/pi-grid-tools' not in line]
+    expected = '\n'.join(line.removesuffix(' ' + chr(92)) if line.strip().startswith(
+        'npm ci --prefix packages/pi-capability-tools') else line for line in lines) + '\n'
+    ignore = source(head, '.dockerignore').splitlines(keepends=True)
+    return (source(head, 'Dockerfile') == expected and ignore.count('packages/pi-grid-tools\n') == 1
+            and ''.join(line for line in ignore if line != 'packages/pi-grid-tools\n') == source(base, '.dockerignore'))
+
+
 def application_metadata_only(paths: list[str], base: str, head: str) -> bool:
     """Keep resolved dependency changes on the normal product gate."""
     for owner in ('pandapower-application', 'pypsa-agent'):
@@ -1410,6 +1427,9 @@ def main() -> None:
     else:
         if args.target == 'dev' and not args.release and accepted_release_backflow(target_base, args.head):
             print('governance')
+            return
+        if args.target == 'dev' and not args.release and backend_extension_install_only(paths, args.base, args.head):
+            print('backend-extension-install')
             return
         manifests = {f'packages/{owner}/{name}' for owner in ('pandapower-application', 'pypsa-agent')
                      for name in ('pyproject.toml', 'uv.lock')}

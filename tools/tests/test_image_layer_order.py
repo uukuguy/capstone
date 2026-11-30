@@ -67,6 +67,8 @@ def test_backend_installs_dependencies_pi_and_models_before_source():
     earlier = steps[:volatile]
     assert any("uv sync" in step and "--frozen" in step and "--no-install-project" in step for step in earlier)
     assert any("npm ci --prefix packages/pi-capability-tools" in step for step in earlier)
+    assert not any("packages/pi-grid-tools" in step for step in steps)
+    assert "packages/pi-grid-tools" in (ROOT / ".dockerignore").read_text().splitlines()
     assert any("python deploy/install_pinned_pi.py" in step for step in earlier)
     assert any("COPY deploy/local-model-assets/ /opt/capstone-models/" in step for step in earlier)
     assert any("pypsa_model_authority.model_library install --all" in step for step in earlier)

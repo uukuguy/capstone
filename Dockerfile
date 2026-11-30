@@ -36,10 +36,8 @@ RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv \
     && uv sync --frozen --no-dev --no-install-project --no-install-local --project packages/capstone-agent
 
 COPY packages/pi-capability-tools/package.json packages/pi-capability-tools/package-lock.json packages/pi-capability-tools/
-COPY packages/pi-grid-tools/package.json packages/pi-grid-tools/package-lock.json packages/pi-grid-tools/
 RUN --mount=type=cache,id=capstone-npm-downloads,target=/root/.npm \
-    npm ci --prefix packages/pi-capability-tools \
-    && npm ci --prefix packages/pi-grid-tools
+    npm ci --prefix packages/pi-capability-tools
 
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/capacity.py packages/capability-agent-kernel/src/capability_agent/runtime/capacity.py
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/lock.py packages/capability-agent-kernel/src/capability_agent/runtime/lock.py
