@@ -742,6 +742,13 @@ class GeneralPiHost:
         compaction_index = 0
         from .native_product_roles import PresentationDeliveries
         presentation_deliveries = PresentationDeliveries()
+
+        def admitted_gateway_tool(name):
+            gateway = getattr(self._run, 'task_gateways', {}).get(
+                request.task_id, getattr(self._run, 'gateway', None))
+            admits_tool = getattr(gateway, 'admits_tool', None)
+            return callable(admits_tool) and admits_tool(request.task_id, name)
+
         def emit(event):
             nonlocal compaction_started, compaction_index
             presentation_deliveries.observe(event)
@@ -1050,7 +1057,8 @@ class GeneralPiHost:
                         metadata['activity'] = activity
                     details = event.get('result', {}).get('details', {})
                     gateway_receipt = details.get('kind') == 'external_gateway_observation'
-                    if gateway_receipt or (payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error')):
+                    gateway_tool = admitted_gateway_tool(payload['tool_name'])
+                    if gateway_receipt or (gateway_tool and not payload.get('is_error')):
                         self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
                     issued = details.get('native_research_source')
                     if request.research_binding is not None and isinstance(issued, dict):
@@ -1060,7 +1068,7 @@ class GeneralPiHost:
                             if request.research_binding.get('graph_schema') == 'capstone-enterprise-graph/2'
                             else {'read', 'bash', 'edit', 'write', 'agent_delegate'})
                         allowed_sources.update(composition_sources)
-                        if (payload['tool_name'] not in allowed_sources and not payload['tool_name'].startswith('data_gateway_')
+                        if (payload['tool_name'] not in allowed_sources and not gateway_tool
                                 or issued != {'task_id': request.task_id, 'tool_call_id': payload['tool_call_id'],
                                               'source_ref': expected_ref}):
                             raise ValueError('native observation source identity changed')
@@ -1120,7 +1128,7 @@ class GeneralPiHost:
             if (payload is not None and (kind == 'tool_execution_end'
                     or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end')
                     and isinstance(payload.get('tool_name'), str)
-                    and cast(str, payload['tool_name']).startswith('data_gateway_')
+                    and admitted_gateway_tool(payload['tool_name'])
                     and payload.get('is_error') is not True):
                 # Verification is mandatory even when the observation capture
                 # budget is full. Only the optional display projection can fail

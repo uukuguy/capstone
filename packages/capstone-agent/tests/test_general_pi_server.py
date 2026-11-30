@@ -1412,8 +1412,9 @@ def test_gateway_source_hint_requires_host_receipt_even_after_capture_budget(tmp
             return 0 if name=='context_references' else getattr(original,name)
     monkeypatch.setattr(server_module,'limits',NoCapture())
     client=Gateway()
-    client.catalog['tools']['data_gateway_renamed_view']=client.catalog['tools'].pop('data_gateway_get_network_topology_view')
-    client.catalog['tool_hashes']['data_gateway_renamed_view']=client.catalog['tool_hashes'].pop('data_gateway_get_network_topology_view')
+    tool_name = 'registered_view' if mode == 'valid' else 'data_gateway_renamed_view'
+    client.catalog['tools'][tool_name]=client.catalog['tools'].pop('data_gateway_get_network_topology_view')
+    client.catalog['tool_hashes'][tool_name]=client.catalog['tool_hashes'].pop('data_gateway_get_network_topology_view')
     arguments={'scope_id':'north','level':'region'}
     if electrical:
         from test_grid_electrical_view import v2_manifest
@@ -1425,12 +1426,12 @@ def test_gateway_source_hint_requires_host_receipt_even_after_capture_budget(tmp
     gateway=DataGatewayAccess(client,client.catalog)
     class Runner:
         def __call__(self,request,cancelled,emit):
-            gateway.bind(request.task_id,request.parent_attempt_id, {'data_gateway_renamed_view'})
+            gateway.bind(request.task_id,request.parent_attempt_id, {tool_name})
             response=asyncio.run(gateway.call(request.task_id,{'call_id':'view-one',
-                'name':'data_gateway_renamed_view','arguments':arguments}))
+                'name':tool_name,'arguments':arguments}))
             details=response['observation']
             if mode=='forged':details={**details,'output_sha256':'forged'}
-            emit({'type':'tool_execution_end','toolName':'data_gateway_renamed_view',
+            emit({'type':'tool_execution_end','toolName':tool_name,
                 'toolCallId':'view-one','isError':False,'result':{
                     'content':[{'type':'text','text':response['result_json']}],'details':details}})
             return 'Answer',{}

@@ -332,7 +332,8 @@ def test_source_view_handoff_registers_its_exact_forwarder_and_graph_consumer():
 def test_source_workspace_controls_have_complete_thread_consumers():
     paths=SOURCE_PATHS+['packages/capstone-agent/src/capstone_agent/thread_model_workspace.py',
         'packages/capstone-agent/src/capstone_agent/thread_service.py',
-        'packages/capstone-agent/tests/test_thread_model_workspace.py']
+        'packages/capstone-agent/tests/test_thread_model_workspace.py',
+        'packages/capstone-agent/tests/test_thread_application.py']
     assert classify(paths,source_topology=True)=='source-topology'
     workflow=(ROOT/'.github/workflows/verify.yml').read_text()
     gate=workflow.split('- name: Verify source topology consumers',1)[1].split('- name:',1)[0]

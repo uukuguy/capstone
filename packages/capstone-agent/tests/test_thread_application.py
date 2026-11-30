@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from threading import RLock
 from typing import Any, cast
 
 from fastapi.testclient import TestClient
@@ -80,6 +81,7 @@ def _prepared_owner() -> tuple[ModelCapabilityContextOwner, _Adapter]:
 
 class _CreatorService:
     def __init__(self) -> None:
+        self._lock = RLock()
         self.snapshot = None
 
     def set_material_store(self, store):
