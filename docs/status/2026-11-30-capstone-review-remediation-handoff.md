@@ -85,7 +85,7 @@ local-dev 使用 dev 修订 `381a91c7`。操作员在 Mission 暂停期间提交
 | Kernel 公开失败诊断 | PR #369 合入 `4ffedf23`，删除返回相同诊断的重复分支。371 项 Kernel 应用测试通过，macOS 定向检查和治理检查通过。 |
 
 Goal 验收原始记录在本机 `runs/review-remediation-20261130/dev-cb2d07e6/fresh-goal/`。
-全国半年数据覆盖和逐例归因仍待业务验收。
+全国案例已按用户决定保留 6 月 1 日至 11 月 24 日的窗口，并交付覆盖缺口报告。末日实查包含 33 个省级电网的抽蓄电力及十三陵电站两项蓄能指标，35 个对象与指标组合均未取得有效样本。14 个省级电网查询了整窗，另外 19 个仅查询末日。现有证据无法判定事件数量、逐例成因或通道容量缺口。本机复核报告保存在 `runs/review-remediation-20261130/national-gateway-goal/verified-gap-report.md`，末日实查回执为同目录的 `last-day-probes.json`。
 
 初次复核对照 `6d9a8d92` 与当时的工作区补丁。下文的原始套件计数沿用评审记录。剩余 P1/P2/P3 条目仍需逐项核查。架构结论仅覆盖已检查路径。
 
@@ -254,8 +254,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capstone-agent/src/capstone_agent/thread_materials.py:304-310` & `thread_products.py:337-386`：最高 8 MiB / 64 MiB 的过渡期全文件 `content_base64` 载荷仍在线运行。
 3. **Prompt 注入边界薄弱**
    - 历史产品上下文已在 PR #476 合入 dev（`34e53280`）。`thread_products.render_product_context` 每次渲染生成 128 位随机标记，包围来源元数据、正文及不可用提示。临时 PostgreSQL 上 27 项产品测试通过。在 local-dev 的 API 镜像中连续渲染两次，起止标记各自配对，两次标记不同。MCP 指引和网关结果另行核查。
-   - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:1804-1834`：远端 MCP 的 `instructions`（16 KiB）与 `provider_guidance`（1 MiB）未经边界封装直接拼入 `contextFiles`。
-   - `packages/capstone-agent/src/capstone_agent/resources/general-data-gateway.mjs:162-174`：直接透传未封装的 `result_json`。
+   - 网关服务指引及 Provider 声明已由 PR #478 合入 dev（`aa97d23a`）。两类正文各有独立的配对标记。固定版本 Pi SDK 的最终系统提示词测试覆盖已准入声明的边界和未授权声明的过滤。
+   - 网关查询结果已由 PR #479 合入 dev（`6f72a762`）。模型请求为直接网关工具的结果正文添加配对标记，原始结果保留在宿主回执和引用读取路径。89 项本地测试通过，覆盖上下文预算、SDK 事件与原文回读。local-dev 从该提交重建，API 与 worker 镜像为 `ba64c320d6f4`。
 4. **运行时高频开销与静默逻辑缺陷**
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
    - PR #358 合入 dev `edd8aaff`。同一中继的活动租约共享一个监视线程，按最早到期时间等待，授权轮换会唤醒监视线程。
