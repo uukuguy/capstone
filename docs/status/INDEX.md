@@ -4,6 +4,8 @@
 
 2026-11-30 原始评审、修复核销、Goal 恢复、Mission 人工核对，以及原会话和新会话显式恢复后的下载校验见[评审交接记录](2026-11-30-capstone-review-remediation-handoff.md)。
 
+Goal 合成切片动态改派、Mission 暂停复验及 Kernel 和队列合入见同一交接记录的后续合入与复验。
+
 2026-11-29 Goal 按证据暂停、人工查数与恢复已合入 dev。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
 
 2026-11-29 网关分页导出经 PR319 合入 dev，定向 macOS 检查通过。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
