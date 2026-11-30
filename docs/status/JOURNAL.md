@@ -8795,3 +8795,13 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-30 | a99e85c5 | 双配置 Sessions 入口验证演示凭证的 Provider 限制，区分开放 Thread 管理路由与试用阶段调试开关。
 - 2026-11-30 | 4258c1bd → 34e53280 | 历史产物采用随机边界，local-dev 已复核元数据与正文的包围范围。
 - 2026-11-30 | 2ed0f20e | 暂存中断恢复和文件名冲突修复合入，重建后复核 Goal 与 Mission 四份交付物。
+
+## 2026-11-30
+
+- 18:22 恢复 M11 验证契约，类型检查及两套真实 Authority 场景通过 [85f97261]
+- 18:22 复核 Control 回执已拆表，活跃队列查询仍扫描已结算记录 [6b60b230]
+- 18:27 恢复标准依赖门禁条件顺序，291 项治理检查通过 [0b142a54]
+- 18:30 为 Control 活跃列表加入部分索引，152 项定向检查通过 [d93abeea]
+- 18:33 PR #507 已合入，实际 dev 上的 PostgreSQL 索引回归通过 [14f5c278]
+- 18:33 PR #506 的 macOS 专项及治理检查通过并合入 dev [5fcee94c]
+- 18:37 local-dev 重建就绪并确认现有 PostgreSQL 已创建活跃列表索引 [14f5c278]
