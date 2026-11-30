@@ -272,6 +272,20 @@ class ResourceUploads:
             raise ValueError('resource part integrity failed')
         return data
 
+    @staticmethod
+    def _verification_manifest(state):
+        count = (state['size_bytes'] + state['chunk_bytes'] - 1) // state['chunk_bytes']
+        parts = state['parts']
+        if len(parts) != count or any(index not in parts for index in range(count)):
+            raise ValueError('upload is incomplete')
+        manifest = {
+            'parts': [parts[index] for index in range(count)],
+            'replacement_id': state.get('replacement_id'),
+            'expected_version': state.get('expected_version', 0),
+            'size_bytes': state['size_bytes'],
+        }
+        return sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
     def request_completion(self, thread, uid):
         """Admit a durable verification operation without accessing object bytes."""
         def admit(snapshot, connection):
@@ -279,20 +293,8 @@ class ResourceUploads:
             if state['state'] == 'complete':
                 return state['resource']
             self._editable(state)
-            count = (state['size_bytes'] + state['chunk_bytes'] - 1) // state['chunk_bytes']
-            parts = state['parts']
-            if len(parts) != count or any(index not in parts for index in range(count)):
-                raise ValueError('upload is incomplete')
-            manifest = {
-                'parts': [parts[index] for index in range(count)],
-                'replacement_id': state.get('replacement_id'),
-                'expected_version': state.get('expected_version', 0),
-                'size_bytes': state['size_bytes'],
-            }
             operation = {'schema': 'capstone-resource-verification/1', 'upload_id': uid,
-                         'state': 'queued', 'manifest_sha256': sha256(
-                             json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()
-                         ).hexdigest()}
+                         'state': 'queued', 'manifest_sha256': self._verification_manifest(state)}
             if connection is not None:
                 from .resource_projection import admit_verification
                 return admit_verification(connection, thread, uid, operation)
@@ -304,24 +306,51 @@ class ResourceUploads:
         return _mutate(self.service, thread, admit)
 
     def complete(self, thread, uid):
+        return self._complete(thread, uid)
+
+    def verify_claim(self, claim, *, check):
+        from .resource_projection import settle_verification
+
+        thread, uid = claim['thread_id'], claim['upload_id']
+        try:
+            return self._complete(thread, uid, claim=claim, check=check)
+        except ValueError:
+            with self.service._connect() as connection:
+                settle_verification(connection, claim, 'failed')
+            raise
+
+    def _complete(self, thread, uid, *, claim=None, check=lambda: None):
         self.service.snapshot(thread)
         state = self._state(thread, uid)
         if state['state'] == 'complete':
+            if claim is not None:
+                from .resource_projection import settle_verification
+                with self.service._connect() as connection:
+                    if not settle_verification(connection, claim, 'complete'):
+                        raise InterruptedError('resource verification lease lost')
             return state['resource']
         self._editable(state)
+        if claim is not None and self._verification_manifest(state) != claim['operation']['manifest_sha256']:
+            raise ValueError('upload changed since verification was requested')
         count = (state['size_bytes'] + state['chunk_bytes'] - 1) // state['chunk_bytes']
         if len(state['parts']) != count:
             raise ValueError('upload is incomplete')
         # Whole-file verification is outside the Thread transaction and uses one bounded part.
         digest = sha256()
         for i in range(count):
+            check()
             digest.update(self._bytes(thread, uid, state['parts'][i]))
         resource = {'schema': 'capstone-resource/1',
             'resource_id': state.get('replacement_id', 'resource_' + uid.removeprefix('upload_')),
             'version': state.get('expected_version', 0) + 1, 'thread_id': thread, 'file_name': state['file_name'],
             'size_bytes': state['size_bytes'], 'sha256': digest.hexdigest(),
             'media_type': 'application/octet-stream', 'processing_state': 'unprocessed'}
+        check()
         def publish(snapshot, connection):
+            if claim is not None:
+                from .resource_projection import settle_verification
+                if not settle_verification(connection, claim, 'complete'):
+                    raise InterruptedError('resource verification lease lost')
             latest = self._state(thread, uid, connection)
             if latest['state'] == 'complete':
                 return latest['resource']

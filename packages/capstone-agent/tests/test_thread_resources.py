@@ -35,6 +35,41 @@ def test_deferred_completion_reuses_one_operation_without_reading_objects(chat_s
     assert uploads.status(thread, uid)['resource'] is None
 
 
+def test_verification_lease_takeover_rejects_stale_publication(postgres_thread_service):
+    from capstone_agent.resource_projection import claim_verification, renew_verification
+    from test_thread_postgres import _snapshot
+
+    service, thread = postgres_thread_service
+    service.create_thread(_snapshot(thread))
+    uploads = ResourceUploads(service, MemoryObjectStore(), chunk_bytes=4)
+    uid = uploads.begin(thread, 'data.csv', 8, 'verification-lease')['upload_id']
+    uploads.part(thread, uid, 0, b'1234')
+    uploads.part(thread, uid, 1, b'5678')
+    uploads.request_completion(thread, uid)
+
+    def claim(token):
+        with service._connect() as connection:
+            return claim_verification(connection, token, 60)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        leases = [item for item in executor.map(claim, ('first', 'second')) if item is not None]
+    old, = leases
+    with service._connect() as connection:
+        assert renew_verification(connection, old, 60)
+        connection.execute("""UPDATE capstone_resource_verifications
+            SET available_at=clock_timestamp() - interval '1 second'
+            WHERE thread_id=%s AND upload_id=%s""", (thread, uid))
+    new = claim('replacement')
+    assert new is not None
+    with pytest.raises(InterruptedError, match='lease lost'):
+        uploads.verify_claim(old, check=lambda: None)
+    assert uploads.status(thread, uid)['resource'] is None
+    resource = uploads.verify_claim(new, check=lambda: None)
+    assert resource['sha256'] == sha256(b'12345678').hexdigest()
+    assert uploads.request_completion(thread, uid) == resource
+    assert claim('late') is None
+
+
 def test_replacement_keeps_exact_versions_readable(chat_store):
     service, thread = chat_store
     uploads = ResourceUploads(service, MemoryObjectStore(), chunk_bytes=4)
