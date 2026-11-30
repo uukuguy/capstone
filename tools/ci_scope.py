@@ -954,7 +954,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'kernel-runner'
     investigation_sources = {'packages/capstone-agent/src/capstone_agent/' + name
                              for name in ('debug_investigations.py', 'gateway_investigation.py')}
-    if (target == 'dev' and investigation_sources.intersection(paths)
+    investigation_export = {
+        'packages/capstone-agent/src/capstone_agent/host_api.py',
+        'packages/capstone-agent/tests/test_debug_command_access.py',
+        'packages/capstone-app/src/threadHttpTransport.ts',
+    }
+    if (target == 'dev' and (investigation_sources.intersection(paths) or investigation_export.issubset(paths))
             and all(path in DEBUG_DEV_FILES or path in DOC_FILES or _control_path(path) for path in paths)):
         return 'debug-investigations'
     query_delivery_paths = {

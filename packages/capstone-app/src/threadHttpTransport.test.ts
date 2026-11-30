@@ -11,6 +11,17 @@ const command = {
 }
 
 describe('HttpThreadTransport', () => {
+  it('creates a Debug evidence snapshot with POST and reads a saved snapshot with GET', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('{}'))
+      .mockResolvedValueOnce(new Response('{}'))
+    const transport = new HttpThreadTransport('https://api.example', 'operator', fetcher)
+    await transport.debugEvidence('thr_demo', 'inv_demo')
+    await transport.debugEvidence('thr_demo', 'inv_demo', 'snapshot')
+    expect(fetcher.mock.calls[0][1]?.method).toBe('POST')
+    expect(fetcher.mock.calls[1][1]?.method).toBe('GET')
+    expect(fetcher.mock.calls[1][0]).toMatch(/\/evidence\?snapshot_id=snapshot$/)
+  })
   it('retains the saved finding when Debug stops before the final answer', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
       status: 'cancelled', finding: {summary: '已核对原回执。'},
