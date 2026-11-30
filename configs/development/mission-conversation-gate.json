@@ -1,6 +1,7 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "mission-conversation",
+  "binding_context_anchors": ["packages/capstone-agent/src/capstone_agent/native_task_context.py"],
   "delegation_request_anchors": [
     "packages/capstone-control/src/capstone_control/service.py"
   ],
