@@ -30,7 +30,70 @@ CREATE TABLE IF NOT EXISTS capstone_resource_parts (
 );
 CREATE INDEX IF NOT EXISTS capstone_resource_uploads_page_idx
     ON capstone_resource_uploads (thread_id,published_seq) WHERE published_seq IS NOT NULL;
+CREATE TABLE IF NOT EXISTS capstone_resource_verifications (
+    thread_id text NOT NULL,
+    upload_id text NOT NULL,
+    operation jsonb NOT NULL,
+    lease_token text,
+    available_at timestamptz DEFAULT clock_timestamp(),
+    PRIMARY KEY (thread_id, upload_id),
+    FOREIGN KEY (thread_id, upload_id) REFERENCES capstone_resource_uploads(thread_id,upload_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS capstone_resource_verification_pending_idx
+    ON capstone_resource_verifications (available_at,thread_id,upload_id)
+    WHERE available_at IS NOT NULL;
 """
+
+
+def admit_verification(connection, thread, uid, operation):
+    connection.execute('''INSERT INTO capstone_resource_verifications (thread_id,upload_id,operation)
+        VALUES (%s,%s,%s) ON CONFLICT (thread_id,upload_id) DO NOTHING''',
+        (thread, uid, Jsonb(operation)))
+    return verification_status(connection, thread, uid)
+
+
+def verification_status(connection, thread, uid):
+    row = connection.execute('''SELECT operation FROM capstone_resource_verifications
+        WHERE thread_id=%s AND upload_id=%s''', (thread, uid)).fetchone()
+    return row['operation'] if row else None
+
+
+def cancel_verification(connection, thread, uid, state):
+    connection.execute('''UPDATE capstone_resource_verifications
+        SET available_at=NULL, lease_token=NULL, operation=operation || %s
+        WHERE thread_id=%s AND upload_id=%s AND available_at IS NOT NULL''',
+        (Jsonb({'state': state}), thread, uid))
+
+
+def claim_verification(connection, token, lease_seconds):
+    return connection.execute('''WITH candidate AS (
+        SELECT thread_id,upload_id FROM capstone_resource_verifications
+        WHERE available_at <= statement_timestamp()
+        ORDER BY available_at,thread_id,upload_id LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE capstone_resource_verifications job
+    SET lease_token=%s, available_at=clock_timestamp() + %s * interval '1 second',
+        operation=operation || '{"state":"running"}'::jsonb
+    FROM candidate
+    WHERE (job.thread_id,job.upload_id)=(candidate.thread_id,candidate.upload_id)
+    RETURNING job.thread_id,job.upload_id,job.operation,job.lease_token''',
+        (token, lease_seconds)).fetchone()
+
+
+def renew_verification(connection, claim, lease_seconds):
+    return connection.execute('''UPDATE capstone_resource_verifications
+        SET available_at=clock_timestamp() + %s * interval '1 second'
+        WHERE thread_id=%s AND upload_id=%s AND lease_token=%s
+          AND available_at > clock_timestamp()''',
+        (lease_seconds, claim['thread_id'], claim['upload_id'], claim['lease_token'])).rowcount == 1
+
+
+def settle_verification(connection, claim, state):
+    return connection.execute('''UPDATE capstone_resource_verifications
+        SET available_at=NULL, lease_token=NULL, operation=operation || %s
+        WHERE thread_id=%s AND upload_id=%s AND lease_token=%s
+          AND available_at > clock_timestamp()''',
+        (Jsonb({'state': state}), claim['thread_id'], claim['upload_id'], claim['lease_token'])).rowcount == 1
 
 
 def synchronize(connection, thread):

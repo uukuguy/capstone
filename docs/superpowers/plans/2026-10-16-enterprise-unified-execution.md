@@ -1306,3 +1306,36 @@ downloaded again and matched the original bytes and SHA-256, including the
 operator's exact wording. Local receipts are in
 `runs/review-remediation-20261130/dev-cb2d07e6/`. The nationwide 177-day
 coverage check and case-by-case attribution remain open.
+
+### 2026-11-30 Deferred resource verification
+
+Owner capstone-agent and capstone-app. Branch
+`feat/resource-upload-verification` targets `dev`. The acceptance boundary is
+the upload and immutable publication path in
+[enterprise resource lifecycle §9](../specs/2026-10-15-enterprise-design-final.md#9-企业文件资源与任务上下文2026-10-18-用户确认).
+On `4e97b5af`, two concurrent completion requests for the same two-part upload
+read four objects and produced one publication event. The local reproduction
+receipt is `runs/review-remediation-20261130/dev-4e97b5af-upload-completion-concurrent.json`.
+
+1. Add a durable verification operation keyed by Thread and upload. Admit it
+   only after all parts are stored. A retry observes the same active operation.
+   Bind the operation to the saved part manifest and replacement version.
+2. Claim work under a bounded renewable lease in a worker. Read parts in order
+   outside the Thread write transaction. Verify each part and the full SHA-256.
+   An expired lease permits a new worker to retry using the saved parts. Fence
+   publication with the lease, cancellation state and replacement version.
+   Keep the existing resource publication event authoritative.
+3. Add an opt-in deferred completion response and expose status through the
+   existing upload identity. The App waits on that upload with bounded,
+   cancellable polling. Accept the existing synchronous response from older
+   servers. Preserve the original completion response for existing clients.
+4. Verify duplicate completion, lease expiry, stale settlement, cancellation,
+   corruption and replacement races with disposable PostgreSQL. Verify the
+   upload resumes after client refresh without resending accepted parts.
+   Run a real local-dev upload above 1 GB, verify the published hash, and
+   record request latency, memory and recovery evidence. Use the scoped macOS
+   gate before merging into dev.
+
+Next implement the durable operation contract and its competing-claim tests.
+The Native artifact streaming delivery is tracked separately in
+[the review evidence](../../status/2026-11-30-capstone-review-remediation-handoff.md).

@@ -20,7 +20,7 @@ node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test
 node --test packages/capstone-agent/tests/resource-range-sdk.test.mjs
 npm --prefix packages/capstone-app run check
 npm --prefix packages/capstone-app test -- \
-  src/resourceReads.test.ts src/ResourceReadSources.test.tsx \
+  src/resourceReads.test.ts src/ResourceReadSources.test.tsx src/resourceUploads.test.ts \
   src/ThreadProductsWorkspace.test.tsx src/ProductComparison.test.tsx \
   src/threadProducts.test.ts src/threadProductsTransport.test.ts src/threadHttpTransport.test.ts
 npm --prefix packages/capstone-app run build
