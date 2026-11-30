@@ -8732,3 +8732,30 @@ check passed. No CI, integration or remote deployment performed.
 - 381a91c7：原会话与新会话的 Mission 均显式恢复并交付，下载正文保留人工口径。
 - 631f8d59：local-dev 重建后回读两个已交付 Mission，API 与三个 worker 的镜像一致。
 - 4792939b：控制面回执校验合入 dev；浏览器复核总览 79 张卡片，无重叠或连线穿卡。
+- 36930d9a：为正式答复恢复结果声明类型；Pyright 与 9 项解析测试通过，提交 PR #385。
+- cb2d07e6：重建后 Goal 4 份、Mission 2 份产物下载与原验收字节一致。
+- 061a6d8f：正式答复解析类型修复通过 macOS 检查并合入 dev。
+- 13cdd5ee：记录 Goal/Mission 重建回读证据与业务验证边界，提交 PR #386。
+- 8ad63e96：Kernel runner 定向门禁通过 371 项应用测试，更新 PR #369。
+- 37a855cf：Goal/Mission 回读验收记录合入 dev。
+- 71dedf15：修正共享 CI 条件顺序，179 项门禁测试通过。
+- 4ffedf23：Kernel runner 重复诊断清理与定向门禁通过 macOS 检查，合入 dev。
+- 6c223a93：记录 Goal 动态改派实测及评审核销，提交 PR #387。
+- 68bd425d：复核当前源码，记录 Mission 归属查询位于 Thread 事务之前。
+- 9099a1eb：确认委派从同一 Control 快照构造；49 项相关测试通过，1 项 PostgreSQL 跳过。
+- 4ffedf23：独立 PostgreSQL 17 环境通过 112 项 Control 测试，覆盖并发回执恢复。
+- 4ffedf23：只读测量 54 个本地 Mission，幂等操作 JSON 占聚合 JSON 字节约 82%。
+- 0a5a6965：Goal 动态改派和评审核销文档通过 macOS 检查，合入 dev。
+- 0a5a6965：Mission 归属查询先于结算锁，内存和独立 PostgreSQL 17 回归通过。
+- d1d1e523：委派协调诊断保留失败阶段和异常类型，9 项回归通过，提交 #388。
+- 4ffedf23：local-dev Mission `goal_4f35ec836ac688d9282001dee01352da` 经组织者复核重试后交付。Control 实读为 delivered、修订 34。D-08 Markdown 共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。合成切片独立复算为 20 MW、窗口覆盖率 75%。原始记录在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
+- 07b1510e：Goal 续行四项双存储回归通过，提交 D-08 交付核销记录 #389。
+- 9fbf5552：修复 Control 协调文件的开发门禁选择，三项路由测试通过，经进程代理推送。
+- 7fa670bb：#388 经 macOS 委派门禁合入 dev，主检出同步并复验协调诊断和门禁选择。
+- c6baed04：从待修批次移除已核销的异步队列轮询项，提交 #390。
+- 4b54ceb5：#390 经 macOS 检查合入 dev；核对交接清单后关闭已合入的临时分支。
+- 74a5b25b、63654745、38bb1b84：Goal 选取精确产物版本，跨步材料复核与独立 PostgreSQL 测试 75 项通过，提交 #391。
+- 554608a6：#391 经 macOS 定向门禁合入 dev，主检出复验两项同名成果绑定回归。
+- 5b18db66：核对就绪接口、结算锁和委派聚合读取，修订待修清单 #392。
+- 35a645e1：记录同名文件恢复端到端验收与旧报告统计差异，提交 #393。
+- 785a9904：#393 合入 dev，Goal 同名版本端到端验收记录已同步至主检出。
