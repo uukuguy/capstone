@@ -58,7 +58,9 @@ TASK = obj(dict(task_id=IDENTITY, objective=TEXT,
     required_products=dict(type='array', items=dict(type='string', minLength=1, maxLength=255), uniqueItems=True, maxItems=64),
     required_reference_sources=dict(type='array', items=dict(enum=['authority_source', 'gateway_source']),
         uniqueItems=True, maxItems=2, description='Required when the Task must produce a reusable authority or gateway reference. A saved answer or file cannot satisfy this requirement.'),
-    equipment=dict(type='array', items=REF, maxItems=64), restrictions=dict(type='array', items=REF, maxItems=64)),
+    equipment=dict(type='array', items=REF, maxItems=64,
+        description='Explicit capability selection limits what the child can use. Include the tools needed for every delivery requirement. For a child that must author a file, select a published workspace writing tool or retain application defaults. A skill or resource profile does not add omitted tools.'),
+    restrictions=dict(type='array', items=REF, maxItems=64)),
     ['task_id', 'objective', 'delivery_requirements', 'agent_id', 'mode', 'max_attempts'])
 REVISION = dict(type='integer', minimum=1,
     description='Exact Mission.revision from the latest returned Mission object (read or command receipt). Never use Mission.plan_revision as expected_revision.')
