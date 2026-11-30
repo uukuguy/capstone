@@ -36,7 +36,8 @@ def review_store(request):
     return service, thread_id, workspace, executor
 
 
-def reserved_review(review_store, *, complete_origin=True, products=None, reserve=True, authority=None, gateway=None):
+def reserved_review(review_store, *, complete_origin=True, products=None, reserve=True, authority=None, gateway=None,
+                    paused_products=None):
     service, thread_id, workspace, executor = review_store
     host = configure_control(service)
     mission = host.create_mission(workspace, {'schema': 'capstone-control-mission-create/1',
@@ -71,6 +72,8 @@ def reserved_review(review_store, *, complete_origin=True, products=None, reserv
     task = dict(task_id='inspect', objective='Inspect the registered material',
         delivery_requirements=['Return a saved answer'], depends_on=[], agent_id='capstone',
         mode='single', max_attempts=1)
+    if paused_products:
+        task.update(mode='goal', max_attempts=2)
     for kind, revision, payload in [('update_plan', 1, {'acceptance_criteria': ['Review findings'], 'tasks': [task]}),
                                     ('ready', 2, {}), ('delegate_next', 3, {})]:
         host.command_mission(workspace, dict(schema='capstone-control-mission-command/1',
@@ -83,6 +86,16 @@ def reserved_review(review_store, *, complete_origin=True, products=None, reserv
     source = delivery_authority.get('authority_source', delivery_authority.get('gateway_source'))
     if source:
         product_binding = {key: source[key] for key in ('thread_id', 'work_id')}
+    if paused_products:
+        mission_id = mission['mission_id']
+        delegated = delegation['delegation_id']
+        host.service.bind(workspace, mission_id, delegated, product_binding)
+        paused = host.service.observe(workspace, mission_id, delegated, dict(sequence=1, state='paused',
+            summary='Confirm saved notes', delivery=None, review_products=paused_products))
+        host.command_mission(workspace, dict(schema='capstone-control-mission-command/1',
+            operation_id='resume_notes', mission_id=mission_id, expected_revision=paused['revision'],
+            kind='resume', payload={}))
+        host.service.observe(workspace, mission_id, delegated, dict(sequence=2, state='running', summary='', delivery=None))
     host.service.deliver(workspace, mission['mission_id'], delegation['delegation_id'],
         product_binding, {'answer_ref': source['answer_ref'] if source else 'answer_fixture',
                           'products': products or [], 'status': 'completed', **delivery_authority})
@@ -563,25 +576,34 @@ def test_postgres_review_reads_original_child_product_and_plans_from_its_bytes(p
                            'needs_followup': True, 'unique': uuid4().hex}).encode()
         request = PiTaskRequest('task_saved_child', child.attempt.attempt_id, 'direct', 'Save findings',
             (), (), native.identity, 60)
-        artifact = project_native_artifact_capture(child, request, {
-            'type': 'native_artifact_captured', 'schema': 'capstone-pi-artifact-capture/1',
-            'task_id': request.task_id, 'parent_attempt_id': request.parent_attempt_id,
-            'executor_identity': dict(native.identity), 'artifact': {
-                'artifact_id': file_artifact_id('findings.json', sha256(data).hexdigest()),
+        def publish(name, content):
+            artifact = project_native_artifact_capture(child, request, {
+                'type': 'native_artifact_captured', 'schema': 'capstone-pi-artifact-capture/1',
                 'task_id': request.task_id, 'parent_attempt_id': request.parent_attempt_id,
-                'kind': 'workspace_file', 'metadata': {'path': 'findings.json',
-                    'sha256': sha256(data).hexdigest(), 'size_bytes': len(data)}}})[0]
-        source = {**artifact, 'source_status': 'completed'}
-        objects.put(artifact_object_key(source), data, 'application/json')
-        service.append_runtime_event(child, event_type='native_artifact_published', payload={'artifact': source})
+                'executor_identity': dict(native.identity), 'artifact': {
+                    'artifact_id': file_artifact_id(name, sha256(content).hexdigest()),
+                    'task_id': request.task_id, 'parent_attempt_id': request.parent_attempt_id,
+                    'kind': 'workspace_file', 'metadata': {'path': name,
+                        'sha256': sha256(content).hexdigest(), 'size_bytes': len(content)}}})[0]
+            source = {**artifact, 'source_status': 'completed'}
+            objects.put(artifact_object_key(source), content, 'application/json')
+            service.append_runtime_event(child, event_type='native_artifact_published', payload={'artifact': source})
+            return source
+        source = publish('findings.json', data)
+        notes = publish('notes.json', b'{"confirmed":true}')
         service.finish_attempt(child, phase='completed', payload={'answer': 'Saved findings require content inspection.'})
-        host, mission, intent, original = reserved_review((service, origin_thread, workspace, native), products=[source])
+        host, mission, intent, original = reserved_review((service, origin_thread, workspace, native),
+                                                         products=[source], paused_products=[notes])
         binding = service.submit_mission_review(intent)
         host.service.acknowledge_mission_review(workspace, mission['mission_id'], intent['review_id'], binding)
         read_bytes = []
         def execute_with_references(request, control, on_event, reader, bridge):
             document = request.to_document()
-            manifest, = document['native_context']['resource_manifests']
+            manifests = {m['sha256']: m for m in document['native_context']['resource_manifests']}
+            assert set(manifests) == {source['sha256'], notes['sha256']}
+            manifest = manifests[source['sha256']]
+            assert b''.join(reader(manifests[notes['sha256']])) == b'{"confirmed":true}'
+            reader.record_delivery(request.task_id, manifests[notes['sha256']])
             assert 'content_base64' not in json.dumps(document)
             assert json.loads(data)['unique'] not in json.dumps(document)
             saved_bytes = b''.join(reader(manifest))
@@ -616,7 +638,7 @@ def test_postgres_review_reads_original_child_product_and_plans_from_its_bytes(p
         grants = [event for event in events if event.event_type == 'mission_review_resources_granted']
         assert len(grants) == 1 and grants[0].payload['delegation_id'] == intent['review_id']
         receipts = [event for event in events if event.event_type == 'delegation_input_delivered']
-        assert len(receipts) == 1 and receipts[0].payload['source']['sha256'] == sha256(data).hexdigest()
+        assert {receipt.payload['source']['sha256'] for receipt in receipts} == {source['sha256'], notes['sha256']}
     finally:
         service.delete_thread(child_thread)
 
