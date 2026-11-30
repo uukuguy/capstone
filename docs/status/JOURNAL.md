@@ -8874,3 +8874,5 @@ check passed. No CI, integration or remote deployment performed.
 - 最新镜像回读 Goal 报告和 Mission 51 份产物，摘要一致 [5ca3bd59]
 - 网关响应丢失诊断按宿主调用身份投影，79 项定向检查通过 [9944b040]
 - 网关响应丢失诊断合入 dev，安装镜像按调用身份复验通过 [bb051c7b]
+- 核对统一引导下旧研究 SDK 的版本化配置与归属 [aaab13c1]
+- 显式研究会话通过真实 SDK 复验，临时 PostgreSQL 全部 54 项通过 [ac6d1a22]
