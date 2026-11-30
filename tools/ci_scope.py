@@ -1226,13 +1226,13 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     adoption_manifest = Path(__file__).resolve().parents[1] / 'configs/development/product-adoption-gate.json'
     if adoption_manifest.is_file():
         adoption = json.loads(adoption_manifest.read_text())
-        if set(adoption['anchors']).issubset(paths) and all(
+        if any(set(adoption[key]).issubset(paths) for key in ('anchors', 'source_anchors')) and all(
                 path in adoption['paths'] or _control_path(path) for path in paths):
             return 'product-adoption'
     reference_manifest = Path(__file__).resolve().parents[1] / 'configs/development/product-references-gate.json'
     if reference_manifest.is_file():
         references = json.loads(reference_manifest.read_text())
-        if set(references['anchors']).issubset(paths) and all(
+        if any(set(references[key]).issubset(paths) for key in ('anchors', 'block_anchors')) and all(
                 path in references['paths'] or _control_path(path) for path in paths):
             return 'product-references'
     manifest = Path(__file__).resolve().parents[1] / 'configs/development/architecture-retirement-gate.json'

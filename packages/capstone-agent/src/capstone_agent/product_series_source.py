@@ -1,6 +1,7 @@
 """Exact retained-file verification, independent of text processing budgets."""
 from hashlib import sha256
 from contextlib import closing
+from typing import Literal, overload
 
 from .thread_products import checked_ref, _snapshot, _events, _event_entries
 
@@ -36,6 +37,14 @@ def source_metadata(threads, thread_id, value):
         from .thread_deliveries import _key
         key = _key(thread_id, event.payload['delivery'])
     return {'ref': ref, 'object_key': key, 'size_bytes': size, 'entry': entry}
+
+
+@overload
+def verify_source(threads, objects, thread_id, ref, *, metadata=None, collect: Literal[True]) -> bytes: ...
+
+
+@overload
+def verify_source(threads, objects, thread_id, ref, *, metadata=None, collect: Literal[False] = False) -> dict: ...
 
 
 def verify_source(threads, objects, thread_id, ref, *, metadata=None, collect=False):

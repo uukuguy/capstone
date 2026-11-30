@@ -11,7 +11,9 @@ def test_reference_gate_is_bounded_and_preserves_release_scope():
     assert classify(paths + ['packages/capstone-agent/tests/test_thread_products.py']) == 'product-references'
     assert classify(paths, target='main') == 'release'
     assert classify(paths + ['packages/grid-simulator/src/grid_simulator/engine.py']) != 'product-references'
-    assert classify([p for p in paths if p not in manifest['anchors']]) != 'product-references'
+    assert classify(manifest['block_anchors']) == 'product-references'
+    anchors = set(manifest['anchors'] + manifest['block_anchors'])
+    assert classify([p for p in paths if p not in anchors]) != 'product-references'
 
 
 def test_reference_gate_requires_database_and_runs_direct_consumers():
