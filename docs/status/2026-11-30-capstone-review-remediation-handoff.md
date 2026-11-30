@@ -291,7 +291,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
-- **第 3 批（P0 剩余收口）**：`CAPSTONE_THREAD_OPEN_ACCESS` 与 `CAPSTONE_PUBLIC_DEMO` 权限边界 + 工作区授权检验 + `tool-composition-worker.mjs` JS/Python 沙箱收紧 + 停止吞掉 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 必需持久化与错误级审计异常 + `trajectory/service.py` 内容哈希校验 + 核实证据摘要契约及历史兼容性。
+- **第 3 批（P0 剩余收口）**：逐项核实开放 Thread、公开演示和工作区授权边界，复核 Native Pi 的隔离与工具授权。证据线按第三部分 P0 第 4 项记录的入口和测试范围接续，重点核实独立进程对工作目录的访问权限，以及尚未覆盖的证据类型和历史回放。PR #339 已合入轨迹回放载荷摘要校验，PR #428 已合入正式答案正文引用校验。对其余持久化或审计调用，先确认失败发生在正式提交之前还是之后，再按所属契约验证。
 - **第 4 批（P1 运行时、数据库与前端）**：复核剩余持锁读取、Control 幂等记录与索引、存储目录扫描、worker 异常处理，以及前端布局读取、重复请求和按钮行为。异步执行队列的 200 Hz 轮询已由 PR #355 核销。
 - **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 去全局锁与修 `CHUNK_BYTES` 一致性 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
 - **第 6 批（结构重构、层边界还原与 CI/Docker 现代化）**：God 文件拆解、双状态机合并、`capstone-agent` 去领域硬编码、PyPSA Pack 去重、`Dockerfile`/`verify.yml`/Linter 治理。
