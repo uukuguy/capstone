@@ -383,7 +383,14 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
         delivery = events[0].payload['delivery']
         key = _key(thread_id, delivery)
         if excerpt:
-            content = _verified_excerpt(objects, key, entry, excerpt['max_bytes'], 'delivery_file_bytes')
+            prefix = delivery.get('verified_prefix')
+            if prefix and prefix['size_bytes'] >= min(excerpt['max_bytes'], entry['byte_size']):
+                data = objects.get_range(key, offset=0, length=prefix['size_bytes'])
+                if sha256(data).hexdigest() != prefix['sha256']:
+                    raise ValueError('delivery prefix changed')
+                content = data[:excerpt['max_bytes']].decode('utf-8', errors='ignore').encode('utf-8')
+            else:
+                content = _verified_excerpt(objects, key, entry, excerpt['max_bytes'], 'delivery_file_bytes')
             return {'entry': entry, 'content': content, 'projection': None, 'record': None,
                     'original_size': entry['byte_size']}
         content = objects.get(key, limits.delivery_file_bytes)

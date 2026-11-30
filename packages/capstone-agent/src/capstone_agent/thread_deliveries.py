@@ -156,6 +156,15 @@ def _prepare(objects, snapshot, events, request, native_reader=None, source_inpu
     if len(content) > maximum:
         raise ValueError('requested report exceeds artifact capacity')
     document.update(byte_size=len(content), content_digest=sha256(content).hexdigest())
+    prefix = content[:limits.product_excerpt_bytes]
+    if prefix:
+        try:
+            content.decode('utf-8')
+        except UnicodeDecodeError:
+            pass  # Binary deliveries remain available for full-file reads.
+        else:
+            document['verified_prefix'] = {'size_bytes': len(prefix), 'sha256': sha256(prefix).hexdigest()}
+
     if len(json.dumps({'delivery': document}, ensure_ascii=False).encode()) > limits.control_document_bytes:
         raise ValueError('delivery relationships exceed event capacity')
     # Store first. A failed ledger transaction leaves only an unreachable object.

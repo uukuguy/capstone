@@ -158,10 +158,12 @@ def test_native_and_delivery_keep_scope_versions_and_provenance():
     from unittest.mock import Mock
     from capstone_agent.thread_products import _read_product
     objects.get = Mock(side_effect=AssertionError('whole-file read'))
+    objects.iter_bytes = Mock(side_effect=AssertionError('whole-file stream'))
     result = _read_product(service, objects, 'thr_demo_39', delivery['ref'],
         selection={'excerpt': {'max_bytes': 8}})
     assert result['content'] == b'# Actual'
     objects.get.assert_not_called()
+    objects.iter_bytes.assert_not_called()
     bad = deepcopy(file['ref']); bad['digest'] = '0' * 64
     with pytest.raises(ValueError):
         resolve_product(service, objects, 'thr_demo_39', bad, executor=executor)
