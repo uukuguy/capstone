@@ -17,7 +17,7 @@ import {createSkillRecordTool,admitSkillPresentation,skillContextFiles} from './
 import {createToolDiscovery,discoveryToolNames} from './general-tool-discovery.mjs';
 import {gatewayUseLedger} from './gateway-tool-use.mjs';
 import {createTaskNodeReturn} from './task-node-return.mjs';
-import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,configureObservationHistory,projectObservationHistory} from './tool-result-context.mjs';
+import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
 import {createToolCompositionTool,compositionPolicy} from './tool-composition.mjs';
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
@@ -1563,6 +1563,8 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
           emit({type:'model_context_usage',request_id:id,kind:requestKind,state,...details});
         }catch{/* Optional telemetry must not change the model request. */}
       };
+      let history=context;
+      context=frameGatewayResults(history,prefixKey);
       let details={};
       try{
         let measured=measure(context);
@@ -1573,12 +1575,13 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
           for(const recentPreviews of [1,0]){
             const estimatedTokens=Object.values(measured.estimated_input).reduce((sum,count)=>sum+count,0);
             if(estimatedTokens<inputCeiling)break;
-            const messages=projectObservationHistory(context.messages,{recentPreviews,referenceOnly:true});
-            if(messages===context.messages)continue;
-            const candidate={...context,messages},reduced=measure(candidate);
+            const messages=projectObservationHistory(history.messages,{recentPreviews,referenceOnly:true});
+            if(messages===history.messages)continue;
+            const candidate=frameGatewayResults({...history,messages},prefixKey),reduced=measure(candidate);
             if(reduced.estimated_input.tool_results>=measured.estimated_input.tool_results)continue;
             beforeProjection??=measured.estimated_input;
             context=candidate;
+            history={...history,messages};
             measured=reduced;
           }
         }
