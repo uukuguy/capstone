@@ -8788,3 +8788,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-30 | 306e820b | PR #454、#456–#460 合入 dev，29 项暂存测试通过。已核销分块协商、重启续传、并发与清理重试。
 
 - 2026-11-30 | 306e820b | local-dev 1 GiB HTTP 发布并回读，SHA-256 一致；同步完成请求耗时 2.46 秒。
+
+- 2026-11-30 | 53eb9c10 | SDK 入口验证撤去 bash 后组合工具消失，纠正原评审；子进程操作系统隔离仍待核实。
