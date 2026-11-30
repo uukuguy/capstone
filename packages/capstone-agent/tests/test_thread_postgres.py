@@ -739,7 +739,8 @@ def test_native_recovery_observes_bound_result_without_settling_attempt(postgres
     with service._connect() as connection:
         connection.execute("""UPDATE capstone_thread_events SET occurred_at=clock_timestamp() - interval '61 seconds'
                               WHERE thread_id=%s AND event_type='attempt_native_recovery_checked'""", (thread_id,))
-    assert observe_lost_contact(service, unknown) == 1
+    missing_status = SimpleNamespace(observe_terminal_task=lambda *_: SimpleNamespace())
+    assert observe_lost_contact(service, missing_status) == 1
     with service._connect() as connection:
         connection.execute("""UPDATE capstone_thread_events SET occurred_at=clock_timestamp() - interval '61 seconds'
                               WHERE thread_id=%s AND event_type='attempt_native_recovery_checked'""", (thread_id,))

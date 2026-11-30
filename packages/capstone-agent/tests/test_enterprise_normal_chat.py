@@ -554,6 +554,7 @@ def test_long_native_request_preserves_original_and_completes(chat_store, tmp_pa
 def test_native_task_runner_rpc_process_reads_original_source_beyond_excerpt(chat_store, tmp_path, monkeypatch):
     import json
     import shutil
+    import subprocess
     import sys
     import threading
     from pathlib import Path
@@ -571,6 +572,21 @@ def test_native_task_runner_rpc_process_reads_original_source_beyond_excerpt(cha
     class LocalPiProcess(GeneralPiProcess):
         def __init__(self, command, environment, workspace, *, uid=None):
             super().__init__(command, environment, workspace)
+
+        def _stop_process(self):
+            child = self.process
+            if sys.platform != 'darwin' or child is None:
+                return super()._stop_process()
+            # The RPC fixture joins its Node subprocess before sending agent_end.
+            # Wait for natural exit on CI hosts that can deny process-group signals.
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                return super()._stop_process()
+            for stream in (child.stdin, child.stdout, child.stderr):
+                if stream is not None:
+                    stream.close()
+            self.process = None
     monkeypatch.setattr(module, 'GeneralPiProcess', LocalPiProcess)
     node = shutil.which('node')
     assert node is not None
