@@ -1481,3 +1481,13 @@ the local default selection workflow.
 - [x] Verify the access gate and installed local admission paths. Merge
   `e170a7dc` passed the macOS gate. The local image passed all three stage
   configurations with a synthetic registry.
+
+### 2026-11-30 Hosted grid source authorization
+
+Owner capstone-agent. Branch `fix/hosted-grid-source-authorization` targets
+dev. Require operator access to deployment-level grid data in hosted stages.
+The workbench uses the current Thread's gateway binding. Local access keeps
+its existing authorization behavior.
+
+- [x] Verify the authorization matrix against a synthetic grid source.
+- [ ] Pass the scoped access gate and verify the installed local entry point.

@@ -1166,6 +1166,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                 agent + 'tests/test_gateway_connections_http.py'}
             or _control_path(path) for path in paths):
         return 'demo-access'
+    hosted_grid_source = {source + 'host_api.py', agent + 'tests/test_grid_source_http.py'}
+    if hosted_grid_source.issubset(paths) and all(
+            path in hosted_grid_source | {'tools/ci_scope.py'} or _control_path(path)
+            for path in paths):
+        return 'demo-access'
     header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
     hosted_image_paths = {'packages/capstone-app/Dockerfile', 'tools/tests/test_dev_trial_deployment.py'}
     if hosted_image_paths <= set(paths) <= hosted_image_paths | {

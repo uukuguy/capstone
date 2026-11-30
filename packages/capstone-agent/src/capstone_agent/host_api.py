@@ -845,8 +845,14 @@ def create_host_app(
                                            can_manage_registry=can_manage_deployment_settings)
 
         from .grid_source_http import register_grid_source_routes
+
+        def authorize_grid_source(request: Request) -> None:
+            require_private_thread(request)
+            if 'thread_id' not in request.path_params and not can_manage_deployment_settings(request):
+                raise HTTPException(403, '部署级电网数据需要操作员权限。')
+
         register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
-                                    authorize=require_private_thread, thread_service=thread_service)
+                                    authorize=authorize_grid_source, thread_service=thread_service)
 
         from .native_artifact_projection import register_native_artifact_routes
         register_native_artifact_routes(app, service=thread_service,
