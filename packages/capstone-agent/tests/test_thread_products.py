@@ -67,10 +67,37 @@ def test_generated_text_documents_can_be_selected_without_execution(name, media)
     assert entry['media_type'] == media
     metadata = resolve_product(service, None, 'thr_demo_39', entry['ref'], metadata_only=True)
     assert metadata == {'schema': 'capstone-product-metadata/1', 'entry': entry}
+    assert resolve_product(service, MemoryObjectStore(), 'thr_demo_39', entry['ref'],
+                           executor=executor, binary=True) == b'<text>Saved content</text>'
     assert entry['capabilities']['select'] is True
     resolved = resolve_product(service, MemoryObjectStore(), 'thr_demo_39', entry['ref'], executor=executor)
     import base64
     assert base64.b64decode(resolved['content_base64']) == b'<text>Saved content</text>'
+
+
+def test_file_resolution_negotiates_binary_and_preserves_the_json_contract():
+    import base64
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent.thread_products import register_product_routes
+
+    service = _service()
+    content = b'\x00\xffsaved file'
+    _, executor = native_file(service, 'thr_demo_39', content, name='analysis.bin')
+    ref = next(item['ref'] for item in product_index(service, 'thr_demo_39')['products']
+               if item['ref']['origin'] == 'native_file')
+    app = FastAPI()
+    register_product_routes(app, service=service, objects=MemoryObjectStore(),
+                            executor_provider=lambda: executor, authorize=lambda request: None)
+    client = TestClient(app)
+    path = '/api/v1/threads/thr_demo_39/product-index/resolve'
+    raw = client.post(path, json={'ref': ref}, headers={'Accept': 'application/octet-stream'})
+    assert raw.status_code == 200 and raw.content == content
+    assert raw.headers['content-type'] == 'application/octet-stream'
+    legacy = client.post(path, json={'ref': ref})
+    assert base64.b64decode(legacy.json()['content_base64']) == content
+    changed = {**ref, 'digest': '0' * 64}
+    assert client.post(path, json={'ref': changed}, headers={'Accept': 'application/octet-stream'}).status_code == 422
 
 
 def test_old_octet_html_product_uses_filename_without_changing_saved_identity():

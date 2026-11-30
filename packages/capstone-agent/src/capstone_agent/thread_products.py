@@ -11,7 +11,7 @@ import json
 import re
 import secrets
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
 from .thread_protocol import ThreadProtocolError
 from .thread_service import ThreadNotFound
@@ -320,7 +320,7 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False):
+def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False, binary=False):
     ref = checked_ref(ref)
     if ref['thread_id'] != thread_id:
         raise ValueError('cross-Thread product references are not authorized')
@@ -332,6 +332,8 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
         raise ValueError('product version is unavailable')
     if metadata_only:
         return {'schema': 'capstone-product-metadata/1', 'entry': entry}
+    if binary and ref['origin'] not in {'native_file', 'task_delivery'}:
+        raise ValueError('file product required')
     content, projection, record = None, None, None
     source = entry['source']
     if ref['origin'] == 'native_file':
@@ -353,6 +355,10 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
         record = source
     if content is not None and (len(content) != entry['byte_size'] or sha256(content).hexdigest() != ref['digest']):
         raise ValueError('product content integrity failed')
+    if binary:
+        if content is None:
+            raise ValueError('file content is unavailable')
+        return content
     return {'schema': 'capstone-product-resolution/1', 'entry': entry,
         'content_base64': None if content is None else base64.b64encode(content).decode(),
         'projection': projection, 'record': record}
@@ -571,8 +577,13 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
             if not isinstance(value, dict) or set(value) != {'ref'}:
                 raise ValueError('invalid product request')
             from starlette.concurrency import run_in_threadpool
-            return await run_in_threadpool(resolve_product, service, objects, thread_id, value['ref'],
-                executor=None if metadata_only else executor_provider(), metadata_only=metadata_only)
+            binary = not metadata_only and request.headers.get('accept') == 'application/octet-stream'
+            result = await run_in_threadpool(resolve_product, service, objects, thread_id, value['ref'],
+                executor=None if metadata_only else executor_provider(), metadata_only=metadata_only, binary=binary)
+            if binary:
+                return Response(result, media_type='application/octet-stream', headers={
+                    'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Vary': 'Accept'})
+            return result
         except ThreadNotFound:
             raise HTTPException(404, 'thread not found') from None
         except CapacityExceeded:
