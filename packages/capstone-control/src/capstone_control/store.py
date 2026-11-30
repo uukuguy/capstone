@@ -28,7 +28,7 @@ class MemoryStore:
 
     def read_events(self, workspace, goal_id, *, after=0, limit=50, through=None):
         with self._lock:
-            through = page_bounds(self._values[(workspace, goal_id)], after, limit, through)
+            through = page_bounds(self._values[(workspace, goal_id)].get('_event_sequence', 0), after, limit, through)
             records = self._events.get((workspace, goal_id), [])
             rows = [e for e in records if after < e['sequence'] <= through][:limit + 1]
             first = records[0] if records and records[0]['sequence'] <= through else None
@@ -104,11 +104,12 @@ class PostgresStore:
 
     def read_events(self, workspace, goal_id, *, after=0, limit=50, through=None):
         with self.connect() as connection:
-            row = connection.execute('''SELECT document FROM capstone_control_goals
+            row = connection.execute('''SELECT COALESCE(document->'_event_sequence', '0'::jsonb) AS high
+                FROM capstone_control_goals
                 WHERE workspace=%s AND goal_id=%s''', (workspace, goal_id)).fetchone()
             if row is None:
                 raise KeyError(goal_id)
-            through = page_bounds(row['document'], after, limit, through)
+            through = page_bounds(row['high'], after, limit, through)
             rows = connection.execute('''SELECT document FROM capstone_control_events
                 WHERE workspace=%s AND goal_id=%s AND sequence>%s AND sequence<=%s
                 ORDER BY sequence LIMIT %s''', (workspace, goal_id, after, through, limit + 1)).fetchall()

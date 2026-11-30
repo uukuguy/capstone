@@ -88,3 +88,16 @@ def test_event_insert_failure_rolls_back_aggregate_and_receipt(stored):
         connection.execute('DELETE FROM capstone_control_events WHERE workspace=%s AND sequence=2', (workspace,))
     assert service.command(workspace, cmd)['goal']['state'] == 'paused'
     assert service.read_events(workspace, goal['goal_id'])['through_sequence'] == 2
+
+
+def test_event_page_before_first_recorded_event(stored):
+    from psycopg.types.json import Jsonb
+    store, workspace = stored
+    with store.connect() as connection:
+        connection.execute('INSERT INTO capstone_control_goals VALUES (%s, %s, %s)',
+                           (workspace, 'legacy', Jsonb({'revision': 1})))
+    page = store.read_events(workspace, 'legacy')
+    assert page['through_sequence'] == 0
+    assert page['events'] == []
+    with pytest.raises(ValueError, match='page boundary'):
+        store.read_events(workspace, 'legacy', through=1)

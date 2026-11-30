@@ -45,8 +45,7 @@ def build_event(before, after, metadata):
     return result
 
 
-def page_bounds(goal, after, limit, through):
-    high = goal.get('_event_sequence', 0)
+def page_bounds(high, after, limit, through):
     through = high if through is None else through
     if (type(after) is not int or type(through) is not int or type(limit) is not int
             or not 1 <= limit <= 100 or not 0 <= after <= through <= high):
