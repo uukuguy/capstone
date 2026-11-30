@@ -78,6 +78,18 @@ def test_intent_only_mission_uses_same_identity_and_needs_explicit_readiness():
     assert mission['state'] == 'ready'
 
 
+def test_organizer_cannot_suspend_released_work_before_worker_dispatch():
+    control = service()
+    mission = create(control, acceptance_criteria=['Saved findings'])
+    mission = command(control, mission, 'prepare_task', {'task': task()})
+    mission = command(control, mission, 'ready', {}, 'ready')
+    with pytest.raises(InvalidTransition, match='dispatch'):
+        command(control, mission, 'wait', {'until': 'user', 'reason': 'Child will ask for input'}, 'premature')
+    mission = command(control, mission, 'wait', {'until': 'task_boundary', 'reason': 'Wait for child'}, 'wait')
+    mission = command(control, mission, 'delegate_next', {}, 'dispatch')
+    assert mission['tasks'][0]['generation'] == 1
+
+
 def test_mission_origin_placement_is_forwarded_only_for_goal_tasks(monkeypatch):
     control = service()
     mission = create(control, acceptance_criteria=['Saved'])
