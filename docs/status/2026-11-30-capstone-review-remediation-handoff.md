@@ -279,7 +279,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 5. **限流、配额、弱令牌与有副作用 GET**
    - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
    - `packages/capstone-agent/src/capstone_agent/hosting.py:94` 允许最短 8 字符 `operator_token`，配合公开 `GET /api/v1/demo-credential` 返回的 `HMAC-SHA256(operator_token, "capstone-public-demo-v1")` 存在离线爆破风险。
-   - `GET /api/v1/thread-access`、`/workbench-preparation` 会触发后台 worker 唤醒，`GET .../debug/.../evidence` 会在 GET 请求中写库。
+   - `GET /api/v1/thread-access` 和 `/workbench-preparation` 会触发后台 worker 唤醒。
+   - PR #522 合入 dev `346800ef`。调试证据 POST 创建快照，GET 只读指定或最新已保存快照。独立 PostgreSQL 中，无快照时 GET 返回 404，POST 后仅一条记录，两种 GET 均保留其行版本。671 项本机 Python 测试、60 项 App 测试和 App 类型检查通过，68 项按条件跳过。macOS 定向门禁通过。本机验证见 `runs/review-remediation-20261130/pr522-postgres-http.json`。
+   - local-dev 从 `346800ef` 重建。对已完成的合成 Goal 创建调查，通过实际 HTTP 验证 GET 在没有快照时返回 404，POST 保存一个版本，最新与指定版本 GET 均返回相同证据。独立复算摘要一致。回执见 `runs/review-remediation-20261130/pr522-live-export.json`。
 6. **前端 `capstone-app` 运行时缺陷**
    - PR #344 合入 dev `36efd49d`。标签页可见性变化保留 Thread 投影存储。组件卸载或更换存储时执行清理。
    - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：原切换遮罩及其布局读取已由 PR #403（dev `487600fa`）移除。PR #404（dev `43836100`）让子入口首次连接复用父入口取得的访问模式，独立入口、恢复与重试重新查询服务端。10 项会话入口测试通过。PR #412（dev `db6d7dd9`）为 9 个窗口事件的发布与监听补充类型检查，44 项定向测试通过。

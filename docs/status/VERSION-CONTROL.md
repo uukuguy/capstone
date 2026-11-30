@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| debug-evidence-read-only | 346800ef | main | 调试证据只读下载 | macOS 调试门禁及独立 PostgreSQL 验证通过 | POST 创建快照；GET 读取指定或最新已保存快照。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | historical-product-reference | 7507e47d | main | 历史产物引用 | macOS 产物引用门禁通过 | 已接纳的历史选取保存为固定资源版本；来源失效后可按摘要回读。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | thread-material-reference | 26c16e82 | main | Thread 材料不可变引用 | macOS 门禁和真实续行文件回读通过 | 新提交保存固定材料版本引用；续行按引用读取材料。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | deferred-resource-verification | 970ccb60 | main | 大文件后台校验 | macOS 门禁通过，local-dev 超过 1 GiB 上传回读通过 | 客户端持原上传身份等待持久校验，worker 续租后发布资源版本。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
@@ -1874,7 +1875,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| historical-product-reference | 当前本机构建来源 | dev | 固定选取内容和版本；Native 通过资源读取历史内容 | macOS 产物引用门禁和本地重建通过。 |
+| debug-evidence-read-only | 当前本机构建来源 | dev | 显式导出保存调试快照；GET 保留数据库行版本 | macOS 调试门禁、独立 PostgreSQL 与本地部署回读通过。 |
+| historical-product-reference | 已验收研发里程碑 | dev | 固定选取内容和版本；Native 通过资源读取历史内容 | macOS 产物引用门禁和本地重建通过。 |
 | thread-material-reference | 已验收研发里程碑 | dev | Thread 接纳固定材料版本；Native 续行按引用读取 | 真实 Native 续行读取并交付原始字节。 |
 | deferred-resource-verification | 已验收研发里程碑 | dev | 完成请求登记持久校验；独立 worker 校验并发布资源版本 | 超过 1 GiB 实测通过，前 128 分块续传确认。 |
 | native-stream-publication | 已验收研发里程碑 | dev | 产物按块下载并校验摘要；对象存储按块回读并计算文本前缀 | macOS 定向门禁通过。 |
@@ -2151,6 +2153,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 522 | 调试证据只读下载 | fix/debug-evidence-read-only | dev | MERGED | 合入 346800ef。macOS 调试门禁通过。 |
 | 520 | 历史产物引用 | feat/historical-product-resource-references | dev | MERGED | 合入 7507e47d。产物引用 macOS 门禁通过。 |
 | 518 | Thread 材料不可变引用 | feat/thread-material-references | dev | MERGED | 合入 26c16e82。macOS 门禁通过；真实续行回读摘要一致。 |
 | 516 | 上传完成后台校验 | feat/resource-upload-verification | dev | MERGED | 合入 970ccb60。延期回执、取消和旧接口通过定向门禁。 |
@@ -2652,7 +2655,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `7507e47d` | API 和 worker 镜像 b46740a55d85 | 规范重建就绪，历史产物引用通过 macOS 产物引用门禁。 |
+| local-dev | 后端构建 `346800ef` | API 和 worker 镜像 cc8757dd3fce | 规范重建就绪，调试证据保存、按版本回读及摘要验证通过。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
