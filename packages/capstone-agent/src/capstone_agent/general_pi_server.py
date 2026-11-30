@@ -26,7 +26,8 @@ import httpx
 from jsonschema.exceptions import ValidationError
 
 from .general_pi_executor import GeneralPiProcess, native_pi_launch, task_workspace, collect_artifacts
-from .pi_delegation import PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX_TASK_DOCUMENT_BYTES, executor_identity_digest
+from .pi_delegation import (PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX_TASK_DOCUMENT_BYTES,
+    HOST_VERIFIED_GATEWAY_EVENT, executor_identity_digest)
 from .general_pi_storage import GeneralPiStorage, request_hash
 from .general_pi_relay import ProviderRelay, forward_provider
 from .bounded_http_loop import run_http
@@ -1017,6 +1018,7 @@ class GeneralPiHost:
                             diagnostic = response_loss(request.task_id, payload['tool_call_id'], payload['tool_name'])
                             if diagnostic is not None:
                                 payload['gateway_response_loss'] = diagnostic
+                                payload['gateway_event_provenance'] = HOST_VERIFIED_GATEWAY_EVENT
                 if kind == 'tool_execution_end' and request.research_binding is not None:
                     # Even after the capture budget is full, an admitted ID
                     # cannot alias a later different observation.
@@ -1141,7 +1143,8 @@ class GeneralPiHost:
                     from .grid_source_topology import source_view_from_gateway_result
                     source_view = source_view_from_gateway_result(result, arguments)
                 if source_view is not None:
-                    payload = {**payload, 'source_view': source_view}
+                    payload = {**payload, 'source_view': source_view,
+                               'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
             if payload is not None:
                 if payload.get('type') == 'assistant_delta':
                     thinking_buffer.flush()

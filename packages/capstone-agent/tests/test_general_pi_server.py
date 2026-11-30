@@ -1445,6 +1445,8 @@ def test_gateway_source_hint_requires_host_receipt_even_after_capture_budget(tmp
     assert saved['result']['status']==('failed' if mode=='forged' else 'completed')
     hints=[event['source_view'] for event in saved['events'] if 'source_view' in event]
     assert len(hints)==(1 if mode=='valid' else 0)
+    assert len([event for event in saved['events']
+                if event.get('gateway_event_provenance') == 'host_verified']) == len(hints)
     if hints:
         assert hints[0]['schema']==('capstone-electrical-view-request/1' if electrical else 'capstone-grid-source-view-request/1')
         if electrical:assert hints[0]['model_revision']=='revision-one'
@@ -1485,6 +1487,8 @@ def test_gateway_response_loss_uses_host_call_identity(tmp_path):
     assert saved['result']['status'] == 'completed'
     assert [(event['tool_call_id'], event['gateway_response_loss'])
             for event in saved['events'] if 'gateway_response_loss' in event] == [('call-one', diagnostic)]
+    assert [event['tool_call_id'] for event in saved['events']
+            if event.get('gateway_event_provenance') == 'host_verified'] == ['call-one']
 
 
 @pytest.mark.parametrize('forged',[False,True])

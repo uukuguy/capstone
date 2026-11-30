@@ -418,7 +418,8 @@ def test_invalid_event_page_is_rejected_before_publication(service, cursor, even
 
 @pytest.mark.parametrize('version', [1, 2])
 @pytest.mark.parametrize('event_type', ['tool_execution_end', 'enterprise_graph_child_tool'])
-def test_http_event_stream_keeps_checked_electrical_presentation_descriptor(service, version, event_type):
+@pytest.mark.parametrize('host_verified', [False, True])
+def test_http_event_stream_keeps_checked_electrical_presentation_descriptor(service, version, event_type, host_verified):
     from capstone_agent.grid_electrical_view import electrical_descriptor
     from test_grid_electrical_view import manifest, v2_manifest
     origin, state = service
@@ -427,6 +428,8 @@ def test_http_event_stream_keeps_checked_electrical_presentation_descriptor(serv
     event = {'event_id': 'event-1', 'type': event_type,
         'tool_name': 'data_gateway_renamed_view', 'tool_call_id': 'open-one',
         'is_error': False, 'source_view': descriptor}
+    if host_verified:
+        event.update(tool_name='registered_view', gateway_event_provenance='host_verified')
     if event_type == 'enterprise_graph_child_tool':event['activity'] = 'end'
     state['response'] = {'status': 'completed', 'events': [event], 'event_cursor': 1,
         'result': result_document(request)}
