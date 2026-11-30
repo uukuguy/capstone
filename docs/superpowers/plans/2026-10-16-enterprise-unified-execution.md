@@ -1343,6 +1343,16 @@ Next implement the durable operation contract and its competing-claim tests.
 The Native artifact streaming delivery is tracked separately in
 [the review evidence](../../status/2026-11-30-capstone-review-remediation-handoff.md).
 
+### Mission planning and recovery after local rebuild
+
+Owner capstone-agent and capstone-control. Target branch `dev`. The open Mission
+trial admitted three Agent tasks from the original business objective. After
+local-dev rebuilt from `6a3db10b`, the first child retained its completed
+attempt and stopped at the changed equipment registry. Acceptance requires the
+organizer to receive the equipment change before another attempt is queued,
+retain prior task products, and dispatch remaining work with valid equipment.
+See [the run evidence](../../status/2026-11-30-capstone-review-remediation-handoff.md).
+
 ### 2026-11-30 Legacy material references
 
 Owner capstone-agent. Branch `feat/thread-material-references` targets `dev`.
