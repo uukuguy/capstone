@@ -33,6 +33,10 @@ PR #395 合入 dev `4c0f7485` 后重新构建 local-dev。API 与 worker 镜像�
 
 ### Mission 显式恢复复测
 
+local-dev `8886b177` 新建 Mission `goal_95ad4fb527e9eb50b93dc887b91c3801`。控制事件第 3 条暂停，第 4 条显式恢复，第 7 条更新计划，第 10 条首次委派 Agent。暂停期间的独立指令已完成，恢复前没有委派。子任务通过核验，Mission 在修订 19 达到 `delivered`。
+
+子 Agent 答复和下载的 5,518 字节 Markdown 均逐字引用 D-07 决定，保留双空格、换行和有效时段分母。下载文件的 SHA-256 为 `5446d9db9c602e7702913e08f8d85f42c6413669edd731ac8cdedfe7ec7cf960`。事件与原文核验回执保存在本机 `runs/review-remediation-20261130/dev-8886b177/mission/`。
+
 local-dev 修订 `4ffedf23` 的 D-08 合成切片会话 `thr_0d51e5913d138ce24acb` 在组织者复核重试后到达 delivered，修订号 34。人工决定随委派进入 Markdown，下载文件共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。独立复算得到平均功率 20 MW、窗口覆盖率 75%。本机证据保存在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
 
 local-dev 使用 dev 修订 `381a91c7`。操作员在 Mission 暂停期间提交独立指令，补充 D-07 的缺失值和分母口径，随后显式恢复 Mission。两次运行均交付。下载的 Markdown 均逐字保留口径中的双空格和换行。
@@ -246,7 +250,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 7. **架构层边界清理**
    - `capstone-agent` 中硬编码业务与网关前缀：`hosted_validation.py:26-60`、`catalog.py:13-66`、`artifacts.py:183-184`、`worker.py:42-43`、`resource_installation.py:61-217`、`professional_resources.py:23-34`、`gateway_model_artifact.py:156-236`、`data_gateway_mcp.py:214-802`（以及散落 8 个文件的 `data_gateway_` 前缀特判）。
    - PR #406（dev `c121b95c`）补全两个应用直接使用的 Authority 包依赖。PR #408（dev `8886b177`）统一 pandapower 与 PyPSA 的 hosted API 和 worker 配置目录解析，四个入口均通过显式 `CAPSTONE_REPO_ROOT` 检查，17 项定向测试通过。
-   - Application 负责选择已注册绑定。PyPSA 目录缺少源摘要时，`RegisteredPyPSAThreadCatalog.resolve` 调用 `load_registered_model` 并在应用内计算摘要。Authority 侧的修订标识契约仍需核查。
+   - PR #411（dev `17134a66`）由 PyPSA Authority 目录发布源摘要，hosted API 和目录导出均读取同一字段。21 个注册模型的修订引用一致，其中 15 个项目模型的摘要与既有规范序列化算法逐项复算一致。13 项定向测试通过。
 
 ---
 
