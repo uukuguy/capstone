@@ -2239,6 +2239,7 @@ dependencies = [
     { name = "capability-agent-kernel" },
     { name = "capstone-agent" },
     { name = "capstone-model-capability-spi" },
+    { name = "pypsa-model-authority" },
     { name = "pypsa-network-modeling-domain-pack" },
     { name = "pypsa-power-operations-domain-pack" },
 ]
@@ -2253,6 +2254,7 @@ requires-dist = [
     { name = "capability-agent-kernel", editable = "../capability-agent-kernel" },
     { name = "capstone-agent", editable = "../capstone-agent" },
     { name = "capstone-model-capability-spi", editable = "../capstone-model-capability-spi" },
+    { name = "pypsa-model-authority", editable = "../pypsa-model-authority" },
     { name = "pypsa-network-modeling-domain-pack", editable = "../pypsa-network-modeling-domain-pack" },
     { name = "pypsa-power-operations-domain-pack", editable = "../pypsa-power-operations-domain-pack" },
 ]

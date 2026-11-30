@@ -10,6 +10,7 @@ dependencies = [
   "capstone-agent==1.1.0",
   "capstone-model-capability-spi==0.1.0",
   "capability-agent-kernel==0.1.0",
+  "pypsa-model-authority==0.1.0",
   "pypsa-network-modeling-domain-pack==0.1.0",
   "pypsa-power-operations-domain-pack==0.1.0",
 ]
