@@ -3679,7 +3679,7 @@ class PostgresThreadService(NativeExecutionOwner):
             raise ValueError('invalid goal scan limit')
         with self._connect() as connection:
             rows = connection.execute("""SELECT thread_id FROM capstone_threads
-                WHERE current_attempt IS NULL AND EXISTS (
+                WHERE NOT archived AND current_attempt IS NULL AND EXISTS (
                     SELECT 1 FROM jsonb_array_elements(works) AS work
                     WHERE work->'goal_mode'->>'state' = %s
                     AND jsonb_exists(work, %s))

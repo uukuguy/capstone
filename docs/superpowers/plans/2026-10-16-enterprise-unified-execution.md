@@ -1514,3 +1514,11 @@ existing evidence and remove the failed write's temporary file if possible.
   stays intact and no temporary file remains.
 - [x] Pass the focused simulator evidence gate and integrate into dev.
   Merge `21a34d86` passed macOS. All 39 local tests passed.
+
+### 2026-11-30 Goal admission for archived Threads
+
+Owner capstone-agent. Branch `fix/goal-archived-candidates` targets dev.
+Match in-memory and PostgreSQL candidate selection for archived Threads.
+
+- [x] Verify that archive hides a pending Goal and restore makes it eligible.
+- [ ] Pass the focused Goal gate and integrate into dev.
