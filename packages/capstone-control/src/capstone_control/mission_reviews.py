@@ -22,6 +22,9 @@ def boundary(goal):
             item['failure_reason'] = task['failure_reason']
         tasks.append(item)
     source=dict(plan_revision=goal['_mission']['plan_revision'],tasks=tasks)
+    saved = goal['_mission'].get('review_products', {})
+    if saved:
+        source['review_products'] = [deepcopy(saved[key]) for key in sorted(saved)]
     return {'digest':fingerprint(source),**source}
 
 

@@ -116,7 +116,7 @@ def read_saved_attempt_delivery(threads, binding, attempt_id, *, start_command=N
     return terminal, list(artifacts.values()), sequence, original_start, authoritative, gateway, phase
 
 
-def goal_delivery_products(threads, binding, work, final_products):
+def goal_delivery_products(threads, binding, work, final_products, *, paused_review=False):
     """Include admitted products from earlier steps of the current Goal plan."""
     plan = work.get('goal_plan') or {}
     mode = work.get('goal_mode') or {}
@@ -127,7 +127,7 @@ def goal_delivery_products(threads, binding, work, final_products):
     refs.update(ref for criterion in plan.get('criteria', ()) for ref in criterion['refs'])
     prior = {}
     for attempt_id in sorted(ref for ref in refs if ref.startswith('attempt_')):
-        if attempt_id == work['latest_attempt_id']:
+        if attempt_id == work['latest_attempt_id'] and not paused_review:
             continue
         try:
             answer, artifacts, sequence, _, _, _, phase = read_saved_attempt_delivery(threads, binding, attempt_id)
@@ -137,7 +137,8 @@ def goal_delivery_products(threads, binding, work, final_products):
         if phase == 'completed' and answer is not None:
             for item in artifacts:
                 name = item['file_name']
-                if (item['artifact_id'] in refs or name in refs) and (name not in prior or sequence > prior[name][0]):
+                selected = item['artifact_id'] in refs or (not paused_review and name in refs)
+                if selected and (name not in prior or sequence > prior[name][0]):
                     prior[name] = (sequence, item)
     products = {name: item for name, (_, item) in prior.items()}
     products.update({item['file_name']: item for item in final_products})
@@ -360,7 +361,10 @@ class AgentDelegations:
             summary = (work.get('goal_step_review') or {}).get('waiting_reason') or summary
         if state in {'paused', 'waiting'} and current.get('resume_limit'):
             summary = current['resume_limit']
+        reviewed = (goal_delivery_products(self.threads, binding, work, [], paused_review=True)
+                    if state == 'paused' and delegation['schema'] == 'capstone-agent-delegation/2' else [])
         return {'sequence': sequence, 'state': state, 'summary': summary,
+                **({'review_products': reviewed} if reviewed else {}),
                 'delivery': delivery, **({'recovered': True} if recovered else {})}
 
     def control(self, workspace, delegation, kind, operation_id):
