@@ -234,7 +234,7 @@ class ControlService:
         return self.store.transact(workspace, goal_id, change,
             event=self._event('delegation.bound', delegation_id=delegation_id))
 
-    def observe(self, workspace, goal_id, delegation_id, observation, *, recovered=False):
+    def observe(self, workspace, goal_id, delegation_id, observation, *, recovered=False, resume_limited=False):
         from .contracts import text
         object_fields(observation, {'sequence', 'state', 'summary', 'delivery'})
         if type(observation['sequence']) is not int or observation['sequence'] < 0:
@@ -278,6 +278,8 @@ class ControlService:
                 return goal, public(goal)
             task['observation'] = deepcopy(observation)
             state = observation['state']
+            review_resume = (resume_limited and '_mission' in goal and task['state'] == 'resume_requested'
+                             and task['delegation']['requested_control'] == 'resume' and state in {'paused', 'waiting'})
             if task['state'] == 'revoke_requested':
                 # Terminal execution is an acknowledgement, never permission to
                 # accept a late completion for the revoked delegation.
@@ -301,13 +303,16 @@ class ControlService:
                 task['state'] = 'paused' if handed_back else 'waiting'
                 task['delegation']['requested_control'] = None
                 goal.update(state=task['state'], reason='agent_' + state)
+                if review_resume:
+                    task['state'] = 'paused'
+                    goal.update(state='waiting_review', reason='resume_limited')
             elif state == 'running':
                 task['state'] = 'running'
                 task['delegation']['requested_control'] = None
                 goal.update(state='running', reason=None)
-            if state in {'completed','failed','unknown','cancelled','paused'} and '_mission' in goal:
+            if (review_resume or state in {'completed','failed','unknown','cancelled','paused'}) and '_mission' in goal:
                 from .mission_reviews import queue_boundary
-                queue_boundary(goal)
+                queue_boundary(goal, force=review_resume)
             goal['revision'] += 1
             return goal, public(goal)
         return self.store.transact(workspace, goal_id, change,

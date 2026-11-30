@@ -39,7 +39,9 @@ def reconcile(service, agent: AgentPort, *, workspace=None, limit=32, goal_id=No
             if recovered:
                 observation = {key: value for key, value in observation.items() if key != 'recovered'}
             stage = 'record'
-            service.observe(owner, goal_id, delegation_id, observation, recovered=recovered)
+            resume_limited = observation.pop('resume_limited', False)
+            service.observe(owner, goal_id, delegation_id, observation, recovered=recovered,
+                            resume_limited=resume_limited)
             result['processed'] += 1
         except Exception as error:
             # Retain the intent. No new identity or retry generation is created.
