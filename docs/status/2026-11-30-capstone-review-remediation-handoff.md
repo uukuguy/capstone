@@ -267,7 +267,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 3. **测试质量与既有基线债**
    - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
    - dev `429fa121` 使用独立 PostgreSQL 16 运行完整 `test_thread_postgres.py`，64 项通过，耗时 8.70 秒，覆盖并发认领与结束执行的锁序用例。记录见 `runs/review-remediation-20261130/thread-postgres-429fa121.log`。
-   - dev `7ec09c66` 在独立 PostgreSQL 16 上运行另外九个直接引用测试数据库地址的模块，125 项通过，耗时 14.99 秒。资源读取重建用例的内存参数按设计跳过，PostgreSQL 参数通过。记录见 `runs/review-remediation-20261130/postgres-consumers-7ec09c66.log`。Linux 容器中的 `CAPSTONE_GENERAL_NATIVE_TESTS=1` 与 `test_general_pi_native.py` 仍需单独核验。
+   - dev `7ec09c66` 在独立 PostgreSQL 16 上运行另外九个直接引用测试数据库地址的模块，125 项通过，耗时 14.99 秒。资源读取重建用例的内存参数按设计跳过，PostgreSQL 参数通过。记录见 `runs/review-remediation-20261130/postgres-consumers-7ec09c66.log`。另在 macOS 主机打开 `CAPSTONE_GENERAL_NATIVE_TESTS=1` 运行完整 `test_general_pi_native.py`，Docker 使用已部署的 Linux Pi 镜像摘要 `f41b1bc8b1c1`，22 项通过（19.06 秒）。记录见 `runs/review-remediation-20261130/native-pi-7ec09c66.log`。
    - 清理 48 个依赖固定 `sleep`/`setTimeout` 的测试文件（改为 `threading.Event` / `vi.useFakeTimers()`），并为主应用 `capstone-app` 补充 Playwright E2E 与 `@axe-core` 测试。
 
 ---
