@@ -701,6 +701,19 @@ def test_real_sdk_research_updates_reach_next_model_request_and_original_files(t
     class LocalProcess(GeneralPiProcess):
         def __init__(self, command, environment, workspace, *, uid=None):
             super().__init__(command, environment, workspace)
+
+        def _stop_process(self):
+            # This offline fixture launches one Node process. Reap that
+            # process directly so a recycled process group cannot affect it.
+            process = self.process
+            if process is None:
+                return
+            process.kill()
+            process.wait(timeout=1)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            self.process = None
     monkeypatch.setattr(module, 'GeneralPiProcess', LocalProcess)
     launch = module.native_pi_launch
     fixture = Path(__file__).parent / 'fixtures/research-sdk-offline.mjs'
