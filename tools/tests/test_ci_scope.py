@@ -8,6 +8,16 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 
+
+def test_kernel_runner_uses_a_focused_development_gate():
+    from tools.ci_scope import classify as classify_changes
+
+    runner = 'packages/capability-agent-kernel/src/capability_agent/application/runner.py'
+    paths = [runner, 'tools/ci_scope.py', '.github/workflows/verify.yml', 'tools/tests/test_ci_scope.py']
+    assert classify_changes(paths) == 'kernel-runner'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/grid-simulator/pyproject.toml']) == 'product'
+
 @pytest.mark.parametrize("entry", ["debug_investigations.py", "gateway_investigation.py"])
 def test_debug_investigations_scope_is_bounded_to_direct_consumers(entry):
     from tools.ci_scope import classify as classify_changes

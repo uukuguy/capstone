@@ -902,6 +902,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                          'tools/tests/test_dev_trial_deployment.py'}
     if target == 'dev' and debug_deployment and all(path in debug_mount_paths or _control_path(path) for path in paths):
         return 'debug-investigations'
+    kernel_runner = 'packages/capability-agent-kernel/src/capability_agent/application/runner.py'
+    kernel_runner_paths = {kernel_runner, 'tools/ci_scope.py', '.github/workflows/verify.yml',
+                           'tools/tests/test_ci_scope.py'}
+    if target == 'dev' and kernel_runner in paths and set(paths) <= kernel_runner_paths:
+        return 'kernel-runner'
     investigation_sources = {'packages/capstone-agent/src/capstone_agent/' + name
                              for name in ('debug_investigations.py', 'gateway_investigation.py')}
     if (target == 'dev' and investigation_sources.intersection(paths)
