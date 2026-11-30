@@ -355,3 +355,20 @@ def test_legacy_partial_resume(tmp_path, monkeypatch, legacy_indices, expected_c
     store.control({**request, 'operation': 'complete'})
     assert store.source('legacy', resource).read_bytes() == data
     assert not list(directory.glob('*.legacy'))
+
+
+def test_part_receipt_checks_only_requested_part(tmp_path, monkeypatch):
+    from pathlib import Path
+    data = b'test'
+    store = NativeResourceStaging(tmp_path)
+    request = {'task_id': 'task', 'resource': manifest(data)}
+    store.control({**request, 'operation': 'status'})
+    original = Path.glob
+    def reject_parts_scan(path, pattern):
+        assert pattern != '*.part'
+        return original(path, pattern)
+    monkeypatch.setattr(Path, 'glob', reject_parts_scan)
+    part = {**request, 'operation': 'part', 'index': 0,
+            'content_base64': base64.b64encode(data).decode()}
+    assert store.control(part)['size_bytes'] == len(data)
+    assert store.control(part)['sha256'] == sha256(data).hexdigest()
