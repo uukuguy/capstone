@@ -1397,5 +1397,7 @@ targets dev. Separate snapshot creation from reading for investigation exports.
   retained snapshot without creating one. Return 404 if none exists.
 - [x] Route App export to POST and retained downloads to GET. Preserve the
   export flag, authorization, response shape and retained digest checks.
-- [ ] Verify the focused debug-investigations gate, integrate into dev, then
-  verify the deployment entry point against the merged revision.
+- [x] Verify the focused debug-investigations gate, integrate into dev, then
+  verify the deployment entry point against the merged revision. Local-dev
+  at `346800ef` saved one snapshot and returned the same verified export
+  for latest and exact GET requests.
