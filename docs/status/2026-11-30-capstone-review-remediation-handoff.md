@@ -131,7 +131,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 子进程的 JS/Python 操作系统隔离待验，组合工具注册已核实要求 bash 与 write 授权（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
 2. **PostgreSQL 并发与性能瓶颈（P0/P1）**：系统性 `threads`/`attempts` AB-BA 锁序反转（第 1 批已修）、事件循环同步 DB 阻塞（第 1 批已修）、缺少核心热路径索引与建表并发锁（第 1 批已修）、部分热路径重复建连（第 2 批增加空闲连接复用；并发连接上限与异常清理仍需验证），但仍保留 `finish_attempt` 持锁内嵌套查 Control、只读路径冗余锁与写放大、`capstone-control` `_operations` JSONB 膨胀问题。
 3. **证据链强契约与重放完整性（P0/P1）**：`grid-simulator` 作用域校验缺口与模型加载二次读盘 TOCTOU、跨运行 `result:`/`evidence:` 在共享工作区被复用、回答正文伪造内联 SHA-256 引用、混合 General Pi + Domain 提权等问题已分两批修复大半；仍剩多处静默吞掉必需持久化/错误级审计异常、v0.2 重放校验与物理目录隔离。
-4. **GB 级企业资源与 Prompt 注入面（P1）**：`resource_projection.py` 读路径无锁快路径（第 1 批已修），但 `POST /complete` 串行重下与非流式 `ObjectStore`、Native 暂存区 3× 磁盘放大及 `4 MiB` 硬编码冲突、过渡期 `content_base64` 载荷、以及多处未随机化/未封装定界符仍未处理。
+4. **GB 级企业资源与模型上下文（P1）**：分块协商、暂存恢复、历史产物及网关正文边界已有定向验证，详见下文。当前暂存配额按文件大小的三倍预留；一次 1 GiB 单文件实测的拼装峰值为 2 GiB。并发峰值、同步完成请求延迟及仍返回整文件 `content_base64` 的入口需分别核查。
 5. **God 文件、层边界侵蚀与工程治理（P1/P2/P3）**：`thread_service.py`（6,471 行）、`general_pi_server.py`（3,370 行）、`runner.py`（2,363 行）、`CapstoneAssistantThread.tsx`（1,950 行）高度耦合；`capstone-agent` 与应用包存在领域硬编码及绕过 Pack 直连 Authority；CI/Makefile 漏项在第 1 批已补齐关键门禁，但容器非 root/瘦身、Action SHA 锁定、Ruff/Biome 统一静态检查仍待治理。
 
 ---
@@ -291,7 +291,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - 源码归属：在 dev `42b272ba` 的 Git 索引中，Agent 的 `model-request-capture.mjs`、`research-tools.mjs` 均为相对符号链接，指向 `pi-capability-tools/src/`。Agent 的打包清单显式纳入这两个资源，此处重复维护源码的问题已核销。
    - 本机 `packages/grid-agent` 占 373 MB，Git 跟踪文件数为零。版本库跟踪的演示模板位于 `tools/presentation-templates/state-grid.pptx`，首页图片位于 `packages/capstone-app/public/capstone-science-hero.png`。原清单中的 `docs/用户手册 (2).pdf` 未列入本次 dev 的 Git 索引。
 2. **容器、CI 与静态规范加固**
-   - `packages/capstone-app/Caddyfile` 与 `deploy/dev-trial/Caddyfile` 补齐 `CSP` 策略；`packages/capstone-app/Dockerfile` 锁定镜像 digest 与非 root 运行；`deploy/general-pi.Dockerfile`（当前 root 运行、高 capability、`COPY` ~135 文件）与主 `Dockerfile`（打入 `validation/`、`tools/`、`git` 与 4 套 `.venv`）瘦身及最小权限化；同步更新过时的 `deploy/cloud-run/deploy.example.sh`。
+   - PR #480 已为托管与试用 App 加入 CSP 的 base-uri、object-src 和 frame-ancestors 限制，两个配置均在 Caddy 容器验证健康及静态响应。PR #481 锁定托管 App 两阶段镜像摘要，并随独立源码导出选定版本的容量配置。实际镜像中 Caddy 以 UID 65534 提供首页与健康接口。Native Pi 与后端镜像的权限及瘦身需按各自职责继续核查；Cloud Run 部署示例另行复核。
    - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
    - 引入 Ruff（Python）与 Biome/ESLint（TS/JS）消除半压缩单行风格；`make check-types` 补充 `pyrightconfig.validation.json`，并分批清理 `pandapower-application` 既有的 144 项 Pyright 错误。
 3. **测试质量与既有基线债**
@@ -315,6 +315,8 @@ PR #454、#456–#460 已合入。客户端按服务端回执分块，并在读�
 三倍暂存容量预留仍存在。上传完成时的全文件同步校验、对象存储流式写入和执行目录的文件副本分别需要验证。在该提交上，macOS 本地进程将 1 GiB 合成文件按 256 块实际写入暂存区。分块写入 3.09 秒，完成拼装 1.19 秒。拼装期间采样的有效载荷文件长度合计最高 2 GiB，进程峰值 RSS 40.25 MiB。输出文件 SHA-256 回读一致，剩余分块为零。证据文件为 `runs/review-remediation-20261130/dev-306e820b-staging-gib.json`。此测量覆盖本地暂存层；在同一版本上，执行目录另生成 1 GiB 的只读副本，耗时 0.83 秒。local-dev 的 HTTP 上传实测使用独立 Thread，经 PostgreSQL 与对象存储提交 256 块耗时 13.04 秒，同步完成请求耗时 2.46 秒，HTTP 全量回读耗时 2.91 秒。源文件、发布回执和回读的 SHA-256 一致。两次测量分别保存在 `dev-306e820b-materialize-gib.json` 和 `dev-306e820b-http-published-gib.json`（同一证据目录）。并发负载与云环境延迟仍待实测。
 
 ### Mission 人工核对后完整交付
+
+PR #483 和 #484 合入 dev 后，61 项资源测试通过。在 32 MiB 联合验证中，文件按八块写入，在发布就绪标记时中断，恢复后复用拼装文件，成功按原名 `.source.tmp` 交付只读副本。完整回读 SHA-256 一致。local-dev 从 `2ed0f20e` 重建后，全国 Goal 保持 completed，报告 62,022 字节逐字节一致。下述 Mission 保持 delivered（修订 21），三份交付物分别按原摘要回读通过。本机回执为 `runs/review-remediation-20261130/pr483-484-combined-readback.json` 和同目录的 `pr484-live-readback.json`。
 
 local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7eca`。子 Goal 先保存默认统计说明，再暂停交还用户。暂停期间独立 Instruction 保存了人工切片。显式恢复后，子 Goal 沿用原 Thread 和 Work，按新增口径提交统计报告。四个合成测点为 16、缺失、24、32 MW，有效点均值为 24 MW，覆盖率为 75%。
 
