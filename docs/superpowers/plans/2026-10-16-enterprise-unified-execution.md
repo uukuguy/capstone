@@ -1413,7 +1413,9 @@ export behavior.
   contracts. Preserve absence as a valid state at the reader boundary.
   The first candidate reduces Pyright errors from 29 to 24. Debug tests pass
   70 checks with one PostgreSQL-only skip.
-- [ ] Verify remaining executor response errors against the actual transport
+- [x] Verify remaining executor response errors against the actual transport
   contracts. Reject invalid shapes at their owning boundary.
-- [ ] Compare the repository Pyright baseline and run the scoped diagnostic
-  and export tests before integration.
+- [x] Compare the repository Pyright baseline and run the scoped diagnostic
+  and export tests before integration. Pyright reports zero errors on macOS.
+  The focused Python run passed 303 checks with one PostgreSQL-only skip.
+- [ ] Integrate after the macOS diagnostic gate and verify the deployed source.

@@ -558,6 +558,8 @@ class InvestigationRegister:
                         page = read({}, workspace, thread_id, operation, {'attempt_ids': [attempt]})
                     except (KeyError, TypeError, ValueError, RuntimeError, OSError):
                         return {'code': 'investigation_read_unavailable'}
+                    if not isinstance(page, dict):
+                        return {'code': 'investigation_read_unavailable'}
                     for item in page.get('events', ()):
                         call_id = (item.get('receipt') or {}).get('client_call_id')
                         if isinstance(call_id, str):
@@ -585,7 +587,11 @@ class InvestigationRegister:
                             receipt = read(historical_gateway, workspace, investigation_id, 'read',
                                            {'client_call_id': call_id})
                             result = {'data_status': 'unavailable', 'receipt': receipt}
+                        if not isinstance(result, dict):
+                            return {'code': 'investigation_read_unavailable'}
                         receipt = result.get('receipt') or {}
+                        if not isinstance(receipt, dict):
+                            return {'code': 'investigation_read_unavailable'}
                         if receipt.get('client_call_id') == call_id:
                             supplied_gateway_refs.add(call_id)
                             previous_capture = gateway_capture.get(investigation_id, {'receipts': [], 'truncated': False})
@@ -635,6 +641,8 @@ class InvestigationRegister:
                     except PiHTTPFailure as error:
                         return {'code': error.diagnostic['protocol_code']}
                     except (OSError, RuntimeError, ValueError):
+                        return {'code': 'investigation_read_unavailable'}
+                    if not isinstance(result, dict):
                         return {'code': 'investigation_read_unavailable'}
                     receipts = result.get('receipts', ()) if operation == 'list' else (result,) if operation == 'read' else ()
                     supplied_gateway_refs.update(receipt['client_call_id'] for receipt in receipts
@@ -917,7 +925,9 @@ class InvestigationRegister:
         except (RuntimeError, OSError, ValueError) as error:
             status = error.diagnostic['protocol_code'] if isinstance(error, PiHTTPFailure) else 'read_unavailable'
             return {'status': status}
-        receipts = page.get('receipts') if isinstance(page, dict) else None
+        if not isinstance(page, dict):
+            return {'status': 'read_unavailable'}
+        receipts = page.get('receipts')
         if not isinstance(receipts, list):
             return {'status': 'read_unavailable'}
         fields = ('request_id', 'client_call_id', 'state', 'observed_status', 'elapsed_ms',
@@ -940,6 +950,9 @@ class InvestigationRegister:
         except (RuntimeError, OSError, ValueError) as error:
             status = error.diagnostic['protocol_code'] if isinstance(error, PiHTTPFailure) else 'read_unavailable'
             evidence['logs'] = {'status': status, 'client_call_id': call_id}
+            return evidence
+        if not isinstance(logs, dict):
+            evidence['logs'] = {'status': 'read_unavailable', 'client_call_id': call_id}
             return evidence
         fields = ('record_ref', 'time', 'component', 'stage', 'event', 'severity', 'message',
                   'message_basis', 'exception_chain')
@@ -983,8 +996,8 @@ class InvestigationRegister:
             if not callable(cancel) or diagnosis.get('executor_identity') != executor.identity:
                 raise ValueError('原诊断执行器暂不可用。')
             result = cancel(diagnosis['task_id'])
-            if (result is None or result.task_id != diagnosis['task_id']
-                    or result.parent_attempt_id != investigation_id):
+            if (getattr(result, 'task_id', None) != diagnosis['task_id']
+                    or getattr(result, 'parent_attempt_id', None) != investigation_id):
                 raise ValueError('诊断停止尚未确认。')
             return self.public_diagnosis(self._settle_external_diagnosis(scope, diagnosis['task_id'], result))
         return self.read_diagnosis(*scope, executor)

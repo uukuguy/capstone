@@ -424,6 +424,8 @@ def create_host_app(
                                if os.environ.get('CAPSTONE_DEBUG_TIMELINE_EXPORT', '0') == '1' else None)
                 reader = getattr(native_artifact_executor, 'debug_observation', None)
                 def original_calls(attempts):
+                    if not callable(reader):
+                        return {'status': 'read_unavailable'}
                     return reader({}, workspace, thread_id, 'session_offline_evidence', {'attempt_ids': attempts})
                 write_session_handoff(package, thread_service, thread_id, through,
                                       uploads=uploads, capstone_revision=packaged_capstone_revision(),
@@ -566,6 +568,8 @@ def create_host_app(
                 for index, call_id in enumerate(call_ids, 1):
                     try:
                         item = reader(binding, workspace, owner, 'offline_evidence', {'client_call_id': call_id})
+                        if not isinstance(item, dict):
+                            raise ValueError('invalid offline evidence response')
                     except (KeyError, TypeError, ValueError, RuntimeError, OSError):
                         item = {'status': 'read_unavailable'}
                     offline.append({'entry': index, **item})
@@ -576,6 +580,8 @@ def create_host_app(
                 try:
                     grant = reader(binding, workspace, owner, 'authorize_snapshot_export',
                                    {'client_call_ids': call_ids})
+                    if not isinstance(grant, dict):
+                        raise ValueError('invalid evidence grant response')
                     if grant['status'] != 'available':
                         return {'status': grant['status'], 'events': [], **offline_fields}
                     from .gateway_investigation import EXPORT_RECEIPT_FIELDS
@@ -754,7 +760,9 @@ def create_host_app(
             if callable(reader):
                 binding = thread_service.read_thread_gateway(thread_id)
                 try:
-                    publication = reader(binding, refresh=True)
+                    response = reader(binding, refresh=True)
+                    if isinstance(response, dict):
+                        publication = response
                 except (RuntimeError, ValueError, OSError):
                     publication = {}
             result = resolve_sources(publication or {})
