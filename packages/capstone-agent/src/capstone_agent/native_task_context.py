@@ -190,14 +190,14 @@ def checked_native_context(value):
             or not isinstance(value['selected_task_records'], list) or len(value['selected_task_records']) > 64):
         raise ValueError('native task context is invalid')
     from .native_mission import CATALOG, checked_binding
+    binding = None
     if 'mission_binding' in value:
-        checked_binding(value['mission_binding'])
+        binding = checked_binding(value['mission_binding'])
     elif isinstance(value['policy'], dict) and set(value['policy'].get('allowed_tools', ())) & set(CATALOG):
         raise ValueError('Mission tools need an application-owned binding')
     if 'mission_review' in value:
         from .native_mission import checked_review
         review=checked_review(value['mission_review'])
-        binding=value.get('mission_binding')
         if binding is None or binding['mission_id']!=review['mission_id'] or binding['origin']!=review['origin']:
             raise ValueError('Mission review does not match its organizer binding')
     if 'mission_equipment' in value:

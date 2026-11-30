@@ -16,7 +16,7 @@ import stat
 import subprocess
 from threading import Event, Thread, Lock
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from .application_capacity import limits, require_capacity
 
 
@@ -555,7 +555,10 @@ class GeneralPiProcess:
                 poll = getattr(on_event, 'poll_instructions', None)
                 if callable(poll) and time.monotonic() - last_instruction_poll >= .1:
                     last_instruction_poll = time.monotonic()
-                    for supplement in poll():
+                    supplements = poll()
+                    if not isinstance(supplements, Iterable):
+                        raise ValueError('General Pi instruction poll must return iterable frames')
+                    for supplement in supplements:
                         if (not isinstance(supplement, dict) or set(supplement) != {'type', 'instruction_id', 'text'}
                                 or supplement.get('type') != 'steer'
                                 or not isinstance(supplement.get('instruction_id'), str)

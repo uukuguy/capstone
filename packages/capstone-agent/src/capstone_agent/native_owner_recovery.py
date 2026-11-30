@@ -104,7 +104,7 @@ def observe_lost_contact(service, executor) -> int:
             status = read_contact(*identity) if callable(read_contact) else 'unknown'
             if status not in {'admitted', 'queued', 'running'}:
                 terminal = read_terminal(*identity)
-                status = 'unknown' if terminal is None else terminal.status
+                status = getattr(terminal, 'status', 'unknown')
         except Exception as error:
             logging.getLogger(__name__).warning(
                 'Native recovery lookup unavailable; attempt_id=%s exception_type=%s origin=%s',

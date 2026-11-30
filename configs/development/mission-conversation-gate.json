@@ -1,6 +1,7 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "mission-conversation",
+  "binding_context_anchors": ["packages/capstone-agent/src/capstone_agent/native_task_context.py"],
   "delegation_request_anchors": [
     "packages/capstone-control/src/capstone_control/service.py"
   ],
@@ -106,6 +107,7 @@
     "packages/capstone-agent/src/capstone_agent/task_handoff.py",
     "packages/capstone-agent/src/capstone_agent/task_record_reader.py",
     "packages/capstone-agent/tests/test_enterprise_normal_chat.py",
+    "packages/capstone-agent/tests/test_pi_delegation.py",
     "packages/capstone-agent/tests/test_goal_continuation.py",
     "packages/capstone-app/src/threadFeedback.ts",
     "packages/capstone-app/src/threadWorkProtocol.test.ts",
