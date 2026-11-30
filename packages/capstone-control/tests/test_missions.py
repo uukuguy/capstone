@@ -275,17 +275,20 @@ def test_mission_postgres_recovery_preserves_origin_plan_and_receipts():
             connection.execute('DELETE FROM capstone_control_goals WHERE workspace=%s', (workspace,))
 
 
-def test_task_replanning_requires_confirmed_pause_and_preserves_prior_delegation():
+@pytest.mark.parametrize('operator_pause', [True, False])
+def test_task_replanning_requires_confirmed_pause_and_preserves_prior_delegation(operator_pause):
     control = service()
     mission = create(control, acceptance_criteria=['Saved'])
-    mission = command(control, mission, 'prepare_task', {'task': task()})
+    child = task() if operator_pause else {**task(), 'mode': 'goal', 'max_attempts': 3}
+    mission = command(control, mission, 'prepare_task', {'task': child})
     mission = command(control, mission, 'ready', {}, 'ready')
     mission = command(control, mission, 'delegate_next', {}, 'dispatch')
     delegation = mission['tasks'][0]['delegation']
     control.bind('team',mission['mission_id'],delegation['delegation_id'],{'thread_id':'task_thread','work_id':'task_work'})
     mission = control.read_mission('team',mission['mission_id'])
-    mission = command(control,mission,'pause',{},'pause')
-    assert mission['state'] == 'pausing'
+    if operator_pause:
+        mission = command(control,mission,'pause',{},'pause')
+        assert mission['state'] == 'pausing'
     with pytest.raises(InvalidTransition):
         command(control,mission,'prepare_task',{'task':task()},'too_early')
     control.observe('team',mission['mission_id'],delegation['delegation_id'],

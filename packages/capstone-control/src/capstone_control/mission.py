@@ -276,6 +276,13 @@ def create(service, workspace, request):
         event=service._event('mission.created', operation_id=request['operation_id']))
 
 
+def confirmed_task_pause(goal, task):
+    return (goal['state'] == 'paused' and task['state'] == 'paused' and
+            task.get('delegation') is not None and
+            (task['delegation'].get('requested_control') == 'pause' or
+             (task.get('observation') or {}).get('state') == 'paused'))
+
+
 def update_tasks(goal, proposed):
     for spec in proposed:
         if set(spec) - MISSION_TASK_FIELDS:
@@ -289,8 +296,7 @@ def update_tasks(goal, proposed):
         if spec is None:
             combined.append(deepcopy(previous))
             continue
-        confirmed_pause = (goal['state'] == 'paused' and previous['state'] == 'paused'
-            and previous['delegation'] is not None and previous['delegation'].get('requested_control') == 'pause')
+        confirmed_pause = confirmed_task_pause(goal, previous)
         if not confirmed_pause and (previous['state'] != 'pending' or previous['delegation'] is not None):
             raise InvalidTransition('active or completed Task cannot be replaced by a planning command')
         denied = {fingerprint(ref) for ref in previous.get('restrictions', [])}
@@ -383,7 +389,7 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
                     for task_id in removed:
                         identity(task_id)
                         previous=next((t for t in goal['tasks'] if t['task_id']==task_id),None)
-                        confirmed_pause=previous and goal['state']=='paused' and previous['state']=='paused' and (previous.get('delegation') or {}).get('requested_control')=='pause'
+                        confirmed_pause = previous and confirmed_task_pause(goal, previous)
                         if previous is None or previous['state'] not in {'pending','failed'} and not confirmed_pause:
                             raise InvalidTransition('only unstarted, failed or confirmed paused Tasks can be removed')
                         removed_tasks.append(deepcopy(previous))
