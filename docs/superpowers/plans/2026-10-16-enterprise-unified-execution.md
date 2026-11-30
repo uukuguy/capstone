@@ -1360,6 +1360,28 @@ in `runs/review-remediation-20261130/dev-970ccb60-inline-material-baseline.json`
    admission, damaged bytes, foreign references, and legacy snapshot replay.
    Then verify a real Goal or Mission continuation against a saved material.
 
-Next implement descriptor admission and the exact reader in one candidate.
-Selected product Base64 compatibility is a separate consumer in the review
-record and remains open.
+PR #518 integrated the descriptor and exact reader in dev `26c16e82`.
+
+### 2026-11-30 Historical product resource references
+
+Owner capstone-agent. Branch `feat/historical-product-resource-references`
+targets dev. The acceptance boundary is explicit historical product selection
+in Native instructions and Goal continuation. Professional context continues
+to use its bounded historical-context contract.
+
+- [x] Extend the product selection tests to require an immutable resource
+  manifest for new Native admissions. Cover a selected file from another Work
+  in the same Thread, a UTF-8 excerpt, and derived selection bytes. Preserve
+  mixed selection notices, existing byte limits and legacy snapshot replay.
+- [x] Reuse the selection resolver to freeze the version, selection parameters
+  and expected byte identity. Store the admitted, bounded selection bytes in
+  the Thread-owned object store. The existing retry contract requires the
+  selection to survive loss of the original source after admission. At
+  execution, verify the stored byte count and SHA-256 through the admitted
+  resource reader. Keep provenance historical and preserve Thread ownership.
+- [x] Run the product-reference and Goal continuation checks with disposable
+  PostgreSQL. The local gate passed 349 Python checks, 69 App checks and App
+  type checking.
+- [ ] Rebuild local-dev from the accepted revision and verify a real
+  continuation that reads an explicitly selected saved product and publishes
+  a file matching its admitted bytes.

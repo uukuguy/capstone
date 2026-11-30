@@ -18,6 +18,7 @@ def test_unavailable_product_does_not_discard_other_selected_versions(profession
     from dataclasses import replace
     from capstone_agent.thread_products import freeze_product_selection, render_product_context
     store = _service()
+    store.set_material_store(MemoryObjectStore())
     _, executor = native_file(store, 'thr_demo_39', b'Exact report', name='report.md')
     executor.capability = native_executor().capability
     store.set_native_executor(executor)
@@ -36,7 +37,8 @@ def test_unavailable_product_does_not_discard_other_selected_versions(profession
     if professional:
         assert 'Product selection 1 was unavailable' in render_product_context(frozen['_product_context'])
     else:
-        assert frozen['_materials'][0]['file_name'] == 'report.md'
+        assert frozen['_materials'] == []
+        assert frozen['_material_sources'][0]['file_name'] == 'report.md'
         assert frozen['_material_notices'] == ['Product selection 1 was unavailable.']
 
 
@@ -44,6 +46,7 @@ def test_product_selection_preserves_four_uploaded_inputs():
     from dataclasses import replace
     from capstone_agent.thread_products import freeze_product_selection
     service = _service()
+    service.set_material_store(MemoryObjectStore())
     _, executor = native_file(service, 'thr_demo_39', b'<html>Report</html>', name='report.html')
     executor.capability = native_executor().capability
     service.set_native_executor(executor)
@@ -55,8 +58,8 @@ def test_product_selection_preserves_four_uploaded_inputs():
         {'context_product_refs': [{'ref': entry['ref'], 'purpose': 'historical-context'}]},
         {'_materials': uploaded})
     assert reason is None
-    assert frozen['_materials'][:4] == uploaded
-    assert frozen['_materials'][4]['file_name'] == 'report.html'
+    assert frozen['_materials'] == uploaded
+    assert frozen['_material_sources'][0]['file_name'] == 'report.html'
 
 
 @pytest.mark.parametrize('name,media', [('report.html', 'text/html'), ('chart.svg', 'image/svg+xml'), ('metrics.json', 'application/json')])
@@ -232,8 +235,9 @@ def generated_native_file(store, thread_id, data=b'# Actual original bytes\n'):
 
 
 def test_explicit_cross_work_file_selection_freezes_bytes_and_exact_retry(chat_store):
-    import base64
+    from capstone_agent.continuation_resources import resource_reader_for
     store, thread_id = chat_store
+    store.set_material_store(MemoryObjectStore())
     data, executor = generated_native_file(store, thread_id)
     ref = next(entry['ref'] for entry in product_index(store, thread_id)['products'] if entry['ref']['origin'] == 'native_file')
     first_work = store.snapshot(thread_id).works[0]
@@ -251,11 +255,12 @@ def test_explicit_cross_work_file_selection_freezes_bytes_and_exact_retry(chat_s
     claim = store.claim_attempt('products', 30, 'native')
     assert claim.task_context.binding.work_id != ref['work_id']
     assert claim.submission['context_product_refs'] == selected
-    assert len(claim.submission['_materials']) == 1
-    material = claim.submission['_materials'][0]
-    assert base64.b64decode(material['content_base64']) == data
+    assert claim.submission['_materials'] == []
+    manifest, = claim.submission['_resource_manifests']
+    material, = claim.submission['_material_sources']
+    assert b''.join(resource_reader_for(store, claim)(manifest)) == data
     assert material['source_product']['ref'] == ref
-    assert claim.submission['_materials'][0]['source_artifact']['work_id'] == first_work['work_id']
+    assert material['source_artifact']['work_id'] == first_work['work_id']
     assert claim.prior_results == ()
     assert next(work for work in store.snapshot(thread_id).works if work['work_id'] == first_work['work_id']) == first_work
 
@@ -280,10 +285,11 @@ def test_explicit_bad_ref_rejects_atomically_but_unselected_products_do_not_gate
 
 def test_native_selected_grid_projection_remains_historical_not_current_evidence():
     from dataclasses import replace
-    import base64
     import json
+    from capstone_agent.continuation_resources import resource_reader_for
     from test_thread_result_projection import _service as projection_service, _claim_and_projection, RESULT_ONE, EVIDENCE_ONE
     store = projection_service()
+    store.set_material_store(MemoryObjectStore())
     claim, projection = _claim_and_projection(store, 1, RESULT_ONE, EVIDENCE_ONE)
     store.finish_attempt(claim, phase='completed', payload={'answer': 'saved', 'result_projections': [projection],
         'result_refs': [RESULT_ONE], 'evidence_refs': [EVIDENCE_ONE],
@@ -301,8 +307,10 @@ def test_native_selected_grid_projection_remains_historical_not_current_evidence
     assert native.model_context is None
     assert native.prior_results == ()
     assert native.submission['context_product_refs'] == selected
-    frozen = native.submission['_materials'][0]
-    assert json.loads(base64.b64decode(frozen['content_base64'])) == projection
+    frozen, = native.submission['_material_sources']
+    manifest, = native.submission['_resource_manifests']
+    assert native.submission['_materials'] == []
+    assert json.loads(b''.join(resource_reader_for(store, native)(manifest))) == projection
     assert frozen['source_product']['historical_only'] is True
 
 
@@ -382,6 +390,27 @@ def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailabl
     context = frozen['_product_context'][0]
     assert context['excerpt']['truncated'] is True
     assert context['excerpt']['selected_size_bytes'] <= 100
+
+    from dataclasses import replace
+    from capstone_agent.thread_materials import _key
+
+    class CreateOnlyStore(MemoryObjectStore):
+        def put(self, key, content, mime):
+            if key in self.contents:
+                raise OSError('object already exists')
+            super().put(key, content, mime)
+
+    objects = CreateOnlyStore()
+    store.set_material_store(objects)
+    native = replace(snapshot, active_model_context=None, active_grid_page_id=None,
+                     minimum_protocol_version=2, current_attempt=None)
+    for _ in range(2):
+        frozen, reason = freeze_product_selection(store, native, {'context_product_refs': [excerpt]}, {})
+        assert reason is None
+        assert frozen['_materials'] == []
+        material, = frozen['_material_sources']
+        assert objects.get(_key(snapshot.thread_id, material), 100) == ('原始内容' * 8 + '原').encode()
+        assert material['source_product']['excerpt']['selected_size_bytes'] == 99
     assert context['ref'] == entry['ref']
     assert context['excerpt']['original_size_bytes'] == entry['byte_size']
     assert frozen['context_product_refs'] == [excerpt]
@@ -389,10 +418,11 @@ def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailabl
 
 def test_failed_record_can_be_explicit_native_context_without_fake_artifact():
     from dataclasses import replace
-    import base64
     import json
+    from capstone_agent.continuation_resources import resource_reader_for
     from test_thread_deliveries import completed
     store = _service()
+    store.set_material_store(MemoryObjectStore())
     completed(store, phase='failed')
     ref = product_index(store, 'thr_demo_39')['products'][0]['ref']
     store._snapshot = replace(store._snapshot, active_model_context=None, active_grid_page_id=None, minimum_protocol_version=2)
@@ -401,8 +431,9 @@ def test_failed_record_can_be_explicit_native_context_without_fake_artifact():
         payload={'text': 'Explain the saved failure', 'context_product_refs': [{'ref': ref, 'purpose': 'historical-context'}]}))
     assert receipt.status == 'accepted'
     claim = store.claim_attempt('products', 30, 'native')
-    material, = claim.submission['_materials']
-    record = json.loads(base64.b64decode(material['content_base64']))
+    material, = claim.submission['_material_sources']
+    manifest, = claim.submission['_resource_manifests']
+    record = json.loads(b''.join(resource_reader_for(store, claim)(manifest)))
     assert record['status'] == 'failed' and record['failure_code'] == 'solver_unavailable'
     assert material['source_product']['ref']['origin'] == 'process_record'
     assert 'source_artifact' not in material
