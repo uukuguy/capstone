@@ -1,4 +1,5 @@
 """Process-scoped native files from verified child results and the Thread ledger."""
+from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import PurePosixPath
@@ -215,7 +216,18 @@ def retain_native_artifact(objects, executor, item, *, check=lambda:None):
     if objects is not None:
         objects.put(artifact_object_key(item), data, item['media_type'])
         check()
-        _verified_bytes(item, objects.get(artifact_object_key(item), limits.artifact_file_bytes))
+        # The executor bytes already match the ledger digest. Compare the
+        # durable copy in bounded reads while retaining those verified bytes.
+        expected = memoryview(data)
+        offset = 0
+        with closing(objects.iter_bytes(artifact_object_key(item), chunk_size=64 * 1024)) as chunks:
+            for chunk in chunks:
+                end = offset + len(chunk)
+                if expected[offset:end] != chunk:
+                    raise OSError('native file content verification failed')
+                offset = end
+        if offset != len(expected):
+            raise OSError('native file content verification failed')
     return data
 
 

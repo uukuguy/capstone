@@ -35,6 +35,28 @@ def test_object_lookup_distinguishes_absence_from_storage_failure(code, expected
     assert ('Durable artifact lookup failed' in caplog.text) is expected_warning
 
 
+@pytest.mark.parametrize('stored', [b'original', b'orig', b'original!', b'ORIGINAL'])
+def test_newly_retained_bytes_checked_with_streamed_readback(stored):
+    from capstone_agent.artifacts import MemoryObjectStore
+    from capstone_agent.native_artifact_projection import retain_native_artifact
+    data = b'original'
+    class Store(MemoryObjectStore):
+        def get(self, key, limit):
+            assert key not in self.contents, 'unexpected whole-object verification'
+            raise KeyError(key)
+        def put(self, key, content, mime):
+            super().put(key, stored, mime)
+    item = dict(thread_id='thread', attempt_id='attempt', artifact_id='artifact',
+                size_bytes=len(data), sha256=sha256(data).hexdigest(), task_id='task',
+                host_artifact_id='host', media_type='text/plain')
+    executor = SimpleNamespace(read_artifact=lambda *args, **kwargs: data)
+    if stored == data:
+        assert retain_native_artifact(Store(), executor, item) == data
+    else:
+        with pytest.raises(OSError, match='verification failed'):
+            retain_native_artifact(Store(), executor, item)
+
+
 def claim():
     return SimpleNamespace(thread_id='thr_files', run_id='run_files',
         attempt=SimpleNamespace(attempt_id='attempt_files', turn_id='turn_files'),
