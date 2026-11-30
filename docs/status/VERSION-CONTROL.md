@@ -1567,7 +1567,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | hosted-grid-source | 6c9e2bfb | main | 托管部署级电网数据授权 | macOS 访问门禁与安装镜像权限检查通过 | 托管部署级读取需要操作员权限，工作台通过当前 Thread 读取。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | simulator-evidence-write | 21a34d86 | main | 模拟器证据写入失败清理 | macOS 专项及安装镜像验证通过 | 保留旧证据并清理失败写入的临时文件。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | goal-archive-resume | 8fd70e15 | main | Goal 归档与恢复 | macOS Goal 门禁与安装镜像验证通过 | 归档期间排除候选，恢复后接纳待处理命令。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
-| control-receipt-read | f7277497 | main | Control 旧回执读投影 | macOS 专项与安装镜像探针通过 | PostgreSQL 读取剔除旧回执，事务保留迁移和精确重放。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| control-receipt-read | f7277497 | main | Control 旧回执读投影 | macOS 专项与安装镜像探针通过 | PostgreSQL 读取剔除旧回执，事务保留迁移和精确重放。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
+| backend-resource-cache | f16e3ca0 | main | 后端资源构建缓存 | macOS 打包与本地镜像验收通过 | 缓存不进入运行镜像，四角色共用镜像。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | gateway-event-provenance | 26810f79 | main | 网关事件来源校验 | macOS 专项与安装镜像探针通过 | 已登记工具的电气视图经宿主标记后通过 Native HTTP 解析。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
 | mission-equipment-resume | 55a77d07 | main | Mission 设备变更恢复 | macOS 委派门禁与安装镜像探针通过 | 版本变化交回组织者，恢复准入使用同一目录。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
 | gateway-worker-verification | 6a3db10b | main | 网关事件与恢复回归 | macOS 门禁与安装镜像验证通过 | 先前本地验收镜像的源码。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
@@ -2114,6 +2115,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | thin-pressure-projection-dev | 本机研发部署来源 | fix/thin-pressure-projection | 两级压缩工具预览；调试包记录实际派发和估算变化 | macOS 专项与 5174 实测通过 |
 | gateway-worker-verification | 本地验收来源 | dev | 网关事件按任务目录准入；回归覆盖意图持久化与成果取消 | PR #550、#551 macOS 定向检查通过。安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | control-receipt-read | 本地验收来源 | dev | PostgreSQL 读取剔除旧回执；保留迁移和精确重放 | PR #559 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| backend-resource-cache | 本地验收来源 | dev | 复用构建下载缓存；API 与三类 Worker 采用同一镜像 | PR #562 macOS 打包及安装镜像验收通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | dev-head | 当前研发位置 | dev | Mission 设备变更恢复合入；总览保留部署对应源码 | PR #553、#554 macOS 门禁通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
@@ -2186,6 +2188,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 564 | 文档门禁初始化 | fix/docs-ci-bootstrap | dev | MERGED | 合入 95806f10。文档门禁跳过产品环境初始化。 |
+| 563 | 运行时验收文档 | docs/runtime-image-cache-evidence | dev | MERGED | 合入 b06c6b2a。记录 Goal 与 Mission 交付及运行时复核。 |
+| 562 | 后端资源构建缓存 | fix/backend-resource-build-cache | dev | MERGED | 合入 f16e3ca0。macOS 打包和本地镜像验收通过。 |
+| 561 | 工单入口 Actions 固定版本 | fix/pin-issue-intake-actions | dev | MERGED | 合入 312b6c01。 |
 | 559 | Control 旧回执读投影 | fix/control-legacy-read-projection | dev | MERGED | 合入 f7277497。macOS 专项和安装镜像通过。 |
 | 558 | 旧研究桥 SDK 回归 | fix/research-bridge-compatibility | dev | MERGED | 合入 7622ba86。固定 Pi 与临时 PostgreSQL 专项通过。 |
 | 556 | 网关事件来源校验 | fix/gateway-event-consumer-provenance | dev | MERGED | 合入 26810f79。macOS 专项和安装镜像验收通过。 |
@@ -2716,7 +2722,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `f7277497` | API 和三类 worker 同镜像 b82a07dadd15 | 规范重建就绪，Control 旧回执读投影探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| local-dev | 后端构建 `f16e3ca0` | API 和三类 Worker 同镜像 `16aa96fe7ccd` | 规范重建就绪，资源缓存探针和 Mission 交付回读通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
