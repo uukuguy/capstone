@@ -1515,6 +1515,15 @@ existing evidence and remove the failed write's temporary file if possible.
 - [x] Pass the focused simulator evidence gate and integrate into dev.
   Merge `21a34d86` passed macOS. All 39 local tests passed.
 
+### 2026-12-01 Deleted Goal planning and review candidates
+
+Owner capstone-agent. Branch `fix/goal-review-deleted-candidate` targets dev.
+Continue the current scan if the selected Thread is deleted before reading
+its snapshot or committing its planning or review result.
+
+- [x] Verify both deletion boundaries for planning and review.
+- [ ] Pass the focused Goal gate and integrate into dev.
+
 ### 2026-12-01 Deleted Goal continuation candidates
 
 Owner capstone-agent. Branch `fix/goal-deleted-candidate` targets dev. Skip a
