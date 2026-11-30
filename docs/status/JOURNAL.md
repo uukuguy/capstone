@@ -8890,3 +8890,6 @@ check passed. No CI, integration or remote deployment performed.
 - 实测本地旧 Control 回执规模，复验迁移与精确重放 [231aad03]
 - 子 Goal 恢复时校验设备版本并复用一次目录刷新 [55a77d07]
 - 固定本地镜像对应源码，保留总览部署来源连线 [b786ea60]
+- 记录后端镜像缓存归因、断网运行验证和 CI 固定版本检查 [ea9933af]
+- 核对云研发公开就绪与受限部署证据 [74066c04]
+- 将张河湾 Mission 最终交付回执补入产品执行计划 [b3173cdc]
