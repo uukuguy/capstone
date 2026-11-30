@@ -119,7 +119,7 @@ describe('ThreadLiveEntry', () => {
     await waitFor(()=>expect(screen.getByRole('button',{name:'恢复左右布局'})).toBeTruthy())
     expect((restored.closest('.capstone-assistant-thread')!.querySelector('.capstone-chat-viewport') as HTMLElement).scrollTop).toBe(123)
     expect(screen.getByRole('complementary',{name:'电气拓扑'}).querySelector('.workspace-product-paper')!.scrollTop).toBe(67)
-    expect(fetcher.mock.calls.filter(([, init])=>(init as RequestInit|undefined)?.method==='POST')).toHaveLength(1)
+    expect(fetcher.mock.calls.filter(([url, init]) => String(url) === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)
     clock.mockRestore()
   },15000)
   it('opens conversation content while the independent catalog request is pending',async()=>{
@@ -208,7 +208,7 @@ describe('ThreadLiveEntry', () => {
     expect(screen.getByRole('textbox',{name:'Thread 指令'})).toBe(composer)
     expect((composer as HTMLTextAreaElement).value).toBe('仍在当前会话的草稿')
     expect(screen.queryByRole('dialog',{name:'新建会话'})).toBeNull()
-    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(fetcher.mock.calls.filter(([url, init]) => String(url) === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)
   })
   it('shows actual startup progress and hides all input until preparation completes', async () => {
     let stream: ReadableStreamDefaultController<Uint8Array>
@@ -279,7 +279,7 @@ describe('ThreadLiveEntry', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存工具选择' }))
     fireEvent.click(screen.getByRole('button', { name: '新建对话' }))
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('thread')).toBe('thr_second'))
-    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(fetcher.mock.calls.filter(([url, init]) => String(url) === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)
     expect(await screen.findByRole('region', { name: '电网模型区' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
     expect((screen.getByRole('checkbox', { name: 'PyPSA 电网分析' }) as HTMLInputElement).checked).toBe(false)

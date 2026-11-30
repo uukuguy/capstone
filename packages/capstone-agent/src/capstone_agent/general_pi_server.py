@@ -1002,7 +1002,7 @@ class GeneralPiHost:
                 if kind == 'tool_execution_end' and (type(event.get('isError')) is bool
                         or event.get('result', {}).get('isError') is True):
                     payload['is_error'] = event.get('isError') is True or event.get('result', {}).get('isError') is True
-                    if payload['is_error'] and payload['tool_name'].startswith('data_gateway_'):
+                    if payload['is_error']:
                         gateway = getattr(self._run, 'task_gateways', {}).get(
                             request.task_id, getattr(self._run, 'gateway', None))
                         response_loss = getattr(gateway, 'response_loss', None)

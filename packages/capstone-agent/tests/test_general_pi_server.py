@@ -1451,6 +1451,41 @@ def test_gateway_source_hint_requires_host_receipt_even_after_capture_budget(tmp
         assert 'nodes' not in hints[0]
 
 
+def test_gateway_response_loss_uses_host_call_identity(tmp_path):
+    from capstone_agent.general_pi_server import GeneralPiHost
+
+    diagnostic = {'business_response': 'unavailable', 'automatic_retry': False,
+                  'gateway_observed_status': 'ok', 'catalog_revision': 'revision-one',
+                  'instance_id': 'instance-one'}
+
+    class Gateway:
+        def response_loss(self, task_id, call_id, name):
+            if (task_id, call_id, name) == ('diagnostic-task', 'call-one', 'registered_query'):
+                return diagnostic
+            return None
+
+    class Runner:
+        task_gateways = {'diagnostic-task': Gateway()}
+
+        def __call__(self, task, cancelled, emit):
+            for call_id in ('call-one', 'call-two'):
+                emit({'type': 'tool_execution_end', 'toolName': 'registered_query',
+                      'toolCallId': call_id, 'isError': True, 'result': {}})
+            return 'No response available', {}
+
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=Runner())
+    request = PiTaskRequest('diagnostic-task', 'diagnostic-attempt', 'direct',
+                            'Check registered source', (), (), host.identity, 2)
+    host.submit(request)
+    deadline = time.monotonic() + 2
+    while host.read(request.task_id)['status'] == 'running' and time.monotonic() < deadline:
+        time.sleep(0.005)
+    saved = host.read(request.task_id)
+    assert saved['result']['status'] == 'completed'
+    assert [(event['tool_call_id'], event['gateway_response_loss'])
+            for event in saved['events'] if 'gateway_response_loss' in event] == [('call-one', diagnostic)]
+
+
 @pytest.mark.parametrize('forged',[False,True])
 @pytest.mark.parametrize('failed',[False,True])
 def test_service_bus_public_event_uses_host_issued_receipt(tmp_path,forged,failed):
