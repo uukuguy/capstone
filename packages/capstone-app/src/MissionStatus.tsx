@@ -5,7 +5,7 @@ import type {NativeArtifact} from './nativeArtifacts'
 import ObjectiveDeliveryDownload from './ObjectiveDeliveryDownload'
 import './missionStatus.css'
 const taskLabels:Record<string,string> = {
-  pending:'待执行', delegated:'已安排', running:'执行中', awaiting_verification:'待核对',
+  pending:'待执行', delegated:'已安排', running:'执行中', paused:'已暂停', awaiting_verification:'待核对',
   dispatching:'正在派发', verified:'已核对', delivered:'已交付，待核对', blocked:'暂时受阻', failed:'执行失败', cancelled:'已停止',
 }
 const executionLabels={direct:'主会话直办',single:'子会话 Instruction',goal:'子会话 Goal','origin-goal':'主会话 Goal'}
@@ -98,6 +98,7 @@ export default function MissionStatus({transport,missionId,progress,onCopyHandof
     }
   }
   const tasks=mission?.tasks||[]
+  const handoff=mission?.state==='paused'&&(mission.reason==='agent_paused'||mission.reason==='organizer_waiting_user')
   const taskPositions=new Map(tasks.map((task,index)=>[task.id,index+1]))
   const taskGaps=new Map(mission?.openItems?.map(item=>[item.taskId,item.reason]))
   const openItems=mission?.openItems?.filter(item=>item.kind!=='organizer'&&!taskPositions.has(item.taskId||''))||[]
@@ -107,7 +108,7 @@ export default function MissionStatus({transport,missionId,progress,onCopyHandof
     <summary>Mission · {label}</summary>
     <div className="mission-status-body" tabIndex={0}>
     <p>{mission?.objective||missionId}</p>
-    {mission?.state==='delivered'&&mission.reason==='partial_delivery'&&
+    {(handoff||mission?.state==='delivered'&&mission.reason==='partial_delivery')&&
       <button type="button" className="thread-control-button" disabled={resuming} onClick={()=>void resume()}>
         {resuming?'正在恢复 Mission':'继续 Mission'}
       </button>}

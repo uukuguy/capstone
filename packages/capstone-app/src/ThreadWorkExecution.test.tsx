@@ -15,11 +15,14 @@ import type { WorkCommand } from './threadWorkProtocol'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); localStorage.clear(); window.history.replaceState({}, '', '/') })
 
-it.each(['lost_response','stale_revision'])('recovers a partially delivered Mission after %s',async(failure)=>{
+it.each([
+  ['partial_delivery','lost_response'], ['partial_delivery','stale_revision'],
+  ['agent_paused','lost_response'], ['organizer_waiting_user','lost_response'],
+])('resumes Mission %s after %s',async(reason,failure)=>{
   vi.stubGlobal('crypto',webcrypto)
   const partial={schema:'capstone-control-mission/1',mission_id:'goal_partial',goal_id:'goal_partial',
     workspace:'enterprise',objective:'核验并交付',origin:{thread_id:'thr_mission'},
-    state:'delivered',reason:'partial_delivery',revision:4,plan_revision:2,plan_complete:true}
+    state:reason==='partial_delivery'?'delivered':'paused',reason,revision:4,plan_revision:2,plan_complete:true}
   const calls:Record<string,unknown>[]=[]
   const response=(body:unknown)=>new Response(JSON.stringify(body),{headers:{'Capstone-Thread-Version':'2'}})
   const fetcher:typeof fetch=async(_url,init)=>{
