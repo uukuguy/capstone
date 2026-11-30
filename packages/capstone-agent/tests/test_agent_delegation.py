@@ -97,7 +97,7 @@ def test_cross_workspace_delegation_identity_has_separate_thread(postgres_thread
             registry.delete(workspace, d['operation_id'])
 
 
-@pytest.mark.parametrize('phase', ['completed', 'failed'])
+@pytest.mark.parametrize('phase', ['completed', 'failed', 'needs_input'])
 def test_mission_goal_starts_a_distinct_work_in_the_origin_thread(postgres_thread_service, phase):
     from dataclasses import replace
     from test_enterprise_normal_chat import native_executor
@@ -138,6 +138,17 @@ def test_mission_goal_starts_a_distinct_work_in_the_origin_thread(postgres_threa
     from capstone_agent.session_goal_plan import drain_goal_step_reviews
 
     threads.finish_attempt(claim, phase='completed', payload={'answer': 'Draft saved'})
+    if phase == 'needs_input':
+        question = 'Which time window should the saved draft use?'
+        assert drain_goal_step_reviews(threads, reviewer=lambda *_: {
+            'schema': 'capstone-work-goal-proposal/1', 'disposition': 'wait',
+            'summary': 'Draft requires a confirmed window', 'next_instruction': None,
+            'waiting_reason': question, 'product_refs': [],
+        }) == 1
+        observation = agent.observe('enterprise', {**request, 'binding': binding})
+        assert observation['state'] == 'paused' and observation['delivery'] is None
+        assert observation['summary'] == question
+        return
     assert drain_goal_step_reviews(threads, reviewer=lambda *_: {
         'schema': 'capstone-work-goal-proposal/1', 'disposition': 'continue',
         'summary': 'Draft is available to check', 'next_instruction': 'Check the saved draft.',

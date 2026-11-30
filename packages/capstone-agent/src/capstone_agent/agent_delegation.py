@@ -355,8 +355,10 @@ class AgentDelegations:
             if not recovered and gateway and (delegation['schema'] == 'capstone-agent-delegation/2'
                             or 'gateway_source' in delegation.get('required_reference_sources', ())):
                 delivery['gateway_source'] = {**binding, 'attempt_id': work['latest_attempt_id'], 'answer_ref': terminal}
-        return {'sequence': sequence, 'state': state,
-                'summary': work.get('goal_mode', {}).get('reason') or work.get('blocked_reason') or state,
+        summary = work.get('goal_mode', {}).get('reason') or work.get('blocked_reason') or state
+        if state == 'paused' and summary == 'goal_review_input_required':
+            summary = (work.get('goal_step_review') or {}).get('waiting_reason') or summary
+        return {'sequence': sequence, 'state': state, 'summary': summary,
                 'delivery': delivery, **({'recovered': True} if recovered else {})}
 
     def control(self, workspace, delegation, kind, operation_id):
