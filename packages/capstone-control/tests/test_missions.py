@@ -27,7 +27,8 @@ def task(identity='task_1', **fields):
                 depends_on=[], agent_id='capstone', mode='single', max_attempts=1, **fields)
 
 
-def test_child_goal_pause_hands_back_mission_until_explicit_resume():
+@pytest.mark.parametrize('existing_summary', [None, 'goal_review_input_required', 'Which window should I use?'])
+def test_child_goal_pause_hands_back_mission_until_explicit_resume(existing_summary):
     control = service()
     mission = create(control, acceptance_criteria=['Window is confirmed'])
     child = {**task(), 'mode': 'goal', 'max_attempts': 3}
@@ -39,6 +40,12 @@ def test_child_goal_pause_hands_back_mission_until_explicit_resume():
     binding = {'thread_id': 'child_thread', 'work_id': 'child_work'}
     control.bind('team', mission_id, delegation_id, binding)
     observation = dict(sequence=2, state='paused', summary='Which window should I use?', delivery=None)
+    if existing_summary is not None:
+        def before_upgrade(goal):
+            goal.update(state='waiting', reason='agent_paused')
+            goal['tasks'][0].update(state='waiting', observation={**observation, 'summary': existing_summary})
+            return goal, None
+        control.store.transact('team', mission_id, before_upgrade)
     control.observe('team', mission_id, delegation_id, observation)
     mission = control.read_mission('team', mission_id)
     assert mission['state'] == mission['tasks'][0]['state'] == 'paused'
