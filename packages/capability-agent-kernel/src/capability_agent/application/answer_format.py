@@ -78,7 +78,7 @@ def _recover_quoted_answer(value: str) -> dict[str, object] | None:
     start = re.match(r'^\{\s*"answer"\s*:\s*"', value)
     if start is None:
         return None
-    recovered = None
+    recovered: dict[str, object] | None = None
     for boundary in re.finditer(r'"\s*,\s*(?="summary"\s*:)', value[start.end():]):
         offset = start.end() + boundary.start()
         tail = value[start.end() + boundary.end():]
