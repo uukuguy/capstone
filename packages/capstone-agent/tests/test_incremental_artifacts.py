@@ -217,3 +217,22 @@ def test_registered_csv_keeps_one_live_checkpoint_and_final_bytes(tmp_path):
     assert collect_artifacts(tmp_path, 'task_csv', 'attempt_csv', unchanged=stamps) == []
     final = collect_artifacts(tmp_path, 'task_csv', 'attempt_csv')
     assert len(final) == 1 and final[0]['artifact_id'] != live[0]['artifact_id']
+
+
+def test_verified_download_survives_removal_of_stored_path(tmp_path):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.general_pi_executor import collect_artifacts
+    workspace = tmp_path / 'workspace'
+    workspace.mkdir()
+    data = b'bounded read\n' * 10000
+    (workspace / 'report.md').write_bytes(data)
+    request = PiTaskRequest('task_read', 'attempt_files', 'direct', 'Report', (), (), {'engine':'pi'}, 10)
+    storage = GeneralPiStorage(tmp_path / 'receipts')
+    storage.save(request.to_document(), None)
+    item, = collect_artifacts(workspace, request.task_id, request.parent_attempt_id)
+    storage.capture_artifact(request.task_id, workspace, item)
+    with storage.open_artifact(request.task_id, item['artifact_id']) as (source, size):
+        (storage.root / 'artifacts' / request.task_id / item['artifact_id']).unlink()
+        assert size == len(data)
+        assert source.read(65536) == data[:65536]
+        assert source.read() == data[65536:]

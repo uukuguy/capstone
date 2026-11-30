@@ -543,11 +543,15 @@ class GeneralPiHost:
         task = task_workspace(self.root / 'tasks', task_id)
         return task.parent / ('.research-' + task.name)
 
-    def read_artifact(self, task_id, artifact_id):
+    def open_artifact(self, task_id, artifact_id):
         task_workspace(self.root, task_id)
         task_workspace(self.root, artifact_id)
         self.sweep()
-        return self.storage.read_artifact(task_id, artifact_id)
+        return self.storage.open_artifact(task_id, artifact_id)
+
+    def read_artifact(self, task_id, artifact_id):
+        with self.open_artifact(task_id, artifact_id) as (source, _):
+            return source.read()
 
     def research_mirror(self, task_id):
         with self._lock:
@@ -2671,12 +2675,12 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     return self.send_json(200, network_policy.state())
                 parts = self.path.split('/')
                 if len(parts) == 5 and parts[1] == 'tasks' and parts[3] == 'artifacts':
-                    data = host.read_artifact(parts[2], parts[4])
-                    self.send_response(200)
-                    self.send_header('Content-Type', 'application/octet-stream')
-                    self.send_header('Content-Length', str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    with host.open_artifact(parts[2], parts[4]) as (source, size):
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/octet-stream')
+                        self.send_header('Content-Length', str(size))
+                        self.end_headers()
+                        shutil.copyfileobj(source, self.wfile, length=64 * 1024)
                     return
                 if not self.path.startswith('/tasks/'):
                     raise KeyError()
