@@ -1290,3 +1290,19 @@ PRs #321 and #322 integrated evidence-based step review and follow-up artifact
 binding into dev. A Goal can pause for input, accept separate Instructions and
 review the new evidence on resume. The next business check uses one station
 and one data slice from the [pumped-storage analysis case](../specs/2026-11-29-pumped-storage-utilization-analysis.md).
+
+### 2026-11-30 Local workflow readback
+
+Local API and three workers ran the same image after rebuilding dev
+`cb2d07e6`. A live model step review moved from `wait` to `continue`
+after receiving a follow-up slice. This check called the review function with
+controlled inputs. The saved Zhanghewan Goal separately remained
+`completed` after the rebuild. Its conclusion, calculation record, slot CSV
+and operator decision were downloaded from their publishing attempts and
+matched the original bytes. The final review attempt owns the Goal state.
+
+Both saved Mission sessions remained `delivered`. Their reports were
+downloaded again and matched the original bytes and SHA-256, including the
+operator's exact wording. Local receipts are in
+`runs/review-remediation-20261130/dev-cb2d07e6/`. The nationwide 177-day
+coverage check and case-by-case attribution remain open.
