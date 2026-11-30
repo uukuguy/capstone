@@ -1562,7 +1562,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| goal-resume-reassessment | 7ec09c66 | main | local-dev · 独立输入后的 Goal 续行 | 36 项复核测试通过 | 真实模型回放选择读取已保存切片。[环境台账](#环境台账) | local-dev |
+| mission-child-recovery | df6cbfaf | main | Mission 子 Goal 人工核对与恢复 | PostgreSQL 与内存四种补充指令场景通过 | 原会话在独立执行失败后再次暂停。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| goal-resume-reassessment | 7ec09c66 | main | 独立输入后的 Goal 续行 | 36 项复核测试通过 | 真实模型回放选择读取已保存切片。[环境台账](#环境台账) | — |
 | review-local-readback | a90606b9 | main | local-dev · 会话与交付物回读 | 重建后 6 份产物字节核对通过 | 一个 Goal、两个 Mission 的终态和修订记录均可回读。[环境台账](#环境台账) | — |
 | goal-material-readback | 4c0f7485 | main | Goal 后续指令读取历史产物 | local-dev 实测通过 | 同名源文件按所选版本读取，独立核对摘要与数据字段。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | local-dev-review-20261130 | 631f8d59 | main | Goal 复核与 Mission 委派 | local-dev 重建通过 | Goal 有界恢复，Mission 从同一次读取组装委派。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
@@ -1861,7 +1862,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| goal-resume-reassessment | 本机后端来源 | dev | 支持显式调整执行上限；按独立输入重新选择指令 | 真实会话恢复后采用第 2 版计划，首条指令直接使用独立切片。 |
+| mission-child-recovery | 本机后端来源 | dev | 同步父子暂停；恢复评审接收失败指令中的用户原话 | 已验证同一绑定恢复。实际文件交付待核验。 |
+| goal-resume-reassessment | 历史本机来源 | dev | 支持显式调整执行上限；按独立输入重新选择指令 | 真实会话恢复后采用第 2 版计划，首条指令直接使用独立切片。 |
 | review-local-readback | 历史本机来源 | dev | 修复存储计数与会话入口；补全应用依赖 | 4 份 Goal 和 2 份 Mission 产物的摘要及长度一致。 |
 | goal-material-readback | 历史本机来源 | dev | Goal 续行保留精确版本；后续指令读取所选材料 | 本机原会话仅选择两个历史产物，下载报告与原件一致。 |
 | local-dev-review-20261130 | 本机后端来源 | dev | Goal 保留传输错误；Mission 按同一修订委派 | API 与三个 worker 同镜像，两个 Mission 重建后均可回读。 |
@@ -2125,6 +2127,19 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 435 | 核对共享资源归属 | docs/verify-reviewed-asset-ownership | dev | MERGED | 合入 45df2ce7。 |
+| 434 | 记录子 Goal 回交边界 | docs/mission-child-recovery-evidence | dev | MERGED | 合入 4bb4de5d。 |
+| 433 | 保留失败指令的用户输入 | fix/preserve-failed-goal-followup | dev | MERGED | 合入 b35eac16。 |
+| 432 | 规划文件写入工具 | fix/mission-product-equipment-guidance | dev | MERGED | 合入 df6cbfaf。 |
+| 431 | 校验追加指令历史 | fix/admitted-instruction-projection | dev | MERGED | 合入 42b272ba。 |
+| 430 | 核对评审文案 | docs/reconcile-answer-and-mission-review | dev | MERGED | 合入 ddf49b78。 |
+| 429 | 来源会话恢复 Mission | fix/resume-mission-origin-handoff | dev | MERGED | 合入 6557b814。 |
+| 428 | 校验正文结果与证据引用 | fix/pandapower-answer-inline-lineage | dev | MERGED | 合入 89a10b3f。 |
+| 427 | 优先展示暂停任务 | fix/focus-paused-mission-task | dev | MERGED | 合入 aff1f8a0。 |
+| 426 | 修正产物索引类型检查 | fix/typed-postgres-review-stores | dev | MERGED | 合入 cb47304f。 |
+| 425 | 父子任务同步暂停和恢复 | fix/mission-child-pause-state | dev | MERGED | 合入 4e2098e8。 |
+| 424 | 子 Goal 提问可见 | fix/mission-child-input-question | dev | MERGED | 合入 f735d09e。 |
+| 423 | 同步 Goal 与评审台账 | docs/align-review-control | dev | MERGED | 合入 3401ec89。 |
 | 422 | 核对 Goal 人工交接、PostgreSQL 与 Linux Pi 执行 | docs/goal-review-evidence-refresh | dev | MERGED | 合入 7eea98af。 |
 | 421 | 收到独立输入后重新选择指令 | fix/goal-reassess-after-input | dev | MERGED | 合入 7ec09c66。 |
 | 420 | 恢复 Goal 时显式调整额度和期限 | feat/explicit-goal-resume-limits | dev | MERGED | 合入 429fa121。 |
@@ -2587,7 +2602,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建仓库 `7ec09c66`，App 报告版本 `6f3fc7b7` | API 镜像 d706aeef025a，Native Pi 镜像 d301a46e0e34 | 上版真实会话交付 20 MW 和 75%。本版显式恢复后，首条指令使用已保存切片及确认分母。 |
+| local-dev | 后端构建仓库 `df6cbfaf` | API 和 worker 镜像 a4c1675cf720，Native Pi 镜像 a32f81df9f27 | Goal 独立指令失败后的恢复通过 PostgreSQL 回归。原 Mission 报告待核验。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
