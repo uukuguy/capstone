@@ -1515,6 +1515,18 @@ existing evidence and remove the failed write's temporary file if possible.
 - [x] Pass the focused simulator evidence gate and integrate into dev.
   Merge `21a34d86` passed macOS. All 39 local tests passed.
 
+### 2026-12-01 Gateway response-loss diagnostics
+
+Owner capstone-agent. Branch `fix/gateway-response-loss-projection` targeted
+`dev`. The Native host asks the task gateway for a diagnostic that matches
+the task, call and tool.
+
+- [x] Verify the matching call and the other call through the Native host.
+- [x] Pass the macOS conversation runtime gate and integrate into `dev`.
+  Merge `bb051c7b` includes the App test correction for session creation.
+- [x] Verify the installed Worker and record the local image `fe8c7068eda1`.
+  The matching call received the diagnostic. The other call did not.
+
 ### 2026-12-01 Deleted Goal planning and review candidates
 
 Owner capstone-agent. Branch `fix/goal-review-deleted-candidate` targets dev.
