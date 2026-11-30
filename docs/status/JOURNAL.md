@@ -8844,3 +8844,6 @@ check passed. No CI, integration or remote deployment performed.
 - 21:07 Debug 与 Native 类型错误归零，303 项定向检查通过 [83ec2e74]
 - 21:10 PR #524 通过 macOS 调试门禁并合入 dev [23042f1b]
 - 21:12 Linux 进程身份校验与调试证据回读通过 [23042f1b]
+- 21:18 工作台准备改用 POST，GET 访问配置不唤醒 worker [bdce59e9]
+- 21:31 PR #526 通过本地开发入口门禁并合入 dev [b4cef947]
+- 21:33 工作台 POST 返回三个 worker 的就绪帧 [b4cef947]

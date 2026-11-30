@@ -279,7 +279,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 5. **限流、配额、弱令牌与有副作用 GET**
    - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
    - `packages/capstone-agent/src/capstone_agent/hosting.py:94` 允许最短 8 字符 `operator_token`，配合公开 `GET /api/v1/demo-credential` 返回的 `HMAC-SHA256(operator_token, "capstone-public-demo-v1")` 存在离线爆破风险。
-   - `GET /api/v1/thread-access` 和 `/workbench-preparation` 会触发后台 worker 唤醒。
+   - PR #526 合入 dev `b4cef947`。`GET /api/v1/thread-access` 保留数据库就绪、访问模式和容量信息。工作台准备改用 `POST /api/v1/workbench-preparation`，保留组件就绪流和有界冷启动重试。独立的三个回环 worker 端点确认 GET 不唤醒，POST 各唤醒一次。macOS 本地开发入口门禁通过，耗时 2 分 28 秒。
+   - local-dev 从 `b4cef947` 重建。访问配置返回 `open`。准备接口 GET 返回 405，POST 返回十帧，API、数据库、Native、pandapower、PyPSA 与工作台均就绪。回执见 `runs/review-remediation-20261130/pr526-live-workbench.json`。重建后，全国 Goal 缺口报告和 Mission 三份交付文件的摘要均与重建前一致，Mission 保持 `delivered`、修订 21。回执见同目录 `pr526-postmerge-product-readback.json`。
    - PR #522 合入 dev `346800ef`。调试证据 POST 创建快照，GET 只读指定或最新已保存快照。独立 PostgreSQL 中，无快照时 GET 返回 404，POST 后仅一条记录，两种 GET 均保留其行版本。671 项本机 Python 测试、60 项 App 测试和 App 类型检查通过，68 项按条件跳过。macOS 定向门禁通过。本机验证见 `runs/review-remediation-20261130/pr522-postgres-http.json`。
    - local-dev 从 `346800ef` 重建。对已完成的合成 Goal 创建调查，通过实际 HTTP 验证 GET 在没有快照时返回 404，POST 保存一个版本，最新与指定版本 GET 均返回相同证据。独立复算摘要一致。回执见 `runs/review-remediation-20261130/pr522-live-export.json`。
 6. **前端 `capstone-app` 运行时缺陷**
