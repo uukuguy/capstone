@@ -1146,7 +1146,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if instruction_manifest.is_file():
         instruction = json.loads(instruction_manifest.read_text())
         if any(set(instruction[key]).issubset(paths)
-               for key in ('anchors', 'recovery_anchors', 'takeover_anchors', 'handoff_anchors')) and all(
+               for key in ('anchors', 'recovery_anchors', 'takeover_anchors', 'handoff_anchors', 'history_anchors')) and all(
                 path in instruction['paths'] or _control_path(path) for path in paths):
             return 'instruction-admission'
     native_chat_sources = {'configs/runtime/workbench-llm-profiles.json'} | {

@@ -1,6 +1,9 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "instruction-admission",
+  "history_anchors": [
+    "packages/capstone-agent/src/capstone_agent/conversation_context.py"
+  ],
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/instruction_queue.py"
   ],
@@ -25,6 +28,7 @@
     "packages/capstone-agent/src/capstone_agent/task_record_reader.py",
     "packages/capstone-agent/src/capstone_agent/task_handoff.py",
     "packages/capstone-agent/src/capstone_agent/conversation_context.py",
+    "packages/capstone-agent/tests/test_conversation_context.py",
     "packages/capstone-agent/src/capstone_agent/resources/general-context.mjs",
     "packages/capstone-agent/tests/test_general_pi_native.py",
     "packages/capstone-agent/tests/test_task_record_reader.py",

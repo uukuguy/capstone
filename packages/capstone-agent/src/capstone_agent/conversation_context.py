@@ -78,8 +78,11 @@ def project_conversation(rows: Sequence[Mapping[str, object]], cutoff: int, *, t
         status = row["status"]
         group = []
         inputs = [('user', row['instruction'], str(row['attempt_id']) + ':user')]
+        admitted = row.get('admitted_instructions', ())
+        if not isinstance(admitted, (tuple, list)) or any(not isinstance(item, Mapping) for item in admitted):
+            raise ValueError("conversation context admitted instructions are invalid")
         inputs.extend(('user', item['text'], str(row['attempt_id']) + ':instruction:' + item['instruction_id'])
-                      for item in row.get('admitted_instructions', ())
+                      for item in admitted
                       if item.get('state') == 'admitted' and isinstance(item.get('text'), str)
                       and isinstance(item.get('instruction_id'), str))
         inputs.append(('assistant', row.get('answer'), str(row['attempt_id']) + ':assistant'))
