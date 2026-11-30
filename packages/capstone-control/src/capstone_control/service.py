@@ -288,9 +288,10 @@ class ControlService:
                 task['state'] = 'failed' if state == 'failed' else 'blocked'
                 goal.update(state='paused', reason='delegation_' + state)
             elif state in {'waiting', 'paused'}:
-                task['state'] = 'waiting'
+                handed_back = state == 'paused' and '_mission' in goal and task['mode'] == 'goal'
+                task['state'] = 'paused' if handed_back else 'waiting'
                 task['delegation']['requested_control'] = None
-                goal.update(state='waiting', reason='agent_' + state)
+                goal.update(state=task['state'], reason='agent_' + state)
             elif state == 'running':
                 task['state'] = 'running'
                 task['delegation']['requested_control'] = None

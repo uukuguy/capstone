@@ -27,6 +27,29 @@ def task(identity='task_1', **fields):
                 depends_on=[], agent_id='capstone', mode='single', max_attempts=1, **fields)
 
 
+def test_child_goal_pause_hands_back_mission_until_explicit_resume():
+    control = service()
+    mission = create(control, acceptance_criteria=['Window is confirmed'])
+    child = {**task(), 'mode': 'goal', 'max_attempts': 3}
+    mission = command(control, mission, 'prepare_task', {'task': child})
+    mission = command(control, mission, 'ready', {}, 'ready')
+    mission = command(control, mission, 'delegate_next', {}, 'dispatch')
+    mission_id = mission['mission_id']
+    delegation_id = mission['tasks'][0]['delegation']['delegation_id']
+    binding = {'thread_id': 'child_thread', 'work_id': 'child_work'}
+    control.bind('team', mission_id, delegation_id, binding)
+    observation = dict(sequence=2, state='paused', summary='Which window should I use?', delivery=None)
+    control.observe('team', mission_id, delegation_id, observation)
+    mission = control.read_mission('team', mission_id)
+    assert mission['state'] == mission['tasks'][0]['state'] == 'paused'
+    assert mission['tasks'][0]['observation'] == observation
+    assert not control.pending('team', goal_id=mission_id)
+    mission = command(control, mission, 'resume', {}, 'resume')
+    resumed = mission['tasks'][0]['delegation']
+    assert resumed['delegation_id'] == delegation_id and resumed['binding'] == binding
+    assert resumed['requested_control'] == 'resume'
+
+
 def test_intent_only_mission_uses_same_identity_and_needs_explicit_readiness():
     control = service()
     mission = create(control)
