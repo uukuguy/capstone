@@ -66,7 +66,7 @@ export default function ProcessProductWorkspace({client, threadId, revision, onL
     <ol>{products.map(product=><li key={product.productId}>
       <div className="process-product-meta"><span data-status={product.status}>{labels[product.status]}</span><span>{product.modelContext?.modelId || '通用任务'}</span></div>
       <p>{product.instruction}</p>
-      <div className="process-product-actions"><button onClick={()=>setSelected({...product})}>查看结果</button><button onClick={()=>onLocate(product.attemptId)}>定位指令</button><button onClick={()=>onReference(product)}>引用到下一轮</button><button onClick={()=>setInspect(product)}>执行记录</button></div>
+      <div className="process-product-actions"><button type="button" onClick={()=>setSelected({...product})}>查看结果</button><button type="button" onClick={()=>onLocate(product.attemptId)}>定位指令</button><button type="button" onClick={()=>onReference(product)}>引用到下一轮</button><button type="button" onClick={()=>setInspect(product)}>执行记录</button></div>
       {selected?.productId===product.productId && <div aria-live="polite">
         {resultState==='loading' && <p>正在读取已保存结果…</p>}
         {resultState==='error' && <p role="alert">结果暂时无法读取，请重试。</p>}
@@ -75,7 +75,7 @@ export default function ProcessProductWorkspace({client, threadId, revision, onL
       </div>}
     </li>)}</ol>
     {error && <p role="alert">目录暂时无法读取。已加载内容保留。</p>}
-    {(more || error) && <button disabled={loading} onClick={()=>void load(cursor)}>{loading?'正在读取…':error?'重试':'更早的指令'}</button>}
+    {(more || error) && <button type="button" disabled={loading} onClick={()=>void load(cursor)}>{loading?'正在读取…':error?'重试':'更早的指令'}</button>}
     {inspect && <AnswerDetailSheet title="执行记录" answerLabel={inspect.instruction} onClose={()=>setInspect(undefined)}>
       <AttemptRecordPanel key={inspect.attemptId} attemptId={inspect.attemptId} read={(attemptId,after)=>client.attemptRecords(threadId,attemptId,after)} />
     </AnswerDetailSheet>}

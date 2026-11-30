@@ -15,6 +15,6 @@ async function start(){
     // Offline fixtures keep their deterministic initialization without an API dependency.
     if(!new URLSearchParams(window.location.search).has('thread-fixture'))await readRuntimeCapacity(import.meta.env.VITE_API_ORIGIN||'',undefined,(url,init)=>fetchWithReadRetry(String(url),init))
     root.render(<React.StrictMode><App /></React.StrictMode>)
-  }catch(error){root.render(<main role="alert"><p>{error instanceof Error?error.message:'应用容量配置无效。'}</p><button onClick={()=>void start()}>重新读取配置</button></main>)}
+  }catch(error){root.render(<main role="alert"><p>{error instanceof Error?error.message:'应用容量配置无效。'}</p><button type="button" onClick={()=>void start()}>重新读取配置</button></main>)}
 }
 void start()

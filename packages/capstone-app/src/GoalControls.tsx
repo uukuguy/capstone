@@ -79,13 +79,13 @@ export default function GoalControls({goal,plan,planning,objective,disabled,exec
       {!['completed','failed','cancelled'].includes(goal.state)&&<details className="goal-settings">
         <summary>修改或结束目标</summary>
         <label>修改目标<input value={revised} onChange={e=>setRevised(e.target.value)}/></label>
-        <button disabled={disabled||!revised.trim()||revised===goal.objective} onClick={()=>onControl('revise_goal_objective',{objective:revised})}>保存目标修改</button>
-        <button disabled={disabled} onClick={()=>onControl('cancel_goal',{})}>取消目标</button>
+        <button type="button" disabled={disabled||!revised.trim()||revised===goal.objective} onClick={()=>onControl('revise_goal_objective',{objective:revised})}>保存目标修改</button>
+        <button type="button" disabled={disabled} onClick={()=>onControl('cancel_goal',{})}>取消目标</button>
       </details>}
       {['paused','waiting'].includes(goal.state)&&goal.reason!=='goal_review_pending'&&resumeLimit&&<p>{resumeLimit}</p>}
       {placement!=='details'&&actions}
     </>:<>
-      <button disabled={disabled||!objective.trim()||!Number.isSafeInteger(budget)||budget<1||(deadline!==''&&!Number.isFinite(Date.parse(deadline+'Z')))}
+      <button type="button" disabled={disabled||!objective.trim()||!Number.isSafeInteger(budget)||budget<1||(deadline!==''&&!Number.isFinite(Date.parse(deadline+'Z')))}
         onClick={()=>onControl('start_goal',{objective,max_attempts:budget,deadline_at:(deadline?new Date(deadline+'Z'):defaultDeadline()).toISOString()})}>开始规划目标</button>
       <details className="goal-settings">
         <summary>执行设置</summary>

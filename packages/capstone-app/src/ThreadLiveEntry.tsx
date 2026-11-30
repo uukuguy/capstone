@@ -201,7 +201,7 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
   const transport = useMemo(() => access === 'open' || (access === 'operator' && token)
     ? new HttpThreadTransport(origin, access === 'open' ? '' : token, fetch, '/api/v1/threads', '2',workspaceName) : null,
   [access, origin, token])
-  if (error) return <main className="thread-token-shell"><section className="thread-token-card" role="alert"><p>{error}</p><button onClick={() => setRetry(value => value + 1)}>重新连接</button></section></main>
+  if (error) return <main className="thread-token-shell"><section className="thread-token-card" role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>重新连接</button></section></main>
   if (access === 'operator' && !token) return <TokenPrompt onSubmit={setToken} />
   if (!transport) return <main className="thread-loading" role="status">正在连接任务工作台…</main>
   return <ThreadWorkAdapter transport={transport} threadId={threadId} namespace={storageNamespace(origin)} recoveryOnly={recoveryOnly} preparedStore={preparedStore}/>
