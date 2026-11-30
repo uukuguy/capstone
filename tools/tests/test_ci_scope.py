@@ -795,3 +795,15 @@ def test_gateway_adapter_contract_change_uses_focused_gate():
     ]
     assert classify_changes(paths) == 'gateway-adapter'
     assert classify_changes(paths, target='main') == 'release'
+
+
+def test_research_bridge_fixtures_select_disposable_postgres_gate():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = ['packages/capstone-agent/tests/test_native_research_bridge.py',
+             'packages/capstone-agent/tests/fixtures/research-sdk-offline.mjs',
+             '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+             'docs/status/JOURNAL.md']
+    assert classify_changes(paths) == 'research-bridge'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/capstone-agent/src/capstone_agent/thread_service.py']) != 'research-bridge'
