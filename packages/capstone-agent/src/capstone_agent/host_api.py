@@ -745,22 +745,24 @@ def create_host_app(
             return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
         @app.get('/api/v1/threads/{thread_id}/debug/sources')
+        @app.post('/api/v1/threads/{thread_id}/debug/sources')
         def thread_debug_sources(thread_id: str, request: Request):
             require_debug(request)
+            refresh = request.method == 'POST'
             from .debug_sources import resolve_sources
             reader = getattr(native_artifact_executor, 'thread_gateway_publication', None)
             publication = {}
             if callable(reader):
                 binding = thread_service.read_thread_gateway(thread_id)
                 try:
-                    response = reader(binding, refresh=True)
+                    response = reader(binding, refresh=refresh)
                     if isinstance(response, dict):
                         publication = response
                 except (RuntimeError, ValueError, OSError):
                     publication = {}
             result = resolve_sources(publication or {})
             sync = getattr(native_artifact_executor, 'sync_debug_source', None)
-            if result['status'] == 'source_missing' and callable(sync) and publication.get('connection_id'):
+            if refresh and result['status'] == 'source_missing' and callable(sync) and publication.get('connection_id'):
                 try:
                     sync(publication['connection_id'], result['instance_id'], result['gateway_revision'])
                 except (RuntimeError, ValueError, OSError):

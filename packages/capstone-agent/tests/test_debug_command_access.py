@@ -603,7 +603,7 @@ def test_open_development_access_and_release_block(monkeypatch, text):
         assert client.post(path + '/commands', json=command).status_code == 403
 
 
-def test_debug_source_query_syncs_bound_revision_only_on_cache_miss(monkeypatch, tmp_path):
+def test_debug_source_sync_requires_post_and_uses_bound_revision(monkeypatch, tmp_path):
     import json
     from capstone_agent import debug_sources
     resolve = debug_sources.resolve_sources
@@ -613,10 +613,11 @@ def test_debug_source_query_syncs_bound_revision_only_on_cache_miss(monkeypatch,
     monkeypatch.setenv('CAPSTONE_DEBUG_COMMANDS', '1')
     calls = []
     revision = 'a' * 64
+    refreshes = []
 
     class Executor:
         def thread_gateway_publication(self, binding, *, refresh):
-            assert refresh
+            refreshes.append(refresh)
             return {'available': True, 'connection_id': 'selected', 'catalog': {
                 'instance': {'instance_id': 'live', 'source_sha256': revision}}}
 
@@ -633,7 +634,11 @@ def test_debug_source_query_syncs_bound_revision_only_on_cache_miss(monkeypatch,
         allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'}, thread_open_access=True,
         thread_service=_thread_service(), native_artifact_executor=Executor())
     with TestClient(app, base_url='http://localhost') as client:
-        for _ in range(2):
-            response = client.get('/api/v1/threads/thr_harness/debug/sources')
-            assert response.json()['status'] == 'matched'
+        path = '/api/v1/threads/thr_harness/debug/sources'
+        assert client.get(path).json()['status'] == 'source_missing'
+        assert calls == []
+        assert client.post(path).json()['status'] == 'matched'
+        assert client.get(path).json()['status'] == 'matched'
+        assert client.post(path).json()['status'] == 'matched'
+    assert refreshes == [False, True, False, True]
     assert calls == [('selected', 'live', revision)]

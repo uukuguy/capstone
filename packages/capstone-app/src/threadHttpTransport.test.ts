@@ -11,6 +11,14 @@ const command = {
 }
 
 describe('HttpThreadTransport', () => {
+  it('uses POST for Debug source sync and supports a GET-only host', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('{}', {status: 405}))
+      .mockResolvedValueOnce(Response.json({status: 'matched', gateway_revision: 'source-revision'}))
+    const transport = new HttpThreadTransport('https://api.example', 'operator', fetcher)
+    await expect(transport.debugSourceVersion('thr_demo')).resolves.toBe('当前网关源码 source-revision')
+    expect(fetcher.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['POST', 'GET'])
+  })
   it('creates a Debug evidence snapshot with POST and reads a saved snapshot with GET', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('{}'))

@@ -1434,3 +1434,16 @@ to prepare the available workers.
 - [x] Pass the focused dev gate and verify the deployed methods and stream.
   Merge `b4cef947` passed the macOS gate and the local HTTP probe for all
   three configured worker roles.
+
+### 2026-11-30 Debug source synchronization
+
+Owner capstone-agent and capstone-app. Branch `fix/debug-source-explicit-sync`
+targets dev. Keep source status accessible and move archive synchronization
+into the Debug preparation request.
+
+- [x] Gate archive synchronization and live contract refresh on POST. Preserve
+  the exact bound gateway and source revision checks.
+- [x] Use POST from the Debug App and handle a GET-only legacy host explicitly.
+- [ ] Verify the status path on a cold gateway cache so GET does not open a
+  connection or update gateway state.
+- [ ] Run the focused gate and verify the merged local deployment.
