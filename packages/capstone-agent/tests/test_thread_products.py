@@ -335,7 +335,7 @@ def test_professional_v1_selects_real_file_as_quoted_context_without_authority_e
     assert claim.prior_results == ()
 
 
-def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailable():
+def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailable(monkeypatch):
     store = _service()
     descriptor, executor = native_file(store, 'thr_demo_39', ('原始内容' * 20000).encode(), name='report.md')
     executor.capability = native_executor().capability
@@ -349,7 +349,14 @@ def test_explicit_excerpt_is_labelled_and_whole_oversize_selection_is_unavailabl
     _, reason = freeze_product_selection(store, snapshot, {'context_product_refs': [selection]}, {})
     assert reason == 'product_context_unavailable'
     excerpt = {**selection, 'excerpt': {'max_bytes': 100}}
+    # A professional excerpt consumes verified bytes directly inside the host.
+    from capstone_agent import thread_products
+    from unittest.mock import Mock
+    codec = Mock(wraps=thread_products.base64)
+    monkeypatch.setattr(thread_products, 'base64', codec)
     frozen, reason = freeze_product_selection(store, snapshot, {'context_product_refs': [excerpt]}, {})
+    codec.b64encode.assert_not_called()
+    codec.b64decode.assert_not_called()
     assert reason is None
     context = frozen['_product_context'][0]
     assert context['excerpt']['truncated'] is True
