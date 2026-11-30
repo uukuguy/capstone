@@ -1214,7 +1214,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     range_manifest = Path(__file__).resolve().parents[1] / 'configs/development/resource-ranges-gate.json'
     if range_manifest.is_file():
         ranges = json.loads(range_manifest.read_text())
-        if any(set(ranges[key]).issubset(paths) for key in ('anchors', 'reader_anchors')) and all(
+        if any(set(ranges[key]).issubset(paths) for key in ('anchors', 'reader_anchors', 'continuation_anchors')) and all(
                 path in ranges['paths'] or _control_path(path) for path in paths):
             return 'resource-ranges'
     rows_manifest = Path(__file__).resolve().parents[1] / 'configs/development/result-rows-gate.json'
