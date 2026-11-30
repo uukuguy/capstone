@@ -1079,6 +1079,8 @@ source = { editable = "." }
 dependencies = [
     { name = "capability-agent-kernel" },
     { name = "capstone-agent" },
+    { name = "capstone-model-capability-spi" },
+    { name = "grid-simulator" },
     { name = "pandapower-domain-pack" },
     { name = "pydantic" },
 ]
@@ -1094,6 +1096,8 @@ dev = [
 requires-dist = [
     { name = "capability-agent-kernel", editable = "../capability-agent-kernel" },
     { name = "capstone-agent", editable = "../capstone-agent" },
+    { name = "capstone-model-capability-spi", editable = "../capstone-model-capability-spi" },
+    { name = "grid-simulator", editable = "../grid-simulator" },
     { name = "pandapower-domain-pack", editable = "../pandapower-domain-pack" },
     { name = "pydantic", specifier = ">=2.12,<3" },
 ]

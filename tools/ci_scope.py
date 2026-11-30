@@ -1321,6 +1321,31 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     return gate
 
 
+def application_metadata_only(paths: list[str], base: str, head: str) -> bool:
+    """Keep resolved dependency changes on the normal product gate."""
+    for owner in ('pandapower-application', 'pypsa-agent'):
+        path = f'packages/{owner}/uv.lock'
+        if path not in paths:
+            return False
+        records = []
+        manifests = []
+        for revision in (base, head):
+            manifest_path = f'packages/{owner}/pyproject.toml'
+            manifest = tomllib.loads(subprocess.check_output(['git', 'show', f'{revision}:{manifest_path}'], text=True))
+            manifest['project'].pop('dependencies')
+            manifest.get('tool', {}).get('uv', {}).pop('sources', None)
+            manifests.append(manifest)
+            lock = tomllib.loads(subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True))
+            for package in lock['package']:
+                if package['name'] == owner:
+                    package.pop('dependencies', None)
+                    package.get('metadata', {}).pop('requires-dist', None)
+            records.append(lock)
+        if records[0] != records[1] or manifests[0] != manifests[1]:
+            return False
+    return True
+
+
 def accepted_release_backflow(base: str, head: str) -> bool:
     """Reuse accepted source checks only for an exact tagged-main return."""
     def git(*arguments: str) -> str:
@@ -1368,6 +1393,13 @@ def main() -> None:
     else:
         if args.target == 'dev' and not args.release and accepted_release_backflow(target_base, args.head):
             print('governance')
+            return
+        manifests = {f'packages/{owner}/{name}' for owner in ('pandapower-application', 'pypsa-agent')
+                     for name in ('pyproject.toml', 'uv.lock')}
+        if (args.target == 'dev' and not args.release and manifests <= set(paths)
+                and set(paths) <= manifests | {'tools/ci_scope.py', '.github/workflows/verify.yml'}
+                and application_metadata_only(paths, args.base, args.head)):
+            print('application-metadata')
             return
         print(classify(paths, target=args.target, release=args.release,
                        debug_deployment=debug_deployment_diff(paths, args.base, args.head),

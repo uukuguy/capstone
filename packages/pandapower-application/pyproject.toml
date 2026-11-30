@@ -9,13 +9,17 @@ description = "Application bindings and reader projections for pandapower static
 requires-python = ">=3.12"
 dependencies = [
   "capstone-agent==1.1.0",
+  "capstone-model-capability-spi==0.1.0",
   "capability-agent-kernel==0.1.0",
+  "grid-simulator==1.0.1",
   "pandapower-domain-pack==0.1.0",
   "pydantic>=2.12,<3",
 ]
 
 [tool.uv.sources]
 capstone-agent = { path = "../capstone-agent", editable = true }
+capstone-model-capability-spi = { path = "../capstone-model-capability-spi", editable = true }
+grid-simulator = { path = "../grid-simulator", editable = true }
 capability-agent-kernel = { path = "../capability-agent-kernel", editable = true }
 pandapower-domain-pack = { path = "../pandapower-domain-pack", editable = true }
 
