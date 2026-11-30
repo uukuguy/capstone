@@ -1522,7 +1522,10 @@ Continue the current scan if the selected Thread is deleted before reading
 its snapshot or committing its planning or review result.
 
 - [x] Verify both deletion boundaries for planning and review.
-- [ ] Pass the focused Goal gate and integrate into dev.
+- [x] Pass the focused Goal gate and integrate into dev. Merge `614f5722`
+  passed the macOS gate. The local PostgreSQL run passed 236 tests. The
+  installed Worker processed the next candidate in both phases after a
+  deletion at either boundary.
 
 ### 2026-12-01 Deleted Goal continuation candidates
 
