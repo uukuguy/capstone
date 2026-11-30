@@ -322,9 +322,9 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def _verified_excerpt(objects, key, entry, max_bytes):
+def _verified_excerpt(objects, key, entry, max_bytes, capacity):
     size = entry['byte_size']
-    require_capacity('delivery_file_bytes', size, phase='product.excerpt.source')
+    require_capacity(capacity, size, phase='product.excerpt.source')
     decoder = codecs.getincrementaldecoder('utf-8')()
     digest = sha256()
     prefix = bytearray()
@@ -361,8 +361,18 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
             raise ValueError('product context is unavailable')
     content, projection, record = None, None, None
     source = entry['source']
+    excerpt = selection and selection.get('excerpt')
     if ref['origin'] == 'native_file':
-        from .native_artifact_projection import read_native_artifact
+        from .native_artifact_projection import artifact_object_key, read_native_artifact
+        if excerpt and objects is not None:
+            try:
+                content = _verified_excerpt(objects, artifact_object_key(source), entry,
+                    excerpt['max_bytes'], 'artifact_file_bytes')
+            except (KeyError, FileNotFoundError):
+                pass  # Older artifacts may still require executor or adopted-file recovery.
+            else:
+                return {'entry': entry, 'content': content, 'projection': None, 'record': None,
+                        'original_size': entry['byte_size']}
         try:
             _, content = read_native_artifact(service, executor, thread_id, source['attempt_id'], source['artifact_id'], objects=objects)
         except Exception:
@@ -372,8 +382,8 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
         from .thread_deliveries import _key
         delivery = events[0].payload['delivery']
         key = _key(thread_id, delivery)
-        if selection is not None and selection.get('excerpt'):
-            content = _verified_excerpt(objects, key, entry, selection['excerpt']['max_bytes'])
+        if excerpt:
+            content = _verified_excerpt(objects, key, entry, excerpt['max_bytes'], 'delivery_file_bytes')
             return {'entry': entry, 'content': content, 'projection': None, 'record': None,
                     'original_size': entry['byte_size']}
         content = objects.get(key, limits.delivery_file_bytes)
