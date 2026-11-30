@@ -546,9 +546,9 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
                 if (command['kind'] == 'revise_goal_objective' and work['goal_mode']['state'] != 'paused'
                         and ('goal_plan' in work or work.get('goal_plan_pending'))):
                     if goal['attempts_admitted'] >= goal['max_attempts']:
-                        goal.update(state='failed', reason='goal_attempt_budget_exhausted')
+                        goal.update(state='paused', reason='attempt_budget_exhausted')
                     elif datetime.fromisoformat(goal['deadline_at']) <= now:
-                        goal.update(state='failed', reason='goal_deadline_elapsed')
+                        goal.update(state='paused', reason='deadline_elapsed')
                     else:
                         goal.update(state='ready', reason=None)
         except ValueError as error:
