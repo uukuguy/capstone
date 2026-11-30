@@ -35,6 +35,7 @@
     "packages/capstone-agent/tests/test_goal_mode.py",
     "packages/capstone-agent/tests/test_harness.py",
     "packages/capstone-agent/tests/test_incremental_artifacts.py",
+    "packages/capstone-agent/tests/test_incremental_artifact_cancellation.py",
     "packages/capstone-agent/tests/test_intent_decision_persistence.py",
     "packages/capstone-agent/tests/test_main_chain_context.py",
     "packages/capstone-agent/tests/test_mission_continuation.py",

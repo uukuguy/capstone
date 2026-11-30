@@ -7,6 +7,7 @@ uv run --project packages/capstone-agent pytest \
   packages/capstone-agent/tests/test_worker_interruption_products.py \
   packages/capstone-agent/tests/test_continuation_file_capacity.py \
   packages/capstone-agent/tests/test_incremental_artifacts.py \
+  packages/capstone-agent/tests/test_incremental_artifact_cancellation.py \
   packages/capstone-agent/tests/test_native_artifact_projection.py \
   packages/capstone-agent/tests/test_terminal_transition.py \
   packages/capstone-agent/tests/test_thread_postgres.py \
