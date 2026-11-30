@@ -79,6 +79,16 @@ class NativeResourceStaging:
                 chunk_bytes = int(chunk_file.read_text())
             else:
                 chunk_bytes = limits.upload_chunk_bytes
+                # A legacy receipt did not store its chunk size. Part zero
+                # starts at a known offset. With multiple parts the lowest
+                # index is also a full part, since a later part exists.
+                parts = sorted(directory.glob('*.part'), key=lambda path: int(path.stem))
+                if parts and (parts[0].stem == '0' or len(parts) > 1):
+                    chunk_bytes = parts[0].stat().st_size
+                elif parts:
+                    # A lone nonzero part could be a short final part.
+                    # Keep its bytes until the authoritative replay completes.
+                    parts[0].replace(parts[0].with_suffix('.legacy'))
                 temporary = directory / 'chunk-bytes.tmp'
                 temporary.write_text(str(chunk_bytes))
                 temporary.replace(chunk_file)
@@ -130,7 +140,7 @@ class NativeResourceStaging:
                     raise ValueError('resource digest mismatch')
                 temporary.replace(directory / 'content')
                 ready.write_text(resource['sha256'])
-                for part in directory.glob('*.part'):
+                for part in (*directory.glob('*.part'), *directory.glob('*.legacy')):
                     part.unlink()
             return {'resource_id': resource['resource_id'], 'sha256': resource['sha256'], 'size_bytes': resource['size_bytes']}
 
