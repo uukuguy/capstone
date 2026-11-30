@@ -357,3 +357,31 @@ def test_part_receipt_checks_only_requested_part(tmp_path, monkeypatch):
             'content_base64': base64.b64encode(data).decode()}
     assert store.control(part)['size_bytes'] == len(data)
     assert store.control(part)['sha256'] == sha256(data).hexdigest()
+
+
+def test_unrelated_task_can_stage_during_assembly(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
+    from threading import Event
+
+    store = NativeResourceStaging(tmp_path)
+    resource = manifest(b'x')
+    first = {'task_id': 'first', 'resource': resource}
+    store.control({**first, 'operation': 'part', 'index': 0, 'content_base64': 'eA=='})
+    assembling, release = Event(), Event()
+    read = Path.read_bytes
+    def wait_for_release(path):
+        if path.suffix == '.part':
+            assembling.set()
+            assert release.wait(5)
+        return read(path)
+    monkeypatch.setattr(Path, 'read_bytes', wait_for_release)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        complete = pool.submit(store.control, {**first, 'operation': 'complete'})
+        try:
+            assert assembling.wait(2)
+            other = pool.submit(store.control, {**first, 'task_id': 'second', 'operation': 'status'})
+            assert other.result(timeout=2)['received_parts'] == []
+        finally:
+            release.set()
+        assert complete.result()['sha256'] == resource['sha256']

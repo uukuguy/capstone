@@ -7,7 +7,8 @@ import re
 import os
 import shutil
 import time
-from threading import RLock
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
 
 from .resource_manifest import checked_resource
 from .application_capacity import limits
@@ -30,7 +31,17 @@ class NativeResourceStaging:
         self.max_storage_bytes, self.retention_seconds = max_storage_bytes, retention_seconds
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         root.chmod(0o700)
-        self.lock = RLock()
+        self._locks_guard = Lock()
+        self._task_locks = WeakValueDictionary()
+        self._capacity_lock = Lock()
+
+    def _task_lock(self, task_id):
+        with self._locks_guard:
+            lock = self._task_locks.get(task_id)
+            if lock is None:
+                lock = RLock()
+                self._task_locks[task_id] = lock
+            return lock
 
     def _task(self, task_id):
         if not isinstance(task_id, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', task_id):
@@ -43,36 +54,44 @@ class NativeResourceStaging:
         return self._task(task_id) / resource['resource_id']
 
     def remove(self, task_id):
-        with self.lock:
+        with self._task_lock(task_id), self._capacity_lock:
             shutil.rmtree(self._task(task_id), ignore_errors=True)
 
     def sweep(self, active):
-        with self.lock:
-            for task in self.root.iterdir():
-                if task.is_dir() and task.name not in active and time.time() - task.stat().st_mtime > self.retention_seconds:
+        for task in self.root.iterdir():
+            if task.name in active:
+                continue
+            lock = self._task_lock(task.name)
+            if not lock.acquire(blocking=False):
+                continue
+            try:
+                if task.is_dir() and time.time() - task.stat().st_mtime > self.retention_seconds:
                     self.remove(task.name)
+            finally:
+                lock.release()
 
     def control(self, value):
         if not isinstance(value, dict) or set(value) - {'task_id', 'resource', 'operation', 'index', 'content_base64'}:
             raise ValueError('invalid staging request')
         resource = checked_resource(value['resource'])
         directory = self._directory(value['task_id'], resource)
-        with self.lock:
+        with self._task_lock(value['task_id']):
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             manifest = directory / 'manifest.json'
             if manifest.exists():
                 if json.loads(manifest.read_text()) != resource:
                     raise ValueError('resource identity changed')
             else:
-                # Reserve staging, assembly and the immutable execution copy.
-                reserved = sum(json.loads(path.read_text())['size_bytes'] * 3
-                               for path in self.root.glob('*/*/manifest.json'))
-                required = resource['size_bytes'] * 3
-                if reserved + required > self.max_storage_bytes or required > shutil.disk_usage(self.root).free:
-                    raise ValueError('resource staging capacity reached')
-                temporary = directory / 'manifest.tmp'
-                temporary.write_text(json.dumps(resource, sort_keys=True))
-                temporary.replace(manifest)
+                with self._capacity_lock:
+                    # Reserve staging, assembly and the immutable execution copy.
+                    reserved = sum(json.loads(path.read_text())['size_bytes'] * 3
+                                   for path in self.root.glob('*/*/manifest.json'))
+                    required = resource['size_bytes'] * 3
+                    if reserved + required > self.max_storage_bytes or required > shutil.disk_usage(self.root).free:
+                        raise ValueError('resource staging capacity reached')
+                    temporary = directory / 'manifest.tmp'
+                    temporary.write_text(json.dumps(resource, sort_keys=True))
+                    temporary.replace(manifest)
             os.utime(directory.parent, None)
             chunk_file = directory / 'chunk-bytes'
             if chunk_file.exists():
@@ -148,7 +167,7 @@ class NativeResourceStaging:
     def source(self, task_id, value):
         resource = checked_resource(value)
         directory = self._directory(task_id, resource)
-        with self.lock:
+        with self._task_lock(task_id):
             if (directory/'unavailable').is_file():
                 raise ResourceUnavailable('resource is unavailable')
             if (not (directory / 'ready').is_file()
