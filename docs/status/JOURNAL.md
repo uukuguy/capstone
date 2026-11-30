@@ -8790,3 +8790,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-30 | 306e820b | local-dev 1 GiB HTTP 发布并回读，SHA-256 一致；同步完成请求耗时 2.46 秒。
 
 - 2026-11-30 | 53eb9c10 | SDK 入口验证撤去 bash 后组合工具消失，纠正原评审；子进程操作系统隔离仍待核实。
+
+- 2026-11-30 | e0a7aefe | local-dev 真实 Mission 八份回执完成迁移，原恢复回执重放一致。核对 Native Pi 容器配置。
