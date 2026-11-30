@@ -94,6 +94,10 @@
       "packages/capstone-agent/src/capstone_agent/general_pi_storage.py",
       "packages/capstone-agent/src/capstone_agent/general_pi_server.py",
       "packages/capstone-agent/tests/test_incremental_artifacts.py"
+    ],
+    [
+      "packages/capstone-agent/src/capstone_agent/pi_delegation.py",
+      "packages/capstone-agent/tests/test_native_artifact_projection.py"
     ]
   ]
 }
