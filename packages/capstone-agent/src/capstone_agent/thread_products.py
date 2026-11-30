@@ -320,7 +320,7 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False):
+def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False, selection=None):
     ref = checked_ref(ref)
     if ref['thread_id'] != thread_id:
         raise ValueError('cross-Thread product references are not authorized')
@@ -332,6 +332,10 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
         raise ValueError('product version is unavailable')
     if metadata_only:
         return {'schema': 'capstone-product-metadata/1', 'entry': entry}
+    if selection is not None and 'row_selection' not in selection:
+        capabilities = entry['capabilities']
+        if not capabilities['select'] and not (selection.get('excerpt') and capabilities['select_excerpt']):
+            raise ValueError('product context is unavailable')
     content, projection, record = None, None, None
     source = entry['source']
     if ref['origin'] == 'native_file':
@@ -395,10 +399,9 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
                         data += b'\n' + b'\n'.join(result['dependencies'])
                 else:
                     result = _read_product(service, service._material_objects, snapshot.thread_id, selection['ref'],
-                        executor=getattr(service, '_native_executor', None), snapshot=snapshot, connection=connection)
+                        executor=getattr(service, '_native_executor', None), snapshot=snapshot, connection=connection,
+                        selection=selection)
                     entry = result['entry']
-                    if rows is None and not entry['capabilities']['select'] and not (selection.get('excerpt') and entry['capabilities']['select_excerpt']):
-                        raise ValueError('product context is unavailable')
                     data = (_json(result['projection']) if result['projection'] is not None else
                             _json(result['record']) if result['record'] is not None else result['content'])
                     if rows is not None:
