@@ -298,6 +298,12 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 ---
 
+### Native 暂存评审复核（dev `306e820b`）
+
+PR #454、#456–#460 已合入。客户端按服务端回执分块，并在读取源文件前校验已接收的编号。服务端持久保存分块大小，重启时可恢复旧版上传。独立任务可在其他任务拼装文件时登记资源；容量预留与删除仍同步执行。重复提交单块无需遍历目录，完成后清理中断可重试。合并后的 dev 运行 `packages/capstone-agent/tests/test_native_resource_staging.py`，29 项通过。
+
+三倍暂存容量预留仍存在。上传完成时的全文件同步校验、对象存储流式写入和执行目录的文件副本分别需要验证。在该提交上，macOS 本地进程将 1 GiB 合成文件按 256 块实际写入暂存区。分块写入 3.09 秒，完成拼装 1.19 秒。拼装期间采样的有效载荷文件长度合计最高 2 GiB，进程峰值 RSS 40.25 MiB。输出文件 SHA-256 回读一致，剩余分块为零。证据文件为 `runs/review-remediation-20261130/dev-306e820b-staging-gib.json`。此测量覆盖本地暂存层；HTTP、对象存储和执行目录复制的端到端开销仍待实测。
+
 ### Mission 人工核对后完整交付
 
 local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7eca`。子 Goal 先保存默认统计说明，再暂停交还用户。暂停期间独立 Instruction 保存了人工切片。显式恢复后，子 Goal 沿用原 Thread 和 Work，按新增口径提交统计报告。四个合成测点为 16、缺失、24、32 MW，有效点均值为 24 MW，覆盖率为 75%。
@@ -309,7 +315,7 @@ local-dev 在 `93312d99` 上运行 Mission `goal_49ffb13cefe2d18d90d9aa4e9e3b7ec
 ### 1. 建议的后续修复批次划分
 - **第 3 批（P0 剩余收口）**：逐项核实开放 Thread、公开演示和工作区授权边界，复核 Native Pi 的隔离与工具授权。证据线按第三部分 P0 第 4 项记录的入口和测试范围接续，重点核实独立进程对工作目录的访问权限，以及尚未覆盖的证据类型和历史回放。PR #339 已合入轨迹回放载荷摘要校验，PR #428 已合入正式答案正文引用校验。对其余持久化或审计调用，先确认失败发生在正式提交之前还是之后，再按所属契约验证。
 - **第 4 批（P1 运行时、数据库与前端）**：复核剩余持锁读取、Control 幂等记录与索引、存储目录扫描、worker 异常处理，以及前端布局读取、重复请求和按钮行为。异步执行队列的 200 Hz 轮询已由 PR #355 核销。
-- **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 去全局锁与修 `CHUNK_BYTES` 一致性 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
+- **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 暂存磁盘峰值与容量预留实测 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
 - **第 6 批（结构重构、层边界还原与 CI/Docker 现代化）**：God 文件拆解、双状态机合并、`capstone-agent` 去领域硬编码、PyPSA Pack 去重、`Dockerfile`/`verify.yml`/Linter 治理。
 
 ### 2. 本地测试与运行环境注意事项
