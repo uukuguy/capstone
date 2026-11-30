@@ -800,3 +800,43 @@ python3 -m tools.issue_automation.cli create \
 持续输出可以超过90秒，整项任务仍受原任务截止和取消控制。不同部署可调整该版本化配置，
 不能用模型请求参数绕过。网络超时不自动重放工具或重跑整个任务，已有产物与来源继续保留。
 流缺少正常结束、上游网络错误、内容过滤分别记录；HTTP200本身不代表模型请求成功。
+
+### Roll back the PostgreSQL Control receipt format
+
+Before starting an API or worker that expects embedded Goal and Mission
+operation receipts, stop all Control writers for that stage and take a
+database backup. Connect to that stage's database with a client that stops
+on SQL errors. Run the following transaction after confirming the
+`capstone_control_operations` table exists. It restores migrated receipts
+to each aggregate and leaves untouched aggregates in their original format.
+The newer service can migrate these documents again on their next transaction.
+
+```sql
+BEGIN;
+LOCK TABLE capstone_control_goals, capstone_control_operations IN EXCLUSIVE MODE;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM capstone_control_operations o
+        JOIN capstone_control_goals g USING (workspace, goal_id)
+        WHERE (g.document->'_operations') ? o.operation_id
+          AND g.document->'_operations'->o.operation_id IS DISTINCT FROM o.document
+    ) THEN
+        RAISE EXCEPTION 'Conflicting embedded and separate Control receipts';
+    END IF;
+END $$;
+WITH receipts AS (
+    SELECT workspace, goal_id, jsonb_object_agg(operation_id, document) AS operations
+    FROM capstone_control_operations GROUP BY workspace, goal_id
+)
+UPDATE capstone_control_goals g
+SET document = jsonb_set(g.document, '{_operations}',
+    COALESCE(g.document->'_operations', '{}'::jsonb) || receipts.operations)
+FROM receipts WHERE (g.workspace, g.goal_id) = (receipts.workspace, receipts.goal_id);
+DELETE FROM capstone_control_operations;
+COMMIT;
+```
+
+Start the matched API and worker revision after the transaction commits.
+Verify an existing operation ID returns the original receipt and that the
+current Goal or Mission revision still matches its value before rollback.
