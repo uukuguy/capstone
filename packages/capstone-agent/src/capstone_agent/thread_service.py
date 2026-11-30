@@ -4175,7 +4175,9 @@ class PostgresThreadService(NativeExecutionOwner):
     def snapshot(self, thread_id: str) -> ThreadSnapshot:
         self._interrupt_expired_attempts(thread_id)
         from .session_title_backfill import ensure_session_title
-        ensure_session_title(self, thread_id)
+        saved = ensure_session_title(self, thread_id)
+        if saved is not None:
+            return saved
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT * FROM capstone_threads WHERE thread_id = %s", (thread_id,),

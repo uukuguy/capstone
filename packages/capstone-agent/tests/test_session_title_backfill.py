@@ -108,7 +108,14 @@ def test_postgres_locked_snapshot_and_historical_timestamp(postgres_thread_servi
         assert service.snapshot(thread_id).session_title is None
     title = service.snapshot(thread_id).session_title
     assert title.text.endswith('2020-02-03T04:05:06Z')
+    def row_version():
+        with service._connect() as connection:
+            return connection.execute(
+                'SELECT xmin::text, xmax::text FROM capstone_threads WHERE thread_id=%s',
+                (thread_id,)).fetchone()
+    settled = row_version()
     assert service.snapshot(thread_id).last_event_seq == 0
+    assert row_version() == settled
 
 
 def test_failed_delivery_and_active_case_do_not_replace_completed_source():
