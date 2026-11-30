@@ -53,3 +53,21 @@ def test_evidence_get_unknown_ref_returns_typed_error(grid) -> None:
 
     assert error.code == "unknown_evidence"
     assert error.phase == "resolve"
+
+
+@pytest.mark.parametrize("operation", ["fsync", "replace"])
+def test_failed_atomic_write_preserves_existing_evidence_and_removes_temporary_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, operation: str
+) -> None:
+    target = tmp_path / "evidence.json"
+    target.write_bytes(b"previous evidence")
+
+    def fail(*args: object) -> None:
+        raise OSError("injected write failure")
+
+    monkeypatch.setattr(evidence.os, operation, fail)
+    with pytest.raises(OSError, match="injected write failure"):
+        evidence.write_bytes_atomic(target, b"replacement evidence")
+
+    assert target.read_bytes() == b"previous evidence"
+    assert list(tmp_path.iterdir()) == [target]

@@ -116,6 +116,10 @@ jobs:
         run: |
           uv run --project packages/pandapower-application pyright packages/pandapower-domain-pack/src/pandapower_domain/network_annotations.py packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py
           uv run --project packages/pandapower-domain-pack pytest -q packages/pandapower-domain-pack/tests/test_network_annotations.py packages/pandapower-domain-pack/tests/test_tool_service.py
+      - name: Verify simulator evidence persistence
+        if: steps.scope.outputs.gate == 'simulator-evidence'
+        timeout-minutes: 5
+        run: uv run --project packages/grid-simulator pytest -q packages/grid-simulator/tests/test_network_evidence.py
       - name: Verify Thread validation contracts
         if: steps.scope.outputs.gate == 'thread-validation'
         timeout-minutes: 8

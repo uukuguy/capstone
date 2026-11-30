@@ -1171,6 +1171,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
             path in hosted_grid_source | {'tools/ci_scope.py'} or _control_path(path)
             for path in paths):
         return 'demo-access'
+    simulator_evidence = {'packages/grid-simulator/src/grid_simulator/evidence.py',
+                          'packages/grid-simulator/tests/test_network_evidence.py'}
+    if simulator_evidence.issubset(paths) and all(
+            path in simulator_evidence | {'.github/workflows/verify.yml', 'tools/ci_scope.py'}
+            or _control_path(path) for path in paths):
+        return 'simulator-evidence'
     header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
     hosted_image_paths = {'packages/capstone-app/Dockerfile', 'tools/tests/test_dev_trial_deployment.py'}
     if hosted_image_paths <= set(paths) <= hosted_image_paths | {

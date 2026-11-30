@@ -1504,3 +1504,12 @@ its existing authorization behavior.
 - [x] Open the same admitted resource in a real Native task. Read every byte,
   verify the published digest and read-only permissions, and download the
   verification report. Runtime source `6c9e2bfb`, client checkout `a378368b`.
+
+### 2026-11-30 Simulator evidence write recovery
+
+Owner grid-simulator. Branch `fix/atomic-evidence-cleanup` targets dev. Retain
+existing evidence and remove the failed write's temporary file if possible.
+
+- [x] Inject file sync and replacement failures. Verify the existing evidence
+  stays intact and no temporary file remains.
+- [ ] Pass the focused simulator evidence gate and integrate into dev.
