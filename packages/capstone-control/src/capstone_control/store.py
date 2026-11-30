@@ -168,7 +168,7 @@ class PostgresStore:
 
     def read(self, workspace, goal_id):
         with self.connect() as connection:
-            row = connection.execute('''SELECT document FROM capstone_control_goals
+            row = connection.execute('''SELECT document - '_operations' AS document FROM capstone_control_goals
                 WHERE workspace=%s AND goal_id=%s''', (workspace, goal_id)).fetchone()
             if row is None:
                 raise KeyError(goal_id)
@@ -178,7 +178,7 @@ class PostgresStore:
         from psycopg import sql
 
         state_filter = sql.SQL('AND {}').format(self._active_predicate) if active_only else sql.SQL('')
-        query = sql.SQL('''SELECT document FROM capstone_control_goals
+        query = sql.SQL('''SELECT document - '_operations' AS document FROM capstone_control_goals
             WHERE (%s::text IS NULL OR workspace=%s)
             AND (%s::text IS NULL OR goal_id>%s)
             {}

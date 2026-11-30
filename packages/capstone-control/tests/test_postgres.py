@@ -178,6 +178,13 @@ def test_legacy_operations_migrate_and_replay_original_receipts(stored):
         connection.execute("""UPDATE capstone_control_goals SET document=jsonb_set(document,'{_operations}',%s)
             WHERE workspace=%s AND goal_id=%s""", (Jsonb(operations), *params))
     restarted = ControlService(PostgresStore(store.dsn), now=lambda: NOW)
+    aggregate = restarted.store.read(workspace, goal['goal_id'])
+    assert '_operations' not in aggregate
+    assert restarted.store.list(workspace) == [aggregate]
+    with store.connect() as connection:
+        row = connection.execute("""SELECT document->'_operations' AS embedded
+            FROM capstone_control_goals WHERE workspace=%s AND goal_id=%s""", params).fetchone()
+        assert row['embedded'] == operations
     assert restarted.create(workspace, request()) == goal
     assert restarted.command(workspace, pause) == receipt
     assert restarted.read(workspace, goal['goal_id'])['state'] == 'paused'
