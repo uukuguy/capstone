@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 
 from test_grid_source_topology import Gateway
 
@@ -115,6 +116,42 @@ def test_real_application_registration_preserves_operator_and_demo_access_bounda
         assert client.get(path, headers={'Authorization': 'Bearer hosted-secret'}).status_code == 200
         credential = client.get('/api/v1/demo-credential').json()
         assert client.get(path, headers={'Authorization': 'Bearer ' + credential['token']}).status_code == 404
+
+
+@pytest.mark.parametrize('stage,global_status', [('local', 200), ('cloud-development', 403), ('user-trial', 403)])
+def test_grid_source_authorization_preserves_bound_thread_access(monkeypatch, stage, global_status):
+    from capstone_agent.host_api import create_host_app
+    from capstone_agent.session import WorkerRegistry
+    from test_thread_gateway import empty_service
+    from test_thread_http_api import _Ledger
+
+    monkeypatch.setenv('CAPSTONE_DEPLOYMENT_STAGE', stage)
+    service, thread = empty_service()
+    calls = []
+
+    class Executor:
+        def grid_source_catalog(self):
+            calls.append('global')
+            return {'sources': []}
+
+        def thread_gateway_publication(self, saved):
+            return {'connection_id': 'bound', 'identity': {'instance_id': 'bound-instance'}}
+
+        def session_grid_source(self, binding, operation, document):
+            calls.append((binding['connection_id'], operation))
+            return {'sources': []}
+
+    app = create_host_app(_Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
+        allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'},
+        thread_open_access=True, thread_service=service, native_artifact_executor=Executor())
+    with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version': '2'}) as client:
+        assert client.get('/api/v1/grid-sources').status_code == global_status
+        assert calls == (['global'] if global_status == 200 else [])
+        assert client.get(f'/api/v1/threads/{thread}/grid-sources').status_code == 200
+        assert calls[-1] == ('bound', 'catalog')
+        assert client.get('/api/v1/grid-sources',
+                          headers={'Authorization': 'Bearer hosted-secret'}).status_code == 200
+        assert calls[-1] == 'global'
 
 
 def test_frozen_electrical_api_crosses_both_auth_boundaries_and_preserves_typed_errors(tmp_path):
