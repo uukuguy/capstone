@@ -1,6 +1,8 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "product-adoption",
+  "report_anchors": ["packages/capstone-agent/src/capstone_agent/artifacts.py",
+                     "packages/capstone-agent/tests/test_artifacts.py"],
   "source_anchors": ["packages/capstone-agent/src/capstone_agent/product_series_source.py"],
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/product_series_service.py"
@@ -16,6 +18,7 @@
     "packages/capstone-agent/src/capstone_agent/product_series_service.py",
     "packages/capstone-agent/src/capstone_agent/product_series_source.py",
     "packages/capstone-agent/src/capstone_agent/product_series_store.py",
+    "packages/capstone-agent/tests/test_artifacts.py",
     "packages/capstone-agent/tests/test_product_comparison.py",
     "packages/capstone-agent/tests/test_product_series.py",
     "packages/capstone-agent/tests/test_product_series_http.py",
