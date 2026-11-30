@@ -8853,3 +8853,6 @@ check passed. No CI, integration or remote deployment performed.
 - 21:55 托管外网策略修改要求操作员凭证，本机开关保留 [f4e0a093]
 - 21:57 PR #530 通过访问边界门禁并合入 dev [f63f1e49]
 - 21:59 安装镜像三种策略权限及本地外网状态回读通过 [f63f1e49]
+- 22:06 托管会话选择只绑定当前 Thread，共享网关管理受控 [8d52d552]
+- 22:09 PR #532 通过访问边界门禁并合入 dev [e170a7dc]
+- local-dev 重建就绪，安装镜像内三个阶段配置的网关选择与写权限矩阵通过 [e170a7dc]
