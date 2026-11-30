@@ -5,6 +5,8 @@ and its owning content contract. Reading historical data confers no Authority
 grant and does not merge Work research state.
 """
 import base64
+import codecs
+from contextlib import closing
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -320,6 +322,27 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
+def _verified_excerpt(objects, key, entry, max_bytes):
+    size = entry['byte_size']
+    require_capacity('delivery_file_bytes', size, phase='product.excerpt.source')
+    decoder = codecs.getincrementaldecoder('utf-8')()
+    digest = sha256()
+    prefix = bytearray()
+    count = 0
+    with closing(objects.iter_bytes(key, chunk_size=64 * 1024)) as chunks:
+        for chunk in chunks:
+            count += len(chunk)
+            if count > size:
+                raise ValueError('product content integrity failed')
+            digest.update(chunk)
+            decoder.decode(chunk)
+            prefix.extend(chunk[:max_bytes - len(prefix)])
+    decoder.decode(b'', final=True)
+    if count != size or digest.hexdigest() != entry['ref']['digest']:
+        raise ValueError('product content integrity failed')
+    return bytes(prefix).decode('utf-8', errors='ignore').encode('utf-8')
+
+
 def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False, selection=None):
     ref = checked_ref(ref)
     if ref['thread_id'] != thread_id:
@@ -348,7 +371,12 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
     elif ref['origin'] == 'task_delivery':
         from .thread_deliveries import _key
         delivery = events[0].payload['delivery']
-        content = objects.get(_key(thread_id, delivery), limits.delivery_file_bytes)
+        key = _key(thread_id, delivery)
+        if selection is not None and selection.get('excerpt'):
+            content = _verified_excerpt(objects, key, entry, selection['excerpt']['max_bytes'])
+            return {'entry': entry, 'content': content, 'projection': None, 'record': None,
+                    'original_size': entry['byte_size']}
+        content = objects.get(key, limits.delivery_file_bytes)
     elif ref['origin'] == 'domain_result':
         from .thread_deliveries import _source_projections
         projection = next(item.to_document() for item in _source_projections(replace(snapshot, result_projections=()),
@@ -412,7 +440,7 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
                             ResultTableStore(service._material_objects)))
                         result['selection_id'] = identity(rows)
                 data.decode('utf-8')
-                original_size = len(data)
+                original_size = result.get('original_size', len(data))
                 excerpt = selection.get('excerpt')
                 if excerpt is not None:
                     data = data[:excerpt['max_bytes']].decode('utf-8', errors='ignore').encode('utf-8')
