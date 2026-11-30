@@ -8847,3 +8847,6 @@ check passed. No CI, integration or remote deployment performed.
 - 21:18 工作台准备改用 POST，GET 访问配置不唤醒 worker [bdce59e9]
 - 21:31 PR #526 通过本地开发入口门禁并合入 dev [b4cef947]
 - 21:33 工作台 POST 返回三个 worker 的就绪帧 [b4cef947]
+- 21:44 调试源码状态改读缓存，归档同步由 POST 触发 [21d39ea5]
+- 21:48 PR #528 通过 macOS 调试门禁并合入 dev [046c8472]
+- 21:50 调试源码 HTTP 回读命中缓存，GET 保持归档清单 [046c8472]
