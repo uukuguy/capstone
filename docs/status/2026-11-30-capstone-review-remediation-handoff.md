@@ -338,6 +338,12 @@ PR #494 已合入 dev（`6579dd80`）。已索引段落和依赖按各自的字�
 
 PR #496 与 #497 已合入 dev（`975039d8`、`a03a5344`）。新发布的 UTF-8 任务交付物和持久保存的原生指令成果记录有界前缀的字节数与 SHA-256。摘录读取该前缀并校验后再按请求裁切。旧回执继续使用全文流式校验。local-dev 使用 S3 兼容存储验证错误摘要拒绝、多字节字符边界及既有交付回读。真实模型的新会话发布了带摘要的成果，后续指令按固定引用请求 5 字节，工作副本包含完整的 3 字节字符「甲」。本机记录见 `runs/review-remediation-20261130/pr497-live-flow.json`、`pr497-live-prefix.log` 及 `pr496-live-prefix.log`。任务交付物的运行探针使用合成交付事件。GCS 已校验适配器参数和短读拒绝，云端实测仍需可用凭据。
 
+### Thread 材料引用
+
+PR #518 合入 dev `26c16e82`。新接纳的 Thread 上传材料保存不可变版本引用，已保存的旧版内嵌材料仍可读取。209 项本机定向检查通过，1 项按条件跳过。macOS 门禁通过，耗时 5 分 17 秒。
+
+local-dev 从合并提交重建后，真实 Native 会话 `thr_3ab4b16095fd256c662f` 在同一 Work 续行时读取合成材料，交付文件的 59 字节和 SHA-256 与上传回执一致。产物接口返回两条同一 artifact ID 的记录，两条下载均校验通过。本机回执为 `runs/review-remediation-20261130/pr518-live-material/verified.json`。显式选择历史产物的内嵌字节路径仍待处理。
+
 ### Mission 人工核对后完整交付
 
 PR #483 和 #484 合入 dev 后，61 项资源测试通过。在 32 MiB 联合验证中，文件按八块写入，在发布就绪标记时中断，恢复后复用拼装文件，成功按原名 `.source.tmp` 交付只读副本。完整回读 SHA-256 一致。local-dev 从 `2ed0f20e` 重建后，全国 Goal 保持 completed，报告 62,022 字节逐字节一致。下述 Mission 保持 delivered（修订 21），三份交付物分别按原摘要回读通过。本机回执为 `runs/review-remediation-20261130/pr483-484-combined-readback.json` 和同目录的 `pr484-live-readback.json`。

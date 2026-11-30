@@ -8831,3 +8831,6 @@ check passed. No CI, integration or remote deployment performed.
 - 19:57 修复资源门禁锚点复核，本机 92 项 App 回归通过 [a713315c]
 - 20:00 PR #516 后台资源校验通过 macOS 门禁并合入 [970ccb60]
 - 20:04 超过 1 GiB 后台校验、断点续传与完整回读通过，草稿已清理 [970ccb60]
+- 20:13 材料接纳改存不可变引用，209 项定向检查通过 [b4347430]
+- 20:19 PR #518 通过 macOS 门禁并合入 dev [26c16e82]
+- 20:22 local-dev 重建就绪，真实 Native 续行材料回读摘要一致 [26c16e82]
