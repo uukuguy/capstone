@@ -1568,6 +1568,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | simulator-evidence-write | 21a34d86 | main | 模拟器证据写入失败清理 | macOS 专项及安装镜像验证通过 | 保留旧证据并清理失败写入的临时文件。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | goal-archive-resume | 8fd70e15 | main | Goal 归档与恢复 | macOS Goal 门禁与安装镜像验证通过 | 归档期间排除候选，恢复后接纳待处理命令。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |  |
 | gateway-event-provenance | 26810f79 | main | 网关事件来源校验 | macOS 专项与安装镜像探针通过 | 已登记工具的电气视图经宿主标记后通过 Native HTTP 解析。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| mission-equipment-resume | 55a77d07 | main | Mission 设备变更恢复 | macOS 委派门禁与安装镜像探针通过 | 版本变化交回组织者，恢复准入使用同一目录。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
 | gateway-worker-verification | 6a3db10b | main | 网关事件与恢复回归 | macOS 门禁与安装镜像验证通过 | 先前本地验收镜像的源码。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
 | gateway-event-admission | 8cdf9153 | main | 网关事件准入 | macOS 拓扑门禁与安装镜像验证通过 | 按当前任务的已登记工具生成来源视图。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
 | gateway-response-loss | bb051c7b | main | 网关响应丢失诊断 | macOS 会话运行时门禁通过 | 中继按任务和调用定位诊断。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | |
@@ -2110,9 +2111,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | thin-recovery-context-dev | 本机研发部署来源 | fix/thin-recovery-context | 保留经宿主验证的状态；续轮无网关派发 | 两次 5174 联验通过，续轮各 3 次模型调用 |
 | thin-gateway-receipt-dev | 本机研发部署来源 | fix/thin-gateway-receipt-state | 保留原回执的执行状态；区分业务响应缺口 | macOS 专项通过，5174 已就绪 |
 | thin-pressure-projection-dev | 本机研发部署来源 | fix/thin-pressure-projection | 两级压缩工具预览；调试包记录实际派发和估算变化 | macOS 专项与 5174 实测通过 |
-| gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-worker-verification | 本地验收来源 | dev | 网关事件按任务目录准入；回归覆盖意图持久化与成果取消 | PR #550、#551 macOS 定向检查通过。安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
-| dev-head | 当前研发位置 | dev | 网关与恢复验收记录合入；更新评审交接和工作清单 | PR #552 文档门禁通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| dev-head | 当前研发位置 | dev | Mission 设备变更恢复合入；总览保留部署对应源码 | PR #553、#554 macOS 门禁通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2183,6 +2185,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
 | 556 | 网关事件来源校验 | fix/gateway-event-consumer-provenance | dev | MERGED | 合入 26810f79。macOS 专项和安装镜像验收通过。 |
+| 554 | 总览固定部署来源 | docs/retain-verified-local-source | dev | MERGED | 合入 b786ea60。macOS 文档门禁通过。 |
+| 553 | Mission 设备变更恢复 | fix/mission-resume-equipment | dev | MERGED | 合入 55a77d07。macOS 委派门禁与安装镜像探针通过。 |
 | 551 | 意图持久化与增量成果取消回归 | fix/intent-decision-test-contract | dev | MERGED | 合入 6a3db10b。macOS 执行恢复门禁通过。 |
 | 550 | 网关事件准入 | fix/gateway-event-admission | dev | MERGED | 合入 8cdf9153。macOS 拓扑门禁与安装镜像验证通过。 |
 | 548 | 网关响应丢失诊断 | fix/gateway-response-loss-projection | dev | MERGED | 合入 bb051c7b。macOS 会话运行时门禁通过。 |
