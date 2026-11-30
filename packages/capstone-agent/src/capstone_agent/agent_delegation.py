@@ -180,15 +180,18 @@ class AgentDelegations:
             return current, current
         return self.registry.transact(workspace, request['operation_id'], reserve)
 
-    def _command(self, thread, work, kind, name, payload=None):
+    def _command(self, thread, work, kind, name, payload=None, *, gateway_publication=None):
         token = _digest([thread, name])[:32]
         command = {'schema': 'capstone-command/2', 'command_id': 'cmd_' + token,
             'idempotency_key': 'delegation_' + token, 'thread_id': thread, 'kind': kind,
             'target': {'kind': 'work', 'id': 'new' if work is None else work['work_id'],
                        'expected_revision': 0 if work is None else work['revision']},
             'payload': {} if payload is None else payload}
-        submit = getattr(self.threads, 'submit_goal_continuation', self.threads.submit_command)
-        receipt = submit(command)
+        if gateway_publication is None:
+            submit = getattr(self.threads, 'submit_goal_continuation', self.threads.submit_command)
+            receipt = submit(command)
+        else:
+            receipt = self.threads.submit_gateway_command(command, gateway_publication)
         if receipt is None or receipt.status != 'accepted':
             raise DelegationConflict('Agent command admission unavailable')
         return receipt
@@ -395,14 +398,30 @@ class AgentDelegations:
                     if goal is None or goal['state'] not in {'paused', 'waiting', 'running', 'ready'}:
                         raise DelegationRevoked('Agent goal cannot resume')
                     if goal['state'] in {'paused', 'waiting'}:
+                        publication = None
                         if datetime.fromisoformat(goal['deadline_at']) <= datetime.now(timezone.utc):
                             current['resume_limit'] = '子 Goal 的执行期限已到，请核对剩余工作并调整计划。'
                         elif goal['attempts_admitted'] >= goal['max_attempts']:
                             current['resume_limit'] = (
                                 f"子 Goal 已用完 {goal['max_attempts']} 次 Instruction 配额。"
                                 "请核对已保存的输入和产物，调整剩余任务的执行安排。")
-                        else:
-                            self._command(binding['thread_id'], work, 'resume_goal', operation_id)
+                        elif work.get('mission_equipment') is not None:
+                            from .mission_equipment import origin_binding, registry_revision
+                            try:
+                                equipment_binding, _ = origin_binding(
+                                    self.threads, workspace, {'thread_id': binding['thread_id']}, refresh=True)
+                            except ValueError:
+                                equipment_binding = {}
+                            if (work.get('mission_equipment_binding_revision')
+                                    != registry_revision(equipment_binding)):
+                                current['resume_limit'] = (
+                                    '子 Goal 的工具注册版本已变化。已保存的成果可继续查阅。'
+                                    '请核对可用工具，再派发剩余工作。')
+                            else:
+                                publication = equipment_binding['capability']['data_gateway']
+                        if not current.get('resume_limit'):
+                            self._command(binding['thread_id'], work, 'resume_goal', operation_id,
+                                          gateway_publication=publication)
                 elif goal and goal['state'] not in {'completed', 'cancelled', 'failed'}:
                     self._command(binding['thread_id'], work, kind + '_goal', operation_id)
                 elif (snapshot.current_attempt is not None and
