@@ -8,18 +8,22 @@ from .product_index_worker import run_index_once
 from .application_capacity import limits
 
 
+def validate_index_budgets(budgets):
+    required = {'max_input_bytes', 'max_blocks', 'max_output_bytes', 'wall_seconds',
+                'cpu_seconds', 'max_rss_bytes', 'lease_seconds', 'max_attempts'}
+    if not isinstance(budgets, dict) or set(budgets) != required:
+        raise ValueError('explicit index service budgets required')
+    for key in required - {'wall_seconds'}:
+        if type(budgets[key]) is not int or not 0 < budgets[key] <= 2147483647:
+            raise ValueError('invalid index service budget')
+    wall = budgets['wall_seconds']
+    if type(wall) not in (int,float) or not math.isfinite(wall) or not 0 < wall < budgets['lease_seconds']:
+        raise ValueError('invalid index deadline budget')
+
+
 class ProductIndexService:
     def __init__(self, threads, objects, jobs, *, budgets):
-        required = {'max_input_bytes', 'max_blocks', 'max_output_bytes', 'wall_seconds',
-                    'cpu_seconds', 'max_rss_bytes', 'lease_seconds', 'max_attempts'}
-        if not isinstance(budgets, dict) or set(budgets) != required:
-            raise ValueError('explicit index service budgets required')
-        for key in required - {'wall_seconds'}:
-            if type(budgets[key]) is not int or not 0 < budgets[key] <= 2147483647:
-                raise ValueError('invalid index service budget')
-        wall = budgets['wall_seconds']
-        if type(wall) not in (int,float) or not math.isfinite(wall) or not 0 < wall < budgets['lease_seconds']:
-            raise ValueError('invalid index deadline budget')
+        validate_index_budgets(budgets)
         self.threads, self.objects, self.jobs = threads, objects, jobs
         self.budgets = dict(budgets)
         self.indexes = ProductBlockStore(objects, max_index_bytes=budgets['max_output_bytes'])
