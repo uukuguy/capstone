@@ -82,7 +82,8 @@ def test_controller_can_process_controls_while_live_read_is_blocked_and_close_pr
     def read(*args, **kwargs):entered.set();release.wait(2);return b'report'
     runtime = object.__new__(DelegatedRuntime)
     runtime._claim, runtime._executor = claim(), SimpleNamespace(read_artifact=read)
-    runtime._artifact_store = MagicMock();runtime._artifact_store.get.side_effect = KeyError('not retained')
+    runtime._artifact_store = MagicMock()
+    runtime._artifact_store.iter_bytes.side_effect = KeyError('not retained')
     runtime.runtime_mode='capstone'
     published, controls = [], []
     control = NodeControl(lambda:controls.append('checkpoint'), time.monotonic()+10)
@@ -99,7 +100,7 @@ def test_controller_can_process_controls_while_live_read_is_blocked_and_close_pr
     assert time.monotonic()-started<.3
     release.set();queue.thread.join(1)
     assert controls and published==[]
-    runtime._artifact_store.put.assert_not_called()
+    runtime._artifact_store.put_file.assert_not_called()
 
 
 def test_live_transfer_transport_failure_is_attempted_once_without_retry(caplog):
