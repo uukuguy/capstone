@@ -160,6 +160,11 @@ class DataGatewayAccess:
                                     'started': set(), 'issued': {}, 'diagnostics': context, 'diagnostic_calls': [],
                                     'registered_dispatch': registered_dispatch}
 
+    def admits_tool(self, task_id, name):
+        with self._lock:
+            record = self._tasks.get(task_id)
+            return record is not None and name in record['allowed_tools']
+
     def frozen_catalog(self, revision):
         with self._lock:
             catalog = self._catalogs.get(revision)
