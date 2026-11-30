@@ -1587,10 +1587,12 @@ def create_host_app(
     @app.get("/api/v1/sessions/{session_id}/events")
     async def stream_events(session_id: str, request: Request,
                             after: Annotated[int, Query(ge=0)] = 0):
-        get_session(session_id, request)
+        initial = get_session(session_id, request)
 
         async def events():
             cursor = after
+            current = initial
+            idle_delay = 0.25
             last_heartbeat = asyncio.get_running_loop().time()
             while True:
                 rows = await asyncio.to_thread(ledger.events_after, session_id, cursor)
@@ -1604,14 +1606,19 @@ def create_host_app(
                     yield f"id: {cursor}\nevent: {event.kind}\ndata: {data}\n\n"
                     if event.kind in {"completed", "failed"}:
                         return
-                current = await asyncio.to_thread(ledger.get_session, session_id)
+                # The event read follows this iteration's state read, so it
+                # includes the terminal event if that state was terminal.
                 if current is None or current.state in {"completed", "failed", "interrupted"}:
                     return
                 now = asyncio.get_running_loop().time()
                 if now - last_heartbeat >= 15:
                     yield ": keepalive\n\n"
                     last_heartbeat = now
-                await asyncio.sleep(0.25)
+                if rows:
+                    idle_delay = 0.25
+                await asyncio.sleep(idle_delay)
+                idle_delay = min(idle_delay * 2, 2.0)
+                current = await asyncio.to_thread(ledger.get_session, session_id)
 
         return StreamingResponse(events(), media_type="text/event-stream")
 

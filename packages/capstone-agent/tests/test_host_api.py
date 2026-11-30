@@ -101,6 +101,30 @@ def test_host_api_reads_completed_run_across_instances(ledger: Ledger, tmp_path:
                           params={"ref": "evidence:foreign"}).status_code == 404
 
 
+def test_stream_delivers_terminal_commit_after_empty_poll(ledger, tmp_path, monkeypatch):
+    session = ledger.create_session("fixture-app", "scripted-demo", None, None, None)
+    claim = ledger.claim_pending("worker", 30)
+    assert claim is not None
+    read = ledger.events_after
+    polls = []
+
+    def read_with_completion(session_id, cursor):
+        rows = read(session_id, cursor)
+        if not polls:
+            ledger.append_event(session_id, claim.lease_token,
+                                Frame(session_id, 1, "completed", {"run_id": "run-stream", "result": {}}))
+        polls.append(cursor)
+        return rows
+
+    monkeypatch.setattr(ledger, "events_after", read_with_completion)
+    registry = WorkerRegistry((WorkerSpec("fixture-app", _worker(tmp_path)),))
+    with TestClient(_app(ledger, registry), base_url="http://localhost") as client:
+        response = client.get(f"/api/v1/sessions/{session.session_id}/events",
+                              headers={"Authorization": "Bearer hosted-secret"})
+    assert response.status_code == 200
+    assert response.text.count("event: completed") == 1
+
+
 def test_create_session_retry_returns_existing_session(ledger: Ledger, tmp_path: Path) -> None:
     registry = WorkerRegistry((WorkerSpec("fixture-app", _worker(tmp_path)),))
     headers = {"Authorization": "Bearer hosted-secret", "Idempotency-Key": "browser-run-one"}
