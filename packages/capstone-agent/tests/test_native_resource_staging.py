@@ -57,7 +57,7 @@ def test_delivery_persistence_failure_is_fatal(tmp_path, monkeypatch):
         executor.stage_resources('task', [resource], reader, NodeControl(lambda: None, time.monotonic()+2))
 
 
-def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path):
+def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path, monkeypatch):
     data = b'x' * CHUNK_BYTES + b'end'
     resource = manifest(data)
     request = {'task_id':'pi-test','resource':resource}
@@ -65,7 +65,12 @@ def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path):
     assert store.control({**request,'operation':'status'})['received_parts'] == []
     store.control({**request,'operation':'part','index':0,'content_base64':base64.b64encode(data[:CHUNK_BYTES]).decode()})
     store = NativeResourceStaging(tmp_path)
-    assert store.control({**request,'operation':'status'})['received_parts'] == [0]
+    from unittest.mock import Mock
+    from capstone_agent import native_resource_staging
+    monkeypatch.setattr(native_resource_staging, 'limits', Mock(upload_chunk_bytes=1024))
+    receipt = store.control({**request,'operation':'status'})
+    assert receipt['received_parts'] == [0]
+    assert receipt['chunk_bytes'] == CHUNK_BYTES
     with pytest.raises(ValueError, match='incomplete'):
         store.control({**request,'operation':'complete'})
     store.control({**request,'operation':'part','index':1,'content_base64':base64.b64encode(b'end').decode()})

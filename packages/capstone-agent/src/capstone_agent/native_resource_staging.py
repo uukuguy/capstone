@@ -74,7 +74,15 @@ class NativeResourceStaging:
                 temporary.write_text(json.dumps(resource, sort_keys=True))
                 temporary.replace(manifest)
             os.utime(directory.parent, None)
-            count = (resource['size_bytes'] + limits.upload_chunk_bytes - 1) // limits.upload_chunk_bytes
+            chunk_file = directory / 'chunk-bytes'
+            if chunk_file.exists():
+                chunk_bytes = int(chunk_file.read_text())
+            else:
+                chunk_bytes = limits.upload_chunk_bytes
+                temporary = directory / 'chunk-bytes.tmp'
+                temporary.write_text(str(chunk_bytes))
+                temporary.replace(chunk_file)
+            count = (resource['size_bytes'] + chunk_bytes - 1) // chunk_bytes
             ready = directory / 'ready'
             received = list(range(count)) if ready.exists() else sorted(int(p.stem) for p in directory.glob('*.part'))
             operation = value['operation']
@@ -82,18 +90,18 @@ class NativeResourceStaging:
                 (directory/'unavailable').write_text('resource_unavailable')
                 return {'resource_id':resource['resource_id'],'available':False}
             if operation == 'status':
-                return {'resource_id': resource['resource_id'], 'chunk_bytes': limits.upload_chunk_bytes, 'received_parts': received}
+                return {'resource_id': resource['resource_id'], 'chunk_bytes': chunk_bytes, 'received_parts': received}
             if operation == 'part':
                 index = value['index']
                 if type(index) is not int or not 0 <= index < count:
                     raise ValueError('invalid staging part')
                 data = base64.b64decode(value['content_base64'], validate=True)
-                if len(data) != min(limits.upload_chunk_bytes, resource['size_bytes'] - index * limits.upload_chunk_bytes):
+                if len(data) != min(chunk_bytes, resource['size_bytes'] - index * chunk_bytes):
                     raise ValueError('invalid staging byte count')
                 target = directory / f'{index}.part'
                 if ready.exists():
                     with (directory / 'content').open('rb') as source:
-                        source.seek(index * limits.upload_chunk_bytes)
+                        source.seek(index * chunk_bytes)
                         existing = source.read(len(data))
                     if existing != data:
                         raise ValueError('staging part changed')
