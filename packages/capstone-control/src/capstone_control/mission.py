@@ -496,6 +496,8 @@ def command(service, workspace, document, actor, *, validate_task_equipment=Fals
             state=organizer(goal)
             state['disposition']=dict(kind='wait',until=payload['until'],reason=payload['reason'],revision=goal['revision']+1)
             if payload['until']=='user':
+                if goal['state'] == 'ready' and dispatch_ready(service, goal) and has_dispatchable_task(service, goal):
+                    raise InvalidTransition('Released work is awaiting dispatch. Wait for the Task boundary before requesting user input.')
                 if any(task['state'] in {'dispatching', 'running', 'waiting', 'resume_requested', 'revoke_requested'}
                        for task in goal['tasks']):
                     raise InvalidTransition('Wait for the active Task boundary before handing control to the user.')
