@@ -23,7 +23,8 @@ def test_completed_pi_work_survives_ambiguous_answer_presentation(tmp_path):
     assert all(text not in answer for text in ('PRIVATE', 'Candidate A', 'Candidate B'))
 
 
-def test_process_delivers_supplement_while_tool_is_active(tmp_path, single_child_cleanup):
+@pytest.mark.parametrize('invalid_poll', [False, True])
+def test_process_delivers_supplement_while_tool_is_active(tmp_path, single_child_cleanup, invalid_poll):
     from capstone_agent.general_pi_executor import GeneralPiProcess
     script = tmp_path / 'steering.py'
     script.write_text('''import sys,json
@@ -43,8 +44,15 @@ print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','stopReason
             if self.sent or not events:
                 return []
             self.sent = True
+            if invalid_poll:
+                return None
             return [{'type': 'steer', 'instruction_id': 'instruction-1', 'text': 'Use saved result'}]
     process = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    if invalid_poll:
+        with pytest.raises(ValueError, match='instruction poll must return iterable frames'):
+            process.run('Work', timeout=5, cancelled=lambda: False, on_event=Callback())
+        assert process.process is None
+        return
     assert process.run('Work', timeout=5, cancelled=lambda: False, on_event=Callback()) == 'Done'
     assert any(event['type'] == 'general_pi_instruction_consumed' for event in events)
 
