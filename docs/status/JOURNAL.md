@@ -8769,3 +8769,4 @@ check passed. No CI, integration or remote deployment performed.
 - 07c301f0：#398 原会话历史产物核验记录合入 dev 1a8f8fc7。
 - 54eb3d65：#399 同步本机部署来源与控制图，合入 dev aafb0127。
 - bfecb403：#400 修复复制期间配额重复计数，合入 dev 331ce048。
+- dev 7d892ee7、487600fa、43836100、286ec33a：核对目录扫描、会话切换、访问查询与按钮修复记录。
