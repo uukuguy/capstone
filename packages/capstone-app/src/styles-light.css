@@ -1475,13 +1475,7 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .session-navigation-scroll h2:first-child{margin-top:3px}
 .thread-session-navigation .session-navigation-scroll h2{font-weight:650;color:#d8e6dc;letter-spacing:1px}
 .workspace-session-transition{position:relative;height:100dvh;overflow:hidden}
-.workspace-session-transition[data-switching] .workspace-shell{pointer-events:none}
 .workspace-preparing{display:flex;align-items:center;justify-content:center;gap:10px;min-height:180px;color:#688077;font-size:13px}
-.workspace-transition-overlay{position:fixed;z-index:105;inset:70px 0 0;display:flex;align-items:center;justify-content:center;pointer-events:none;background:rgba(248,250,247,.38);backdrop-filter:blur(1px);animation:workspace-transition-in .18s ease-out .12s both}
-.workspace-transition-notice{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:380px;padding:12px 18px;border:1px solid #dae4dd;border-radius:9px;background:rgba(253,255,252,.9);box-shadow:0 4px 16px #24433312;color:#426458;font-size:13px;pointer-events:auto}
-.workspace-transition-notice button{border:0;background:transparent;color:#356d57;font:inherit;cursor:pointer;padding:4px}
-@keyframes workspace-transition-in{from{opacity:0}to{opacity:1}}
-@media(prefers-reduced-motion:reduce){.workspace-transition-overlay{animation:none;backdrop-filter:none}}
 .session-navigation-row{display:flex;position:relative;min-width:0;align-items:center;border-radius:5px;margin:2px 0}
 .thread-session-navigation .session-navigation-row>a{min-width:0;flex:1;padding:9px 29px 9px 11px;min-height:38px;border-radius:5px;border-inline-start:3px solid transparent}
 .session-navigation-row>a>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

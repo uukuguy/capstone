@@ -118,7 +118,6 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
   const workspaceName=currentWorkspaceName()
   const [token, setToken] = useState(readToken)
   const [resolved, setResolved] = useState<{threadId:string;version:1|2;access:ThreadAccessMode;store:ThreadProjectionStore}|null>(null)
-  const [preparing,setPreparing]=useState(true)
   const origin=import.meta.env.VITE_API_ORIGIN||'',namespace=storageNamespace(origin)
   const [sessions,setSessions]=useSessionCatalog(namespace)
   const [needsToken, setNeedsToken] = useState(false)
@@ -126,13 +125,12 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
   const [missing,setMissing]=useState(false)
   const [access,setAccess]=useState<ThreadAccessMode>()
   const [retry, setRetry] = useState(0)
-  const transition=useRef<HTMLDivElement>(null)
   useEffect(() => {
     // React Activity resumes this effect. The existing adapter owns catch-up;
     // replacing its store would discard the retained reader and preview DOM.
-    if(resolved?.threadId===threadId){setPreparing(false);return}
+    if(resolved?.threadId===threadId)return
     const controller = new AbortController()
-    setError('');setMissing(false);setPreparing(true)
+    setError('');setMissing(false)
     void readThreadAccess(origin, controller.signal).then(async access => {
       if(controller.signal.aborted)return
       setAccess(access)
@@ -151,19 +149,16 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
       const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1'})
       await store.load(threadId)
       if(controller.signal.aborted){store.dispose();return}
-      setResolved({threadId,version,access,store});setPreparing(false)
+      setResolved({threadId,version,access,store})
       rememberWorkspaceThread(threadId)
-    }).catch(cause => { if (!controller.signal.aborted){setPreparing(false);const notFound=cause instanceof ThreadTransportError&&cause.status===404;setMissing(notFound);if(notFound)forgetWorkspaceThread(threadId);setError(cause instanceof Error ? cause.message : '暂时无法读取会话。')} })
+    }).catch(cause => { if (!controller.signal.aborted){const notFound=cause instanceof ThreadTransportError&&cause.status===404;setMissing(notFound);if(notFound)forgetWorkspaceThread(threadId);setError(cause instanceof Error ? cause.message : '暂时无法读取会话。')} })
     return () => controller.abort()
   }, [threadId, token, retry])
   if (needsToken && !token) return <TokenPrompt onSubmit={setToken} />
   if (!resolved&&error) return <UnavailableWorkspace message={error} missing={missing} token={access==='open'?'':token} onRetry={()=>setRetry(value=>value+1)} />
   if (!resolved) return <ThreadWorkspace conversationOnly heading={<div className="thread-chat-heading"><h2>工作空间</h2></div>} sidebar={<nav className="thread-session-navigation" aria-label="任务会话"><SessionNewPopover onCreated={navigateSession}/><SessionNavigation items={sessions?.threads??[]} storageKey={namespace}/></nav>}><div className="workspace-preparing" role="status"><span className="spinner"/>正在准备会话…</div></ThreadWorkspace>
-  return <div ref={transition} className="workspace-session-transition" data-switching={preparing||!!error||undefined}>
+  return <div className="workspace-session-transition">
     {resolved.version === 1 ? <LegacyThreadLiveEntry key={resolved.threadId} threadId={resolved.threadId} workspace initialAccess={resolved.access} preparedStore={resolved.store}/> : <WorkLiveEntry threadId={resolved.threadId} recoveryOnly initialAccess={resolved.access} preparedStore={resolved.store}/>}
-    {(preparing||error)&&<div className="workspace-transition-overlay" style={{left:window.innerWidth>1100?(transition.current?.querySelector('.workspace-navigation')?.getBoundingClientRect().right??0):0}}>
-      <div role={error?'alert':'status'} className="workspace-transition-notice">{error?<><span>{missing?'目标会话不存在或已删除，请选择其他会话。':'目标会话暂未准备好，请重试。'}</span><button onClick={()=>navigateSession(resolved.threadId)}>返回当前会话</button><button onClick={()=>navigateSession('new')}>新建会话</button>{!missing&&<button onClick={()=>setRetry(value=>value+1)}>重试</button>}</>:<><span className="spinner"/>正在切换会话…</>}</div>
-    </div>}
   </div>
 }
 
