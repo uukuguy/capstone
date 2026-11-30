@@ -318,10 +318,11 @@ def test_mission_skill_delegation_uses_typed_invocation(postgres_thread_service)
         threads.delete_thread(binding['thread_id'])
 
 
-@pytest.mark.parametrize(('budget', 'expired', 'equipment_changed'),
-                         [(1, False, False), (3, True, False), (3, False, False), (3, False, True)])
+@pytest.mark.parametrize(('budget', 'expired', 'equipment_change'),
+                         [(1, False, None), (3, True, None), (3, False, None),
+                          (3, False, 'executor'), (3, False, 'gateway')])
 def test_goal_pause_resume_retains_work_and_consumed_budget(
-    postgres_thread_service, monkeypatch, budget, expired, equipment_changed,
+    postgres_thread_service, monkeypatch, budget, expired, equipment_change,
 ):
     from datetime import datetime
     from capstone_agent import agent_delegation
@@ -336,7 +337,7 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
     binding = agent.delegate('enterprise', d)
     d['binding'] = binding
     try:
-        if equipment_changed:
+        if equipment_change:
             bind_work(threads, 'enterprise', binding['thread_id'], binding['work_id'],
                       {'schema': 'capstone-mission-tool-selection/1', 'allowed_tools': None, 'denied_tools': []})
         admit_delegated_goal_plan(threads, d['objective'], max_steps=budget)
@@ -346,8 +347,12 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
         threads.finish_attempt(first, phase='cancelled', payload={})
         paused = agent.control('enterprise', d, 'pause', 'pause-1')
         assert paused['state'] == 'paused'
-        if equipment_changed:
+        if equipment_change == 'executor':
             threads._native_binding['identity']['executor_revision'] = 'next-version'
+        elif equipment_change == 'gateway':
+            threads._native_executor.thread_gateway_publication = lambda _binding, *, refresh: (
+                {'available': False, 'reason': 'contract_publication_unavailable'} if refresh else {}
+            )
         if expired:
             class DeadlineClock(datetime):
                 @classmethod
@@ -355,7 +360,7 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
                     return cls(2099, 1, 1, tzinfo=tz)
             monkeypatch.setattr(agent_delegation, 'datetime', DeadlineClock)
         resumed = agent.control('enterprise', d, 'resume', 'resume-1')
-        if equipment_changed:
+        if equipment_change:
             assert resumed['state'] == 'paused'
             assert resumed['resume_limited'] is True
             assert '工具注册版本已变化' in resumed['summary']
