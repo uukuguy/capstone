@@ -25,6 +25,8 @@
     "packages/capstone-agent/src/capstone_agent/mission_continuation.py"
   ],
   "paths": [
+    "packages/capstone-control/src/capstone_control/mission.py",
+    "packages/capstone-control/tests/test_missions.py",
     ".github/workflows/verify.yml",
     "Dockerfile",
     "pyrightconfig.json",
