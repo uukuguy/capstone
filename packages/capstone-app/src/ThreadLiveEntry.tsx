@@ -187,10 +187,15 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
   }, [recoveryOnly])
   const [token, setToken] = useState(readToken)
   const [access, setAccess] = useState<ThreadAccessMode | null>(initialAccess??null)
+  const preparedAccess = useRef(initialAccess)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const origin = import.meta.env.VITE_API_ORIGIN || ''
   useEffect(() => {
+    if (preparedAccess.current !== undefined) {
+      preparedAccess.current = undefined
+      return
+    }
     const controller = new AbortController()
     setError(null)
     void readThreadAccess(origin, controller.signal).then(setAccess).catch(() => {
@@ -212,6 +217,7 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
   const workspaceName=currentWorkspaceName()
   const [token, setToken] = useState(readToken)
   const [accessMode, setAccessMode] = useState<ThreadAccessMode | null>(initialAccess??null)
+  const preparedAccess = useRef(initialAccess)
   const [accessError, setAccessError] = useState<string | null>(null)
   const [accessRetry, setAccessRetry] = useState(0)
   const [preparation, setPreparation] = useState<PreparationUpdate[]>(initialPreparation)
@@ -257,12 +263,14 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
     const abort = new AbortController()
     const timeout = setTimeout(() => abort.abort(), applicationCapacity('ui_prepare_timeout_ms'))
     let active = true
+    const accessFromParent = preparedAccess.current
+    preparedAccess.current = undefined
     setAccessError(null)
     setPreparation(initialPreparation)
     void prepareWorkbench(apiOrigin, abort.signal, (update) => {
       if (active) setPreparation(before => before.some(item => item.component === update.component)
         ? before.map(item => item.component === update.component ? update : item) : [...before, update])
-    }).then(() => readThreadAccess(apiOrigin, abort.signal)).then((mode) => {
+    }).then(() => accessFromParent ?? readThreadAccess(apiOrigin, abort.signal)).then((mode) => {
       if (active) setAccessMode(mode)
     }).catch(() => {
       if (active) setAccessError('暂时无法连接工作台，请重试。')
