@@ -21,6 +21,7 @@ from capstone_agent.kernel_capability_preparation import AuthorityModelBinding
 from capstone_agent.kernel_pi_session import PreparedKernelPiRpcSessionBuilder
 from capstone_agent.intent_runtime import with_intent_runtime
 from capstone_agent.pi_intent import NativeConversationPiSessionBuilder
+from capstone_agent.hosted_paths import hosted_application_root
 from capstone_agent.runtime import build_runtime_host, load_runtime_environment, resolve_harness_llm, resolve_recognition_llm
 from capstone_agent.thread_service import ThreadModelDescriptor
 from capstone_agent.thread_catalog import AuthorityThreadModelCatalog
@@ -96,7 +97,7 @@ def _warm_runtime_catalog() -> None:
 def build_registered_pandapower_thread_application():
     """Build the hosted pandapower Thread catalog and Pi Harness seam."""
 
-    root = Path(__file__).resolve().parents[4]
+    root = hosted_application_root()
     models = ModelRegistry(Pandapower340Engine())
     if re.fullmatch(r'[0-9a-f]{64}', os.environ.get('CAPSTONE_RUNTIME_ARTIFACT_SHA256', '')):
         _warm_runtime_catalog()
