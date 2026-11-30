@@ -709,6 +709,9 @@ def _is_case_step_command(snapshot: ThreadSnapshot, command: Mapping[str, Any]) 
     )
 
 
+_GOAL_MAINTENANCE_COMMANDS = {'admit_goal_plan', 'fail_goal_plan', 'settle_goal_review', 'continue_goal', 'fail_goal_continuation'}
+
+
 class ThreadNotFound(KeyError):
     """The requested Thread does not exist in the selected store."""
 
@@ -2026,6 +2029,9 @@ class InMemoryThreadService(NativeExecutionOwner):
             return deepcopy(self._gateway_binding)
 
     def _submit_work_command(self, parsed, request_hash):
+        if self._archived and parsed['kind'] in _GOAL_MAINTENANCE_COMMANDS:
+            # Archive is reversible. Do not consume a pending command's identity.
+            return self._receipt(parsed, status='rejected', rejection='thread_archived')
         from .native_conversation import binding_for_session
         from .thread_work import apply_work, create_attempt, project_work, execution_model
         prepared, submission, input_rejection = _work_send_input(
@@ -3788,6 +3794,9 @@ class PostgresThreadService(NativeExecutionOwner):
         return receipt
 
     def _submit_work(self, connection, thread, snapshot, parsed, request_hash, *, takeover_target=None):
+        if thread['archived'] and parsed['kind'] in _GOAL_MAINTENANCE_COMMANDS:
+            # Archive is reversible. Do not consume a pending command's identity.
+            return self._receipt(parsed, status='rejected', rejection='thread_archived')
         from .thread_work import apply_work, create_attempt, project_work, execution_model
         duplicate = connection.execute('SELECT 1 FROM capstone_thread_commands WHERE thread_id=%s AND command_id=%s',
                                        (snapshot.thread_id, parsed['command_id'])).fetchone()

@@ -339,8 +339,17 @@ def test_archived_thread_is_excluded_from_goal_planning_until_restored(postgres_
     assert receipt.status == 'accepted'
     assert store.goal_continuation_candidates(include_planning=True) == [thread_id]
 
+    from capstone_agent.session_goal_plan import initial_plan_command
+    pending = store.snapshot(thread_id).works[0]
+    planned = initial_plan_command(thread_id, pending, {
+        'schema': 'capstone-session-goal-plan/1', 'criteria': ['Verified report'],
+        'steps': [{'instruction': 'Write report', 'expected_result': 'Report'}]})
+
     store.set_archived(thread_id, True)
     assert store.goal_continuation_candidates(include_planning=True) == []
+    rejected = store.submit_initial_goal_plan(planned)
+    assert rejected.rejection == 'thread_archived'
 
     store.set_archived(thread_id, False)
     assert store.goal_continuation_candidates(include_planning=True) == [thread_id]
+    assert store.submit_initial_goal_plan(planned).status == 'accepted'
