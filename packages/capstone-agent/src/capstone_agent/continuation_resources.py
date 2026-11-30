@@ -1,4 +1,5 @@
-"""Same-Work process files reuse the existing read-only resource transport."""
+"""Admitted materials and same-Work files reuse the read-only resource transport."""
+from contextlib import closing
 from hashlib import sha256
 import json
 import re
@@ -18,6 +19,12 @@ def resource_id(thread_id, attempt_id, artifact_id):
 def artifact_resource(source):
     return checked_resource({'schema': 'capstone-resource/1', 'version': 1,
         'resource_id': resource_id(source['thread_id'], source['attempt_id'], source['artifact_id']),
+        **{key: source[key] for key in ('thread_id', 'file_name', 'size_bytes', 'sha256')}})
+
+
+def material_resource(source):
+    return checked_resource({'schema': 'capstone-resource/1', 'version': 1,
+        'resource_id': resource_id(source['thread_id'], 'material', source['material_id']),
         **{key: source[key] for key in ('thread_id', 'file_name', 'size_bytes', 'sha256')}})
 
 
@@ -52,6 +59,8 @@ def resource_reader_for(service, claim):
                for item in submission.get('_resource_manifests', ())}
     historical = {artifact_resource(source)['resource_id']: source
                   for source in submission.get('_continuation_artifacts', ())}
+    materials = {material_resource(source)['resource_id']: source
+                 for source in submission.get('_material_sources', ())}
 
     def upload_source(canonical):
         grants = [grant for grant in submission.get('_mission_upload_grants', ())
@@ -74,6 +83,27 @@ def resource_reader_for(service, claim):
         canonical = checked_resource(dict(manifest))
         if canonical != allowed.get(canonical['resource_id']) or canonical['thread_id'] != claim.thread_id:
             raise ValueError('resource not admitted for this attempt')
+        material = materials.get(canonical['resource_id'])
+        if material is not None:
+            from .thread_materials import _key
+            if material_resource(material) != canonical or service._material_objects is None:
+                raise ContinuationResourceUnavailable('material reference is unavailable')
+            count, digest = 0, sha256()
+            try:
+                with closing(service._material_objects.iter_bytes(
+                    _key(claim.thread_id, material), chunk_size=64 * 1024,
+                )) as chunks:
+                    for chunk in chunks:
+                        count += len(chunk)
+                        if count > canonical['size_bytes']:
+                            raise ValueError('material content identity changed')
+                        digest.update(chunk)
+                        yield chunk
+            except (KeyError, OSError) as error:
+                raise ContinuationResourceUnavailable('material reference is unavailable') from error
+            if count != canonical['size_bytes'] or digest.hexdigest() != canonical['sha256']:
+                raise ValueError('material content identity changed')
+            return
         if any(g['resource'] == canonical for g in submission.get('_delegation_resources', ())):
             from .delegation_resources import read_granted_resource
             yield from read_granted_resource(service, claim, canonical)
@@ -108,6 +138,7 @@ def resource_reader_for(service, claim):
     def read_range(manifest, request, control):
         canonical = checked_resource(dict(manifest))
         if (canonical != allowed.get(canonical['resource_id']) or canonical['resource_id'] in historical
+                or canonical['resource_id'] in materials
                 or any(g['resource'] == canonical for g in submission.get('_delegation_resources', ()))):
             raise ValueError('resource range source is not an admitted upload')
         from .resource_range_reads import ResourceRangeReads

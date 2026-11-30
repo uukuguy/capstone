@@ -1,5 +1,4 @@
 """Immutable UTF-8 session materials over the existing ObjectStore and ledger."""
-import base64
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import PurePosixPath
@@ -272,7 +271,7 @@ def _adopted_file_bytes(service, snapshot, source, connection, *, objects=None):
 
 def freeze_material_submission(service, snapshot, payload, submission, *, connection=None, work_id=None,
                                resume_goal_inputs=False):
-    """Freeze trusted bytes before command admission; missing refs reuse session objects."""
+    """Freeze trusted identities before command admission; missing refs reuse session objects."""
     active = _active(service, snapshot.thread_id, connection)
     work = next((item for item in snapshot.works if item['work_id'] == work_id), None) if resume_goal_inputs else None
     continuation = (work or {}).get('goal_continuation', {})
@@ -306,25 +305,8 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
         if not requested and not goal_refs:
             return submission, None
         refs = []
-    frozen = []
+    frozen = [active[ref] for ref in refs]
     notices = []
-    for ref in refs:
-        item = active[ref]
-        try:
-            data = service._material_objects.get(_key(snapshot.thread_id, item), limits.inline_material_bytes)
-            if len(data) != item['size_bytes'] or sha256(data).hexdigest() != item['sha256']:
-                raise ValueError('material integrity check failed')
-            frozen.append({**item, 'content_base64': base64.b64encode(data).decode('ascii')})
-        except CapacityExceeded:
-            raise
-        except Exception as error:
-            import logging
-            from .native_failure_origin import native_failure_origin
-            logging.getLogger(__name__).warning('Material submission preparation failed; origin=%s',
-                native_failure_origin(error))
-            notices.append(f"{item['file_name'][:300]} · 无法读取材料。请使用可用材料继续，并说明缺项。")
-    if 'material_refs' in payload and refs and not frozen:
-        return submission, 'material_unavailable'
     deferred = []
     if goal_refs is not None:
         if goal_refs:
@@ -346,7 +328,8 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
         return submission, 'attachment_unavailable'
     resources = [checked_resource(dict(state['resource'])) for ref, state in available.items()
                  if not state.get('draft', False) or ref in attachments]
-    from .continuation_resources import artifact_resource
+    from .continuation_resources import artifact_resource, material_resource
+    resources.extend(material_resource(item) for item in frozen)
     resources.extend(artifact_resource(source) for source in deferred)
     from .delegation_resources import frozen_grants
     grants = frozen_grants(service, snapshot.thread_id, work_id, connection)
@@ -354,7 +337,8 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
     uploads = frozen_grants(service, snapshot.thread_id, work_id, connection, mission_uploads=True)
     resources.extend(grant['resource'] for grant in uploads)
     return {**(submission or {}), 'material_refs': [item['material_id'] for item in frozen],
-        '_materials': frozen, '_material_notices': notices,
+        '_materials': [], '_material_notices': notices,
+        **({'_material_sources': frozen} if frozen else {}),
         'attachment_refs': attachments,
         **({'_continuation_artifacts': deferred} if deferred else {}),
         **({'_delegation_resources': grants} if grants else {}),
