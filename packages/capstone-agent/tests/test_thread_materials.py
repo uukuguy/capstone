@@ -233,7 +233,7 @@ def test_goal_retains_independent_products_when_some_references_do_not_bind(monk
     second = {**first, 'artifact_id': 'second'}
     sources = {'attempt_first': [first], 'attempt_second': [second], 'attempt_current': []}
     monkeypatch.setattr(thread_materials, '_process_files',
-                        lambda _service, _snapshot, _work, attempt, _connection: sources[attempt])
+                        lambda _service, _snapshot, _work, attempt, _connection, **kwargs: sources[attempt])
     work = {'work_id': 'work_goal', 'goal_plan': {'review_refs': [
         'attempt_first', 'attempt_second', 'result.txt', 'first']}}
     continuation = {'predecessor_attempt_id': 'attempt_current', 'product_refs': ['result.txt']}
@@ -241,6 +241,7 @@ def test_goal_retains_independent_products_when_some_references_do_not_bind(monk
     assert select(None, None, work, continuation, None) == ([second], [])
 
     second['sha256'] = 'b' * 64
+    sources['attempt_current'] = [first]
     continuation['product_refs'] = ['result.txt', 'first', 'unadmitted']
     selected, notices = select(None, None, work, continuation, None)
     assert selected == [first]

@@ -137,7 +137,7 @@ def remove_material(service, thread_id, material_id):
     _mutate(service, thread_id, apply)
 
 
-def _process_files(service, snapshot, work_id, source_id, connection):
+def _process_files(service, snapshot, work_id, source_id, connection, *, goal_ref=None):
     """Hand off the latest terminal file of a finished instruction.
 
     A capture still marked running is not a result. The instruction close
@@ -150,63 +150,70 @@ def _process_files(service, snapshot, work_id, source_id, connection):
                 if event.event_type == 'native_artifact_published'
                 and event.thread_id == snapshot.thread_id
                 and event.payload['artifact'].get('work_id') == work_id
+                and (goal_ref is None or goal_ref in (event.payload['artifact'].get('artifact_id'),
+                                                      event.payload['artifact'].get('file_name')))
                 and event.payload['artifact'].get('source_status') in _TERMINAL_ARTIFACT_STATUSES
                 and ((event.attempt_id == source_id) if source_id else
                      event.attempt_id in service._attempts and service._attempts[event.attempt_id]['attempt'].phase in {'completed', 'failed', 'cancelled', 'interrupted'})]
     else:
         selection = "DISTINCT ON (e.payload->'artifact'->>'file_name') e.*" if source_id is None else 'e.*'
+        if goal_ref is not None:
+            selection = "DISTINCT ON (e.payload->'artifact'->>'artifact_id') e.*"
         query = f"""SELECT {selection} FROM capstone_thread_events e
             JOIN capstone_thread_attempts a ON a.attempt_id=e.attempt_id AND a.thread_id=e.thread_id
             WHERE e.thread_id=%s AND e.event_type='native_artifact_published'
             AND e.payload->'artifact'->>'work_id'=%s
             AND e.payload->'artifact'->>'source_status' = ANY(%s)
             AND ((%s::text IS NOT NULL AND e.attempt_id=%s) OR (%s::text IS NULL AND a.phase IN ('completed','failed','cancelled','interrupted')))"""
+        params = [snapshot.thread_id, work_id, sorted(_TERMINAL_ARTIFACT_STATUSES), source_id, source_id, source_id]
+        if goal_ref is not None:
+            query += " AND %s IN (e.payload->'artifact'->>'artifact_id', e.payload->'artifact'->>'file_name')"
+            params.append(goal_ref)
         if source_id is None:
             # Keep the latest version of each path, including earlier saved
             # work that a failed continuation did not replace.
             query += " ORDER BY e.payload->'artifact'->>'file_name', e.event_seq DESC"
             query = 'SELECT * FROM (' + query + ') latest ORDER BY event_seq DESC LIMIT %s'
+        elif goal_ref is not None:
+            query += " ORDER BY e.payload->'artifact'->>'artifact_id', e.event_seq DESC"
+            query = 'SELECT * FROM (' + query + ') versions ORDER BY event_seq DESC LIMIT %s'
         else:
             query += ' ORDER BY e.event_seq DESC LIMIT %s'
-        values = connection.execute(query, (snapshot.thread_id, work_id, sorted(_TERMINAL_ARTIFACT_STATUSES),
-                                            source_id, source_id, source_id, limits.artifact_count+1)).fetchall()
+        values = connection.execute(query, (*params, limits.artifact_count+1)).fetchall()
         rows = [service._event_from_row(row).to_document() for row in values]
     if not rows:
         return []
     latest = {}
     for event in rows:
         source = event['payload']['artifact']
-        latest.setdefault(source['file_name'], source)
+        key = source['artifact_id'] if goal_ref is not None else source['file_name']
+        latest.setdefault(key, source)
         if len(latest) > limits.artifact_count:
             observe_capacity('artifact_count', len(latest), phase='material.continuation.files')
-            latest.pop(source['file_name'])
+            latest.pop(key)
             break
     return list(reversed(list(latest.values())))
 
 
 def _goal_product_files(service, snapshot, work, continuation, connection):
-    def files(attempt_id):
-        return [source for source in _process_files(service, snapshot, work['work_id'], attempt_id, connection)
+    def files(attempt_id, ref):
+        return [source for source in _process_files(service, snapshot, work['work_id'], attempt_id, connection, goal_ref=ref)
                 if source['source_status'] == 'completed']
 
     predecessor = continuation['predecessor_attempt_id']
-    current = files(predecessor)
-    historical = None
     selected = {}
     notices = []
     plan = work.get('goal_plan', {})
     from .goal_receipts import reviewed_product_refs
     admitted = set(reviewed_product_refs(plan))
     for ref in continuation['product_refs']:
-        matches = {item['artifact_id']: item for item in current
+        matches = {item['artifact_id']: item for item in files(predecessor, ref)
                    if ref in (item['artifact_id'], item['file_name'])}
-        if not matches and ref in admitted:
-            if historical is None:
-                historical = [item for attempt_id in plan.get('review_refs', ())
-                              if attempt_id.startswith('attempt_') and attempt_id != predecessor
-                              for item in files(attempt_id)]
-            matches = {item['artifact_id']: item for item in historical
-                       if ref in (item['artifact_id'], item['file_name'])}
+        if ref in admitted and ref not in matches:
+            for attempt_id in plan.get('review_refs', ()):
+                if attempt_id.startswith('attempt_') and attempt_id != predecessor:
+                    matches.update((item['artifact_id'], item) for item in files(attempt_id, ref)
+                                   if ref in (item['artifact_id'], item['file_name']))
         candidates = list(matches.values())
         fingerprints = {(item.get('sha256'), item.get('size_bytes')) for item in candidates}
         if len(candidates) == 1 or (candidates and len(fingerprints) == 1
