@@ -307,6 +307,24 @@ test('host follows historical gateway arguments exactly and rejects changed obse
  }finally{await rm(cwd,{recursive:true,force:true});}
 });
 
+test('provider receives framed gateway data and the host retains original bytes and references',async()=>{
+ const {observeModelContext}=await import('../../src/capstone_agent/resources/general-sdk.mjs');
+ const sent=[];
+ const observer=observeModelContext({streamSimple(_model,context){sent.push(context.messages);return {};}},
+   'main',()=> 'ctx-1',()=>{});
+ const text='{"structuredContent":{"status":"partial"}}';
+ const reference={type:'text',text:'{"observation_ref":"one"}'};
+ const source={role:'toolResult',toolCallId:'one',toolName:'data_gateway_source',content:[{type:'text',text},reference]};
+ const other={...source,toolName:'other'};
+ observer.streamSimple({}, {messages:[source,other]});
+ const framed=sent[0][0].content;
+ const match=framed[0].text.match(/BEGIN GATEWAY OBSERVATION ([0-9a-f]{32})\n(.*)\nEND GATEWAY OBSERVATION \1$/s);
+ assert.equal(match?.[2],text);
+ assert.equal(framed[1],reference);
+ assert.equal(source.content[0].text,text);
+ assert.equal(sent[0][1],other);
+});
+
 test('pressure projection reduces short text envelopes and preserves exact saved reads',async()=>{
  const {observeModelContext}=await import('../../src/capstone_agent/resources/general-sdk.mjs');
  const cwd=await mkdtemp(join(tmpdir(),'pressure-preview-'));
