@@ -66,6 +66,13 @@ def test_postgres_retry_copies_accepted_decision_and_runtime_receipt(postgres_th
     current = service.claim_attempt('decision-test', 30)
     document = {'schema': 'capstone-intent-decision/1', 'attempt_id': current.attempt.attempt_id,
                 'goals': [{'goal_id': 'accepted'}]}
+    with service._connect() as connection:
+        connection.execute(
+            "UPDATE capstone_thread_attempts SET lease_deadline = clock_timestamp() - interval '1 second'"
+            " WHERE attempt_id = %s",
+            (current.attempt.attempt_id,),
+        )
+    assert service.interrupt_expired_attempts() == 0
     assert service.freeze_attempt_decision(current, document) == document
     service.finish_attempt(current, phase='failed', payload={'error_code': 'test'})
     receipt = service.submit_command(retry_command(service, current))
@@ -79,7 +86,7 @@ def test_postgres_retry_copies_accepted_decision_and_runtime_receipt(postgres_th
         service.freeze_attempt_decision(current, document)
 
 
-def test_postgres_decision_storage_requires_live_lease_and_binds_copy():
+def test_postgres_decision_storage_checks_running_owner_and_returns_copy():
     from unittest.mock import MagicMock
     connection = MagicMock()
     connection.__enter__.return_value = connection
@@ -92,8 +99,9 @@ def test_postgres_decision_storage_requires_live_lease_and_binds_copy():
     result = service.freeze_attempt_decision(current, None)
     result['goals'].clear()
     assert saved['goals']
-    query = connection.execute.call_args.args[0]
-    assert 'FOR UPDATE' in query and 'lease_deadline > clock_timestamp()' in query
+    query, parameters = connection.execute.call_args.args
+    assert 'FOR UPDATE' in query and "phase = 'running'" in query and 'lease_token = %s' in query
+    assert parameters == ('thread', 'attempt', 'lease')
     connection.execute.return_value.fetchone.return_value = None
     with pytest.raises(ThreadExecutionError):
         service.freeze_attempt_decision(current, None)

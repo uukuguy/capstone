@@ -73,7 +73,7 @@ def resolve_resource(threads, workspace, origin, ref):
     return checked_resource(resource)
 
 
-def origin_binding(threads, workspace, origin):
+def origin_binding(threads, workspace, origin, *, refresh=False):
     from .thread_gateway import publication_binding
     threads.require_workspace(origin['thread_id'], workspace)
     binding = deepcopy(threads._native_binding or {})
@@ -81,7 +81,7 @@ def origin_binding(threads, workspace, origin):
     published = binding.get('capability', {}).get('data_gateway', {})
     reader = getattr(getattr(threads, '_native_executor', None), 'thread_gateway_publication', None)
     if callable(reader):
-        published = reader(saved, refresh=False)
+        published = reader(saved, refresh=refresh)
     elif saved is not None:
         default = publication_binding(published)
         if any(saved.get(key) != default.get(key) for key in ('instance_id', 'connection_id')):

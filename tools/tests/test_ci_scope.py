@@ -332,7 +332,8 @@ def test_source_view_handoff_registers_its_exact_forwarder_and_graph_consumer():
 def test_source_workspace_controls_have_complete_thread_consumers():
     paths=SOURCE_PATHS+['packages/capstone-agent/src/capstone_agent/thread_model_workspace.py',
         'packages/capstone-agent/src/capstone_agent/thread_service.py',
-        'packages/capstone-agent/tests/test_thread_model_workspace.py']
+        'packages/capstone-agent/tests/test_thread_model_workspace.py',
+        'packages/capstone-agent/tests/test_thread_application.py']
     assert classify(paths,source_topology=True)=='source-topology'
     workflow=(ROOT/'.github/workflows/verify.yml').read_text()
     gate=workflow.split('- name: Verify source topology consumers',1)[1].split('- name:',1)[0]
@@ -342,6 +343,18 @@ def test_source_workspace_controls_have_complete_thread_consumers():
     assert 'test-capstone-app' in gate
     assert classify(paths+['packages/capstone-agent/src/capstone_agent/thread_worker.py'],source_topology=True)=='product'
     assert classify(paths,source_topology=True,target='main')=='release'
+
+
+def test_gateway_event_gate_covers_producer_transport_and_consumer():
+    from tools.ci_scope import classify as classify_changes
+
+    modules = ('general_pi_server', 'pi_delegation', 'delegated_runtime')
+    paths = [f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in modules]
+    paths += [f'packages/capstone-agent/tests/test_{name}.py' for name in modules]
+    paths += ['.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py']
+    assert classify_changes(paths) == 'gateway-events'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/capstone-agent/src/capstone_agent/thread_service.py']) != 'gateway-events'
 
 
 def test_gateway_readonly_inventory_and_transport_have_named_consumers():

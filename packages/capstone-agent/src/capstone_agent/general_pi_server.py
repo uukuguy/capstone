@@ -26,7 +26,8 @@ import httpx
 from jsonschema.exceptions import ValidationError
 
 from .general_pi_executor import GeneralPiProcess, native_pi_launch, task_workspace, collect_artifacts
-from .pi_delegation import PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX_TASK_DOCUMENT_BYTES, executor_identity_digest
+from .pi_delegation import (PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX_TASK_DOCUMENT_BYTES,
+    HOST_VERIFIED_GATEWAY_EVENT, executor_identity_digest)
 from .general_pi_storage import GeneralPiStorage, request_hash
 from .general_pi_relay import ProviderRelay, forward_provider
 from .bounded_http_loop import run_http
@@ -742,6 +743,13 @@ class GeneralPiHost:
         compaction_index = 0
         from .native_product_roles import PresentationDeliveries
         presentation_deliveries = PresentationDeliveries()
+
+        def admitted_gateway_tool(name):
+            gateway = getattr(self._run, 'task_gateways', {}).get(
+                request.task_id, getattr(self._run, 'gateway', None))
+            admits_tool = getattr(gateway, 'admits_tool', None)
+            return callable(admits_tool) and admits_tool(request.task_id, name)
+
         def emit(event):
             nonlocal compaction_started, compaction_index
             presentation_deliveries.observe(event)
@@ -1010,6 +1018,7 @@ class GeneralPiHost:
                             diagnostic = response_loss(request.task_id, payload['tool_call_id'], payload['tool_name'])
                             if diagnostic is not None:
                                 payload['gateway_response_loss'] = diagnostic
+                                payload['gateway_event_provenance'] = HOST_VERIFIED_GATEWAY_EVENT
                 if kind == 'tool_execution_end' and request.research_binding is not None:
                     # Even after the capture budget is full, an admitted ID
                     # cannot alias a later different observation.
@@ -1050,7 +1059,8 @@ class GeneralPiHost:
                         metadata['activity'] = activity
                     details = event.get('result', {}).get('details', {})
                     gateway_receipt = details.get('kind') == 'external_gateway_observation'
-                    if gateway_receipt or (payload['tool_name'].startswith('data_gateway_') and not payload.get('is_error')):
+                    gateway_tool = admitted_gateway_tool(payload['tool_name'])
+                    if gateway_receipt or (gateway_tool and not payload.get('is_error')):
                         self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], event['result'])
                     issued = details.get('native_research_source')
                     if request.research_binding is not None and isinstance(issued, dict):
@@ -1060,7 +1070,7 @@ class GeneralPiHost:
                             if request.research_binding.get('graph_schema') == 'capstone-enterprise-graph/2'
                             else {'read', 'bash', 'edit', 'write', 'agent_delegate'})
                         allowed_sources.update(composition_sources)
-                        if (payload['tool_name'] not in allowed_sources and not payload['tool_name'].startswith('data_gateway_')
+                        if (payload['tool_name'] not in allowed_sources and not gateway_tool
                                 or issued != {'task_id': request.task_id, 'tool_call_id': payload['tool_call_id'],
                                               'source_ref': expected_ref}):
                             raise ValueError('native observation source identity changed')
@@ -1120,7 +1130,7 @@ class GeneralPiHost:
             if (payload is not None and (kind == 'tool_execution_end'
                     or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end')
                     and isinstance(payload.get('tool_name'), str)
-                    and cast(str, payload['tool_name']).startswith('data_gateway_')
+                    and admitted_gateway_tool(payload['tool_name'])
                     and payload.get('is_error') is not True):
                 # Verification is mandatory even when the observation capture
                 # budget is full. Only the optional display projection can fail
@@ -1133,7 +1143,8 @@ class GeneralPiHost:
                     from .grid_source_topology import source_view_from_gateway_result
                     source_view = source_view_from_gateway_result(result, arguments)
                 if source_view is not None:
-                    payload = {**payload, 'source_view': source_view}
+                    payload = {**payload, 'source_view': source_view,
+                               'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
             if payload is not None:
                 if payload.get('type') == 'assistant_delta':
                     thinking_buffer.flush()

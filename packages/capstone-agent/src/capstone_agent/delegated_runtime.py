@@ -11,7 +11,7 @@ from typing import Any, cast
 from .application_capacity import CapacityExceeded, limits, observe_capacity
 
 from .harness import AdmittedAttemptAnswer, HarnessRuntime, terminal_payload_for_admission, HarnessRuntimeConfigurationError
-from .pi_delegation import GeneralPiExecutor, PiTaskRequest, PiTaskResult, PiHTTPFailure, PiTransportTimeout
+from .pi_delegation import GeneralPiExecutor, PiTaskRequest, PiTaskResult, PiHTTPFailure, PiTransportTimeout, is_gateway_event
 from .business_context import BusinessContext, unversioned_object_refs
 from .request_intent import IntentDecision, IntentRequest, NodeControl
 from .thread_service import AttemptClaim
@@ -420,7 +420,7 @@ class DelegatedRuntime:
             recovery = event.get('gateway_response_loss')
             gateway_response_loss = None
             if (kind == 'tool_execution_end' and event.get('is_error') is True
-                    and isinstance(tool_name, str) and tool_name.startswith('data_gateway_')
+                    and is_gateway_event(event)
                     and isinstance(recovery, Mapping)
                     and recovery.get('business_response') == 'unavailable'
                     and recovery.get('automatic_retry') is False
@@ -433,7 +433,7 @@ class DelegatedRuntime:
                     'gateway_observed_status', 'automatic_retry')}
             source_view = None
             if (kind == 'tool_execution_end' or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end'):
-                if (isinstance(tool_name, str) and tool_name.startswith('data_gateway_') and isinstance(tool_call_id, str)
+                if (is_gateway_event(event) and isinstance(tool_call_id, str)
                         and tool_call_id and event.get('is_error') is not True
                         and event.get('task_id', task_id) == task_id
                         and event.get('attempt_id', parent) == parent):

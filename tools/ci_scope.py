@@ -181,7 +181,7 @@ SOURCE_BACKEND_MODULES = {'grid_source_topology', 'grid_source_http', 'host_api'
                           'thread_model_workspace', 'thread_service'}
 SOURCE_BACKEND_TESTS = {'test_grid_source_topology', 'test_grid_source_http', 'test_general_pi_native',
     'test_general_pi_server', 'test_pi_delegation', 'test_host_api', 'test_thread_http_api',
-    'test_thread_model_workspace', 'test_data_gateway_mcp', 'test_data_gateway_relay',
+    'test_thread_model_workspace', 'test_thread_application', 'test_data_gateway_mcp', 'test_data_gateway_relay',
     'test_network_policy_http', 'test_native_network_policy', 'test_delegated_runtime', 'test_graph_host_observation'}
 SOURCE_FILES = {'configs/runtime/data-gateway.json', 'deploy/general-pi.Dockerfile',
                'packages/capstone-agent/src/capstone_agent/resources/general-context.mjs',
@@ -786,6 +786,15 @@ def gateway_adapter_paths(paths: list[str]) -> bool:
     return required.issubset(paths) and all(path in allowed or _control_path(path) for path in paths)
 
 
+def gateway_event_paths(paths: list[str]) -> bool:
+    modules = {'general_pi_server', 'pi_delegation', 'delegated_runtime'}
+    sources = {f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in modules}
+    tests = {f'packages/capstone-agent/tests/test_{name}.py' for name in modules}
+    governance = {'.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py'}
+    return sources <= set(paths) and all(
+        path in sources | tests | governance or _control_path(path) for path in paths)
+
+
 def debug_deployment_document(old: str, new: str) -> bool:
     anchor = '      - worker-native-runs:/app/runs\n'
     library_mount = ('      - ${CAPSTONE_DEBUG_SOURCE_LIBRARY_DIR:-./.capstone-agent/debug-source-library}'
@@ -1365,6 +1374,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'execution-lifecycle'
     if gateway_adapter_paths(paths):
         return 'gateway-adapter'
+    if gateway_event_paths(paths):
+        return 'gateway-events'
     if gateway_capabilities_paths(paths):
         return 'gateway-capabilities'
     if session_capacity_paths(paths, deployment=session_capacity_deployment):
