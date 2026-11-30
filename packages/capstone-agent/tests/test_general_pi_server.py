@@ -399,6 +399,13 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
                             if item['path'] == 'registered-data-gateway-provider-guidance')
     assert 'VISIBLE_PROVIDER_RULE' in provider_context
     assert 'HIDDEN_PROVIDER_RULE' not in provider_context
+    import re
+    markers = []
+    for source, expected in ((guidance, 'SERVICE_GUIDANCE_SENTINEL'), (provider_context, 'VISIBLE_PROVIDER_RULE')):
+        framed = re.search(r'\nBEGIN REGISTERED GATEWAY GUIDANCE ([0-9a-f]{32})\n(.*)\nEND REGISTERED GATEWAY GUIDANCE \1\Z', source, re.S)
+        assert framed and expected in framed[2]
+        markers.append(framed[1])
+    assert markers[0] != markers[1]
     assert len(catalog['providers']) == 1
     if version == '1.20.0' and choice is None and not experimental_llm_pool:
         import subprocess

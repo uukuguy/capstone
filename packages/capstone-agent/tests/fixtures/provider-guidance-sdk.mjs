@@ -17,6 +17,7 @@ let calls=0,session;
 const runtime={getModel:()=>model,hasConfiguredAuth:()=>true,getAuth:async()=>({auth:{apiKey:'offline'}}),isUsingOAuth:()=>false,
  streamSimple(_model,context){
   calls++;assert.match(context.systemPrompt,/VISIBLE_PROVIDER_RULE/);
+  assert.match(context.systemPrompt,/BEGIN REGISTERED GATEWAY GUIDANCE ([0-9a-f]{32})\n[^\n]*VISIBLE_PROVIDER_RULE[^\n]*\nEND REGISTERED GATEWAY GUIDANCE \1/);
   assert.ok(!context.systemPrompt.includes('HIDDEN_PROVIDER_RULE'));
   assert.match(context.systemPrompt,/only to its declaring provider/);
   const message={role:'assistant',content:[{type:'text',text:'Checked'}],api:model.api,provider:model.provider,

@@ -679,6 +679,14 @@ def gateway_bindings_startup_diff(paths: list[str], base: str, head: str) -> boo
 
 def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startup: bool = False) -> bool:
     source = 'packages/capstone-agent/src/capstone_agent/'
+    guidance_suite = {
+        source + 'general_pi_server.py',
+        'packages/capstone-agent/tests/test_general_pi_server.py',
+        'packages/capstone-agent/tests/fixtures/provider-guidance-sdk.mjs',
+    }
+    if guidance_suite <= set(paths) and all(path in guidance_suite or
+            path in {'tools/ci_scope.py', 'tools/tests/test_ci_gateway_bindings.py'} or _control_path(path) for path in paths):
+        return True
     resources = {source + 'resources/' + name + '.mjs' for name in GATEWAY_BINDING_RESOURCES}
     progressive = {source + name for name in ('data_gateway_mcp.py', 'data_gateway_relay.py',
                     'resources/general-data-gateway.mjs')} <= set(paths)
