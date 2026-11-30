@@ -140,7 +140,7 @@ jobs:
         if: steps.scope.outputs.gate == 'dev-gate-headers'
         run: |
           bash tools/test_makefile_application.sh
-          uv run --project packages/capstone-agent pytest -q tools/tests/test_dev_trial_deployment.py tools/tests/test_verification_targets.py
+          uv run --project packages/capstone-agent pytest -q tools/tests/test_dev_trial_deployment.py tools/tests/test_verification_targets.py tools/tests/test_prepare_app_source.py
           make test-capstone-control
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app

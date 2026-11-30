@@ -1,4 +1,4 @@
-import defaults from '../../../configs/runtime/application-capacity.json'
+import defaults from './application-capacity.json'
 
 export type CapacityKey=keyof typeof defaults.limits
 export type CapacityMode='normal'|'debug'

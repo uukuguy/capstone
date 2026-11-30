@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import stat
 import os
 import subprocess
@@ -11,6 +12,15 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_hosted_app_image_pins_both_stages_and_serves_as_nonroot():
+    lines = (ROOT / 'packages/capstone-app/Dockerfile').read_text().splitlines()
+    stages = [line for line in lines if line.startswith('FROM ')]
+    assert len(stages) == 2
+    assert all(re.fullmatch(r'FROM \S+@sha256:[a-f0-9]{64}(?: AS \w+)?', stage) for stage in stages)
+    users = [line for line in lines[lines.index(stages[-1]):] if line.startswith('USER ')]
+    assert users[-1] == 'USER nobody:nobody'
 
 
 @pytest.mark.skipif(not shutil.which('docker'), reason='Docker CLI is required for real Compose interpolation')

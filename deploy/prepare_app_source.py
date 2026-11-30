@@ -65,6 +65,13 @@ def prepare_app_source(root: Path, revision: str, environment: str, api_origin: 
         relative = Path(name.decode()).relative_to('packages/capstone-app')
         if relative != Path('.dockerignore') and (any(part.startswith('.') or part in {'node_modules', 'var', 'runs', 'auth'} for part in relative.parts) or relative.suffix.lower() in {'.key', '.pem', '.sqlite', '.db'} or relative.name in {'auth.json', 'credentials.json', 'operator.json', 'build-revision.txt', 'build-environment.json'}):
             continue
+        if relative == Path('src/application-capacity.json') and mode == '120000':
+            if _git(root, 'cat-file', 'blob', blob) != b'../../../configs/runtime/application-capacity.json':
+                raise ValueError('Unexpected App capacity configuration link')
+            target = _git(root, 'ls-tree', revision, '--', 'configs/runtime/application-capacity.json').split()
+            if len(target) != 4 or target[:2] != [b'100644', b'blob']:
+                raise ValueError('Missing regular App capacity configuration')
+            mode, blob = '100644', target[2].decode()
         if kind != 'blob' or mode not in {'100644', '100755'}:
             raise ValueError('Selected App source contains a non-regular file')
         entries.append((relative, blob, mode))
