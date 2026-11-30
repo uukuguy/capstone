@@ -320,7 +320,7 @@ def test_mission_skill_delegation_uses_typed_invocation(postgres_thread_service)
 
 @pytest.mark.parametrize(('budget', 'expired', 'equipment_change'),
                          [(1, False, None), (3, True, None), (3, False, None),
-                          (3, False, 'executor'), (3, False, 'gateway')])
+                          (3, False, 'executor'), (3, False, 'gateway'), (3, False, 'unchanged')])
 def test_goal_pause_resume_retains_work_and_consumed_budget(
     postgres_thread_service, monkeypatch, budget, expired, equipment_change,
 ):
@@ -349,10 +349,14 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
         assert paused['state'] == 'paused'
         if equipment_change == 'executor':
             threads._native_binding['identity']['executor_revision'] = 'next-version'
-        elif equipment_change == 'gateway':
-            threads._native_executor.thread_gateway_publication = lambda _binding, *, refresh: (
-                {'available': False, 'reason': 'contract_publication_unavailable'} if refresh else {}
-            )
+        publication_reads = []
+        if equipment_change in {'gateway', 'unchanged'}:
+            def read_publication(_binding, *, refresh):
+                publication_reads.append(refresh)
+                if refresh and equipment_change == 'gateway':
+                    return {'available': False, 'reason': 'contract_publication_unavailable'}
+                return {}
+            threads._native_executor.thread_gateway_publication = read_publication
         if expired:
             class DeadlineClock(datetime):
                 @classmethod
@@ -360,12 +364,14 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
                     return cls(2099, 1, 1, tzinfo=tz)
             monkeypatch.setattr(agent_delegation, 'datetime', DeadlineClock)
         resumed = agent.control('enterprise', d, 'resume', 'resume-1')
-        if equipment_change:
+        if equipment_change in {'executor', 'gateway'}:
             assert resumed['state'] == 'paused'
             assert resumed['resume_limited'] is True
             assert '工具注册版本已变化' in resumed['summary']
             assert threads.claim_attempt('resume-test', 60) is None
             assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
+            if equipment_change == 'gateway':
+                assert publication_reads == [True]
             return
         if expired or budget == 1:
             assert resumed['state'] == 'paused'
@@ -378,6 +384,8 @@ def test_goal_pause_resume_retains_work_and_consumed_budget(
             return
         assert resumed['state'] == 'running'
         assert agent.control('enterprise', d, 'resume', 'resume-1') == resumed
+        if equipment_change == 'unchanged':
+            assert publication_reads == [True]
         second = threads.claim_attempt('resume-test', 60)
         assert second is not None and second.attempt.attempt_id != first.attempt.attempt_id
         goal = threads.snapshot(binding['thread_id']).works[0]['goal_mode']
