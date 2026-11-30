@@ -8884,5 +8884,6 @@ check passed. No CI, integration or remote deployment performed.
 - 网关事件来源校验合入，安装镜像通过 Native HTTP 解析验证 [26810f79]
 - 保存网关事件来源的安装验收范围和回执 [d596ec56]
 - 记录张河湾 Mission 终态与七份交付文件校验结果 [7333250d]
+- 实测本地旧 Control 回执规模，复验迁移与精确重放 [231aad03]
 - 子 Goal 恢复时校验设备版本并复用一次目录刷新 [55a77d07]
 - 固定本地镜像对应源码，保留总览部署来源连线 [b786ea60]
