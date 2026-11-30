@@ -1,5 +1,6 @@
 {
   "anchors": [
+    "packages/capstone-agent/tests/test_thread_model_workspace.py",
     "packages/capstone-control/src/capstone_control/postgres_pool.py",
     "packages/capstone-agent/tests/test_thread_work_execution.py"
   ],
@@ -14,6 +15,7 @@
     "packages/capstone-agent/tests/test_database_connect.py",
     "packages/capstone-agent/tests/test_mission_origin.py",
     "packages/capstone-agent/tests/test_thread_postgres.py",
+    "packages/capstone-agent/tests/test_thread_model_workspace.py",
     "packages/capstone-agent/tests/test_thread_work_execution.py",
     "packages/capstone-control/src/capstone_control/postgres_pool.py",
     "packages/capstone-control/src/capstone_control/store.py",

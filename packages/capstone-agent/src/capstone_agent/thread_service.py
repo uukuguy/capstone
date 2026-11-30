@@ -4227,6 +4227,15 @@ class PostgresThreadService(NativeExecutionOwner):
 
     def read_models(self, thread_id: str) -> dict[str, Any]:
         with self._connect() as connection:
+            row = connection.execute("SELECT * FROM capstone_threads WHERE thread_id = %s", (thread_id,)).fetchone()
+            if row is None:
+                raise ThreadNotFound(thread_id)
+            if row["model_workspace_migrated"]:
+                snapshot = self._snapshot_from_row(row)
+                workspace = synchronize_workspace(row["model_workspace"], snapshot, self._model_catalog)
+                if workspace == row["model_workspace"] and all(entry["work_context"] is not None for entry in workspace["models"]):
+                    return workspace_projection(workspace, snapshot, _workspace_blocked_reason(snapshot, row["archived"]))
+            # Migration and repair can write. Re-read under lock before either.
             row = connection.execute("SELECT * FROM capstone_threads WHERE thread_id = %s FOR UPDATE", (thread_id,)).fetchone()
             if row is None:
                 raise ThreadNotFound(thread_id)

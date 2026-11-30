@@ -499,6 +499,25 @@ def test_legacy_workspace_import_keeps_distinct_versions_and_bounds_recent_model
     assert next(item for item in workspace["models"] if item["entry_id"] == workspace["current_entry_id"])["model_revision"] == "7"
 
 
+def test_settled_workspace_read_can_run_while_writer_holds_row(postgres_thread_service, monkeypatch):
+    from contextlib import contextmanager
+    service, thread_id = postgres_thread_service
+    service.create_thread(_snapshot(thread_id))
+    expected = service.read_models(thread_id)
+    connect = service._connect
+
+    @contextmanager
+    def bounded_read():
+        with connect() as connection:
+            connection.execute("SET LOCAL lock_timeout = '250ms'")
+            yield connection
+
+    with connect() as writer:
+        writer.execute("SELECT thread_id FROM capstone_threads WHERE thread_id=%s FOR UPDATE", (thread_id,))
+        monkeypatch.setattr(service, '_connect', bounded_read)
+        assert service.read_models(thread_id) == expected
+
+
 def test_postgres_workspace_persists_close_and_historical_topology(postgres_thread_service):
     from capstone_agent.thread_service import PostgresThreadService
     service, thread_id = postgres_thread_service
