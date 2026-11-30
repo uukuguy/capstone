@@ -72,7 +72,7 @@ def test_delivery_persistence_failure_is_fatal(tmp_path, monkeypatch):
         executor.stage_resources('task', [resource], reader, NodeControl(lambda: None, time.monotonic()+2))
 
 
-def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path):
+def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path, monkeypatch):
     data = b'x' * CHUNK_BYTES + b'end'
     resource = manifest(data)
     request = {'task_id':'pi-test','resource':resource}
@@ -80,7 +80,12 @@ def test_resource_stage_restart_exact_identity_and_readonly_source(tmp_path):
     assert store.control({**request,'operation':'status'})['received_parts'] == []
     store.control({**request,'operation':'part','index':0,'content_base64':base64.b64encode(data[:CHUNK_BYTES]).decode()})
     store = NativeResourceStaging(tmp_path)
-    assert store.control({**request,'operation':'status'})['received_parts'] == [0]
+    from unittest.mock import Mock
+    from capstone_agent import native_resource_staging
+    monkeypatch.setattr(native_resource_staging, 'limits', Mock(upload_chunk_bytes=1024))
+    receipt = store.control({**request,'operation':'status'})
+    assert receipt['received_parts'] == [0]
+    assert receipt['chunk_bytes'] == CHUNK_BYTES
     with pytest.raises(ValueError, match='incomplete'):
         store.control({**request,'operation':'complete'})
     store.control({**request,'operation':'part','index':1,'content_base64':base64.b64encode(b'end').decode()})
@@ -318,3 +323,35 @@ def test_debug_server_request_inactivity_returns_timeout_without_model(tmp_path)
     finally:
         if server:server.shutdown();server.server_close()
         initialize_capacity(previous)
+
+
+@pytest.mark.parametrize('legacy_indices,expected_chunk,received', [
+    ([0], 4, [0]), ([1, 2], 4, [1, 2]), ([2], 3, []),
+])
+def test_legacy_partial_resume(tmp_path, monkeypatch, legacy_indices, expected_chunk, received):
+    from types import SimpleNamespace
+    from capstone_agent import native_resource_staging
+
+    data = b'0123456789'
+    resource = manifest(data)
+    store = NativeResourceStaging(tmp_path)
+    request = {'task_id': 'legacy', 'resource': resource}
+    monkeypatch.setattr(native_resource_staging, 'limits', SimpleNamespace(upload_chunk_bytes=4))
+    for index in legacy_indices:
+        part = data[index * 4:(index + 1) * 4]
+        store.control({**request, 'operation': 'part', 'index': index,
+                       'content_base64': base64.b64encode(part).decode()})
+    directory = tmp_path / 'legacy' / resource['resource_id']
+    (directory / 'chunk-bytes').unlink()
+    monkeypatch.setattr(native_resource_staging, 'limits', SimpleNamespace(upload_chunk_bytes=3))
+    receipt = store.control({**request, 'operation': 'status'})
+    assert receipt['chunk_bytes'] == expected_chunk
+    assert receipt['received_parts'] == received
+    for index, start in enumerate(range(0, len(data), expected_chunk)):
+        if index not in received:
+            part = data[start:start + expected_chunk]
+            store.control({**request, 'operation': 'part', 'index': index,
+                           'content_base64': base64.b64encode(part).decode()})
+    store.control({**request, 'operation': 'complete'})
+    assert store.source('legacy', resource).read_bytes() == data
+    assert not list(directory.glob('*.legacy'))
