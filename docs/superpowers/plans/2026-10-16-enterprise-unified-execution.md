@@ -1418,4 +1418,5 @@ export behavior.
 - [x] Compare the repository Pyright baseline and run the scoped diagnostic
   and export tests before integration. Pyright reports zero errors on macOS.
   The focused Python run passed 303 checks with one PostgreSQL-only skip.
-- [ ] Integrate after the macOS diagnostic gate and verify the deployed source.
+- [x] Integrate after the macOS diagnostic gate and verify the deployed source.
+  Merge `23042f1b` passed the Linux PID ownership probe and HTTP export replay.

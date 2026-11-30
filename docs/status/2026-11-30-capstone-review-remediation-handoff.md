@@ -308,6 +308,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #506 合入 dev `5fcee94c`。独立的 `make check-types-validation` 从 29 项错误降至零。新增定向 macOS 门禁，覆盖 M11 矩阵、真实 pandapower 与 PyPSA Authority 场景和治理检查。本机两项 M5 生命周期回归通过。其他 Python 类型问题和 Ruff、Biome/ESLint 治理仍待核查。
    - PR #509 和 #510 已合入。Harness 执行、规则决策及 pandapower 结果契约的定向类型检查通过。dev `40022925` 的 Python 主配置还报告 30 项错误，较 `5fcee94c` 减少 7 项。独立 PostgreSQL 中 Goal、Mission 和 Harness 交叉回归通过 368 项，3 项按条件跳过。本机记录见 `runs/review-remediation-20261130/dev-40022925-python-types.log` 和 `runs/review-remediation-20261130/dev-40022925-goal-mission-harness.log`。
    - PR #511 合入 dev `6d0483c8`。对象存储读取契约返回字节迭代器，GCS 适配层遇到非字节读取会关闭流并报错。另对发布重试核验返回字节的前缀摘要。140 项本地 Python 测试及 macOS 定向门禁通过。合入后主 Python 配置报告 29 项错误。local-dev 重建通过，API 与三类 worker 的镜像均为 `f0edc1047b93`。
+   - PR #524 合入 dev `23042f1b`。macOS 上主 Python 配置和验证工具配置均报告零错误。Debug 受控响应的类型检查、不可用证据处理和 Linux PID 身份核对通过 303 项定向检查，1 项因未配置数据库跳过。随后在独立 PostgreSQL 中复跑 Debug 与 Native 核心模块，129 项通过，无跳过。macOS 定向门禁通过，耗时 3 分 31 秒。
+   - local-dev 从 `23042f1b` 重建，API 与三个 worker 的镜像均为 `74640bbf5a42`。Linux 容器中的合成子进程在身份不匹配时保持运行，身份匹配时按预期退出。实际 HTTP 复验调试快照保存、最新及指定版本回读，独立复算摘要一致。本机回执为 `runs/review-remediation-20261130/pr524-live-pidfd.json` 和 `runs/review-remediation-20261130/dev-23042f1b-live-export.json`。
 3. **测试质量与既有基线债**
    - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
    - dev `429fa121` 使用独立 PostgreSQL 16 运行完整 `test_thread_postgres.py`，64 项通过，耗时 8.70 秒，覆盖并发认领与结束执行的锁序用例。记录见 `runs/review-remediation-20261130/thread-postgres-429fa121.log`。
