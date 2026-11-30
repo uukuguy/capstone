@@ -117,6 +117,15 @@ def test_storage_failure_has_no_published_event_or_lost_retry():
     assert publish_delivery(service, MemoryObjectStore(), THREAD, request(attempt)).status == 'accepted'
 
 
+def test_publication_verifies_stored_bytes_in_chunks():
+    class StreamingStore(MemoryObjectStore):
+        def get(self, *args):
+            raise AssertionError('whole object read during publication')
+    service = _service()
+    attempt = completed(service)
+    assert publish_delivery(service, StreamingStore(), THREAD, request(attempt)).status == 'accepted'
+
+
 def test_storage_corruption_during_write_never_publishes_ready_delivery():
     class CorruptStore(MemoryObjectStore):
         def put(self, key, content, mime):
