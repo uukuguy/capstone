@@ -40,6 +40,21 @@ def test_delivery_callback_requires_exact_completion(tmp_path, monkeypatch, bad_
         assert store.source('task', resource).read_bytes() == data
 
 
+@pytest.mark.parametrize('indices', [[True], [-1], [2], [0, 0], ['1']])
+def test_invalid_resume_indices_fail_before_resource_read(monkeypatch, indices):
+    import time
+    from capstone_agent.pi_delegation import HttpGeneralPiExecutor
+    from capstone_agent.request_intent import NodeControl
+
+    resource = manifest(b'ab')
+    executor = HttpGeneralPiExecutor('http://localhost:1', identity={'engine': 'fixture'}, capability={})
+    receipt = {'resource_id': resource['resource_id'], 'chunk_bytes': 1, 'received_parts': indices}
+    monkeypatch.setattr(executor, '_call', lambda *args, **kwargs: receipt)
+    with pytest.raises(ValueError, match='staging parts are invalid'):
+        executor.stage_resources('task', [resource], lambda _: pytest.fail('unexpected resource read'),
+                                 NodeControl(lambda: None, time.monotonic() + 2))
+
+
 def test_delivery_persistence_failure_is_fatal(tmp_path, monkeypatch):
     import time
     from capstone_agent.pi_delegation import HttpGeneralPiExecutor

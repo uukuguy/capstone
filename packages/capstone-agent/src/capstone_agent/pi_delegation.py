@@ -943,8 +943,13 @@ class HttpGeneralPiExecutor:
             if (status.get('resource_id') != resource['resource_id'] or type(chunk_bytes) is not int
                     or not 0 < chunk_bytes <= limits.upload_chunk_max_bytes):
                 raise ValueError('resource staging receipt mismatch')
-            received = status.get('received_parts', [])
-            if not isinstance(received, list):
+            indices = status.get('received_parts', [])
+            part_count = (resource['size_bytes'] + chunk_bytes - 1) // chunk_bytes
+            if (not isinstance(indices, list) or len(indices) > part_count
+                    or any(type(index) is not int or not 0 <= index < part_count for index in indices)):
+                raise ValueError('resource staging parts are invalid')
+            received = set(indices)
+            if len(received) != len(indices):
                 raise ValueError('resource staging parts are invalid')
             pending, index, total, digest = bytearray(), 0, 0, sha256()
             def send(data, index):
