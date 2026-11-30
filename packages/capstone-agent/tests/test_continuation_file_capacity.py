@@ -21,7 +21,8 @@ def test_goal_continuation_freezes_only_named_files_from_its_predecessor(monkeyp
               'artifact_id': 'artifact_draft', 'file_name': 'draft.md', 'source_status': 'completed',
               'sha256': 'a' * 64, 'size_bytes': 17}
 
-    def files(_service, _snapshot, work_id, source_id, _connection):
+    def files(_service, _snapshot, work_id, source_id, _connection, *, goal_ref):
+        assert goal_ref == 'draft.md'
         assert (work_id, source_id) == ('work_one', 'attempt_prior')
         return [source, {**source, 'artifact_id': 'artifact_other', 'file_name': 'other.md'}]
 
@@ -32,7 +33,7 @@ def test_goal_continuation_freezes_only_named_files_from_its_predecessor(monkeyp
     assert submission['_continuation_artifacts'] == [source]
     assert submission['_resource_manifests'][0]['sha256'] == source['sha256']
 
-    monkeypatch.setattr('capstone_agent.thread_materials._process_files', lambda *args: [])
+    monkeypatch.setattr('capstone_agent.thread_materials._process_files', lambda *args, goal_ref: [])
     submission, rejection = freeze_material_submission(service, snapshot, {}, {}, work_id='work_one',
         resume_goal_inputs=True)
     assert rejection is None
