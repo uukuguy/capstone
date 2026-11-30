@@ -119,3 +119,17 @@ def test_command_retry_preserves_aggregate_row_version(stored):
     assert service.command(workspace, pause) == receipt
     assert service.create(workspace, request()) == goal
     assert row_version() == original
+
+
+def test_thread_lookup_skips_terminal_missions_before_limiting(stored):
+    from psycopg.types.json import Jsonb
+    store, workspace = stored
+    with store.connect() as connection:
+        for index, (state, reason) in enumerate([
+                ('accepted', None), ('cancelled', None), ('delivered', 'partial_delivery'),
+                ('paused', None), ('delivered', None), ('running', None)]):
+            document = {'state': state, 'reason': reason, '_mission': {'origin': {'thread_id': 'thread'}}}
+            connection.execute('INSERT INTO capstone_control_goals VALUES (%s,%s,%s)',
+                               (workspace, str(index), Jsonb(document)))
+    assert store.active_missions_for_thread(workspace, 'thread') == ['3', '4']
+    assert store.active_missions_for_thread(workspace, 'other') == []
