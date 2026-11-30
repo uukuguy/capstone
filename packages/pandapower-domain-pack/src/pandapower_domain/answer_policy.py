@@ -8,6 +8,7 @@ from typing import Protocol
 
 from capability_agent.trajectory.answers import AnswerClaim, AnswerSubmission
 
+from pandapower_domain.answer_admission import has_unadmitted_inline_ref
 from pandapower_domain.resources import PandapowerResourceSet
 
 
@@ -59,6 +60,9 @@ class PandapowerAnswerEvidencePolicy:
             "evidence",
             "claim_evidence_refs",
         )
+        declared = set(submission.result_refs) | set(submission.claim_evidence_refs)
+        if has_unadmitted_inline_ref(submission.answer_output, declared):
+            raise ValueError("inline simulator reference is not declared in the answer metadata")
         if any(binding_id != "grid" for binding_id in submission.referenced_bindings):
             raise ValueError("pandapower submission references a foreign binding")
 

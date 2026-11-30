@@ -2,7 +2,8 @@
   "anchors": [
     "packages/pandapower-application/src/pandapower_application/domain_tools.py",
     "packages/capability-agent-kernel/src/capability_agent/application/turns.py",
-    "packages/grid-simulator/src/grid_simulator/context_scope.py"
+    "packages/grid-simulator/src/grid_simulator/context_scope.py",
+    "packages/pandapower-domain-pack/src/pandapower_domain/answer_policy.py"
   ],
   "paths": [
     "packages/pandapower-application/src/pandapower_application/domain_tools.py",
@@ -23,6 +24,8 @@
     "packages/pandapower-domain-pack/tests/test_answer_policy.py",
     "packages/pandapower-domain-pack/tests/test_tool_service.py",
     "tools/ci_scope.py",
-    "tools/test_grid_artifact_admission.sh"
+    "tools/test_grid_artifact_admission.sh",
+    "packages/pandapower-domain-pack/src/pandapower_domain/answer_policy.py",
+    "packages/pandapower-application/tests/analysis/test_turns.py"
   ]
 }

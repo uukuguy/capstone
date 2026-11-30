@@ -81,11 +81,11 @@ def test_turn_controller_archives_audit_diagnostics_without_mutating_answer(harn
 
     completed = turns.submit(
         turn,
-        answer_output="保持原文 result:sha256:" + "a" * 64,
+        answer_output="保持原文",
         duration_seconds=0.5,
     )
 
-    assert completed.answer_output == "保持原文 result:sha256:" + "a" * 64
+    assert completed.answer_output == "保持原文"
     assert diagnostic in completed.audit_diagnostics
     assert json.loads((harness.workspace.turn_path(1) / "answer.json").read_text(encoding="utf-8"))[
         "answer_output"
@@ -95,6 +95,14 @@ def test_turn_controller_archives_audit_diagnostics_without_mutating_answer(harn
     assert any(item["message"] == diagnostic.message for item in audit["diagnostics"])
     assert harness.store.snapshot.diagnostics[-1].event_type == "audit.diagnostic.recorded"
     assert harness.store.snapshot.turns[-1].status == "success"
+
+
+@pytest.mark.parametrize("kind", ["result", "evidence"])
+def test_answer_with_undeclared_inline_reference_is_not_published(harness: Harness, kind: str) -> None:
+    turn = harness.turns.start(1, "引用核对")
+    harness.turns.submit(turn, answer_output=f"{kind}:sha256:" + "a" * 64, duration_seconds=0.5)
+    assert not (harness.workspace.turn_path(1) / "answer.json").exists()
+    assert (harness.workspace.turn_path(1) / "answer-draft.json").is_file()
 
 
 def test_turn_start_atomically_replaces_active_turn_and_clears_active_draft(harness: Harness) -> None:

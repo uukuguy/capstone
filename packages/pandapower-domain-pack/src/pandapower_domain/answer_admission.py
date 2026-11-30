@@ -29,7 +29,7 @@ class PandapowerAnswerAdmissionPolicy:
 
     def admit(self, request: AnswerAdmissionInput) -> AnswerAdmissionDecision:
         admitted = set(request.result_refs) | set(request.evidence_refs)
-        if _has_unadmitted_inline_ref(request.answer_output, admitted):
+        if has_unadmitted_inline_ref(request.answer_output, admitted):
             return AnswerAdmissionDecision(
                 mode="limited",
                 assurance="limited",
@@ -103,7 +103,7 @@ _READ_ONLY_MODEL_CAPABILITIES = frozenset({
 _INLINE_SHA_REF = re.compile(r"\b(?:result|evidence):sha256:[0-9a-f]{64}\b")
 
 
-def _has_unadmitted_inline_ref(answer_output: str, admitted_refs: set[str]) -> bool:
+def has_unadmitted_inline_ref(answer_output: str, admitted_refs: set[str]) -> bool:
     return any(ref not in admitted_refs for ref in _INLINE_SHA_REF.findall(answer_output))
 
 
