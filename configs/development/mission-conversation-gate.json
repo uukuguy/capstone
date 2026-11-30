@@ -43,6 +43,7 @@
     "packages/capstone-agent/src/capstone_agent/intent_runtime.py",
     "packages/capstone-agent/src/capstone_agent/mission_continuation.py",
     "packages/capstone-agent/src/capstone_agent/thread_worker.py",
+    "packages/capstone-agent/tests/test_thread_worker.py",
     "packages/capstone-agent/tests/test_mission_continuation.py",
     "packages/capstone-agent/tests/test_mission_delivery_verification.py",
     "packages/capstone-control/src/capstone_control/mission_reviews.py",

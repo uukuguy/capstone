@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from capstone_agent.harness import HarnessAttemptResult, HarnessAttemptRunner
+from capstone_agent.native_task_context import MissionEquipmentChanged
 from capstone_agent.thread_service import InMemoryThreadService, ThreadModelDescriptor
 from capstone_agent.thread_protocol import ThreadSnapshot
 from capstone_agent.thread_worker import run_pending_attempt, serve_thread_attempts
@@ -141,6 +142,7 @@ def test_local_context_preparation_does_not_emit_fake_llm_understanding_events()
 
 
 @pytest.mark.parametrize(('error', 'code', 'answer_prefix'), [
+    (MissionEquipmentChanged(), 'mission_equipment_changed', '子任务绑定的工具注册版本已变化'),
     (TimeoutError('intent recognition deadline expired'), 'intent_deadline_exceeded',
      '理解当前指令超时。120 秒内没有形成可执行的决策'),
     (ValueError('invalid intent'), 'intent_recognition_failed', '本次指令识别失败'),
