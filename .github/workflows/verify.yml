@@ -285,7 +285,7 @@ jobs:
           uv sync --project packages/capability-agent-kernel
           uv sync --project packages/pandapower-domain-pack
       - run: make install-pi
-        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'docs'
+        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'docs' && steps.scope.outputs.gate != 'backend-extension-install'
       - name: Exercise request capture with installed Pi
         if: steps.scope.outputs.gate == 'research-resource-packaging'
         run: node --test packages/capstone-agent/tests/fixtures/thinking-stream.test.mjs
