@@ -256,7 +256,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #471（dev `e0a7aefe`）已将幂等回执从活跃聚合迁至独立表，保留原回执的精确重放。迁移及真实 Mission 重放证据见下文。独立表保存历史完整回执，其长期存储成本仍待测量。
    - PR #507 合入 dev `14f5c278`。活跃队列使用固定状态谓词和部分索引。152 项定向检查和 macOS 门禁通过，覆盖分页、工作区及 Mission 筛选。在临时 PostgreSQL 14 中，含 20,000 个已结算 Goal 和 128 个活跃 Goal 的样本里，通用预备语句直接从新索引读取 128 个活跃 Goal。原查询过滤了 20,000 条记录。样本计划见本机 `runs/review-remediation-20261130/dev-6b60b230-control-active-prepared.log` 与 `runs/review-remediation-20261130/control-active-list-implementation-plan.log`。
 2. **GB 级企业资源剩余三道坎**
-   - `POST /complete` 仍在单次请求内串行读取分块以校验全文件摘要。正式报告已通过临时文件和 `ObjectStore.put_file` 写入，S3 调用 `upload_fileobj`，GCS 调用 `upload_from_file`。
+   - PR #516 合入 dev `970ccb60`。App 通过延迟完成请求登记持久操作，Native worker 独立执行分块校验，资源只有在发布事务通过后才可使用。并发登记复用操作，租约过期可接管，旧领取者不可发布。旧客户端的同步接口保留原回执。本机 41 项后端资源和 92 项 App 检查通过，macOS 门禁通过。正式报告仍使用 `ObjectStore.put_file` 流式写入。
+   - local-dev 从 `970ccb60` 重建，实际上传 1,077,936,128 字节，重连确认前 128 个分块，总计 257 块。完成请求约 6.3 毫秒返回排队回执，约 4.0 秒后发布。用协议版本 2 完整回读约 2.46 秒，SHA-256 一致，草稿已清理。约 2.26 MiB 是客户端回读探针的 Python 峰值分配。验证记录见 `runs/review-remediation-20261130/pr516-deferred-gib.json`。
    - PR #514 已合入 dev `4e97b5af`。Native 增量发布、终态发布和 worker 退出恢复走临时文件上传，分块复验已保存对象并提取文本前缀。普通下载及既有字节接口仍可按其原契约读取。候选代码经本机 MinIO 发布和复读 64 MiB 合成文件，完整摘要及 128 KiB 前缀摘要一致。本机定向门禁通过 864 项 Python 和 224 项 App 检查，macOS 门禁通过。证据在 `runs/review-remediation-20261130/pr514-minio-candidate.json`。
    - 合入后 local-dev 规范重建，API 与三类 worker 使用同一镜像 `a130960f82e7`。安装后的正式代码再次通过 64 MiB MinIO 发布和复读。真实会话 `thr_284248e469d95d236779` 完成 Native 指令，下载的 52 字节合成 Markdown 与预期逐字节一致，文件和前缀摘要均为 `4768ceba72c38176a16584b0ab8e36983e09383f4fe3adbf6a90507ae7c203b8`。本机回执见 `runs/review-remediation-20261130/pr514-live-publication/verified.json`。
    - PR #454、#456 至 #460 已改为按任务加锁拼装，并按服务端回执的分块尺寸续传。当前三倍磁盘预留对应可恢复的分块、拼装文件和执行副本，峰值实测与清理结果见下文。

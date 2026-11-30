@@ -8828,3 +8828,6 @@ check passed. No CI, integration or remote deployment performed.
 - 19:47 加入 PostgreSQL 校验租约和结算校验，38 项资源测试通过 [efd69d26]
 - 19:48 后台校验独立于 Thread 调度，85 项资源及 worker 检查通过 [59c578b1]
 - 19:52 延迟校验接通 HTTP 与 App，41 项后端与 4 项客户端检查通过 [49e7d760]
+- 19:57 修复资源门禁锚点复核，本机 92 项 App 回归通过 [a713315c]
+- 20:00 PR #516 后台资源校验通过 macOS 门禁并合入 [970ccb60]
+- 20:04 超过 1 GiB 后台校验、断点续传与完整回读通过，草稿已清理 [970ccb60]
