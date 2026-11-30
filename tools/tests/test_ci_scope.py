@@ -247,6 +247,15 @@ def test_thread_validation_gate_preserves_product_and_release_scope():
     assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/thread_service.py']) == 'product'
 
 
+def test_pandapower_result_gate_preserves_product_and_release_scope():
+    from tools.ci_scope import classify as classify_changes
+
+    path = 'packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py'
+    assert classify_changes([path, '.github/workflows/verify.yml']) == 'pandapower-result-contract'
+    assert classify_changes([path], target='main') == 'release'
+    assert classify_changes([path, 'packages/capstone-agent/src/capstone_agent/thread_service.py']) == 'product'
+
+
 def test_adaptive_agent_selects_complete_owned_consumers_and_keeps_release_gate():
     assert classify(ADAPTIVE_PATHS) == 'adaptive-agent'
     assert classify(ADAPTIVE_PATHS, target='main') == 'release'

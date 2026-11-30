@@ -906,6 +906,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         '.github/workflows/verify.yml',
     }:
         return 'thread-validation'
+    pandapower_result_sources = {
+        'packages/pandapower-domain-pack/src/pandapower_domain/network_annotations.py',
+        'packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py',
+    }
+    if pandapower_result_sources.intersection(paths) and set(paths) <= pandapower_result_sources | {
+        'packages/pandapower-domain-pack/tests/test_network_annotations.py',
+        'packages/pandapower-domain-pack/tests/test_tool_service.py',
+        '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+    }:
+        return 'pandapower-result-contract'
     catalog = 'packages/pypsa-model-authority/src/pypsa_model_authority/catalog.py'
     if catalog in paths and set(paths) <= {
         catalog, 'packages/pypsa-model-authority/tests/test_model_library.py',
