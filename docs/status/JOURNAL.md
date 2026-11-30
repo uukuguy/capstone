@@ -8794,3 +8794,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-11-30 | e0a7aefe | local-dev 真实 Mission 八份回执完成迁移，原恢复回执重放一致。核对 Native Pi 容器配置。
 - 2026-11-30 | a99e85c5 | 双配置 Sessions 入口验证演示凭证的 Provider 限制，区分开放 Thread 管理路由与试用阶段调试开关。
 - 2026-11-30 | 4258c1bd → 34e53280 | 历史产物采用随机边界，local-dev 已复核元数据与正文的包围范围。
+- 2026-11-30 | 2ed0f20e | 暂存中断恢复和文件名冲突修复合入，重建后复核 Goal 与 Mission 四份交付物。
