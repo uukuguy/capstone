@@ -346,3 +346,13 @@ def test_pyright_is_pinned_in_the_project_and_frozen_lock() -> None:
     ]
     assert len(pyright_packages) == 1
     assert pyright_packages[0]["version"] == "1.1.408"
+
+
+def test_workflow_actions_use_full_commit_pins():
+    import re
+
+    for workflow in sorted((ROOT / '.github/workflows').glob('*.yml')):
+        for action in re.findall(r'^\s*(?:-\s*)?uses:\s*(\S+)', workflow.read_text(), re.M):
+            if action.startswith(('./', 'docker://')):
+                continue
+            assert re.fullmatch(r'[^@]+@[0-9a-f]{40}', action), (workflow.name, action)
