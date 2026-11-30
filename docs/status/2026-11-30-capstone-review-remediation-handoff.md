@@ -228,6 +228,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - **位置**：`packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs:109-127`、`packages/capstone-agent/src/capstone_agent/general_pi_server.py:2621-2622`。
    - **问题**：`tool-composition-worker.mjs` 在 fork 出的 Node 子进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文）；原评审认为禁用 `bash` 时仍会暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
    - dev `53eb9c10` 复核：正式 SDK 在注册 `agent_tools_execute` 前检查组合策略、网关、组合工具授权以及 `bash` 和 `write` 两项授权。已有应用入口用例实际执行获准的组合请求，再移除 `bash`，确认组合工具从工具列表消失。worker 由宿主 fork，模型程序在子进程内运行。该测试使用模拟网关，验证范围是工具注册；子进程实际操作系统权限、宿主隔离与部署配置仍待核查。核查入口为 `tests/fixtures/data-gateway-research.test.mjs` 中的 `registered composition reaches actual application wrapper`。
+   - local-dev 运行配置核对（源码 `e0a7aefe`）：Native Pi 容器为非 privileged，根文件系统只读，使用容器默认 PID 命名空间。Compose 先丢弃全部 capabilities，再向宿主服务添加 CHOWN、DAC_OVERRIDE、KILL、NET_ADMIN、SETGID 和 SETUID。容器内诊断进程显示 `NoNewPrivs=1`、`Seccomp=2`。读取挂载选项得到 `/proc rw,nosuid,nodev,noexec,relatime`，未设置 `hidepid=2`。另在同一镜像通过正式启动函数 `GeneralPiProcess.run` 启动只读自身状态的诊断程序，使用一次性任务 UID。实测四个 UID/GID 字段均为指定任务身份，补充组为空，有效 capabilities 为零，NoNewPrivs 与 seccomp 过滤均生效。证据见 `runs/review-remediation-20261130/post471-native-child-status.json`。该探针未运行完整模型任务；云端配置与进程可见性仍待核验。
 4. **证据链与持久化强契约剩余缺口**
    - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
    - **问题**：
@@ -298,6 +299,12 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - 清理 48 个依赖固定 `sleep`/`setTimeout` 的测试文件（改为 `threading.Event` / `vi.useFakeTimers()`），并为主应用 `capstone-app` 补充 Playwright E2E 与 `@axe-core` 测试。
 
 ---
+
+### Goal/Mission 操作回执与历史事件
+
+PR #468–#471 已合入 dev。事件分页从 PostgreSQL 取当前事件序号；重复创建和命令保留原聚合行版本。按来源 Thread 查询使用工作区、来源和 Goal ID 索引。20,000 行样本中，过滤的无关行从 19,999 降至零。
+
+操作回执按工作区、Goal 和操作 ID 单独存储。独立 PostgreSQL 下 Control、宿主及委派检查 151 项通过。local-dev 在 `e0a7aefe` 升级后重放真实 Mission 的原恢复命令，返回 revision 11 的原回执，SHA-256 与升级前一致。8 份回执已迁移；重放前后 Mission 均为 delivered，revision 和事件序号均为 21。证据位于 `runs/review-remediation-20261130/pr449-live/post471-replay.json`。回退及再次升级步骤见[运行手册](../RUNBOOK.md#roll-back-the-postgresql-control-receipt-format)。
 
 ### Native 暂存评审复核（dev `306e820b`）
 
