@@ -119,8 +119,11 @@ def project_scene_annotations(
 
 def selected_loading_assets(arguments: Mapping[str, Any], result: Mapping[str, Any]) -> list[str]:
     """Project the ordered branch selection of a bounded loading dataset query."""
+    dataset = arguments.get("dataset")
+    if not isinstance(dataset, str):
+        return []
     kind = {"result.res_line": "line", "result.res_trafo": "trafo",
-            "result.res_trafo3w": "trafo3w"}.get(arguments.get("dataset"))
+            "result.res_trafo3w": "trafo3w"}.get(dataset)
     order = arguments.get("sort")
     limit = arguments.get("limit")
     if (kind is None or not isinstance(order, Mapping) or order.get("field") != "loading_percent"

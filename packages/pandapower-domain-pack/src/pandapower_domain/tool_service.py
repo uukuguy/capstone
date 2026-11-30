@@ -293,7 +293,9 @@ class PandapowerToolService:
                 if linked and (delegated is None or not read_only):
                     raise ValueError('delegated authority input requires a granted read-only tool call')
                 if artifact_refs and delegated is None and workspace_id != task_id:
-                    management = document.get('management') if isinstance(document.get('management'), dict) else {}
+                    management = document.get('management')
+                    if not isinstance(management, dict):
+                        management = {}
                     grants = set(management.get('prior_result_refs', ())) | set(management.get('prior_evidence_refs', ()))
                     if not self._task_has_refs(task_id, workspace_id, artifact_refs - grants):
                         raise ValueError('ungranted historical result or evidence reference')
@@ -350,7 +352,10 @@ class PandapowerToolService:
                             **({'context_refs': context_refs} if context_refs else {}),
                         }
                         if capability == 'result.branches.rank' and result_refs:
-                            selected = [row['branch_ref'] for row in result['branches'][:20]]
+                            branches = result.get('branches')
+                            if not isinstance(branches, list):
+                                raise SimulatorIntegrityError('branch ranking rows are invalid')
+                            selected = [row['branch_ref'] for row in branches[:20]]
                         elif capability == 'result.dataset.query' and result_refs:
                             from .network_annotations import selected_loading_assets
                             selected = selected_loading_assets(arguments, verified.results[0].document)
