@@ -78,7 +78,7 @@ jobs:
           else
             gate=$(python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --target "$TARGET_BRANCH")
           fi
-          case "$gate" in research-resource-packaging|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
+          case "$gate" in research-resource-packaging|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|simulator-evidence|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
       # Pinned per https://github.com/astral-sh/setup-uv (v10.0.1).
       - name: Install uv
@@ -119,7 +119,7 @@ jobs:
       - name: Verify simulator evidence persistence
         if: steps.scope.outputs.gate == 'simulator-evidence'
         timeout-minutes: 5
-        run: uv run --project packages/grid-simulator pytest -q packages/grid-simulator/tests/test_network_evidence.py
+        run: uv run --project packages/grid-simulator pytest -q packages/grid-simulator/tests/test_network_evidence.py packages/grid-simulator/tests/test_artifact_import.py
       - name: Verify Thread validation contracts
         if: steps.scope.outputs.gate == 'thread-validation'
         timeout-minutes: 8
