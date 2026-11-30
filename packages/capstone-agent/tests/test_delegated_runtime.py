@@ -305,7 +305,7 @@ def test_worker_external_lookup_uses_actual_general_executor():
     assert not any(e.event_type in {'tool_started', 'tool_completed'} for e in saved)
 
 
-@pytest.mark.parametrize('mode',['valid','extra-field','wrong-task','wrong-tool'])
+@pytest.mark.parametrize('mode',['valid','host-verified','extra-field','wrong-task','wrong-tool'])
 @pytest.mark.parametrize('electrical',[False, True])
 def test_validated_source_view_survives_public_attempt_persistence_only_in_its_task_scope(mode, electrical):
     hint={'schema':'capstone-grid-source-view-request/1','source_id':'data-gateway','scope_id':'north',
@@ -325,6 +325,8 @@ def test_validated_source_view_survives_public_attempt_persistence_only_in_its_t
             on_event({'type':'tool_execution_end','task_id':request.task_id if mode!='wrong-task' else 'another-task',
                 'attempt_id':request.parent_attempt_id,'tool_name':tool if mode!='wrong-tool' else 'bash',
                 'tool_call_id':'source-call','is_error':False,
+                **({'tool_name':'registered_view','gateway_event_provenance':'host_verified'}
+                   if mode == 'host-verified' else {}),
                 'source_view':{**hint,**({'private':'never publish'} if mode=='extra-field' else {})}})
             return PiTaskResult(request.task_id,request.parent_attempt_id,self.identity,'completed','Source answer',(),(),{})
     service,current=claim()
@@ -333,7 +335,7 @@ def test_validated_source_view_survives_public_attempt_persistence_only_in_its_t
     assert result.status=='completed'
     events=service.read_events(current.thread_id,0).events
     hinted=[event for event in events if 'source_view' in event.payload]
-    assert len(hinted)==(1 if mode=='valid' else 0)
+    assert len(hinted)==(1 if mode in {'valid','host-verified'} else 0)
     if hinted:
         event=hinted[0]
         assert event.visibility=='public' and event.attempt_id==current.attempt.attempt_id
@@ -1376,14 +1378,17 @@ def test_independent_files_are_delivered_before_retry_or_failure(monkeypatch, tr
                for item in published)
 
 
-def test_gateway_response_loss_survives_public_event_without_private_fields():
+@pytest.mark.parametrize('host_verified', [False, True])
+def test_gateway_response_loss_survives_public_event_without_private_fields(host_verified):
     diagnostic = {'gateway_observed_status': 'ok', 'business_response': 'unavailable',
                   'automatic_retry': False, 'catalog_revision': 'revision', 'instance_id': 'instance'}
 
     class RecoveryExecutor(Executor):
         def execute(self, request, control, on_event):
-            on_event({'type': 'tool_execution_end', 'tool_name': 'data_gateway_query',
+            on_event({'type': 'tool_execution_end',
+                      'tool_name': 'registered_query' if host_verified else 'data_gateway_query',
                       'tool_call_id': 'source-call', 'is_error': True,
+                      **({'gateway_event_provenance': 'host_verified'} if host_verified else {}),
                       'gateway_response_loss': {**diagnostic, 'binding_handle': 'private'}})
             return PiTaskResult(request.task_id, request.parent_attempt_id, self.identity,
                                 'completed', 'Done', (), (), {})

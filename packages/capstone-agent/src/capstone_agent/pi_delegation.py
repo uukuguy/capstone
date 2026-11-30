@@ -95,6 +95,19 @@ FORMAL_AND_CORE_INSTRUCTION = (
 from .application_capacity import limits, current_capacity, require_capacity
 
 
+HOST_VERIFIED_GATEWAY_EVENT = 'host_verified'
+
+
+def is_gateway_event(event: Mapping) -> bool:
+    """Recognize a host projection or a native event from an older executor."""
+    name = event.get('tool_name')
+    if not isinstance(name, str) or not name:
+        return False
+    if 'gateway_event_provenance' in event:
+        return event['gateway_event_provenance'] == HOST_VERIFIED_GATEWAY_EVENT
+    return name.startswith('data_gateway_')
+
+
 def _json_document(value: object, *, native_events: bool = False, native_result: bool = False) -> dict:
     nodes = 0
 
@@ -116,7 +129,7 @@ def _json_document(value: object, *, native_events: bool = False, native_result:
             gateway_end = (item.get('type') == 'tool_execution_end' or
                 item.get('type') == 'enterprise_graph_child_tool' and item.get('activity') == 'end')
             electrical_view = (event_position and gateway_end
-                and isinstance(item.get('tool_name'), str) and item['tool_name'].startswith('data_gateway_')
+                and is_gateway_event(item)
                 and isinstance(item.get('source_view'), Mapping)
                 and item['source_view'].get('schema') == 'capstone-electrical-view-request/1'
                 and isinstance(item.get('tool_call_id'), str) and bool(item['tool_call_id'])
