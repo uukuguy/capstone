@@ -1,3 +1,4 @@
+import {notifyWorkspace} from './workspaceEvents'
 import {useEffect,useState} from 'react'
 import type {ThreadDescriptor} from './threadManagement'
 import {sessionTypeNames} from './SessionEntry'
@@ -61,7 +62,7 @@ export function useSessionPins(storageKey='workspace'){
     window.addEventListener('storage',storage)
     return()=>{window.removeEventListener('capstone-session-pins',refresh);window.removeEventListener('storage',storage)}
   },[key,remote])
-  const toggle=(id:string)=>{if(remote){void remote.toggle(id);return}const current=read(),next=current.includes(id)?current.filter(value=>value!==id):[...current,id];try{localStorage.setItem(key,JSON.stringify(next))}catch{/* Retain live state. */}setPins(next);window.dispatchEvent(new Event('capstone-session-pins'))}
+  const toggle=(id:string)=>{if(remote){void remote.toggle(id);return}const current=read(),next=current.includes(id)?current.filter(value=>value!==id):[...current,id];try{localStorage.setItem(key,JSON.stringify(next))}catch{/* Retain live state. */}setPins(next);notifyWorkspace('capstone-session-pins')}
   return {pins,toggle,error,ready:remote?.snapshot.ready??true,retry:()=>remote&&void remote.retry(readLegacySessionPins(storageKey))}
 }
 

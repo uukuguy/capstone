@@ -1,3 +1,4 @@
+import {notifyWorkspace} from './workspaceEvents'
 import {useEffect,useRef,useState} from 'react'
 import SessionEntry,{type SessionCreation} from './SessionEntry'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
@@ -75,7 +76,7 @@ export default function WorkspaceSessionEntry({onCreated,compact=false}:{onCreat
       throw cause
     }
     if(!body||body.schema!==`capstone-thread-snapshot/${version}`||typeof body.thread_id!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(body.thread_id))throw new Error('会话创建响应无效，请重新读取会话列表。')
-    if(mounted.current&&isWorkspaceActive(workspaceName)){window.dispatchEvent(new Event('capstone-session-created'));onCreated(body.thread_id)}
+    if(mounted.current&&isWorkspaceActive(workspaceName)){notifyWorkspace('capstone-session-created');onCreated(body.thread_id)}
   }
   const content=needsToken&&!token?<form className="session-entry" onSubmit={event=>{event.preventDefault();const value=new FormData(event.currentTarget).get('token');if(typeof value==='string'&&value.trim()){sessionStorage.setItem('capstone.thread.operatorToken',value.trim());setToken(value.trim());rotateStorageNamespace()}}}><label>Operator token<input name="token" type="password" autoComplete="off" required /></label><button type="submit">连接</button></form>
       :error?<div className="session-entry" role="alert"><p>{error}</p><button type="button" onClick={()=>setRetry(value=>value+1)}>重试连接</button></div>

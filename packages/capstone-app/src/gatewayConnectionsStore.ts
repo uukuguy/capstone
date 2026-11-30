@@ -1,3 +1,4 @@
+import {notifyWorkspace} from './workspaceEvents'
 import {useEffect,useSyncExternalStore} from 'react'
 import type {GatewayConnections,GatewayConnectionInput,GatewayProbe} from './gatewayConnectionTypes'
 
@@ -22,7 +23,7 @@ function createStore(transport:Transport){
       if(current!==generation)return
       const changed=state.data!==undefined&&state.data.selected_id!==data.selected_id
       publish({data,loading:false,loaded:true})
-      if(changed)window.dispatchEvent(new Event('capstone-gateway-changed'))
+      if(changed)notifyWorkspace('capstone-gateway-changed')
     }).catch(error=>{
       if(current!==generation)return
       if(error?.status===404){supported=false;publish({loading:false,loaded:true})}
@@ -36,7 +37,7 @@ function createStore(transport:Transport){
     mutating=true;generation++;publish({...state,error:undefined})
     try{
       const data=await action();publish({data,loading:false,loaded:true})
-      if(changed)window.dispatchEvent(new Event('capstone-gateway-changed'))
+      if(changed)notifyWorkspace('capstone-gateway-changed')
     }catch(error){publish({...state,error:message(error)});throw error}
     finally{mutating=false}
   }

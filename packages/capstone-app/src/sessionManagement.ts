@@ -1,3 +1,4 @@
+import {notifyWorkspace,publishWorkspaceDetail} from './workspaceEvents'
 import {HttpThreadTransport} from './threadHttpTransport'
 import {commandKey} from './commandKey'
 import {parseCommandReceipt} from './threadProtocol'
@@ -26,13 +27,13 @@ export async function readSessionHistory(transport:Pick<HttpThreadTransport,'lis
 export function sessionManagement(transport:HttpThreadTransport,onChanged:(change?:{remove:string})=>void):SessionManagementActions {
   const workspace=transport.workspaceName??currentWorkspaceName(),namespace=storageNamespace(import.meta.env.VITE_API_ORIGIN||'',workspace)
   registerSessionPins(namespace,workspace,{read:()=>transport.readSessionPins(),write:operation=>transport.writeSessionPins(operation)})
-  const released=(id:string)=>{if(isWorkspaceActive(workspace))window.dispatchEvent(new CustomEvent('capstone-session-released',{detail:id}))}
+  const released=(id:string)=>{if(isWorkspaceActive(workspace))publishWorkspaceDetail('capstone-session-released',id)}
   return {
     async rename(id,text){
       const snapshot=await transport.getSessionManagementSnapshot(id)
       const key=commandKey(),receipt=parseCommandReceipt(await transport.renameSession(id,snapshot.run.run_id,snapshot.session_title?.revision??0,text,`cmd_${key}`,`idem_${key}`))
       if(receipt.status!=='accepted')throw new Error('名称未保存，请重试。')
-      if(isWorkspaceActive(workspace)){onChanged();window.dispatchEvent(new Event('capstone-session-renamed'))}
+      if(isWorkspaceActive(workspace)){onChanged();notifyWorkspace('capstone-session-renamed')}
     },
     async archive(id,value){const thread=await transport.archiveThread(id,value);if(value){removeCatalogSession(namespace,id);forgetWorkspaceThread(id,workspace);released(id)}else restoreCatalogSession(namespace,thread);if(isWorkspaceActive(workspace))onChanged(value?{remove:id}:undefined)},
     async remove(id){await transport.deleteThread(id);removeCatalogSession(namespace,id);forgetWorkspaceThread(id,workspace);released(id);if(isWorkspaceActive(workspace))onChanged({remove:id})},

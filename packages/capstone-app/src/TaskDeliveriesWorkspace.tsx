@@ -1,3 +1,4 @@
+import {notifyWorkspace} from './workspaceEvents'
 import {applicationCapacity,exceedsCapacity} from './applicationCapacity'
 import {useEffect,useRef,useState} from 'react'
 import {useSessionViewState,useSessionObjectUrls,sessionObjectUrl} from './workspaceSessionCache'
@@ -80,7 +81,7 @@ export default function TaskDeliveriesWorkspace({client,threadId,revision,onPubl
       const raw=await client.publishDelivery(threadId,request) as {status?:string;target?:{delivery?:Delivery};rejection_code?:string}
       if(raw.status!=='accepted'||!raw.target?.delivery){pending.current=undefined;throw new Error(raw.rejection_code==='revision_conflict'?'已有新版本，请刷新后再修订':'交付要求未接纳，请检查范围与来源')}
       const admitted=parseDeliveries({schema:'capstone-deliveries/1',thread_id:threadId,deliveries:[raw.target.delivery],has_more:false,next_before_event_seq:1},threadId).items[0]
-      setSelected(admitted);setEditing(false);pending.current=undefined;setReload(value=>value+1);onPublished?.();window.dispatchEvent(new Event('capstone-session-renamed'))
+      setSelected(admitted);setEditing(false);pending.current=undefined;setReload(value=>value+1);onPublished?.();notifyWorkspace('capstone-session-renamed')
     } catch(cause){setError(cause instanceof Error?cause.message:'交付未确认，重试会使用同一请求')}
     finally{setBusy(false)}
   }

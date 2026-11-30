@@ -1,3 +1,4 @@
+import {publishWorkspaceDetail} from './workspaceEvents'
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {X} from 'lucide-react'
 import {AppBrand,WorkspaceBuildStatus} from './AppHeader'
@@ -78,7 +79,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <nav className="thread-session-navigation" aria-label="任务会话">
           {transport&&<ControlGoalPanel transport={transport} onOpenThread={(threadId,workId)=>{
             try{const key=`${namespace}.${threadId}.work-draft`,saved=JSON.parse(sessionStorage.getItem(key)||'{}');sessionStorage.setItem(key,JSON.stringify({...saved,selected:workId}))}catch{/* Keep existing drafts. */}
-            window.dispatchEvent(new CustomEvent('capstone-work-selected',{detail:{threadId,workId}}))
+            publishWorkspaceDetail('capstone-work-selected',{threadId,workId})
             navigateSession(threadId)
           }}/>}
           <SessionNewPopover onCreated={navigateSession}/>
