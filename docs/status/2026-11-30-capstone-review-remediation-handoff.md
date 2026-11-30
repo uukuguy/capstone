@@ -372,6 +372,8 @@ local-dev 从该合并提交规范重建，API 与三类 worker 的镜像均为 
 
 显式恢复后，原 Goal 在第三次派工后达到 `completed`。下载报告引用确认后的切片，两个合成测点 12 MW 和 30 MW 的均值为 21 MW。报告下载摘要与发布记录一致。终态和验收回执位于同一目录的 `settlement.json` 和 `verified.json`。
 
+同一 #520 Goal 随后经显式恢复达到 `completed`。使用人工确认的合成切片计算平均功率 21 MW。local-dev 从 `f7277497` 重建后回读人工确认的 CSV 和最终报告，两份文件的字节数与 SHA-256 均与原交付一致。回执见本机 `runs/review-remediation-20261130/pr559-historical-product-goal-readback.json`。
+
 ### Mission 人工核对后完整交付
 
 PR #483 和 #484 合入 dev 后，61 项资源测试通过。在 32 MiB 联合验证中，文件按八块写入，在发布就绪标记时中断，恢复后复用拼装文件，成功按原名 `.source.tmp` 交付只读副本。完整回读 SHA-256 一致。local-dev 从 `2ed0f20e` 重建后，全国 Goal 保持 completed，报告 62,022 字节逐字节一致。下述 Mission 保持 delivered（修订 21），三份交付物分别按原摘要回读通过。本机回执为 `runs/review-remediation-20261130/pr483-484-combined-readback.json` 和同目录的 `pr484-live-readback.json`。
