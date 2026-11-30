@@ -3,6 +3,8 @@
   "gate": "resource-ranges",
   "anchors": ["packages/capstone-agent/src/capstone_agent/resource_range_reads.py"],
   "continuation_anchors": ["packages/capstone-agent/src/capstone_agent/continuation_resources.py"],
+  "staging_anchors": ["packages/capstone-agent/src/capstone_agent/pi_delegation.py",
+                      "packages/capstone-agent/tests/test_native_resource_staging.py"],
   "reader_anchors": ["packages/capstone-agent/src/capstone_agent/pi_delegation.py",
                      "packages/capstone-agent/tests/test_native_resource_references.py"],
   "paths": [

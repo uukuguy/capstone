@@ -882,7 +882,6 @@ class HttpGeneralPiExecutor:
         return self.stage_resources(task_id, manifests, reader, control, on_event=on_event)
 
     def stage_resources(self, task_id, manifests, reader, control, *, on_event=lambda _: None):
-        from .native_resource_staging import CHUNK_BYTES
         from .resource_manifest import checked_resource
         from hashlib import sha256
         import base64
@@ -940,7 +939,9 @@ class HttpGeneralPiExecutor:
                             'type': 'transport_restored', 'operation': 'resource_' + operation})
                     return value
             status = call('status')
-            if status.get('resource_id') != resource['resource_id'] or status.get('chunk_bytes') != CHUNK_BYTES:
+            chunk_bytes = status.get('chunk_bytes')
+            if (status.get('resource_id') != resource['resource_id'] or type(chunk_bytes) is not int
+                    or not 0 < chunk_bytes <= limits.upload_chunk_max_bytes):
                 raise ValueError('resource staging receipt mismatch')
             received = status.get('received_parts', [])
             if not isinstance(received, list):
@@ -955,12 +956,12 @@ class HttpGeneralPiExecutor:
             for data in reader(resource):
                 control.checkpoint()
                 total += len(data)
-                if total > resource['size_bytes'] or len(data) > CHUNK_BYTES:
+                if total > resource['size_bytes'] or len(data) > limits.upload_chunk_max_bytes:
                     raise ValueError('resource reader exceeds admitted size')
                 digest.update(data); pending.extend(data)
-                while len(pending) >= CHUNK_BYTES:
-                    send(bytes(pending[:CHUNK_BYTES]), index)
-                    del pending[:CHUNK_BYTES]; index += 1
+                while len(pending) >= chunk_bytes:
+                    send(bytes(pending[:chunk_bytes]), index)
+                    del pending[:chunk_bytes]; index += 1
             if pending:
                 send(bytes(pending), index)
             if total != resource['size_bytes'] or digest.hexdigest() != resource['sha256']:

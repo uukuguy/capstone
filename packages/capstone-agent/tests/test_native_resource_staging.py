@@ -13,11 +13,14 @@ def manifest(data):
 @pytest.mark.parametrize('bad_completion', [False, True])
 def test_delivery_callback_requires_exact_completion(tmp_path, monkeypatch, bad_completion):
     import time
+    from unittest.mock import Mock
+    from capstone_agent import native_resource_staging
     from capstone_agent.pi_delegation import HttpGeneralPiExecutor
     from capstone_agent.request_intent import NodeControl
     data = b'original bytes'
     resource = manifest(data)
     store = NativeResourceStaging(tmp_path)
+    monkeypatch.setattr(native_resource_staging, 'limits', Mock(upload_chunk_bytes=5))
     executor = HttpGeneralPiExecutor('http://localhost:1', identity={'engine': 'fixture'}, capability={})
     delivered = []
     def reader(_):
@@ -34,6 +37,7 @@ def test_delivery_callback_requires_exact_completion(tmp_path, monkeypatch, bad_
     else:
         executor.stage_resources('task', [resource], reader, NodeControl(lambda: None, time.monotonic()+2))
         assert delivered == [('task', resource)]
+        assert store.source('task', resource).read_bytes() == data
 
 
 def test_delivery_persistence_failure_is_fatal(tmp_path, monkeypatch):
