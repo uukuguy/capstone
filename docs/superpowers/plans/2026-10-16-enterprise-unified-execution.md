@@ -1420,3 +1420,15 @@ export behavior.
   The focused Python run passed 303 checks with one PostgreSQL-only skip.
 - [x] Integrate after the macOS diagnostic gate and verify the deployed source.
   Merge `23042f1b` passed the Linux PID ownership probe and HTTP export replay.
+
+### 2026-11-30 Workbench preparation requests
+
+Owner capstone-agent and capstone-app. Branch `fix/workbench-read-only-access`
+targets dev. Keep access discovery read-only and use an explicit startup request
+to prepare the available workers.
+
+- [x] Preserve database readiness, access mode and capacity on GET
+  `/api/v1/thread-access`. Remove the worker wake from that read.
+- [x] Move the existing worker preparation stream to POST. Preserve its bounded
+  cold-start retry, cancellation and fallback to access discovery on an older host.
+- [ ] Pass the focused dev gate and verify the deployed methods and stream.

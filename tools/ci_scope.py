@@ -1049,6 +1049,19 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if local_dev_entry.issubset(paths) and all(
             path in local_dev_files or _control_path(path) for path in paths):
         return 'local-dev'
+    workbench_preparation = {
+        'packages/capstone-agent/src/capstone_agent/host_api.py',
+        'packages/capstone-app/src/workbenchPreparation.ts',
+    }
+    workbench_preparation_files = workbench_preparation | {
+        '.github/workflows/verify.yml', 'tools/ci_scope.py',
+        'packages/capstone-agent/tests/test_thread_http_api.py',
+        'packages/capstone-app/src/httpRetry.ts',
+        'packages/capstone-app/src/workbenchPreparation.test.ts',
+    }
+    if workbench_preparation.issubset(paths) and all(
+            path in workbench_preparation_files or _control_path(path) for path in paths):
+        return 'local-dev'
     profile_catalog = 'configs/runtime/workbench-llm-profiles.json'
     profile_files = {
         profile_catalog, 'compose.yaml', 'deploy/local.env.example',

@@ -278,19 +278,12 @@ def create_host_app(
 
     @app.get("/api/v1/thread-access")
     def get_thread_access():
-        # Keep cold-start waiting at the page entry, before any command UI is
-        # available. A successful private wake proves both schedulers are up.
         health_ready()
-        try:
-            if wake_worker is not None and wake_worker() is False:
-                raise HTTPException(503, "workbench is preparing")
-        except (OSError, TimeoutError):
-            raise HTTPException(503, "workbench is preparing") from None
         return {"schema": "capstone-thread-access/1",
                 "mode": "open" if thread_open_access else "operator",
                 "capacity": current_capacity().to_document()}
 
-    @app.get("/api/v1/workbench-preparation")
+    @app.post("/api/v1/workbench-preparation")
     def prepare_workbench():
         def updates():
             def frame(component, status, *, complete=False):

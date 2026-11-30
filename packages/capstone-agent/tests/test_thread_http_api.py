@@ -485,14 +485,13 @@ def test_accepted_thread_command_wakes_worker_but_rejected_command_does_not():
         assert wakes == [1, 1]
 
 
-def test_thread_entry_waits_for_database_and_all_worker_wakes():
-    ready = False
-    with TestClient(_app(_service(), wake_worker=lambda: ready), base_url='http://localhost') as client:
-        assert client.get('/api/v1/thread-access').status_code == 503
-        ready = True
+def test_thread_access_reads_mode_without_waking_workers():
+    wakes = []
+    with TestClient(_app(_service(), wake_worker=lambda: wakes.append(True) or False), base_url='http://localhost') as client:
         response = client.get('/api/v1/thread-access')
         assert response.status_code == 200
         assert response.json()['mode'] == 'operator'
+        assert wakes == []
 
 
 def test_workbench_preparation_streams_actual_component_readiness():
@@ -501,7 +500,8 @@ def test_workbench_preparation_streams_actual_component_readiness():
         yield {'component': 'worker:pandapower', 'status': 'preparing'}
         yield {'component': 'worker:pandapower', 'status': 'ready'}
     with TestClient(_app(_service(), prepare_workers=workers), base_url='http://localhost') as client:
-        response = client.get('/api/v1/workbench-preparation')
+        assert client.get('/api/v1/workbench-preparation').status_code == 405
+        response = client.post('/api/v1/workbench-preparation')
         assert response.status_code == 200
         updates = [json.loads(line) for line in response.text.splitlines()]
         assert [(item['component'], item['status']) for item in updates] == [
@@ -517,7 +517,7 @@ def test_failed_component_never_admits_workbench():
     def workers():
         yield {'component': 'worker:pypsa', 'status': 'failed'}
     with TestClient(_app(_service(), prepare_workers=workers), base_url='http://localhost') as client:
-        response = client.get('/api/v1/workbench-preparation')
+        response = client.post('/api/v1/workbench-preparation')
         updates = [json.loads(line) for line in response.text.splitlines()]
         assert updates[-1]['status'] == 'failed'
         assert not any(item.get('complete') for item in updates)
