@@ -8850,3 +8850,6 @@ check passed. No CI, integration or remote deployment performed.
 - 21:44 调试源码状态改读缓存，归档同步由 POST 触发 [21d39ea5]
 - 21:48 PR #528 通过 macOS 调试门禁并合入 dev [046c8472]
 - 21:50 调试源码 HTTP 回读命中缓存，GET 保持归档清单 [046c8472]
+- 21:55 托管外网策略修改要求操作员凭证，本机开关保留 [f4e0a093]
+- 21:57 PR #530 通过访问边界门禁并合入 dev [f63f1e49]
+- 21:59 安装镜像三种策略权限及本地外网状态回读通过 [f63f1e49]

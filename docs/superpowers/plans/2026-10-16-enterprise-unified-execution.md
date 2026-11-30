@@ -1464,4 +1464,6 @@ available.
   writes before reading the body or contacting the executor.
 - [x] Display the backend-confirmed state and disable mutation when the
   caller lacks permission.
-- [ ] Pass the public access gate and verify the installed local entry point.
+- [x] Pass the public access gate and verify the installed local entry point.
+  Merge `f63f1e49` passed the installed HTTP access matrix with a synthetic
+  executor and the real local read of the enforced policy.
