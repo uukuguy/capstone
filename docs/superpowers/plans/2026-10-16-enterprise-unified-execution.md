@@ -1496,3 +1496,11 @@ its existing authorization behavior.
 - [x] Pass the scoped access gate and verify the installed local entry point.
   Merge `6c9e2bfb` passed the macOS gate. The rebuilt local image passed
   the three stage profiles with a synthetic source.
+
+### 2026-11-30 Large resource execution acceptance
+
+- [x] Upload and publish one 1 GiB resource on local-dev. Confirm the first
+  128 parts after reconnect and verify the full digest in the background.
+- [x] Open the same admitted resource in a real Native task. Read every byte,
+  verify the published digest and read-only permissions, and download the
+  verification report. Runtime source `6c9e2bfb`, client checkout `a378368b`.
