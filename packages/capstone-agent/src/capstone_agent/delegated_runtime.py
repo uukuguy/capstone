@@ -668,16 +668,14 @@ class DelegatedRuntime:
 
     def _incremental_artifact_transfers(self, on_event, control):
         from .incremental_artifact_transfers import IncrementalArtifactTransfers
-        from .artifacts import verified_text_prefix
-        from .native_artifact_projection import retain_native_artifact
+        from .native_artifact_projection import publish_native_artifact
         def transfer(artifact, check):
             def guard():
                 check()
                 control.checkpoint()
             guard()
             if self._artifact_store is not None:
-                data = retain_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
-                prefix = verified_text_prefix(data)
+                prefix = publish_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
                 if prefix is not None:
                     artifact = {**artifact, 'verified_prefix': prefix}
             guard()
@@ -692,8 +690,7 @@ class DelegatedRuntime:
             transfers.submit(artifact)
 
     def _publish_artifact_descriptors(self, artifacts, task_id, on_event, control=None):
-        from .artifacts import verified_text_prefix
-        from .native_artifact_projection import retain_native_artifact
+        from .native_artifact_projection import publish_native_artifact
         from .pi_delegation import PiArtifactTransportUnavailable
         from .native_failure_origin import native_failure_origin
 
@@ -709,8 +706,10 @@ class DelegatedRuntime:
                     control.checkpoint()
                 if self._artifact_store is not None:
                     try:
-                        data = retain_native_artifact(self._artifact_store, self._executor, artifact)
-                        prefix = verified_text_prefix(data)
+                        prefix = publish_native_artifact(
+                            self._artifact_store, self._executor, artifact,
+                            check=control.checkpoint if control is not None else lambda: None,
+                        )
                         if prefix is not None:
                             artifact = {**artifact, 'verified_prefix': prefix}
                     except (InterruptedError, TimeoutError):

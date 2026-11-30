@@ -12,7 +12,7 @@ def recover_exited_native_deliveries(service, executor) -> int:
         return 0
     from .enterprise_context import TaskContext
     from .harness import AdmittedAttemptAnswer, terminal_payload_for_admission
-    from .native_artifact_projection import project_native_artifacts, retain_native_artifact
+    from .native_artifact_projection import project_native_artifacts, publish_native_artifact
     from .pi_delegation import PiTaskResult
     from .structural_context import AUTHORITY_REFERENCE_SOURCE, GATEWAY_OPERATION_SOURCE
     from .thread_protocol import AttemptSnapshot
@@ -56,12 +56,14 @@ def recover_exited_native_deliveries(service, executor) -> int:
                         raise OSError('durable artifact storage is unavailable')
                     for artifact in projected:
                         try:
-                            retain_native_artifact(objects, executor, artifact)
+                            prefix = publish_native_artifact(objects, executor, artifact)
                         except Exception as error:
                             logging.getLogger(__name__).warning(
                                 'Native artifact recovery failed; attempt_id=%s artifact_id=%s exception_type=%s',
                                 attempt_id, artifact['artifact_id'], type(error).__name__)
                         else:
+                            if prefix is not None:
+                                artifact = {**artifact, 'verified_prefix': prefix}
                             artifacts.append(artifact)
                     if len(artifacts) == len(projected):
                         answer, summary = result.answer, None

@@ -1,9 +1,11 @@
 """Process-scoped native files from verified child results and the Thread ledger."""
+from codecs import getincrementaldecoder
 from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import PurePosixPath
 import re
+from tempfile import TemporaryFile
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request, Response
@@ -229,6 +231,61 @@ def retain_native_artifact(objects, executor, item, *, check=lambda:None):
         if offset != len(expected):
             raise OSError('native file content verification failed')
     return data
+
+
+def _verified_stored_prefix(objects, key, item, check):
+    digest = sha256()
+    decoder = getincrementaldecoder('utf-8')()
+    prefix = bytearray()
+    size = 0
+    with closing(objects.iter_bytes(key, chunk_size=64 * 1024)) as chunks:
+        for chunk in chunks:
+            check()
+            size += len(chunk)
+            if size > item['size_bytes']:
+                raise OSError('native file content verification failed')
+            digest.update(chunk)
+            prefix.extend(chunk[:max(0, limits.product_excerpt_bytes - len(prefix))])
+            if decoder is not None:
+                try:
+                    decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    decoder = None
+    if size != item['size_bytes'] or digest.hexdigest() != item['sha256']:
+        raise OSError('native file content verification failed')
+    check()
+    if decoder is None or not prefix:
+        return None
+    try:
+        decoder.decode(b'', final=True)
+    except UnicodeDecodeError:
+        return None
+    return {'size_bytes': len(prefix), 'sha256': sha256(prefix).hexdigest()}
+
+
+def publish_native_artifact(objects, executor, item, *, check=lambda: None):
+    """Retain and verify a native product without returning its full contents."""
+    check()
+    key = artifact_object_key(item)
+    try:
+        return _verified_stored_prefix(objects, key, item, check)
+    except (KeyError, FileNotFoundError):
+        pass
+    if executor is None:
+        raise OSError('native file executor is unavailable')
+    with TemporaryFile('w+b') as staged:
+        copier = getattr(executor, 'copy_artifact', None)
+        expected = {'expected_sha256': item['sha256'], 'expected_size': item['size_bytes']}
+        if callable(copier):
+            copier(item['task_id'], item['host_artifact_id'], staged, **expected)
+        else:
+            data = executor.read_artifact(item['task_id'], item['host_artifact_id'], **expected)
+            staged.write(_verified_bytes(item, data))
+        check()
+        staged.seek(0)
+        objects.put_file(key, staged, item['media_type'])
+    check()
+    return _verified_stored_prefix(objects, key, item, check)
 
 
 def _matches_frozen_descriptor(item, expected):

@@ -36,5 +36,5 @@ def test_idle_worker_reaps_expired_attempt_without_rescanning_admission(monkeypa
     thread_worker.serve_thread_attempts(service, lambda _:None, lease_seconds=3,
         wake_event=Wake(), stop_event=stop, poll_seconds=.001, max_concurrent_attempts=capacity)
     assert expired.is_set(), 'expired attempt stayed running until a new command or snapshot read'
-    assert 1 <= len(scans) <= capacity, 'lease maintenance must not rescan admissions'
+    assert len(scans) == (1 if capacity == 1 else 0), 'lease maintenance must not rescan admissions'
     assert 2 <= len(reaps) <= 6

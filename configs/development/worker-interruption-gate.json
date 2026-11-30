@@ -26,6 +26,7 @@
     "packages/capstone-agent/src/capstone_agent/thread_work.py",
     "packages/capstone-agent/src/capstone_agent/thread_worker.py",
     "packages/capstone-agent/tests/test_attempt_failure_delivery.py",
+    "packages/capstone-agent/tests/test_artifact_transfer_recovery.py",
     "packages/capstone-agent/tests/test_continuation_file_capacity.py",
     "packages/capstone-agent/tests/test_attempt_lease_deadline.py",
     "packages/capstone-agent/tests/test_delegated_runtime.py",
@@ -42,6 +43,7 @@
     "packages/capstone-agent/tests/test_terminal_transition.py",
     "packages/capstone-agent/tests/test_thread_attempts.py",
     "packages/capstone-agent/tests/test_thread_postgres.py",
+    "packages/capstone-agent/tests/test_thread_recovery_reaper.py",
     "packages/capstone-agent/tests/test_thread_work_execution.py",
     "packages/capstone-agent/tests/test_thread_worker.py",
     "packages/capstone-agent/tests/test_worker_interruption_products.py",
@@ -57,6 +59,10 @@
     "tools/tests/test_ci_worker_interruption.py"
   ],
   "anchor_sets": [
+    [
+      "packages/capstone-agent/src/capstone_agent/native_artifact_projection.py",
+      "packages/capstone-agent/src/capstone_agent/pi_delegation.py"
+    ],
     [
       "packages/capstone-agent/src/capstone_agent/enterprise_context.py",
       "packages/capstone-agent/src/capstone_agent/thread_work.py",

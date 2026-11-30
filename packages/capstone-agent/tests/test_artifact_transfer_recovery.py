@@ -14,7 +14,7 @@ def setup_publication(monkeypatch, retain):
     from capstone_agent import native_artifact_projection as projection
     artifact = {'artifact_id': 'report'}
     monkeypatch.setattr(projection, 'project_native_artifacts', lambda *a, **kw: [artifact])
-    monkeypatch.setattr(projection, 'retain_native_artifact', retain)
+    monkeypatch.setattr(projection, 'publish_native_artifact', retain)
     runtime = DelegatedRuntime.__new__(DelegatedRuntime)
     runtime._claim = object()
     runtime._artifact_store = object()
@@ -27,11 +27,11 @@ def setup_publication(monkeypatch, retain):
 def test_publication_recovers_same_file_after_connection_loss(monkeypatch):
     attempts, events = [], []
     content = b'verified report'
-    def retain(store, executor, artifact):
+    def retain(store, executor, artifact, **kwargs):
         attempts.append(artifact)
         if len(attempts) < 3:
             raise PiArtifactTransportUnavailable('interrupted')
-        return content
+        return {"size_bytes": len(content), "sha256": sha256(content).hexdigest()}
     runtime, artifact = setup_publication(monkeypatch, retain)
     runtime._publish_artifacts(SimpleNamespace(task_id='task'),
         SimpleNamespace(parent_attempt_id='attempt', timeout_seconds=2), events.append,
@@ -49,7 +49,7 @@ def test_publication_recovers_same_file_after_connection_loss(monkeypatch):
 @pytest.mark.parametrize('error', [OSError('identity changed'), InterruptedError('cancelled')])
 def test_permanent_failure_or_user_cancel_never_publishes(monkeypatch, error):
     calls, events = [], []
-    def retain(*args):
+    def retain(*args, **kwargs):
         calls.append(1)
         raise error
     runtime, _ = setup_publication(monkeypatch, retain)
@@ -69,7 +69,7 @@ def test_permanent_failure_or_user_cancel_never_publishes(monkeypatch, error):
 
 def test_user_can_cancel_during_transfer_recovery(monkeypatch):
     events = []
-    def retain(*args):
+    def retain(*args, **kwargs):
         raise PiArtifactTransportUnavailable('interrupted')
     runtime, _ = setup_publication(monkeypatch, retain)
     def cancel():

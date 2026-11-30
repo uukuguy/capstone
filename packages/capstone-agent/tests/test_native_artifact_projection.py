@@ -64,6 +64,38 @@ def claim():
             binding=SimpleNamespace(work_id='work_files', thread_id='thr_files')))
 
 
+@pytest.mark.parametrize('payload', ['例子'.encode(), b'first\xff', b''])
+def test_native_publication_streams_and_reuses_verified_object(payload):
+    from capstone_agent.artifacts import MemoryObjectStore, verified_text_prefix
+    from capstone_agent.native_artifact_projection import publish_native_artifact
+
+    class Store(MemoryObjectStore):
+        def get(self, *args):
+            pytest.fail('publication must not read a whole object')
+
+        def iter_bytes(self, key, *, chunk_size):
+            yield from super().iter_bytes(key, chunk_size=1)
+
+    calls = []
+
+    def copy(task, artifact, target, **expected):
+        calls.append((task, artifact, expected))
+        target.write(payload)
+
+    objects = Store()
+    executor = SimpleNamespace(copy_artifact=copy)
+    item = dict(thread_id='thread', attempt_id='attempt', artifact_id='artifact',
+                size_bytes=len(payload), sha256=sha256(payload).hexdigest(), task_id='task',
+                host_artifact_id='host', media_type='text/plain')
+    assert publish_native_artifact(objects, executor, item) == verified_text_prefix(payload)
+    assert publish_native_artifact(objects, None, item) == verified_text_prefix(payload)
+    assert calls == [('task', 'host', {'expected_sha256': item['sha256'], 'expected_size': len(payload)})]
+    objects.contents[next(iter(objects.contents))] = payload + b'corruption'
+    with pytest.raises(OSError, match='verification failed'):
+        publish_native_artifact(objects, executor, item)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize('change,accepted', [({}, True), ({'saved_at': 'saved'}, True),
     ({'saved_at': 'changed'}, False), ({'sha256': 'changed'}, False),
     ({'attempt_id': 'foreign'}, False), ({'reference': 'changed'}, False)])
