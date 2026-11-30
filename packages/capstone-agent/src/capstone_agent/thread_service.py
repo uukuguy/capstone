@@ -4323,20 +4323,24 @@ class PostgresThreadService(NativeExecutionOwner):
                 if cursor is None:
                     raise ThreadNotFound(before)
             rows = connection.execute(
-                """SELECT thread_id, model_id, implementation_family, created_at, archived, last_event_seq, minimum_protocol_version, session_title, session_type,
-                   CASE WHEN last_event_seq = 0 THEN created_at ELSE
-                     (SELECT occurred_at FROM capstone_thread_events
-                      WHERE thread_id = capstone_threads.thread_id AND event_seq = capstone_threads.last_event_seq)
-                   END AS updated_at
-                   FROM capstone_threads WHERE archived = %s AND workspace_name = %s
-                   AND (%s::timestamptz IS NULL OR (created_at, thread_id) < (%s, %s))
-                   ORDER BY created_at DESC, thread_id DESC LIMIT %s""",
+                """SELECT t.thread_id, model_id, implementation_family, created_at, archived, last_event_seq, minimum_protocol_version, session_title, session_type,
+                   CASE WHEN last_event_seq = 0 THEN created_at ELSE e.occurred_at END AS updated_at,
+                   (session_title->>'source' = 'user' OR
+                    (e.event_type = 'session_title_changed' AND e.payload->>'naming_method' = 'completed_topic_source'
+                     AND e.payload->'session_title' = session_title)) AS title_current
+                   FROM capstone_threads t LEFT JOIN capstone_thread_events e
+                     ON e.thread_id=t.thread_id AND e.event_seq=t.last_event_seq
+                   WHERE archived = %s AND workspace_name = %s
+                   AND (%s::timestamptz IS NULL OR (created_at, t.thread_id) < (%s, %s))
+                   ORDER BY created_at DESC, t.thread_id DESC LIMIT %s""",
                 (archived, name, None if cursor is None else cursor["created_at"],
                  None if cursor is None else cursor["created_at"],
                  None if cursor is None else cursor["thread_id"], limit + 1),
             ).fetchall()
         from .session_title_backfill import ensure_session_title
         for row in rows[:limit]:
+            if row["title_current"]:
+                continue
             saved = ensure_session_title(self, row['thread_id'])
             if saved is not None:
                 row['session_title'] = None if saved.session_title is None else saved.session_title.to_document()
@@ -4345,7 +4349,7 @@ class PostgresThreadService(NativeExecutionOwner):
                     event = next((event for event in page.events if event.event_seq == saved.last_event_seq), None)
                     row['updated_at'] = None if event is None else event.occurred_at
                 row['last_event_seq'] = saved.last_event_seq
-        descriptors = [{**{key: value for key, value in row.items() if key != 'minimum_protocol_version' or value == 2},
+        descriptors = [{**{key: value for key, value in row.items() if key != 'title_current' and (key != 'minimum_protocol_version' or value == 2)},
                         "created_at": row["created_at"].isoformat(),
                         "updated_at": _timestamp(row['updated_at']) if row['updated_at'] is not None else None} for row in rows]
         return thread_list_page(descriptors, limit)

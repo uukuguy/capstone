@@ -122,7 +122,7 @@ def test_failed_delivery_and_active_case_do_not_replace_completed_source():
     assert service.snapshot('thr_case_title').session_title.text == '分析实际完成的负荷情景'
 
 
-def test_postgres_backfills_only_returned_page_and_preserves_protocol(postgres_thread_service):
+def test_postgres_backfills_only_returned_page_and_preserves_protocol(postgres_thread_service, monkeypatch):
     service, thread_id = postgres_thread_service
     other = thread_id + '_older'
     service.create_thread(_snapshot(thread_id))
@@ -138,6 +138,11 @@ def test_postgres_backfills_only_returned_page_and_preserves_protocol(postgres_t
         assert first['threads'][0]['thread_id'] == thread_id
         assert first['threads'][0]['session_title']['text'] == '最新页面中的专业分析'
         assert 'minimum_protocol_version' not in first['threads'][0]
+        with monkeypatch.context() as patch:
+            def unexpected_backfill(*args):
+                raise AssertionError('current title must use the page query')
+            patch.setattr('capstone_agent.session_title_backfill.ensure_session_title', unexpected_backfill)
+            assert service.list_threads(limit=1) == first
         with service._connect() as connection:
             row = connection.execute('SELECT session_title FROM capstone_threads WHERE thread_id=%s', (other,)).fetchone()
             assert row['session_title'] is None
