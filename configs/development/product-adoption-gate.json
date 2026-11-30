@@ -4,6 +4,8 @@
   "report_anchors": ["packages/capstone-agent/src/capstone_agent/artifacts.py",
                      "packages/capstone-agent/tests/test_artifacts.py"],
   "source_anchors": ["packages/capstone-agent/src/capstone_agent/product_series_source.py"],
+  "stream_anchors": ["packages/capstone-agent/src/capstone_agent/artifacts.py",
+                     "packages/capstone-agent/tests/test_product_series_streaming.py"],
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/product_series_service.py"
   ],

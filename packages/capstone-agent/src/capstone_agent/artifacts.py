@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryFile
 from typing import BinaryIO, Protocol
@@ -50,7 +51,7 @@ class ObjectStore(Protocol):
 
     def get_range(self, key: str, *, offset: int, length: int) -> bytes: ...
 
-    def iter_bytes(self, key: str, *, chunk_size: int): ...
+    def iter_bytes(self, key: str, *, chunk_size: int) -> Iterator[bytes]: ...
 
 
 class MemoryObjectStore:
@@ -75,7 +76,7 @@ class MemoryObjectStore:
         end = _range_end(offset, length)
         return _exact_range(self.contents[key][offset:end + 1], length)
 
-    def iter_bytes(self, key: str, *, chunk_size: int):
+    def iter_bytes(self, key: str, *, chunk_size: int) -> Iterator[bytes]:
         if type(chunk_size) is not int or chunk_size < 1:
             raise ValueError('invalid object chunk size')
         content = self.contents[key]
@@ -124,7 +125,7 @@ class S3ObjectStore:
         finally:
             body.close()
 
-    def iter_bytes(self, key: str, *, chunk_size: int):
+    def iter_bytes(self, key: str, *, chunk_size: int) -> Iterator[bytes]:
         if type(chunk_size) is not int or chunk_size < 1:
             raise ValueError('invalid object chunk size')
         from botocore.exceptions import ClientError
@@ -166,7 +167,7 @@ class GCSObjectStore:
         end = _range_end(offset, length)
         return _exact_range(self.bucket.blob(key).download_as_bytes(start=offset, end=end, raw_download=True), length)
 
-    def iter_bytes(self, key: str, *, chunk_size: int):
+    def iter_bytes(self, key: str, *, chunk_size: int) -> Iterator[bytes]:
         if type(chunk_size) is not int or chunk_size < 1:
             raise ValueError('invalid object chunk size')
         from google.api_core.exceptions import NotFound, GoogleAPIError
@@ -176,6 +177,8 @@ class GCSObjectStore:
             # Pin a generation across all ranged reads to prevent mixed revisions.
             with blob.open('rb', chunk_size=chunk_size) as stream:
                 while chunk := stream.read(chunk_size):
+                    if not isinstance(chunk, bytes):
+                        raise OSError('retained object storage returned non-binary data')
                     yield chunk
         except NotFound:
             raise FileNotFoundError('retained object unavailable') from None
