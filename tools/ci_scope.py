@@ -401,7 +401,7 @@ def _app_path(path: str) -> bool:
     return (path.startswith(('packages/capstone-app/src/', 'packages/capstone-app/public/'))
             and location.suffix in {'.ts', '.tsx', '.css', '.json', '.svg', '.png', '.html', '.woff2'}
             or path in {'packages/capstone-app/' + name for name in
-                        ('package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json',
+                        ('package.json', 'package-lock.json', 'pnpm-lock.yaml', 'vite.config.ts', 'tsconfig.json',
                          'tsconfig.app.json', 'tsconfig.node.json', 'index.html')})
 
 
