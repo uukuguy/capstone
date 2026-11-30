@@ -219,9 +219,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 4. **运行时高频开销与静默逻辑缺陷**
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
    - PR #358 合入 dev `edd8aaff`。同一中继的活动租约共享一个监视线程，按最早到期时间等待，授权轮换会唤醒监视线程。
-   - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
+   - Native Pi 存储在实例锁内遍历整个收据目录计算占用。dev `8eb91f0b` 上，在临时目录反复覆盖同一份 2 字节观测记录，每组 7 次。预置文件数为 0、1,000、4,000 时，中位写入耗时分别为 0.545、6.128、30.000 毫秒。此项保留待修。基线样本见本机 `runs/review-remediation-20261130/storage-scan-baseline.json`。
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
-   - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
+   - Worker 槽位异常已由 `593bc574` 记录类型，并在同批完成后统一退避。dev `8eb91f0b` 复跑 `test_thread_worker_capacity.py` 共 10 项通过，覆盖并行执行、空闲等待、锁竞争后的重试及异常类型可见性。唤醒后仍会按空闲槽位数提交领取操作；高并发下的数据库开销待测量。
    - Thread worker 准备失败路径已复核至 dev `f003cad0`。调用方传入错误码及原异常，`_preparation_failure` 统一构造并提交包含回答、阶段及错误来源的终态记录。原评审所指的未使用局部 payload 已移除。
    - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。
    - Kernel 的 `_safe_failure()` 已在 `e8e94921` 删除重复分支。dev `f003cad0` 保留单一返回路径，公开错误使用异常类型和固定说明。
