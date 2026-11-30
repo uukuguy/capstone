@@ -249,7 +249,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #499 已合入 dev（`005e8b24`）。正常 SSE 轮询只读取协议版本和游标，追平后跳过事件页查询，压缩后仍可返回重同步快照。64 项 PostgreSQL Thread 测试通过。同库交替运行新旧方法各 300 次，空闲轮询中位耗时从 0.132 ms 降至 0.070 ms。local-dev 的 4 路并发有限请求和单连接 follow 推送通过。证据见本机 `runs/review-remediation-20261130/pr499-idle-bench.json`、`pr499-live-sse.json` 和 `pr499-live-sse-follow.json`。云端负载仍需实测。
    - PR #501 已合入 dev（`41135249`）。PostgreSQL 测试确认首次记录心跳延迟后，随后三次快照读取保留 Thread 和 Attempt 行版本及事件序号，原执行者仍可结算。标题回填测试确认锁竞争时读取可返回，首次回填后再次读取保留行版本。local-dev 另对标题已确认的真实会话连续读取 40 次，行版本和事件序号均保持。证据见 `runs/review-remediation-20261130/pr499-settled-snapshot-writes.json`。
    - PR #447 使已同步的模型工作区可以在写事务持有 Thread 行锁时读取，迁移和修复仍加锁重读。PR #448 使会话列表直接读取用户标题和最近命名事件已确认的自动标题，其他记录仍可触发逐行回填。两个改动已合入 dev，联合数据库检查 243 项通过。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
-   - `packages/capstone-control/src/capstone_control/service.py:135` 与 `mission.py:273`：`goal['_operations'][operation_id]['receipt']` 持久化完整聚合投影导致 JSONB $O(N^2)$ 膨胀（应拆独立幂等表），且 `capstone_control_goals` 缺少状态与任务复合索引。
+   - PR #471（dev `e0a7aefe`）已将幂等回执从活跃聚合迁至独立表，保留原回执的精确重放。迁移及真实 Mission 重放证据见下文。独立表保存历史完整回执，其长期存储成本仍待测量。
+   - PR #507 合入 dev `14f5c278`。活跃队列使用固定状态谓词和部分索引。152 项定向检查和 macOS 门禁通过，覆盖分页、工作区及 Mission 筛选。在临时 PostgreSQL 14 中，含 20,000 个已结算 Goal 和 128 个活跃 Goal 的样本里，通用预备语句直接从新索引读取 128 个活跃 Goal。原查询过滤了 20,000 条记录。样本计划见本机 `runs/review-remediation-20261130/dev-6b60b230-control-active-prepared.log` 与 `runs/review-remediation-20261130/control-active-list-implementation-plan.log`。
 2. **GB 级企业资源剩余三道坎**
    - `packages/capstone-agent/src/capstone_agent/thread_resources.py:282-284`：`POST /complete` 在单次 HTTP 请求内串行重新下载全部分块；`ObjectStore.put` 缺少流式/multipart 上传，产物路径将最高 64 MiB 整块加载进内存。
    - `packages/capstone-agent/src/capstone_agent/native_resource_staging.py:15-126` & `packages/capstone-agent/src/capstone_agent/pi_delegation.py:954-959`：持全局 `self.lock` 拼装多 GB 分块且按 `size_bytes * 3` 预留空间；`pi_delegation.py` 硬编码校验 `CHUNK_BYTES = 4 MiB`，调大 `upload_chunk_bytes` 会抛出 `ValueError('resource staging receipt mismatch')`。
@@ -295,7 +296,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 2. **容器、CI 与静态规范加固**
    - PR #480 已为托管与试用 App 加入 CSP 的 base-uri、object-src 和 frame-ancestors 限制，两个配置均在 Caddy 容器验证健康及静态响应。PR #481 锁定托管 App 两阶段镜像摘要，并随独立源码导出选定版本的容量配置。实际镜像中 Caddy 以 UID 65534 提供首页与健康接口。Native Pi 与后端镜像的权限及瘦身需按各自职责继续核查；Cloud Run 部署示例另行复核。
    - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
-   - 引入 Ruff（Python）与 Biome/ESLint（TS/JS）消除半压缩单行风格；`make check-types` 补充 `pyrightconfig.validation.json`，并分批清理 `pandapower-application` 既有的 144 项 Pyright 错误。
+   - PR #506 合入 dev `5fcee94c`。独立的 `make check-types-validation` 从 29 项错误降至零。新增定向 macOS 门禁，覆盖 M11 矩阵、真实 pandapower 与 PyPSA Authority 场景和治理检查。本机两项 M5 生命周期回归通过。其他 Python 类型问题和 Ruff、Biome/ESLint 治理仍待核查。
 3. **测试质量与既有基线债**
    - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
    - dev `429fa121` 使用独立 PostgreSQL 16 运行完整 `test_thread_postgres.py`，64 项通过，耗时 8.70 秒，覆盖并发认领与结束执行的锁序用例。记录见 `runs/review-remediation-20261130/thread-postgres-429fa121.log`。
