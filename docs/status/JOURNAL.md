@@ -8841,3 +8841,6 @@ check passed. No CI, integration or remote deployment performed.
 - 20:47 调试证据导出拆分创建和读取，通过本机定向检查 [1b134b3b]
 - 20:56 PR #522 通过 macOS 调试门禁并合入 dev [346800ef]
 - 20:58 本地调试证据保存、两种回读和摘要验收通过 [346800ef]
+- 21:07 Debug 与 Native 类型错误归零，303 项定向检查通过 [83ec2e74]
+- 21:10 PR #524 通过 macOS 调试门禁并合入 dev [23042f1b]
+- 21:12 Linux 进程身份校验与调试证据回读通过 [23042f1b]
