@@ -54,6 +54,8 @@ def test_thin_context_has_a_focused_dev_gate():
         'src/capstone_agent/general_pi_executor.py', 'src/capstone_agent/resources/general-sdk.mjs',
         'tests/general-sdk-capacity.test.mjs', 'tests/test_general_pi_executor.py')]
     assert classify_changes(material_paths) == 'thin-context'
+    assert classify_changes(['packages/capstone-agent/src/capstone_agent/general_pi_storage.py',
+                             'packages/capstone-agent/tests/test_native_graph_context.py']) == 'thin-context'
 
     paths = [
         'compose.yaml',
