@@ -15,6 +15,10 @@
 
 ### Goal 恢复后采用新窗口和分母
 
+在 local-dev `6d0483c8` 复跑后，Goal 会话 `thr_406ecdc808fc38c76a90` 在首次派发后暂停。独立补充指令完成时派发计数仍为 1。显式恢复后，计划更新到第 2 版，两次派发后达到 `completed`。三个文件下载摘要均一致，独立复算均值 20 MW、覆盖率 75%。合成验收指令没有指定年份，模型在合成文件中采用 2025 年，此次只核对月日、分母、数值与流程，不用于验收全国实测窗口。
+
+同版本的 Mission `goal_181ded5cf3948b7e505e86ed5b0c1eb6` 显式恢复后先接收缺少原文的文件，随后改派任务。第二份 9,310 字节 Markdown 包含来源事件 `evt_194e5f6b1b0d5307` 的人工决定，独立回读确认引用中的双空格与换行，原文摘要与委派记录一致。Mission 在修订 35 达到 `delivered`。旧验收脚本因读取当前投影中没有的 `authority_source` 字段在结题后退出，已通过现行委派绑定和交付产品字段独立核实。复核回执位于本机 `runs/review-remediation-20261130/dev-6d0483c8/`。
+
 local-dev `a90606b9` 的新会话 `thr_643a47ea1275af440348` 使用合成样本。Goal 在第二条 Instruction 后进入 `paused`。操作员用独立指令将窗口从 11 月 1 日改为 11 月 2 日 00:00–01:00，确认均值只计有效样本。独立指令完成时 Goal 仍暂停，派发计数保持为 2。显式恢复后，Goal 从计划第 1 版调整至第 3 版，累计派发 6 次并达到 `completed`。
 
 从服务端下载的 CSV 有 4 个 15 分钟点位，功率依次为 12、空值、18、30 MW。按 3 个有效样本复算均值为 20 MW，按全部 4 个点位复算覆盖率为 75%，与报告一致。暂停、独立指令、恢复回执和交付物保存在本机 `runs/review-remediation-20261130/dev-a90606b9/fresh-goal/`。
@@ -252,15 +256,15 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #471（dev `e0a7aefe`）已将幂等回执从活跃聚合迁至独立表，保留原回执的精确重放。迁移及真实 Mission 重放证据见下文。独立表保存历史完整回执，其长期存储成本仍待测量。
    - PR #507 合入 dev `14f5c278`。活跃队列使用固定状态谓词和部分索引。152 项定向检查和 macOS 门禁通过，覆盖分页、工作区及 Mission 筛选。在临时 PostgreSQL 14 中，含 20,000 个已结算 Goal 和 128 个活跃 Goal 的样本里，通用预备语句直接从新索引读取 128 个活跃 Goal。原查询过滤了 20,000 条记录。样本计划见本机 `runs/review-remediation-20261130/dev-6b60b230-control-active-prepared.log` 与 `runs/review-remediation-20261130/control-active-list-implementation-plan.log`。
 2. **GB 级企业资源剩余三道坎**
-   - `packages/capstone-agent/src/capstone_agent/thread_resources.py:282-284`：`POST /complete` 在单次 HTTP 请求内串行重新下载全部分块；`ObjectStore.put` 缺少流式/multipart 上传，产物路径将最高 64 MiB 整块加载进内存。
-   - `packages/capstone-agent/src/capstone_agent/native_resource_staging.py:15-126` & `packages/capstone-agent/src/capstone_agent/pi_delegation.py:954-959`：持全局 `self.lock` 拼装多 GB 分块且按 `size_bytes * 3` 预留空间；`pi_delegation.py` 硬编码校验 `CHUNK_BYTES = 4 MiB`，调大 `upload_chunk_bytes` 会抛出 `ValueError('resource staging receipt mismatch')`。
+   - `POST /complete` 仍在单次请求内串行读取分块以校验全文件摘要。正式报告已通过临时文件和 `ObjectStore.put_file` 写入，S3 调用 `upload_fileobj`，GCS 调用 `upload_from_file`。Native 产物整文件读写和同步完成接口仍待处理。
+   - PR #454、#456 至 #460 已改为按任务加锁拼装，并按服务端回执的分块尺寸续传。当前三倍磁盘预留对应可恢复的分块、拼装文件和执行副本，峰值实测与清理结果见下文。
    - `packages/capstone-agent/src/capstone_agent/thread_materials.py:304-310` & `thread_products.py:337-386`：最高 8 MiB / 64 MiB 的过渡期全文件 `content_base64` 载荷仍在线运行。
 3. **Prompt 注入边界薄弱**
    - 历史产品上下文已在 PR #476 合入 dev（`34e53280`）。`thread_products.render_product_context` 每次渲染生成 128 位随机标记，包围来源元数据、正文及不可用提示。临时 PostgreSQL 上 27 项产品测试通过。在 local-dev 的 API 镜像中连续渲染两次，起止标记各自配对，两次标记不同。MCP 指引和网关结果另行核查。
    - 网关服务指引及 Provider 声明已由 PR #478 合入 dev（`aa97d23a`）。两类正文各有独立的配对标记。固定版本 Pi SDK 的最终系统提示词测试覆盖已准入声明的边界和未授权声明的过滤。
    - 网关查询结果已由 PR #479 合入 dev（`6f72a762`）。模型请求为直接网关工具的结果正文添加配对标记，原始结果保留在宿主回执和引用读取路径。89 项本地测试通过，覆盖上下文预算、SDK 事件与原文回读。local-dev 从该提交重建，API 与 worker 镜像为 `ba64c320d6f4`。
 4. **运行时高频开销与静默逻辑缺陷**
-   - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
+   - PR #355 已把 `acquire_async` 的轮询改为可唤醒等待。现行异步路径在队列锁外调用回执观察者，锁内仅登记等候者、分配或释放租约。
    - PR #358 合入 dev `edd8aaff`。同一中继的活动租约共享一个监视线程，按最早到期时间等待，授权轮换会唤醒监视线程。
    - Native Pi 存储在实例锁内遍历整个收据目录计算占用。dev `8eb91f0b` 上，在临时目录反复覆盖同一份 2 字节观测记录，每组 7 次。预置文件数为 0、1,000、4,000 时，中位写入耗时分别为 0.545、6.128、30.000 毫秒。PR #401（dev `7d892ee7`）复用未变化的不可变目录计数，目录变化时重新统计。4,000 个文件的首笔写入为 12.378 毫秒，7 次中位数为 0.363 毫秒。55 项定向测试通过。修复样本见同目录 `storage-scan-sealed.json`。基线样本见本机 `runs/review-remediation-20261130/storage-scan-baseline.json`。
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。

@@ -8814,3 +8814,5 @@ check passed. No CI, integration or remote deployment performed.
 - 18:56 恢复测试替身返回实际字节，发布前缀摘要检查和 140 项 Python 门禁通过 [02d26961]
 - 18:58 PR #511 对象存储和发布恢复通过 macOS 门禁并合入 [6d0483c8]
 - 19:02 local-dev 规范重建就绪，API 与三类 worker 镜像一致 [6d0483c8]
+- 19:07 Goal 显式恢复后完成，回读文件并独立复算 20 MW 与 75% [6d0483c8]
+- 19:10 Mission 改派后交付，核对决定原文与子任务文件摘要 [6d0483c8]
