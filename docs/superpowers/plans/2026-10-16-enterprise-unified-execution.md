@@ -1451,3 +1451,17 @@ into the Debug preparation request.
 - [x] Run the focused gate and verify the merged local deployment.
   Merge `046c8472` passed the macOS diagnostic gate. The deployed GET and POST
   both identified the existing archive, and repeated GETs preserved the inventory.
+
+### 2026-11-30 Global network policy authorization
+
+Owner capstone-agent and capstone-app. Branch
+`fix/hosted-network-policy-authorization` targets dev. An open hosted
+workbench may read the active egress policy. Its global policy changes
+require an operator credential. The existing local manual switch stays
+available.
+
+- [x] Report whether the caller may change the policy. Reject unauthorized
+  writes before reading the body or contacting the executor.
+- [x] Display the backend-confirmed state and disable mutation when the
+  caller lacks permission.
+- [ ] Pass the public access gate and verify the installed local entry point.

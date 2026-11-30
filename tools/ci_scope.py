@@ -1152,6 +1152,13 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                                                   agent + 'tests/test_debug_command_access.py',
                                                   '.github/workflows/verify.yml', 'tools/ci_scope.py'}:
         return 'demo-access'
+    hosted_network_policy = {source + 'host_api.py', source + 'network_policy_http.py',
+                             agent + 'tests/test_network_policy_http.py'}
+    if hosted_network_policy.issubset(paths) and all(
+            path in hosted_network_policy | {'.github/workflows/verify.yml', 'tools/ci_scope.py',
+                'packages/capstone-app/src/NetworkAccessLamp.tsx', 'packages/capstone-app/src/NetworkAccessLamp.test.tsx'}
+            or _control_path(path) for path in paths):
+        return 'demo-access'
     header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
     hosted_image_paths = {'packages/capstone-app/Dockerfile', 'tools/tests/test_dev_trial_deployment.py'}
     if hosted_image_paths <= set(paths) <= hosted_image_paths | {

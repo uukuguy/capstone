@@ -830,8 +830,12 @@ def create_host_app(
                     **({'data_gateway': identity} if identity is not None else {})}
 
         from .network_policy_http import register_network_policy_routes
+        def can_change_network_policy(request):
+            return (request.state.product_actor == 'operator:authenticated'
+                    or os.environ.get('CAPSTONE_DEPLOYMENT_STAGE', 'local') == 'local')
+
         register_network_policy_routes(app, executor_provider=lambda: native_artifact_executor,
-                                       authorize=require_private_thread)
+                                       authorize=require_private_thread, can_change=can_change_network_policy)
         from .managed_resource_http import register_managed_resource_routes
         register_managed_resource_routes(app, executor_provider=lambda: native_artifact_executor,
                                          authorize=require_private_thread)
