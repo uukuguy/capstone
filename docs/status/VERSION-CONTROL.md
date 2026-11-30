@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| historical-product-reference | 7507e47d | main | 历史产物引用 | macOS 产物引用门禁通过 | 已接纳的历史选取保存为固定资源版本；来源失效后可按摘要回读。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | thread-material-reference | 26c16e82 | main | Thread 材料不可变引用 | macOS 门禁和真实续行文件回读通过 | 新提交保存固定材料版本引用；续行按引用读取材料。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | deferred-resource-verification | 970ccb60 | main | 大文件后台校验 | macOS 门禁通过，local-dev 超过 1 GiB 上传回读通过 | 客户端持原上传身份等待持久校验，worker 续租后发布资源版本。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
 | native-stream-publication | 4e97b5af | main | Native 产物分块发布 | macOS 定向门禁通过，候选 MinIO 回读成功 | 增量、终态与退出恢复沿同一分块写入和回读路径发布产物。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
@@ -1873,7 +1874,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| thread-material-reference | 当前本机构建来源 | dev | Thread 接纳固定材料版本；Native 续行按引用读取 | 真实 Native 续行读取并交付原始字节。 |
+| historical-product-reference | 当前本机构建来源 | dev | 固定选取内容和版本；Native 通过资源读取历史内容 | macOS 产物引用门禁和本地重建通过。 |
+| thread-material-reference | 已验收研发里程碑 | dev | Thread 接纳固定材料版本；Native 续行按引用读取 | 真实 Native 续行读取并交付原始字节。 |
 | deferred-resource-verification | 已验收研发里程碑 | dev | 完成请求登记持久校验；独立 worker 校验并发布资源版本 | 超过 1 GiB 实测通过，前 128 分块续传确认。 |
 | native-stream-publication | 已验收研发里程碑 | dev | 产物按块下载并校验摘要；对象存储按块回读并计算文本前缀 | macOS 定向门禁通过。 |
 | harness-storage-contracts | 当前研发与本机构建来源 | dev | Harness 执行及 pandapower 结果恢复定向类型检查；对象存储读取保持二进制边界 | PR #509 至 #511 的 macOS 门禁通过。 |
@@ -2149,6 +2151,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 520 | 历史产物引用 | feat/historical-product-resource-references | dev | MERGED | 合入 7507e47d。产物引用 macOS 门禁通过。 |
 | 518 | Thread 材料不可变引用 | feat/thread-material-references | dev | MERGED | 合入 26c16e82。macOS 门禁通过；真实续行回读摘要一致。 |
 | 516 | 上传完成后台校验 | feat/resource-upload-verification | dev | MERGED | 合入 970ccb60。延期回执、取消和旧接口通过定向门禁。 |
 | 514 | Native 产物分块发布 | perf/native-artifact-stream-publication | dev | MERGED | 合入 4e97b5af。分块发布与退出恢复通过 macOS 门禁，候选 MinIO 验证通过。 |
@@ -2649,7 +2652,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `26c16e82` | API 和 worker 镜像 9943f3d0c4af | 规范重建就绪，真实 Native 续行材料回读通过。 |
+| local-dev | 后端构建 `7507e47d` | API 和 worker 镜像 b46740a55d85 | 规范重建就绪，历史产物引用通过 macOS 产物引用门禁。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |

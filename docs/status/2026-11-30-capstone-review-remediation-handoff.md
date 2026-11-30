@@ -261,7 +261,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - PR #514 已合入 dev `4e97b5af`。Native 增量发布、终态发布和 worker 退出恢复走临时文件上传，分块复验已保存对象并提取文本前缀。普通下载及既有字节接口仍可按其原契约读取。候选代码经本机 MinIO 发布和复读 64 MiB 合成文件，完整摘要及 128 KiB 前缀摘要一致。本机定向门禁通过 864 项 Python 和 224 项 App 检查，macOS 门禁通过。证据在 `runs/review-remediation-20261130/pr514-minio-candidate.json`。
    - 合入后 local-dev 规范重建，API 与三类 worker 使用同一镜像 `a130960f82e7`。安装后的正式代码再次通过 64 MiB MinIO 发布和复读。真实会话 `thr_284248e469d95d236779` 完成 Native 指令，下载的 52 字节合成 Markdown 与预期逐字节一致，文件和前缀摘要均为 `4768ceba72c38176a16584b0ab8e36983e09383f4fe3adbf6a90507ae7c203b8`。本机回执见 `runs/review-remediation-20261130/pr514-live-publication/verified.json`。
    - PR #454、#456 至 #460 已改为按任务加锁拼装，并按服务端回执的分块尺寸续传。当前三倍磁盘预留对应可恢复的分块、拼装文件和执行副本，峰值实测与清理结果见下文。
-   - `packages/capstone-agent/src/capstone_agent/thread_materials.py:304-310` & `thread_products.py:337-386`：最高 8 MiB / 64 MiB 的过渡期全文件 `content_base64` 载荷仍在线运行。
+   - PR #518 和 #520 已将新接纳的上传材料与非空历史选取迁至版本化资源引用。旧执行快照仍可重放。产物解析接口继续为旧客户端提供 JSON Base64 响应，App 预览请求使用二进制响应。兼容接口与新指令快照使用不同契约。
 3. **Prompt 注入边界薄弱**
    - 历史产品上下文已在 PR #476 合入 dev（`34e53280`）。`thread_products.render_product_context` 每次渲染生成 128 位随机标记，包围来源元数据、正文及不可用提示。临时 PostgreSQL 上 27 项产品测试通过。在 local-dev 的 API 镜像中连续渲染两次，起止标记各自配对，两次标记不同。MCP 指引和网关结果另行核查。
    - 网关服务指引及 Provider 声明已由 PR #478 合入 dev（`aa97d23a`）。两类正文各有独立的配对标记。固定版本 Pi SDK 的最终系统提示词测试覆盖已准入声明的边界和未授权声明的过滤。
@@ -342,7 +342,13 @@ PR #496 与 #497 已合入 dev（`975039d8`、`a03a5344`）。新发布的 UTF-8
 
 PR #518 合入 dev `26c16e82`。新接纳的 Thread 上传材料保存不可变版本引用，已保存的旧版内嵌材料仍可读取。209 项本机定向检查通过，1 项按条件跳过。macOS 门禁通过，耗时 5 分 17 秒。
 
-local-dev 从合并提交重建后，真实 Native 会话 `thr_3ab4b16095fd256c662f` 在同一 Work 续行时读取合成材料，交付文件的 59 字节和 SHA-256 与上传回执一致。产物接口返回两条同一 artifact ID 的记录，两条下载均校验通过。本机回执为 `runs/review-remediation-20261130/pr518-live-material/verified.json`。显式选择历史产物的内嵌字节路径仍待处理。
+local-dev 从合并提交重建后，真实 Native 会话 `thr_3ab4b16095fd256c662f` 在同一 Work 续行时读取合成材料，交付文件的 59 字节和 SHA-256 与上传回执一致。产物接口返回同一 artifact ID 的运行中快照和完成记录，两条下载均校验通过。本机回执为 `runs/review-remediation-20261130/pr518-live-material/verified.json`。
+
+PR #520 合入 dev `7507e47d`。显式选取的非空历史内容保存到 Thread 私有对象存储，新快照保留资源版本、摘要和选取来源。已接纳的段落和历史文件在原来源不可读后仍可回读。独立 PostgreSQL 本机门禁通过 349 项后端、69 项 App 检查及 App 类型检查，macOS 门禁通过。
+
+local-dev 从该合并提交规范重建，API 与三类 worker 的镜像均为 `b46740a55d85`。新的真实 Goal `thr_c55b7146991ed8c6a0cd` 暂停后，操作员发独立指令，从另一 Work 显式选取合成 CSV。下载的副本和源文件逐字节一致。PostgreSQL 快照中内嵌材料数为 0，来源和资源清单的摘要匹配。回执见 `runs/review-remediation-20261130/pr520-live-goal/ledger.json`。
+
+显式恢复后，原 Goal 在第三次派工后达到 `completed`。下载报告引用确认后的切片，两个合成测点 12 MW 和 30 MW 的均值为 21 MW。报告下载摘要与发布记录一致。终态和验收回执位于同一目录的 `settlement.json` 和 `verified.json`。
 
 ### Mission 人工核对后完整交付
 
