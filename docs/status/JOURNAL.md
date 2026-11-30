@@ -8867,3 +8867,4 @@ check passed. No CI, integration or remote deployment performed.
 - 安装镜像通过 Goal 归档排除及同一命令恢复验证 [8fd70e15]
 - 删除竞态只影响原 Goal 候选，续行扫描继续处理下一条 [880955bc]
 - 安装镜像通过两种 Goal 候选删除竞态测试 [880955bc]
+- Native 组合工具依据已发布网关目录开放，防止名称前缀扩大授权 [9461ba28]
