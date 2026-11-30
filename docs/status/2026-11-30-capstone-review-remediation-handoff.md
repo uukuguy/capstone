@@ -253,7 +253,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capstone-agent/src/capstone_agent/native_resource_staging.py:15-126` & `packages/capstone-agent/src/capstone_agent/pi_delegation.py:954-959`：持全局 `self.lock` 拼装多 GB 分块且按 `size_bytes * 3` 预留空间；`pi_delegation.py` 硬编码校验 `CHUNK_BYTES = 4 MiB`，调大 `upload_chunk_bytes` 会抛出 `ValueError('resource staging receipt mismatch')`。
    - `packages/capstone-agent/src/capstone_agent/thread_materials.py:304-310` & `thread_products.py:337-386`：最高 8 MiB / 64 MiB 的过渡期全文件 `content_base64` 载荷仍在线运行。
 3. **Prompt 注入边界薄弱**
-   - `packages/capstone-agent/src/capstone_agent/thread_products.py:484`：`BEGIN/END HISTORICAL PRODUCT DATA` 定界符无转义、无随机 nonce。
+   - 历史产品上下文已在 PR #476 合入 dev（`34e53280`）。`thread_products.render_product_context` 每次渲染生成 128 位随机标记，包围来源元数据、正文及不可用提示。临时 PostgreSQL 上 27 项产品测试通过。在 local-dev 的 API 镜像中连续渲染两次，起止标记各自配对，两次标记不同。MCP 指引和网关结果另行核查。
    - `packages/capstone-agent/src/capstone_agent/general_pi_server.py:1804-1834`：远端 MCP 的 `instructions`（16 KiB）与 `provider_guidance`（1 MiB）未经边界封装直接拼入 `contextFiles`。
    - `packages/capstone-agent/src/capstone_agent/resources/general-data-gateway.mjs:162-174`：直接透传未封装的 `result_json`。
 4. **运行时高频开销与静默逻辑缺陷**

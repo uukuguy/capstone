@@ -1562,7 +1562,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| native-resource-staging | 306e820b | main | 大文件续传与并发暂存 | dev 29 项测试通过，local-dev API 与 App 就绪 | 支持配置变化后的续传、独立任务并发和中断清理。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| historical-product-context | 34e53280 | main | 历史产物上下文边界 | 27 项 PostgreSQL 产品测试通过，local-dev 运行镜像复核通过 | 每次渲染以新的配对标记包围元数据、正文和不可用提示。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | local-dev |
+| native-resource-staging | 306e820b | main | 大文件续传与并发暂存 | dev 29 项测试通过，local-dev API 与 App 就绪 | 支持配置变化后的续传、独立任务并发和中断清理。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | — |
 | mission-reviewed-products | 93312d99 | main | Mission 暂停产物读回 | 真实 Mission 恢复后交付，七项验收通过 | 保留已核实文件引用并授权组织者读取。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | — |
 | mission-child-recovery | df6cbfaf | main | Mission 子 Goal 人工核对与恢复 | PostgreSQL 与内存四种补充指令场景通过 | 原会话在独立执行失败后再次暂停。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) | — |
 | goal-resume-reassessment | 7ec09c66 | main | 独立输入后的 Goal 续行 | 36 项复核测试通过 | 真实模型回放选择读取已保存切片。[环境台账](#环境台账) | — |
@@ -1864,7 +1865,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| native-resource-staging | 本机后端来源 | dev | 暂存续传保留分块边界；独立任务并发拼装 | 29 项测试通过，1 GiB HTTP 发布回读摘要一致。 |
+| historical-product-context | 本机后端来源 | dev | 历史产物元数据与正文使用同一对边界；每次渲染生成新标记 | 两次容器内渲染配对成功且标记不同，API 和 App 就绪。 |
+| native-resource-staging | 大文件暂存 | dev | 暂存续传保留分块边界；独立任务并发拼装 | 29 项测试通过，1 GiB HTTP 发布回读摘要一致。 |
 | mission-reviewed-products | 已验收功能 | dev | 在暂停时保存产物引用；在结题时核对实际文件 | 真实会话恢复后七项验收通过。 |
 | mission-child-recovery | 历史本机来源 | dev | 同步父子暂停；恢复评审接收失败指令中的用户原话 | 已验证同一绑定恢复。实际文件交付待核验。 |
 | goal-resume-reassessment | 历史本机来源 | dev | 支持显式调整执行上限；按独立输入重新选择指令 | 真实会话恢复后采用第 2 版计划，首条指令直接使用独立切片。 |
@@ -2623,7 +2625,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建仓库 `306e820b` | API 和 worker 镜像 c7bb7c913791，Native Pi 镜像 c1b187ecb67b | API 与 App 返回 HTTP 200，API 与 worker 镜像相同。 |
+| local-dev | 后端构建仓库 `34e53280` | API 和 worker 镜像 7df5263b7fd8，Native Pi 镜像 d930f0ce180b | API 与 App 返回 HTTP 200，API 与 worker 镜像相同。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
