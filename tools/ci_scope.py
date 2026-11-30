@@ -1338,6 +1338,23 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     return gate
 
 
+def packaged_research_resources_only(paths: list[str], base: str, head: str) -> bool:
+    package = 'packages/capstone-agent/'
+    manifest = package + 'pyproject.toml'
+    names = ('research-tools.mjs', 'model-request-capture.mjs', 'research-context-window.mjs')
+    resources = {package + 'src/capstone_agent/resources/' + name for name in names}
+    if manifest not in paths or not resources.intersection(paths) or not set(paths) <= resources | {
+        manifest, 'tools/ci_scope.py', '.github/workflows/verify.yml'
+    }:
+        return False
+    documents = []
+    for revision in (base, head):
+        doc = tomllib.loads(subprocess.check_output(['git', 'show', f'{revision}:{manifest}'], text=True))
+        doc['tool']['hatch']['build'].pop('targets', None)
+        documents.append(doc)
+    return documents[0] == documents[1]
+
+
 def backend_extension_install_only(paths: list[str], base: str, head: str) -> bool:
     build_files = {'Dockerfile', '.dockerignore'}
     if not build_files <= set(paths) <= build_files | {
@@ -1427,6 +1444,9 @@ def main() -> None:
     else:
         if args.target == 'dev' and not args.release and accepted_release_backflow(target_base, args.head):
             print('governance')
+            return
+        if args.target == 'dev' and not args.release and packaged_research_resources_only(paths, args.base, args.head):
+            print('research-resource-packaging')
             return
         if args.target == 'dev' and not args.release and backend_extension_install_only(paths, args.base, args.head):
             print('backend-extension-install')
