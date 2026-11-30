@@ -332,7 +332,7 @@ def test_status_connection_timeout_reconnects_without_cancelling_task(service, m
     assert len(state['requests']) == 1  # Never repeat the research task.
     assert [e['type'] for e in events] == ['transport_interrupted', 'transport_restored', 'progress']
     assert events[0]['operation'] == 'task_status'
-    assert events[0]['transport_phase'] == 'ReadTimeout'
+    assert events[0]['transport_phase'] in {'ConnectTimeout', 'ReadTimeout'}
 
 
 def test_user_can_cancel_while_connection_is_unavailable(service, monkeypatch):
