@@ -49,7 +49,11 @@ local-dev 修订 `4e2098e8` 上，Mission `goal_41429932ea133797a36d31a5dd602517
 
 local-dev `87ab4fec` 上的新 Mission `goal_c910a67dc988a40d6a878c151ecafa26` 经操作员纠正提前等待后完成首次派发。第一代子任务在事件 34 首次发布 `default_stats_notes.md`。交还前最后一次发布为事件 144，文件为 4,634 字节。暂停观察序号为 159。操作员在同一子会话独立保存 `operator_slice.md`，事件 234 发布了 4,962 字节的切片。两个文件均通过下载、字节数与 SHA-256 校验。回执保存在本机 `runs/review-remediation-20261130/dev-87ab4fec-fresh-child-handoff/pre-replan-verified-inputs.json`。
 
-显式恢复时，第一代子 Goal 已用完两次 Instruction 配额。原任务仍绑定同一子会话，未派出计算指令。组织者随后接收切片与配额说明，尝试在暂停期间更新计划，控制层拒绝了该操作。此次核对确认了文件保存顺序和恢复受阻的原因，最终计算与组织者结题仍待实测。
+首次显式恢复时，第一代子 Goal 已用完两次 Instruction 配额。组织者随后接收切片与配额说明，尝试在暂停期间更新计划，控制层拒绝了该操作。
+
+local-dev 从 `23abff86` 重建后，同一 Mission 再次显式恢复。修订 26 将配额耗尽原因交给组织者复核。组织者保留五条验收标准和原任务历史，改派 `slice-compute-goal`。接手任务按三个有效点计算均值 24 MW，覆盖率为 3/4（75%）。组织者获准读取并复核了 6,471 字节的 `mission_slice.md`，下载文件 SHA-256 为 `1031f79c79ee6a8f3aeb90f19d121e4724cfe32e03f98d2f4a50e6946855a2a9`。
+
+修订 43 以 `delivered / partial_delivery` 结题。五项依次为证据不足、证据不足、未达成、达成、达成。结题复核缺少第一代子会话的文件授权，计算工作由新子会话接手。终态和读回记录分别保存在上述本机目录的 `replanned-terminal-mission.json`、`replanned-organizer-readback.json`。
 
 #### 组织者发起核对
 
@@ -238,7 +242,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 
 1. **PostgreSQL 与 `capstone-control` 剩余性能与并发问题**
    - PR #338 已将 `finish_attempt` 的 Mission 队列归属读取移至结算锁之前。其他持锁读取仍须按调用点核查。
-   - `snapshot()` 写放大、`list_threads()` N+1 `ensure_session_title` 查询、`read_models()` 只读路径加 `FOR UPDATE`、SSE 每 0.25s–2s 轮询查询。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
+   - `snapshot()` 写放大和 SSE 轮询查询仍待核实。PR #447 使已同步的模型工作区可以在写事务持有 Thread 行锁时读取，迁移和修复仍加锁重读。PR #448 使会话列表直接读取用户标题和最近命名事件已确认的自动标题，其他记录仍可触发逐行回填。两个改动已合入 dev，联合数据库检查 243 项通过。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
    - `packages/capstone-control/src/capstone_control/service.py:135` 与 `mission.py:273`：`goal['_operations'][operation_id]['receipt']` 持久化完整聚合投影导致 JSONB $O(N^2)$ 膨胀（应拆独立幂等表），且 `capstone_control_goals` 缺少状态与任务复合索引。
 2. **GB 级企业资源剩余三道坎**
    - `packages/capstone-agent/src/capstone_agent/thread_resources.py:282-284`：`POST /complete` 在单次 HTTP 请求内串行重新下载全部分块；`ObjectStore.put` 缺少流式/multipart 上传，产物路径将最高 64 MiB 整块加载进内存。

@@ -8780,3 +8780,5 @@ check passed. No CI, integration or remote deployment performed.
 - f735d09e、4e2098e8：子 Agent 的核对问题传至 Mission；新旧任务暂停后均可显式恢复原委派。
 - cb47304f、89a10b3f：修正产物索引存储类型，发布前核验 pandapower 正文中的结果与证据引用。
 - aee87d02：子 Goal 恢复受配额或期限限制时，Mission 保留实际原因，供组织者重排。
+- 23abff86：原 Mission 配额受限后重排并部分交付，保存五项裁定和报告读回记录。
+- d0a7baee、df7a29c1：已同步工作区与已确认标题使用只读查询，减少行锁和重复回填。
