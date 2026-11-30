@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from capstone_agent.harness import HarnessAttemptResult, HarnessAttemptRunner
+from capstone_agent.native_task_context import MissionEquipmentChanged
 from capstone_agent.thread_service import InMemoryThreadService, ThreadModelDescriptor
 from capstone_agent.thread_protocol import ThreadSnapshot
 from capstone_agent.thread_worker import run_pending_attempt, serve_thread_attempts
@@ -138,9 +139,6 @@ def test_local_context_preparation_does_not_emit_fake_llm_understanding_events()
     assert not any(event.event_type == 'intent_started' for event in events)
     assert not any(event.event_type == 'runtime_action' and
                    event.payload.get('response_intent') == '理解当前指令' for event in events)
-
-
-from capstone_agent.native_task_context import MissionEquipmentChanged
 
 
 @pytest.mark.parametrize(('error', 'code', 'answer_prefix'), [
