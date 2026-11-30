@@ -1,6 +1,7 @@
 """Resource uploads persist bounded parts and publish verified immutable versions."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+from threading import Event
 
 import pytest
 
@@ -68,6 +69,49 @@ def test_verification_lease_takeover_rejects_stale_publication(postgres_thread_s
     assert resource['sha256'] == sha256(b'12345678').hexdigest()
     assert uploads.request_completion(thread, uid) == resource
     assert claim('late') is None
+
+
+@pytest.mark.parametrize('corrupt', [False, True])
+def test_verification_worker_checks_bytes_outside_thread_lock(postgres_thread_service, corrupt):
+    from capstone_agent.resource_verification_worker import verify_next
+    from test_thread_postgres import _snapshot
+
+    service, thread = postgres_thread_service
+    service.create_thread(_snapshot(thread))
+    reading, release = Event(), Event()
+
+    class Store(MemoryObjectStore):
+        def get(self, key, limit):
+            reading.set()
+            assert release.wait(5)
+            data = super().get(key, limit)
+            return b'xxxx' if corrupt else data
+
+    uploads = ResourceUploads(service, Store(), chunk_bytes=4)
+    uid = uploads.begin(thread, 'data.csv', 4, 'verification-worker')['upload_id']
+    uploads.part(thread, uid, 0, b'1234')
+    uploads.request_completion(thread, uid)
+    stop = Event()
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        running = executor.submit(verify_next, uploads, stop)
+        try:
+            assert reading.wait(5)
+            observed = executor.submit(uploads.request_completion, thread, uid)
+            assert observed.result(timeout=2)['state'] == 'running'
+            assert uploads.status(thread, uid)['resource'] is None
+        finally:
+            release.set()
+        if corrupt:
+            with pytest.raises(ValueError, match='integrity'):
+                running.result(timeout=5)
+        else:
+            assert running.result(timeout=5)
+    result = uploads.request_completion(thread, uid)
+    if corrupt:
+        assert result['state'] == 'failed'
+    else:
+        assert result['sha256'] == sha256(b'1234').hexdigest()
+    assert not verify_next(uploads, stop)
 
 
 def test_replacement_keeps_exact_versions_readable(chat_store):

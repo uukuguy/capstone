@@ -8825,3 +8825,4 @@ check passed. No CI, integration or remote deployment performed.
 - 19:36 local-dev 重建就绪，四角色镜像一致，发布源码摘要与 dev 一致 [4e97b5af]
 - 19:38 真实 Native 文件回读与前缀摘要通过，安装代码经 MinIO 验证 64 MiB [4e97b5af]
 - 19:45 登记持久上传校验操作，重复完成请求复用同一回执，78 项定向检查通过 [e90fe638]
+- 19:47 加入 PostgreSQL 校验租约和结算校验，38 项资源测试通过 [efd69d26]

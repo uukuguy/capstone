@@ -164,7 +164,8 @@ def main() -> int:
     from .session_title_summary import TitleSummaryScheduler
     title_scheduler = TitleSummaryScheduler()
     setattr(service, '_title_summary_scheduler', title_scheduler)
-    service.set_material_store(build_artifacts(settings, Ledger(settings.database_url)).store)
+    material_store = build_artifacts(settings, Ledger(settings.database_url)).store
+    service.set_material_store(material_store)
     service.set_native_executor(executor)
     factory = native_runtime_factory(
         executor, research_root=settings.runs_root / 'native-research',
@@ -181,10 +182,15 @@ def main() -> int:
     diagnosis_worker = threading.Thread(target=serve_debug_investigations,
         args=(service, executor, stop), daemon=True, name='capstone-debug-worker')
     diagnosis_worker.start()
+    from .resource_verification_worker import serve_resource_verifications
+    verification_worker = threading.Thread(target=serve_resource_verifications,
+        args=(service, material_store, stop), daemon=True, name='capstone-resource-verification-worker')
+    verification_worker.start()
     try:
         uvicorn.run(create_wake_app(wake, settings.operator_token,
             implementation_family='native', input_catalog=service.input_catalog,
-            thread_family=lambda _: 'native', health_check=scheduler.is_alive),
+            thread_family=lambda _: 'native',
+            health_check=lambda: scheduler.is_alive() and verification_worker.is_alive()),
             host=settings.bind_host, port=settings.port, access_log=False)
     finally:
         title_scheduler.pool.shutdown(wait=False, cancel_futures=True)
@@ -192,6 +198,7 @@ def main() -> int:
         wake.set()
         scheduler.join(timeout=5)
         diagnosis_worker.join(timeout=5)
+        verification_worker.join(timeout=5)
     return 0
 
 
