@@ -86,7 +86,7 @@ def test_frozen_descriptor_allows_only_missing_display_timestamp(monkeypatch, ch
 
 
 def test_native_file_bytes_cross_real_protected_host_and_thread_route(tmp_path):
-    data = b'# Real generated report\n\nA saved answer.\n'
+    data = b'# Real generated report\n\nA saved answer.\n' * 4096
     def generate(request, *_):
         workspace = tmp_path / 'host' / 'tasks' / request.task_id
         workspace.mkdir(parents=True)
@@ -106,6 +106,12 @@ def test_native_file_bytes_cross_real_protected_host_and_thread_route(tmp_path):
         assert descriptor['work_id'] == 'work_files'
         assert descriptor['file_name'] == 'report.md'
         assert descriptor['sha256'] == sha256(data).hexdigest()
+        with pytest.raises(OSError, match='exceeds accepted byte count'):
+            executor.read_artifact(result.task_id, descriptor['host_artifact_id'],
+                                   expected_sha256=descriptor['sha256'], expected_size=len(data) - 1)
+        with pytest.raises(OSError, match='content identity changed'):
+            executor.read_artifact(result.task_id, descriptor['host_artifact_id'],
+                                   expected_sha256='0' * 64, expected_size=len(data))
         assert descriptor['media_type'] == 'text/markdown'
         assert 'path' not in descriptor
         event = {'event_type': 'native_artifact_published', 'visibility': 'public', 'thread_id': 'thr_files',

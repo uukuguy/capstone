@@ -846,6 +846,7 @@ class HttpGeneralPiExecutor:
     def read_artifact(self, task_id: str, artifact_id: str, *, expected_sha256: str, expected_size: int) -> bytes:
         """Fetch a receipt-selected file from the fixed protected executor."""
         from hashlib import sha256
+        from io import BytesIO
         _id(task_id)
         _id(artifact_id)
         if (not isinstance(expected_sha256, str) or not re.fullmatch(r'[a-f0-9]{64}', expected_sha256)
@@ -856,12 +857,16 @@ class HttpGeneralPiExecutor:
                 async with client.stream('GET', self._origin + '/tasks/' + task_id + '/artifacts/' + artifact_id,
                                          timeout=limits.artifact_transfer_seconds) as response:
                     response.raise_for_status()
-                    data = bytearray()
-                    async for chunk in response.aiter_bytes():
-                        data.extend(chunk)
-                        if len(data) > expected_size:
+                    data = BytesIO()
+                    digest = sha256()
+                    async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
+                        if data.tell() + len(chunk) > expected_size:
                             raise OSError('Pi artifact exceeds accepted byte count')
-            return bytes(data)
+                        data.write(chunk)
+                        digest.update(chunk)
+            if data.tell() != expected_size or digest.hexdigest() != expected_sha256:
+                raise OSError('Pi artifact content identity changed')
+            return data.getvalue()
         async def bounded():
             return await asyncio.wait_for(fetch(), timeout=limits.artifact_transfer_seconds)
         from .bounded_http_loop import run_http
@@ -871,8 +876,6 @@ class HttpGeneralPiExecutor:
             raise PiArtifactTransportUnavailable('Pi artifact transfer interrupted') from None
         except (httpx.HTTPError, TimeoutError):
             raise OSError('Pi artifact content is unavailable') from None
-        if len(data) != expected_size or sha256(data).hexdigest() != expected_sha256:
-            raise OSError('Pi artifact content identity changed')
         return data
 
     def execute(self, request, control, on_event):
