@@ -237,6 +237,27 @@ def test_revise_discards_old_continuation(goal):
     assert ThreadSnapshot.from_document(updated.to_document()) == updated
 
 
+@pytest.mark.parametrize('boundary', ['attempt_budget_exhausted', 'deadline_elapsed'])
+def test_revising_planned_goal_at_limit_pauses_for_operator(goal, boundary):
+    from capstone_agent.thread_work import apply_work
+    snapshot = saved_work()
+    if boundary == 'attempt_budget_exhausted':
+        goal['attempts_admitted'] = goal['max_attempts']
+    else:
+        goal['deadline_at'] = '2000-01-01T00:00:00Z'
+    work = {**snapshot.works[0], 'goal_mode': goal, 'goal_plan_pending': True}
+    snapshot = replace(snapshot, works=(work,))
+    updated, rejection, result = apply_work(snapshot, {'kind': 'revise_goal_objective',
+        'run_id': None, 'target': {'id': work['work_id'], 'expected_revision': work['revision']},
+        'payload': {'objective': 'Corrected report'}})
+    assert rejection is None
+    assert result['goal_mode']['state'] == 'paused'
+    assert result['goal_mode']['reason'] == boundary
+    assert result['goal_mode']['objective'] == 'Corrected report'
+    assert result['goal_plan_pending']
+    assert ThreadSnapshot.from_document(updated.to_document()) == updated
+
+
 def test_pause_during_goal_iteration_retains_its_bound_inputs(goal):
     from capstone_agent.thread_work import create_attempt, transition_work
 
