@@ -189,6 +189,9 @@ def test_verify_workflow_installs_pinned_uv_and_declares_release_matrix() -> Non
     standard = workflow.split('- name: Set up standard dependencies', 1)[1].split('- name:', 1)[0]
     assert "if: steps.scope.outputs.gate != 'gateway-bindings'" in standard
     assert 'run: make setup' in standard
+    assert "steps.scope.outputs.gate != 'docs'" in standard
+    install_pi = workflow.split('      - run: make install-pi\n', 1)[1].splitlines()[0]
+    assert "steps.scope.outputs.gate != 'docs'" in install_pi
     assert 'run: make check-pr' in workflow
     assert 'run: make check-release build-capstone-app' in workflow
     assert 'branches: [dev, main]' in workflow
