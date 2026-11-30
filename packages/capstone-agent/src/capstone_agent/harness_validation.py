@@ -107,7 +107,7 @@ class RulePipeline(Generic[T]):
             except Exception:
                 observe(self._observation(rule, "rule_error", "validation_rule_error"))
                 continue
-            if decision.status == "accepted":
+            if decision.status == "accepted" or decision.code is None:
                 continue
             corrects = decision.status == "corrected" and rule.action == "correct"
             if corrects and accept_correction is not None and not accept_correction(decision.value):
