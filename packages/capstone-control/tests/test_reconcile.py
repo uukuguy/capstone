@@ -40,13 +40,15 @@ def setup(mode='single'):
     return s, g, Agent()
 
 
-def test_replay_after_agent_admitted_before_control_binding_does_not_duplicate():
+def test_replay_after_agent_admitted_before_control_binding_does_not_duplicate(caplog):
     s, g, agent = setup()
     original_bind = s.bind
     def lost_ack(*args, **kwargs):
         raise OSError('crash after Agent admission')
     s.bind = lost_ack
     assert reconcile(s, agent)['errors'] == 1
+    assert 'stage=bind exception_type=OSError' in caplog.text
+    assert 'crash after Agent admission' not in caplog.text
     s.bind = original_bind
     assert reconcile(s, agent)['errors'] == 0
     assert reconcile(s, agent)['errors'] == 0

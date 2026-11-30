@@ -1177,7 +1177,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if control_manifest.is_file():
         control = json.loads(control_manifest.read_text())
         if any(set(control[key]).issubset(paths)
-               for key in ('anchors', 'recovery_anchors', 'host_anchors', 'store_anchors')) and all(
+               for key in ('anchors', 'recovery_anchors', 'host_anchors', 'store_anchors', 'reconcile_anchors')) and all(
                 path in control['paths'] or _control_path(path) for path in paths):
             return 'control-delegation'
     goal_manifest = Path(__file__).resolve().parents[1] / 'configs/development/agent-goal-gate.json'

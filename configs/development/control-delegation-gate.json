@@ -1,6 +1,9 @@
 {
   "schema": "capstone-development-gate/1",
   "gate": "control-delegation",
+  "reconcile_anchors": [
+    "packages/capstone-control/src/capstone_control/reconcile.py"
+  ],
   "store_anchors": [
     "packages/capstone-agent/src/capstone_agent/agent_delegation_store.py",
     "packages/capstone-control/src/capstone_control/store.py"
