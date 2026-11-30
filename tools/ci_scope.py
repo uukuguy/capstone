@@ -1113,7 +1113,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'demo-access'
     header_paths = {'deploy/dev-trial/Caddyfile', 'packages/capstone-app/Caddyfile'}
     hosted_image_paths = {'packages/capstone-app/Dockerfile', 'tools/tests/test_dev_trial_deployment.py'}
-    if hosted_image_paths <= set(paths) <= hosted_image_paths | {'tools/ci_scope.py'}:
+    if hosted_image_paths <= set(paths) <= hosted_image_paths | {
+            'tools/ci_scope.py', 'deploy/prepare_app_source.py', 'packages/capstone-app/src/applicationCapacity.ts',
+            'packages/capstone-app/src/application-capacity.json', 'tools/tests/test_prepare_app_source.py', '.github/workflows/verify.yml'}:
         return 'dev-gate-headers'
     if header_paths <= set(paths) <= header_paths | {'Makefile', '.github/workflows/verify.yml', 'tools/ci_scope.py'}:
         return 'dev-gate-headers'
