@@ -4482,6 +4482,8 @@ class PostgresThreadService(NativeExecutionOwner):
             if after_event_seq < thread['base_event_seq']:
                 row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s',
                                          (thread_id,)).fetchone()
+                if row is None:
+                    raise ThreadNotFound(thread_id)
                 raise ThreadResyncRequired(self._snapshot_from_row(row))
             if after_event_seq >= thread['last_event_seq']:
                 return _bounded_event_page(thread_id, after_event_seq, thread['last_event_seq'], ())
