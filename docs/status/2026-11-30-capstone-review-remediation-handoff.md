@@ -180,7 +180,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理（含 `POST /api/v1/threads/{id}/gateways/select` 改写全局默认网关）、`network-policy`、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。
 3. **Native Pi 剩余沙箱与宿主机防线**
    - **位置**：`packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs:109-127`、`packages/capstone-agent/src/capstone_agent/general_pi_server.py:2621-2622`。
-   - **问题**：`tool-composition-worker.mjs` 仍在主 Node 进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文），且禁用 `bash` 时仍无条件暴露 `tools.python`；`/health/ready` 绑定在所有任务 UID 可访问的 `127.0.0.1:8790` 上且无需鉴权即返回配置与能力信息；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
+   - **问题**：`tool-composition-worker.mjs` 仍在主 Node 进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文），且禁用 `bash` 时仍无条件暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
 4. **证据链与持久化强契约剩余缺口**
    - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
    - **问题**：
@@ -195,8 +195,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 ### 2. P1（性能瓶颈、GB 级企业资源、Prompt 注入、前端 Bug 与层边界）
 
 1. **PostgreSQL 与 `capstone-control` 剩余性能与并发问题**
-   - `packages/capstone-agent/src/capstone_agent/thread_service.py:6076-6100`：`finish_attempt` 持有 `threads` 与 `attempts` 双行锁期间仍调用 `control.service.read(...)` 打开第二个数据库连接并吞掉异常（`except Exception: return True`）。
-   - `snapshot()` 写放大、`list_threads()` N+1 `ensure_session_title` 查询、`read_models()` 只读路径加 `FOR UPDATE`、SSE 每 0.25s–2s 轮询查询、`ControlService.delegation_request()` 3 次独立查库 TOCTOU。
+   - PR #338 已将 `finish_attempt` 的 Mission 队列归属读取移至结算锁之前。其他持锁读取仍须按调用点核查。
+   - `snapshot()` 写放大、`list_threads()` N+1 `ensure_session_title` 查询、`read_models()` 只读路径加 `FOR UPDATE`、SSE 每 0.25s–2s 轮询查询。`ControlService.delegation_request()` 的任务、交付要求和依赖产物均从同一次聚合读取构造，此项已核销。
    - `packages/capstone-control/src/capstone_control/service.py:135` 与 `mission.py:273`：`goal['_operations'][operation_id]['receipt']` 持久化完整聚合投影导致 JSONB $O(N^2)$ 膨胀（应拆独立幂等表），且 `capstone_control_goals` 缺少状态与任务复合索引。
 2. **GB 级企业资源剩余三道坎**
    - `packages/capstone-agent/src/capstone_agent/thread_resources.py:282-284`：`POST /complete` 在单次 HTTP 请求内串行重新下载全部分块；`ObjectStore.put` 缺少流式/multipart 上传，产物路径将最高 64 MiB 整块加载进内存。
@@ -250,7 +250,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
-- **第 3 批（P0 剩余收口）**：`CAPSTONE_THREAD_OPEN_ACCESS` 与 `CAPSTONE_PUBLIC_DEMO` 权限边界 + 工作区授权检验 + `/health/ready` 鉴权 + `tool-composition-worker.mjs` JS/Python 沙箱收紧 + 停止吞掉 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 必需持久化与错误级审计异常 + `trajectory/service.py` 内容哈希校验 + 核实证据摘要契约及历史兼容性。
+- **第 3 批（P0 剩余收口）**：`CAPSTONE_THREAD_OPEN_ACCESS` 与 `CAPSTONE_PUBLIC_DEMO` 权限边界 + 工作区授权检验 + `tool-composition-worker.mjs` JS/Python 沙箱收紧 + 停止吞掉 `analysis_runner.py` / `turns.py` / `runner.py` / `analysis_turns.py` 必需持久化与错误级审计异常 + `trajectory/service.py` 内容哈希校验 + 核实证据摘要契约及历史兼容性。
 - **第 4 批（P1 运行时、数据库与前端）**：复核剩余持锁读取、Control 幂等记录与索引、存储目录扫描、worker 异常处理，以及前端布局读取、重复请求和按钮行为。异步执行队列的 200 Hz 轮询已由 PR #355 核销。
 - **第 5 批（GB 级企业资源与 Prompt 注入）**：`ObjectStore` 流式 multipart 上传 + `native_resource_staging.py` 去全局锁与修 `CHUNK_BYTES` 一致性 + `content_base64` 退场 + Prompt 定界符随机 nonce 与 MCP/网关结果安全封装。
 - **第 6 批（结构重构、层边界还原与 CI/Docker 现代化）**：God 文件拆解、双状态机合并、`capstone-agent` 去领域硬编码、PyPSA Pack 去重、`Dockerfile`/`verify.yml`/Linter 治理。
