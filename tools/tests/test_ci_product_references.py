@@ -13,7 +13,7 @@ def test_reference_gate_is_bounded_and_preserves_release_scope():
     assert classify(paths + ['packages/grid-simulator/src/grid_simulator/engine.py']) != 'product-references'
     assert classify(manifest['block_anchors']) == 'product-references'
     assert classify(manifest['context_anchors']) == 'product-references'
-    anchors = set(manifest['anchors'] + manifest['block_anchors'] + manifest['context_anchors'])
+    anchors = set(manifest['anchors'] + manifest['block_anchors'] + manifest['context_anchors'] + manifest['native_prefix_anchors'])
     assert classify([p for p in paths if p not in anchors]) != 'product-references'
 
 

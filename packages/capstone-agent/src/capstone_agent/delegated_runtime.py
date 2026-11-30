@@ -668,6 +668,7 @@ class DelegatedRuntime:
 
     def _incremental_artifact_transfers(self, on_event, control):
         from .incremental_artifact_transfers import IncrementalArtifactTransfers
+        from .artifacts import verified_text_prefix
         from .native_artifact_projection import retain_native_artifact
         def transfer(artifact, check):
             def guard():
@@ -675,7 +676,10 @@ class DelegatedRuntime:
                 control.checkpoint()
             guard()
             if self._artifact_store is not None:
-                retain_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
+                data = retain_native_artifact(self._artifact_store, self._executor, artifact, check=guard)
+                prefix = verified_text_prefix(data)
+                if prefix is not None:
+                    artifact = {**artifact, 'verified_prefix': prefix}
             guard()
             on_event({'event_type':'native_artifact_published', 'runtime_mode':self.runtime_mode,
                 'visibility':'public', 'payload':{'artifact':artifact}})
@@ -688,6 +692,7 @@ class DelegatedRuntime:
             transfers.submit(artifact)
 
     def _publish_artifact_descriptors(self, artifacts, task_id, on_event, control=None):
+        from .artifacts import verified_text_prefix
         from .native_artifact_projection import retain_native_artifact
         from .pi_delegation import PiArtifactTransportUnavailable
         from .native_failure_origin import native_failure_origin
@@ -704,7 +709,10 @@ class DelegatedRuntime:
                     control.checkpoint()
                 if self._artifact_store is not None:
                     try:
-                        retain_native_artifact(self._artifact_store, self._executor, artifact)
+                        data = retain_native_artifact(self._artifact_store, self._executor, artifact)
+                        prefix = verified_text_prefix(data)
+                        if prefix is not None:
+                            artifact = {**artifact, 'verified_prefix': prefix}
                     except (InterruptedError, TimeoutError):
                         raise
                     except Exception as error:

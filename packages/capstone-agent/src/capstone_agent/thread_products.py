@@ -322,9 +322,14 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def _verified_excerpt(objects, key, entry, max_bytes, capacity):
+def _verified_excerpt(objects, key, entry, max_bytes, capacity, *, prefix=None):
     size = entry['byte_size']
     require_capacity(capacity, size, phase='product.excerpt.source')
+    if prefix and prefix['size_bytes'] >= min(max_bytes, size):
+        data = objects.get_range(key, offset=0, length=prefix['size_bytes'])
+        if sha256(data).hexdigest() != prefix['sha256']:
+            raise ValueError('product prefix changed')
+        return data[:max_bytes].decode('utf-8', errors='ignore').encode('utf-8')
     decoder = codecs.getincrementaldecoder('utf-8')()
     digest = sha256()
     prefix = bytearray()
@@ -367,7 +372,7 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
         if excerpt and objects is not None:
             try:
                 content = _verified_excerpt(objects, artifact_object_key(source), entry,
-                    excerpt['max_bytes'], 'artifact_file_bytes')
+                    excerpt['max_bytes'], 'artifact_file_bytes', prefix=source.get('verified_prefix'))
             except (KeyError, FileNotFoundError):
                 pass  # Older artifacts may still require executor or adopted-file recovery.
             else:
@@ -383,14 +388,8 @@ def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=N
         delivery = events[0].payload['delivery']
         key = _key(thread_id, delivery)
         if excerpt:
-            prefix = delivery.get('verified_prefix')
-            if prefix and prefix['size_bytes'] >= min(excerpt['max_bytes'], entry['byte_size']):
-                data = objects.get_range(key, offset=0, length=prefix['size_bytes'])
-                if sha256(data).hexdigest() != prefix['sha256']:
-                    raise ValueError('delivery prefix changed')
-                content = data[:excerpt['max_bytes']].decode('utf-8', errors='ignore').encode('utf-8')
-            else:
-                content = _verified_excerpt(objects, key, entry, excerpt['max_bytes'], 'delivery_file_bytes')
+            content = _verified_excerpt(objects, key, entry, excerpt['max_bytes'], 'delivery_file_bytes',
+                                        prefix=delivery.get('verified_prefix'))
             return {'entry': entry, 'content': content, 'projection': None, 'record': None,
                     'original_size': entry['byte_size']}
         content = objects.get(key, limits.delivery_file_bytes)

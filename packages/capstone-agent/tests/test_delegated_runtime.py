@@ -793,6 +793,7 @@ def test_completed_artifact_transfer_has_its_own_budget_and_preserves_cancellati
     def retain(*args):
         transferred.append(args[-1])
         clock[0] += 2
+        return b""
     monkeypatch.setattr(delegation, 'retain_native_artifact', retain)
     runtime = object.__new__(module.DelegatedRuntime)
     runtime._claim = object()
@@ -1350,6 +1351,8 @@ def test_independent_files_are_delivered_before_retry_or_failure(monkeypatch, tr
         if artifact == first and transferred.count(first) == 1:
             raise PiArtifactTransportUnavailable('transient') if transient else OSError('invalid bytes')
 
+        return b'example'
+
     monkeypatch.setattr(native_artifact_projection, 'retain_native_artifact', retain)
     runtime = object.__new__(delegated_runtime.DelegatedRuntime)
     runtime._artifact_store = runtime._executor = object()
@@ -1365,7 +1368,11 @@ def test_independent_files_are_delivered_before_retry_or_failure(monkeypatch, tr
         assert error.value.failed_count == 1
         assert transferred == [first, second]
     published = [event['payload']['artifact'] for event in events if event['event_type'] == 'native_artifact_published']
-    assert published == ([second, first] if transient else [second])
+    expected = [second, first] if transient else [second]
+    assert [item['artifact_id'] for item in published] == [item['artifact_id'] for item in expected]
+    from hashlib import sha256
+    assert all(item['verified_prefix'] == {'size_bytes': 7, 'sha256': sha256(b'example').hexdigest()}
+               for item in published)
 
 
 def test_gateway_response_loss_survives_public_event_without_private_fields():

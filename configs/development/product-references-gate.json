@@ -10,7 +10,13 @@
   "anchors": [
     "packages/capstone-agent/src/capstone_agent/product_index_service.py"
   ],
+  "native_prefix_anchors": [
+    "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
+    "packages/capstone-agent/tests/test_delegated_runtime.py"
+  ],
   "paths": [
+    "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
+    "packages/capstone-agent/tests/test_delegated_runtime.py",
     ".github/workflows/verify.yml",
     "compose.yaml",
     "configs/development/product-references-gate.json",
