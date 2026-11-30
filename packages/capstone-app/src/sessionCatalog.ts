@@ -1,3 +1,4 @@
+import {publishWorkspaceDetail} from './workspaceEvents'
 import {useEffect,useState,type Dispatch,type SetStateAction} from 'react'
 import type {ThreadDescriptor,ThreadListPage} from './threadManagement'
 import {applicationCapacity} from './applicationCapacity'
@@ -13,7 +14,7 @@ function historySnapshot(namespace:string){return resolvedHistory.get(namespace)
 export function useResolvedSessionHistory(namespace:string){
   const [,refresh]=useState(0)
   useEffect(()=>{
-    const changed=(event?:Event)=>{if(!event||(event as CustomEvent<string>).detail===namespace)refresh(value=>value+1)}
+    const changed=(event?:WindowEventMap['capstone-session-catalog-changed'])=>{if(!event||event.detail===namespace)refresh(value=>value+1)}
     changed();window.addEventListener('capstone-session-catalog-changed',changed)
     return()=>window.removeEventListener('capstone-session-catalog-changed',changed)
   },[namespace])
@@ -23,7 +24,7 @@ export function rememberResolvedSessionHistory(namespace:string,threads:ThreadDe
   // An archive/delete/restore invalidates history requests already in flight.
   if(historySnapshot(namespace).revision!==revision)return
   resolvedHistory.set(namespace,{revision,threads:threads.filter(item=>!item.archived)})
-  window.dispatchEvent(new CustomEvent('capstone-session-catalog-changed',{detail:namespace}))
+  publishWorkspaceDetail('capstone-session-catalog-changed',namespace)
 }
 function includeReopened(namespace:string,page:ThreadListPage|null){
   const entries=reopened.get(namespace)
@@ -39,7 +40,7 @@ export function restoreCatalogSession(namespace:string,thread:ThreadDescriptor){
   while(entries.size>applicationCapacity('ui_session_page_items'))entries.delete(entries.keys().next().value!)
   reopened.set(namespace,entries)
   catalogs.set(namespace,includeReopened(namespace,catalogs.get(namespace)??null)!)
-  window.dispatchEvent(new CustomEvent('capstone-session-catalog-changed',{detail:namespace}))
+  publishWorkspaceDetail('capstone-session-catalog-changed',namespace)
 }
 export function removeCatalogSession(namespace:string,id:string){
   const known=historySnapshot(namespace)
@@ -47,7 +48,7 @@ export function removeCatalogSession(namespace:string,id:string){
   reopened.get(namespace)?.delete(id)
   const page=catalogs.get(namespace)
   if(page)catalogs.set(namespace,{...page,threads:page.threads.filter(item=>item.threadId!==id)})
-  window.dispatchEvent(new CustomEvent('capstone-session-catalog-changed',{detail:namespace}))
+  publishWorkspaceDetail('capstone-session-catalog-changed',namespace)
 }
 export function mergeSessionPage(previous:ThreadListPage|null,page:ThreadListPage):ThreadListPage {
   if(!previous||previous.threads.length<=page.threads.length)return page
@@ -57,7 +58,7 @@ export function mergeSessionPage(previous:ThreadListPage|null,page:ThreadListPag
 export function useSessionCatalog(namespace:string):[ThreadListPage|null,Dispatch<SetStateAction<ThreadListPage|null>>] {
   const [page,setPage]=useState(()=>includeReopened(namespace,catalogs.get(namespace)??null))
   useEffect(()=>{
-    const refresh=(event?:Event)=>{if(!event||(event as CustomEvent<string>).detail===namespace)setPage(previous=>includeReopened(namespace,catalogs.get(namespace)??previous))}
+    const refresh=(event?:WindowEventMap['capstone-session-catalog-changed'])=>{if(!event||event.detail===namespace)setPage(previous=>includeReopened(namespace,catalogs.get(namespace)??previous))}
     refresh();window.addEventListener('capstone-session-catalog-changed',refresh)
     return()=>window.removeEventListener('capstone-session-catalog-changed',refresh)
   },[namespace])

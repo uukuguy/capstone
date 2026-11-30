@@ -1,3 +1,4 @@
+import {publishWorkspaceDetail} from './workspaceEvents'
 import {createContext,useCallback,useContext,useEffect,useLayoutEffect,useRef,useState,type Dispatch,type SetStateAction,type ReactNode} from 'react'
 import {applicationCapacity} from './applicationCapacity'
 
@@ -6,7 +7,7 @@ export const DEFAULT_MEMORY_SESSIONS=10
 export const MEMORY_SESSION_LIMITS=[10,20,50] as const
 export function isMemorySessionLimit(n:number){return MEMORY_SESSION_LIMITS.some(value=>value===n)}
 export function memorySessionLimit(){try{const n=Number(localStorage.getItem(LIMIT_KEY));if(isMemorySessionLimit(n))return n}catch{/* Use default. */}return DEFAULT_MEMORY_SESSIONS}
-export function setMemorySessionLimit(n:number){if(!isMemorySessionLimit(n))return;try{localStorage.setItem(LIMIT_KEY,String(n))}catch{/* Keep live value through the event. */}window.dispatchEvent(new CustomEvent('capstone-session-cache-limit',{detail:n}))}
+export function setMemorySessionLimit(n:number){if(!isMemorySessionLimit(n))return;try{localStorage.setItem(LIMIT_KEY,String(n))}catch{/* Keep live value through the event. */}publishWorkspaceDetail('capstone-session-cache-limit',n)}
 export type SessionVisits=Record<string,{switches:number;lastOpenedAt:number}>
 const visitsKey=(namespace:string)=>`capstone.workspace.visits:${namespace}`
 export function readSessionVisits(namespace:string):SessionVisits{
@@ -39,7 +40,7 @@ export function retainSessions(previous:readonly string[],current:string,limit:n
 }
 export function SessionCacheSetting(){
   const [limit,setLimit]=useState(memorySessionLimit)
-  useEffect(()=>{const changed=(event:Event)=>setLimit((event as CustomEvent<number>).detail);window.addEventListener('capstone-session-cache-limit',changed);return()=>window.removeEventListener('capstone-session-cache-limit',changed)},[])
+  useEffect(()=>{const changed=(event:WindowEventMap['capstone-session-cache-limit'])=>setLimit(event.detail);window.addEventListener('capstone-session-cache-limit',changed);return()=>window.removeEventListener('capstone-session-cache-limit',changed)},[])
   return <label className="workspace-cache-setting">内存保留会话<select aria-label="最多同时保留会话" value={limit} onChange={event=>setMemorySessionLimit(Number(event.target.value))}>{MEMORY_SESSION_LIMITS.map(n=><option key={n} value={n}>{n} 个</option>)}</select></label>
 }
 

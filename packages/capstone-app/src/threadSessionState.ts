@@ -1,3 +1,4 @@
+import {notifyWorkspace} from './workspaceEvents'
 import {randomUuid} from './commandKey'
 import {applicationCapacity,assertCapacity,exceedsCapacity,CapacityError,rethrowDebugCapacity} from './applicationCapacity'
 import { buildThreadCommand, type ThreadCommand } from './threadClient'
@@ -69,7 +70,7 @@ export function storageNamespace(origin: string,workspace=currentWorkspaceName()
 
 export function rotateStorageNamespace(): void {
   try { sessionStorage.setItem('capstone.thread.storageSession', randomUuid()) } catch { /* memory fallback */ }
-  window.dispatchEvent(new Event('capstone-thread-access-changed'))
+  notifyWorkspace('capstone-thread-access-changed')
 }
 
 export function readPendingCommands(key: string | undefined, threadId: string): AnyThreadCommand[] {

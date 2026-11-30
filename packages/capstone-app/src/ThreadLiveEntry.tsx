@@ -88,14 +88,14 @@ function WorkspaceRouteEntry({ threadId, enterprise }: { threadId: string; enter
       setVisited(previous=>[...previous.filter(value=>recent.current.includes(value)),...(!previous.includes(id)?[id]:[])])
       setCurrentId(id)
     }
-    const release=(event:Event)=>{
-      const id=(event as CustomEvent<string>).detail
+    const release=(event:WindowEventMap['capstone-session-released'])=>{
+      const id=event.detail
       if(typeof id!=='string')return
       released.current.add(id)
       setVisited(previous=>previous.filter(value=>value===currentId||value!==id))
     }
-    const resize=(event:Event)=>{
-      const n=(event as CustomEvent<number>).detail
+    const resize=(event:WindowEventMap['capstone-session-cache-limit'])=>{
+      const n=event.detail
       if(!isMemorySessionLimit(n))return
       setLimit(n);recent.current=retainSessions(recent.current,currentId,n,visits.current)
       setVisited(previous=>previous.filter(id=>recent.current.includes(id)))
