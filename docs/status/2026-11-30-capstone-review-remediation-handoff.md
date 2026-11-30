@@ -21,6 +21,8 @@ PR #391 合入 dev `554608a6`。local-dev 重建后，API 与 worker 使用同�
 
 原始事件、下载报告与摘要在本机 `runs/review-remediation-20261130/national-gateway-goal/`，新版复测在其 `version-binding-retest/` 子目录。
 
+同一全国会话随后分别测试了两条更正路径。直接选择两个历史产物时，PostgreSQL 提交快照保存了完整的两份输入，但该指令交付的报告称无法读取材料。经会话材料接口重新上传原件后，指令 `attempt_d730483fd731a91d` 完成，产物 `final_gap_report.md` 的 SHA-256 为 `59c10265c9fdcb9f30f3b834c265db72242a45ca20880739bae3320037e8f94f`。逐行比对 33 个省网并独立汇总 75 行覆盖表，实查无记录与未查分别为 3,852,000 和 14,244,480 个分钟点。该报告完成原窗口的缺口交付，全国事件数仍无法判定。
+
 ### Mission 显式恢复复测
 
 local-dev 修订 `4ffedf23` 的 D-08 合成切片会话 `thr_0d51e5913d138ce24acb` 在组织者复核重试后到达 delivered，修订号 34。人工决定随委派进入 Markdown，下载文件共 4757 字节，SHA-256 为 `c2e296eb7c0a3faf3a83c0370c3fc4d3667dbd957a2769c0824a6c5623d15db4`。独立复算得到平均功率 20 MW、窗口覆盖率 75%。本机证据保存在 `runs/review-remediation-20261130/dev-4ffedf23/mission-adaptive/`。
@@ -220,9 +222,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `packages/capstone-agent/src/capstone_agent/general_pi_storage.py:52`：每次写入在全局锁下全量 `rglob('*')`。
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - `packages/capstone-agent/src/capstone_agent/thread_worker_capacity.py:31-55`：按剩余容量惊群提交查询并吞掉异常类型。
-   - `packages/capstone-agent/src/capstone_agent/thread_worker.py:179-183`：构造的 `payload` 未传给 `_preparation_failure()`。
+   - Thread worker 准备失败路径已复核至 dev `f003cad0`。调用方传入错误码及原异常，`_preparation_failure` 统一构造并提交包含回答、阶段及错误来源的终态记录。原评审所指的未使用局部 payload 已移除。
    - `packages/capstone-agent/src/capstone_agent/native_hosted_worker.py:110-119`：每次 attempt 无锁覆写 `workspace/system-policy.md`。
-   - `packages/capability-agent-kernel/src/capability_agent/application/runner.py:1864-1867`：`_safe_failure()` 存在 `CapabilityAgentError` 与默认分支返回同一字符串的死分支缺陷。
+   - Kernel 的 `_safe_failure()` 已在 `e8e94921` 删除重复分支。dev `f003cad0` 保留单一返回路径，公开错误使用异常类型和固定说明。
 5. **限流、配额、弱令牌与有副作用 GET**
    - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
    - `packages/capstone-agent/src/capstone_agent/hosting.py:94` 允许最短 8 字符 `operator_token`，配合公开 `GET /api/v1/demo-credential` 返回的 `HMAC-SHA256(operator_token, "capstone-public-demo-v1")` 存在离线爆破风险。
