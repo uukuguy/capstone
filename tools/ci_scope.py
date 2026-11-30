@@ -896,6 +896,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    thread_validation = {
+        'validation/thread/m11_matrix.py', 'validation/thread/m11_session.py',
+        'validation/thread/provider_free_host.py',
+    }
+    if thread_validation.intersection(paths) and set(paths) <= thread_validation | {
+        'validation/test_m11_matrix.py', 'validation/test_m11_session.py',
+        'pyrightconfig.validation.json', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+        '.github/workflows/verify.yml',
+    }:
+        return 'thread-validation'
     catalog = 'packages/pypsa-model-authority/src/pypsa_model_authority/catalog.py'
     if catalog in paths and set(paths) <= {
         catalog, 'packages/pypsa-model-authority/tests/test_model_library.py',
