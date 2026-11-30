@@ -14,18 +14,29 @@ export function waitForRetry(ms: number, signal?: AbortSignal | null): Promise<v
 export async function fetchWithReadRetry(url: string, init: RequestInit = {}, fetcher: typeof fetch = fetch,
                                          readAttempts: number = applicationCapacity('ui_read_attempts')): Promise<Response> {
   const read = !init.method || init.method.toUpperCase() === 'GET'
-  const attempts = read ? readAttempts : 1
+  return fetchWithRetry(url, init, fetcher, read ? readAttempts : 1)
+}
+
+/** Preparing the workers again is safe after a failed startup connection. */
+export function fetchWorkbenchPreparation(origin: string, signal: AbortSignal): Promise<Response> {
+  return fetchWithRetry(`${origin.replace(/\/$/, '')}/api/v1/workbench-preparation`, {
+    method: 'POST', signal, credentials: 'omit', cache: 'no-store',
+  }, fetch, applicationCapacity('ui_access_attempts'))
+}
+
+async function fetchWithRetry(url: string, init: RequestInit, fetcher: typeof fetch,
+                              attempts: number): Promise<Response> {
   for (let attempt = 0; attempt < attempts; attempt++) {
     init.signal?.throwIfAborted()
     let response: Response
     const started = performance.now()
     try { response = await fetcher.call(globalThis, url, init) }
     catch (cause) {
-      if (!read || attempt + 1 === attempts || !(cause instanceof TypeError)) throw cause
+      if (attempt + 1 === attempts || !(cause instanceof TypeError)) throw cause
       await waitForRetry(Math.min(applicationCapacity('ui_read_retry_base_ms') * 2 ** attempt, applicationCapacity('ui_read_retry_max_ms')), init.signal)
       continue
     }
-    if (read && [502, 503, 504].includes(response.status) && attempt + 1 < attempts) {
+    if ([502, 503, 504].includes(response.status) && attempt + 1 < attempts) {
       await response.body?.cancel()
       await waitForRetry(Math.min(applicationCapacity('ui_read_retry_base_ms') * 2 ** attempt, applicationCapacity('ui_read_retry_max_ms')), init.signal)
       continue

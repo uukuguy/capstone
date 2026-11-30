@@ -1,17 +1,15 @@
 import {exceedsCapacity} from './applicationCapacity'
-import { fetchWithReadRetry } from './httpRetry'
+import { fetchWorkbenchPreparation } from './httpRetry'
 
 export type PreparationStatus = 'waiting' | 'preparing' | 'ready' | 'failed'
 export type PreparationUpdate = { component: string; status: PreparationStatus }
 
-/** Bounded, public readiness projections. No command is sent during startup. */
+/** Prepare workers and read the bounded, public startup progress stream. */
 export async function prepareWorkbench(origin: string, signal: AbortSignal,
                                        update: (value: PreparationUpdate) => void): Promise<void> {
-  const response = await fetchWithReadRetry(`${origin.replace(/\/$/, '')}/api/v1/workbench-preparation`, {
-    signal, credentials: 'omit', cache: 'no-store',
-  }, fetch, 32)
+  const response = await fetchWorkbenchPreparation(origin, signal)
   // Older hosts keep their existing access bootstrap.
-  if (response.status === 401 || response.status === 404) return
+  if ([401, 404, 405].includes(response.status)) return
   if (!response.ok || !response.body) throw new Error('工作台暂未就绪，请重试。')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()

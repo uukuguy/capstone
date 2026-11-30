@@ -1,11 +1,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareWorkbench } from './workbenchPreparation'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 const frame = (component: string, status: string, complete = false) =>
   JSON.stringify({ schema: 'capstone-workbench-preparation/1', component, status, complete }) + '\n'
 
 describe('workbench readiness stream', () => {
+  it('retries the preparation POST after a transient cold-start response', async () => {
+    vi.useFakeTimers()
+    const text = frame('api', 'ready') + frame('database', 'ready') + frame('workbench', 'ready', true)
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(null, {status: 503}))
+      .mockResolvedValueOnce(new Response(text))
+    vi.stubGlobal('fetch', fetcher)
+    const pending = prepareWorkbench('', new AbortController().signal, vi.fn())
+    await vi.runAllTimersAsync()
+    await pending
+    expect(fetcher.mock.calls.map(([path, init]) => [path, init.method])).toEqual([
+      ['/api/v1/workbench-preparation', 'POST'],
+      ['/api/v1/workbench-preparation', 'POST'],
+    ])
+  })
+  it('keeps access bootstrap available when an older host rejects POST', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {status: 405})))
+    await expect(prepareWorkbench('', new AbortController().signal, vi.fn())).resolves.toBeUndefined()
+  })
   it('publishes chunked component progress and admits only a completed ready stream', async () => {
     const text = frame('api', 'ready') + frame('database', 'ready')
       + frame('worker:pypsa', 'preparing') + frame('worker:pypsa', 'ready') + frame('workbench', 'ready', true)
