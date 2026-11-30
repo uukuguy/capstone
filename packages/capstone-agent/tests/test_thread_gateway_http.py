@@ -1,8 +1,58 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+import pytest
 
 from capstone_agent.gateway_connections_http import register_gateway_connection_routes
 from test_thread_gateway import empty_service, message, publication
+
+
+@pytest.mark.parametrize('stage,may_manage', [('local', True), ('cloud-development', False), ('user-trial', False)])
+def test_open_thread_selection_scopes_hosted_anonymous_default_changes(monkeypatch, stage, may_manage):
+    from capstone_agent.host_api import create_host_app
+    from test_thread_http_api import _Ledger, WorkerRegistry
+
+    monkeypatch.setenv('CAPSTONE_DEPLOYMENT_STAGE', stage)
+    service, thread = empty_service()
+    calls = []
+
+    class Executor:
+        default = 'one'
+
+        def gateway_connections(self):
+            return {'schema': 'capstone-gateway-connections/1', 'revision': 1,
+                    'checking': False, 'selected_id': self.default,
+                    'entries': [{'id': name, 'label': name, 'url': f'http://{name}.example/mcp',
+                                 'status': 'connected'} for name in ('one', 'two')]}
+
+        def thread_gateway_publication(self, binding=None, *, refresh=False):
+            identifier = (binding or {}).get('connection_id') or self.default
+            return publication(identifier, 'instance-' + identifier)
+
+        def control_gateway_connections(self, action, document):
+            calls.append(action)
+            if action == 'select':
+                self.default = document['id']
+            return self.gateway_connections()
+
+    executor = Executor()
+    app = create_host_app(_Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
+        allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'},
+        thread_open_access=True, thread_service=service, native_artifact_executor=executor)
+    with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version':'2'}) as client:
+        session = client.post(f'/api/v1/threads/{thread}/gateways/select', json={'id': 'two'})
+        assert session.status_code == 200 and session.json()['selected_id'] == 'two'
+        assert service.read_thread_gateway(thread)['connection_id'] == 'two'
+        default = client.get('/api/v1/workspace/gateways').json()['selected_id']
+        assert default == ('two' if may_manage else 'one')
+        assert calls == (['select'] if may_manage else [])
+        for action, body in [('refresh', {}), ('reload', {}), ('select', {'id':'one'})]:
+            response = client.post('/api/v1/workspace/gateways/' + action, json=body)
+            assert response.status_code == (200 if may_manage else 403)
+        before = len(calls)
+        result = client.post('/api/v1/workspace/gateways/select', json={'id':'two'},
+                             headers={'Authorization': 'Bearer hosted-secret'})
+        assert result.status_code == 200
+        assert len(calls) == before + 1 and executor.default == 'two'
 
 
 def test_session_selection_updates_the_default_used_by_new_sessions():
@@ -32,7 +82,7 @@ def test_session_selection_updates_the_default_used_by_new_sessions():
     def authorize(request):
         if request.headers.get('Authorization') != 'Bearer operator':
             raise HTTPException(401)
-    register_gateway_connection_routes(app, executor_provider=lambda:executor, authorize=authorize, thread_service=service)
+    register_gateway_connection_routes(app, executor_provider=lambda:executor, authorize=authorize, can_manage_registry=lambda _: True, thread_service=service)
     base = '/api/v1/threads/'+thread+'/gateways'
     with TestClient(app) as client:
         assert client.get(base).status_code == 401
@@ -90,7 +140,7 @@ def test_session_switch_is_what_a_later_unbound_session_reads():
     executor = Executor()
     def client_for(service):
         app = FastAPI()
-        register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, thread_service=service)
+        register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, can_manage_registry=lambda _: True, thread_service=service)
         return TestClient(app)
     with client_for(current) as client, client_for(bound) as kept, client_for(fresh) as later:
         assert client.get('/api/v1/threads/'+thread+'/gateways').json()['selected_id'] == 'remote'
@@ -122,7 +172,7 @@ def test_busy_registry_keeps_the_session_and_the_default():
             raise PiHTTPFailure(409, 'gateway_connections_busy')
     executor = Executor()
     app = FastAPI()
-    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, thread_service=service)
+    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, can_manage_registry=lambda _: True, thread_service=service)
     base = '/api/v1/threads/'+thread+'/gateways'
     with TestClient(app) as client:
         failed = client.post(base+'/select', json={'id':'local'})
@@ -147,7 +197,7 @@ def test_new_session_read_returns_registered_gateway_without_live_reload():
             raise PiHTTPFailure(503, 'gateway_timeout')
     executor = Executor()
     app = FastAPI()
-    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, thread_service=service)
+    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=lambda request: None, can_manage_registry=lambda _: True, thread_service=service)
     base = '/api/v1/threads/' + thread + '/gateways'
     with TestClient(app) as client:
         body = client.get(base).json()

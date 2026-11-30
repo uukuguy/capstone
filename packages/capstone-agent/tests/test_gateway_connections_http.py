@@ -25,7 +25,7 @@ def app_for(executor):
     def authorize(request):
         if request.headers.get('Authorization') != 'Bearer operator':
             raise HTTPException(403, 'not permitted')
-    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=authorize)
+    register_gateway_connection_routes(app, executor_provider=lambda: executor, authorize=authorize, can_manage_registry=lambda _: True)
     return app
 
 

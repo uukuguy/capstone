@@ -150,7 +150,7 @@ jobs:
       - name: Verify public demo and workspace access
         if: steps.scope.outputs.gate == 'demo-access'
         run: |
-          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/{test_public_demo_api,test_session_pins,test_thread_creation,test_hosted_validation,test_grid_source_http,test_debug_command_access,test_control_host,test_network_policy_http,test_thread_open_access}.py
+          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/{test_public_demo_api,test_session_pins,test_thread_creation,test_hosted_validation,test_grid_source_http,test_debug_command_access,test_control_host,test_network_policy_http,test_thread_open_access,test_thread_gateway_http,test_gateway_connections_http}.py
           npm ci --prefix packages/capstone-app
           npm --prefix packages/capstone-app test -- src/NetworkAccessLamp.test.tsx
       - name: Verify development targets and HTTP headers
