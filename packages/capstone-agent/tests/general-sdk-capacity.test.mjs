@@ -254,6 +254,8 @@ for(const summaryFailure of [false,true])test(`managed thin parent preserves com
     Object.defineProperty(process,'stdin',{value:Readable.from(['{"type":"prompt","message":"trigger"}\n']),configurable:true});
     await runManagedSession({model:model.id,thinInitialContext:true,settings:{compaction:{enabled:true,reserveTokens:1024,keepRecentTokens:16}},
       extensions:[],allowedSkills:[],contextFiles:[
+        {path:'/inputs/materials/material_1/coverage.csv',kind:'staged_material',content:'Selected material descriptor fixture'},
+        {path:'/inputs/materials/other/unselected.csv',content:'Unselected descriptor fixture'},
         {path:'admitted-gateway-operations',content:'Host-admitted operation fixture-ref'},
         {path:'gateway-contract-context',content:'Host-admitted contract index'},
         {path:'registered-gateway-progressive-discovery',content:'Use the existing negotiated gateway index'},
@@ -266,6 +268,8 @@ for(const summaryFailure of [false,true])test(`managed thin parent preserves com
     assert.ok(requests[0].tools.some(tool=>tool.name==='bash'));
     assert.match(requests[0].systemPrompt,/capstone-workspace-products\/1/);
     assert.match(requests[0].systemPrompt,/Host-admitted operation fixture-ref/);
+    assert.match(requests[0].systemPrompt,/Selected material descriptor fixture/);
+    assert.doesNotMatch(requests[0].systemPrompt,/Unselected descriptor fixture/);
     assert.match(requests[0].systemPrompt,/Host-admitted contract index/);
     assert.match(requests[0].systemPrompt,/Use the existing negotiated gateway index/);
     const summaryState=summaryFailure?'failed':'completed';

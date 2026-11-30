@@ -879,7 +879,10 @@ def test_review_source_preserves_historical_material_excerpt(tmp_path):
         workspace=tmp_path / 'task', config_root=tmp_path, model='test',
         relay_url='http://127.0.0.1/relay', relay_token='grant',
         context_extension=Path('/opt/context.mjs'), sdk_config={'selectedTaskMaterials': [material]})
-    source = json.loads(Path(argv[2]).read_text())['deliveryReviewSources'][0]
+    config = json.loads(Path(argv[2]).read_text())
+    source = config['deliveryReviewSources'][0]
+    assert any(item.get('kind') == 'staged_material' and item['path'] == source['path']
+               for item in config['contextFiles'])
     assert source['origin'] == 'selected_context'
     assert source['excerpt'] is True
     assert source['sha256'] == material['sha256']

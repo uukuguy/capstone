@@ -1045,6 +1045,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'test_general_pi_server.py', 'test_native_environment.py', 'test_main_chain_context.py',
     )}
     handoff_test = agent + 'tests/test_debug_session_handoff.py'
+    material_context = {source + 'general_pi_executor.py', source + 'resources/general-sdk.mjs',
+                        agent + 'tests/general-sdk-capacity.test.mjs', agent + 'tests/test_general_pi_executor.py'}
+    if material_context.issubset(paths) and all(
+            path in material_context | {'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml'}
+            or _control_path(path) for path in paths):
+        return 'thin-context'
     handoff_test_only = handoff_test in paths and all(
         path in {handoff_test, 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py'} or _control_path(path)
         for path in paths)
