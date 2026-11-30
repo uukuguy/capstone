@@ -181,7 +181,7 @@ SOURCE_BACKEND_MODULES = {'grid_source_topology', 'grid_source_http', 'host_api'
                           'thread_model_workspace', 'thread_service'}
 SOURCE_BACKEND_TESTS = {'test_grid_source_topology', 'test_grid_source_http', 'test_general_pi_native',
     'test_general_pi_server', 'test_pi_delegation', 'test_host_api', 'test_thread_http_api',
-    'test_thread_model_workspace', 'test_data_gateway_mcp', 'test_data_gateway_relay',
+    'test_thread_model_workspace', 'test_thread_application', 'test_data_gateway_mcp', 'test_data_gateway_relay',
     'test_network_policy_http', 'test_native_network_policy', 'test_delegated_runtime', 'test_graph_host_observation'}
 SOURCE_FILES = {'configs/runtime/data-gateway.json', 'deploy/general-pi.Dockerfile',
                'packages/capstone-agent/src/capstone_agent/resources/general-context.mjs',
