@@ -221,12 +221,12 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 4. **运行时高频开销与静默逻辑缺陷**
    - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py:85-107`：`acquire_async` 以 200 Hz（`asyncio.sleep(.005)`）忙轮询，且持锁调用外部 `observer`。
    - PR #358 合入 dev `edd8aaff`。同一中继的活动租约共享一个监视线程，按最早到期时间等待，授权轮换会唤醒监视线程。
-   - Native Pi 存储在实例锁内遍历整个收据目录计算占用。dev `8eb91f0b` 上，在临时目录反复覆盖同一份 2 字节观测记录，每组 7 次。预置文件数为 0、1,000、4,000 时，中位写入耗时分别为 0.545、6.128、30.000 毫秒。此项保留待修。基线样本见本机 `runs/review-remediation-20261130/storage-scan-baseline.json`。
+   - Native Pi 存储在实例锁内遍历整个收据目录计算占用。dev `8eb91f0b` 上，在临时目录反复覆盖同一份 2 字节观测记录，每组 7 次。预置文件数为 0、1,000、4,000 时，中位写入耗时分别为 0.545、6.128、30.000 毫秒。PR #401（dev `7d892ee7`）复用未变化的不可变目录计数，目录变化时重新统计。4,000 个文件的首笔写入为 12.378 毫秒，7 次中位数为 0.363 毫秒。55 项定向测试通过。修复样本见同目录 `storage-scan-sealed.json`。基线样本见本机 `runs/review-remediation-20261130/storage-scan-baseline.json`。
    - Provider 请求体超时已修复（PR #356，dev `9169ea9f`）。请求体读取使用 Native 服务配置的超时，读取结束后才切换到短超时。定向测试在上传两段内容间停顿 400 毫秒，随后核对完整流式响应。macOS 检查通过。
    - Worker 槽位异常已由 `593bc574` 记录类型，并在同批完成后统一退避。dev `8eb91f0b` 复跑 `test_thread_worker_capacity.py` 共 10 项通过，覆盖并行执行、空闲等待、锁竞争后的重试及异常类型可见性。唤醒后仍会按空闲槽位数提交领取操作；高并发下的数据库开销待测量。
    - Thread worker 准备失败路径已复核至 dev `f003cad0`。调用方传入错误码及原异常，`_preparation_failure` 统一构造并提交包含回答、阶段及错误来源的终态记录。原评审所指的未使用局部 payload 已移除。
    - Native worker 的策略文件并发覆盖项已由 PR #345 修复。dev `331ce048` 上复跑 `test_native_session_profile.py` 共 19 项通过。其中 4 个线程交错发布两种策略 16 次，最终得到两个按摘要命名的文件，各次返回路径的内容均与请求一致，目录内无临时文件。
-   - PR #400 已合入 dev `331ce048`。复制产物时，临时文件与预留空间原会重复计入配额。回归验证复制 2 MiB 文件期间恰好用满额度的观测写入成功，再增加 1 字节即拒绝。全目录扫描开销另行核查。
+   - PR #400 已合入 dev `331ce048`。复制产物时，临时文件与预留空间原会重复计入配额。回归验证复制 2 MiB 文件期间恰好用满额度的观测写入成功，再增加 1 字节即拒绝。目录扫描的测量见本节 PR #401。
    - Kernel 的 `_safe_failure()` 已在 `e8e94921` 删除重复分支。dev `f003cad0` 保留单一返回路径，公开错误使用异常类型和固定说明。
 5. **限流、配额、弱令牌与有副作用 GET**
    - 缺少按 IP/工作区限流、Thread 数量上限与 Provider 费用上限（`general_pi_executor.py:124` 硬编码 `cost_status='unknown'`）。
@@ -234,9 +234,9 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - `GET /api/v1/thread-access`、`/workbench-preparation` 会触发后台 worker 唤醒，`GET .../debug/.../evidence` 会在 GET 请求中写库。
 6. **前端 `capstone-app` 运行时缺陷**
    - PR #344 合入 dev `36efd49d`。标签页可见性变化保留 Thread 投影存储。组件卸载或更换存储时执行清理。
-   - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：在 JSX render 阶段调用 `getBoundingClientRect()`；`WorkspaceLiveEntry` 与子入口重复请求 `readThreadAccess`；跨组件依赖 6 个无类型 `window` 自定义事件。
+   - `packages/capstone-app/src/ThreadLiveEntry.tsx:164`：原切换遮罩及其布局读取已由 PR #403（dev `487600fa`）移除。PR #404（dev `43836100`）让子入口首次连接复用父入口取得的访问模式，独立入口、恢复与重试重新查询服务端。10 项会话入口测试通过。自定义事件的类型仍待核查。
    - PR #343 合入 dev `3bcad17b`。Session 和 Thread 共用 `eventFrames` 解析多行及无空格数据字段。诊断重连等待接收取消信号。
-   - 65 处 `<button>` 省略 `type="button"`。
+   - PR #405（dev `286ec33a`）给 73 个带点击处理器的操作按钮显式设置 `type="button"`。类型检查与 12 个文件中的 222 项测试通过。
 7. **架构层边界清理**
    - `capstone-agent` 中硬编码业务与网关前缀：`hosted_validation.py:26-60`、`catalog.py:13-66`、`artifacts.py:183-184`、`worker.py:42-43`、`resource_installation.py:61-217`、`professional_resources.py:23-34`、`gateway_model_artifact.py:156-236`、`data_gateway_mcp.py:214-802`（以及散落 8 个文件的 `data_gateway_` 前缀特判）。
    - `packages/pandapower-application/src/pandapower_application/hosted.py:27-29` 与 `packages/pypsa-agent/src/pypsa_agent/hosted.py:25-33` 绕过 Domain Pack 直接导入 Authority，漏写 `pyproject.toml` 依赖并硬编码 `Path(__file__).resolve().parents[4]`。
