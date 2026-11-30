@@ -320,7 +320,7 @@ def _index_page(service, snapshot, *, cursor, limit, work_id, connection=None):
             'has_more': more, 'next_cursor': next_cursor}
 
 
-def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False, binary=False):
+def _read_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False):
     ref = checked_ref(ref)
     if ref['thread_id'] != thread_id:
         raise ValueError('cross-Thread product references are not authorized')
@@ -332,8 +332,6 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
         raise ValueError('product version is unavailable')
     if metadata_only:
         return {'schema': 'capstone-product-metadata/1', 'entry': entry}
-    if binary and ref['origin'] not in {'native_file', 'task_delivery'}:
-        raise ValueError('file product required')
     content, projection, record = None, None, None
     source = entry['source']
     if ref['origin'] == 'native_file':
@@ -355,13 +353,23 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
         record = source
     if content is not None and (len(content) != entry['byte_size'] or sha256(content).hexdigest() != ref['digest']):
         raise ValueError('product content integrity failed')
+    return {'entry': entry, 'content': content, 'projection': projection, 'record': record}
+
+
+def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot=None, connection=None, metadata_only=False, binary=False):
+    if binary and not metadata_only and checked_ref(ref)['origin'] not in {'native_file', 'task_delivery'}:
+        raise ValueError('file product required')
+    result = _read_product(service, objects, thread_id, ref, executor=executor, snapshot=snapshot,
+                           connection=connection, metadata_only=metadata_only)
+    if metadata_only:
+        return result
+    content = result.pop('content')
     if binary:
         if content is None:
             raise ValueError('file content is unavailable')
         return content
-    return {'schema': 'capstone-product-resolution/1', 'entry': entry,
-        'content_base64': None if content is None else base64.b64encode(content).decode(),
-        'projection': projection, 'record': record}
+    return {'schema': 'capstone-product-resolution/1', **result,
+            'content_base64': None if content is None else base64.b64encode(content).decode()}
 
 
 def freeze_product_selection(service, snapshot, payload, submission, *, connection=None):
@@ -386,13 +394,13 @@ def freeze_product_selection(service, snapshot, payload, submission, *, connecti
                     if result['dependencies']:
                         data += b'\n' + b'\n'.join(result['dependencies'])
                 else:
-                    result = resolve_product(service, service._material_objects, snapshot.thread_id, selection['ref'],
+                    result = _read_product(service, service._material_objects, snapshot.thread_id, selection['ref'],
                         executor=getattr(service, '_native_executor', None), snapshot=snapshot, connection=connection)
                     entry = result['entry']
                     if rows is None and not entry['capabilities']['select'] and not (selection.get('excerpt') and entry['capabilities']['select_excerpt']):
                         raise ValueError('product context is unavailable')
                     data = (_json(result['projection']) if result['projection'] is not None else
-                            _json(result['record']) if result['record'] is not None else base64.b64decode(result['content_base64'], validate=True))
+                            _json(result['record']) if result['record'] is not None else result['content'])
                     if rows is not None:
                         from .result_row_selection import selected_document, identity
                         from .result_projection import ResultProjection
