@@ -248,6 +248,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
      - pandapower 专用路径复核：`analysis_turns.py` 在写正式答案之前执行 `validate_submission`，拒绝未获准或无法验证的声明引用。提交后的审计保留诊断；回调也可以报告证据与结果关联不一致。该诊断与写入失败的触发条件不同。`tests/analysis/test_turns.py` 共 14 项通过，覆盖写入失败、引用拒绝和审计诊断保存。PR #428 在 dev `89a10b3f` 合入正文引用校验。已通过实际提交入口复现未声明的结果引用和证据引用被发布。修复后这两类草稿保留供诊断，正式答案不发布。应用与 Domain Pack 共 40 项测试通过，专项 macOS CI 通过。
      - `trajectory/service.py` 的历史回放原先按文件名匹配摘要。PR #339 按 v0.2 写入端校验实际载荷，并刷新投影缓存版本。覆盖轨迹 API 的本地测试共 330 项通过。
      - PR #538 合入 dev `21a34d86`。文件同步或原子替换失败时，原子写入保留旧证据，尽可能清理临时文件并返回原错误。故障注入与产物导入在本机共 39 项通过，macOS 证据专项通过。
+     - local-dev 从 `21a34d86` 重建，API 和三类 Worker 同镜像 `206f70e6a05e`，健康检查通过。安装镜像的隔离探针注入同步及替换失败，验证原错误、旧证据和临时文件清理，随后重试成功。重建后全国 Goal 报告和 Mission 的 51 份产物均通过发布摘要校验。回执见 `runs/review-remediation-20261130/dev-21a34d86-installed-evidence.json` 和同目录的 `dev-21a34d86-workflow-readback.json`。
      - 网络事实证据复核（dev `b967bee5`）：`operations._persist_network_fact` 对紧凑 JSON 的 UTF-8 字节计算 SHA-256 并保存；`evidence.get` 读取保存的文本、核验摘要，再解析 JSON。使用相同字段的不同键序实测得到不同摘要。保留当前写入格式，以便同一输入继续生成原有引用。若将来要求按字段语义去重，需另行设计版本与历史读取兼容。该结论限于网络事实证据。运行 `packages/grid-simulator/tests/test_network_evidence.py`，3 项通过，覆盖写后读取、写入失败与未知引用。
      - pandapower 工作目录复核（dev `4cecbd24`）：Application 按已校验的模型绑定或宿主冻结的 Work 标识选择 Authority 目录，保证跨尝试读取既有产物；无管理绑定时使用任务标识。Domain Pack 在每个任务的 SQLite 账本中按工作目录保存已获准的引用。3 项定向测试通过：同模型任务复用目录、同一 Work 跨尝试复用目录、服务重启后原任务可读取结果且其他任务的未授权引用被拒绝。最后一项使用测试执行器，仅覆盖语义工具入口。独立进程的文件访问权限仍待核实。若调整物理隔离，验收须同时覆盖已授权引用的跨尝试读取与历史产物回放。
 
