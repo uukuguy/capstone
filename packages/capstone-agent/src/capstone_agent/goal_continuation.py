@@ -1,33 +1,39 @@
 """Build deterministic commands from durable next-step intent."""
 from collections.abc import Mapping
+from contextlib import suppress
 from hashlib import sha256
 from typing import Any
 
 
 def drain_goal_continuations(service, limit: int = 32) -> int:
+    from .thread_service import ThreadNotFound
+
     admitted = 0
     for thread_id in service.goal_continuation_candidates(limit):
-        snapshot = service.snapshot(thread_id)
-        if snapshot.current_attempt is not None:
-            continue
-        for work in snapshot.works:
-            command = continuation_command(thread_id, work)
-            if command is not None:
-                submit = getattr(service, 'submit_goal_continuation', service.submit_command)
-                receipt = submit(command)
-                if receipt is None:
-                    continue
-                admitted += receipt.status == 'accepted'
-                if receipt.status == 'rejected' and receipt.rejection not in {'revision_conflict', 'thread_archived'}:
-                    reason = receipt.rejection or 'unavailable'
-                    record = getattr(service, 'submit_initial_goal_plan', None)
-                    if callable(record):
-                        record({'schema': 'capstone-command/2', 'thread_id': thread_id,
-                            'command_id': 'cmd_failure_' + command['command_id'],
-                            'idempotency_key': 'failure_' + command['idempotency_key'],
-                            'kind': 'fail_goal_continuation',
-                            'target': command['target'], 'payload': {'reason': reason}})
-                break
+        # Candidate lookup and submission use separate transactions. A Thread
+        # deleted between them no longer has a continuation to admit.
+        with suppress(ThreadNotFound):
+            snapshot = service.snapshot(thread_id)
+            if snapshot.current_attempt is not None:
+                continue
+            for work in snapshot.works:
+                command = continuation_command(thread_id, work)
+                if command is not None:
+                    submit = getattr(service, 'submit_goal_continuation', service.submit_command)
+                    receipt = submit(command)
+                    if receipt is None:
+                        continue
+                    admitted += receipt.status == 'accepted'
+                    if receipt.status == 'rejected' and receipt.rejection not in {'revision_conflict', 'thread_archived'}:
+                        reason = receipt.rejection or 'unavailable'
+                        record = getattr(service, 'submit_initial_goal_plan', None)
+                        if callable(record):
+                            record({'schema': 'capstone-command/2', 'thread_id': thread_id,
+                                'command_id': 'cmd_failure_' + command['command_id'],
+                                'idempotency_key': 'failure_' + command['idempotency_key'],
+                                'kind': 'fail_goal_continuation',
+                                'target': command['target'], 'payload': {'reason': reason}})
+                    break
     return admitted
 
 

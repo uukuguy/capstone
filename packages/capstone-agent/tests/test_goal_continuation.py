@@ -59,6 +59,36 @@ def test_rejected_continuation_records_one_revision_fenced_failure():
     assert records[0]['payload']['reason'] == 'product_context_unavailable'
 
 
+def test_deleted_goal_candidate_does_not_delay_the_next_thread():
+    from types import SimpleNamespace
+    from capstone_agent.goal_continuation import drain_goal_continuations
+    from capstone_agent.thread_service import ThreadNotFound
+
+    work = {'work_id': 'work_one', 'revision': 4,
+            'goal_mode': {'state': 'ready', 'generation': 2},
+            'goal_continuation': {'generation': 2, 'predecessor_attempt_id': 'attempt_one'}}
+    admitted = []
+
+    class Service:
+        def goal_continuation_candidates(self, limit):
+            return ['thr_removed_before_read', 'thr_removed_before_submit', 'thr_live']
+
+        def snapshot(self, identity):
+            if identity == 'thr_removed_before_read':
+                raise ThreadNotFound(identity)
+            return SimpleNamespace(current_attempt=None, works=[work])
+
+        def submit_command(self, command):
+            identity = command['thread_id']
+            if identity == 'thr_removed_before_submit':
+                raise ThreadNotFound(identity)
+            admitted.append(identity)
+            return SimpleNamespace(status='accepted')
+
+    assert drain_goal_continuations(Service()) == 1
+    assert admitted == ['thr_live']
+
+
 def _review_saved_step(store, claim, *, complete=False):
     from capstone_agent.session_goal_plan import drain_goal_step_reviews
 

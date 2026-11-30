@@ -59,6 +59,10 @@
   ],
   "anchor_sets": [
     [
+      "packages/capstone-agent/src/capstone_agent/goal_continuation.py",
+      "packages/capstone-agent/tests/test_goal_continuation.py"
+    ],
+    [
       "packages/capstone-agent/src/capstone_agent/thread_service.py",
       "packages/capstone-agent/tests/test_goal_continuation.py"
     ],
