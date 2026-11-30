@@ -32,7 +32,7 @@ export default function PptxPreview({name,url}:{name:string;url?:string}) {
   if(error)return <p role="alert">{error}</p>
   const current=deck?.url===url?deck:undefined
   return <section className="pptx-preview" aria-label={`演示文稿预览：${name}`}>
-    {current?<><nav aria-label="幻灯片翻页"><button disabled={page===0} onClick={()=>setPage(value=>value-1)}>上一页</button><span>{page+1} / {current.slides.length}</span><button disabled={page===current.slides.length-1} onClick={()=>setPage(value=>value+1)}>下一页</button></nav>
+    {current?<><nav aria-label="幻灯片翻页"><button type="button" disabled={page===0} onClick={()=>setPage(value=>value-1)}>上一页</button><span>{page+1} / {current.slides.length}</span><button type="button" disabled={page===current.slides.length-1} onClick={()=>setPage(value=>value+1)}>下一页</button></nav>
       {image&&image.url===url&&image.page===page?<img src={image.src} alt={`${name} · 第 ${page+1} 页`}/>:<p role="status">正在绘制幻灯片…</p>}</>:<p role="status">正在读取演示文稿…</p>}
   </section>
 }

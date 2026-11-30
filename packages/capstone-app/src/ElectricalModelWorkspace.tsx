@@ -344,11 +344,11 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
     {!requestedView&&<label>电网模型<select aria-label="电网模型" value={String(path[0]?.query.model_ref||'')} onChange={event=>{
       const model=catalog.find(item=>item.model_ref===event.target.value);onManualNavigate?.();clearBackground();resetTiming();setPath(model?[{label:model.name,query:model.query}]:[])
     }}><option value="">请选择电网模型</option>{catalog.map(item=><option key={item.model_ref} value={item.model_ref}>{item.name}</option>)}</select></label>}
-    <nav aria-label="电气模型层级">{path.map((item,index)=><button key={index} aria-current={index===path.length-1?'location':undefined} onClick={()=>{
+    <nav aria-label="电气模型层级">{path.map((item,index)=><button type="button" key={index} aria-current={index===path.length-1?'location':undefined} onClick={()=>{
       onManualNavigate?.();setPath(previous=>previous.slice(0,index+1).map((entry,position)=>{const saved=resolved.current.get(entry)??entry.expected;return saved?requestTarget(saved,targetName(entry,position),entry.mode):entry}))
     }}>{targetName(item,index)}</button>)}</nav>
-    {error&&<><p role="alert">{error}</p>{target&&<button disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
-    {preparing&&<button disabled={busy} onClick={()=>void checkPreparation()}>检查准备进度</button>}
+    {error&&<><p role="alert">{error}</p>{target&&<button type="button" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
+    {preparing&&<button type="button" disabled={busy} onClick={()=>void checkPreparation()}>检查准备进度</button>}
     {timing&&manifest?.schema==='gateway-electrical-view/2'&&manifest.representation==='source_node_breaker'&&<details aria-label="电气视图加载耗时" data-model-open-start-ms={timing.started}
       data-overview-ready-ms={timing.overviewMs} data-detail-complete-ms={timing.detailMs}>
       <summary>加载耗时</summary>
@@ -363,7 +363,7 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
         {background?.error&&<p role="status">后台缓存：{background.error}。概览仍可使用。</p>}
         {background&&Object.entries(background.streams).map(([stream,value])=><p key={stream}>{stream} · {value.loaded} / {value.total}</p>)}
       </details>
-      {background?.state!=='complete'&&<button disabled={busy} onClick={()=>{
+      {background?.state!=='complete'&&<button type="button" disabled={busy} onClick={()=>{
         if(userPaused||background?.state==='error'){paused.current=false;setUserPaused(false);backgroundRef.current?.download.start()}
         else {paused.current=true;setUserPaused(true);backgroundRef.current?.download.pause()}
       }}>{userPaused||background?.state==='error'?'继续后台下载':'暂停后台下载'}</button>}
@@ -378,8 +378,8 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
         <label>查找已加载站点<input value={query} onChange={event=>setQuery(event.target.value)} placeholder="站点名称"/></label>
         <p>{groups.length} / {manifest.streams.groups.total_count} 个站点 · 仅显示已加载目录</p>
         <ul className="large-network-results">{groups.filter(group=>!query||String(group.name||'').includes(query)).map(group=><li key={group.id}>
-          <button onClick={()=>expand(group)}>{group.name||'未命名站点'} · {group.member_count} 个设备</button></li>)}</ul>
-        {cursor&&<button disabled={busy} onClick={()=>void more()}>加载更多站点</button>}
+          <button type="button" onClick={()=>expand(group)}>{group.name||'未命名站点'} · {group.member_count} 个设备</button></li>)}</ul>
+        {cursor&&<button type="button" disabled={busy} onClick={()=>void more()}>加载更多站点</button>}
       </>}
       {scene&&view&&<>
         <LargeNetworkView scene={scene} title={view.loadedStreams.includes('summary_nodes')?`${target?targetName(target,path.length-1):'电网'} · 厂站概览`:target?targetName(target,path.length-1):'电气接线'} storageKey={storageKey?`${storageKey}.camera`:'capstone-electrical-model'} viewKey={manifest.view_ref}
@@ -387,7 +387,7 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
         activationLabel={item=>!busy?activation(item)?.actionLabel:undefined}
         canActivate={item=>!busy&&!!activation(item)} onActivate={item=>{const next=activation(item);if(next)expandTarget(next.target,next.label,next.mode)}}/>
         {view.loadedStreams.includes('summary_nodes')?<p>{view.records.summary_nodes.length} 个概览分组 · {view.records.summary_edges.length} 条来源线路分组 · 当前层概览完整</p>:<p>{view.records.devices.length} 个设备 · {view.records.ports.length} 个端口 · {view.records.connections.length} 条源连接</p>}
-        {!!view.records.groups.length&&<details><summary>关联站点</summary>{view.records.groups.map(group=><button key={group.id} onClick={()=>expand(group)}>{group.name||'站点'}</button>)}</details>}
+        {!!view.records.groups.length&&<details><summary>关联站点</summary>{view.records.groups.map(group=><button type="button" key={group.id} onClick={()=>expand(group)}>{group.name||'站点'}</button>)}</details>}
         <details><summary>边界与数据缺口 · {view.records.boundaries.length} / {view.records.issues.length}</summary>
           {view.records.issues.slice(0,50).map(issue=><p key={issue.id}>{issue.code}</p>)}</details></>}
       <details><summary>来源与版本</summary><p>本次捕获内容固定；数据库跨表事务一致性未验证。</p>

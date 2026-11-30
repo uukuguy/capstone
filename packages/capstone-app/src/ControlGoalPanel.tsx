@@ -99,14 +99,14 @@ function ControlGoalPanelState({transport,onOpenThread}:{transport:Transport;onO
     {open&&<AnswerDetailSheet title="任务执行" answerLabel="" showAnswerLabel={false} onClose={()=>setOpen(false)} className="control-goal-sheet">
       <p>在主会话输入 /mission 开始。这里查看 Mission 与已有阶段任务；最终成果由你接受。</p>
       <div className="control-goal-actions">
-        <button onClick={()=>void refresh().catch(e=>setError(String(e)))} disabled={busy}>刷新状态</button></div>
+        <button type="button" onClick={()=>void refresh().catch(e=>setError(String(e)))} disabled={busy}>刷新状态</button></div>
       {error&&<p role="alert">{error}</p>}
       {pending&&<section aria-label="待确认的目标请求"><p>原请求结果尚未确认。重试会使用同一请求身份和版本。</p>
-        <button disabled={busy} onClick={()=>void perform(pending)}>重试原请求</button>
-        <button disabled={busy} onClick={()=>rememberPending(null)}>清除本机待确认记录</button><p>清除此记录不会撤销服务端已接收的目标，请先刷新列表核对。</p></section>}
+        <button type="button" disabled={busy} onClick={()=>void perform(pending)}>重试原请求</button>
+        <button type="button" disabled={busy} onClick={()=>rememberPending(null)}>清除本机待确认记录</button><p>清除此记录不会撤销服务端已接收的目标，请先刷新列表核对。</p></section>}
       {goals.length>0&&<label>选择长期目标<select aria-label="选择长期目标" value={selected} onChange={e=>choose(e.target.value)} disabled={disabled}>
         {goals.map(g=><option key={g.goal_id} value={g.goal_id}>{g.objective} · {g.mission?missionStateLabel(g.mission):names[g.state]||g.state} · {g.goal_id.slice(-6)}</option>)}</select></label>}
-      {cursor&&<button onClick={()=>void transport.controlGoals(cursor).then(page=>{setGoals(previous=>[...previous,...page.goals]);setCursor(page.nextCursor)}).catch(e=>setError(String(e)))}>更多目标</button>}
+      {cursor&&<button type="button" onClick={()=>void transport.controlGoals(cursor).then(page=>{setGoals(previous=>[...previous,...page.goals]);setCursor(page.nextCursor)}).catch(e=>setError(String(e)))}>更多目标</button>}
       {form?<form onSubmit={e=>{e.preventDefault();submit()}} className="control-goal-form">
         <h3>修改已有目标与阶段</h3>
         <label>长期目标内容<textarea required aria-label="长期目标内容" value={draft.objective} disabled={disabled} onChange={e=>saveDraft({...draft,objective:e.target.value})}/></label>
@@ -131,11 +131,11 @@ function ControlGoalPanelState({transport,onOpenThread}:{transport:Transport;onO
           taskControls={<>
 <h4>完成条件</h4><ul>{goal.acceptance_criteria.map((c,i)=><li key={i}>{c}</li>)}</ul>
         <div className="control-goal-actions">
-          {goal.mission&&<button disabled={disabled} onClick={()=>{navigateSession(goal.mission!.origin.thread_id);setOpen(false)}}>返回 Mission 来源会话</button>}
-          {['ready','running','waiting'].includes(goal.state)&&<button disabled={disabled} onClick={()=>control('pause')}>暂停目标</button>}
-          {['paused','waiting'].includes(goal.state)&&<button disabled={disabled} onClick={()=>control('resume')}>恢复目标</button>}
-          {!['accepted','cancelled','cancelling'].includes(goal.state)&&<button disabled={disabled} onClick={()=>control('cancel')}>撤销目标</button>}
-          {!goal.mission&&!['accepted','cancelled','cancelling','revising'].includes(goal.state)&&<button disabled={disabled} onClick={()=>{
+          {goal.mission&&<button type="button" disabled={disabled} onClick={()=>{navigateSession(goal.mission!.origin.thread_id);setOpen(false)}}>返回 Mission 来源会话</button>}
+          {['ready','running','waiting'].includes(goal.state)&&<button type="button" disabled={disabled} onClick={()=>control('pause')}>暂停目标</button>}
+          {['paused','waiting'].includes(goal.state)&&<button type="button" disabled={disabled} onClick={()=>control('resume')}>恢复目标</button>}
+          {!['accepted','cancelled','cancelling'].includes(goal.state)&&<button type="button" disabled={disabled} onClick={()=>control('cancel')}>撤销目标</button>}
+          {!goal.mission&&!['accepted','cancelled','cancelling','revising'].includes(goal.state)&&<button type="button" disabled={disabled} onClick={()=>{
             saveDraft({objective:goal.objective,criteria:goal.acceptance_criteria.join('\n'),maxDelegations:goal.max_delegations,deadline:goal.deadline_at,
               stages:goal.tasks.map(t=>({objective:t.objective,files:t.required_products.join(', '),mode:t.mode,maxAttempts:t.max_attempts}))});setForm('revise')
           }}>修改目标与阶段</button>}

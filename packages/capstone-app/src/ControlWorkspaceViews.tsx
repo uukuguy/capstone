@@ -71,7 +71,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
  }
  return <div className="control-perspectives">
   <div role="tablist" aria-label="工作空间视角" className="control-perspective-tabs">
-   {tabs.map(({id:key,label,Icon})=><button key={key} id={id+'-'+key} role="tab" aria-selected={view===key}
+   {tabs.map(({id:key,label,Icon})=><button type="button" key={key} id={id+'-'+key} role="tab" aria-selected={view===key}
     aria-controls={id+'-panel-'+key} tabIndex={view===key?0:-1} onClick={()=>setView(key)}
     onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault()
      const next=e.key==='Home'?0:e.key==='End'?2:(tabs.findIndex(t=>t.id===view)+(e.key==='ArrowRight'?1:2))%3
@@ -86,7 +86,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
   {view!=='tasks'&&<div className="control-observation-toolbar">
    <div><strong>{view==='runtime'?'控制面与执行任务':'事件轨迹与来源记录'}</strong>
     <p>当前状态与事件读取上界分别显示；Control 观察序号不等于 Agent 轨迹序号。</p></div>
-   <button disabled={busy} onClick={()=>void load()}><RefreshCw size={14} aria-hidden="true"/>刷新事件</button>
+   <button type="button" disabled={busy} onClick={()=>void load()}><RefreshCw size={14} aria-hidden="true"/>刷新事件</button>
   </div>}
   {view!=='tasks'&&<div className="control-event-coverage" role="status">
    {busy?'正在读取事件…':page?<>Control 事件上界 #{page.through_sequence} · 已载入 {events.length} 条
@@ -102,7 +102,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
    </div>
    <div className="control-runtime-lanes" aria-label="运行泳道" tabIndex={0}>
     <section className="control-runtime-lane"><header><strong>Control 控制面</strong><small>按持久事件序号排列</small></header>
-     <div className="control-lane-events">{events.length?events.map(event=><button key={event.event_id}
+     <div className="control-lane-events">{events.length?events.map(event=><button type="button" key={event.event_id}
       aria-label={`诊断控制事件 #${event.sequence}`} aria-pressed={selected===event.event_id}
       className="control-event-node" onClick={e=>diagnose(event,e.currentTarget)}>
       <small>#{event.sequence} · {new Date(event.recorded_at).toLocaleTimeString()}</small>
@@ -111,7 +111,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
      </button>):<p className="control-lane-empty">尚无可显示的持久事件。下方为当前状态，不代表历史轨迹。</p>}</div>
     </section>
     {goal.tasks.map((task,index)=><section className="control-runtime-lane" key={JSON.stringify([goal.objective_revision,task.task_id,task.revision])}>
-     <header><button aria-pressed={selectedTask===taskIdentity(goal,task)} onClick={()=>setSelectedTask(taskIdentity(goal,task))}>阶段 {index+1}</button><small>当前任务版本 {task.revision}</small></header>
+     <header><button type="button" aria-pressed={selectedTask===taskIdentity(goal,task)} onClick={()=>setSelectedTask(taskIdentity(goal,task))}>阶段 {index+1}</button><small>当前任务版本 {task.revision}</small></header>
      <div className="control-runtime-task"><div><strong>{task.objective}</strong>
       <span className={['failed','blocked','revoke_requested'].includes(task.state)?'control-attention':''}>{stateLabel(task.state)}</span>
       <p>{task.observation?.summary||'尚无执行观察摘要。'}</p>
@@ -119,9 +119,9 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
       {task.delegation?.agent_id&&<small>Agent · {task.delegation.agent_id}</small>}
       {task.observation&&<small>最新 Control 接收观察 #{task.observation.sequence} · 来源状态 {stateLabel(task.observation.state)}</small>}
       </div><div className="control-runtime-links">
-       {task.delegation?.binding?<button onClick={()=>onOpenThread(task.delegation!.binding!.thread_id,task.delegation!.binding!.work_id)}>打开当前执行会话</button>:<small>尚未绑定执行会话</small>}
+       {task.delegation?.binding?<button type="button" onClick={()=>onOpenThread(task.delegation!.binding!.thread_id,task.delegation!.binding!.work_id)}>打开当前执行会话</button>:<small>尚未绑定执行会话</small>}
        {events.filter(e=>e.task_changes.some(c=>c.task_id===task.task_id&&[c.before,c.after].some(s=>s?.task_revision===task.revision&&s.objective_revision===(task.delegation?task.delegation.goal_revision:goal.objective_revision)))).slice(-3).map(event=>
-        <button key={event.event_id} onClick={e=>diagnose(event,e.currentTarget)}>事件 #{event.sequence} · {controlEventLabel(event.kind)}</button>)}
+        <button type="button" key={event.event_id} onClick={e=>diagnose(event,e.currentTarget)}>事件 #{event.sequence} · {controlEventLabel(event.kind)}</button>)}
       </div></div>
     </section>)}
    </div>
@@ -129,12 +129,12 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
   </div>
   <div role="tabpanel" id={id+'-panel-diagnosis'} aria-labelledby={id+'-diagnosis'} hidden={view!=='diagnosis'}>
    <div className="control-diagnostic-layout">
-    <nav aria-label="控制事件轨迹" className="control-event-index">{events.map(event=><button key={event.event_id}
+    <nav aria-label="控制事件轨迹" className="control-event-index">{events.map(event=><button type="button" key={event.event_id}
       aria-pressed={selected===event.event_id} onClick={()=>setSelected(event.event_id)}>
       <small>#{event.sequence} · 状态版本 {event.after.revision}</small><strong>{controlEventLabel(event.kind)}</strong>
      </button>)}{!events.length&&<p>没有已采集的事件。</p>}</nav>
     <section aria-label="事件诊断详情" className="control-event-detail" ref={detail} tabIndex={-1}>
-     <button onClick={back}><ArrowLeft size={14} aria-hidden="true"/>返回运行观察</button>
+     <button type="button" onClick={back}><ArrowLeft size={14} aria-hidden="true"/>返回运行观察</button>
      {selectedEvent?<><h4>{controlEventLabel(selectedEvent.kind)}</h4>
       <p>这里展示该事件的记录；不代表当前完整现场，也不执行重放。</p>
       <dl><dt>事件身份</dt><dd>{selectedEvent.event_id}</dd><dt>来源 / 序号</dt><dd>capstone-control / #{selectedEvent.sequence}</dd>
@@ -149,7 +149,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
       {links(selectedEvent).map(task=><div className="control-record-binding" key={JSON.stringify(task.binding)}>
        <p>记录中的任务 {task.task_id} · 要求版本 {task.objective_revision} · 任务版本 {task.task_revision} · 第 {task.generation} 次委托</p>
        <code>{task.binding!.thread_id} / {task.binding!.work_id}</code>
-       <button onClick={()=>onOpenThread(task.binding!.thread_id,task.binding!.work_id)}>打开记录中的执行会话</button>
+       <button type="button" onClick={()=>onOpenThread(task.binding!.thread_id,task.binding!.work_id)}>打开记录中的执行会话</button>
       </div>)}
       <details><summary>查看已发布的事件记录</summary><pre>{JSON.stringify(selectedEvent,null,2)}</pre></details>
      </>:<p>{selected?'所选事件不在当前已载入的范围，请继续载入或返回原读取边界。':'从运行观察的关键节点，或左侧事件轨迹选择一条记录。'}</p>}
@@ -157,7 +157,7 @@ function Workspace({goal,disabled,onOpenThread,onVerify,readEvents,taskControls}
    </div>
   </div>
   {view!=='tasks'&&page?.has_more&&<div className="control-event-pagination">{events.length<LIMIT
-   ?<button disabled={busy} onClick={()=>void load(true)}>载入更多事件</button>
+   ?<button type="button" disabled={busy} onClick={()=>void load(true)}>载入更多事件</button>
    :<p>本次阅读已达 {LIMIT} 条上限。完整历史仍保存在服务端；此界面暂不支持跨窗口定位。</p>}</div>}
  </div>
 }

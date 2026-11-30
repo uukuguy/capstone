@@ -71,7 +71,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const context=useMemo(()=>({enterprise,open,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open)}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog])
   return <WorkspaceNavigationContext.Provider value={context}>
     <div ref={shell} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`} as CSSProperties}>
-      {open&&<button className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
+      {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
         <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><span className="workspace-identity"><small>WORKSPACE</small><strong title={workspace}>{workspace}</strong></span></div>

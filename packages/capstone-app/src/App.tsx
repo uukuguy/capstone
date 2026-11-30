@@ -60,7 +60,7 @@ function CatalogPanel({ catalog, selection, onSelect }: {
         <div className="app-label">{app.title}</div>
         <div className="case-list">{app.cases.map((caseCard: CaseCard) => {
           const active = selection?.applicationId === app.application_id && selection.caseId === caseCard.case_id
-          return <button key={caseCard.case_id} className={`case-card ${active ? 'is-active' : ''}`}
+          return <button type="button" key={caseCard.case_id} className={`case-card ${active ? 'is-active' : ''}`}
             aria-current={active ? 'true' : undefined}
             onClick={() => onSelect({ applicationId: app.application_id, caseId: caseCard.case_id })}>
             <span className="case-card-top"><span className="case-card-title">{caseCard.title}</span><span aria-hidden="true">↗</span></span>
@@ -96,7 +96,7 @@ function AnswerCard({ turn, onEvidence }: {
         <span className="reference-title">本轮引用</span>
         {turn.result_refs.map((ref, index) => <span className="reference-chip" key={ref}
           title={ref}>结果 {index + 1}</span>)}
-        {turn.evidence_refs.map((ref, index) => <button className="reference-chip evidence-chip"
+        {turn.evidence_refs.map((ref, index) => <button type="button" className="reference-chip evidence-chip"
           key={ref} title={ref} onClick={() => onEvidence(ref)}>证据 {index + 1} ↗</button>)}
       </div>}
   </div>
@@ -155,17 +155,17 @@ function RunPanel({ caseCard, status, turns, progress, actionPending, automatic,
     <div className={`run-action-bar${status?.state === 'completed' || status?.state === 'failed' ||
       status?.state === 'interrupted' ? ' is-terminal' : ''}`}>
       {!status && <><div><strong>准备开始</strong><span>执行首条指令，或自动完成全部指令。</span></div>
-        <div className="action-buttons"><button className="secondary-button" onClick={onStart} disabled={actionPending}>执行指令 1</button>
-          <button className="primary-button auto-button" onClick={onAuto} disabled={actionPending}>自动完成</button></div></>}
+        <div className="action-buttons"><button type="button" className="secondary-button" onClick={onStart} disabled={actionPending}>执行指令 1</button>
+          <button type="button" className="primary-button auto-button" onClick={onAuto} disabled={actionPending}>自动完成</button></div></>}
       {status?.state === 'pending' && <div className="working-line"><span className="spinner" />正在准备当前运行…</div>}
       {status?.state === 'ready' && next <= caseCard.instructions.length && <><div><strong>指令 {next} 已就绪</strong>
         <span>{automatic ? '自动执行会等待本轮回答后继续。' : '可逐步提交，或由系统自动完成剩余步骤。'}</span></div>
-        {!automatic && <div className="action-buttons"><button className="secondary-button" onClick={onSubmit} disabled={actionPending}>执行指令 {next}</button>
-          <button className="primary-button auto-button" onClick={onAuto} disabled={actionPending}>自动完成</button></div>}</>}
+        {!automatic && <div className="action-buttons"><button type="button" className="secondary-button" onClick={onSubmit} disabled={actionPending}>执行指令 {next}</button>
+          <button type="button" className="primary-button auto-button" onClick={onAuto} disabled={actionPending}>自动完成</button></div>}</>}
       {status?.state === 'executing' && <div className="working-line"><span className="spinner" />{progress || '正在执行当前指令…'}</div>}
       {status?.state === 'ready' && next > caseCard.instructions.length && <><div><strong>全部指令已完成</strong>
         <span>结束本轮后生成最终结果与报告。</span></div>
-        {!automatic && <div className="action-buttons"><button className="primary-button" onClick={onClose} disabled={actionPending}>生成报告 <span aria-hidden="true">↗</span></button></div>}</>}
+        {!automatic && <div className="action-buttons"><button type="button" className="primary-button" onClick={onClose} disabled={actionPending}>生成报告 <span aria-hidden="true">↗</span></button></div>}</>}
       {status?.state === 'closing' && <div className="working-line"><span className="spinner" />正在整理本轮结果与报告…</div>}
       {status?.state === 'completed' && <div className="completion-message"><span>✓</span><div><strong>本轮推演已完成</strong>
         <small>{runDurationMs !== null ? `推演用时 ${formatDuration(runDurationMs)}；` : ''}
@@ -178,7 +178,7 @@ function RunPanel({ caseCard, status, turns, progress, actionPending, automatic,
           : '已提交的回答仍可查看。'}</span></div>}
       {automatic && status?.state !== 'closing' && status?.state !== 'completed' &&
         status?.state !== 'failed' && status?.state !== 'interrupted' &&
-        <button className="secondary-button stop-auto" onClick={onStopAuto}>停止自动执行</button>}
+        <button type="button" className="secondary-button stop-auto" onClick={onStopAuto}>停止自动执行</button>}
     </div>
     <ol className="timeline">
       {caseCard.instructions.map((instruction, index) => {
@@ -304,7 +304,7 @@ function DetailPanel({ status, caseCard, turns, tab, onTab, onReconnect, actionP
     </div>
     <div className="detail-tabs" role="tablist" aria-label="详情视图">
       {([['overview', '概览'], ['evidence', '证据']] as const).map(([value, label]) =>
-        <button key={value} role="tab" aria-selected={tab === value} onClick={() => onTab(value)}>{label}</button>)}
+        <button type="button" key={value} role="tab" aria-selected={tab === value} onClick={() => onTab(value)}>{label}</button>)}
     </div>
     {tab === 'overview' && <div className="detail-body">
       <section className="case-overview" aria-label="当前案例概览">
@@ -836,7 +836,7 @@ function LegacyCaseApp({ clientFactory = defaultClientFactory }: Props) {
         {loading ? <strong>正在打开电网分析工作台…</strong> : <>
           <strong>演示服务暂时无法连接</strong>
           <p role="alert">{error || '请稍后重试。'}</p>
-          <button className="primary-button" onClick={() => setAttempt((value) => value + 1)}>重试连接</button>
+          <button type="button" className="primary-button" onClick={() => setAttempt((value) => value + 1)}>重试连接</button>
         </>}
       </main> :
       <div className="workspace">
