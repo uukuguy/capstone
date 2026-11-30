@@ -8859,3 +8859,4 @@ check passed. No CI, integration or remote deployment performed.
 - PR #533 合入 dev，记录托管网关的安装验证 [c94f9676]
 - PR #534 通过 macOS 访问门禁并合入 dev，托管部署级电网读取要求操作员权限 [6c9e2bfb]
 - local-dev 已就绪，安装镜像通过三个阶段的电网数据读取权限验证 [6c9e2bfb]
+- 真实任务 Worker 完整读取 1 GiB 已发布资源，只读权限和摘要通过 [a378368b]

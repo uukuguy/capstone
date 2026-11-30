@@ -1890,7 +1890,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | debug-evidence-read-only | 已验收研发里程碑 | dev | 显式导出保存调试快照；GET 保留数据库行版本 | macOS 调试门禁、独立 PostgreSQL 与本地部署回读通过。 |
 | historical-product-reference | 已验收研发里程碑 | dev | 固定选取内容和版本；Native 通过资源读取历史内容 | macOS 产物引用门禁和本地重建通过。 |
 | thread-material-reference | 已验收研发里程碑 | dev | Thread 接纳固定材料版本；Native 续行按引用读取 | 真实 Native 续行读取并交付原始字节。 |
-| deferred-resource-verification | 已验收研发里程碑 | dev | 完成请求登记持久校验；独立 worker 校验并发布资源版本 | 超过 1 GiB 实测通过，前 128 分块续传确认。 |
+| deferred-resource-verification | 已验收研发里程碑 | dev | 完成请求登记持久校验；独立 worker 校验并发布资源版本 | 超过 1 GiB 上传回读通过；真实 Worker 验证 1 GiB 只读副本。 |
 | native-stream-publication | 已验收研发里程碑 | dev | 产物按块下载并校验摘要；对象存储按块回读并计算文本前缀 | macOS 定向门禁通过。 |
 | harness-storage-contracts | 当前研发与本机构建来源 | dev | Harness 执行及 pandapower 结果恢复定向类型检查；对象存储读取保持二进制边界 | PR #509 至 #511 的 macOS 门禁通过。 |
 | control-active-runtime | 本机后端构建来源 | dev | Control 活跃列表使用部分索引；API 与三类 worker 使用同一镜像 | local-dev 就绪，现有 PostgreSQL 已创建索引。 |
