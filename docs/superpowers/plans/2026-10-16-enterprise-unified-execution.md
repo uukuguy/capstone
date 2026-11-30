@@ -1448,4 +1448,6 @@ into the Debug preparation request.
   connection or update gateway state.
 - [x] Verify the cached-only request through the private executor HTTP contract.
   The local backend run passed 460 checks with 32 conditional skips.
-- [ ] Run the focused gate and verify the merged local deployment.
+- [x] Run the focused gate and verify the merged local deployment.
+  Merge `046c8472` passed the macOS diagnostic gate. The deployed GET and POST
+  both identified the existing archive, and repeated GETs preserved the inventory.
