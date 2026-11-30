@@ -2165,6 +2165,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 538 | 模拟器证据失败清理 | fix/atomic-evidence-cleanup | dev | MERGED | 合入 21a34d86。macOS 证据专项通过。 |
+| 537 | Goal 与 Mission 续行复核 | docs/goal-mission-readback | dev | MERGED | 合入 015b8704。macOS 文档门禁通过。 |
 | 536 | 记录 1 GiB Worker 验收 | docs/gib-worker-acceptance | dev | MERGED | 合入 08108ace。macOS 文档门禁通过。 |
 | 535 | 记录托管电网数据验收 | docs/hosted-grid-source-acceptance | dev | MERGED | 合入 a378368b。macOS 文档门禁通过。 |
 | 534 | 托管部署级电网数据授权 | fix/hosted-grid-source-authorization | dev | MERGED | 合入 6c9e2bfb。macOS 访问门禁通过。 |
