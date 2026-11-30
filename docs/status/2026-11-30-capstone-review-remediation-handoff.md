@@ -128,7 +128,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
 ### 2. 五类系统性问题汇总
 
 以下五项保留原评审时的判定。执行修复前请对照上表核销已合入的范围，特别是 Native Pi 就绪接口、Mission 结算前的队列读取及 v0.2 回放。跨工作区授权、其他持锁读取及物理目录隔离仍需各自的验证记录。
-1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 无沙箱执行 JS 与无条件暴露 `python3`（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
+1. **安全与隔离边界漏洞（P0）**：Native Pi `inputs/` 与 `sdk.json` 跨任务竞态（第 1 批已修）、`tool-composition-worker.mjs` 子进程的 JS/Python 操作系统隔离待验，组合工具注册已核实要求 bash 与 write 授权（`tools.python` 超限已改 `SIGKILL`，JS/Python 沙箱待收紧）、`/health/ready` 未鉴权暴露、PyPSA `plan_cli`/`sector_cli` 缺失 handoff 校验（第 1 批已修）、`CAPSTONE_THREAD_OPEN_ACCESS=true` 解除站内高危管理路由鉴权并绕过 `CAPSTONE_PUBLIC_DEMO`、无跨工作区授权校验（IDOR）。
 2. **PostgreSQL 并发与性能瓶颈（P0/P1）**：系统性 `threads`/`attempts` AB-BA 锁序反转（第 1 批已修）、事件循环同步 DB 阻塞（第 1 批已修）、缺少核心热路径索引与建表并发锁（第 1 批已修）、部分热路径重复建连（第 2 批增加空闲连接复用；并发连接上限与异常清理仍需验证），但仍保留 `finish_attempt` 持锁内嵌套查 Control、只读路径冗余锁与写放大、`capstone-control` `_operations` JSONB 膨胀问题。
 3. **证据链强契约与重放完整性（P0/P1）**：`grid-simulator` 作用域校验缺口与模型加载二次读盘 TOCTOU、跨运行 `result:`/`evidence:` 在共享工作区被复用、回答正文伪造内联 SHA-256 引用、混合 General Pi + Domain 提权等问题已分两批修复大半；仍剩多处静默吞掉必需持久化/错误级审计异常、v0.2 重放校验与物理目录隔离。
 4. **GB 级企业资源与 Prompt 注入面（P1）**：`resource_projection.py` 读路径无锁快路径（第 1 批已修），但 `POST /complete` 串行重下与非流式 `ObjectStore`、Native 暂存区 3× 磁盘放大及 `4 MiB` 硬编码冲突、过渡期 `content_base64` 载荷、以及多处未随机化/未封装定界符仍未处理。
@@ -226,8 +226,8 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - **问题**：服务端直接信任客户端请求头 `Capstone-Workspace`，Thread 子路由会按请求头指定的工作区校验对象归属；本层未见工作区与已认证主体的成员关系校验。实际跨租户影响还取决于部署入口对工作区的绑定，以及各资源路由的二次校验，应逐项核实；即便前置代理锁定该请求头，网关管理（含 `POST /api/v1/threads/{id}/gateways/select` 改写全局默认网关）、`network-policy`、非 Thread `/api/v1/grid-sources/*` 与遗留 `sessions` 表（无 `workspace_name` 列）仍是进程/全局共享状态。
 3. **Native Pi 剩余沙箱与宿主机防线**
    - **位置**：`packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs:109-127`、`packages/capstone-agent/src/capstone_agent/general_pi_server.py:2621-2622`。
-   - **问题**：`tool-composition-worker.mjs` 仍在主 Node 进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文）；原评审认为禁用 `bash` 时仍会暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
-   - dev `53eb9c10` 复核：正式 SDK 在注册 `agent_tools_execute` 前检查组合策略、网关、组合工具授权以及 `bash` 和 `write` 两项授权。已有应用入口用例实际执行获准的组合请求，再移除 `bash`，确认组合工具从工具列表消失。worker 由宿主 fork，模型程序在子进程内运行。故上述“禁用 bash 仍通过该入口暴露 Python”与“在宿主主进程执行”的表述需修正。该测试使用模拟网关，验证范围是工具注册；子进程实际操作系统权限、宿主隔离与部署配置仍待核查。核查入口为 `tests/fixtures/data-gateway-research.test.mjs` 中的 `registered composition reaches actual application wrapper`。
+   - **问题**：`tool-composition-worker.mjs` 在 fork 出的 Node 子进程中执行 `new AsyncFunction(...)`（未使用 `--permission` 或隔离 VM 上下文）；原评审认为禁用 `bash` 时仍会暴露 `tools.python`；PR #342 已将匿名就绪响应限制为状态，身份和能力详情需控制令牌；部署文档与容器运行需显式保证 `/proc` 挂载 `hidepid=2`。
+   - dev `53eb9c10` 复核：正式 SDK 在注册 `agent_tools_execute` 前检查组合策略、网关、组合工具授权以及 `bash` 和 `write` 两项授权。已有应用入口用例实际执行获准的组合请求，再移除 `bash`，确认组合工具从工具列表消失。worker 由宿主 fork，模型程序在子进程内运行。该测试使用模拟网关，验证范围是工具注册；子进程实际操作系统权限、宿主隔离与部署配置仍待核查。核查入口为 `tests/fixtures/data-gateway-research.test.mjs` 中的 `registered composition reaches actual application wrapper`。
 4. **证据链与持久化强契约剩余缺口**
    - **位置**：`packages/pandapower-application/src/pandapower_application/analysis_runner.py:228-269`、`packages/capability-agent-kernel/src/capability_agent/application/turns.py:306-316,512-529`、`packages/capability-agent-kernel/src/capability_agent/application/runner.py:1456-1470`、`packages/pandapower-application/src/pandapower_application/analysis_turns.py:211-270`、`packages/pandapower-application/src/pandapower_application/trajectory/service.py:36-52`、`packages/grid-simulator/src/grid_simulator/evidence.py:14-15`、`packages/pandapower-application/src/pandapower_application/domain_tools.py:15-29`。
    - **问题**：
