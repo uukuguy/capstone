@@ -43,6 +43,7 @@
     "packages/capstone-agent/tests/test_terminal_transition.py",
     "packages/capstone-agent/tests/test_thread_attempts.py",
     "packages/capstone-agent/tests/test_thread_postgres.py",
+    "packages/capstone-agent/tests/test_thread_recovery_reaper.py",
     "packages/capstone-agent/tests/test_thread_work_execution.py",
     "packages/capstone-agent/tests/test_thread_worker.py",
     "packages/capstone-agent/tests/test_worker_interruption_products.py",
