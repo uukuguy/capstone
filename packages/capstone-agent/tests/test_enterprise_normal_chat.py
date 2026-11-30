@@ -588,6 +588,20 @@ def test_native_task_runner_rpc_process_reads_original_source_beyond_excerpt(cha
                     stream.close()
             self.process = None
     monkeypatch.setattr(module, 'GeneralPiProcess', LocalPiProcess)
+    from capstone_agent.native_resource_references import NativeResourceReferences
+    materialize = NativeResourceReferences._materialize
+
+    def materialize_as_host(port, resource, source):
+        # The fixture shares a UID with the child and cannot use root's
+        # directory access. Grant the fixture host access during publication.
+        original_mode = port.inputs.stat().st_mode & 0o777
+        port.inputs.chmod(original_mode | 0o200)
+        try:
+            return materialize(port, resource, source)
+        finally:
+            port.inputs.chmod(original_mode)
+
+    monkeypatch.setattr(NativeResourceReferences, '_materialize', materialize_as_host)
     node = shutil.which('node')
     assert node is not None
     rpc = tmp_path / 'offline-rpc.py'
@@ -601,23 +615,40 @@ policy = config['applicationPolicy']['system_policy']
 assert 'verified original saved bytes' in policy
 assert 'do not expose private host or task workspace paths' in policy
 materials = [item for item in config.get('contextFiles', []) if '/materials/' in item['path']]
-facts = next(item for item in materials if item['path'].endswith('/facts.csv'))
-assert Path(facts['path']).read_bytes() == b'item,value\\nA,42\\n'
-document = next(item for item in materials if item['path'].endswith('/report.html'))
-assert Path(document['path']).read_bytes() == b'<html>Original saved report</html>'
+assert not any(item['path'].endswith(('/facts.csv', '/report.html')) for item in materials)
+read_resources = """import {pathToFileURL} from 'node:url';
+import {readFileSync} from 'node:fs';
+const {createResourceReferenceTools} = await import(pathToFileURL(process.argv[1]).href);
+const config = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const open = createResourceReferenceTools(config).find(tool => tool.name === 'agent_resource_open');
+const paths = {};
+for (const resource of config.resourceReferences) {
+    const name = resource.file_name;
+    if (!['facts.csv', 'report.html'].includes(name) &&
+        !(name === 'generated.md' && resource.size_bytes === 9)) continue;
+    const result = await open.execute('read-' + name, {resource_id: resource.resource_id});
+    if (result.isError) throw Error('Could not read ' + name);
+    paths[name] = JSON.parse(result.content[0].text).path;
+}
+console.log(JSON.stringify(paths));"""
+paths = json.loads(subprocess.check_output([sys.argv[3], '--input-type=module', '-e',
+    read_resources, sys.argv[2], sys.argv[1]], text=True, stderr=subprocess.STDOUT))
+facts = Path(paths['facts.csv'])
+document = Path(paths['report.html'])
+assert facts.read_bytes() == b'item,value\\nA,42\\n'
+assert document.read_bytes() == b'<html>Original saved report</html>'
+assert all(path.stat().st_mode & 0o222 == 0 for path in (facts, document))
 assert all(Path(item['path']).stat().st_mode & 0o222 == 0 for item in materials)
-excerpt = next((item for item in materials if item['path'].endswith('/generated.md')), None)
-explicit_excerpt = excerpt is not None and 'Leading excerpt only' in excerpt['content']
+explicit_excerpt = 'generated.md' in paths
 if explicit_excerpt:
-    assert Path(excerpt['path']).read_bytes() == b'Recovered'
-    assert 'excerpt' in excerpt['content'].lower()
+    assert Path(paths['generated.md']).read_bytes() == b'Recovered'
 previous_csv = next((item for item in materials if item['path'].endswith('/table.csv')), None)
 if previous_csv:
     previous_bytes = Path(previous_csv['path']).read_bytes()
     assert previous_bytes == b'item,value\\nA,84\\n'
     number = int(previous_bytes.decode().splitlines()[1].split(',')[1]) + 1
 else:
-    number = int(Path(facts['path']).read_text().splitlines()[1].split(',')[1]) * 2
+    number = int(facts.read_text().splitlines()[1].split(',')[1]) * 2
 Path('table.csv').write_text('item,value\\nA,' + str(number) + '\\n')
 frame = json.loads(sys.stdin.readline())
 assert frame['type'] == 'prompt'
@@ -647,7 +678,8 @@ print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','content':[
     def fixture_launch(**kwargs):
         argv, environment = launch(**kwargs)
         configs.append(json.loads(Path(argv[-1]).read_text()))
-        return (sys.executable, str(rpc), argv[-1]), environment
+        resource_tools = Path(module.__file__).with_name('resources') / 'resource-reference-tools.mjs'
+        return (sys.executable, str(rpc), argv[-1], str(resource_tools), node), environment
     monkeypatch.setattr(module, 'native_pi_launch', fixture_launch)
     config_root = tmp_path / 'config'
     config_root.mkdir()
@@ -727,8 +759,10 @@ print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','content':[
                 {'ref': entry['ref'], 'purpose': 'historical-context', 'excerpt': {'max_bytes': 9}}]})).status == 'accepted'
         third = run_pending_attempt(store, factory, worker_id='native', implementation_family='native')
         assert third.status == 'completed', runner_errors
-        staged = next(item for item in configs[2]['contextFiles'] if item['path'].endswith('/generated.md'))
-        assert 'excerpt' in staged['content'].lower()
+        excerpt = next(item for item in configs[2]['resourceReferences'] if item['file_name'] == 'generated.md')
+        from hashlib import sha256
+        assert excerpt['size_bytes'] == 9
+        assert excerpt['sha256'] == sha256(b'Recovered').hexdigest()
     finally:
         server.shutdown()
         server.server_close()
