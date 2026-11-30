@@ -1562,6 +1562,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| goal-material-readback | 4c0f7485 | main | Goal 后续指令读取历史产物 | local-dev 实测通过 | 同名源文件按所选版本读取，独立核对摘要与数据字段。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | local-dev-review-20261130 | 631f8d59 | main | Goal 复核与 Mission 委派 | local-dev 重建通过 | Goal 有界恢复，Mission 从同一次读取组装委派。[验收记录](../status/2026-11-30-capstone-review-remediation-handoff.md) | shared-agent |
 | mission-user-decision | be001635 | main | Mission 将待决事项交还用户 | PR330 合入，macOS CI 通过 | 保留子任务回执，恢复先复盘。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
 | goal-gap-decision | 17ab2217 | main | 缺口报告交付后核对待决事项 | PR326 合入，macOS CI 通过 | 保留报告，待用户决定后收口。[验收设计](../superpowers/specs/2026-11-29-pumped-storage-utilization-analysis.md) | shared-agent |
@@ -1858,6 +1859,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| goal-material-readback | 本机后端来源 | dev | Goal 续行保留精确版本；后续指令读取所选材料 | 本机原会话仅选择两个历史产物，下载报告与原件一致。 |
 | local-dev-review-20261130 | 本机后端来源 | dev | Goal 保留传输错误；Mission 按同一修订委派 | API 与三个 worker 同镜像，两个 Mission 重建后均可回读。 |
 | mission-user-decision | 历史本机来源 | dev | 首轮委派说明证据需求；等待用户决定时暂停 Mission | PR330 内存与 PostgreSQL 路径通过。 |
 | goal-gap-decision | 历史开发来源 | dev | 缺口报告可独立交付；待决事项阻止结题 | PR326 真实模型复核。 |
@@ -2119,6 +2121,31 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 398 | 历史产物独立读取验收 | docs/selected-source-retest | dev | MERGED | 合入 1a8f8fc7。 |
+| 397 | 核实 Worker 异常恢复与存储扫描开销 | docs/worker-capacity-review | dev | MERGED | 合入 6703d573。 |
+| 396 | 核实全国抽蓄更正产物与两项历史评审结论 | docs/national-goal-source-verification | dev | MERGED | 合入 8eb91f0b。 |
+| 395 | Expose selected material descriptors in thin native sessions | fix/thin-selected-material-context | dev | MERGED | 合入 4c0f7485。 |
+| 394 | 同步 Goal/Mission 联调与评审核销日志 | docs/goal-mission-verification-journal | dev | MERGED | 合入 f003cad0。 |
+| 393 | 记录 Goal 同名文件端到端验收与原报告核验 | docs/goal-version-binding-acceptance | dev | MERGED | 合入 785a9904。 |
+| 392 | 同步评审剩余清单与已验证修复 | docs/reconcile-review-open-findings | dev | MERGED | 合入 15fb623c。 |
+| 391 | Goal 同名多版本产物要求精确引用 | fix/goal-unambiguous-product-refs | dev | MERGED | 合入 554608a6。 |
+| 390 | 校正第 4 批评审修复范围 | docs/review-queue-scope | dev | MERGED | 合入 4b54ceb5。 |
+| 389 | 核销 Goal 续行回归并记录 Mission D-08 交付 | docs/reconcile-goal-review-coverage | dev | MERGED | 合入 07207a8d。 |
+| 388 | Identify Control delegation reconciliation failure stages | fix/control-reconcile-diagnostics | dev | MERGED | 合入 7fa670bb。 |
+| 387 | Reconcile review findings and adaptive Goal evidence | docs/review-dynamic-goal-evidence | dev | MERGED | 合入 0a5a6965。 |
+| 386 | Record Goal and Mission local workflow readback | docs/goal-mission-local-readback | dev | MERGED | 合入 37a855cf。 |
+| 385 | Type the recovered formal answer envelope | fix/formal-answer-recovery-type | dev | MERGED | 合入 061a6d8f。 |
+| 384 | 明确交付物源校验的返回类型 | fix/product-source-collection-contract | dev | MERGED | 合入 cb2d07e6。 |
+| 383 | 段落索引跳过缺少源行号的 Markdown 段落 | fix/product-block-source-map | dev | MERGED | 合入 4071f2c4。 |
+| 382 | 明确正式查询交付的答复结构 | fix/query-delivery-bundle-type | dev | MERGED | 合入 e0d58938。 |
+| 381 | 原生恢复将缺少状态的终态回执记为未知 | fix/native-recovery-terminal-status | dev | MERGED | 合入 32d211fb。 |
+| 380 | 校验原生 Instruction 轮询回调返回值 | fix/native-instruction-poll-contract | dev | MERGED | 合入 363fffe6。 |
+| 379 | Mission 复核使用已验证的任务绑定 | fix/mission-context-validated-binding | dev | MERGED | 合入 acef1dcf。 |
+| 378 | 记录原生进程清理失败的定位信息 | fix/native-cleanup-origin | dev | MERGED | 合入 dc842315。 |
+| 377 | 明确 Control 派发候选任务的初始化 | fix/control-dispatch-candidates | dev | MERGED | 合入 34e89dd3。 |
+| 376 | 修正续接资源读取器的回调类型检查 | fix/continuation-resource-callback-types | dev | MERGED | 合入 701044b2。 |
+| 375 | 对齐 Goal/Mission 合入记录和 local-dev 的实际来源 | docs/goal-mission-integration-register | dev | MERGED | 合入 13b9f797。 |
+| 374 | 明确 Control 与 Agent 委派账本的 PostgreSQL 行类型 | fix/control-delegation-pg-rows | dev | MERGED | 合入 9d807325。 |
 | 373 | 控制面按目标身份核对 Mission 创建和维护回执 | fix/control-host-receipt-contract | dev | MERGED | 合入 4792939b。 |
 | 372 | 明确 Goal 复核重试与产品上下文校验的返回路径 | fix/goal-review-contract-types | dev | MERGED | 合入 631f8d59。 |
 | 371 | Mission 从同一控制快照构建 Agent 委派请求 | fix/mission-single-delegation-snapshot | dev | MERGED | 合入 9099a1eb。 |
@@ -2532,7 +2559,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建仓库 `631f8d59`，App 报告版本 `4792939b` | API 与三个 worker 同镜像 a12574e9802d，HTTP 就绪 200 | App http://127.0.0.1:5174/ 返回 200。重建后两次 Mission 的交付记录可回读。 |
+| local-dev | 后端构建仓库 `4c0f7485`，App 报告版本 `2e133a9d` | API 与三个 worker 同镜像 5c1742510442，Native Pi 镜像 6ddb0367b216 | App http://127.0.0.1:5174/ 使用根目录 Vite 进程。原会话直接选取两个历史产物并交付，摘要和指定字段均通过核验。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
