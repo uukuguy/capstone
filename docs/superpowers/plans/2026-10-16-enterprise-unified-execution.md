@@ -1382,6 +1382,8 @@ to use its bounded historical-context contract.
 - [x] Run the product-reference and Goal continuation checks with disposable
   PostgreSQL. The local gate passed 349 Python checks, 69 App checks and App
   type checking.
-- [ ] Rebuild local-dev from the accepted revision and verify a real
+- [x] Rebuild local-dev from the accepted revision and verify a real
   continuation that reads an explicitly selected saved product and publishes
-  a file matching its admitted bytes.
+  a file matching its admitted bytes. On dev `7507e47d`, a real Goal paused,
+  accepted an independent instruction with a historical CSV, and finished after
+  explicit resume. The saved CSV and resource manifest digests matched.

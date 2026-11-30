@@ -8834,3 +8834,7 @@ check passed. No CI, integration or remote deployment performed.
 - 20:13 材料接纳改存不可变引用，209 项定向检查通过 [b4347430]
 - 20:19 PR #518 通过 macOS 门禁并合入 dev [26c16e82]
 - 20:22 local-dev 重建就绪，真实 Native 续行材料回读摘要一致 [26c16e82]
+- 20:31 历史选取保存精确资源引用，349 项后端和 69 项 App 检查通过 [3d8b5d66]
+- 20:38 PR #520 通过产物引用门禁并合入 dev [7507e47d]
+- 20:42 新 Goal 暂停，独立指令复制显式选取 CSV，账本摘要匹配 [7507e47d]
+- 20:43 Goal 显式恢复后完成，合成切片均值 21 MW 与报告摘要通过 [7507e47d]
