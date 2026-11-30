@@ -402,6 +402,12 @@ PR #546 合入 dev `5ca3bd59`。组合工具按已发布网关目录及现有 `b
 
 local-dev 从 `5ca3bd59` 重建后，API 与三类 Worker 均就绪，共用镜像 `1d8455d00f01`。安装探针验证已注册工具、未注册同前缀工具和缺少 `bash` 授权三种情形。全国抽蓄 Goal 报告重新下载后摘要一致。Mission 在版本 103 保持 `delivered / satisfied`，三个子任务的 51 份产物重新下载后，大小和摘要均与发布记录一致。回执见 `runs/review-remediation-20261130/` 下的 `pr546-installed-composition.json`、`pr546-goal-report-readback.json` 和 `pr546-mission-readback.json`。
 
+### 网关响应丢失诊断
+
+PR #548 合入 dev `bb051c7b`。错误事件读取中继中与任务、调用标识和工具名匹配的诊断。候选通过 79 项网关定向检查及 233 项 Native Server 和委派运行测试。会话创建测试按 `POST /api/v1/threads` 核对请求次数。本机 App 共 1,797 项测试通过，macOS 会话运行时门禁通过。
+
+local-dev 从 `bb051c7b` 重建就绪。API 和三类 Worker 共用镜像 `fe8c7068eda1`。安装探针确认匹配的调用取得诊断，同名工具的另一调用不带该诊断。结果见 `runs/review-remediation-20261130/pr548-installed-response-loss.json`。
+
 ## 四、下一会话接续指南
 
 ### 1. 建议的后续修复批次划分
