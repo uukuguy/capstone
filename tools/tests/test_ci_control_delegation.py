@@ -31,3 +31,8 @@ def test_organizer_recovery_runs_control_delegation_gate():
     ]
     assert classify(paths) == 'control-delegation'
     assert classify(paths + ['packages/grid-simulator/src/grid_simulator/engine.py']) != 'control-delegation'
+
+
+def test_child_goal_observation_uses_delegation_gate():
+    assert classify(['packages/capstone-agent/src/capstone_agent/agent_delegation.py',
+                     'packages/capstone-agent/tests/test_agent_delegation.py']) == 'control-delegation'

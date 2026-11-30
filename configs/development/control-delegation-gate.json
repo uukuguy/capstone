@@ -4,6 +4,10 @@
   "reconcile_anchors": [
     "packages/capstone-control/src/capstone_control/reconcile.py"
   ],
+  "observation_anchors": [
+    "packages/capstone-agent/src/capstone_agent/agent_delegation.py",
+    "packages/capstone-agent/tests/test_agent_delegation.py"
+  ],
   "store_anchors": [
     "packages/capstone-agent/src/capstone_agent/agent_delegation_store.py",
     "packages/capstone-control/src/capstone_control/store.py"

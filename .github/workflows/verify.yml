@@ -227,6 +227,9 @@ jobs:
           uv sync --project packages/grid-simulator
           npm ci --prefix packages/capstone-app
           make install-pi
+      - name: Install Pi dependencies for delegated graph tests
+        if: steps.scope.outputs.gate == 'control-delegation' || steps.scope.outputs.gate == 'mission-conversation'
+        run: npm ci --prefix packages/pi-capability-tools
       - name: Verify architecture retirement consumers
         if: steps.scope.outputs.gate == 'architecture-retirement'
         timeout-minutes: 8
