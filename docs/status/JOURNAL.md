@@ -8865,3 +8865,5 @@ check passed. No CI, integration or remote deployment performed.
 - 本地安装镜像通过证据写入故障恢复及 Goal/Mission 产物回读 [21a34d86]
 - Goal 归档候选与恢复竞态修复通过定向门禁并合入 dev [8fd70e15]
 - 安装镜像通过 Goal 归档排除及同一命令恢复验证 [8fd70e15]
+- 删除竞态只影响原 Goal 候选，续行扫描继续处理下一条 [880955bc]
+- 安装镜像通过两种 Goal 候选删除竞态测试 [880955bc]
