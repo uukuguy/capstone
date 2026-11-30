@@ -39,6 +39,8 @@ local-dev 修订 `4e2098e8` 上，Mission `goal_41429932ea133797a36d31a5dd602517
 
 核查发现两处缺口。组织者要求交付 `mission_slice.md`，派发时仅选中两个切片工具。恢复评审又仅接收独立执行成功时保存的补充指令。PR #432 涉及规划时的工具选择提示。PR #433 涉及失败后保留操作员原话和失败标记，内存与 PostgreSQL 的成功、失败组合共四项通过。原 Mission 的最终文件、计算结果及组织者交付仍待在原会话验证。本机回执位于 `runs/review-remediation-20261130/pr425-live/`。
 
+在 local-dev `df6cbfaf` 上，原子会话事件 384 显示恢复评审读取了执行失败的操作员指令，正确采用四个样本、时窗与两个分母，并修订计划。计算指令随后因工具注册版本变化在准备阶段被拒绝。PR #437 将该原因写入面向用户的失败回执，PR #438 允许在子 Goal 发起并已确认的暂停后调整任务。local-dev `87ab4fec` 上，原 Mission 保留第 1 代委派记录，显式恢复后向新子会话 `thr_7138febcbf3d0f53d4f45343b84cbea7` 派发第 2 代任务。此记录覆盖到第 2 代绑定成功。
+
 #### 组织者发起核对
 
 local-dev `8886b177` 新建 Mission `goal_95ad4fb527e9eb50b93dc887b91c3801`。控制事件第 3 条暂停，第 4 条显式恢复，第 7 条更新计划，第 10 条首次委派 Agent。暂停期间的独立指令已完成，恢复前没有委派。子任务通过核验，Mission 在修订 19 达到 `delivered`。
@@ -272,7 +274,7 @@ Capstone 的顶层架构设计扎实，但经过企业工作区、Goal/Mission �
    - 本机 `packages/grid-agent` 占 373 MB，Git 跟踪文件数为零。版本库跟踪的演示模板位于 `tools/presentation-templates/state-grid.pptx`，首页图片位于 `packages/capstone-app/public/capstone-science-hero.png`。原清单中的 `docs/用户手册 (2).pdf` 未列入本次 dev 的 Git 索引。
 2. **容器、CI 与静态规范加固**
    - `packages/capstone-app/Caddyfile` 与 `deploy/dev-trial/Caddyfile` 补齐 `CSP` 策略；`packages/capstone-app/Dockerfile` 锁定镜像 digest 与非 root 运行；`deploy/general-pi.Dockerfile`（当前 root 运行、高 capability、`COPY` ~135 文件）与主 `Dockerfile`（打入 `validation/`、`tools/`、`git` 与 4 套 `.venv`）瘦身及最小权限化；同步更新过时的 `deploy/cloud-run/deploy.example.sh`。
-   - `.github/workflows/verify.yml`：Action 改为 SHA 锁定，补 `persist-credentials: false`，将 48 个硬编码 gate 改为声明式配置。
+   - PR #439 合入 dev `098e5177`。`.github/workflows/verify.yml` 中六处 Action 均使用完整提交 SHA，两个检出步骤均关闭 Git 凭据持久化。136 项范围测试与 22 项验证目标测试通过。评审提出的验证路由声明式配置仍待核查。
    - 引入 Ruff（Python）与 Biome/ESLint（TS/JS）消除半压缩单行风格；`make check-types` 补充 `pyrightconfig.validation.json`，并分批清理 `pandapower-application` 既有的 144 项 Pyright 错误。
 3. **测试质量与既有基线债**
    - Goal 续行保留目录与所选引用的回归项已核销。提交 `f11003e1` 更新用例以经过初始规划和步骤复核。在 dev `0a5a6965` 使用内存和独立 PostgreSQL 16 复跑 `test_goal_continuation_keeps_the_published_catalog_and_selected_refs`，四种组合全部通过。
