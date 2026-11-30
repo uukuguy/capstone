@@ -3,12 +3,47 @@ import json
 import threading
 import time
 from dataclasses import FrozenInstanceError
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 
 import pytest
 
 from capstone_agent.pi_delegation import HttpGeneralPiExecutor, PiTaskRequest, PiTaskResult
 from capstone_agent.request_intent import NodeControl
+
+
+@pytest.mark.parametrize('expected', [b'abcdef', b'abcdefg', b'abcde', b'abcdef'[::-1]])
+def test_copy_artifact_checks_length_and_digest(monkeypatch, expected):
+    class Stream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def stream(self, *args, **kwargs):
+            return self
+
+        def raise_for_status(self):
+            pass
+
+        async def aiter_bytes(self, *, chunk_size):
+            yield b'abc'
+            yield b'def'
+
+    monkeypatch.setattr('capstone_agent.pi_delegation.httpx.AsyncClient', lambda **_: Stream())
+    executor = HttpGeneralPiExecutor.__new__(HttpGeneralPiExecutor)
+    executor._origin = 'http://127.0.0.1'
+    executor._headers = {}
+    destination = BytesIO()
+    args = dict(expected_sha256=sha256(expected).hexdigest(), expected_size=len(expected))
+    if expected == b'abcdef':
+        executor.copy_artifact('task', 'file', destination, **args)
+        assert destination.getvalue() == expected
+    else:
+        with pytest.raises(OSError, match='identity changed|accepted byte count'):
+            executor.copy_artifact('task', 'file', destination, **args)
 
 
 def request_document(entrypoint="delegated"):

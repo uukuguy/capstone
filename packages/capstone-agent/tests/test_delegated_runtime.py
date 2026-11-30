@@ -790,11 +790,11 @@ def test_completed_artifact_transfer_has_its_own_budget_and_preserves_cancellati
     monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
     monkeypatch.setattr(delegation, 'project_native_artifacts', lambda *args, **kwargs: ['first', 'second'])
     transferred = []
-    def retain(*args):
+    def retain(*args, **kwargs):
         transferred.append(args[-1])
         clock[0] += 2
-        return b""
-    monkeypatch.setattr(delegation, 'retain_native_artifact', retain)
+        return None
+    monkeypatch.setattr(delegation, 'publish_native_artifact', retain)
     runtime = object.__new__(module.DelegatedRuntime)
     runtime._claim = object()
     runtime._artifact_store = object()
@@ -1346,14 +1346,15 @@ def test_independent_files_are_delivered_before_retry_or_failure(monkeypatch, tr
     second = {'artifact_id': 'file-second'}
     transferred = []
 
-    def retain(objects, executor, artifact):
+    def retain(objects, executor, artifact, **kwargs):
         transferred.append(artifact)
         if artifact == first and transferred.count(first) == 1:
             raise PiArtifactTransportUnavailable('transient') if transient else OSError('invalid bytes')
 
-        return b'example'
+        from hashlib import sha256
+        return {'size_bytes': 7, 'sha256': sha256(b'example').hexdigest()}
 
-    monkeypatch.setattr(native_artifact_projection, 'retain_native_artifact', retain)
+    monkeypatch.setattr(native_artifact_projection, 'publish_native_artifact', retain)
     runtime = object.__new__(delegated_runtime.DelegatedRuntime)
     runtime._artifact_store = runtime._executor = object()
     runtime.runtime_mode = 'capstone'
