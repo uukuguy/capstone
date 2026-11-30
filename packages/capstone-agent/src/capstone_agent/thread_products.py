@@ -9,6 +9,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import re
+import secrets
 
 from fastapi import HTTPException, Request
 
@@ -475,13 +476,19 @@ def render_product_context(contexts):
         'Keep source Work/model/run provenance distinct. Do not merge research state. '
         'A new professional claim still requires published current-run Authority admission. '
         'If excerpt.truncated is true, only that leading excerpt was read; do not claim full-file review.']
+    boundary = secrets.token_hex(16)
+    start = 'BEGIN HISTORICAL PRODUCT DATA ' + boundary
+    end = 'END HISTORICAL PRODUCT DATA ' + boundary
     for context in contexts:
+        lines.append(start)
         if 'unavailable_products' in context:
             lines.extend(context['unavailable_products'])
+        else:
+            lines.append(json.dumps({key: value for key, value in context.items() if key != 'content'}, ensure_ascii=False))
+            lines.append(context['content'])
+        lines.append(end)
+        if 'unavailable_products' in context:
             lines.append('Use the available source versions and state the missing selections in the reply.')
-            continue
-        lines.append(json.dumps({key: value for key, value in context.items() if key != 'content'}, ensure_ascii=False))
-        lines.append('BEGIN HISTORICAL PRODUCT DATA\n' + context['content'] + '\nEND HISTORICAL PRODUCT DATA')
     return '\n\n'.join(lines)
 
 
