@@ -115,6 +115,8 @@ test('helper namespace and global context functions share the same exact contrac
  return {aliases:tools.saveContext===saveContext&&tools.loadContext===loadContext,rows:loaded.datasets.rows.data,help:tools.help()};`}));
  assert.equal(result.result.aliases,true);assert.deepEqual(result.result.rows,[{n:3}]);
  assert.match(result.result.help.map,/concurrency/);assert.match(result.result.help.read,/full_result/);
+ assert.match(result.result.help.batch,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
+ assert.match(t.description,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
 }));
 
 test('independent paginated chains overlap while each cursor remains sequential',()=>fixture(async cwd=>{

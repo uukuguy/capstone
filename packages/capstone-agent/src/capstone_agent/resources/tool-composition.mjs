@@ -118,6 +118,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
     'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+
     'Use program for processing and paged_table for a complete CSV from returned page actions. '+
+    'In program mode, await tools.batch([{tool, arguments}, ...]) for independent calls using selected tools. ' +
     'Read tools.help() for helper signatures and tools.describe(name) for exact contracts. Preflight checks all calls before dispatch. '+
     'Execution retains successful refs after partial failure. Check failed_calls, reuse issued refs, and read bounded fields or pages. '+
     'Do not retry automatically or use source observations as Authority evidence.',

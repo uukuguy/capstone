@@ -74,6 +74,7 @@ process.on('message',async message=>{
     describe:name=>message.schemas[identities.resolve(name)],
     saveContext,loadContext,
     help:()=>({
+      batch:'await tools.batch([{tool, arguments}, ...]); tool is a selected registered name and arguments is an object. Results follow input order. Preflight validates the entire batch before dispatch.',
       map:'await tools.map(items, async (item,index)=>value, {concurrency?}); returns input-ordered values. Default concurrency is this program limit. Independent chains overlap; await each dependent cursor inside its mapper. On error, stop starting new items, drain active mappers and throw; completed observation refs remain recoverable. No retry.',
       read:'await tools.read(issuedRef,pointer,{offset,limit}?) returns a selected field or an array page {items,total_items,next_offset,offset}. full_result is a literal issued reference object from an observation, never an ambient variable. Inspect first, then select bounded fields.',
       saveContext:'await tools.saveContext(name,{bindings:{key:{call:issuedRef,pointer:"/data/unit"},method:{value:"declared"},missing:{unknown:true,reason:"..."}},datasets:[{name:"rows",call:issuedRef,pointer:"/data/rows"}]}); datasets is an array, not an object. Global saveContext is the same function.',
