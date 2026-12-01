@@ -22,7 +22,7 @@ function refreshReason(options){
     throw Error('/options: retrieval plan needs purpose, output and issued basis_refs');
   return options.refresh_reason;
 }
-export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
+export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
   const records=new Map();
@@ -33,6 +33,9 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   // Transient timeouts retain their existing per-program policy.
   const rejectedRequests=new Map();
   const identities=createToolIdentityResolver(catalog.tools,admittedNames);
+  const admittedSet=new Set(admittedNames);
+  const programIdentitiesForCatalog=createToolIdentityResolver(
+    catalog.tools,programAdmittedNames.filter(name=>admittedSet.has(name)));
   const scheduler=createToolCallScheduler(policy.concurrency);
   async function exportPagedTable(callId,input,signal){
     const spec=input.paged_table;
@@ -177,7 +180,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             ids.add(item.id);
           }
         }else if(typeof input.program!=='string'||input.program.length>policy.code_chars)throw Error('Program code budget exceeded');
-        const selected=[...new Set(identities.resolveMany(direct?input.calls.map(c=>c.tool):input.tools))];
+        const selected=[...new Set((direct?identities:programIdentitiesForCatalog).resolveMany(direct?input.calls.map(c=>c.tool):input.tools))];
         if(resolveContracts)await resolveContracts(selected,{signal});
         const limit=input.max_calls??policy.max_calls,concurrency=input.concurrency??policy.concurrency;
         if(!Number.isInteger(limit)||limit<1||limit>policy.max_calls||!Number.isInteger(concurrency)||concurrency<1||concurrency>policy.concurrency)throw Error('Invalid composition limits');

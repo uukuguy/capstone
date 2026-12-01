@@ -1862,6 +1862,11 @@ class NativeTaskRunner:
                     sdk_config['modelRequestPool'] = dict(MODEL_REQUEST_POOL_POLICY)
                 if native.get('tool_composition'):
                     sdk_config['toolComposition'] = native['tool_composition']
+                    configured_tools = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS')
+                    if configured_tools is not None:
+                        sdk_config['gatewayCodeModeTools'] = [
+                            name.strip() for name in configured_tools.split(',') if name.strip()
+                        ]
                 if self.experimental_llm_pool and native.get('deep_research') is False and native.get('llm_call_pool'):
                     sdk_config['llmCallPool'] = native['llm_call_pool']
                 if native.get('systematic_diagnosis'):

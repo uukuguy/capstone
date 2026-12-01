@@ -626,6 +626,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     const selected=new Map(nested.map(tool=>[tool.name,tool]));
     customTools.push(wrap(createToolCompositionTool({policy:compositionPolicy,
       cwd:config.toolResultCwd??process.cwd(),catalog:config.dataGateway.catalog,admittedNames:[...selected.keys()],useLedger:gatewayUseLedger(config),
+      programAdmittedNames:config.gatewayCodeModeTools,
       scope:{task_id:config.researchTaskId,attempt_id:config.researchAttemptId},deadlineAt:config.deadlineAt,
       artifactFileBytes:config.artifactFileBytes,
       reuseEligible:reusableGatewayRead,
