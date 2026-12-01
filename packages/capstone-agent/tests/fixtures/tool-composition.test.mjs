@@ -674,3 +674,50 @@ test('paged table follows gateway partitions through the batch limit and publish
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
   assert.equal(await readFile(product.preview_path,'utf8'),'id\n1\n');
 }));
+
+test('paged table resumes an interrupted export from admitted root and page receipts',()=>fixture(async cwd=>{
+  const actions=[{tool:'read',arguments:{cursor:1}},{tool:'read',arguments:{cursor:3}}];
+  const issued=[],historical=[];
+  async function invoke(_name,args,{callId}){
+    if(!args.cursor)return native({actions});
+    issued.push(args.cursor);
+    const page={rows:[{id:String(args.cursor)}],
+      next:args.cursor===1?{tool:'read',arguments:{cursor:2}}:null};
+    const bytes=JSON.stringify({structuredContent:{status:'ok',data:page}});
+    const path=join(cwd,'receipt-page-'+args.cursor+'.json');
+    await writeFile(path,bytes);
+    historical.push({tool_call_id:callId,path,sha256:createHash('sha256').update(bytes).digest('hex')});
+    const reply=native(page);reply.details.tool_call_id=callId;
+    return reply;
+  }
+  const first=tool(cwd,invoke);
+  const plan=await first.execute('root',{tools:['read'],program:"return (await tools.call('read',{})).ref;"});
+  const ref=JSON.parse(plan.content[0].text).result;
+  const spec={name:'interrupted',tool:'read',actions_pointer:'/data/actions',rows_pointer:'/data/rows',
+    next_pointer:'/data/next',columns:['id'],key:'id',expected_rows:3,max_pages:1};
+  const interrupted=await first.execute('partial',{paged_table:{...spec,ref}});
+  assert.match(interrupted.content[0].text,/page budget/);
+  assert.deepEqual(issued,[1]);
+
+  const rootBytes=JSON.stringify({structuredContent:{status:'ok',data:{actions}}});
+  const rootPath=join(cwd,'receipt-root.json');
+  await writeFile(rootPath,rootBytes);
+  const root={tool_call_id:'root-receipt',path:rootPath,
+    sha256:createHash('sha256').update(rootBytes).digest('hex')};
+  const resume={paged_table:{...spec,historical_call_id:root.tool_call_id,max_pages:2}};
+  const denied=await tool(cwd,invoke,{historicalObservations:historical}).execute('denied',resume);
+  assert.equal(denied.isError,true);
+  assert.deepEqual(issued,[1]);
+  const restored=tool(cwd,invoke,{historicalObservations:[root,...historical]});
+  await writeFile(rootPath,rootBytes+' ');
+  const altered=await restored.execute('altered',resume);
+  assert.equal(altered.isError,true);
+  assert.match(altered.content[0].text,/digest changed/);
+  assert.deepEqual(issued,[1]);
+  await writeFile(rootPath,rootBytes);
+  const result=await restored.execute('resumed',resume);
+  assert.equal(result.isError,false,result.content[0].text);
+  assert.deepEqual(issued,[1,2,3]);
+  const product=JSON.parse(result.content[0].text).result;
+  assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
+}));

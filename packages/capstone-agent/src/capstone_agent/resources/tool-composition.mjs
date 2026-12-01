@@ -29,6 +29,12 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const successfulRequests=new Map(),inFlight=new Map();
   const resolveRecord=ref=>resolveTaskObservation(records,ref,{cwd,useLedger});
   const sourceRecords=async ref=>new Map([[ref,await resolveRecord(ref)]]);
+  async function historicalRecords(callId){
+    const receipt=historicalObservations.find(item=>item.tool_call_id===callId);
+    if(!receipt)throw Error('Historical action is not admitted for this task');
+    const source=await readHistoricalObservation(receipt);
+    return new Map([[callId,{value:source,ok:['ok','success','partial'].includes(source.status)}]]);
+  }
   // Only explicit non-correctable, unexecuted rejections persist across programs.
   // Transient timeouts retain their existing per-program policy.
   const rejectedRequests=new Map();
@@ -57,9 +63,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const scheduler=createToolCallScheduler(policy.concurrency);
   async function exportPagedTable(callId,input,signal){
     const spec=input.paged_table;
-    const fields=['name','tool','ref','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages'];
+    const fields=['name','tool','ref','historical_call_id','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages'];
     if(!spec||typeof spec!=='object'||Object.keys(spec).some(key=>!fields.includes(key))||
-        typeof spec.name!=='string'||typeof spec.tool!=='string'||typeof spec.ref!=='string'||
+        typeof spec.name!=='string'||typeof spec.tool!=='string'||
+        Object.hasOwn(spec,'ref')===Object.hasOwn(spec,'historical_call_id')||
+        typeof (spec.ref??spec.historical_call_id)!=='string'||!(spec.ref??spec.historical_call_id)?.length||
         ![spec.actions_pointer,spec.rows_pointer,spec.next_pointer].every(path=>typeof path==='string'&&path.startsWith('/'))||
         typeof spec.key!=='string'||!spec.key.trim()||
         !Array.isArray(spec.columns)||!spec.columns.length||!Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1||
@@ -76,7 +84,9 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     const batchSize=input.max_calls??policy.max_calls;
     if(!Number.isInteger(batchSize)||batchSize<1||batchSize>policy.max_calls)
       throw Error('Invalid composition batch size');
-    const actions=readObservation(await sourceRecords(spec.ref),spec.ref,spec.actions_pointer);
+    const rootId=spec.ref??spec.historical_call_id;
+    const root=spec.ref===undefined?await historicalRecords(rootId):await sourceRecords(rootId);
+    const actions=readObservation(root,rootId,spec.actions_pointer);
     if(!Array.isArray(actions)||!actions.length)
       throw Error('Paged table actions must select a nonempty array');
     const timeout=Math.min(input.timeout_ms??policy.max_program_ms,policy.max_program_ms,deadlineAt-Date.now());
@@ -101,7 +111,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     for(let partition=0;partition<actions.length;partition++){
       const saved=checkpoints.get(String(partition));
       if(saved===null)continue;
-      let cursor={ref:spec.ref,pointer:spec.actions_pointer+'/'+partition};
+      const pointer=spec.actions_pointer+'/'+partition;
+      let cursor=spec.ref===undefined?{historicalCallId:rootId,pointer}:{ref:rootId,pointer};
       if(saved!==undefined){
         if(records.has(saved.ref))cursor={ref:saved.ref,pointer:saved.pointer};
         else cursor={historicalCallId:saved.historicalCallId,pointer:saved.pointer};
@@ -135,7 +146,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
     'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+
-    'Use program for processing and paged_table for a complete CSV from returned page actions. '+
+    'Use program for processing and paged_table for CSV from returned page actions or an admitted historical_call_id. '+
     'In program mode, await tools.batch([{tool, arguments}, ...]) for independent calls using selected tools. ' +
     'Read tools.help() for helper signatures and tools.describe(name) for exact contracts. Preflight checks all calls before dispatch. '+
     'Execution retains successful refs after partial failure. Check failed_calls, reuse issued refs, and read bounded fields or pages. '+
@@ -143,14 +154,15 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     parameters:{type:'object',properties:{
       calls:{type:'array',minItems:1,maxItems:policy.max_calls,description:'Independent calls with complete arguments and unique IDs. Results retain IDs and input order.',items:{type:'object',properties:{id:{type:'string',minLength:1,maxLength:128},tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}},required:['id','tool','arguments'],additionalProperties:false}},
       paged_table:{type:'object',additionalProperties:false,properties:{
-        name:{type:'string'},tool:{type:'string'},ref:{type:'string'},actions_pointer:{type:'string'},
+        name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
         rows_pointer:{type:'string'},next_pointer:{type:'string'},key:{type:'string'},
         expected_rows:{type:'integer',minimum:1},max_pages:{type:'integer',minimum:1},
         columns:{type:'array',minItems:1,description:'Use exact source field names to preserve values.',items:{anyOf:[
           {type:'string'},{type:'object',additionalProperties:false,
           properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},
           required:['name','pointer','type']}]}}},
-        required:['name','tool','ref','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
+        oneOf:[{required:['ref']},{required:['historical_call_id']}],
+        required:['name','tool','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
       program:{type:'string',description:'JavaScript async function body. Use await and return, with no module import statements. Use tools.help() for supported helpers. Return a compact result.'},
       tools:{type:'array',items:{type:'string'},description:programToolDescription},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
       oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}},{required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}}],additionalProperties:false},
@@ -260,12 +272,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                 const historicalId=message.historicalCallId;
                 let action;
                 if(historicalId!==undefined){
-                  const receipt=historicalObservations.find(item=>item.tool_call_id===historicalId);
-                  if(!receipt)throw Error('Historical action is not admitted for this task');
-                  const source=await readHistoricalObservation(receipt);
-                  const historical=new Map([[historicalId,{value:source,
-                    ok:['ok','success','partial'].includes(source.status)}]]);
-                  action=observedAction(historical,historicalId,message.pointer);
+                  action=observedAction(await historicalRecords(historicalId),historicalId,message.pointer);
                 }else{
                   action=observedAction(await sourceRecords(message.ref),message.ref,message.pointer);
                 }
