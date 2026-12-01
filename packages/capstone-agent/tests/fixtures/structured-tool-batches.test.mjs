@@ -116,6 +116,7 @@ test('helper namespace and global context functions share the same exact contrac
  assert.equal(result.result.aliases,true);assert.deepEqual(result.result.rows,[{n:3}]);
  assert.match(result.result.help.map,/concurrency/);assert.match(result.result.help.read,/full_result/);
  assert.match(result.result.help.batch,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
+ assert.match(t.parameters.properties.program.description,/JavaScript async function body/);
  assert.match(t.description,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
 }));
 
@@ -178,6 +179,7 @@ test('indicator samples retain identity, missing values and reusable source refe
 test('program scope rejects excluded gateway tools without restricting structured calls',()=>fixture(async cwd=>{
  let invoked=0;
  const t=tool(cwd,async()=>{invoked++;return native(1);},{programAdmittedNames:[]});
+ assert.match(t.parameters.properties.tools.description,/No gateway tools are configured for programs/);
  const excluded=await t.execute('excluded',{tools:['read'],program:"return await tools.call('read',{});"});
  assert.equal(excluded.isError,true);
  assert.equal(invoked,0);

@@ -34,8 +34,14 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const rejectedRequests=new Map();
   const identities=createToolIdentityResolver(catalog.tools,admittedNames);
   const admittedSet=new Set(admittedNames);
-  const programIdentitiesForCatalog=createToolIdentityResolver(
-    catalog.tools,programAdmittedNames.filter(name=>admittedSet.has(name)));
+  const selectedProgramNames=programAdmittedNames.filter(name=>admittedSet.has(name));
+  const programIdentitiesForCatalog=createToolIdentityResolver(catalog.tools,selectedProgramNames);
+  let programToolDescription='Select admitted gateway tools for program mode. Structured calls select their own tools.';
+  if(programAdmittedNames!==admittedNames){
+    programToolDescription+=selectedProgramNames.length
+      ?' Configured program tools'+(selectedProgramNames.length>8?' (first 8)':'')+': '+selectedProgramNames.slice(0,8).join(', ')+'.'
+      :' No gateway tools are configured for programs in this task.';
+  }
   const scheduler=createToolCallScheduler(policy.concurrency);
   async function exportPagedTable(callId,input,signal){
     const spec=input.paged_table;
@@ -133,8 +139,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},
           required:['name','pointer','type']}]}}},
         required:['name','tool','ref','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
-      program:{type:'string',description:'Async processing program. Use tools.help() for supported helpers. Return a compact result.'},
-      tools:{type:'array',items:{type:'string'},description:'Admitted tools selected for program mode only; calls mode derives these from the call list.'},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
+      program:{type:'string',description:'JavaScript async function body. Use await and return, with no module import statements. Use tools.help() for supported helpers. Return a compact result.'},
+      tools:{type:'array',items:{type:'string'},description:programToolDescription},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
       oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}},{required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}}],additionalProperties:false},
     async execute(callId,input,signal){
       signal?.throwIfAborted();
