@@ -58,3 +58,22 @@ distinct from a missing task grant and direct the already admitted tool to its
 available paths. Verify the change locally, then measure a multi-object workload
 before claiming a performance gain. Private receipts are in
 `runs/gateway-code-mode/` in the isolated worktree.
+
+## Three-object catalog comparison
+
+Use source `6e829a86` and DeepSeek Flash for Sichuan, Zhejiang and Fujian.
+Both arms completed, made six gateway calls, and delivered the same three
+province, indicator identity, name and unit rows. Download sizes and SHA-256
+digests matched the corresponding publication records. The program arm used
+13 model responses and 50.524 seconds. The direct arm used 10 responses and
+30.467 seconds. Host model phase totals were 41.607 and 22.693 seconds,
+respectively. The program arm had two composition errors. The direct arm had
+one rejected composition attempt despite its empty program scope.
+
+The live program scope message differentiated task grants from program eligibility.
+The model recovered to direct object discovery. The other program failure was a
+preflight rejection for a missing required field. The test demonstrates scoped
+composition and equivalent catalog output. It does not support switching catalog
+reads to programs by default. Prioritize fixed-scope dependent pages and bounded
+data processing in the next comparison. Reuse already verified source references
+and validate result coverage before drawing timing conclusions.
