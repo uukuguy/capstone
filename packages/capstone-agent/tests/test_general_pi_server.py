@@ -206,10 +206,26 @@ def test_mission_domain_pack_grants_tools_without_granting_shell(tmp_path, monke
         tmp_path, monkeypatch, '1.20.0', False, False, domain_available=True, equipment_name='fixture-pack@1')
 
 
+@pytest.mark.parametrize('configured,expected', [
+    (None, None),
+    ('*', None),
+    ('', []),
+    (' data_gateway_discover_network_models , data_gateway_other ', [
+        'data_gateway_discover_network_models', 'data_gateway_other']),
+])
+def test_gateway_code_mode_scope_reaches_native_sdk_config(tmp_path, monkeypatch, configured, expected):
+    if configured is None:
+        monkeypatch.delenv('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', raising=False)
+    else:
+        monkeypatch.setenv('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', configured)
+    test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted_attempt_origin(
+        tmp_path, monkeypatch, '1.20.0', False, False, expected_program_scope=(expected,))
+
+
 @pytest.mark.parametrize('version', ['1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0', '1.19.0', '1.20.0'])
 @pytest.mark.parametrize('choice', [None, False, True])
 @pytest.mark.parametrize('experimental_llm_pool', [False, True])
-def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted_attempt_origin(tmp_path, monkeypatch, version, choice, experimental_llm_pool, domain_available=False, equipment_name=None, resource_protocol=False, mission_case=None):
+def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted_attempt_origin(tmp_path, monkeypatch, version, choice, experimental_llm_pool, domain_available=False, equipment_name=None, resource_protocol=False, mission_case=None, expected_program_scope=()):
     if choice is not None and version != '1.20.0':
         pytest.skip('Explicit UI control is verified against the current publication')
     import json
@@ -346,6 +362,9 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
     with pytest.raises(Captured):
         runner(request, lambda: False, lambda _: None)
     assert task not in runner.task_llm_profiles
+    if expected_program_scope:
+        assert captured[0].get('gatewayCodeModeTools') == expected_program_scope[0]
+        assert 'data_gateway_discover_network_models' in captured[0]['applicationPolicy']['allowed_tools']
     if mission_case is not None:
         assert ('missionTools' in captured[0]) == (mission_case != 'unbound start')
         has_delivery_guidance = any('agent_mission_bind_origin_execution' in prompt
@@ -471,6 +490,7 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
     ('1.1.0', ['agent_research_cycle']),
     ('1.2.0', ['agent_research_plan', 'agent_research_record', 'agent_research_assess']),
 ])
+
 def test_host_retains_selected_control_interface_and_requires_research_binding(tmp_path, version, controls):
     from dataclasses import replace
     from types import SimpleNamespace

@@ -1862,8 +1862,8 @@ class NativeTaskRunner:
                     sdk_config['modelRequestPool'] = dict(MODEL_REQUEST_POOL_POLICY)
                 if native.get('tool_composition'):
                     sdk_config['toolComposition'] = native['tool_composition']
-                    configured_tools = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS')
-                    if configured_tools is not None:
+                    configured_tools = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', '*').strip()
+                    if configured_tools != '*':
                         sdk_config['gatewayCodeModeTools'] = [
                             name.strip() for name in configured_tools.split(',') if name.strip()
                         ]
@@ -3358,6 +3358,9 @@ def main():
         revision.update(sha256(guidance.read_bytes()).digest())
     from .native_environment import environment_context
     revision.update((environment_context() or '').encode())
+    program_scope = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', '*').strip()
+    if program_scope != '*':
+        revision.update(b'gateway-code-mode-scope:' + program_scope.encode())
     revision.update(os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN', '').encode())
     if os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN'):
         renderer_root = Path(__file__).parent.parent / 'tools'
