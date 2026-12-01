@@ -36,6 +36,18 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const admittedSet=new Set(admittedNames);
   const selectedProgramNames=programAdmittedNames.filter(name=>admittedSet.has(name));
   const programIdentitiesForCatalog=createToolIdentityResolver(catalog.tools,selectedProgramNames);
+  const selectedProgramSet=new Set(selectedProgramNames);
+  function resolveProgramTools(names){
+    try{
+      return programIdentitiesForCatalog.resolveMany(names);
+    }catch(error){
+      const excluded=identities.resolveMany(names).filter(name=>!selectedProgramSet.has(name));
+      if(excluded.length)throw Error('Gateway tools outside the configured program scope: '+
+        JSON.stringify(excluded.slice(0,8))+
+        '. Use a direct gateway call or structured batch for these task-admitted tools.');
+      throw error;
+    }
+  }
   let programToolDescription='Select admitted gateway tools for program mode. Structured calls select their own tools.';
   if(programAdmittedNames!==admittedNames){
     programToolDescription+=selectedProgramNames.length
@@ -71,11 +83,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     if(!Number.isFinite(timeout)||timeout<1)throw Error('Paged table deadline exceeded');
     const timeoutSignal=AbortSignal.timeout(Math.floor(timeout));
     const executionSignal=signal?AbortSignal.any([signal,timeoutSignal]):timeoutSignal;
-    const name=programIdentitiesForCatalog.resolve(spec.tool);
+    const name=resolveProgramTools([spec.tool])[0];
     if(actions.some(action=>!action||typeof action.tool!=='string'||!action.arguments||
         typeof action.arguments!=='object'||Array.isArray(action.arguments)))
       throw Error('actions_pointer must select the array of returned {tool,arguments} actions');
-    if(actions.some(action=>programIdentitiesForCatalog.resolve(action.tool)!==name))
+    if(actions.some(action=>resolveProgramTools([action.tool])[0]!==name))
       throw Error('Returned actions must use the selected admitted tool');
     if(!/^[a-zA-Z0-9_-]{1,64}$/.test(spec.name))throw Error('Invalid paged table name');
     const identity=createHash('sha256').update(JSON.stringify(canonical({actions,tool:name,columns,
@@ -187,7 +199,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             ids.add(item.id);
           }
         }else if(typeof input.program!=='string'||input.program.length>policy.code_chars)throw Error('Program code budget exceeded');
-        const selected=[...new Set((direct?identities:programIdentitiesForCatalog).resolveMany(direct?input.calls.map(c=>c.tool):input.tools))];
+        const selected=[...new Set(direct?identities.resolveMany(input.calls.map(c=>c.tool)):resolveProgramTools(input.tools))];
         if(resolveContracts)await resolveContracts(selected,{signal});
         const limit=input.max_calls??policy.max_calls,concurrency=input.concurrency??policy.concurrency;
         if(!Number.isInteger(limit)||limit<1||limit>policy.max_calls||!Number.isInteger(concurrency)||concurrency<1||concurrency>policy.concurrency)throw Error('Invalid composition limits');

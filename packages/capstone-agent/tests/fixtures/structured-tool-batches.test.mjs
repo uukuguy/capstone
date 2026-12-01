@@ -182,6 +182,10 @@ test('program scope rejects excluded gateway tools without restricting structure
  assert.match(t.parameters.properties.tools.description,/No gateway tools are configured for programs/);
  const excluded=await t.execute('excluded',{tools:['read'],program:"return await tools.call('read',{});"});
  assert.equal(excluded.isError,true);
+ assert.match(excluded.content[0].text,/outside the configured program scope/);
+ assert.match(excluded.content[0].text,/direct gateway call or structured batch/);
+ const unknown=await t.execute('unknown',{tools:['foreign'],program:'return null;'});
+ assert.match(unknown.content[0].text,/not admitted for this task/);
  assert.equal(invoked,0);
  body(await t.execute('structured',{calls:[calls[0]]}));
  assert.equal(invoked,1);

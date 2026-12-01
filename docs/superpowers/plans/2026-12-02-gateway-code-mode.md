@@ -26,3 +26,35 @@ list of exact registered gateway names. An empty value excludes gateway calls fr
 programs. An unset variable preserves existing behavior. Structured batches keep
 their existing grant. The first synthetic indicator test verifies identity, missing
 and zero counts, median, and observation reuse within the same task.
+
+## DeepSeek Flash catalog and product reuse receipt
+
+The isolated candidate used source `9acc6633`. Each arm used the same gateway
+source, Sichuan grid, and requested CSV fields. The prompt specified the
+dispatch mode. The program arm allowed only the registered metric-listing tool.
+The direct arm excluded gateway programs. Provider cache history was uncontrolled.
+
+| Observation | Program | Direct |
+| --- | ---: | ---: |
+| Completed model responses | 9 | 12 |
+| Model phase elapsed seconds from host events | 45.651 | 41.309 |
+| Submission to observed completion, seconds | 50.449 | 50.401 |
+| Gateway calls | 2 | 3 |
+| Composition calls / errors | 3 / 2 | 0 / 0 |
+
+Both downloaded CSV files matched their published byte count and SHA-256. The
+three requested fields matched after projection to common columns. The direct
+arm included extra columns. This single-object test showed fewer model responses
+and no wall-clock gain. It did not exercise multi-partition execution.
+
+A follow-up selected the program CSV by the exact product reference. DeepSeek
+Flash completed in 15.246 seconds with four model responses and zero gateway
+calls. The downloaded Markdown matched its published digest and included all
+three source values. This verifies across-instruction file reuse in one Thread.
+
+The program arm tried the object discovery tool in a program through two
+aliases. Both calls were blocked before invocation. Make program-scope feedback
+distinct from a missing task grant and direct the already admitted tool to its
+available paths. Verify the change locally, then measure a multi-object workload
+before claiming a performance gain. Private receipts are in
+`runs/gateway-code-mode/` in the isolated worktree.
