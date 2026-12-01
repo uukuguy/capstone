@@ -77,3 +77,33 @@ composition and equivalent catalog output. It does not support switching catalog
 reads to programs by default. Prioritize fixed-scope dependent pages and bounded
 data processing in the next comparison. Reuse already verified source references
 and validate result coverage before drawing timing conclusions.
+
+## Dependent page comparison and executor reopen
+
+Source `ce8e0996` ran a Sichuan AC line sample with DeepSeek Flash. Both arms
+queried the line source in ID order with offsets 0, 2 and 4 and two rows per
+page. The projected source columns differed. The program read the returned
+`/data/next_page/arguments` and issued the subsequent calls. Both downloaded
+CSV files matched their publication digests and contained the same six ID and
+name pairs.
+
+| Observation | Program | Direct |
+| --- | ---: | ---: |
+| Completed model responses | 14 | 21 |
+| Input tokens reported by model events | 50,012 | 105,122 |
+| Model phase elapsed seconds | 81.409 | 76.669 |
+| Submission to observed completion, seconds | 90.567 | 85.632 |
+| Gateway calls including discovery | 6 | 9 |
+
+These runs show lower model-round and input-token counts in the program arm.
+They show no wall-clock gain. Keep the next performance comparison on identical
+query arguments and use repeated runs. The private comparison and query
+fingerprints are under `runs/gateway-code-mode/`.
+
+The paged export fixture replaces the composition executor after saving one
+page and supplies the host-admitted historical root and page receipts. It
+continues the two unfinished pages and verifies the exact final CSV. Unadmitted
+and digest-changed root receipts dispatch no calls. The fixture preserves the
+task workspace across executor reopen. A Worker or container restart that
+removes that workspace still requires durable checkpoint restoration and
+separate live verification.
