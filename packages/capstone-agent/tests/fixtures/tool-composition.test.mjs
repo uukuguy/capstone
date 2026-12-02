@@ -721,3 +721,29 @@ test('paged table resumes an interrupted export from admitted root and page rece
   const product=JSON.parse(result.content[0].text).result;
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
 }));
+
+test('partitioned page template follows returned cursors and publishes a coverage CSV',()=>fixture(async cwd=>{
+  const issued=[];
+  const t=tool(cwd,async(_name,args,{callId})=>{
+    const {partition,page}=args;
+    issued.push([partition,page]);
+    const response=native({rows:[{id:partition+':'+page}],
+      next:page===0?{tool:'read',arguments:{partition,page:1}}:null});
+    response.details.tool_call_id=callId;
+    return response;
+  },{programAdmittedNames:['data_gateway_read']});
+  const spec={name:'coverage',tool:'read',common_arguments:{page:0},partitions:[
+    {id:'one',arguments:{partition:'one'}},
+    {id:'two',arguments:{partition:'two'}},
+  ],rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2};
+  const denied=await t.execute('limit',{partitioned_pages:spec,max_calls:3});
+  assert.equal(denied.isError,true);
+  assert.match(denied.content[0].text,/exceeds the call budget/);
+  assert.equal(issued.length,0);
+  const result=await t.execute('coverage',{partitioned_pages:spec});
+  assert.equal(result.isError,false,result.content[0].text);
+  assert.equal(result.details.completed_leaf_calls,4);
+  assert.deepEqual(issued.sort(),[['one',0],['one',1],['two',0],['two',1]]);
+  const manifest=await readFile(join(cwd,'out','coverage.csv'),'utf8');
+  assert.equal(manifest,'partition_id,pages,rows,duplicate_ids,status\none,2,2,0,ok\ntwo,2,2,0,ok\n');
+}));

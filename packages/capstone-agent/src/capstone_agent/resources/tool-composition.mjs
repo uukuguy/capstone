@@ -22,6 +22,65 @@ function refreshReason(options){
     throw Error('/options: retrieval plan needs purpose, output and issued basis_refs');
   return options.refresh_reason;
 }
+// The trial template passes JSON parameters to the same isolated program and host dispatch.
+const partitionedPagesWriter=String.raw`
+import csv,json,sys
+from pathlib import Path
+spec=json.load(sys.stdin)
+root=Path("out")
+root.mkdir(exist_ok=True)
+path=root/(spec["name"]+".csv")
+with path.open("x",encoding="utf-8",newline="") as output:
+    fields=("id","pages","rows","duplicate_ids","status")
+    writer=csv.writer(output,lineterminator="\n")
+    writer.writerow(("partition_id",*fields[1:]))
+    writer.writerows([row[field] for field in fields] for row in spec["report"])
+print(str(path))
+`;
+const partitionedPagesProgram=String.raw`
+  const pointer=(item,path)=>path.slice(1).split('/').reduce((value,encoded)=>{
+    const key=encoded.replaceAll('~1','/').replaceAll('~0','~');
+    return value!=null&&Object.hasOwn(value,key)?value[key]:undefined;
+  },item);
+  const report=await tools.map(spec.partitions,async partition=>{
+    const refs=[],keys=new Set();let rows=0,duplicates=0,status='ok';
+    async function consume(page){
+      const data=await tools.read(page.ref,spec.rows_pointer);
+      if(!Array.isArray(data))throw Error('Expected an array at rows_pointer');
+      const ids=data.map(row=>pointer(row,spec.key_pointer));
+      if(ids.some(id=>!['string','number'].includes(typeof id)||id===''))
+        throw Error('Expected a source key at key_pointer in every row');
+      for(const id of ids){
+        if(keys.has(id))duplicates++;
+        keys.add(id);
+      }
+      rows+=data.length;
+      refs.push(page.ref);
+      if(page.status==='partial')status='partial';
+    }
+    try{
+      const first=await tools.call(spec.tool,partition.arguments);
+      if(!first.ok||!['ok','success','partial'].includes(first.status))status='blocked';
+      else{
+        await consume(first);
+        let next;
+        try{next=await tools.read(first.ref,spec.next_pointer);}
+        catch(error){if(!String(error.message).includes('source field missing'))throw error;}
+        if(spec.max_pages_per_partition>1&&next){
+          const continuation=await tools.followPages({ref:first.ref,pointer:spec.next_pointer},
+            spec.next_pointer,spec.max_pages_per_partition-1,consume);
+          if(continuation.blocked)status='partial';
+        }
+      }
+    }catch(error){
+      status=refs.length?'partial':'error';
+      return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status,refs,error:String(error.message).slice(0,180)};
+    }
+    return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status:status==='ok'&&!rows?'empty':status,refs};
+  });
+  const path=await tools.python(${JSON.stringify(partitionedPagesWriter)},{name:spec.name,report});
+  return {path:path.trim(),partitions:report};
+`;
 export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
@@ -144,6 +203,46 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages}})}],
       details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
   }
+  const templateEnabled=programAdmittedNames!==admittedNames&&selectedProgramNames.length>0;
+  const templateFields=['name','tool','partitions','rows_pointer','next_pointer','key_pointer','max_pages_per_partition'];
+  const partitionedPagesSchema={type:'object',additionalProperties:false,required:templateFields,properties:{
+    name:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,64}$'},tool:{type:'string'},
+    common_arguments:{type:'object',additionalProperties:true},
+    partitions:{type:'array',minItems:1,maxItems:policy.max_calls,items:{type:'object',
+      additionalProperties:false,required:['id','arguments'],properties:{
+        id:{type:'string',maxLength:128},arguments:{type:'object',additionalProperties:true}}}},
+    rows_pointer:{type:'string'},next_pointer:{type:'string'},key_pointer:{type:'string'},
+    max_pages_per_partition:{type:'integer',minimum:1,maximum:policy.max_calls},
+  }};
+  async function runPartitionedPages(callId,input,signal){
+    if(!templateEnabled)throw Error('Partitioned page template is unavailable in this task');
+    const spec=input.partitioned_pages;
+    const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+    if(!object(spec)||Object.keys(spec).some(key=>key!=='common_arguments'&&!templateFields.includes(key))||
+        (Object.hasOwn(spec,'common_arguments')&&!object(spec.common_arguments))||
+        typeof spec.name!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(spec.name)||
+        !Array.isArray(spec.partitions)||!spec.partitions.length||
+        ![spec.rows_pointer,spec.next_pointer,spec.key_pointer].every(value=>typeof value==='string'&&value.startsWith('/'))||
+        !Number.isSafeInteger(spec.max_pages_per_partition)||spec.max_pages_per_partition<1)
+      throw Error('Invalid partitioned page template parameters');
+    const maxCalls=spec.partitions.length*spec.max_pages_per_partition;
+    const callBudget=input.max_calls??policy.max_calls;
+    if(!Number.isSafeInteger(callBudget)||maxCalls>Math.min(callBudget,policy.max_calls))
+      throw Error('Partitioned page template exceeds the call budget');
+    const ids=new Set();
+    for(const item of spec.partitions){
+      if(!object(item)||Object.keys(item).some(key=>!['id','arguments'].includes(key))||
+          typeof item.id!=='string'||!item.id||item.id.length>128||ids.has(item.id)||!object(item.arguments))
+        throw Error('Each partition needs a unique ID and exact first-page arguments');
+      ids.add(item.id);
+    }
+    const toolName=resolveProgramTools([spec.tool])[0];
+    const {common_arguments,partitions,...template}=spec;
+    const boundPartitions=partitions.map(({id,arguments:args})=>({id,arguments:{...common_arguments,...args}}));
+    const program='const spec='+JSON.stringify({...template,tool:toolName,partitions:boundPartitions})+';\n'+partitionedPagesProgram;
+    return tool.execute(callId,{tools:[toolName],program,max_calls:maxCalls,
+      concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal);
+  }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
     'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+
     'Use program for processing and paged_table for CSV from returned page actions or an admitted historical_call_id. '+
@@ -152,6 +251,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     'Execution retains successful refs after partial failure. Check failed_calls, reuse issued refs, and read bounded fields or pages. '+
     'Do not retry automatically or use source observations as Authority evidence.',
     parameters:{type:'object',properties:{
+      ...(templateEnabled?{partitioned_pages:{...partitionedPagesSchema,
+        description:'Run fixed per-partition cursor loops and publish one coverage CSV. Supply exact first-page args and source JSON pointers.'}}:{}),
       calls:{type:'array',minItems:1,maxItems:policy.max_calls,description:'Independent calls with complete arguments and unique IDs. Results retain IDs and input order.',items:{type:'object',properties:{id:{type:'string',minLength:1,maxLength:128},tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}},required:['id','tool','arguments'],additionalProperties:false}},
       paged_table:{type:'object',additionalProperties:false,properties:{
         name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
@@ -165,9 +266,24 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         required:['name','tool','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
       program:{type:'string',description:'JavaScript async function body. Use await and return, with no module import statements. Use tools.help() for supported helpers. Return a compact result.'},
       tools:{type:'array',items:{type:'string'},description:programToolDescription},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
-      oneOf:[{required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},{required:['program','tools'],not:{required:['calls']}},{required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}}],additionalProperties:false},
+      oneOf:[
+        {required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},
+        {required:['program','tools'],not:{required:['calls']}},
+        {required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}},
+        ...(templateEnabled?[{required:['partitioned_pages'],
+          not:{anyOf:['calls','program','tools','paged_table'].map(key=>({required:[key]}))}}]:[]),
+      ],additionalProperties:false},
     async execute(callId,input,signal){
       signal?.throwIfAborted();
+      if(Object.hasOwn(input,'partitioned_pages')){
+        try{
+          if(['calls','program','tools','paged_table'].some(key=>Object.hasOwn(input,key)))throw Error('Use one composition form');
+          return await runPartitionedPages(callId,input,signal);
+        }catch(error){
+          if(signal?.aborted)throw signal.reason??error;
+          return {isError:true,content:[{type:'text',text:String(error.message??error)}]};
+        }
+      }
       if(Object.hasOwn(input,'paged_table')){
         try{return await exportPagedTable(callId,input,signal);}
         catch(error){
