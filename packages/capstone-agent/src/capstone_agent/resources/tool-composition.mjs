@@ -35,7 +35,13 @@ with path.open("x",encoding="utf-8",newline="") as output:
     writer=csv.writer(output,lineterminator="\n")
     writer.writerow(("partition_id",*fields[1:]))
     writer.writerows([row[field] for field in fields] for row in spec["report"])
-print(str(path))
+refs_path=root/(spec["name"]+"_refs.csv")
+with refs_path.open("x",encoding="utf-8",newline="") as output:
+    writer=csv.writer(output,lineterminator="\n")
+    writer.writerow(("partition_id","page","observation_ref"))
+    for row in spec["report"]:
+        writer.writerows((row["id"],page,ref) for page,ref in enumerate(row["refs"],1))
+print(json.dumps({"path":str(path),"refs_path":str(refs_path)}))
 `;
 const partitionedPagesProgram=String.raw`
   const pointer=(item,path)=>path.slice(1).split('/').reduce((value,encoded)=>{
@@ -79,7 +85,7 @@ const partitionedPagesProgram=String.raw`
     return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status:status==='ok'&&!rows?'empty':status,refs};
   });
   const path=await tools.python(${JSON.stringify(partitionedPagesWriter)},{name:spec.name,report});
-  return {path:path.trim(),partitions:report};
+  return {...JSON.parse(path),partitions:report};
 `;
 export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.

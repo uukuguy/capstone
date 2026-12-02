@@ -746,4 +746,7 @@ test('partitioned page template follows returned cursors and publishes a coverag
   assert.deepEqual(issued.sort(),[['one',0],['one',1],['two',0],['two',1]]);
   const manifest=await readFile(join(cwd,'out','coverage.csv'),'utf8');
   assert.equal(manifest,'partition_id,pages,rows,duplicate_ids,status\none,2,2,0,ok\ntwo,2,2,0,ok\n');
+  const receiptIndex=await readFile(join(cwd,'out','coverage_refs.csv'),'utf8');
+  assert.equal(receiptIndex.trimEnd().split('\n').length,5);
+  assert.match(receiptIndex,/^partition_id,page,observation_ref/);
 }));
