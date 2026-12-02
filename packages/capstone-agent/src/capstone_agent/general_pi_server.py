@@ -1586,9 +1586,12 @@ class NativeTaskRunner:
     def _selected_gateway_files(self, request, document, inputs, frozen_gateway, sdk_config):
         selected_gateway_files = []
         read_gateway_observation = getattr(self, 'gateway_observation_reader', None)
-        if (callable(read_gateway_observation) and sdk_config.get('thinInitialContext') and request.managed_workspace
-                and request.business_context and frozen_gateway and sdk_config.get('dataGateway')
-                and 'read' in sdk_config['applicationPolicy']['allowed_tools']):
+        allowed = sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())
+        allow_follow = sdk_config.get('thinInitialContext') and 'read' in allowed
+        allow_composition = sdk_config.get('toolComposition') and 'agent_tools_execute' in allowed
+        if (callable(read_gateway_observation) and (allow_follow or allow_composition)
+                and request.managed_workspace and request.business_context
+                and frozen_gateway and sdk_config.get('dataGateway')):
             thread_id = document['business_context']['workspace_id']
             hashes = sdk_config['dataGateway']['catalog']['tool_hashes']
             root = inputs / 'selected-gateway-observations'
@@ -1651,6 +1654,8 @@ class NativeTaskRunner:
                 })
             if observations or unavailable or deferred:
                 sdk_config['selectedGatewayObservations'] = observations
+                if not allow_follow:
+                    return selected_gateway_files
                 policy = sdk_config['applicationPolicy']
                 sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
                     *policy['allowed_tools'], 'agent_gateway_follow']}

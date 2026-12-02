@@ -10,6 +10,30 @@ from capstone_agent.pi_delegation import PiTaskRequest, HttpGeneralPiExecutor
 from capstone_agent.request_intent import NodeControl
 
 
+@pytest.mark.parametrize('granted', [True, False])
+def test_paging_receipts_follow_composition_grant_in_full_context(tmp_path, granted):
+    from types import SimpleNamespace
+    from capstone_agent.general_pi_server import NativeTaskRunner
+
+    runner = SimpleNamespace(gateway_observation_reader=lambda **_: ('{}', 'a' * 64))
+    request = SimpleNamespace(managed_workspace='workspace', business_context={'workspace_id': 'thread'})
+    allowed = ['agent_tools_execute'] if granted else []
+    config = {
+        'applicationPolicy': {'allowed_tools': allowed}, 'toolComposition': {'max_calls': 2},
+        'dataGateway': {'catalog': {'tool_hashes': {'read_page': 'b' * 64}}},
+        'selectedTaskRecords': [{'thread_id': 'thread', 'attempt_id': 'attempt', 'events': [
+            {'payload': {'native_type': 'tool_execution_end', 'tool_name': 'read_page',
+                         'task_id': 'task', 'tool_call_id': 'call'}}]}],
+    }
+    files = NativeTaskRunner._selected_gateway_files(
+        runner, request, {'business_context': request.business_context}, tmp_path,
+        {'instance_id': 'instance'}, config)
+    assert len(files) == int(granted)
+    assert config['applicationPolicy']['allowed_tools'] == allowed
+    if granted:
+        assert config['selectedGatewayObservations'][0]['arguments_sha256'] == 'a' * 64
+
+
 def test_executor_identity_is_independent_of_mutable_gateway_publication(monkeypatch):
     import json
     from types import SimpleNamespace

@@ -1,9 +1,9 @@
 import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {lstat,realpath,readFile,mkdtemp,rm,link,mkdir} from 'node:fs/promises';
+import {lstat,realpath,readFile,mkdtemp,rm,link,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
-import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
+import {appendProduct,saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
 import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation,restoreToolResult} from './tool-result-context.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
@@ -276,7 +276,184 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages}})}],
       details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
   }
-  const templateEnabled=programAdmittedNames!==admittedNames&&selectedProgramNames.length>0;
+  const templateNames=admittedNames.filter(name=>{
+    const annotations=catalog.tools[name]?.annotations;
+    return annotations?.readOnlyHint===true&&annotations.destructiveHint!==true;
+  });
+  const templateIdentities=createToolIdentityResolver(catalog.tools,templateNames);
+  const templateEnabled=templateNames.length>0;
+  const templateExecution=Symbol('template execution');
+  const templateRequest={type:'object',additionalProperties:false,required:['tool','arguments'],
+    properties:{tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}}};
+  const pointerSchema={type:'string',pattern:'^/'};
+  const outputNameSchema={type:'string',pattern:'^[a-zA-Z0-9_-]{1,64}$',
+    description:'Publish the result as a JSON product without overwriting existing files.'};
+  function checkOutputName(spec){
+    if(Object.hasOwn(spec,'output_name')&&(typeof spec.output_name!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(spec.output_name)))
+      throw Error('Invalid JSON product name');
+  }
+  async function executeJsonTemplate(callId,input,signal,outputName){
+    if(outputName===undefined)return tool.execute(callId,input,signal,templateExecution);
+    const path=join(await realpath(cwd),outputName+'.json');
+    if(activeExportPaths.has(path))throw Error('A template is using this output name.');
+    activeExportPaths.add(path);
+    try{
+      try{
+        await lstat(path);
+        throw Error('Output already exists. Reuse the saved product or choose a new name.');
+      }catch(error){
+        if(error.code!=='ENOENT')throw error;
+      }
+      return await tool.execute(callId,input,signal,templateExecution,outputName);
+    }finally{
+      activeExportPaths.delete(path);
+    }
+  }
+  const pairedFields=primary=>({type:'object',additionalProperties:false,
+    required:['rows','key','count','value','expected',...(primary?['mean']:[])],
+    properties:{rows:pointerSchema,key:pointerSchema,count:pointerSchema,value:pointerSchema,
+      expected:{type:'integer',minimum:1},key_prefix:{type:'integer',minimum:1,maximum:128},
+      source:{type:'object',additionalProperties:false,required:['pointer','value'],
+        properties:{pointer:pointerSchema,value:{type:'string'}}},
+      ...(primary?{mean:pointerSchema}:{})}});
+  const pairedRollupSchema={type:'object',additionalProperties:false,required:['primary','secondary','partitions'],
+    properties:{primary:pairedFields(true),secondary:pairedFields(false),baseline_id:{type:'string'},
+      output_name:outputNameSchema,partitions:{
+      type:'array',minItems:1,maxItems:Math.floor(policy.max_calls/2),items:{type:'object',
+        additionalProperties:false,required:['id','primary','secondary'],
+        properties:{id:{type:'string',minLength:1,maxLength:128},primary:templateRequest,secondary:templateRequest}}}}};
+  async function runPairedRollup(callId,input,signal){
+    if(!templateEnabled)throw Error('Paired rollup template unavailable');
+    const spec=input.paired_rollup;
+    if(!spec||!Array.isArray(spec.partitions)||!spec.partitions.length)
+      throw Error('Expected paired rollup partitions');
+    const count=spec.partitions.length*2;
+    if(count>Math.min(input.max_calls??policy.max_calls,policy.max_calls))
+      throw Error('Paired rollup template exceeds the call budget');
+    const ids=spec.partitions.map(partition=>partition.id);
+    if(ids.some(id=>typeof id!=='string'||!id||id.length>128)||new Set(ids).size!==ids.length)
+      throw Error('Expected distinct paired rollup partition IDs');
+    if(Object.hasOwn(spec,'baseline_id')&&!ids.includes(spec.baseline_id))
+      throw Error('Baseline must identify a rollup partition');
+    checkOutputName(spec);
+    const names=templateIdentities.resolveMany(spec.partitions.flatMap(partition=>[
+      partition.primary.tool,partition.secondary.tool]));
+    const program='const spec='+JSON.stringify(spec)+';\n'+`
+      const at=(value,pointer)=>pointer.slice(1).split('/').reduce((item,token)=>{
+        const key=token.replace(/~1/g,'/').replace(/~0/g,'~');
+        return item&&Object.hasOwn(item,key)?item[key]:undefined;
+      },value);
+      function normalize(rows,fields){
+        const points=new Map();
+        for(const row of rows){
+          if(fields.source&&at(row,fields.source.pointer)!==fields.source.value)continue;
+          const rawKey=at(row,fields.key);
+          const count=at(row,fields.count);
+          const value=at(row,fields.value);
+          const mean=fields.mean?at(row,fields.mean):null;
+          if(typeof rawKey!=='string'||!Number.isSafeInteger(count)||count<0)
+            throw Error('Unrecognized row key or count');
+          const key=fields.key_prefix?rawKey.slice(0,fields.key_prefix):rawKey;
+          if(points.has(key))throw Error('Duplicate rollup key: '+key);
+          if(count>0&&(!Number.isFinite(value)||(fields.mean&&!Number.isFinite(mean))))
+            throw Error('Invalid statistic for observed row: '+key);
+          points.set(key,{count,value,mean});
+        }
+        return points;
+      }
+      function correlation(pairs){
+        if(pairs.length<3)return null;
+        const mx=pairs.reduce((sum,[x])=>sum+x,0)/pairs.length;
+        const my=pairs.reduce((sum,[,y])=>sum+y,0)/pairs.length;
+        const xx=pairs.reduce((sum,[x])=>sum+(x-mx)**2,0);
+        const yy=pairs.reduce((sum,[,y])=>sum+(y-my)**2,0);
+        return xx&&yy?pairs.reduce((sum,[x,y])=>sum+(x-mx)*(y-my),0)/Math.sqrt(xx*yy):null;
+      }
+      const replies=await tools.batch(spec.partitions.flatMap(partition=>[partition.primary,partition.secondary]));
+      const partitions=await Promise.all(spec.partitions.map(async (partition,index)=>{
+        const left=replies[index*2],right=replies[index*2+1];
+        const read=async (reply,fields)=>reply.ok?await tools.read(reply.ref,fields.rows):[];
+        const [primary,secondary]=await Promise.all([read(left,spec.primary),read(right,spec.secondary)]);
+        if(!Array.isArray(primary)||!Array.isArray(secondary))throw Error('Expected two row arrays');
+        const first=normalize(primary,spec.primary),second=normalize(secondary,spec.secondary);
+        const observed=[...first.values()].filter(point=>point.count>0);
+        const count=observed.reduce((sum,point)=>sum+point.count,0);
+        const complete=[...first].filter(([,point])=>point.count===spec.primary.expected);
+        const pairs=complete.filter(([key])=>second.get(key)?.count===spec.secondary.expected)
+          .map(([key,point])=>[point.value,second.get(key).value]);
+        const receipt=reply=>({ref:reply.ref,status:reply.status,ok:reply.ok});
+        return {id:partition.id,count:left.ok?count:null,complete_days:complete.length,paired_days:pairs.length,
+          mean:count?observed.reduce((sum,point)=>sum+point.mean*point.count,0)/count:null,
+          peak:count?observed.reduce((best,point)=>Math.max(best,point.value),-Infinity):null,
+          correlation:correlation(pairs),primary:receipt(left),secondary:receipt(right)};
+      }));
+      const baseline=partitions.find(row=>row.id===spec.baseline_id);
+      const change=(value,base)=>Number.isFinite(value)&&Number.isFinite(base)&&base!==0
+        ?100*(value/base-1):null;
+      if(baseline){
+        for(const row of partitions){
+          if(row!==baseline)row.change_pct={
+            mean:change(row.mean,baseline.mean),peak:change(row.peak,baseline.peak)
+          };
+        }
+      }
+      return {schema:'paired-rollup/1',partitions,baseline_id:spec.baseline_id??null};
+    `;
+    return executeJsonTemplate(callId,{tools:names,program,max_calls:count,
+      concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal,spec.output_name);
+  }
+  const conditionalCoverageSchema={type:'object',additionalProperties:false,required:['count_pointer','partitions'],
+    properties:{count_pointer:pointerSchema,output_name:outputNameSchema,partitions:{
+      type:'array',minItems:1,maxItems:policy.max_calls,items:{type:'object',additionalProperties:false,
+        required:['id','probe','followups'],properties:{id:{type:'string',minLength:1,maxLength:128},
+          probe:templateRequest,followups:{type:'array',minItems:1,maxItems:policy.max_calls,items:templateRequest}}}}}};
+  async function runConditionalCoverage(callId,input,signal){
+    if(!templateEnabled)throw Error('Conditional coverage template is unavailable in this task');
+    const spec=input.conditional_coverage;
+    if(!spec||typeof spec.count_pointer!=='string'||!spec.count_pointer.startsWith('/')||
+        !Array.isArray(spec.partitions)||!spec.partitions.length)
+      throw Error('Expected a count pointer and coverage partitions');
+    checkOutputName(spec);
+    const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+    const ids=new Set(),requests=[];
+    for(const {id,probe,followups} of spec.partitions){
+      if(typeof id!=='string'||!id||id.length>128||ids.has(id)||!Array.isArray(followups)||!followups.length)
+        throw Error('Expected unique partition IDs with probe and followup requests');
+      ids.add(id);
+      for(const request of [probe,...followups]){
+        if(!object(request)||typeof request.tool!=='string'||!object(request.arguments)||
+            Object.keys(request).some(key=>!['tool','arguments'].includes(key)))
+          throw Error('Expected an admitted tool and arguments object');
+        requests.push({name:templateIdentities.resolve(request.tool),arguments:request.arguments});
+      }
+    }
+    if(requests.length>Math.min(input.max_calls??policy.max_calls,policy.max_calls))
+      throw Error('Conditional coverage template exceeds the call budget');
+    const names=[...new Set(requests.map(request=>request.name))];
+    if(resolveContracts)await resolveContracts(names,{signal});
+    if(typeof validateCalls!=='function')throw Error('Batch argument validator unavailable');
+    await validateCalls(requests,{signal});
+    const program='const spec='+JSON.stringify(spec)+';\n'+`
+      const probes=await tools.batch(spec.partitions.map(partition=>partition.probe));
+      const counts=await Promise.all(probes.map(async probe=>{
+        if(!probe.ok)return null;
+        try{
+          const value=await tools.read(probe.ref,spec.count_pointer);
+          return Number.isSafeInteger(value)&&value>=0?value:null;
+        }catch{return null;}
+      }));
+      const selected=spec.partitions.flatMap((partition,index)=>counts[index]>0?partition.followups.map(request=>({id:partition.id,request})):[]);
+      const replies=selected.length?await tools.batch(selected.map(item=>item.request)):[];
+      const receipt=reply=>({ref:reply.ref,status:reply.status,ok:reply.ok});
+      return {schema:'conditional-coverage/1',partitions:spec.partitions.map((partition,index)=>({
+        id:partition.id,count:counts[index],probe:receipt(probes[index]),
+        followed:counts[index]>0,
+        followups:selected.flatMap((item,offset)=>item.id===partition.id?[receipt(replies[offset])]:[])
+      }))};
+    `;
+    return executeJsonTemplate(callId,{tools:names,program,
+      max_calls:requests.length,concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal,spec.output_name);
+  }
   const templateFields=['name','tool','partitions','rows_pointer','next_pointer','key_pointer','max_pages_per_partition'];
   const partitionedPagesSchema={type:'object',additionalProperties:false,required:templateFields,properties:{
     name:{type:'string',pattern:'^[a-zA-Z0-9_-]{1,64}$'},tool:{type:'string'},
@@ -309,7 +486,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         throw Error('Each partition needs a unique ID and exact first-page arguments');
       ids.add(item.id);
     }
-    const toolName=resolveProgramTools([spec.tool])[0];
+    const toolName=templateIdentities.resolve(spec.tool);
     const directory=join(await realpath(cwd),'out');
     const paths=[spec.name+'.csv',spec.name+'_refs.csv'].map(name=>join(directory,name));
     if(paths.some(path=>activeExportPaths.has(path)))throw Error('A partition export is using this output name.');
@@ -328,7 +505,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       const boundPartitions=partitions.map(({id,arguments:args})=>({id,arguments:{...common_arguments,...args}}));
       const program='const spec='+JSON.stringify({...template,tool:toolName,partitions:boundPartitions})+';\n'+partitionedPagesProgram;
       return await tool.execute(callId,{tools:[toolName],program,max_calls:maxCalls,
-        concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal);
+        concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal,templateExecution);
     }finally{
       for(const path of paths)activeExportPaths.delete(path);
     }
@@ -342,7 +519,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     'Do not retry automatically or use source observations as Authority evidence.',
     parameters:{type:'object',properties:{
       ...(templateEnabled?{partitioned_pages:{...partitionedPagesSchema,
-        description:'Run fixed per-partition cursor loops and publish one coverage CSV. Supply exact first-page args and source JSON pointers.'}}:{}),
+        description:'Run fixed per-partition cursor loops and publish one coverage CSV. Supply exact first-page args and source JSON pointers.'},
+        conditional_coverage:{...conditionalCoverageSchema,
+          description:'Probe each partition, then issue its followups only when the selected observed count is positive.'},
+        paired_rollup:{...pairedRollupSchema,
+          description:'Read two sources per partition, pair complete rows by key, and report weighted mean, peak and Pearson correlation.'}}:{}),
       calls:{type:'array',minItems:1,maxItems:policy.max_calls,description:'Independent calls with complete arguments and unique IDs. Results retain IDs and input order.',items:{type:'object',properties:{id:{type:'string',minLength:1,maxLength:128},tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}},required:['id','tool','arguments'],additionalProperties:false}},
       paged_table:{type:'object',additionalProperties:false,properties:{
         name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
@@ -363,10 +544,32 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         {required:['program','tools'],not:{required:['calls']}},
         {required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}},
         ...(templateEnabled?[{required:['partitioned_pages'],
-          not:{anyOf:['calls','program','tools','paged_table'].map(key=>({required:[key]}))}}]:[]),
+          not:{anyOf:['calls','program','tools','paged_table','conditional_coverage','paired_rollup'].map(key=>({required:[key]}))}},
+          {required:['conditional_coverage'],
+            not:{anyOf:['calls','program','tools','paged_table','partitioned_pages','paired_rollup'].map(key=>({required:[key]}))}},
+          {required:['paired_rollup'],
+            not:{anyOf:['calls','program','tools','paged_table','partitioned_pages','conditional_coverage'].map(key=>({required:[key]}))}}]:[]),
       ],additionalProperties:false},
-    async execute(callId,input,signal){
+    async execute(callId,input,signal,execution,outputName){
       signal?.throwIfAborted();
+      if(Object.hasOwn(input,'paired_rollup')){
+        try{
+          if(['calls','program','tools','paged_table','partitioned_pages','conditional_coverage'].some(key=>Object.hasOwn(input,key)))throw Error('Use one composition form');
+          return await runPairedRollup(callId,input,signal);
+        }catch(error){
+          if(signal?.aborted)throw signal.reason??error;
+          return {isError:true,content:[{type:'text',text:String(error.message??error)}]};
+        }
+      }
+      if(Object.hasOwn(input,'conditional_coverage')){
+        try{
+          if(['calls','program','tools','paged_table','partitioned_pages'].some(key=>Object.hasOwn(input,key)))throw Error('Use one composition form');
+          return await runConditionalCoverage(callId,input,signal);
+        }catch(error){
+          if(signal?.aborted)throw signal.reason??error;
+          return {isError:true,content:[{type:'text',text:String(error.message??error)}]};
+        }
+      }
       if(Object.hasOwn(input,'partitioned_pages')){
         try{
           if(['calls','program','tools','paged_table'].some(key=>Object.hasOwn(input,key)))throw Error('Use one composition form');
@@ -419,7 +622,10 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             ids.add(item.id);
           }
         }else if(typeof input.program!=='string'||input.program.length>policy.code_chars)throw Error('Program code budget exceeded');
-        const selected=[...new Set(direct?identities.resolveMany(input.calls.map(c=>c.tool)):resolveProgramTools(input.tools))];
+        const programTools=execution===templateExecution
+          ?()=>templateIdentities.resolveMany(input.tools)
+          :()=>resolveProgramTools(input.tools);
+        const selected=[...new Set(direct?identities.resolveMany(input.calls.map(c=>c.tool)):programTools())];
         if(resolveContracts)await resolveContracts(selected,{signal});
         const limit=input.max_calls??policy.max_calls,concurrency=input.concurrency??policy.concurrency;
         if(!Number.isInteger(limit)||limit<1||limit>policy.max_calls||!Number.isInteger(concurrency)||concurrency<1||concurrency>policy.concurrency)throw Error('Invalid composition limits');
@@ -595,8 +801,19 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           });
           child.send({kind:'start',program:input.program,...(direct?{calls:input.calls}:{}),schemas,concurrency,callLimit:limit,outputBytes:policy.output_bytes});
         });
+        let product;
+        if(execution===templateExecution&&outputName!==undefined){
+          signal?.throwIfAborted();
+          const root=await realpath(cwd),path=outputName+'.json';
+          const body=JSON.stringify(result)+'\n';
+          const size=Buffer.byteLength(body);
+          if(size>(artifactFileBytes??policy.output_bytes))throw Error('JSON product exceeds the artifact budget');
+          await writeFile(join(root,path),body,{flag:'wx'});
+          await appendProduct(root,{path,role:'primary'});
+          product={path,size_bytes:size,sha256:createHash('sha256').update(body).digest('hex')};
+        }
         const failedCalls=(direct?result:completedCalls).filter(call=>!call.ok);
-        const text=JSON.stringify({result:result??null,calls,skipped_calls:skipped,reused_call_count:reused,completed_calls:completedCalls,batch_plans:batchPlans,
+        const text=JSON.stringify({result:result??null,...(product?{product}:{}),calls,skipped_calls:skipped,reused_call_count:reused,completed_calls:completedCalls,batch_plans:batchPlans,
           failed_call_count:failedCalls.length,failed_calls:failedCalls,limited_conditions:[...blocked.values()]});
         // Unlike gateway receipts, the program return has no host requirement
         // to inline original bytes. Keep the saved-file reference bounded even

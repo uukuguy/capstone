@@ -780,6 +780,65 @@ test('paged table resumes an interrupted export from admitted root and page rece
   });
 }));
 
+const partitionCatalog=structuredClone(catalog);
+partitionCatalog.tools.data_gateway_read.annotations={readOnlyHint:true};
+
+test('paired rollup template aligns complete rows and weights means by coverage',()=>fixture(async cwd=>{
+  let calls=0;
+  const t=tool(cwd,async(_name,args)=>{calls++;return native({rows:args.rows});},
+    {catalog:partitionCatalog,programAdmittedNames:[]});
+  const request=rows=>({tool:'read',arguments:{rows}});
+  const input={paired_rollup:{
+    output_name:'rollup',
+    primary:{rows:'/data/rows',key:'/date',count:'/count',mean:'/mean',value:'/peak',expected:2},
+    secondary:{rows:'/data/rows',key:'/date',count:'/count',value:'/temp',expected:1},
+    partitions:[{id:'window',primary:request([
+      {date:'a',count:2,mean:3,peak:4},{date:'b',count:1,mean:9,peak:9},
+    ]),secondary:request([{date:'a',count:1,temp:6},{date:'b',count:1,temp:7}])}],
+  }};
+  const result=await t.execute('rollup',input);
+  assert.equal(result.isError,false,result.content[0].text);
+  const [row]=JSON.parse(result.content[0].text).result.partitions;
+  assert.deepEqual([row.count,row.mean,row.peak,row.paired_days,row.correlation],[3,5,9,1,null]);
+  assert.deepEqual(JSON.parse(await readFile(join(cwd,'rollup.json'),'utf8')).partitions,[row]);
+  const manifest=JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8'));
+  assert.deepEqual(manifest.products,[{path:'rollup.json',role:'primary'}]);
+  const repeated=await t.execute('duplicate',input);
+  assert.equal(repeated.isError,true);
+  assert.match(repeated.content[0].text,/Output already exists/);
+  assert.equal(calls,2);
+}));
+
+test('conditional coverage template dispatches followups only after a positive count',()=>fixture(async cwd=>{
+  const issued=[];
+  let contractsResolved=false;
+  const t=tool(cwd,async(_name,args)=>{
+    issued.push(args.id);
+    return native(args.id==='unknown'?{}:{count:args.id==='positive'?3:0});
+  },{catalog:partitionCatalog,programAdmittedNames:[],
+    resolveContracts:async()=>{contractsResolved=true;},
+    validateCalls:async()=>assert.equal(contractsResolved,true)});
+  const spec={
+    output_name:'conditional',
+    count_pointer:'/data/count',
+    partitions:['positive','empty','unknown'].map(id=>({id,probe:{tool:'read',arguments:{id}},
+      followups:[{tool:'read',arguments:{id:id+'-followup'}}]})),
+  };
+  const denied=await t.execute('over-budget',{conditional_coverage:spec,max_calls:5});
+  assert.equal(denied.isError,true);
+  assert.match(denied.content[0].text,/exceeds the call budget/);
+  assert.deepEqual(issued,[]);
+  const result=await t.execute('conditional',{conditional_coverage:spec});
+  assert.equal(result.isError,false,result.content[0].text);
+  assert.deepEqual(issued.sort(),['empty','positive','positive-followup','unknown']);
+  const {partitions}=JSON.parse(result.content[0].text).result;
+  assert.deepEqual(partitions.map(p=>[p.count,p.followed]),[[3,true],[0,false],[null,false]]);
+  assert.deepEqual(JSON.parse(await readFile(join(cwd,'conditional.json'),'utf8')).partitions,partitions);
+  assert.deepEqual(JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8')).products,
+    [{path:'conditional.json',role:'primary'}]);
+  assert.equal(result.details.completed_leaf_calls,4);
+}));
+
 test('concurrent partition exports reserve both output names before dispatch',()=>fixture(async cwd=>{
   const started=Promise.withResolvers(),release=Promise.withResolvers();
   let calls=0;
@@ -789,12 +848,14 @@ test('concurrent partition exports reserve both output names before dispatch',()
     await release.promise;
     return native({rows:[],next:null});
   };
-  const create=()=>tool(cwd,invoke,{programAdmittedNames:['data_gateway_read']});
+  const create=()=>tool(cwd,invoke,{catalog:partitionCatalog});
   const spec={name:'sample',tool:'read',partitions:[{id:'one',arguments:{}}],
     rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:1};
   const first=create().execute('first',{partitioned_pages:spec});
   try{
-    await started.promise;
+    await Promise.race([started.promise,first.then(result=>{
+      assert.fail('First export finished before dispatch: '+result.content[0].text);
+    })]);
     for(const name of ['sample','sample_refs']){
       const other=await create().execute('other',{partitioned_pages:{...spec,name}});
       assert.equal(other.isError,true);
@@ -812,7 +873,7 @@ test('coverage keeps blocked receipts separate from consumed pages',()=>fixture(
       reply.content[0].text=JSON.stringify({structuredContent:{status:'unavailable',data:null}});
     }
     return reply;
-  },{programAdmittedNames:['data_gateway_read']});
+  },{catalog:partitionCatalog});
   const result=await t.execute('coverage',{partitioned_pages:{
     name:'mixed',tool:'read',partitions:['empty','blocked','partial'].map(id=>({id,arguments:{part:id}})),
     rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2,
@@ -834,7 +895,7 @@ test('partitioned page coverage reports overlapping source keys even when the cu
       next:args.page===1?{tool:'read',arguments:{page:2}}:null});
     response.details.tool_call_id=callId;
     return response;
-  },{programAdmittedNames:['data_gateway_read']});
+  },{catalog:partitionCatalog});
   const result=await t.execute('overlap',{partitioned_pages:{
     name:'overlap',tool:'read',partitions:[{id:'one',arguments:{page:1}}],
     rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2,
@@ -853,11 +914,18 @@ test('partitioned page template follows returned cursors and publishes a coverag
       next:page===0||partition==='two'?{tool:'read',arguments:{partition,page:page+1}}:null});
     response.details.tool_call_id=callId;
     return response;
-  },{programAdmittedNames:['data_gateway_read']});
+  },{catalog:partitionCatalog,programAdmittedNames:[]});
+  assert.ok(t.parameters.properties.partitioned_pages);
+  const dynamic=await t.execute('dynamic',{tools:['read'],program:'return 1;'});
+  assert.equal(dynamic.isError,true);
+  assert.match(dynamic.content[0].text,/outside the configured program scope/);
   const spec={name:'coverage',tool:'read',common_arguments:{page:0},partitions:[
     {id:'one',arguments:{partition:'one'}},
     {id:'two',arguments:{partition:'two'}},
   ],rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2};
+  const ungranted=await t.execute('ungranted',{partitioned_pages:{...spec,tool:'other'}});
+  assert.equal(ungranted.isError,true);
+  assert.equal(issued.length,0);
   const denied=await t.execute('limit',{partitioned_pages:spec,max_calls:3});
   assert.equal(denied.isError,true);
   assert.match(denied.content[0].text,/exceeds the call budget/);
