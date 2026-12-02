@@ -1,5 +1,7 @@
 import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
+import {lstat} from 'node:fs/promises';
+import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
 import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation,restoreToolResult} from './tool-result-context.mjs';
@@ -253,6 +255,15 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       ids.add(item.id);
     }
     const toolName=resolveProgramTools([spec.tool])[0];
+    for(const filename of [spec.name+'.csv',spec.name+'_refs.csv']){
+      try{
+        await lstat(join(cwd,'out',filename));
+      }catch(error){
+        if(error.code==='ENOENT')continue;
+        throw error;
+      }
+      throw Error('Output already exists: '+filename+'. Reuse the saved product or choose a new export name.');
+    }
     const {common_arguments,partitions,...template}=spec;
     const boundPartitions=partitions.map(({id,arguments:args})=>({id,arguments:{...common_arguments,...args}}));
     const program='const spec='+JSON.stringify({...template,tool:toolName,partitions:boundPartitions})+';\n'+partitionedPagesProgram;

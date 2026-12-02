@@ -818,6 +818,11 @@ test('partitioned page template follows returned cursors and publishes a coverag
   const receiptIndex=await readFile(join(cwd,'out','coverage_refs.csv'),'utf8');
   assert.equal(receiptIndex.trimEnd().split('\n').length,5);
   assert.match(receiptIndex,/^partition_id,page,observation_ref/);
+  const repeated=await t.execute('repeat',{partitioned_pages:spec});
+  assert.equal(repeated.isError,true);
+  assert.match(repeated.content[0].text,/Output already exists/);
+  assert.equal(issued.length,4);
+  assert.equal(await readFile(join(cwd,'out','coverage_refs.csv'),'utf8'),receiptIndex);
   const firstOnly=await t.execute('sample',{partitioned_pages:{...spec,name:'sample',max_pages_per_partition:1}});
   assert.equal(firstOnly.isError,false);
   assert.equal(await readFile(join(cwd,'out','sample.csv'),'utf8'),
