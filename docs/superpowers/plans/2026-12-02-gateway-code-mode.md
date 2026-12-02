@@ -205,3 +205,28 @@ establish the same gain with new discovery, a different source, or repeated
 matched runs. The template does not persist its intermediate aggregation
 across Worker loss. Durable checkpoints and GB-scale slice restoration still
 need verification. Private evidence is in `runs/gateway-code-mode/`.
+
+## Basic exploration verification and advanced case suite
+
+The isolated DeepSeek Flash candidate queried the same admitted metric for
+two adjacent Beijing-time half-open day windows. The two runtime query
+arguments match the two supplied inputs exactly. Each window returned 1,440
+valid points. The CSV has matching units and source references, and its
+download digest matches the publication. The initial instruction took 30.247
+seconds with two data-gateway calls and no tool error. No source quantile was
+requested. A local known-answer fixture independently checks inclusive quartiles.
+
+The follow-up selected the exact CSV version and reported a mean difference
+of 177.324 MW after rounding. It completed in 35.366 seconds, issued zero
+gateway calls, and published digest-verified Markdown. The basic chain has
+real API-level evidence for catalog discovery, comparable-window sampling,
+download and selected-product reuse. The browser process presentation and
+full free-form indicator-to-raw-distribution case remain open.
+
+The [advanced pumped-storage scenarios](2026-12-02-pumped-storage-exploration-cases.md)
+cover identity, segmented coverage, event windows, targeted evidence checks,
+and decisions after pause. Independent checks recovered the 33 province IDs
+and 75 coverage rows, including the last-day reconciliation. Six synthetic
+cases cover continuity, overlap, gaps and condition boundaries. Current
+candidate execution of the full advanced suite remains open. Private outputs
+and independent replay receipts are under `runs/gateway-code-mode/`.
