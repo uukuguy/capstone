@@ -1419,6 +1419,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if any(_app_path(path) for path in paths) and all(_app_path(path) or _control_path(path) for path in paths):
         return 'app'
     composition_sources = {
+        'packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs',
         'packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs',
         'packages/capstone-agent/src/capstone_agent/resources/gateway-tool-use.mjs',
         'packages/capstone-agent/src/capstone_agent/resources/general-tool-discovery.mjs',

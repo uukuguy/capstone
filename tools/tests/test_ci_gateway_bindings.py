@@ -217,6 +217,19 @@ def test_gateway_setup_is_scoped_and_other_gates_keep_standard_setup():
     assert 'run: make doctor' in workflow
 
 
+def test_rollup_worker_and_strategy_use_the_composition_gate():
+    changes = [
+        SOURCE + 'resources/tool-composition-worker.mjs',
+        SOURCE + 'resources/tool-composition.mjs',
+        'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
+        'docs/superpowers/plans/2026-12-02-gateway-code-mode.md',
+        'tools/ci_scope.py',
+        'tools/tests/test_ci_gateway_bindings.py',
+    ]
+    assert classify(changes) == 'tool-composition'
+    assert classify([*changes, SOURCE + 'thread_worker.py']) != 'tool-composition'
+
+
 def test_paged_export_crosses_agent_and_app_with_a_focused_gate():
     changes = [
         SOURCE + 'resources/tool-composition.mjs',
