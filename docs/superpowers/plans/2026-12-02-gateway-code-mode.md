@@ -107,3 +107,39 @@ and digest-changed root receipts dispatch no calls. The fixture preserves the
 task workspace across executor reopen. A Worker or container restart that
 removes that workspace still requires durable checkpoint restoration and
 separate live verification.
+
+## Fixed three-grid, three-page trial
+
+DeepSeek Flash ran on source `8e596660`. The three completed runs each issued
+the same nine exact gateway arguments and published the same 18 grid ID,
+line ID and name rows. Download digests matched their publication receipts.
+The initial provider failure issued zero gateway calls and is excluded.
+The nominal direct arm actually used structured batches. The table reports
+the observed paths and supplies no live direct-concurrent comparison.
+
+| Observed mode | Model responses | Model phase seconds | Wall seconds | Input tokens |
+| --- | ---: | ---: | ---: | ---: |
+| Structured batch, run 1 | 6 | 31.264 | 40.486 | 32,440 |
+| Structured batch, run 2 | 7 | 30.637 | 50.918 | 32,026 |
+| Code Mode | 7 | 39.556 | 50.786 | 18,003 |
+
+The two batch runs issued three leaf calls per page wave. In the program run,
+one model response led to six later page calls. The model still invoked five
+programs in total. One failed because it passed an object in the JSON pointer
+position of tools.read. The program reduced input tokens in this trial and did
+not reduce model phases or wall time compared with both batch runs.
+
+The same workload needs an admitted direct-only tool surface to test direct
+parallel calls. Prompt wording alone did not give that control. Preserve fast
+single calls on the direct path. Use structured batches for known independent
+calls. Evaluate programs where one execution spans multiple cursor waves,
+branches on observed results, or consumes retained data several ways.
+
+Independent local boundaries are under `runs/gateway-code-mode/`.
+The synthetic cursor test ran 12 independent chains and 36 source calls in one
+program. The conditional test made 15 calls across 12 partitions and avoided
+detail calls in nine. The reuse test issued no source call in its second program.
+The archived 154,974-row, 19,528,542-byte line CSV yielded the same statistics
+with one streaming pass or three parses. Median local times were 0.364 and 1.266
+seconds. That check measures file processing and carries no model or gateway
+claim. Live paused recovery of GB-scale data remains open.
