@@ -1,3 +1,5 @@
+2026-12-02 数据探索 [PR #567](https://github.com/uukuguy/capstone/pull/567) 合入 dev `e99ff669`。受检 `c85657b2`，[macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/46889099004/attempts/2)通过。本地 dev 已同步，三个模板入口回归通过。真实模板结果和分页恢复在隔离候选验收。常规本地服务与远端各环境的部署来源需独立核对。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md#数据网关执行策略)。
+
 2026-11-27 仓库根目录恢复为日常 dev 工作树。local-dev 5174 从 `4c93e454` 重建，API、worker、Pi 和 App 均由根目录提供。保留运行数据和双仓调试源码。
 
 2026-11-27 薄上下文专项收口。验收 [PR312](https://github.com/uukuguy/capstone/pull/312) 合入 dev `aa40bfdc`。18 条专项分支均已核对 Git 祖先关系，本地保留归档引用、工作树及验收回执。按模型启用并保留回退。[专项验收](../superpowers/plans/2026-11-26-progressive-context-lifecycle.md)。
@@ -2118,7 +2120,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | backend-resource-cache | 本地验收来源 | dev | 复用构建下载缓存；API 与三类 Worker 采用同一镜像 | PR #562 macOS 打包及安装镜像验收通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
-| dev-head | 当前研发位置 | dev | Mission 设备变更恢复合入；总览保留部署对应源码 | PR #553、#554 macOS 门禁通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| dev-head | 当前研发位置 | dev | 数据探索注册模板和自动发布合入；分页恢复与直接调用、结构化批次并存 | PR #567 macOS 门禁通过，隔离候选验收通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
