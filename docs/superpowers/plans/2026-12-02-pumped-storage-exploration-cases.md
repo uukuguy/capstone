@@ -160,8 +160,13 @@ Capstone 上一轮还通过 DeepSeek Flash 完成负荷、风电与光伏三项�
 
 实际故障注入已复现固定模板的接管缺口。候选环境重新运行 28 个对象的分页模板，
 在会话记录首个成功返回的网关页后立即重启原生 Worker。原任务 55.390 秒后为
-interrupted，事件记录有 11 个网关调用开始、3 个调用结束。平台没有自动完成
-本次导出。未取得结束记录的调用保持未知。此结果与重启后读取已发布产物的
+interrupted，当时的事件快照有 11 个网关调用开始、3 个调用结束。继续读取同一
+会话后，序号 37、38 发布两份产物，39 为 attempt_delivery_recovered。独立
+原生执行器在 Worker 失联后完成任务，宿主自动恢复交付。下载的 28 行覆盖表
+与正常运行逐字节相同，逐页索引有 56 行，两个文件的摘要均与发布记录一致。
+初次读取停在 interrupted，把它视为最终交付失败的判断有误。此实验验证
+Worker 丢失、原生执行器存活时的交付恢复。执行器也丢失时的中途续页另验。
+恢复回执为 runs/gateway-code-mode/area-worker-loss-recovered.json。与已发布产物的
 成功案例分别记录。故障前后容器启动时间、任务及终态回执保存在
 runs/gateway-code-mode/area-worker-loss-injection.json 和 area-worker-loss-state.json。
 
