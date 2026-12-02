@@ -1,3 +1,5 @@
+2026-12-02 数据探索模板已合入 dev，见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
+
 2026-11-30 local-dev 的后端与 App 来源、镜像及 Mission 重建回读结果见[环境台账](VERSION-CONTROL.md#环境台账)。
 
 就绪响应、Mission 结算锁序、委派读取、中继租约、后台标签页、SSE 帧、队列轮询、Worker 槽位、策略并发发布、存储配额、目录扫描耗时、会话入口、窗口事件、操作按钮、路由拆包与后端镜像体积的核查记录见[评审清单](2026-11-30-capstone-review-remediation-handoff.md)。
