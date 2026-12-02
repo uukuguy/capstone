@@ -202,6 +202,39 @@ export async function readObservationTableProgress({cwd,name}){
   }finally{db.close();}
 }
 
+export async function publishPageReceiptIndex({cwd,name,maxFileBytes=Infinity}){
+  const {root,db}=await openPagedTable(cwd,name);
+  let temporary;
+  try{
+    db.exec('BEGIN');
+    const counts=db.prepare('SELECT (SELECT count(*) FROM pages) AS pages,count(*) AS receipts FROM page_receipts').get();
+    if(!counts.pages||counts.pages!==counts.receipts)return;
+    const directory=await tableDirectory(await tableDirectory(root,'out'),'paged-'+name);
+    temporary=join(directory,randomUUID()+'.tmp');
+    const digest=createHash('sha256');
+    const receipts=db.prepare('SELECT partition,call_id,rows_pointer,row_count,rows_sha256 FROM page_receipts ORDER BY rowid');
+    function* lines(){
+      let bytes=0;
+      for(const receipt of receipts.iterate()){
+        const line=JSON.stringify(receipt)+'\n';
+        bytes+=Buffer.byteLength(line);
+        if(bytes>maxFileBytes)throw Error('Page receipt index exceeds the file delivery size');
+        digest.update(line);
+        yield line;
+      }
+    }
+    await pipeline(lines(),createWriteStream(temporary,{flags:'wx'}));
+    const path=join(directory,'page-receipts-'+digest.digest('hex')+'.jsonl');
+    await rename(temporary,path);
+    temporary=undefined;
+    await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    return relative(root,path);
+  }finally{
+    db.close();
+    if(temporary)await unlink(temporary).catch(()=>{});
+  }
+}
+
 export async function publishObservationTablePreview({cwd,name}){
   const {root,db}=await openPagedTable(cwd,name);
   try{

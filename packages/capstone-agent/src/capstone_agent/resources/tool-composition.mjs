@@ -9,7 +9,7 @@ import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observedAction,readObservation} from './observed-action.mjs';
 import {observationReadBudgetError} from './observation-read-budget.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishObservationTablePreview,publishObservationTable} from './observation-data.mjs';
+import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishPageReceiptIndex,publishObservationTablePreview,publishObservationTable} from './observation-data.mjs';
 import {createToolCallScheduler} from './tool-call-scheduler.mjs';
 export const compositionPolicy=Object.freeze(JSON.parse(readFileSync(new URL('./tool-composition-policy.json',import.meta.url),'utf8')));
 const canonical=(v)=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
@@ -198,7 +198,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       while(cursor){
         executionSignal.throwIfAborted();
         const count=Math.min(batchSize,spec.max_pages-pages);
-        if(count<1)throw Error('Paged table reached the page budget; call paged_table again with the same export spec and a fresh page budget to continue from its saved cursor.');
+        if(count<1){
+          const index=await publishPageReceiptIndex({cwd,name:table.name,maxFileBytes:artifactFileBytes});
+          throw Error('Paged table reached the page budget. Continue with the same export spec and a fresh page budget.'+
+            (index?' Saved page receipt index: '+index:''));
+        }
         const source=JSON.stringify({cursor,next:spec.next_pointer,rows:spec.rows_pointer,count,partition:String(partition),table});
         const result=await tool.execute(callId+':'+pages,{tools:[name],max_calls:count,
           program:`const spec=${source};
