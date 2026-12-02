@@ -758,7 +758,7 @@ test('partitioned page template follows returned cursors and publishes a coverag
     const {partition,page}=args;
     issued.push([partition,page]);
     const response=native({rows:[{id:partition+':'+page}],
-      next:page===0?{tool:'read',arguments:{partition,page:1}}:null});
+      next:page===0||partition==='two'?{tool:'read',arguments:{partition,page:page+1}}:null});
     response.details.tool_call_id=callId;
     return response;
   },{programAdmittedNames:['data_gateway_read']});
@@ -775,8 +775,12 @@ test('partitioned page template follows returned cursors and publishes a coverag
   assert.equal(result.details.completed_leaf_calls,4);
   assert.deepEqual(issued.sort(),[['one',0],['one',1],['two',0],['two',1]]);
   const manifest=await readFile(join(cwd,'out','coverage.csv'),'utf8');
-  assert.equal(manifest,'partition_id,pages,rows,duplicate_ids,status\none,2,2,0,ok\ntwo,2,2,0,ok\n');
+  assert.equal(manifest,'partition_id,pages,rows,duplicate_ids,status\none,2,2,0,ok\ntwo,2,2,0,partial\n');
   const receiptIndex=await readFile(join(cwd,'out','coverage_refs.csv'),'utf8');
   assert.equal(receiptIndex.trimEnd().split('\n').length,5);
   assert.match(receiptIndex,/^partition_id,page,observation_ref/);
+  const firstOnly=await t.execute('sample',{partitioned_pages:{...spec,name:'sample',max_pages_per_partition:1}});
+  assert.equal(firstOnly.isError,false);
+  assert.equal(await readFile(join(cwd,'out','sample.csv'),'utf8'),
+    'partition_id,pages,rows,duplicate_ids,status\none,1,1,0,partial\ntwo,1,1,0,partial\n');
 }));

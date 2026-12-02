@@ -75,8 +75,8 @@ const partitionedPagesProgram=String.raw`
         if(spec.max_pages_per_partition>1&&next){
           const continuation=await tools.followPages({ref:first.ref,pointer:spec.next_pointer},
             spec.next_pointer,spec.max_pages_per_partition-1,consume);
-          if(continuation.blocked)status='partial';
-        }
+          if(continuation.blocked||continuation.next)status='partial';
+        }else if(next)status='partial';
       }
     }catch(error){
       status=refs.length?'partial':'error';
