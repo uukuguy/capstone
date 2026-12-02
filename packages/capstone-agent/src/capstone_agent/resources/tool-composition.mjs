@@ -1,6 +1,6 @@
 import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {lstat} from 'node:fs/promises';
+import {lstat,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
@@ -25,6 +25,7 @@ function refreshReason(options){
   return options.refresh_reason;
 }
 // The trial template passes JSON parameters to the same isolated program and host dispatch.
+const activeExportPaths=new Set();
 const partitionedPagesWriter=String.raw`
 import csv,json,sys
 from pathlib import Path
@@ -255,20 +256,28 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       ids.add(item.id);
     }
     const toolName=resolveProgramTools([spec.tool])[0];
-    for(const filename of [spec.name+'.csv',spec.name+'_refs.csv']){
-      try{
-        await lstat(join(cwd,'out',filename));
-      }catch(error){
-        if(error.code==='ENOENT')continue;
-        throw error;
+    const directory=join(await realpath(cwd),'out');
+    const paths=[spec.name+'.csv',spec.name+'_refs.csv'].map(name=>join(directory,name));
+    if(paths.some(path=>activeExportPaths.has(path)))throw Error('A partition export is using this output name.');
+    for(const path of paths)activeExportPaths.add(path);
+    try{
+      for(const path of paths){
+        try{
+          await lstat(path);
+        }catch(error){
+          if(error.code==='ENOENT')continue;
+          throw error;
+        }
+        throw Error('Output already exists. Reuse the saved product or choose a new export name.');
       }
-      throw Error('Output already exists: '+filename+'. Reuse the saved product or choose a new export name.');
+      const {common_arguments,partitions,...template}=spec;
+      const boundPartitions=partitions.map(({id,arguments:args})=>({id,arguments:{...common_arguments,...args}}));
+      const program='const spec='+JSON.stringify({...template,tool:toolName,partitions:boundPartitions})+';\n'+partitionedPagesProgram;
+      return await tool.execute(callId,{tools:[toolName],program,max_calls:maxCalls,
+        concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal);
+    }finally{
+      for(const path of paths)activeExportPaths.delete(path);
     }
-    const {common_arguments,partitions,...template}=spec;
-    const boundPartitions=partitions.map(({id,arguments:args})=>({id,arguments:{...common_arguments,...args}}));
-    const program='const spec='+JSON.stringify({...template,tool:toolName,partitions:boundPartitions})+';\n'+partitionedPagesProgram;
-    return tool.execute(callId,{tools:[toolName],program,max_calls:maxCalls,
-      concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal);
   }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
     'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+

@@ -752,6 +752,31 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
 }));
 
+test('concurrent partition exports reserve both output names before dispatch',()=>fixture(async cwd=>{
+  const started=Promise.withResolvers(),release=Promise.withResolvers();
+  let calls=0;
+  const invoke=async()=>{
+    calls++;
+    started.resolve();
+    await release.promise;
+    return native({rows:[],next:null});
+  };
+  const create=()=>tool(cwd,invoke,{programAdmittedNames:['data_gateway_read']});
+  const spec={name:'sample',tool:'read',partitions:[{id:'one',arguments:{}}],
+    rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:1};
+  const first=create().execute('first',{partitioned_pages:spec});
+  try{
+    await started.promise;
+    for(const name of ['sample','sample_refs']){
+      const other=await create().execute('other',{partitioned_pages:{...spec,name}});
+      assert.equal(other.isError,true);
+      assert.match(other.content[0].text,/using this output name/);
+    }
+  }finally{release.resolve();}
+  assert.equal((await first).isError,false);
+  assert.equal(calls,1);
+}));
+
 test('coverage keeps blocked receipts separate from consumed pages',()=>fixture(async cwd=>{
   const t=tool(cwd,async(_name,args)=>{
     const reply=native({rows:[],next:args.part==='partial'?{tool:'read',arguments:{part:'blocked'}}:null});
