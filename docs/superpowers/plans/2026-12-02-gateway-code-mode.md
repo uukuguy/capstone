@@ -230,3 +230,13 @@ and 75 coverage rows, including the last-day reconciliation. Six synthetic
 cases cover continuity, overlap, gaps and condition boundaries. Current
 candidate execution of the full advanced suite remains open. Private outputs
 and independent replay receipts are under `runs/gateway-code-mode/`.
+
+The natural-language distribution probe completed in 60.344 seconds. Its
+prior successful reference resolves to the published all-scope supply and
+receipt indicator. The current catalog did not support interpreting that
+reference as provincial grid load. The candidate recorded the definition
+gap, issued no raw-series query, and published a digest-verified gap JSON.
+The earlier day comparison establishes valid windows for the pinned indicator.
+A matched provincial-load raw distribution still needs a confirmed metric
+and an admitted raw-series access path. The observed program-scope rejection
+in this probe was followed by direct catalog reads.
