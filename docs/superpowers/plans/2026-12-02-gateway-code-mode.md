@@ -223,6 +223,14 @@ need verification. Private evidence is in `runs/gateway-code-mode/`.
 少用 4 轮模型，但模型阶段多用 25.058 秒，端到端多用 25.072 秒。任务复杂度由
 请求依赖和可复用产物判断。省份数量本身不足以触发动态代码生成。
 
+在条件补查对照中，两种方式均先查询 12 个分区，仅对命中的 3 个分区取明细。
+逐次核对请求集合及结果，两边均调用 15 次。使用同一实现、并发上限 4 和
+每次延迟 10 毫秒的合成网关，交替运行 9 对。单段程序执行中位数为
+82.37 毫秒，两次结构化批次为 118.37 毫秒。两者均在宿主预先给定逻辑，
+计时不含模型生成和成果发布。对这类轻量补查，约 36 毫秒的执行差距不足以
+支持仅为提速而临时生成代码。已有相同规则时应复用；临时分析的选择仍须看完整
+会话。逐轮回执见 `runs/gateway-code-mode/branch-paired.json`。
+
 The isolated DeepSeek Flash candidate queried the same admitted metric for
 two adjacent Beijing-time half-open day windows. The two runtime query
 arguments match the two supplied inputs exactly. Each window returned 1,440
