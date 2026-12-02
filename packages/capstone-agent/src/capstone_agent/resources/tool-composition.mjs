@@ -2,6 +2,7 @@ import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {lstat,realpath,readFile,mkdtemp,rm,link,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {appendProduct,saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
 import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation,restoreToolResult} from './tool-result-context.mjs';
@@ -320,7 +321,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const pairedRollupSchema={type:'object',additionalProperties:false,required:['primary','secondary','partitions'],
     properties:{primary:pairedFields(true),secondary:pairedFields(false),baseline_id:{type:'string'},
       output_name:outputNameSchema,result_script:{type:'string',minLength:1,maxLength:2048,
-        description:'Optional async JavaScript body. Return JSON using windows, the compact rollup rows. No tool helpers are available.'},partitions:{
+        description:'Optional synchronous JavaScript body. Return JSON using windows, the compact rollup rows. No tool helpers are available.'},partitions:{
       type:'array',minItems:1,maxItems:Math.floor(policy.max_calls/2),items:{type:'object',
         additionalProperties:false,required:['id','primary','secondary'],
         properties:{id:{type:'string',minLength:1,maxLength:128},primary:templateRequest,secondary:templateRequest}}}}};
@@ -638,9 +639,14 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         const run=randomUUID(),schemas=Object.fromEntries(selected.map(name=>[name,catalog.tools[name]]));
         const programIdentities=createToolIdentityResolver(schemas);
         const env=Object.fromEntries(['PATH','LANG','LC_ALL','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-        child=fork(new URL('./tool-composition-worker.mjs',import.meta.url),[],{cwd,env,detached:true,execArgv:[`--max-old-space-size=${policy.worker_memory_mb}`],stdio:['ignore','ignore','ignore','ipc']});
-        const expiresAt=Date.now()+timeout;
         const pureResultScript=execution===resultScriptExecution;
+        const execArgv=[`--max-old-space-size=${policy.worker_memory_mb}`];
+        if(pureResultScript){
+          execArgv.push('--permission',...['tool-composition-worker','tool-identity','observed-action']
+            .map(name=>'--allow-fs-read='+fileURLToPath(new URL('./'+name+'.mjs',import.meta.url))));
+        }
+        child=fork(new URL('./tool-composition-worker.mjs',import.meta.url),[],{cwd,env,detached:true,execArgv,stdio:['ignore','ignore','ignore','ipc']});
+        const expiresAt=Date.now()+timeout;
         const result=await new Promise((resolve,reject)=>{
           const cancel=()=>reject(signal.reason??Error('Composition aborted'));
           signal?.addEventListener('abort',cancel,{once:true});

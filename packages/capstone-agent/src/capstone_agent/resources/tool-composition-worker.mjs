@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {runInNewContext} from 'node:vm';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {ObservationPointerError,observationPointer} from './observed-action.mjs';
 let seq=0;const pending=new Map();
@@ -123,10 +124,25 @@ process.on('message',async message=>{
         {ok:false,ref:null,status:'error',execution_status:'unknown',error:String(out.reason?.message??out.reason)}),tool:identities.resolve(message.calls[index].tool),id:message.calls[index].id,index}));
       process.send({kind:'done',value});return;
     }
+    if(Object.hasOwn(message,'windows')){
+      // Serialize input and output within the context. Never give it host objects.
+      const source=`"use strict";
+        const windows=JSON.parse(${JSON.stringify(JSON.stringify(message.windows))});
+        const value=(() => {
+${message.program}
+})();
+        JSON.stringify(value, (_key, item)=>{
+          if(item && typeof item.then==='function')throw Error('Result script must return synchronous JSON');
+          return item;
+        });`;
+      const output=runInNewContext(source,Object.create(null),{
+        contextCodeGeneration:{strings:false,wasm:false},microtaskMode:'afterEvaluate',
+      });
+      if(Buffer.byteLength(output??'null')>message.outputBytes)throw Error('Result script output exceeds the response budget');
+      process.send({kind:'done',value:JSON.parse(output??'null')});return;
+    }
     const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-    const value=Object.hasOwn(message,'windows')
-      ?await new AsyncFunction('windows',message.program)(message.windows)
-      :await new AsyncFunction('tools','python','saveContext','loadContext','print',message.program)(tools,python,
+    const value=await new AsyncFunction('tools','python','saveContext','loadContext','print',message.program)(tools,python,
       saveContext,loadContext,text=>request('print',{text:String(text)}));
     const unfinished=[...new Set([...unconsumed,...inFlight].filter(record=>record.kind!=='print').map(record=>record.kind))];
     if(unfinished.length){await drain();throw missingAwait(unfinished);}

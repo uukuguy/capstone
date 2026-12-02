@@ -820,10 +820,13 @@ test('paired rollup runs an optional result script and retains its template prod
       secondary:{tool:'read',arguments:{rows:[]}}}],
   };
   const result=await t.execute('glue',{paired_rollup:{...spec,output_name:'rollup',
-    result_script:'return windows.filter(row=>!row.paired_days).map(row=>row.mean);'}});
+    result_script:`let codeGenerationBlocked=false;
+      try{Function('return 1');}catch{codeGenerationBlocked=true;}
+      return {values:windows.filter(row=>!row.paired_days).map(row=>row.mean),codeGenerationBlocked,
+        globals:[typeof process,typeof require,typeof fetch,typeof tools]};`}});
   assert.equal(result.isError,false,result.content[0].text);
   const body=JSON.parse(result.content[0].text);
-  assert.deepEqual(body.result_script,{status:'ok',value:[3]});
+  assert.deepEqual(body.result_script,{status:'ok',value:{values:[3],codeGenerationBlocked:true,globals:Array(4).fill('undefined')}});
   assert.equal(body.product.path,'rollup.json');
   assert.equal(result.details.completed_leaf_calls,2);
   const rejected=await t.execute('bad-script',{paired_rollup:{...spec,output_name:'saved',
