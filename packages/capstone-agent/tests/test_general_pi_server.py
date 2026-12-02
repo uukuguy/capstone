@@ -1933,7 +1933,8 @@ def test_admission_uses_bound_gateway_catalog_instead_of_default(tmp_path, monke
 
 
 @pytest.mark.parametrize('terminal', [False, True])
-def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp_path, terminal):
+@pytest.mark.parametrize('request_digest', [None, 'a' * 64])
+def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp_path, terminal, request_digest):
     import json
     from hashlib import sha256
     from capstone_agent.general_pi_storage import GeneralPiStorage
@@ -1946,6 +1947,8 @@ def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp
     details = dict(kind='external_gateway_observation', task_id=task, parent_attempt_id=attempt,
                    tool_call_id=call, tool=tool, catalog_revision='revision', tool_schema_sha256='schema',
                    output_sha256=sha256(raw.encode()).hexdigest())
+    if request_digest:
+        details['arguments_sha256'] = request_digest
     body = json.dumps({'details': details, 'content': [{'type': 'text', 'text': raw}]}).encode()
     source_id = 'observation-0-' + sha256(body).hexdigest()
     storage = GeneralPiStorage(tmp_path)
@@ -1960,6 +1963,7 @@ def test_selected_gateway_observation_reads_exact_bound_receipt_after_reopen(tmp
         storage.observation(task, source_id, body, verified_gateway_call=call)
     reopened = GeneralPiStorage(tmp_path)
     assert reopened.selected_gateway_observation(**scope) == raw
+    assert reopened.selected_gateway_observation(**scope, include_request_digest=True) == (raw, request_digest)
     for key, value in [('workspace', 'other'), ('thread_id', 'other'), ('attempt_id', 'other'),
                        ('call_id', 'other'), ('tool', 'other'), ('tool_hash', 'other'), ('binding', {})]:
         assert reopened.selected_gateway_observation(**{**scope, key: value}) is None

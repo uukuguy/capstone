@@ -160,7 +160,7 @@ class GeneralPiStorage:
                         locator=(locator, encoded) if previous is None else None)
 
     def selected_gateway_observation(self, *, task_id, attempt_id, call_id, tool,
-                                     workspace, thread_id, binding, tool_hash):
+                                     workspace, thread_id, binding, tool_hash, include_request_digest=False):
         """Read only a stored observation bound to the admitted historical call."""
         if not isinstance(task_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', task_id):
             return None
@@ -207,6 +207,9 @@ class GeneralPiStorage:
                         and details.get('catalog_revision') == binding['catalog_revision']
                         and details.get('tool_schema_sha256') == tool_hash
                         and details.get('output_sha256') == sha256(raw.encode()).hexdigest()):
+                    if include_request_digest:
+                        digest = details.get('arguments_sha256')
+                        return raw, digest if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest) else None
                     return raw
             except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
                 return None

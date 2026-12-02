@@ -1622,10 +1622,12 @@ class NativeTaskRunner:
                                 'business_response': 'unavailable', 'automatic_retry': False,
                             })
                         continue
-                    raw = read_gateway_observation(
+                    observation = read_gateway_observation(
                         task_id=payload.get('task_id'), attempt_id=page['attempt_id'],
                         call_id=call_id, tool=tool, workspace=request.managed_workspace,
-                        thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool])
+                        thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool],
+                        include_request_digest=True)
+                    raw, request_digest = observation if observation is not None else (None, None)
                     if not isinstance(raw, str):
                         unavailable.append(call_id)
                         continue
@@ -1637,7 +1639,8 @@ class NativeTaskRunner:
                     path = root / (str(len(observations)) + '.json')
                     selected_gateway_files.append((path, raw))
                     observations.append({'tool': tool, 'tool_call_id': call_id, 'path': str(path),
-                                         'sha256': sha256(raw.encode()).hexdigest()})
+                                         'sha256': sha256(raw.encode()).hexdigest(),
+                                         **({'arguments_sha256': request_digest} if request_digest else {})})
             if response_losses:
                 sdk_config['contextFiles'].append({
                     'path': 'selected-gateway-recovery',
