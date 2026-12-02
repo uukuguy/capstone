@@ -631,6 +631,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
       artifactFileBytes:config.artifactFileBytes,
       reuseEligible:reusableGatewayRead,
       historicalObservations:config.selectedGatewayObservations,
+      checkpointSources:()=>graphBinding?graphSelectedSources(config,graphBinding.action):config.deliveryReviewSources??[],
       allowedInputs:(graphBinding?graphSelectedSources(config,graphBinding.action):config.deliveryReviewSources??[]).map(s=>s.path),restore:restoreToolResult,
       validateCalls:(calls,{signal})=>validateGatewayBatch(config,calls,{signal}),
       resolveContracts:(names,options)=>resolveGatewayContracts(config,names,options),

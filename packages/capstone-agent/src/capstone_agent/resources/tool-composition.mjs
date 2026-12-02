@@ -1,6 +1,6 @@
 import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {lstat,realpath} from 'node:fs/promises';
+import {lstat,realpath,readFile,mkdtemp,rm,link,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
@@ -97,7 +97,7 @@ const partitionedPagesProgram=String.raw`
   const path=await tools.python(${JSON.stringify(partitionedPagesWriter)},{name:spec.name,report});
   return {...JSON.parse(path),partitions:report};
 `;
-export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
+export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],checkpointSources=()=>[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
   const records=new Map();
@@ -138,7 +138,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const scheduler=createToolCallScheduler(policy.concurrency);
   async function exportPagedTable(callId,input,signal){
     const spec=input.paged_table;
-    const fields=['name','tool','ref','historical_call_id','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages','resume_only'];
+    const fields=['name','tool','ref','historical_call_id','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages','resume_only','checkpoint_ref'];
     if(!spec||typeof spec!=='object'||Object.keys(spec).some(key=>!fields.includes(key))||
         typeof spec.name!=='string'||typeof spec.tool!=='string'||
         (Object.hasOwn(spec,'resume_only')&&typeof spec.resume_only!=='boolean')||
@@ -179,6 +179,54 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     const identity=createHash('sha256').update(JSON.stringify(canonical({actions,tool:name,columns,
       key,rows:spec.rows_pointer,next:spec.next_pointer,expected_rows:spec.expected_rows}))).digest('hex');
     const table={name:spec.name+'-'+identity.slice(0,12),columns,key,expected_rows:spec.expected_rows};
+    if(Object.hasOwn(spec,'checkpoint_ref')){
+      if(typeof spec.checkpoint_ref!=='string'||!spec.historical_call_id)
+        throw Error('Checkpoint recovery needs a selected file reference and a historical root.');
+      const source=checkpointSources().find(item=>item.source_ref===spec.checkpoint_ref);
+      if(!source||source.excerpt||!Number.isSafeInteger(source.size_bytes)||source.size_bytes<1||
+          source.size_bytes>16*1024*1024||(await lstat(source.path)).size!==source.size_bytes)
+        throw Error('Checkpoint file is unavailable or exceeds the processing limit.');
+      const bytes=await readFile(source.path);
+      if(createHash('sha256').update(bytes).digest('hex')!==source.sha256)throw Error('Checkpoint file digest changed.');
+      const [header,...entries]=bytes.toString('utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+      if(header.schema!=='capstone-page-receipt-index/1'||header.export_sha256!==identity||
+          header.catalog_revision!==catalog.revision||header.tool!==name||entries.length!==header.page_count||!entries.length)
+        throw Error('Checkpoint export or catalog identity changed.');
+      const nextActions=new Map(actions.map((action,i)=>[String(i),action]));
+      const seen=new Set();
+      const rootPath=await realpath(cwd);
+      const directory=join(rootPath,'.capstone-table-pages');
+      await mkdir(directory,{recursive:true});
+      if(await realpath(directory)!==directory)throw Error('Invalid checkpoint directory.');
+      const staging=await mkdtemp(join(directory,'restore-'));
+      try{
+        for(const entry of entries){
+          executionSignal.throwIfAborted();
+          const action=nextActions.get(entry.partition);
+          const receipt=historicalObservations.find(item=>item.tool_call_id===entry.call_id);
+          if(!action||resolveProgramTools([action.tool])[0]!==name||!receipt||receipt.tool!==name||
+              seen.has(entry.call_id)||entry.rows_pointer!==spec.rows_pointer||
+              receipt.arguments_sha256!==createHash('sha256').update(JSON.stringify(canonical(action.arguments))).digest('hex'))
+            throw Error('Historical page does not match the admitted request chain.');
+          seen.add(entry.call_id);
+          const records=await historicalRecords(entry.call_id);
+          const record=records.get(entry.call_id);
+          const rows=readObservation(records,entry.call_id,spec.rows_pointer);
+          if(!Array.isArray(rows)||rows.length!==entry.row_count||
+              createHash('sha256').update(JSON.stringify(rows)).digest('hex')!==entry.rows_sha256)
+            throw Error('Historical page rows changed.');
+          record.receipt={kind:'external_gateway_observation',tool_call_id:entry.call_id};
+          const staged=await stageObservationTable({cwd:staging,spec:{...table,source:{ref:entry.call_id,pointer:spec.rows_pointer},
+            partition:entry.partition,next_pointer:spec.next_pointer},resolveRecord:async()=>record});
+          if(staged.duplicate_page)throw Error('Duplicate page in checkpoint.');
+          nextActions.set(entry.partition,staged.checkpoint?readObservation(records,entry.call_id,spec.next_pointer):null);
+        }
+        const filename=table.name+'.sqlite';
+        await link(join(staging,'.capstone-table-pages',filename),join(directory,filename));
+      }finally{
+        await rm(staging,{recursive:true,force:true});
+      }
+    }
     let progress;
     try{progress=await readObservationTableProgress({cwd,name:table.name});}
     catch(error){if(error.message!=='Paged table is unavailable')throw error;}
@@ -285,7 +333,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     }
   }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
-    'Execute admitted calls or process saved observations in an isolated async program. Use calls for independent requests with complete arguments. '+
+    'Compose admitted tools. Use calls for independent requests with complete arguments. '+
     'Use program for processing and paged_table for CSV from returned page actions or an admitted historical_call_id. '+
     'In program mode, await tools.batch([{tool, arguments}, ...]) for independent calls using selected tools. ' +
     'Read tools.help() for helper signatures and tools.describe(name) for exact contracts. Preflight checks all calls before dispatch. '+
@@ -299,7 +347,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
         rows_pointer:{type:'string'},next_pointer:{type:'string'},key:{type:'string'},
         expected_rows:{type:'integer',minimum:0},max_pages:{type:'integer',minimum:1},
-        resume_only:{type:'boolean',description:'Set true to continue a saved export. A missing checkpoint stops the export before any page request.'},
+        checkpoint_ref:{type:'string',description:'Selected receipt index for a fresh workspace.'},
+        resume_only:{type:'boolean',description:'Require saved cursors before dispatch.'},
         columns:{type:'array',minItems:1,description:'Use exact source field names to preserve values.',items:{anyOf:[
           {type:'string'},{type:'object',additionalProperties:false,
           properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},

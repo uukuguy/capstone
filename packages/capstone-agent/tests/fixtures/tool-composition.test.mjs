@@ -763,6 +763,21 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.deepEqual(issued,[1,2,3]);
   const product=JSON.parse(result.content[0].text).result;
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
+  await fixture(async fresh=>{
+    const page={...historical[0],tool:'data_gateway_read'};
+    const checkpoint={source_ref:'selected-index',path:join(cwd,index.path),size_bytes:indexBytes.length,
+      sha256:createHash('sha256').update(indexBytes).digest('hex')};
+    const freshTool=tool(fresh,invoke,{checkpointSources:()=>[checkpoint],historicalObservations:[root,page]});
+    const input={paged_table:{...resume.paged_table,checkpoint_ref:checkpoint.source_ref}};
+    const rejected=await freshTool.execute('missing-request-digest',input);
+    assert.equal(rejected.isError,true);
+    assert.deepEqual(issued,[1,2,3]);
+    page.arguments_sha256=createHash('sha256').update('{"cursor":1}').digest('hex');
+    const recovered=await freshTool.execute('fresh-workspace',input);
+    assert.equal(recovered.isError,false,recovered.content[0].text);
+    assert.deepEqual(issued,[1,2,3,2,3]);
+    assert.equal(await readFile(JSON.parse(recovered.content[0].text).result.path,'utf8'),'id\n1\n2\n3\n');
+  });
 }));
 
 test('concurrent partition exports reserve both output names before dispatch',()=>fixture(async cwd=>{
