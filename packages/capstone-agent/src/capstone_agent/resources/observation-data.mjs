@@ -124,7 +124,7 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
   if(!exact(spec,['name','source','columns','key','expected_rows','partition','next_pointer'])||
       !exact(spec.source,['ref','pointer'])||typeof spec.source.ref!=='string'||!pointer(spec.source.pointer)||
       !pointer(spec.key)||!Array.isArray(spec.columns)||!spec.columns.length||
-      !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1)
+      !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<0)
     throw Error('Expected a source page, key, columns and exact row count');
   for(const c of spec.columns)if(!exact(c,['name','pointer','type','nullable'])||
       typeof c.name!=='string'||!c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)&&c.type!=='source_scalar'||
@@ -147,10 +147,10 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
     checkpoint=action==null?null:{ref:spec.source.ref,historicalCallId:record.receipt.tool_call_id,pointer:spec.next_pointer};
   }
   const rows=observationRecordPointer(record,spec.source.pointer);
-  if(!Array.isArray(rows)||!rows.length)throw Error('Expected nonempty source rows');
+  if(!Array.isArray(rows))throw Error('Expected source rows');
   const body=JSON.stringify(rows);
   if(Buffer.byteLength(body)>maxPageBytes)throw Error('Source page processing budget exceeded');
-  const digest=hash(body);
+  const digest=rows.length?hash(body):hash(JSON.stringify(['empty',spec.partition??null,record.receipt?.tool_call_id??spec.source.ref]));
   const schema=JSON.stringify({columns:spec.columns,key:spec.key,expected_rows:spec.expected_rows});
   const {db}=await openPagedTable(cwd,spec.name);
   try{
@@ -233,7 +233,8 @@ export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
     const parts=[];
     const rows=db.prepare('SELECT line FROM rows ORDER BY id').iterate();
     let next=rows.next();
-    while(!next.done){
+    if(headerBytes>maxFileBytes)throw Error('CSV header exceeds the file delivery size');
+    do{
       const path=join(directory,parts.length===0?'data.csv':`data-${parts.length+1}.csv`);
       temporary=join(directory,randomUUID()+'.tmp');
       const digest=createHash('sha256').update(header);
@@ -258,7 +259,7 @@ export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
       await rename(temporary,path);
       temporary=undefined;
       parts.push({path,rows:count,size_bytes:bytes,sha256:digest.digest('hex')});
-    }
+    }while(!next.done);
     for(const {path} of parts)await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
     return parts.length===1?parts[0]:{rows:meta.rows,parts};
   }finally{

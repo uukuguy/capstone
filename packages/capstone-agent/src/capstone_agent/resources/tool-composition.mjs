@@ -136,7 +136,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         typeof (spec.ref??spec.historical_call_id)!=='string'||!(spec.ref??spec.historical_call_id)?.length||
         ![spec.actions_pointer,spec.rows_pointer,spec.next_pointer].every(path=>typeof path==='string'&&path.startsWith('/'))||
         typeof spec.key!=='string'||!spec.key.trim()||
-        !Array.isArray(spec.columns)||!spec.columns.length||!Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1||
+        !Array.isArray(spec.columns)||!spec.columns.length||!Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<0||
         !Number.isSafeInteger(spec.max_pages)||spec.max_pages<1)
       throw Error('Paged table needs admitted action and row pointers, columns, a key, and exact row and page budgets');
     const fieldPointer=name=>'/'+name.replaceAll('~','~0').replaceAll('/','~1');
@@ -266,7 +266,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       paged_table:{type:'object',additionalProperties:false,properties:{
         name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
         rows_pointer:{type:'string'},next_pointer:{type:'string'},key:{type:'string'},
-        expected_rows:{type:'integer',minimum:1},max_pages:{type:'integer',minimum:1},
+        expected_rows:{type:'integer',minimum:0},max_pages:{type:'integer',minimum:1},
         resume_only:{type:'boolean',description:'Set true to continue a saved export. A missing checkpoint stops the export before any page request.'},
         columns:{type:'array',minItems:1,description:'Use exact source field names to preserve values.',items:{anyOf:[
           {type:'string'},{type:'object',additionalProperties:false,

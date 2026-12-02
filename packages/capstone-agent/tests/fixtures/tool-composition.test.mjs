@@ -675,6 +675,32 @@ test('paged table follows gateway partitions through the batch limit and publish
   assert.equal(await readFile(product.preview_path,'utf8'),'id\n1\n');
 }));
 
+test('paged table saves empty partitions and publishes a header for zero observed rows',()=>fixture(async cwd=>{
+  const actions=[1,2].map(id=>({tool:'read',arguments:{id}}));
+  const issued=[];
+  const t=tool(cwd,async(_name,args,{callId})=>{
+    if(!args.id)return native({actions});
+    issued.push(args.id);
+    const reply=native({rows:[],next:null});
+    reply.details.tool_call_id=callId;
+    return reply;
+  });
+  const root=await t.execute('root',{tools:['read'],program:"return (await tools.call('read',{})).ref;"});
+  const spec={name:'empty',tool:'read',ref:JSON.parse(root.content[0].text).result,
+    actions_pointer:'/data/actions',rows_pointer:'/data/rows',next_pointer:'/data/next',
+    columns:['id'],key:'id',expected_rows:0,max_pages:1};
+  const partial=await t.execute('partial',{paged_table:spec});
+  assert.match(partial.content[0].text,/page budget/);
+  for(const id of ['resume','reopen']){
+    const result=await t.execute(id,{paged_table:{...spec,resume_only:true}});
+    assert.equal(result.isError,false,result.content[0].text);
+    const product=JSON.parse(result.content[0].text).result;
+    assert.equal(product.rows,0);
+    assert.equal(await readFile(product.path,'utf8'),'id\n');
+    assert.deepEqual(issued,[1,2]);
+  }
+}));
+
 test('paged table resumes an interrupted export from admitted root and page receipts',()=>fixture(async cwd=>{
   const actions=[{tool:'read',arguments:{cursor:1}},{tool:'read',arguments:{cursor:3}}];
   const issued=[],historical=[];
