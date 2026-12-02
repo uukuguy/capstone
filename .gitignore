@@ -68,6 +68,7 @@ packages/trajectory-workbench/coverage/
 /.codex/
 /deploy/local.env
 /deploy/demo-local.env
+/deploy/demo-local-pins.json
 /packages/capstone-app/build-environment.json
 /deploy/local-model-assets/*.nc
 /deploy/local-debug-sources/

@@ -271,7 +271,11 @@ with port 15173.
 
 First use creates ignored `deploy/demo-local.env` with mode 0600. Configure its
 backend Provider key for interactive questions; registered scripted cases need
-no Provider key. The file is retained on subsequent rebuilds. Existing local
+no Provider key. Store the demo gateway seed in a protected deployment directory and
+reference it with the same gateway variables used by local-dev. To seed demo
+pins, save the existing demo Thread IDs as a JSON array in the ignored
+`deploy/demo-local-pins.json`. Rebuild imports the list into the workspace pin
+store. An explicit unpin remains in effect on later rebuilds. The file is retained on subsequent rebuilds. Existing local
 development and cloud stages remain separate. Keep the selected source clean,
 record its full commit and image identity, and refresh the browser before cases.
 This target does not deploy to the cloud or alter release lanes.
