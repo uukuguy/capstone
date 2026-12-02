@@ -115,6 +115,10 @@ async function openPagedTable(cwd,name){
       CREATE TABLE IF NOT EXISTS pages (digest TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS rows (id TEXT PRIMARY KEY, line TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS checkpoints (partition TEXT PRIMARY KEY, cursor TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS page_receipts (
+        digest TEXT PRIMARY KEY, partition TEXT NOT NULL, call_id TEXT NOT NULL,
+        rows_pointer TEXT NOT NULL, row_count INTEGER NOT NULL, rows_sha256 TEXT NOT NULL
+      );
     `);
     return {root,db};
   }catch(error){db.close();throw error;}
@@ -176,8 +180,11 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
     }
     db.prepare('INSERT INTO pages VALUES (?)').run(digest);
     db.prepare('UPDATE metadata SET rows=rows+? WHERE id=1').run(rows.length);
-    if(checkpoint!==undefined)db.prepare('INSERT OR REPLACE INTO checkpoints VALUES (?,?)')
-      .run(spec.partition,JSON.stringify(checkpoint));
+    if(checkpoint!==undefined){
+      db.prepare('INSERT OR REPLACE INTO checkpoints VALUES (?,?)').run(spec.partition,JSON.stringify(checkpoint));
+      db.prepare('INSERT INTO page_receipts VALUES (?,?,?,?,?,?)').run(digest,spec.partition,
+        record.receipt.tool_call_id,spec.source.pointer,rows.length,rows.length?digest:hash(body));
+    }
     db.exec('COMMIT');
     return {rows:meta.rows+rows.length,duplicate_page:false,checkpoint};
   }catch(error){db.exec('ROLLBACK');throw error;}
