@@ -734,7 +734,12 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.ok(index && interrupted.content[0].text.includes(index.path));
   const indexBytes=await readFile(join(cwd,index.path));
   assert.ok(index.path.includes(createHash('sha256').update(indexBytes).digest('hex')));
-  assert.deepEqual(JSON.parse(indexBytes),{partition:'0',call_id:historical[0].tool_call_id,
+  const [header,entry]=indexBytes.toString().trimEnd().split('\n').map(line=>JSON.parse(line));
+  assert.match(header.export_sha256,/^[a-f0-9]{64}$/);
+  assert.ok(index.path.includes(header.export_sha256.slice(0,12)));
+  assert.deepEqual(header,{schema:'capstone-page-receipt-index/1',export_sha256:header.export_sha256,
+    tool:'data_gateway_read',catalog_revision:catalog.revision,page_count:1});
+  assert.deepEqual(entry,{partition:'0',call_id:historical[0].tool_call_id,
     rows_pointer:'/data/rows',row_count:1,rows_sha256:createHash('sha256').update('[{"id":"1"}]').digest('hex')});
 
   const rootBytes=JSON.stringify({structuredContent:{status:'ok',data:{actions}}});

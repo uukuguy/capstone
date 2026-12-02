@@ -202,7 +202,7 @@ export async function readObservationTableProgress({cwd,name}){
   }finally{db.close();}
 }
 
-export async function publishPageReceiptIndex({cwd,name,maxFileBytes=Infinity}){
+export async function publishPageReceiptIndex({cwd,name,exportSha256,tool,catalogRevision,maxFileBytes=Infinity}){
   const {root,db}=await openPagedTable(cwd,name);
   let temporary;
   try{
@@ -213,9 +213,14 @@ export async function publishPageReceiptIndex({cwd,name,maxFileBytes=Infinity}){
     temporary=join(directory,randomUUID()+'.tmp');
     const digest=createHash('sha256');
     const receipts=db.prepare('SELECT partition,call_id,rows_pointer,row_count,rows_sha256 FROM page_receipts ORDER BY rowid');
+    function* entries(){
+      yield {schema:'capstone-page-receipt-index/1',export_sha256:exportSha256,tool,
+        catalog_revision:catalogRevision,page_count:counts.pages};
+      yield* receipts.iterate();
+    }
     function* lines(){
       let bytes=0;
-      for(const receipt of receipts.iterate()){
+      for(const receipt of entries()){
         const line=JSON.stringify(receipt)+'\n';
         bytes+=Buffer.byteLength(line);
         if(bytes>maxFileBytes)throw Error('Page receipt index exceeds the file delivery size');

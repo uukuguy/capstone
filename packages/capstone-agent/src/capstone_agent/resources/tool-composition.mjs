@@ -177,8 +177,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       throw Error('Returned actions must use the selected admitted tool');
     if(!/^[a-zA-Z0-9_-]{1,64}$/.test(spec.name))throw Error('Invalid paged table name');
     const identity=createHash('sha256').update(JSON.stringify(canonical({actions,tool:name,columns,
-      key,rows:spec.rows_pointer,next:spec.next_pointer,expected_rows:spec.expected_rows}))).digest('hex').slice(0,12);
-    const table={name:spec.name+'-'+identity,columns,key,expected_rows:spec.expected_rows};
+      key,rows:spec.rows_pointer,next:spec.next_pointer,expected_rows:spec.expected_rows}))).digest('hex');
+    const table={name:spec.name+'-'+identity.slice(0,12),columns,key,expected_rows:spec.expected_rows};
     let progress;
     try{progress=await readObservationTableProgress({cwd,name:table.name});}
     catch(error){if(error.message!=='Paged table is unavailable')throw error;}
@@ -199,7 +199,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         executionSignal.throwIfAborted();
         const count=Math.min(batchSize,spec.max_pages-pages);
         if(count<1){
-          const index=await publishPageReceiptIndex({cwd,name:table.name,maxFileBytes:artifactFileBytes});
+          const index=await publishPageReceiptIndex({cwd,name:table.name,maxFileBytes:artifactFileBytes,
+            exportSha256:identity,tool:name,catalogRevision:catalog.revision});
           throw Error('Paged table reached the page budget. Continue with the same export spec and a fresh page budget.'+
             (index?' Saved page receipt index: '+index:''));
         }
