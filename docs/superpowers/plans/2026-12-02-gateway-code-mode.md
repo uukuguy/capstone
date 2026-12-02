@@ -143,3 +143,39 @@ The archived 154,974-row, 19,528,542-byte line CSV yielded the same statistics
 with one streaming pass or three parses. Median local times were 0.364 and 1.266
 seconds. That check measures file processing and carries no model or gateway
 claim. Live paused recovery of GB-scale data remains open.
+
+## Local State Grid scope comparison
+
+The local published catalog supplied 28 province-level objects under six
+regional grids. The scope audit classified 27 as included and five other
+entities as excluded. It left western Inner Mongolia pending for operating
+area evidence. The trial retained all 28 queried objects and kept the pending
+classification separate. It establishes the local trial scope.
+
+Both DeepSeek Flash arms issued 56 identical requests with two 20-row pages
+per object and matching 28 coverage rows. The two coverage CSV downloads
+passed byte and digest checks. The coverage tables each report 1,120 rows.
+No additional source queries or tool errors were observed.
+
+| Observed measure | Program | Structured batch |
+| --- | ---: | ---: |
+| Model responses | 10 | 14 |
+| Model phase seconds | 95.629 | 70.571 |
+| Submission to observed completion, seconds | 120.702 | 95.630 |
+| Input tokens | 37,468 | 28,123 |
+| Query span seconds, first start to last end | 19.341 | 42.245 |
+| Peak observed leaf calls in flight | 8 | 8 |
+
+One program invoked all 56 source calls after a single model response. Three
+other program entries did preparation or processing. Two structured batches
+each invoked 28 calls. The gateway span includes time between batches.
+The program reduced model turns and dispatch span. Total time and input were
+higher in this single pair. Compare a reusable executed program and repeated
+runs before selecting the program as the default for this workload.
+
+A subsequent instruction selected both exact program artifact versions. It
+opened the 28-row coverage file and 56-row receipt index, issued zero gateway
+calls, and delivered a digest-verified Markdown in 35.349 seconds. The readback
+contained the expected totals and the pending scope. This verifies summary and
+receipt-index reuse. Raw slice restoration and restart-safe GB storage remain
+open. Receipts are in the isolated worktree under `runs/gateway-code-mode/`.
