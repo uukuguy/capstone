@@ -752,6 +752,29 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
 }));
 
+test('coverage keeps blocked receipts separate from consumed pages',()=>fixture(async cwd=>{
+  const t=tool(cwd,async(_name,args)=>{
+    const reply=native({rows:[],next:args.part==='partial'?{tool:'read',arguments:{part:'blocked'}}:null});
+    if(args.part==='blocked'){
+      reply.content[0].text=JSON.stringify({structuredContent:{status:'unavailable',data:null}});
+    }
+    return reply;
+  },{programAdmittedNames:['data_gateway_read']});
+  const result=await t.execute('coverage',{partitioned_pages:{
+    name:'mixed',tool:'read',partitions:['empty','blocked','partial'].map(id=>({id,arguments:{part:id}})),
+    rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2,
+  }});
+  assert.equal(result.isError,false,result.content[0].text);
+  const [empty,blocked,partial]=JSON.parse(result.content[0].text).result.partitions;
+  assert.deepEqual([empty.status,blocked.status,partial.status],['empty','blocked','partial']);
+  assert.ok(blocked.blocked_ref && partial.blocked_ref);
+  const report=await readFile(join(cwd,'out','mixed.csv'),'utf8');
+  assert.ok(report.includes('blocked,0,0,0,blocked,'+blocked.blocked_ref+'\n'));
+  assert.ok(report.includes('partial,1,0,0,partial,'+partial.blocked_ref+'\n'));
+  const index=await readFile(join(cwd,'out','mixed_refs.csv'),'utf8');
+  assert.equal(index.trimEnd().split('\n').length,3);
+}));
+
 test('partitioned page coverage reports overlapping source keys even when the cursor ends',()=>fixture(async cwd=>{
   const t=tool(cwd,async(_name,args,{callId})=>{
     const response=native({rows:args.page===1?[{id:'a'},{id:'b'}]:[{id:'b'},{id:'c'}],

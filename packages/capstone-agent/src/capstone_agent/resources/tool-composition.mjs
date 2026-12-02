@@ -32,9 +32,11 @@ root.mkdir(exist_ok=True)
 path=root/(spec["name"]+".csv")
 with path.open("x",encoding="utf-8",newline="") as output:
     fields=("id","pages","rows","duplicate_ids","status")
+    if any(row.get("blocked_ref") for row in spec["report"]):
+        fields+=("blocked_ref",)
     writer=csv.writer(output,lineterminator="\n")
     writer.writerow(("partition_id",*fields[1:]))
-    writer.writerows([row[field] for field in fields] for row in spec["report"])
+    writer.writerows([row.get(field) for field in fields] for row in spec["report"])
 refs_path=root/(spec["name"]+"_refs.csv")
 with refs_path.open("x",encoding="utf-8",newline="") as output:
     writer=csv.writer(output,lineterminator="\n")
@@ -49,7 +51,7 @@ const partitionedPagesProgram=String.raw`
     return value!=null&&Object.hasOwn(value,key)?value[key]:undefined;
   },item);
   const report=await tools.map(spec.partitions,async partition=>{
-    const refs=[],keys=new Set();let rows=0,duplicates=0,status='ok';
+    const refs=[],keys=new Set();let rows=0,duplicates=0,status='ok',blockedRef;
     async function consume(page){
       const data=await tools.read(page.ref,spec.rows_pointer);
       if(!Array.isArray(data))throw Error('Expected an array at rows_pointer');
@@ -66,7 +68,10 @@ const partitionedPagesProgram=String.raw`
     }
     try{
       const first=await tools.call(spec.tool,partition.arguments);
-      if(!first.ok||!['ok','success','partial'].includes(first.status))status='blocked';
+      if(!first.ok||!['ok','success','partial'].includes(first.status)){
+        status='blocked';
+        blockedRef=first.ref;
+      }
       else{
         await consume(first);
         let next;
@@ -76,13 +81,15 @@ const partitionedPagesProgram=String.raw`
           const continuation=await tools.followPages({ref:first.ref,pointer:spec.next_pointer},
             spec.next_pointer,spec.max_pages_per_partition-1,consume);
           if(continuation.blocked||continuation.next)status='partial';
+          blockedRef=continuation.blocked;
         }else if(next)status='partial';
       }
     }catch(error){
       status=refs.length?'partial':'error';
       return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status,refs,error:String(error.message).slice(0,180)};
     }
-    return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status:status==='ok'&&!rows?'empty':status,refs};
+    return {id:partition.id,pages:refs.length,rows,duplicate_ids:duplicates,status:status==='ok'&&!rows?'empty':status,refs,
+      ...(blockedRef?{blocked_ref:blockedRef}:{})};
   });
   const path=await tools.python(${JSON.stringify(partitionedPagesWriter)},{name:spec.name,report});
   return {...JSON.parse(path),partitions:report};
