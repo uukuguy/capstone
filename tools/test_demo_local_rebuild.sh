@@ -8,6 +8,7 @@ mkdir -p "$scratch/deploy" "$scratch/source/deploy" "$scratch/bin"
 mkdir -p "$scratch/source/packages/capstone-app/src"
 printf '// Environment-aware build identity contract\n' > "$scratch/source/packages/capstone-app/src/appBuild.ts"
 cp "$repo_root/deploy/rebuild_demo_local.sh" "$scratch/deploy/rebuild_demo_local.sh"
+cp "$repo_root/deploy/demo_local_state.py" "$scratch/deploy/demo_local_state.py"
 printf '# selected source\n' > "$scratch/source/deploy/rebuild_local.sh"
 git -C "$scratch/source" init -q
 git -C "$scratch/source" add deploy/rebuild_local.sh packages/capstone-app/src/appBuild.ts

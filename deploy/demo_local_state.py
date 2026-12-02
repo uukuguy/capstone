@@ -13,7 +13,7 @@ def verify_build(build, revision, requires_environment):
     return (
         repository_revision == revision
         and build.get("dirty") is False
-        and (environment == "local-demo" or (environment is None and not requires_environment))
+        and (environment == "local-demo" or ("environment" not in build and not requires_environment))
     )
 
 

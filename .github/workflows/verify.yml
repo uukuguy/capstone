@@ -316,6 +316,7 @@ jobs:
         run: |
           bash tools/test_local_rebuild.sh
           bash tools/test_demo_local_rebuild.sh
+          PYTHONPATH=. uv run --project packages/capstone-agent pytest tools/tests/test_demo_local_state.py -q
           uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/test_workbench_llm_profiles.py -q
           uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/{test_thread_http_api,test_thread_open_access}.py -q
           npm ci --prefix packages/capstone-app
