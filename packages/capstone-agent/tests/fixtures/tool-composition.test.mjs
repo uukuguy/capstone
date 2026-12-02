@@ -752,6 +752,22 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.equal(await readFile(product.path,'utf8'),'id\n1\n2\n3\n');
 }));
 
+test('partitioned page coverage reports overlapping source keys even when the cursor ends',()=>fixture(async cwd=>{
+  const t=tool(cwd,async(_name,args,{callId})=>{
+    const response=native({rows:args.page===1?[{id:'a'},{id:'b'}]:[{id:'b'},{id:'c'}],
+      next:args.page===1?{tool:'read',arguments:{page:2}}:null});
+    response.details.tool_call_id=callId;
+    return response;
+  },{programAdmittedNames:['data_gateway_read']});
+  const result=await t.execute('overlap',{partitioned_pages:{
+    name:'overlap',tool:'read',partitions:[{id:'one',arguments:{page:1}}],
+    rows_pointer:'/data/rows',next_pointer:'/data/next',key_pointer:'/id',max_pages_per_partition:2,
+  }});
+  assert.equal(result.isError,false,result.content[0].text);
+  assert.equal(await readFile(join(cwd,'out','overlap.csv'),'utf8'),
+    'partition_id,pages,rows,duplicate_ids,status\none,2,4,1,partial\n');
+}));
+
 test('partitioned page template follows returned cursors and publishes a coverage CSV',()=>fixture(async cwd=>{
   const issued=[];
   const t=tool(cwd,async(_name,args,{callId})=>{

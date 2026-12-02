@@ -62,7 +62,7 @@ const partitionedPagesProgram=String.raw`
       }
       rows+=data.length;
       refs.push(page.ref);
-      if(page.status==='partial')status='partial';
+      if(page.status==='partial'||duplicates)status='partial';
     }
     try{
       const first=await tools.call(spec.tool,partition.arguments);
