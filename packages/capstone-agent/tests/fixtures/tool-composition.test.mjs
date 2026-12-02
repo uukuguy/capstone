@@ -664,7 +664,7 @@ test('paged table follows gateway partitions through the batch limit and publish
   assert.deepEqual(issued,[1]);
   const manifest=JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8'));
   assert.equal(manifest.products.length,2);
-  assert.match(manifest.products[1].path,/\/page-receipts-[a-f0-9]{64}\.jsonl$/);
+  assert.match(manifest.products[1].path,/\/page-receipts-[a-f0-9]{64}\.json$/);
   assert.match(manifest.products[0].path,/\/preview\.csv$/);
   assert.equal(await readFile(join(cwd,manifest.products[0].path),'utf8'),'id\n1\n');
   const result=await t.execute('export',{max_calls:1,paged_table:{...spec,max_pages:2}});
@@ -730,11 +730,11 @@ test('paged table resumes an interrupted export from admitted root and page rece
   assert.match(interrupted.content[0].text,/page budget/);
   assert.deepEqual(issued,[1]);
   const manifest=JSON.parse(await readFile(join(cwd,'.capstone-products.json'),'utf8'));
-  const index=manifest.products.find(item=>item.path.endsWith('.jsonl'));
+  const index=manifest.products.find(item=>item.path.endsWith('.json'));
   assert.ok(index && interrupted.content[0].text.includes(index.path));
   const indexBytes=await readFile(join(cwd,index.path));
   assert.ok(index.path.includes(createHash('sha256').update(indexBytes).digest('hex')));
-  const [header,entry]=indexBytes.toString().trimEnd().split('\n').map(line=>JSON.parse(line));
+  const [header,entry]=JSON.parse(indexBytes);
   assert.match(header.export_sha256,/^[a-f0-9]{64}$/);
   assert.ok(index.path.includes(header.export_sha256.slice(0,12)));
   assert.deepEqual(header,{schema:'capstone-page-receipt-index/1',export_sha256:header.export_sha256,

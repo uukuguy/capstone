@@ -219,17 +219,21 @@ export async function publishPageReceiptIndex({cwd,name,exportSha256,tool,catalo
       yield* receipts.iterate();
     }
     function* lines(){
-      let bytes=0;
+      let bytes=2;
+      let separator='[';
       for(const receipt of entries()){
-        const line=JSON.stringify(receipt)+'\n';
+        const line=separator+JSON.stringify(receipt);
+        separator=',\n';
         bytes+=Buffer.byteLength(line);
         if(bytes>maxFileBytes)throw Error('Page receipt index exceeds the file delivery size');
         digest.update(line);
         yield line;
       }
+      digest.update(']\n');
+      yield ']\n';
     }
     await pipeline(lines(),createWriteStream(temporary,{flags:'wx'}));
-    const path=join(directory,'page-receipts-'+digest.digest('hex')+'.jsonl');
+    const path=join(directory,'page-receipts-'+digest.digest('hex')+'.json');
     await rename(temporary,path);
     temporary=undefined;
     await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});

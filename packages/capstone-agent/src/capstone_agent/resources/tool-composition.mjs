@@ -188,7 +188,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         throw Error('Checkpoint file is unavailable or exceeds the processing limit.');
       const bytes=await readFile(source.path);
       if(createHash('sha256').update(bytes).digest('hex')!==source.sha256)throw Error('Checkpoint file digest changed.');
-      const [header,...entries]=bytes.toString('utf8').trimEnd().split('\n').map(line=>JSON.parse(line));
+      const indexText=bytes.toString('utf8').trimEnd();
+      const [header,...entries]=indexText.startsWith('[')?JSON.parse(indexText):indexText.split('\n').map(line=>JSON.parse(line));
       if(header.schema!=='capstone-page-receipt-index/1'||header.export_sha256!==identity||
           header.catalog_revision!==catalog.revision||header.tool!==name||entries.length!==header.page_count||!entries.length)
         throw Error('Checkpoint export or catalog identity changed.');
