@@ -695,6 +695,10 @@ test('paged table resumes an interrupted export from admitted root and page rece
   const ref=JSON.parse(plan.content[0].text).result;
   const spec={name:'interrupted',tool:'read',actions_pointer:'/data/actions',rows_pointer:'/data/rows',
     next_pointer:'/data/next',columns:['id'],key:'id',expected_rows:3,max_pages:1};
+  const absent=await first.execute('absent',{paged_table:{...spec,ref,resume_only:true}});
+  assert.equal(absent.isError,true);
+  assert.match(absent.content[0].text,/No saved cursor/);
+  assert.deepEqual(issued,[]);
   const interrupted=await first.execute('partial',{paged_table:{...spec,ref}});
   assert.match(interrupted.content[0].text,/page budget/);
   assert.deepEqual(issued,[1]);
@@ -704,7 +708,7 @@ test('paged table resumes an interrupted export from admitted root and page rece
   await writeFile(rootPath,rootBytes);
   const root={tool_call_id:'root-receipt',path:rootPath,
     sha256:createHash('sha256').update(rootBytes).digest('hex')};
-  const resume={paged_table:{...spec,historical_call_id:root.tool_call_id,max_pages:2}};
+  const resume={paged_table:{...spec,historical_call_id:root.tool_call_id,max_pages:2,resume_only:true}};
   const denied=await tool(cwd,invoke,{historicalObservations:historical}).execute('denied',resume);
   assert.equal(denied.isError,true);
   assert.deepEqual(issued,[1]);

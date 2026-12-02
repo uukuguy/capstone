@@ -128,9 +128,10 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const scheduler=createToolCallScheduler(policy.concurrency);
   async function exportPagedTable(callId,input,signal){
     const spec=input.paged_table;
-    const fields=['name','tool','ref','historical_call_id','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages'];
+    const fields=['name','tool','ref','historical_call_id','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages','resume_only'];
     if(!spec||typeof spec!=='object'||Object.keys(spec).some(key=>!fields.includes(key))||
         typeof spec.name!=='string'||typeof spec.tool!=='string'||
+        (Object.hasOwn(spec,'resume_only')&&typeof spec.resume_only!=='boolean')||
         Object.hasOwn(spec,'ref')===Object.hasOwn(spec,'historical_call_id')||
         typeof (spec.ref??spec.historical_call_id)!=='string'||!(spec.ref??spec.historical_call_id)?.length||
         ![spec.actions_pointer,spec.rows_pointer,spec.next_pointer].every(path=>typeof path==='string'&&path.startsWith('/'))||
@@ -171,6 +172,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     let progress;
     try{progress=await readObservationTableProgress({cwd,name:table.name});}
     catch(error){if(error.message!=='Paged table is unavailable')throw error;}
+    if(spec.resume_only&&!progress?.checkpoints.length)
+      throw Error('No saved cursor for this export in the current workspace. No gateway page was requested.');
     const checkpoints=new Map(progress?.checkpoints.map(item=>[item.partition,item.cursor]));
     let pages=0,completedCalls=0,previewPath;
     for(let partition=0;partition<actions.length;partition++){
@@ -264,6 +267,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         name:{type:'string'},tool:{type:'string'},ref:{type:'string'},historical_call_id:{type:'string'},actions_pointer:{type:'string'},
         rows_pointer:{type:'string'},next_pointer:{type:'string'},key:{type:'string'},
         expected_rows:{type:'integer',minimum:1},max_pages:{type:'integer',minimum:1},
+        resume_only:{type:'boolean',description:'Set true to continue a saved export. A missing checkpoint stops the export before any page request.'},
         columns:{type:'array',minItems:1,description:'Use exact source field names to preserve values.',items:{anyOf:[
           {type:'string'},{type:'object',additionalProperties:false,
           properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},
