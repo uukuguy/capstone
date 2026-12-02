@@ -1586,9 +1586,12 @@ class NativeTaskRunner:
     def _selected_gateway_files(self, request, document, inputs, frozen_gateway, sdk_config):
         selected_gateway_files = []
         read_gateway_observation = getattr(self, 'gateway_observation_reader', None)
-        if (callable(read_gateway_observation) and sdk_config.get('thinInitialContext') and request.managed_workspace
-                and request.business_context and frozen_gateway and sdk_config.get('dataGateway')
-                and 'read' in sdk_config['applicationPolicy']['allowed_tools']):
+        allowed = sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())
+        allow_follow = sdk_config.get('thinInitialContext') and 'read' in allowed
+        allow_composition = sdk_config.get('toolComposition') and 'agent_tools_execute' in allowed
+        if (callable(read_gateway_observation) and (allow_follow or allow_composition)
+                and request.managed_workspace and request.business_context
+                and frozen_gateway and sdk_config.get('dataGateway')):
             thread_id = document['business_context']['workspace_id']
             hashes = sdk_config['dataGateway']['catalog']['tool_hashes']
             root = inputs / 'selected-gateway-observations'
@@ -1622,10 +1625,12 @@ class NativeTaskRunner:
                                 'business_response': 'unavailable', 'automatic_retry': False,
                             })
                         continue
-                    raw = read_gateway_observation(
+                    observation = read_gateway_observation(
                         task_id=payload.get('task_id'), attempt_id=page['attempt_id'],
                         call_id=call_id, tool=tool, workspace=request.managed_workspace,
-                        thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool])
+                        thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool],
+                        include_request_digest=True)
+                    raw, request_digest = observation if observation is not None else (None, None)
                     if not isinstance(raw, str):
                         unavailable.append(call_id)
                         continue
@@ -1637,7 +1642,8 @@ class NativeTaskRunner:
                     path = root / (str(len(observations)) + '.json')
                     selected_gateway_files.append((path, raw))
                     observations.append({'tool': tool, 'tool_call_id': call_id, 'path': str(path),
-                                         'sha256': sha256(raw.encode()).hexdigest()})
+                                         'sha256': sha256(raw.encode()).hexdigest(),
+                                         **({'arguments_sha256': request_digest} if request_digest else {})})
             if response_losses:
                 sdk_config['contextFiles'].append({
                     'path': 'selected-gateway-recovery',
@@ -1648,6 +1654,8 @@ class NativeTaskRunner:
                 })
             if observations or unavailable or deferred:
                 sdk_config['selectedGatewayObservations'] = observations
+                if not allow_follow:
+                    return selected_gateway_files
                 policy = sdk_config['applicationPolicy']
                 sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
                     *policy['allowed_tools'], 'agent_gateway_follow']}
@@ -1862,6 +1870,11 @@ class NativeTaskRunner:
                     sdk_config['modelRequestPool'] = dict(MODEL_REQUEST_POOL_POLICY)
                 if native.get('tool_composition'):
                     sdk_config['toolComposition'] = native['tool_composition']
+                    configured_tools = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', '*').strip()
+                    if configured_tools != '*':
+                        sdk_config['gatewayCodeModeTools'] = [
+                            name.strip() for name in configured_tools.split(',') if name.strip()
+                        ]
                 if self.experimental_llm_pool and native.get('deep_research') is False and native.get('llm_call_pool'):
                     sdk_config['llmCallPool'] = native['llm_call_pool']
                 if native.get('systematic_diagnosis'):
@@ -3353,6 +3366,9 @@ def main():
         revision.update(sha256(guidance.read_bytes()).digest())
     from .native_environment import environment_context
     revision.update((environment_context() or '').encode())
+    program_scope = os.environ.get('CAPSTONE_GATEWAY_CODE_MODE_TOOLS', '*').strip()
+    if program_scope != '*':
+        revision.update(b'gateway-code-mode-scope:' + program_scope.encode())
     revision.update(os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN', '').encode())
     if os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN'):
         renderer_root = Path(__file__).parent.parent / 'tools'

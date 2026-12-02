@@ -115,6 +115,9 @@ test('helper namespace and global context functions share the same exact contrac
  return {aliases:tools.saveContext===saveContext&&tools.loadContext===loadContext,rows:loaded.datasets.rows.data,help:tools.help()};`}));
  assert.equal(result.result.aliases,true);assert.deepEqual(result.result.rows,[{n:3}]);
  assert.match(result.result.help.map,/concurrency/);assert.match(result.result.help.read,/full_result/);
+ assert.match(result.result.help.batch,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
+ assert.match(t.parameters.properties.program.description,/JavaScript async function body/);
+ assert.match(t.description,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
 }));
 
 test('independent paginated chains overlap while each cursor remains sequential',()=>fixture(async cwd=>{
@@ -143,4 +146,47 @@ test('map rejects invalid limits and drains active mappers before surfacing fail
  return tools.map([0,1,2,3,4],async n=>{const r=await tools.call('read',{n});if(n===0)throw Error('mapper failed');return r;},{concurrency:2});`});
  assert.equal(result.isError,true);assert.equal(active,0);
  const failed=JSON.parse(result.content[0].text);assert.match(failed.message,/mapper failed/);assert.ok(failed.completed_calls.length>=1);
+}));
+
+test('indicator samples retain identity, missing values and reusable source references',()=>fixture(async cwd=>{
+ const samples={actual:[0,20,null,40],forecast:[10,null,30,50]};
+ const issued=[];
+ const t=tool(cwd,async(_name,{indicator})=>{
+  issued.push(indicator);
+  return {content:[{type:'text',text:JSON.stringify({status:'ok',data:{indicator,values:samples[indicator]}})}]};
+ });
+ const result=body(await t.execute('compare-indicators',{tools:['read'],program:`
+  return await tools.map(['actual','forecast'],async indicator=>{
+   const observation=await tools.call('read',{indicator});
+   const values=observation.data.values.filter(value=>value!==null).sort((a,b)=>a-b);
+   return {indicator:observation.data.indicator,ref:observation.ref,
+     valid:values.length,missing:observation.data.values.length-values.length,
+     zeros:values.filter(value=>value===0).length,median:values[1]};
+  });
+ `}));
+ assert.deepEqual(result.result.map(({ref,...row})=>row),[
+  {indicator:'actual',valid:3,missing:1,zeros:1,median:20},
+  {indicator:'forecast',valid:3,missing:1,zeros:0,median:30},
+ ]);
+ const ref=result.result[0].ref;
+ const followUp=body(await t.execute('review-sample',{
+  tools:[],program:`return await tools.read(${JSON.stringify(ref)},'/data/values');`,
+ }));
+ assert.deepEqual(followUp.result,[0,20,null,40]);
+ assert.deepEqual(issued.sort(),['actual','forecast']);
+}));
+
+test('program scope rejects excluded gateway tools without restricting structured calls',()=>fixture(async cwd=>{
+ let invoked=0;
+ const t=tool(cwd,async()=>{invoked++;return native(1);},{programAdmittedNames:[]});
+ assert.match(t.parameters.properties.tools.description,/No gateway tools are configured for programs/);
+ const excluded=await t.execute('excluded',{tools:['read'],program:"return await tools.call('read',{});"});
+ assert.equal(excluded.isError,true);
+ assert.match(excluded.content[0].text,/outside the configured program scope/);
+ assert.match(excluded.content[0].text,/direct gateway call or structured batch/);
+ const unknown=await t.execute('unknown',{tools:['foreign'],program:'return null;'});
+ assert.match(unknown.content[0].text,/not admitted for this task/);
+ assert.equal(invoked,0);
+ body(await t.execute('structured',{calls:[calls[0]]}));
+ assert.equal(invoked,1);
 }));

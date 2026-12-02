@@ -115,6 +115,10 @@ async function openPagedTable(cwd,name){
       CREATE TABLE IF NOT EXISTS pages (digest TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS rows (id TEXT PRIMARY KEY, line TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS checkpoints (partition TEXT PRIMARY KEY, cursor TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS page_receipts (
+        digest TEXT PRIMARY KEY, partition TEXT NOT NULL, call_id TEXT NOT NULL,
+        rows_pointer TEXT NOT NULL, row_count INTEGER NOT NULL, rows_sha256 TEXT NOT NULL
+      );
     `);
     return {root,db};
   }catch(error){db.close();throw error;}
@@ -124,7 +128,7 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
   if(!exact(spec,['name','source','columns','key','expected_rows','partition','next_pointer'])||
       !exact(spec.source,['ref','pointer'])||typeof spec.source.ref!=='string'||!pointer(spec.source.pointer)||
       !pointer(spec.key)||!Array.isArray(spec.columns)||!spec.columns.length||
-      !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<1)
+      !Number.isSafeInteger(spec.expected_rows)||spec.expected_rows<0)
     throw Error('Expected a source page, key, columns and exact row count');
   for(const c of spec.columns)if(!exact(c,['name','pointer','type','nullable'])||
       typeof c.name!=='string'||!c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)&&c.type!=='source_scalar'||
@@ -147,10 +151,10 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
     checkpoint=action==null?null:{ref:spec.source.ref,historicalCallId:record.receipt.tool_call_id,pointer:spec.next_pointer};
   }
   const rows=observationRecordPointer(record,spec.source.pointer);
-  if(!Array.isArray(rows)||!rows.length)throw Error('Expected nonempty source rows');
+  if(!Array.isArray(rows))throw Error('Expected source rows');
   const body=JSON.stringify(rows);
   if(Buffer.byteLength(body)>maxPageBytes)throw Error('Source page processing budget exceeded');
-  const digest=hash(body);
+  const digest=rows.length?hash(body):hash(JSON.stringify(['empty',spec.partition??null,record.receipt?.tool_call_id??spec.source.ref]));
   const schema=JSON.stringify({columns:spec.columns,key:spec.key,expected_rows:spec.expected_rows});
   const {db}=await openPagedTable(cwd,spec.name);
   try{
@@ -176,8 +180,11 @@ export async function stageObservationTable({cwd,spec,resolveRecord,maxPageBytes
     }
     db.prepare('INSERT INTO pages VALUES (?)').run(digest);
     db.prepare('UPDATE metadata SET rows=rows+? WHERE id=1').run(rows.length);
-    if(checkpoint!==undefined)db.prepare('INSERT OR REPLACE INTO checkpoints VALUES (?,?)')
-      .run(spec.partition,JSON.stringify(checkpoint));
+    if(checkpoint!==undefined){
+      db.prepare('INSERT OR REPLACE INTO checkpoints VALUES (?,?)').run(spec.partition,JSON.stringify(checkpoint));
+      db.prepare('INSERT INTO page_receipts VALUES (?,?,?,?,?,?)').run(digest,spec.partition,
+        record.receipt.tool_call_id,spec.source.pointer,rows.length,rows.length?digest:hash(body));
+    }
     db.exec('COMMIT');
     return {rows:meta.rows+rows.length,duplicate_page:false,checkpoint};
   }catch(error){db.exec('ROLLBACK');throw error;}
@@ -193,6 +200,48 @@ export async function readObservationTableProgress({cwd,name}){
       .map(row=>({partition:row.partition,cursor:JSON.parse(row.cursor)}));
     return {rows:meta.rows,expected_rows:JSON.parse(meta.spec).expected_rows,checkpoints};
   }finally{db.close();}
+}
+
+export async function publishPageReceiptIndex({cwd,name,exportSha256,tool,catalogRevision,maxFileBytes=Infinity}){
+  const {root,db}=await openPagedTable(cwd,name);
+  let temporary;
+  try{
+    db.exec('BEGIN');
+    const counts=db.prepare('SELECT (SELECT count(*) FROM pages) AS pages,count(*) AS receipts FROM page_receipts').get();
+    if(!counts.pages||counts.pages!==counts.receipts)return;
+    const directory=await tableDirectory(await tableDirectory(root,'out'),'paged-'+name);
+    temporary=join(directory,randomUUID()+'.tmp');
+    const digest=createHash('sha256');
+    const receipts=db.prepare('SELECT partition,call_id,rows_pointer,row_count,rows_sha256 FROM page_receipts ORDER BY rowid');
+    function* entries(){
+      yield {schema:'capstone-page-receipt-index/1',export_sha256:exportSha256,tool,
+        catalog_revision:catalogRevision,page_count:counts.pages};
+      yield* receipts.iterate();
+    }
+    function* lines(){
+      let bytes=2;
+      let separator='[';
+      for(const receipt of entries()){
+        const line=separator+JSON.stringify(receipt);
+        separator=',\n';
+        bytes+=Buffer.byteLength(line);
+        if(bytes>maxFileBytes)throw Error('Page receipt index exceeds the file delivery size');
+        digest.update(line);
+        yield line;
+      }
+      digest.update(']\n');
+      yield ']\n';
+    }
+    await pipeline(lines(),createWriteStream(temporary,{flags:'wx'}));
+    const path=join(directory,'page-receipts-'+digest.digest('hex')+'.json');
+    await rename(temporary,path);
+    temporary=undefined;
+    await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    return relative(root,path);
+  }finally{
+    db.close();
+    if(temporary)await unlink(temporary).catch(()=>{});
+  }
 }
 
 export async function publishObservationTablePreview({cwd,name}){
@@ -233,7 +282,8 @@ export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
     const parts=[];
     const rows=db.prepare('SELECT line FROM rows ORDER BY id').iterate();
     let next=rows.next();
-    while(!next.done){
+    if(headerBytes>maxFileBytes)throw Error('CSV header exceeds the file delivery size');
+    do{
       const path=join(directory,parts.length===0?'data.csv':`data-${parts.length+1}.csv`);
       temporary=join(directory,randomUUID()+'.tmp');
       const digest=createHash('sha256').update(header);
@@ -258,7 +308,7 @@ export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
       await rename(temporary,path);
       temporary=undefined;
       parts.push({path,rows:count,size_bytes:bytes,sha256:digest.digest('hex')});
-    }
+    }while(!next.done);
     for(const {path} of parts)await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
     return parts.length===1?parts[0]:{rows:meta.rows,parts};
   }finally{

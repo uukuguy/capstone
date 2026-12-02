@@ -17,6 +17,16 @@ def test_gateway_guidance_sdk_route_requires_the_direct_consumers():
     assert classify(paths + [SOURCE + 'thread_worker.py']) != 'gateway-bindings'
 
 
+def test_exploration_templates_include_only_the_exact_compose_scope_change():
+    paths = [SOURCE + 'resources/tool-composition.mjs', SOURCE + 'general_pi_server.py',
+             'packages/capstone-agent/tests/fixtures/structured-tool-batches.test.mjs',
+             'compose.yaml', 'deploy/local.env.example']
+    assert classify(paths, code_mode_deployment=True) == 'tool-composition'
+    assert classify(paths) != 'tool-composition'
+    assert classify(paths + [SOURCE + 'thread_worker.py'], code_mode_deployment=True) != 'tool-composition'
+    assert classify(paths, target='main', code_mode_deployment=True) == 'release'
+
+
 def test_capability_discovery_and_selection_use_a_focused_gate():
     paths = [SOURCE + name for name in (
         'resources/general-tool-discovery.mjs', 'general_pi_server.py',

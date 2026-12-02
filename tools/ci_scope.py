@@ -740,6 +740,30 @@ def session_capacity_deployment_document(path: str, old: str, new: str) -> bool:
                 and old.replace(line, '') == new.replace(line, ''))
 
 
+def code_mode_deployment_diff(paths: list[str], base: str, head: str) -> bool:
+    allowed = {
+        'compose.yaml': {'      CAPSTONE_GATEWAY_CODE_MODE_TOOLS: "${CAPSTONE_GATEWAY_CODE_MODE_TOOLS-*}"'},
+        'deploy/local.env.example': {
+            '# Gateway Code Mode program scope. "*" preserves the current task-admitted scope.',
+            '# Use an empty value to exclude gateway calls from programs, or list exact registered',
+            '# tool names separated by commas. Direct calls and structured batches keep their grants.',
+            '# CAPSTONE_GATEWAY_CODE_MODE_TOOLS=*',
+        },
+    }
+    for path in set(paths) & allowed.keys():
+        try:
+            before, after = [subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
+                             for revision in (base, head)]
+        except (subprocess.CalledProcessError, OSError):
+            return False
+        def without_scope(text: str) -> list[str]:
+            return [line for line in text.splitlines()
+                    if line not in allowed[path] and (line or path == 'compose.yaml')]
+        if without_scope(before) != without_scope(after):
+            return False
+    return True
+
+
 def session_capacity_deployment_diff(paths: list[str], base: str, head: str) -> bool:
     for path in set(paths) & {'compose.yaml', 'deploy/general-pi.Dockerfile'}:
         try:
@@ -903,7 +927,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
              gateway_bindings_startup: bool = False, session_capacity_deployment: bool = False,
-             execution_lifecycle_deployment: bool = False, debug_deployment: bool = False) -> str:
+             execution_lifecycle_deployment: bool = False, debug_deployment: bool = False,
+             code_mode_deployment: bool = False) -> str:
     if target == 'main' or release:
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
@@ -1427,6 +1452,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-app/src/csvMarkdown.ts',
         'tools/ci_scope.py', 'tools/tests/test_ci_gateway_bindings.py', '.github/workflows/verify.yml',
     }
+    exploration_files = paged_export_files | {
+        'packages/capstone-agent/tests/fixtures/structured-tool-batches.test.mjs',
+        'packages/capstone-agent/tests/fixtures/verify-large-exploration-slice.mjs',
+    }
+    if (target == 'dev' and not release and code_mode_deployment and 'compose.yaml' in paths
+            and composition_sources.intersection(paths)
+            and all(path in exploration_files or _control_path(path)
+                    or path in {'compose.yaml', 'deploy/local.env.example'}
+                    for path in paths)):
+        return 'tool-composition'
     if (target == 'dev' and not release and composition_sources.intersection(paths)
             and any(_app_path(path) for path in paths)
             and all(path in paged_export_files or _control_path(path) for path in paths)):
@@ -1570,6 +1605,7 @@ def main() -> None:
             print('application-metadata')
             return
         print(classify(paths, target=args.target, release=args.release,
+                       code_mode_deployment=code_mode_deployment_diff(paths, args.base, args.head),
                        debug_deployment=debug_deployment_diff(paths, args.base, args.head),
                        execution_lifecycle_deployment=execution_lifecycle_deployment_diff(paths, args.base, args.head),
                        session_capacity_deployment=session_capacity_deployment_diff(paths, args.base, args.head),

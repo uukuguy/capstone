@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,readFile,readdir,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
 import {prepareObservationTable,stageObservationTable,readObservationTableProgress,publishObservationTable} from '../../src/capstone_agent/resources/observation-data.mjs';
 
 const spec={name:'comparison',sources:[{ref:'issued',pointer:'/data/rows'}],columns:[
@@ -58,6 +60,14 @@ test('paged tables persist, reject overlapping keys, and publish only at the exa
   assert.deepEqual(saved,{rows:1,expected_rows:2,checkpoints:[{partition:'A',
    cursor:{ref:'first',historicalCallId:'first',pointer:'/data/next'}}]});
   assert.equal((await stage('second')).rows,2);
+  const db=new DatabaseSync(join(cwd,'.capstone-table-pages','inventory.sqlite'),{readOnly:true});
+  try{
+    const receipts=db.prepare('SELECT partition,call_id,rows_pointer,row_count,rows_sha256 FROM page_receipts ORDER BY rowid').all();
+    assert.deepEqual(receipts.map(r=>({...r})),['first','second'].map(ref=>({
+      partition:'A',call_id:ref,rows_pointer:'/data/rows',row_count:1,
+      rows_sha256:createHash('sha256').update(JSON.stringify(pages[ref])).digest('hex'),
+    })));
+  }finally{db.close();}
   assert.equal((await readObservationTableProgress({cwd,name:options.name})).checkpoints[0].cursor,null);
   const result=await finish();
   assert.equal(result.rows,2);
