@@ -124,7 +124,9 @@ process.on('message',async message=>{
       process.send({kind:'done',value});return;
     }
     const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-    const value=await new AsyncFunction('tools','python','saveContext','loadContext','print',message.program)(tools,python,
+    const value=Object.hasOwn(message,'windows')
+      ?await new AsyncFunction('windows',message.program)(message.windows)
+      :await new AsyncFunction('tools','python','saveContext','loadContext','print',message.program)(tools,python,
       saveContext,loadContext,text=>request('print',{text:String(text)}));
     const unfinished=[...new Set([...unconsumed,...inFlight].filter(record=>record.kind!=='print').map(record=>record.kind))];
     if(unfinished.length){await drain();throw missingAwait(unfinished);}
