@@ -179,3 +179,29 @@ calls, and delivered a digest-verified Markdown in 35.349 seconds. The readback
 contained the expected totals and the pending scope. This verifies summary and
 receipt-index reuse. Raw slice restoration and restart-safe GB storage remain
 open. Receipts are in the isolated worktree under `runs/gateway-code-mode/`.
+
+## Fixed partition template trial
+
+Source `6a0bac59` offers the fixed `partitioned_pages` form only with an
+explicit nonempty configured program scope. It accepts common first-page
+arguments, known partition arguments, actual JSON pointers, and a per-partition
+page limit. It uses the same authorized dispatch, follows actual returned
+cursors, and writes coverage and reference index CSVs. The general program
+and structured call modes remain available for their existing scopes.
+
+The DeepSeek Flash trial used ready-to-submit parameters for the same 28
+local objects. It made one template call, 56 identical gateway requests,
+and no generated program call. The downloaded 28 coverage rows match both
+earlier arms on partition ID, page count, data count, duplicate count, and
+status. The second CSV contains 56 page-index rows. Both files passed byte
+count and digest checks. The trial took 40.461 seconds, with four model
+responses, 15.652 model phase seconds, and 18.191 seconds between the first
+and last gateway events. No tool error was observed.
+
+Earlier batch and free-form runs took 95.630 and 120.702 seconds. The template
+test supplies more prepared arguments and uses a later source revision. The
+observations support the fixed-template path for this workload. They do not
+establish the same gain with new discovery, a different source, or repeated
+matched runs. The template does not persist its intermediate aggregation
+across Worker loss. Durable checkpoints and GB-scale slice restoration still
+need verification. Private evidence is in `runs/gateway-code-mode/`.
