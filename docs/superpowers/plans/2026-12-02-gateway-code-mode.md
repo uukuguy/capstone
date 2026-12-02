@@ -30,6 +30,11 @@ The test covers local processing and split export. Remote transfer, post-restart
 rehydration and browser delivery remain separate checks. Receipt:
 `runs/gateway-code-mode/gb-stream.json`.
 
+Run the same synthetic slice check from the repository root with
+`node --max-old-space-size=192 packages/capstone-agent/tests/fixtures/verify-large-exploration-slice.mjs`.
+It checks every CSV header, part size, part digest and the ordered body digest.
+Allow 3 GiB of temporary disk space. The command removes its scratch directory.
+
 The Native Pi server accepts `CAPSTONE_GATEWAY_CODE_MODE_TOOLS` as a comma-separated
 list of exact registered gateway names. An empty value excludes gateway calls from
 programs. An unset variable preserves existing behavior. Structured batches keep
