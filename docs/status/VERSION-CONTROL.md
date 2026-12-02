@@ -1,3 +1,5 @@
+2026-12-02 [PR #569](https://github.com/uukuguy/capstone/pull/569) 合入 dev `fbc54640`。受检 `43bdf8ad` 的 [macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/46903484967)通过。local-dev 已从合并提交重建，API 与三类 Worker 同镜像 `a36bb4f564d4`。执行器源码逐文件一致，原 5174 会话刷新与执行记录通过。隔离候选单次组合、四次同参查询，严格 JSON 验收通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md#数据网关执行策略)。
+
 2026-12-02 数据探索 [PR #567](https://github.com/uukuguy/capstone/pull/567) 合入 dev `e99ff669`。受检 `c85657b2`，[macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/46889099004/attempts/2)通过。本地 dev 已同步，三个模板入口回归通过。真实模板结果和分页恢复在隔离候选验收。常规本地服务与远端各环境的部署来源需独立核对。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md#数据网关执行策略)。
 
 2026-11-27 仓库根目录恢复为日常 dev 工作树。local-dev 5174 从 `4c93e454` 重建，API、worker、Pi 和 App 均由根目录提供。保留运行数据和双仓调试源码。
@@ -1789,6 +1791,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | thin-recovery-context-dev | 7d832123 | main | 薄上下文 · 丢响应续接 | PR303 的受检源码和两次 5174 联验一致 | 将原回执状态带入续轮，保留业务重放限制。 | shared-agent |
 | thin-view-window-dev | df31ddf7 | main | 薄上下文 · 视图时间窗契约 | 5174 合法查询与原引用续页通过 | 绑定当前视图的请求与续页 Schema。[验收计划](../superpowers/plans/2026-11-26-progressive-context-lifecycle.md) | shared-agent |
 | local-dev-root-closeout | 4c93e454 | main | local-dev · 根目录统一研发入口 | 5174 就绪，现有会话和制品读取通过 | 根目录统一构建前后端，保留数据库和调试源码。 | local-dev |
+| gateway-rollup-glue-merge | fbc54640 | main | 跨年聚合短脚本 | PR #569 定向门禁和 local-dev 通过 | 固定模板同次提交支持短脚本，真实回执与 5174 刷新通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) | local-dev |
 | dev-head | origin/dev | main | dev · 当前研发位置 | 研发主线以远端已合并提交为准 | 动态绑定实际 dev 并连接已核对的祖先，保留本地工作分支和运行来源。[当前状态](CURRENT-STATE.md) | shared-agent |
 | local-qwen-preset-deployed | 21518b4d | main | 本机 Qwen 模型预设 | PR246 定向 CI 及本机浏览器验证通过，27B 会话超时 | 35B 和 27B 使用独立地址，菜单显示短名和 Qwen 图标；27B 当前服务于 19090。[环境台账](#环境台账) | local-dev |
 | compact-composition-context | f4076615 | main | 精简工具组合说明 | PR249 定向 macOS CI 通过 | 保留两种调用形式和原授权校验，重复说明由现有系统指南和按需帮助提供。[实测与后续方案](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md) | shared-agent |
@@ -2120,7 +2123,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | backend-resource-cache | 本地验收来源 | dev | 复用构建下载缓存；API 与三类 Worker 采用同一镜像 | PR #562 macOS 打包及安装镜像验收通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
-| dev-head | 当前研发位置 | dev | 数据探索注册模板和自动发布合入；分页恢复与直接调用、结构化批次并存 | PR #567 macOS 门禁通过，隔离候选验收通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
+| gateway-rollup-glue-merge | 本机开发部署来源 | dev | 固定聚合同次提交短脚本；独立进程只处理精简 JSON | PR #569 macOS 门禁、隔离候选和 5174 刷新通过。 |
+| dev-head | 当前研发位置 | dev | 跨年固定聚合支持同次提交的短脚本；保留直接调用、批次与模板 | PR #569 macOS 门禁、隔离候选及合并后本地入口通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2724,7 +2728,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `f16e3ca0` | API 和三类 Worker 同镜像 `16aa96fe7ccd` | 规范重建就绪，资源缓存探针和 Mission 交付回读通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
+| local-dev | 后端构建 `fbc54640`，App 报告运行源码 `79e52029` | API 和三类 Worker 同镜像 `a36bb4f564d4` | 规范重建就绪。执行器源码逐文件一致，5174 原会话刷新可见执行记录。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
