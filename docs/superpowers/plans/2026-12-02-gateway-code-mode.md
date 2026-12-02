@@ -21,6 +21,15 @@ Use the existing gateway catalog, composition and artifact paths. Add a task-sco
 
 ## First implementation boundary
 
+**GB-scale local table verification.** The production staging and CSV export functions
+processed 256 synthetic pages (16,384 keyed rows) under a 192 MiB V8 old-space limit.
+The 17 output parts totalled 1,073,873,049 bytes. Streaming readback matched every
+part digest and the independent digest of all input rows in order. Staging took
+3.98 s and export took 2.16 s on this Mac. Peak resident memory was about 350 MiB.
+The test covers local processing and split export. Remote transfer, post-restart
+rehydration and browser delivery remain separate checks. Receipt:
+`runs/gateway-code-mode/gb-stream.json`.
+
 The Native Pi server accepts `CAPSTONE_GATEWAY_CODE_MODE_TOOLS` as a comma-separated
 list of exact registered gateway names. An empty value excludes gateway calls from
 programs. An unset variable preserves existing behavior. Structured batches keep
