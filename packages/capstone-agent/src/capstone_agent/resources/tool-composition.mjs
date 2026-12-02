@@ -2,6 +2,7 @@ import {fork} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {lstat,realpath,readFile,mkdtemp,rm,link,mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {appendProduct,saveSemanticContext,loadSemanticContext} from './semantic-data-context.mjs';
 import {boundToolResult,savedToolObservation,readSavedObservation,structureIndex,resolveTaskObservation,readHistoricalObservation,restoreToolResult} from './tool-result-context.mjs';
@@ -283,6 +284,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const templateIdentities=createToolIdentityResolver(catalog.tools,templateNames);
   const templateEnabled=templateNames.length>0;
   const templateExecution=Symbol('template execution');
+  const resultScriptExecution=Symbol('result script execution');
   const templateRequest={type:'object',additionalProperties:false,required:['tool','arguments'],
     properties:{tool:{type:'string',minLength:1},arguments:{type:'object',additionalProperties:true}}};
   const pointerSchema={type:'string',pattern:'^/'};
@@ -318,13 +320,16 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       ...(primary?{mean:pointerSchema}:{})}});
   const pairedRollupSchema={type:'object',additionalProperties:false,required:['primary','secondary','partitions'],
     properties:{primary:pairedFields(true),secondary:pairedFields(false),baseline_id:{type:'string'},
-      output_name:outputNameSchema,partitions:{
+      output_name:outputNameSchema,result_script:{type:'string',minLength:1,maxLength:2048,
+        description:'Optional synchronous JavaScript body. Return JSON using windows, the compact rollup rows. No tool helpers are available.'},partitions:{
       type:'array',minItems:1,maxItems:Math.floor(policy.max_calls/2),items:{type:'object',
         additionalProperties:false,required:['id','primary','secondary'],
         properties:{id:{type:'string',minLength:1,maxLength:128},primary:templateRequest,secondary:templateRequest}}}}};
   async function runPairedRollup(callId,input,signal){
     if(!templateEnabled)throw Error('Paired rollup template unavailable');
-    const spec=input.paired_rollup;
+    const {result_script:resultScript,...spec}=input.paired_rollup??{};
+    if(resultScript!==undefined&&(typeof resultScript!=='string'||!resultScript.trim()||resultScript.length>2048))
+      throw Error('Expected a result script of at most 2048 characters');
     if(!spec||!Array.isArray(spec.partitions)||!spec.partitions.length)
       throw Error('Expected paired rollup partitions');
     const count=spec.partitions.length*2;
@@ -399,7 +404,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       }
       return {schema:'paired-rollup/1',partitions,baseline_id:spec.baseline_id??null};
     `;
-    return executeJsonTemplate(callId,{tools:names,program,max_calls:count,
+    return executeJsonTemplate(callId,{tools:names,program,max_calls:count,resultScript,
       concurrency:input.concurrency,timeout_ms:input.timeout_ms},signal,spec.output_name);
   }
   const conditionalCoverageSchema={type:'object',additionalProperties:false,required:['count_pointer','partitions'],
@@ -634,7 +639,14 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         const run=randomUUID(),schemas=Object.fromEntries(selected.map(name=>[name,catalog.tools[name]]));
         const programIdentities=createToolIdentityResolver(schemas);
         const env=Object.fromEntries(['PATH','LANG','LC_ALL','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-        child=fork(new URL('./tool-composition-worker.mjs',import.meta.url),[],{cwd,env,detached:true,execArgv:[`--max-old-space-size=${policy.worker_memory_mb}`],stdio:['ignore','ignore','ignore','ipc']});
+        const pureResultScript=execution===resultScriptExecution;
+        const execArgv=[`--max-old-space-size=${policy.worker_memory_mb}`];
+        if(pureResultScript){
+          execArgv.push('--permission',...['tool-composition-worker','tool-identity','observed-action']
+            .map(name=>'--allow-fs-read='+fileURLToPath(new URL('./'+name+'.mjs',import.meta.url))));
+        }
+        child=fork(new URL('./tool-composition-worker.mjs',import.meta.url),[],{cwd,env,detached:true,execArgv,stdio:['ignore','ignore','ignore','ipc']});
+        const expiresAt=Date.now()+timeout;
         const result=await new Promise((resolve,reject)=>{
           const cancel=()=>reject(signal.reason??Error('Composition aborted'));
           signal?.addEventListener('abort',cancel,{once:true});
@@ -648,6 +660,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             if(message.kind==='failed'){settle(undefined,Error(message.error));return;}
             let value,error;
             try{
+              if(pureResultScript)throw Error('Result scripts cannot invoke host operations');
               if(message.kind==='preflight'||message.kind==='plan'){
                 const reason=refreshReason(message.options);
                 const basis=[];
@@ -799,7 +812,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             const operation=handleMessage(message);operations.add(operation);
             operation.then(()=>operations.delete(operation),error=>{operations.delete(operation);settle(undefined,error);});
           });
-          child.send({kind:'start',program:input.program,...(direct?{calls:input.calls}:{}),schemas,concurrency,callLimit:limit,outputBytes:policy.output_bytes});
+          child.send({kind:'start',program:input.program,...(direct?{calls:input.calls}:{}),
+            ...(pureResultScript?{windows:input.windows}:{}),schemas,concurrency,callLimit:limit,outputBytes:policy.output_bytes});
         });
         let product;
         if(execution===templateExecution&&outputName!==undefined){
@@ -812,8 +826,28 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           await appendProduct(root,{path,role:'primary'});
           product={path,size_bytes:size,sha256:createHash('sha256').update(body).digest('hex')};
         }
+        let resultScript;
+        if(execution===templateExecution&&input.resultScript!==undefined){
+          const windows=result.partitions.map(({id,count,complete_days,paired_days,mean,peak,correlation,change_pct,primary,secondary})=>
+            ({id,count,complete_days,paired_days,mean,peak,correlation,change_pct,
+              primary_status:primary.status,secondary_status:secondary.status}));
+          const remaining=expiresAt-Date.now();
+          if(remaining<=0)resultScript={status:'error',message:'Result script exceeded the composition deadline'};
+          else{
+            const script=await tool.execute(callId+':result',{
+              tools:[],program:input.resultScript,windows,timeout_ms:remaining,
+            },signal,resultScriptExecution);
+            const body=script.content[0]?.text;
+            if(script.isError)resultScript={status:'error',message:body};
+            else{
+              const reply=JSON.parse(body);
+              resultScript=Object.hasOwn(reply,'result')?{status:'ok',value:reply.result}:
+                {status:'error',message:'Result script output exceeds the response budget'};
+            }
+          }
+        }
         const failedCalls=(direct?result:completedCalls).filter(call=>!call.ok);
-        const text=JSON.stringify({result:result??null,...(product?{product}:{}),calls,skipped_calls:skipped,reused_call_count:reused,completed_calls:completedCalls,batch_plans:batchPlans,
+        const text=JSON.stringify({result:result??null,...(product?{product}:{}),...(resultScript?{result_script:resultScript}:{}),calls,skipped_calls:skipped,reused_call_count:reused,completed_calls:completedCalls,batch_plans:batchPlans,
           failed_call_count:failedCalls.length,failed_calls:failedCalls,limited_conditions:[...blocked.values()]});
         // Unlike gateway receipts, the program return has no host requirement
         // to inline original bytes. Keep the saved-file reference bounded even

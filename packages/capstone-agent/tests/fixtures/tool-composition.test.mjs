@@ -809,6 +809,37 @@ test('paired rollup template aligns complete rows and weights means by coverage'
   assert.equal(calls,2);
 }));
 
+test('paired rollup runs an optional result script and retains its template product on script failure',()=>fixture(async cwd=>{
+  let calls=0;
+  const t=tool(cwd,async(_name,args)=>{calls++;return native({rows:args.rows});},
+    {catalog:partitionCatalog,programAdmittedNames:[]});
+  const spec={
+    primary:{rows:'/data/rows',key:'/date',count:'/count',mean:'/mean',value:'/peak',expected:2},
+    secondary:{rows:'/data/rows',key:'/date',count:'/count',value:'/temp',expected:1},
+    partitions:[{id:'window',primary:{tool:'read',arguments:{rows:[{date:'a',count:2,mean:3,peak:4}]}},
+      secondary:{tool:'read',arguments:{rows:[]}}}],
+  };
+  const result=await t.execute('glue',{paired_rollup:{...spec,output_name:'rollup',
+    result_script:`let codeGenerationBlocked=false;
+      try{Function('return 1');}catch{codeGenerationBlocked=true;}
+      return {values:windows.filter(row=>!row.paired_days).map(row=>row.mean),codeGenerationBlocked,
+        globals:[typeof process,typeof require,typeof fetch,typeof tools]};`}});
+  assert.equal(result.isError,false,result.content[0].text);
+  const body=JSON.parse(result.content[0].text);
+  assert.deepEqual(body.result_script,{status:'ok',value:{values:[3],codeGenerationBlocked:true,globals:Array(4).fill('undefined')}});
+  assert.equal(body.product.path,'rollup.json');
+  assert.equal(result.details.completed_leaf_calls,2);
+  const rejected=await t.execute('bad-script',{paired_rollup:{...spec,output_name:'saved',
+    result_script:'return await tools.call("read",{});'}});
+  const partial=JSON.parse(rejected.content[0].text);
+  assert.equal(rejected.isError,false);
+  assert.equal(partial.result_script.status,'error');
+  assert.equal(partial.product.path,'saved.json');
+  assert.equal(JSON.parse(await readFile(join(cwd,'saved.json'),'utf8')).partitions[0].mean,3);
+  assert.equal(rejected.details.completed_leaf_calls,2);
+  assert.equal(calls,4);
+}));
+
 test('conditional coverage template dispatches followups only after a positive count',()=>fixture(async cwd=>{
   const issued=[];
   let contractsResolved=false;
