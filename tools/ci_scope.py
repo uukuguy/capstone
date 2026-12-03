@@ -933,6 +933,18 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
+    map_scope = {
+        map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', '.github/workflows/verify.yml',
+        'packages/capstone-agent/tests/test_gateway_discovery_map.py',
+        *(f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in
+          ('data_gateway_relay', 'general_pi_server', 'grid_source_http')),
+        *(f'packages/capstone-app/src/{name}' for name in
+          ('GatewayMap.tsx', 'GatewayMap.test.tsx', 'gatewayMap.css', 'ThreadWorkAdapter.tsx',
+           'threadHttpTransport.ts', 'ThreadWorkExecution.test.tsx')),
+    }
+    if map_owner in paths and all(path in map_scope or path.startswith('docs/') for path in paths):
+        return 'gateway-map'
     thread_validation = {
         'validation/thread/m11_matrix.py', 'validation/thread/m11_session.py',
         'validation/thread/provider_free_host.py',
