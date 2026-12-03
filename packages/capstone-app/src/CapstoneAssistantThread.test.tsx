@@ -2277,3 +2277,12 @@ it('retains only owner-matched execution receipts during replay',()=>{
  expect(projectAssistantActivity([row])[0].executionReceipt).toEqual(observed)
  expect(projectAssistantActivity([{...row,payload:{...row.payload,task_id:'other'}}])[0].executionReceipt).toBeUndefined()
 })
+
+it('keeps shared toolbar entries visible when the session accepts text only', () => {
+  render(<CapstoneAssistantThread composerMode="text" events={[]} disabled={false} isRunning={false}
+    activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+  const toolbar = within(screen.getByLabelText('输入工具栏'))
+  expect((toolbar.getByRole('button', {name: '后端 LLM'}) as HTMLButtonElement).disabled).toBe(true)
+  expect((toolbar.getByRole('button', {name: '技能目录'}) as HTMLButtonElement).disabled).toBe(true)
+  expect(toolbar.getByRole('button', {name: '对话设置'})).toBeTruthy()
+})
