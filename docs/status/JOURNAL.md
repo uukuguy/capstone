@@ -8895,3 +8895,5 @@ check passed. No CI, integration or remote deployment performed.
 - 将张河湾 Mission 最终交付回执补入产品执行计划 [b3173cdc]
 ## 2026-12-01
 - 05:37 合入后端资源构建缓存。规范重建和四角色同镜像验收通过，镜像减少 968,580,160 字节，Mission 交付回读通过 [f16e3ca0]。
+
+- 数据导图从网关回执生成，工作空间与连接隔离；local-dev 真实跨会话及刷新读回 7 节点、5 关系 [20f134d3, 403b5b53]。

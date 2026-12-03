@@ -89,6 +89,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/gateway_connections.py \
      packages/capstone-agent/src/capstone_agent/gateway_connections_runtime.py \
      packages/capstone-agent/src/capstone_agent/gateway_diagnostics.py \
+     packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py \
      packages/capstone-agent/src/capstone_agent/grid_source_topology.py \
      packages/capstone-agent/src/capstone_agent/grid_electrical_view.py \
      packages/capstone-agent/src/capstone_agent/incremental_artifacts.py \

@@ -1,3 +1,4 @@
+import GatewayMap from './GatewayMap'
 import {notifyWorkspace} from './workspaceEvents'
 import type { DebugProgressReport } from './threadHttpTransport'
 import TaskContextPanel from './TaskContextPanel'
@@ -190,7 +191,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [linkedContext,setLinkedContext]=useState<{attemptId:string;label:string;dispatchId?:string}>()
   const [requestedContext,setRequestedContext]=useState<{id:string;nonce:number}>()
   const [contextAttempt,setContextAttempt]=useSessionViewState<string|undefined>('context.attempt',undefined)
-  const [resourceView,setResourceView]=useSessionViewState('resource.view',client.supportsProductIndex?'products':'process-products')
+  const [storedResourceView,setResourceView]=useSessionViewState('resource.view',client.supportsProductIndex?'products':'process-products')
+  const resourceView = storedResourceView === 'task-context' ? 'instruction-context' : storedResourceView
   const [debugThread,setDebugThread]=useState('')
   const [allowDebugExport,setAllowDebugExport]=useState(false)
   const [allowDebugSessionExport,setAllowDebugSessionExport]=useState(false)
@@ -920,9 +922,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     markManualView()
     saveInstructionView({...instructionViewRef.current,requestedSource:undefined,requestNonce:instructionViewRef.current.requestNonce+1})
   }
+  const readingGatewayMap=productsOpen&&resourceView==='gateway-map'
   function setResourcePanelOpen(open:boolean){markManualView();setProductsOpen(open)}
   useEffect(()=>{
-    if(!liveConversation||!latestInstructionAttempt)return
+    if(readingGatewayMap||!liveConversation||!latestInstructionAttempt)return
     let state=instructionViewRef.current
     if(state.attemptId!==latestInstructionAttempt){
       // Refresh can first replay an older history page. It is not a new instruction.
@@ -965,7 +968,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       store.viewGridPage(viewProposal.pageId);setResourceView('model')
     }
     artifactOpened.current=true;setProductsOpen(true)
-  },[liveConversation,latestInstructionAttempt,latestAcceptedInstruction,viewProposal,taskDiagrams,taskDiagramSources,store,saveInstructionView,client.supportsProductIndex,currentId])
+  },[readingGatewayMap,liveConversation,latestInstructionAttempt,latestAcceptedInstruction,viewProposal,taskDiagrams,taskDiagramSources,store,saveInstructionView,client.supportsProductIndex,currentId])
   const requestedSourceView=parseThreadDisplayRequest(instructionView.requestedSource)??undefined
   const contexts=projectInstructionContexts(sessionEvents)
   const latestContext=contexts.filter(row=>row.kind==='main').at(-1)
@@ -989,10 +992,11 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const scope=instructionProductScopesFromEvents(store.conversationEvents).get(attempt)
     if(!scope)return
     autoProductScope.current=attempt
+    if(readingGatewayMap)return
     setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined)
     saveInstructionView({...instructionViewRef.current,attemptId:attempt,manual:false,automatic:'products'})
     setResourceView(client.supportsProductIndex?'products':'native-files')
-  },[selectedWork?.status,selectedWork?.latestAttemptId,conversation.events.length,currentId,store.conversationHistoryReady])
+  },[readingGatewayMap,selectedWork?.status,selectedWork?.latestAttemptId,conversation.events.length,currentId,store.conversationHistoryReady])
   function openArtifact(file:NativeArtifact,manual=true) {
     if(manual){markManualView();setInstructionProductScope(undefined)}
     artifactOpened.current=true
@@ -1037,7 +1041,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     followAvailable={!(resourceView!=='products'&&instructionView.manual&&instructionView.attemptId===latestInstructionAttempt)}
     onPrimaryReady={entry=>{
       const attempt=entry.ref.attempt_id
-      if(resourceView==='task-diagram'||!attempt||resourceView!=='products'&&instructionViewRef.current.manual&&instructionViewRef.current.attemptId===latestInstructionAttempt)return
+      if(readingGatewayMap||resourceView==='task-diagram'||!attempt||resourceView!=='products'&&instructionViewRef.current.manual&&instructionViewRef.current.attemptId===latestInstructionAttempt)return
       artifactOpened.current=true
       if(requestedProduct&&(requestedProduct.ref?.attempt_id??requestedProduct.attemptId)===attempt)setRequestedProduct(undefined)
       setResourceView('products');setProductsOpen(true)
@@ -1176,14 +1180,14 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     setRequestLocation({attemptId,dispatchId,nonce:++locationGeneration.current})
   }
   const contextPanel=snapshot ? <InstructionContextPanel rows={contexts} attempt={contextAttempt} requested={requestedContext} labels={attemptLabels} onShowSession={()=>openContext()} onLocate={locateContextInstruction} onLocateRequest={locateContextRequest} readSnapshot={productsOpen&&resourceView==='instruction-context'?((attempt,ref,index,signal)=>transport.readModelContextSnapshot(currentId,attempt,ref,index,signal)):undefined} onScope={openContext} onSelection={setLinkedContext} readToolExcerpt={(source,attempt)=>contextToolExcerpt(sessionEvents,source,attempt)}/> : undefined
-  const taskContextPanel=snapshot&&productsOpen&&resourceView==='task-context'
+  const taskContextPanel=snapshot&&productsOpen&&resourceView==='instruction-context'
     ? <TaskContextPanel key={selectedWork?.workId??currentId} events={sessionEvents}
       work={((snapshot.toDocument().works??[]) as Record<string,unknown>[]).find(work=>work.work_id===selectedWork?.workId)}
       workId={selectedWork?.workId} labels={attemptLabels} onLocate={locateContextInstruction}/>
     : undefined
   const contextViews=contextPanel?[
-    {id:'instruction-context',label:'请求上下文',content:contextPanel,description:'查看选中模型请求的实际输入。'},
-    {id:'task-context',label:'任务上下文',content:taskContextPanel,description:'按指令查看已保存的任务状态与变化。'},
+    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap key={currentId+':'+(selectedGateway?.instance_id??'')} thread={currentId} transport={transport} gateway={selectedGateway?.instance_name}/>:null},
+    {id:'instruction-context',label:'上下文',content:<>{contextPanel}<details className="context-input-group"><summary>任务上下文</summary>{taskContextPanel}</details></>,description:'查看模型请求的输入和任务状态。'},
   ]:[]
   return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"
     navigationExtras={(!nativeChat||!!legacyWorks?.length)&&<>
@@ -1199,7 +1203,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'}]:[...taskViews,...contextViews]}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}
-    resourceLabel={resourceView==='instruction-context'?'请求上下文':resourceView==='task-context'?'任务上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
+    resourceLabel={resourceView==='gateway-map'?'数据导图':resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
     sidebar={<nav className="thread-session-navigation" aria-label="任务与会话">
       <ControlGoalPanel transport={transport} onOpenThread={(thread,work)=>{
         const storageKey=`${namespace}.${thread}.work-draft`

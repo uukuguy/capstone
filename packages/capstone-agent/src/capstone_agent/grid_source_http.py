@@ -131,6 +131,18 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         authorize(request)
         return await electrical_invoke('job', await electrical_body(request), request=request)
 
+    @app.get('/api/v1/threads/{thread_id}/gateway-map')
+    async def discovery_map(request: Request, after: int = 0, limit: int = 100):
+        authorize(request)
+        if not 0 <= after < 2**63 or not 1 <= limit <= 100:
+            raise HTTPException(400, 'gateway_map_invalid_page')
+        binding = await run_in_threadpool(session_binding, request)
+        args = {'workspace': request.state.workspace_name, 'after': after, 'limit': limit}
+        try:
+            return await run_in_threadpool(executor_provider().session_grid_source, binding, 'discovery_map', args)
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'gateway_map_unavailable') from None
+
     if thread_service is not None:
         for route in list(app.routes):
             if getattr(route, 'path', '').startswith('/api/v1/grid-sources'):
