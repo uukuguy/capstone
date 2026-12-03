@@ -1384,7 +1384,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 数据探索收口与工作台入口统一 | PR #571–573 合入，首页网关与输入工具栏已修正 | 定向 macOS 检查通过；两套本地 App 已更新，后端来源分别登记 |
+| dev | 数据网关探索导图 | PR #575 合入，工作台右栏支持跨会话网关全景 | local-dev 两个会话刷新后均读到 10 个节点和 5 条关系 |
 
 ## 功能包前沿
 
@@ -1491,6 +1491,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| gateway-map-app | local-dev 数据导图前端及实时查询验收 |
 | independent-debug-merge-20261126 | PR273 合入独立 Debug 调查 |
 | debug-stage-findings-merge-20261126 | PR275 合入 Debug 阶段结论和现场快照 |
 | debug-history-worker-merge-20261126 | PR278 合入 native worker 历史源码库挂载 |
@@ -1793,6 +1794,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | local-dev-root-closeout | 4c93e454 | main | local-dev · 根目录统一研发入口 | 5174 就绪，现有会话和制品读取通过 | 根目录统一构建前后端，保留数据库和调试源码。 | local-dev |
 | gateway-rollup-glue-merge | fbc54640 | main | 跨年聚合短脚本 | PR #569 定向门禁和 local-dev 通过 | 固定模板同次提交支持短脚本，真实回执与 5174 刷新通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) | local-dev |
 | local-demo-defaults-20261203 | c6cff120 | main | 数据探索收口与演示重建修复 | PR #571 macOS 通过，local-demo 后端运行 | 重建保留会话置顶状态，按仓库提交核对 App；默认网关已连接。[运行手册](../RUNBOOK.md) | local-dev |
+| gateway-map-backend | 20f134d3 | main | 数据导图 · local-dev 后端 | API 与三 Worker 就绪，真实目录回执已保存 | 按工作空间、连接及实例保存节点、关系与来源。[设计](../superpowers/specs/2026-12-03-gateway-exploration-map.md) | local-dev |
+| gateway-map-app | df0e987d | main | 数据导图 · local-dev 工作台 | 跨会话和刷新读回通过 | 无限画布展示目录关系，点击节点查看来源。[PR #575](https://github.com/uukuguy/capstone/pull/575) | local-dev |
 | local-dev-gateway-url-candidate | ec563fe3 | feature | 首页网关与统一入口候选 | 本地 API 与三 Worker 已核对；源码树与 7ea3f08b 一致 | 归一工作区 URL，首页卡片回读会话网关。[PR #573](https://github.com/uukuguy/capstone/pull/573) | local-dev |
 | gateway-url-merge-20261203 | 7ea3f08b | main | 首页网关与工作区入口统一 | PR #573 macOS 通过；两个本地 App 已载入 | 旧企业路径保留参数并归一；首页使用会话目录中的已准入网关。[运行手册](../RUNBOOK.md) | local-dev |
 | dev-head | origin/dev | main | dev · 当前研发位置 | 研发主线以远端已合并提交为准 | 动态绑定实际 dev 并连接已核对的祖先，保留本地工作分支和运行来源。[当前状态](CURRENT-STATE.md) | shared-agent |
@@ -2128,9 +2131,11 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-rollup-glue-merge | 本机开发部署来源 | dev | 固定聚合同次提交短脚本；独立进程只处理精简 JSON | PR #569 macOS 门禁、隔离候选和 5174 刷新通过。 |
 | local-demo-defaults-20261203 | 本机演示后端来源 | dev | 保留持久置顶状态；修正重建身份校验 | 定向 macOS 通过，后端及网关就绪。 |
+| gateway-map-backend | 本机研发后端来源 | dev | 真实目录回执形成导图；隔离保存工作空间和实例数据 | local-dev API 与三 Worker 镜像一致。 |
+| gateway-map-app | 本机研发前端来源 | dev | 右栏展示网关全景；点击对象和指标核对来源 | 两个会话刷新后均显示 10 节点、5 条关系。 |
 | local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
 | gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
-| dev-head | 当前研发位置 | dev | 统一工作区链接；首页回读会话网关 | [PR #573](https://github.com/uukuguy/capstone/pull/573) macOS 通过。 |
+| dev-head | 当前研发位置 | dev | 查询网关自动更新导图；跨会话保留目录关系 | PR #575 定向 macOS 通过并合入 a092df4b。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2734,7 +2739,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端 `ec563fe3`，App `7ea3f08b` | API 与三 Worker 同镜像 `5c3785c6cdcd`；后端候选与合并提交源码树一致 | App http://127.0.0.1:5174/；代理就绪。实际镜像仍标记候选提交。 |
+| local-dev | 后端 `20f134d3`，App `df0e987d` | API 与三 Worker 同镜像 `bdd8d9facb67`，目录查询与跨会话读取通过 | App http://127.0.0.1:5174/；真实张河湾目录查询产生 7 节点、5 条关系。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
