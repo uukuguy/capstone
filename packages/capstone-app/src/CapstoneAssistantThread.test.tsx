@@ -187,14 +187,15 @@ it('shows a live brand indicator only for the actual live session connection',()
   expect(screen.getByLabelText('会话实时连接未连接').classList.contains('is-live')).toBe(false)
 })
 
-it('keeps runtime branding stable and does not render thread catalog gateway identity in the body',()=>{
+it('keeps runtime branding stable and shows the catalog gateway on the welcome card',()=>{
   const catalog={schema:'capstone-thread-input-catalog/1' as const,revision:'r',context_id:'',selection_revision:'',objects:[],materials:[],resource_profiles:{},operations:[],data_gateway:{available:true,instance_name:'会话目录旧网关'}}
   render(<CapstoneAssistantThread events={[]} disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}} inputCatalog={catalog} runtimeStatus="保留状态说明"/>)
   const header=document.querySelector('.capstone-assistant-runtime-label')!
   expect(header.textContent).toContain('CAPSTONE')
   expect(header.textContent).toContain('HARNESS')
   expect(header.textContent).toContain('保留状态说明')
-  expect(screen.queryByText('会话目录旧网关')).toBeNull()
+  expect(header.textContent).not.toContain('会话目录旧网关')
+  expect(within(screen.getByRole('region',{name:'当前会话连接'})).getByText('会话目录旧网关')).toBeTruthy()
 })
 
 it('keeps catalog LLM choices per session and across sends while DR resets',async()=>{
