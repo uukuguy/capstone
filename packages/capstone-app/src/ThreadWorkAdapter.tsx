@@ -922,9 +922,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     markManualView()
     saveInstructionView({...instructionViewRef.current,requestedSource:undefined,requestNonce:instructionViewRef.current.requestNonce+1})
   }
+  const readingGatewayMap=productsOpen&&resourceView==='gateway-map'
   function setResourcePanelOpen(open:boolean){markManualView();setProductsOpen(open)}
   useEffect(()=>{
-    if(!liveConversation||!latestInstructionAttempt)return
+    if(readingGatewayMap||!liveConversation||!latestInstructionAttempt)return
     let state=instructionViewRef.current
     if(state.attemptId!==latestInstructionAttempt){
       // Refresh can first replay an older history page. It is not a new instruction.
@@ -967,7 +968,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       store.viewGridPage(viewProposal.pageId);setResourceView('model')
     }
     artifactOpened.current=true;setProductsOpen(true)
-  },[liveConversation,latestInstructionAttempt,latestAcceptedInstruction,viewProposal,taskDiagrams,taskDiagramSources,store,saveInstructionView,client.supportsProductIndex,currentId])
+  },[readingGatewayMap,liveConversation,latestInstructionAttempt,latestAcceptedInstruction,viewProposal,taskDiagrams,taskDiagramSources,store,saveInstructionView,client.supportsProductIndex,currentId])
   const requestedSourceView=parseThreadDisplayRequest(instructionView.requestedSource)??undefined
   const contexts=projectInstructionContexts(sessionEvents)
   const latestContext=contexts.filter(row=>row.kind==='main').at(-1)
@@ -991,10 +992,11 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const scope=instructionProductScopesFromEvents(store.conversationEvents).get(attempt)
     if(!scope)return
     autoProductScope.current=attempt
+    if(readingGatewayMap)return
     setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined)
     saveInstructionView({...instructionViewRef.current,attemptId:attempt,manual:false,automatic:'products'})
     setResourceView(client.supportsProductIndex?'products':'native-files')
-  },[selectedWork?.status,selectedWork?.latestAttemptId,conversation.events.length,currentId,store.conversationHistoryReady])
+  },[readingGatewayMap,selectedWork?.status,selectedWork?.latestAttemptId,conversation.events.length,currentId,store.conversationHistoryReady])
   function openArtifact(file:NativeArtifact,manual=true) {
     if(manual){markManualView();setInstructionProductScope(undefined)}
     artifactOpened.current=true
@@ -1039,7 +1041,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     followAvailable={!(resourceView!=='products'&&instructionView.manual&&instructionView.attemptId===latestInstructionAttempt)}
     onPrimaryReady={entry=>{
       const attempt=entry.ref.attempt_id
-      if(resourceView==='task-diagram'||!attempt||resourceView!=='products'&&instructionViewRef.current.manual&&instructionViewRef.current.attemptId===latestInstructionAttempt)return
+      if(readingGatewayMap||resourceView==='task-diagram'||!attempt||resourceView!=='products'&&instructionViewRef.current.manual&&instructionViewRef.current.attemptId===latestInstructionAttempt)return
       artifactOpened.current=true
       if(requestedProduct&&(requestedProduct.ref?.attempt_id??requestedProduct.attemptId)===attempt)setRequestedProduct(undefined)
       setResourceView('products');setProductsOpen(true)

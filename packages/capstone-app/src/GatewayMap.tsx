@@ -59,6 +59,16 @@ export default function GatewayMap({transport,thread,gateway}:{transport:HttpThr
     const xy=[[radius-t,radius],[-radius,radius-t],[-radius+t,-radius],[radius,-radius+t]][Math.floor(offset/side)%4]
     return [n.id,positions[n.id]??{x:xy[0]*210,y:xy[1]*120}] as const
   }))
+  function fitGraph(){
+    const values=Array.from(points.values())
+    if(!values.length){setZoom(1);setPan({x:0,y:0});return}
+    const xs=values.map(p=>p.x),ys=values.map(p=>p.y)
+    const left=Math.min(...xs)-90,right=Math.max(...xs)+90
+    const top=Math.min(...ys)-40,bottom=Math.max(...ys)+40
+    const scale=Math.min(1,600/(right-left),480/(bottom-top))
+    setZoom(scale)
+    setPan({x:-(left+right)*scale/2,y:-(top+bottom)*scale/2})
+  }
   const node=graph.nodes.find(n=>n.id===selected)
   const edge=graph.edges.find(e=>e.id===selected)
   const receipt=(node??edge)?.source_receipt
@@ -106,7 +116,7 @@ export default function GatewayMap({transport,thread,gateway}:{transport:HttpThr
       })}
       </g>
     </svg>{status&&<p role="status">{status}</p>}</div>
-    <footer><button onClick={()=>{setZoom(1);setPan({x:0,y:0})}}>居中</button>
+    <footer><button onClick={fitGraph}>查看全图</button>
     {receipt&&<div><b>{node?.label??edge?.relation}</b> {node?.unit??edge?.field}<br/>{node?.identity.join(' / ')}<br/>{receipt.tool} · {receipt.observed_at}<br/>{receipt.tool_call_id}</div>}</footer>
   </section>
 }
