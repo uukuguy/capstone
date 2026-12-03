@@ -143,7 +143,7 @@ class DataGatewayAccess:
                  **({'request_id': self.contract_request_id} if self.contract_request_id else {})} if error else
                 {'available': True, 'catalog': catalog, 'identity': identity})
 
-    def bind(self, task_id, attempt_id, allowed_tools, *, diagnostics=None, catalog=None, registered_dispatch=None):
+    def bind(self, task_id, attempt_id, allowed_tools, *, diagnostics=None, catalog=None, registered_dispatch=None, map_observer=None):
         from .gateway_diagnostics import checked_diagnostics
         context = checked_diagnostics(diagnostics)
         with self._lock:
@@ -158,7 +158,7 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_task_already_bound')
             self._tasks[task_id] = {'attempt_id': attempt_id, 'catalog': deepcopy(catalog), 'allowed_tools': frozenset(allowed_tools),
                                     'started': set(), 'issued': {}, 'diagnostics': context, 'diagnostic_calls': [],
-                                    'registered_dispatch': registered_dispatch}
+                                    'registered_dispatch': registered_dispatch, 'map_observer': map_observer}
 
     def admits_tool(self, task_id, name):
         with self._lock:
@@ -569,6 +569,13 @@ class DataGatewayAccess:
                         else:
                             record.setdefault('operation_refs', set()).add(ref)
                         issued[field, ref] = item
+        if successful and record.get('map_observer') is not None:
+            import logging
+            import sqlite3
+            try:
+                await asyncio.to_thread(record['map_observer'], content, observation)
+            except (sqlite3.Error, OSError):
+                logging.getLogger(__name__).exception('Could not update the gateway discovery map')
         return response
 
     def response_loss(self, task_id, call_id, name):

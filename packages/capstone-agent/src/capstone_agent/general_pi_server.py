@@ -1890,9 +1890,13 @@ class NativeTaskRunner:
                             gateway_publication, gateway_available=True)})}
                     from .gateway_diagnostics import attempt_diagnostics, research_diagnostics
                     task_catalog = gateway_publication['catalog']
+                    map_observer = None
                     registered_dispatch = None
                     if frozen_gateway and request.managed_workspace and request.business_context is not None:
                         from functools import partial
+                        from .gateway_discovery_map import GatewayMapStore
+                        store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
+                        map_observer = partial(store.observe, request.managed_workspace, frozen_gateway)
                         from .debug_commands import debug_commands_enabled
                         from .gateway_investigation import SessionCallJournal, registered_session_call
                         if debug_commands_enabled(os.environ):
@@ -1906,6 +1910,7 @@ class NativeTaskRunner:
                         diagnostics=research_diagnostics(
                             None if request.research_binding is None else request.to_document()['research_binding'],
                             request.parent_attempt_id) or attempt_diagnostics(request.parent_attempt_id),
+                        **({'map_observer': map_observer} if map_observer is not None else {}),
                         **({'registered_dispatch': registered_dispatch} if registered_dispatch is not None else {}))
                     saved_operations = (document.get('structural_context') or {}).get('gateway_operations')
                     if saved_operations is not None and saved_operations['binding'] == frozen_gateway:
@@ -2509,6 +2514,13 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if not isinstance(binding, dict) or not binding.get('instance_id'):
                 raise GatewayError('gateway_bound_instance_unavailable')
             _, access = registry.access_for(binding.get('connection_id'), binding['instance_id'])
+            if document['operation'] == 'discovery_map':
+                from .gateway_discovery_map import GatewayMapStore
+                args = document['arguments']
+                if not isinstance(args, dict) or set(args) != {'workspace', 'after', 'limit'}:
+                    raise GatewayError('gateway_connection_input_invalid')
+                return GatewayMapStore(host.root / 'receipts' / 'gateway-map.sqlite3').page(
+                    args['workspace'], binding, args['after'], args['limit'])
             with host._lock:
                 providers = session_source_providers.setdefault(access, (GridSourceProvider(access), ElectricalViewProvider(access)))
             operations = {'catalog': providers[0].catalog, 'scopes': providers[0].scopes,
