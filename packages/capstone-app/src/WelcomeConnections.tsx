@@ -9,7 +9,8 @@ function gatewayAddress(value?:string){
 }
 
 /** Read the same catalog and selected draft as the composer; never probe here. */
-export default function WelcomeConnections({catalog,gateway,profileId,loading=false}:{catalog?:InputCatalog;gateway?:GatewayConnectionStatus;profileId?:string;loading?:boolean}){
+export default function WelcomeConnections({catalog,gateway:projectedGateway,profileId,loading=false}:{catalog?:InputCatalog;gateway?:GatewayConnectionStatus;profileId?:string;loading?:boolean}){
+  const gateway=projectedGateway??catalog?.data_gateway
   const profile=catalog?.llm_profiles?.profiles.find(item=>item.id===(profileId??catalog.llm_profiles?.default_profile_id))
   const localQwen=profile&&isLocalQwenProfile(profile)
   const address=gatewayAddress(gateway?.endpoint)

@@ -8,14 +8,16 @@ beforeEach(() => vi.stubGlobal('fetch', vi.fn(async (url: string | URL) =>
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); vi.unstubAllGlobals() })
 
 describe('Thread fixture entry point', () => {
-  it('opens the enterprise shell with its own path and the selected workspace', async () => {
-    window.history.replaceState({}, '', '/enterprise?workspace=research')
+  it('normalizes the old enterprise URL and preserves its parameters', async () => {
+    window.history.replaceState({}, '', '/enterprise/?workspace=research&operator=1#saved')
     sessionStorage.removeItem('capstone.thread.operatorToken')
     const { container } = render(<App />)
 
     expect(await screen.findByRole('heading', { name: '新建任务会话' })).toBeTruthy()
-    expect(container.querySelector('.enterprise-workspace')).toBeTruthy()
-    expect(window.location.pathname).toBe('/enterprise')
+    expect(container.querySelector('.workspace-route-frame')).toBeTruthy()
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.hash).toBe('#saved')
+    expect(new URLSearchParams(window.location.search).get('operator')).toBe('1')
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('research')
   })
   it('opens the new workspace entry by default at the root path', async () => {
