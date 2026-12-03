@@ -185,7 +185,7 @@ export class HttpThreadTransport implements ThreadTransport {
     return scoped
   }
   gatewayMapPage(thread:string, after:number, signal:AbortSignal) {
-    return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/gateway-map?after=${after}`,{signal},4*1024*1024,'event_page_bytes',false)
+    return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/gateway-map?after=${after}`,{signal},4*1024*1024,'event_page_bytes')
   }
 
   private get gridSourcePath(){return this.gridThreadId?`${this.resourcePath}/${encodeURIComponent(this.gridThreadId)}/grid-sources`:'/api/v1/grid-sources'}

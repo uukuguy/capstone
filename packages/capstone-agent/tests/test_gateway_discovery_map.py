@@ -1,0 +1,40 @@
+from capstone_agent.gateway_discovery_map import GatewayMapStore, directory_facts
+
+
+def obj(identifier, label):
+    return {'object_ref': {'source_instance': 'source', 'object_type': 'plant', 'object_id': identifier},
+            'name': label}
+
+
+def test_only_explicit_unique_relations_create_edges():
+    one, two = obj('1', '同名'), obj('2', '同名')
+    content = {'status': 'partial', 'data': {'objects': [one, two], 'object': one,
+        'relations': [{'relation': 'site', 'status': 'ambiguous', 'targets': [two]}]}}
+    facts = directory_facts(content)
+    assert len(facts['nodes']) == 2
+    assert facts['edges'] == []
+    content['data']['relations'][0].update(status='resolved', source_evidence={'field': 'SITE_ID'})
+    edge, = directory_facts(content)['edges']
+    assert edge['field'] == 'SITE_ID'
+    assert edge['source'] != edge['target']
+    content['status'] = 'failed'
+    assert directory_facts(content) is None
+
+
+def test_persistent_pages_replay_and_isolation(tmp_path):
+    path = tmp_path / 'map.sqlite'
+    store = GatewayMapStore(path)
+    binding = {'connection_id': 'a', 'instance_id': 'b'}
+    content = {'status': 'ok', 'data': {'objects': [obj('1', 'A'), obj('2', 'B')]}}
+    receipt = {'tool': 'find', 'tool_call_id': 'call-B', 'output_sha256': 'b'*64, 'observed_at': '2026-12-03'}
+    store.observe('ws', binding, content, receipt)
+    store.observe('ws', binding, content, dict(receipt, tool_call_id='older', observed_at='2026-12-01'))
+    reader = GatewayMapStore(path)
+    first = reader.page('ws', binding, limit=1)
+    second = reader.page('ws', binding, after=first['next_after'], limit=1)
+    assert second['next_after'] is None
+    assert [first['nodes'][0]['label'], second['nodes'][0]['label']] == ['A', 'B']
+    assert first['nodes'][0]['source_receipt'] == receipt
+    assert reader.page('other', binding)['nodes'] == []
+    assert reader.page('ws', dict(binding, connection_id='other'))['nodes'] == []
+    assert reader.page('ws', dict(binding, instance_id='other'))['nodes'] == []
