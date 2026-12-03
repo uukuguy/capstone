@@ -1792,6 +1792,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | thin-view-window-dev | df31ddf7 | main | 薄上下文 · 视图时间窗契约 | 5174 合法查询与原引用续页通过 | 绑定当前视图的请求与续页 Schema。[验收计划](../superpowers/plans/2026-11-26-progressive-context-lifecycle.md) | shared-agent |
 | local-dev-root-closeout | 4c93e454 | main | local-dev · 根目录统一研发入口 | 5174 就绪，现有会话和制品读取通过 | 根目录统一构建前后端，保留数据库和调试源码。 | local-dev |
 | gateway-rollup-glue-merge | fbc54640 | main | 跨年聚合短脚本 | PR #569 定向门禁和 local-dev 通过 | 固定模板同次提交支持短脚本，真实回执与 5174 刷新通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) | local-dev |
+| local-demo-defaults-20261203 | c6cff120 | main | 数据探索收口与演示重建修复 | PR #571 macOS 通过，local-demo 后端运行 | 重建保留会话置顶状态，按仓库提交核对 App；默认网关已连接。[运行手册](../RUNBOOK.md) | local-dev |
+| local-dev-gateway-url-candidate | ec563fe3 | feature | 首页网关与统一入口候选 | 本地 API 与三 Worker 已核对；源码树与 7ea3f08b 一致 | 归一工作区 URL，首页卡片回读会话网关。[PR #573](https://github.com/uukuguy/capstone/pull/573) | local-dev |
+| gateway-url-merge-20261203 | 7ea3f08b | main | 首页网关与工作区入口统一 | PR #573 macOS 通过；两个本地 App 已载入 | 旧企业路径保留参数并归一；首页使用会话目录中的已准入网关。[运行手册](../RUNBOOK.md) | local-dev |
 | dev-head | origin/dev | main | dev · 当前研发位置 | 研发主线以远端已合并提交为准 | 动态绑定实际 dev 并连接已核对的祖先，保留本地工作分支和运行来源。[当前状态](CURRENT-STATE.md) | shared-agent |
 | local-qwen-preset-deployed | 21518b4d | main | 本机 Qwen 模型预设 | PR246 定向 CI 及本机浏览器验证通过，27B 会话超时 | 35B 和 27B 使用独立地址，菜单显示短名和 Qwen 图标；27B 当前服务于 19090。[环境台账](#环境台账) | local-dev |
 | compact-composition-context | f4076615 | main | 精简工具组合说明 | PR249 定向 macOS CI 通过 | 保留两种调用形式和原授权校验，重复说明由现有系统指南和按需帮助提供。[实测与后续方案](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md) | shared-agent |
@@ -2124,7 +2127,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | gateway-event-provenance | 本地验收来源 | dev | 宿主核验网关事件来源；保留原事件读取 | PR #556 macOS 专项与安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | mission-equipment-resume | 本地验收来源 | dev | 设备变化时交回 Mission 组织者；入队沿用已校验目录 | PR #553 macOS 门禁通过，安装镜像探针通过。[评审交接](2026-11-30-capstone-review-remediation-handoff.md) |
 | gateway-rollup-glue-merge | 本机开发部署来源 | dev | 固定聚合同次提交短脚本；独立进程只处理精简 JSON | PR #569 macOS 门禁、隔离候选和 5174 刷新通过。 |
-| dev-head | 当前研发位置 | dev | 跨年固定聚合支持同次提交的短脚本；保留直接调用、批次与模板 | PR #569 macOS 门禁、隔离候选及合并后本地入口通过。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
+| local-demo-defaults-20261203 | 本机演示后端来源 | dev | 保留持久置顶状态；修正重建身份校验 | 定向 macOS 通过，后端及网关就绪。 |
+| local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
+| gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
+| dev-head | 当前研发位置 | dev | 统一工作区链接；首页回读会话网关 | [PR #573](https://github.com/uukuguy/capstone/pull/573) macOS 通过。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2728,10 +2734,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端构建 `fbc54640`，App 报告运行源码 `79e52029` | API 和三类 Worker 同镜像 `a36bb4f564d4` | 规范重建就绪。执行器源码逐文件一致，5174 原会话刷新可见执行记录。[执行策略](../superpowers/plans/2026-12-02-gateway-code-mode.md) |
+| local-dev | 后端 `ec563fe3`，App `7ea3f08b` | API 与三 Worker 同镜像 `5c3785c6cdcd`；后端候选与合并提交源码树一致 | App http://127.0.0.1:5174/；代理就绪。实际镜像仍标记候选提交。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
-| local-demo | App/API/两worker `faa6af9` | 规范重建ready，三角色同镜像3a2d87862325，运行身份与已验证local-dev一致；六个原Thread及事件序号保留；三用例九轮及报告证据回放、旧Thread图与Composer通过 | 固定App http://127.0.0.1:15173/，API18767；App dirty=false；数据库、存储和原数据保留 |
+| local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
 
