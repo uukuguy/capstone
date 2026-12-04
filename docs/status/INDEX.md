@@ -1,3 +1,5 @@
+2026-12-04 PR #578 合入 dev `298acc0b`；数据导图层级升级正在功能分支实施，定向验证和本机验收待完成。见[版本台账](VERSION-CONTROL.md)和[实施计划](../superpowers/plans/2026-12-04-gateway-mindmap-implementation.md)。
+
 2026-12-04 网关切片视图 V2、自动目录刷新与轻量 BM25F 工具发现经 PR #577 合入 dev，见[版本台账](VERSION-CONTROL.md)和[盲测报告](../reports/2026-12-04-slice-view-exploitation-ab-validation.md)。
 
 2026-12-02 数据探索模板已合入 dev，见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。

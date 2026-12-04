@@ -1,0 +1,2166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Capstone · 数据导图交互设计原型（TheBrain 聚焦风格）</title>
+<style>
+:root {
+  --ink: #1f332b;
+  --ink-strong: #15251e;
+  --muted: #5d6a62;
+  --paper: #f4f3ed;
+  --canvas: #f6f5ef;
+  --surface: #fffef9;
+  --line: #d6dcd0;
+  --line-soft: #e4e8de;
+  --emerald: #245b47;
+  --emerald-deep: #1d392d;
+  --emerald-soft: #eaf1ec;
+  --slate: #345678;
+  --slate-soft: #eaf0f7;
+  --brass: #956d2c;
+  --brass-soft: #f5efe2;
+  --focus: #9a712e;
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Prototype shell bar */
+.proto-shell { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.proto-bar {
+  flex: none;
+  height: 48px;
+  padding: 0 18px;
+  background: #1c2923;
+  color: #e6ece4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #2d3f36;
+  font-size: 12px;
+}
+.proto-brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.proto-brand strong { font-weight: 600; letter-spacing: 0.4px; color: #fffef9; }
+.proto-pill {
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 254, 249, 0.1);
+  border: 1px solid rgba(255, 254, 249, 0.18);
+  color: #cdd8ce;
+}
+.proto-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.proto-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 254, 249, 0.18);
+  background: rgba(255, 254, 249, 0.06);
+  color: #e4ece4;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.proto-btn:hover { background: rgba(255, 254, 249, 0.14); }
+.proto-btn[aria-pressed="true"] {
+  background: #fffef9;
+  color: #1c2923;
+  border-color: #fffef9;
+  font-weight: 600;
+}
+.proto-btn.is-accent {
+  border-color: rgba(165, 212, 184, 0.4);
+  background: rgba(46, 108, 82, 0.42);
+  color: #edf7f0;
+}
+.proto-btn.is-accent:hover { background: rgba(46, 108, 82, 0.62); }
+
+/* Simulated Enterprise Workspace layout */
+.proto-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 540px;
+  background: var(--paper);
+}
+.proto-workspace.is-fullscreen { grid-template-columns: minmax(0, 1fr); }
+.proto-workspace.is-fullscreen .mock-chat { display: none; }
+
+.mock-chat {
+  border-right: 1px solid var(--line);
+  background: #fbfaf5;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 36px;
+  gap: 18px;
+  overflow: auto;
+}
+.mock-chat-eyebrow { font-size: 10px; letter-spacing: 2px; color: var(--muted); text-transform: uppercase; }
+.mock-chat h1 { margin: 4px 0 0; font-size: 20px; font-weight: 550; color: var(--ink-strong); }
+.mock-bubble {
+  max-width: 620px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.mock-bubble.is-user { background: #eeeee5; border-left: 2.5px solid #8ea389; }
+.mock-bubble.is-assistant { background: var(--surface); border: 1px solid var(--line-soft); box-shadow: 0 2px 10px rgba(24, 42, 33, 0.03); }
+.mock-bubble small { display: block; color: var(--muted); font-size: 11px; margin-top: 8px; }
+
+/* Right-hand resource panel wrapper */
+.resource-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+}
+.resource-tabs {
+  flex: none;
+  height: 42px;
+  padding: 0 14px;
+  background: #f5f5ee;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.resource-tab-group { display: flex; align-items: center; gap: 16px; height: 100%; }
+.resource-tab {
+  position: relative;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.resource-tab.is-active { color: var(--ink-strong); font-weight: 600; }
+.resource-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 2px;
+  background: var(--emerald);
+  border-radius: 2px 2px 0 0;
+}
+.resource-meta { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* =========================================================
+   GATEWAY MIND MAP COMPONENT (Container-Query Responsive)
+   ========================================================= */
+.gateway-map {
+  container-type: inline-size;
+  container-name: gateway-map;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  position: relative;
+}
+
+/* Top breadcrumb & search toolbar */
+.mm-topbar {
+  flex: none;
+  padding: 8px 12px;
+  background: rgba(255, 254, 249, 0.96);
+  border-bottom: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 4;
+}
+@container gateway-map (min-width: 760px) {
+  .mm-topbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 46px;
+    padding: 7px 14px;
+  }
+}
+.mm-breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.mm-breadcrumbs::-webkit-scrollbar { display: none; }
+.mm-crumb {
+  border: 0;
+  background: transparent;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+  transition: background 120ms ease, color 120ms ease;
+}
+.mm-crumb:hover { background: var(--emerald-soft); color: var(--emerald); }
+.mm-crumb.is-current { color: var(--ink-strong); font-weight: 600; background: #edf1e9; }
+.mm-crumb-sep { color: #9ea8a0; font-size: 11px; user-select: none; flex: none; }
+
+.mm-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+}
+.mm-search-wrap { position: relative; flex: 1 1 auto; }
+.mm-search {
+  width: 100%;
+  min-width: 170px;
+  height: 30px;
+  padding: 0 26px 0 28px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.mm-search:focus { border-color: var(--emerald); box-shadow: 0 0 0 3px rgba(36, 91, 71, 0.10); outline: none; }
+@container gateway-map (min-width: 760px) {
+  .mm-search-wrap { flex: none; }
+  .mm-search { width: 210px; }
+}
+.mm-search-icon {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #748278;
+  pointer-events: none;
+}
+.mm-search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.mm-search-clear:hover { background: #ecefe7; color: var(--ink); }
+.mm-search-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 276px;
+  max-height: 280px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid #cdd5c7;
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(24, 42, 33, 0.14);
+  padding: 6px;
+  z-index: 20;
+}
+.mm-search-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 7px 9px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-size: 12px;
+}
+.mm-search-item:hover { background: #eff4ef; }
+.mm-search-item strong { font-weight: 550; color: var(--ink-strong); display: block; }
+.mm-search-item small { color: var(--muted); font-size: 11px; }
+.mm-search-tag {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--emerald-soft);
+  color: var(--emerald);
+  flex: none;
+}
+.mm-search-tag.is-metric { background: var(--slate-soft); color: var(--slate); }
+
+.mm-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  display: inline-grid;
+  place-items: center;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.mm-icon-btn:hover { background: var(--emerald-soft); border-color: #b7c8bc; color: var(--emerald); }
+.mm-zoom-label {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: center;
+}
+
+/* Main workspace body: stage + responsive inspector */
+.mm-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.mm-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background:
+    radial-gradient(ellipse 68% 58% at 50% 44%, rgba(255, 254, 249, 0.72) 0%, rgba(235, 237, 228, 0.32) 100%),
+    radial-gradient(circle, rgba(40, 77, 61, 0.11) 0.9px, transparent 0.9px) 0 0 / 20px 20px,
+    var(--canvas);
+  overflow: hidden;
+}
+
+.mm-stage svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  display: block;
+}
+.mm-stage svg.is-panning { cursor: grabbing; }
+
+/* Non-disruptive delta arrival banner */
+.mm-arrival-pill {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  background: #1f392d;
+  color: #fffef9;
+  border: 1px solid #3c6552;
+  border-radius: 999px;
+  padding: 6px 12px 6px 10px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(24, 42, 33, 0.18);
+}
+.mm-arrival-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #67d19b;
+  box-shadow: 0 0 0 3px rgba(103, 209, 155, 0.25);
+}
+.mm-arrival-pill button {
+  border: 0;
+  background: rgba(255, 254, 249, 0.16);
+  color: #fffef9;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.mm-arrival-pill button:hover { background: rgba(255, 254, 249, 0.28); }
+
+/* Floating subtle legend in top-left of canvas */
+.mm-legend {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 254, 249, 0.84);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(208, 215, 202, 0.85);
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.mm-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.mm-legend-line { width: 14px; height: 2px; border-radius: 2px; background: var(--emerald); }
+.mm-legend-line.is-jump { background: transparent; border-top: 1.6px dashed var(--slate); height: 0; }
+.mm-legend-line.is-schema { background: transparent; border-top: 1.6px dashed var(--brass); height: 0; }
+
+/* Hover tooltip (L2 micro-preview) */
+.mm-tooltip {
+  position: absolute;
+  z-index: 9;
+  pointer-events: none;
+  max-width: 260px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(28, 41, 35, 0.94);
+  color: #f6f8f4;
+  font-size: 11.5px;
+  line-height: 1.45;
+  box-shadow: 0 8px 20px rgba(20, 34, 27, 0.22);
+  transform: translate(-50%, calc(-100% - 12px));
+}
+.mm-tooltip strong { display: block; font-weight: 600; color: #fffef9; }
+.mm-tooltip span { display: block; color: #c7d4ca; font-size: 11px; margin-top: 2px; }
+
+/* SVG camera & elements */
+.mm-camera {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mm-stage svg.is-panning .mm-camera { transition: none; }
+
+.mm-curve {
+  fill: none;
+  stroke-linecap: round;
+  transition: stroke-opacity 220ms ease, stroke-width 220ms ease;
+}
+.mm-curve-jump {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 4.5 3.5;
+}
+.mm-jump-badge {
+  font-size: 10px;
+  font-weight: 500;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+
+.mm-node {
+  cursor: pointer;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+.mm-node:focus { outline: none; }
+.mm-node:focus-visible .mm-node-body { stroke: var(--focus); stroke-width: 2.4; }
+.mm-node .mm-node-body { transition: stroke 150ms ease, fill 150ms ease, filter 150ms ease; }
+.mm-node:hover .mm-node-body { filter: url(#shadow-hover); }
+.mm-node-title {
+  font-size: 12.5px;
+  font-weight: 550;
+  fill: var(--ink-strong);
+  dominant-baseline: central;
+  pointer-events: none;
+}
+.mm-node-title.is-root { fill: #fffef9; font-size: 13px; font-weight: 600; }
+.mm-node-title.is-overflow { fill: #695730; font-size: 11.5px; font-weight: 550; }
+.mm-node-chip-text {
+  font-size: 10.5px;
+  font-weight: 600;
+  dominant-baseline: central;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.mm-gate { cursor: pointer; }
+.mm-gate:hover .mm-gate-dot { transform: scale(1.18); }
+.mm-gate-dot { transform-box: fill-box; transform-origin: center; transition: transform 140ms ease; }
+
+/* =========================================================
+   RESPONSIVE INSPECTOR DRAWER (L3 Attribute Detail)
+   Narrow (< 880px): Floating bottom frosted card (zero CLS!)
+   Wide (>= 880px): Docked 316px right split rail (TheBrain!)
+   ========================================================= */
+.mm-inspector {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  max-height: min(44%, 258px);
+  z-index: 8;
+  background: rgba(255, 254, 249, 0.96);
+  backdrop-filter: blur(10px);
+  border: 1px solid #cdd5c8;
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(24, 42, 33, 0.13);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.mm-inspector[hidden] { display: none; }
+
+@container gateway-map (min-width: 880px) {
+  .mm-inspector {
+    position: relative;
+    inset: auto;
+    width: 320px;
+    flex: none;
+    max-height: none;
+    height: 100%;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+}
+
+.mm-insp-head {
+  flex: none;
+  padding: 11px 14px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(248, 248, 242, 0.78);
+}
+.mm-insp-title-block { min-width: 0; }
+.mm-insp-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--emerald);
+  margin-bottom: 3px;
+}
+.mm-insp-kicker.is-metric { color: var(--slate); }
+.mm-insp-kicker.is-root { color: var(--emerald-deep); }
+.mm-insp-kicker code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: #edf0e8;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.mm-insp-head h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 620;
+  color: var(--ink-strong);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.mm-insp-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.mm-insp-close:hover { background: #e9ede4; color: var(--ink-strong); }
+
+.mm-insp-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 11px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.mm-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+.mm-kv {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #f6f7f2;
+  border: 1px solid #e7ebe1;
+  min-width: 0;
+}
+.mm-kv.is-wide { grid-column: 1 / -1; }
+.mm-kv dt { font-size: 10.5px; color: var(--muted); margin: 0 0 2px; }
+.mm-kv dd { margin: 0; font-size: 12px; font-weight: 550; color: var(--ink-strong); overflow-wrap: anywhere; }
+.mm-kv dd.is-mono { font-family: var(--font-mono); font-size: 11px; font-weight: 500; }
+
+.mm-note-banner {
+  padding: 7px 10px;
+  border-radius: 7px;
+  border-left: 2.5px solid var(--slate);
+  background: #f0f5fa;
+  color: #294662;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.mm-note-banner.is-schema {
+  border-left-color: var(--brass);
+  background: var(--brass-soft);
+  color: #674f24;
+}
+
+.mm-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.mm-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.mm-jump-chip {
+  border: 1px solid #cad4c9;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.mm-jump-chip:hover { background: var(--emerald-soft); border-color: var(--emerald); color: var(--emerald); }
+.mm-jump-chip.is-metric { border-color: #c2d1e2; background: #f5f8fc; color: #274462; }
+.mm-jump-chip.is-metric:hover { background: #e6eff8; border-color: var(--slate); }
+.mm-jump-chip.is-schema { border-color: #dbcba9; background: #faf6ec; color: #6c5122; }
+.mm-jump-chip small { font-size: 10px; opacity: 0.78; font-family: var(--font-mono); }
+
+/* Overflow filter list inside Inspector */
+.mm-overflow-box {
+  border: 1px solid #d9dfd3;
+  border-radius: 9px;
+  background: #f9faf5;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mm-overflow-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid #cad2c5;
+  background: var(--surface);
+  font-size: 12px;
+}
+.mm-overflow-input:focus { border-color: var(--emerald); outline: none; box-shadow: 0 0 0 2px rgba(36, 91, 71, 0.12); }
+.mm-overflow-list {
+  max-height: 128px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mm-overflow-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+}
+.mm-overflow-row:hover { background: var(--emerald-soft); color: var(--emerald); }
+.mm-overflow-row small { color: var(--muted); font-size: 10.5px; }
+
+/* Collapsible provenance receipt */
+.mm-receipt {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 8px;
+  font-size: 11.5px;
+}
+.mm-receipt summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 550;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+.mm-receipt summary::-webkit-details-marker { display: none; }
+.mm-receipt summary::before {
+  content: "▸";
+  font-size: 11px;
+  color: var(--emerald);
+  transition: transform 140ms ease;
+}
+.mm-receipt[open] summary::before { transform: rotate(90deg); }
+.mm-receipt-dl {
+  margin: 7px 0 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f3f5ee;
+  border: 1px solid #e0e5d9;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 4px 8px;
+  font-size: 11px;
+}
+.mm-receipt-dl dt { color: var(--muted); }
+.mm-receipt-dl dd { margin: 0; font-family: var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-camera, .mm-node, .mm-curve, .mm-gate-dot { transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="proto-shell">
+  <header class="proto-bar">
+    <div class="proto-brand">
+      <strong>CAPSTONE · 数据导图设计原型</strong>
+      <span class="proto-pill">THEBRAIN PLEX · 合成示例数据</span>
+    </div>
+    <div class="proto-controls">
+      <button type="button" class="proto-btn" id="btnSidebarMode" aria-pressed="true">工作台右栏预览 (540px)</button>
+      <button type="button" class="proto-btn" id="btnFullscreenMode" aria-pressed="false">全屏分栏预览 (宽屏)</button>
+      <button type="button" class="proto-btn is-accent" id="btnSimulateQuery">模拟会话新发现 (+1 站 +2 关系)</button>
+    </div>
+  </header>
+
+  <div class="proto-workspace" id="protoWorkspace">
+    <section class="mock-chat" aria-label="模拟企业对话区">
+      <div>
+        <div class="mock-chat-eyebrow">ENTERPRISE WORKSPACE · 布局上下文示意</div>
+        <h1>华北与冀北电网变电站归属及指标探查</h1>
+      </div>
+      <div class="mock-bubble is-user">请帮我核对 500kV千松坝站 和 张河湾 分别隶属哪级电网，并查看张河湾有哪些可查询的目录量测指标。</div>
+      <div class="mock-bubble is-assistant">
+        已通过已授权数据网关检索业务对象目录与指标清单：<strong>500kV千松坝站</strong> 调度归属 <strong>华北电网 → 冀北电网</strong>，行政区划为河北省承德市丰宁县；<strong>张河湾</strong> 归属石家庄井陉电网，目录包含 4 项量测指标定义。
+        <small>右侧「数据导图」随目录回执自动组织为双一级脑图，高基数设备类型（主变、输电线路）保持目录定义态不刷屏。</small>
+      </div>
+    </section>
+
+    <aside class="resource-panel" aria-label="右侧数据导图工作区">
+      <div class="resource-tabs">
+        <div class="resource-tab-group">
+          <button type="button" class="resource-tab is-active">数据导图</button>
+          <button type="button" class="resource-tab">上下文</button>
+          <button type="button" class="resource-tab">成果</button>
+        </div>
+        <span class="resource-meta" id="panelSummary">本机联调 · 2 维度</span>
+      </div>
+
+      <section class="gateway-map" id="gatewayMap" aria-label="网关目录脑图">
+        <div class="mm-topbar">
+          <nav class="mm-breadcrumbs" id="mmBreadcrumbs" aria-label="当前聚焦路径"></nav>
+          <div class="mm-tools">
+            <div class="mm-search-wrap">
+              <svg class="mm-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input type="search" id="mmSearch" class="mm-search" placeholder="搜索对象、类型或指标…" aria-label="搜索导图节点" autocomplete="off">
+              <button type="button" class="mm-search-clear" id="mmSearchClear" aria-label="清空搜索" hidden>×</button>
+              <div class="mm-search-dropdown" id="mmSearchDropdown" hidden></div>
+            </div>
+            <button type="button" class="mm-icon-btn" id="mmZoomOut" title="缩小" aria-label="缩小画布">−</button>
+            <span class="mm-zoom-label" id="mmZoomLabel">100%</span>
+            <button type="button" class="mm-icon-btn" id="mmZoomIn" title="放大" aria-label="放大画布">+</button>
+            <button type="button" class="mm-icon-btn" id="mmResetView" title="居中聚焦当前节点" aria-label="居中聚焦当前节点">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="mm-body">
+          <div class="mm-stage" id="mmStage">
+            <div class="mm-legend" aria-hidden="true">
+              <span class="mm-legend-item"><i class="mm-legend-line"></i>层级主干</span>
+              <span class="mm-legend-item"><i class="mm-legend-line is-jump"></i>跨维指标</span>
+              <span class="mm-legend-item"><i class="mm-legend-line is-schema"></i>声明关联</span>
+            </div>
+            <div class="mm-arrival-pill" id="mmArrivalPill" hidden>
+              <span class="mm-arrival-dot" aria-hidden="true"></span>
+              <span id="mmArrivalText">发现 +3 项新目录记录</span>
+              <button type="button" id="mmArrivalLocate">点击定位</button>
+            </div>
+            <div class="mm-tooltip" id="mmTooltip" hidden></div>
+            <svg id="mmSvg" role="application" aria-label="数据网关目录脑图画布">
+              <defs>
+                <linearGradient id="grad-root" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#274738"/>
+                  <stop offset="100%" stop-color="#192f25"/>
+                </linearGradient>
+                <linearGradient id="grad-curve-obj" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#285944"/>
+                  <stop offset="100%" stop-color="#7ca08d"/>
+                </linearGradient>
+                <linearGradient id="grad-curve-metric" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#345a7e"/>
+                  <stop offset="100%" stop-color="#7f9fc0"/>
+                </linearGradient>
+                <filter id="shadow-root" x="-15%" y="-25%" width="130%" height="175%">
+                  <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#15261e" flood-opacity="0.18"/>
+                </filter>
+                <filter id="shadow-card" x="-12%" y="-20%" width="124%" height="165%">
+                  <feDropShadow dx="0" dy="2" stdDeviation="3.5" flood-color="#1a2c23" flood-opacity="0.06"/>
+                </filter>
+                <filter id="shadow-hover" x="-15%" y="-25%" width="130%" height="175%">
+                  <feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#1c3c2e" flood-opacity="0.14"/>
+                </filter>
+                <filter id="shadow-focus-obj" x="-18%" y="-30%" width="136%" height="190%">
+                  <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#245b47" flood-opacity="0.20"/>
+                </filter>
+                <filter id="shadow-focus-metric" x="-18%" y="-30%" width="136%" height="190%">
+                  <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#345678" flood-opacity="0.20"/>
+                </filter>
+              </defs>
+              <g class="mm-camera" id="mmCamera">
+                <g id="mmEdgesLayer"></g>
+                <g id="mmNodesLayer"></g>
+              </g>
+            </svg>
+          </div>
+
+          <aside class="mm-inspector" id="mmInspector" aria-label="节点属性检视">
+            <div class="mm-insp-head">
+              <div class="mm-insp-title-block">
+                <div class="mm-insp-kicker" id="inspKicker"></div>
+                <h2 id="inspTitle"></h2>
+              </div>
+              <button type="button" class="mm-insp-close" id="inspClose" aria-label="收起属性面板" title="收起属性面板">×</button>
+            </div>
+            <div class="mm-insp-body" id="inspBody"></div>
+          </aside>
+        </div>
+      </section>
+    </aside>
+  </div>
+</div>
+
+<script>
+(() => {
+  const MAX_VISIBLE_CHILDREN = 6;
+  const MAX_VISIBLE_JUMPS = 5;
+
+  // =========================================================
+  // Realistic Synthetic Sample Dataset (mirrors live 72-item structure + catalog schema)
+  // =========================================================
+  const DATASET = {
+    gateway: {
+      id: 'root:gateway',
+      kind: 'root',
+      label: '本机联调',
+      badge: '在线',
+      sourceLabel: 'SG_DATACENTER · 电网数据网关',
+      environment: 'local-dev (示例原型)',
+      endpoint: '127.0.0.1:18001/mcp',
+    },
+    objectTypes: [
+      {
+        id: 'type:grid',
+        typeCode: 'grid',
+        label: '电网',
+        description: '按国家电网调度管辖层级组织的区域、省级、地市与县级电网。',
+        sourceTable: 'SG_CON_PWRGRID_B',
+        schemaRelations: [
+          { targetId: 'type:grid', label: '上级电网', field: 'PARENT_ID' },
+          { targetId: 'type:substation', label: '下辖变电站', field: 'PG_ID' },
+        ],
+      },
+      {
+        id: 'type:substation',
+        typeCode: 'substation',
+        label: '变电站',
+        description: '各级电压变电站台账，同时具备调度管辖电网与行政区划双口径归属。',
+        sourceTable: 'SG_CON_SUBSTATION_B',
+        schemaRelations: [
+          { targetId: 'type:grid', label: '调度归属', field: 'PG_ID' },
+          { targetId: 'type:transformer', label: '站内主变', field: 'ST_ID' },
+          { targetId: 'type:line', label: '关联线路', field: 'START_ST_ID' },
+        ],
+      },
+      {
+        id: 'type:plant',
+        typeCode: 'plant',
+        label: '水电站与发电厂',
+        description: '常规水电、抽水蓄能及各类发电厂对象与运行量测目录。',
+        sourceTable: 'SG_CON_PLANT_B',
+        schemaRelations: [
+          { targetId: 'type:grid', label: '调度归属', field: 'PG_ID' },
+        ],
+      },
+      {
+        id: 'type:transformer',
+        typeCode: 'transformer',
+        label: '主变',
+        description: '高基数一次设备目录定义（全网数万台）。导图仅呈现模型结构与归属关系，不平铺全量设备台账。',
+        sourceTable: 'SG_DEV_PWRTRANSFM_B',
+        schemaRelations: [
+          { targetId: 'type:substation', label: '所属厂站', field: 'ST_ID' },
+        ],
+        schemaHighlights: '额定容量 · 电压等级 · 绕组结构 · 投运状态',
+      },
+      {
+        id: 'type:line',
+        typeCode: 'line',
+        label: '输电线路',
+        description: '高基数输电通道目录定义。通过声明关系连接起止厂站与管辖电网，按需查询具体线路。',
+        sourceTable: 'SG_DEV_ACLINE_B',
+        schemaRelations: [
+          { targetId: 'type:substation', label: '起止厂站', field: 'START_ST_ID / END_ST_ID' },
+          { targetId: 'type:grid', label: '所属电网', field: 'PG_ID' },
+        ],
+        schemaHighlights: '电压等级 · 线路长度 · 限额参数 · 所属通道',
+      },
+    ],
+    objects: [
+      { id: 'obj:g_huabei', typeCode: 'grid', label: '华北电网', code: '010101', tag: '区域网', parentId: null, observedAt: '2026-12-03T22:21:41Z',
+        attributes: { 层级: '区域电网', 管辖范围: '京津唐、冀北、河北、山西、山东、蒙西' },
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_00_nnt3GyEbP5Wv', time: '22:21:41', sha: '8a4e91f2c0b74d12a6f9e3015c8b22e4' } },
+      { id: 'obj:g_jibei', typeCode: 'grid', label: '冀北电网', code: '010104', tag: '省网', parentId: 'obj:g_huabei', parentRelation: 'parent_grid', observedAt: '2026-12-03T23:12:36Z',
+        attributes: { 层级: '省级电网', 上级电网: '华北电网', 调度口径: '国网冀北电力' },
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_00_yvrxNHnHBbns', time: '23:12:36', sha: '3d91b4c2e8a015fa7204c9d8b3e1a052', table: 'SG_CON_PWRGRID_B', field: 'PARENT_ID' } },
+      { id: 'obj:g_zjk', typeCode: 'grid', label: '冀北张家口电网', code: '01010402', tag: '地市网', parentId: 'obj:g_jibei', parentRelation: 'parent_grid', observedAt: '2026-12-03T22:21:23Z',
+        attributes: { 层级: '地市电网', 上级电网: '冀北电网' },
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_00_XFTzlPoOyVDO', time: '22:21:23', sha: 'c702d1a89f4e1130b8d7e54491ac2f18', table: 'SG_CON_PWRGRID_B', field: 'PARENT_ID' } },
+      { id: 'obj:g_hebei', typeCode: 'grid', label: '河北电网', code: '010105', tag: '省网', parentId: 'obj:g_huabei', parentRelation: 'parent_grid', observedAt: '2026-12-03T18:29:43Z',
+        attributes: { 层级: '省级电网', 上级电网: '华北电网' },
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_01_IbxbzQdpJbLK', time: '18:29:43', sha: 'f420a1b80e3199c7d62a4b88510f7c91' } },
+      { id: 'obj:g_jingxing', typeCode: 'grid', label: '石家庄井陉电网', code: '01010511', tag: '县级网', parentId: 'obj:g_hebei', parentRelation: 'parent_grid', observedAt: '2026-12-03T13:23:16Z',
+        attributes: { 层级: '县级电网', 所属省网: '河北电网' },
+        receipt: { tool: 'data_gateway_get_power_resource', callId: 'call_00_4OK1IJj0C2Cj', time: '13:23:16', sha: '19ab55c872de4301f8a2c4490d11b3e7' } },
+      { id: 'obj:g_xibei', typeCode: 'grid', label: '西北电网', code: '010401', tag: '区域网', parentId: null, observedAt: '2026-12-03T22:21:41Z',
+        attributes: { 层级: '区域电网' },
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_01_fzwJh0ORNFsq', time: '22:21:41', sha: '5a89d3c01e47b82210fa94e7c6d31280' } },
+      { id: 'obj:g_xinjiang', typeCode: 'grid', label: '新疆电网', code: '010405', tag: '省网', parentId: 'obj:g_xibei', parentRelation: 'parent_grid', observedAt: '2026-12-03T22:21:41Z',
+        attributes: { 层级: '省级电网', 上级电网: '西北电网' },
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_01_fzwJh0ORNFsq', time: '22:21:41', sha: '5a89d3c01e47b82210fa94e7c6d31280', table: 'SG_CON_PWRGRID_B', field: 'PARENT_ID' } },
+      { id: 'obj:g_beijing', typeCode: 'grid', label: '北京电网', code: '010102', tag: '省网', parentId: 'obj:g_huabei', parentRelation: 'parent_grid', observedAt: '2026-12-03T13:32:10Z',
+        attributes: { 层级: '省级电网' },
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_01_NzYoHszdY5Df', time: '13:32:10', sha: 'a218c9034b65f712d8e4019a5bc77420' } },
+      { id: 'obj:g_tianjin', typeCode: 'grid', label: '天津电网', code: '010103', tag: '省网', parentId: 'obj:g_huabei', parentRelation: 'parent_grid', observedAt: '2026-12-03T13:35:22Z',
+        attributes: { 层级: '省级电网' },
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_00_Hm9hmky6CcEb', time: '13:35:22', sha: '67b4d902e3a1c5884f209c1e7ab30051' } },
+
+      // Substations (2 rich linked + 19 candidate substations to demonstrate +15 folding)
+      { id: 'obj:s_qsb', typeCode: 'substation', label: '500kV千松坝站', code: '0111040089', tag: '500kV', parentId: null, observedAt: '2026-12-03T23:12:36Z',
+        attributes: { 电压等级: '500kV', 调度归属: '冀北电网', 行政区划: '河北省承德市丰宁满族自治县', 行政编码: '130826' },
+        relations: [{ targetId: 'obj:g_jibei', relation: '调度归属', field: 'PG_ID', table: 'SG_CON_SUBSTATION_B' }],
+        metricIds: ['met:p_active', 'met:q_reactive', 'met:bus_v'],
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_00_yvrxNHnHBbns', time: '23:12:36', sha: '9b12f308c4e761a209d5e81f4c3a27d9', table: 'SG_CON_SUBSTATION_B', field: 'PG_ID' } },
+      { id: 'obj:s_bty', typeCode: 'substation', label: '500kV白土窑变电站', code: '0111040112', tag: '500kV', parentId: null, observedAt: '2026-12-03T22:21:06Z',
+        attributes: { 电压等级: '500kV', 调度归属: '冀北张家口电网', 行政区划: '河北省张家口市' },
+        relations: [{ targetId: 'obj:g_zjk', relation: '调度归属', field: 'PG_ID', table: 'SG_CON_SUBSTATION_B' }],
+        metricIds: ['met:p_active', 'met:bus_v'],
+        receipt: { tool: 'data_gateway_get_business_object', callId: 'call_00_PSZOOkT3TTxa', time: '22:21:06', sha: 'e174c890b2a54d1183f6c920a5d73e41', table: 'SG_CON_SUBSTATION_B', field: 'PG_ID' } },
+      { id: 'obj:s_qs500', typeCode: 'substation', label: '青山500kV变电站', code: '0111080201', tag: '500kV', parentId: null, observedAt: '2026-12-03T23:45:21Z',
+        attributes: { 电压等级: '500kV', 来源: '目录模糊检索候选' },
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_00_c74DT8wZoTYI', time: '23:45:21', sha: '44c8e201f9b73a56d021e8a4c9f710b3' } },
+      ...[
+        ['qs01', '青山站(220kV)', '220kV'], ['qs02', '包头.青山变', '220kV'], ['qs03', '小青山变电站', '110kV'],
+        ['qs04', '吉林城郊青山变电站', '220kV'], ['qs05', '三青山变电站', '110kV'], ['qs06', '大青山站', '220kV'],
+        ['qs07', '110kV青山变', '110kV'], ['qs08', '青山沟变', '110kV'], ['qs09', '青山二次站', '66kV'],
+        ['qs10', '青山泉变', '110kV'], ['qs11', '青山变电站（南）', '110kV'], ['qs12', '青山变电站（北）', '110kV'],
+        ['qs13', '青山牵引变', '220kV'], ['qs14', '青山开关站', '110kV'], ['qs15', '青山新能源汇集站', '220kV'],
+        ['qs16', '青山矿区变', '110kV'], ['qs17', '青山工业园变', '110kV'], ['qs18', '青山湖变电站', '220kV'],
+      ].map(([suffix, name, kv], idx) => ({
+        id: 'obj:s_' + suffix,
+        typeCode: 'substation',
+        label: name,
+        code: '011199' + String(idx + 10).padStart(4, '0'),
+        tag: kv,
+        parentId: null,
+        observedAt: '2026-12-03T23:45:13Z',
+        attributes: { 电压等级: kv, 来源: '目录模糊检索候选（尚未展开详情）' },
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_01_96C4Sv6xV7bG', time: '23:45:13', sha: '71f3b28e0a4c951d62e840b1f7c3a902' },
+      })),
+
+      // Hydro Plants
+      { id: 'obj:p_zhw', typeCode: 'plant', label: '张河湾', code: '0113050019', tag: '抽水蓄能', parentId: null, observedAt: '2026-12-03T13:23:16Z',
+        attributes: { 类型: '抽水蓄能电站', 调度归属: '石家庄井陉电网', 已绑目录指标: '4 项' },
+        relations: [{ targetId: 'obj:g_jingxing', relation: '调度归属', field: 'PG_ID', table: 'SG_CON_PLANT_B' }],
+        metricIds: ['met:freq', 'met:temp', 'met:rh', 'met:press'],
+        receipt: { tool: 'data_gateway_get_power_resource', callId: 'call_00_4OK1IJj0C2Cj', time: '13:23:16', sha: '19ab55c872de4301f8a2c4490d11b3e7', table: 'SG_CON_PLANT_B', field: 'PG_ID' } },
+      { id: 'obj:p_zhw_dam', typeCode: 'plant', label: '井陉张河湾坝后水电站', code: '0113050020', tag: '水电', parentId: null, observedAt: '2026-12-03T13:23:11Z',
+        attributes: { 类型: '常规水电站', 区域: '石家庄井陉' },
+        relations: [{ targetId: 'obj:g_jingxing', relation: '调度归属', field: 'PG_ID', table: 'SG_CON_PLANT_B' }],
+        metricIds: ['met:p_active'],
+        receipt: { tool: 'data_gateway_find_business_objects', callId: 'call_00_ET_g6iUxMMU5', time: '13:23:11', sha: '0d82e41f7b3a916c5e20a7d4c8f1139b' } },
+    ],
+    metricGroups: [
+      { id: 'mgrp:power', code: 'power_ops', label: '厂站运行量测', description: '变电站与发电厂电气运行核心量测定义。' },
+      { id: 'mgrp:env', code: 'env_state', label: '环境与状态量测', description: '厂站环境气象及设备工况监测指标定义。' },
+    ],
+    metrics: [
+      { id: 'met:p_active', groupId: 'mgrp:power', label: '有功功率', unit: 'MW', objType: 'substation / plant', code: '11032001', observedAt: '2026-12-03T23:12:36Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '23:12:36', sha: 'a710c2f48e39b6120d5e481a9f3c72b0' } },
+      { id: 'met:q_reactive', groupId: 'mgrp:power', label: '无功功率', unit: 'MVar', objType: 'substation / plant', code: '11032002', observedAt: '2026-12-03T23:12:36Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '23:12:36', sha: 'a710c2f48e39b6120d5e481a9f3c72b0' } },
+      { id: 'met:bus_v', groupId: 'mgrp:power', label: '母线电压', unit: 'kV', objType: 'substation', code: '11031008', observedAt: '2026-12-03T23:12:36Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '23:12:36', sha: 'a710c2f48e39b6120d5e481a9f3c72b0' } },
+      { id: 'met:freq', groupId: 'mgrp:power', label: '储能电站频率', unit: 'Hz', objType: 'plant', code: '11039001', observedAt: '2026-12-03T13:23:16Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '13:23:16', sha: 'd205f8c14b9e703a1c64e2f809b31a5d' } },
+      { id: 'met:temp', groupId: 'mgrp:env', label: '温度(T)', unit: '℃', objType: 'plant', code: '21010001', observedAt: '2026-12-03T13:23:16Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '13:23:16', sha: 'd205f8c14b9e703a1c64e2f809b31a5d' } },
+      { id: 'met:rh', groupId: 'mgrp:env', label: '相对湿度(Rh)', unit: '%', objType: 'plant', code: '21010002', observedAt: '2026-12-03T13:23:16Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '13:23:16', sha: 'd205f8c14b9e703a1c64e2f809b31a5d' } },
+      { id: 'met:press', groupId: 'mgrp:env', label: '压力(PRESS)', unit: 'kPa', objType: 'plant', code: '21010003', observedAt: '2026-12-03T13:23:16Z',
+        receipt: { tool: 'data_gateway_list_object_metrics', callId: 'call_01_1Sbo4jeUA1ZW', time: '13:23:16', sha: 'd205f8c14b9e703a1c64e2f809b31a5d' } },
+    ],
+  };
+
+  // =========================================================
+  // State
+  // =========================================================
+  const state = {
+    focusedId: 'hub:objects',
+    inspectorOpen: true,
+    inspectorFilterOpenFor: null,
+    overflowQuery: '',
+    manualCollapsed: new Set(),
+    manualExpanded: new Set(['root:gateway', 'hub:objects']),
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    userPanned: false,
+    simulatedAdded: false,
+    pendingLocateId: null,
+  };
+
+  // Build normalized lookup index from DATASET
+  function buildIndex() {
+    const nodes = new Map();
+    const childrenMap = new Map();
+    const parentMap = new Map();
+    const jumpsMap = new Map();
+
+    const addNode = (node) => {
+      nodes.set(node.id, node);
+      if (!childrenMap.has(node.id)) childrenMap.set(node.id, []);
+      if (!jumpsMap.has(node.id)) jumpsMap.set(node.id, []);
+    };
+    const linkParent = (pid, cid) => {
+      if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+      childrenMap.get(pid).push(cid);
+      parentMap.set(cid, pid);
+    };
+    const addJump = (fromId, targetId, relation, style) => {
+      if (!jumpsMap.has(fromId)) jumpsMap.set(fromId, []);
+      const list = jumpsMap.get(fromId);
+      if (!list.some((j) => j.targetId === targetId && j.relation === relation)) {
+        list.push({ targetId, relation, style });
+      }
+    };
+
+    // Level 0: Root
+    addNode({
+      id: DATASET.gateway.id,
+      kind: 'root',
+      dimension: 'root',
+      label: DATASET.gateway.label,
+      badge: DATASET.gateway.badge,
+      meta: DATASET.gateway,
+    });
+
+    // Level 1: Two Orthogonal Hubs
+    addNode({
+      id: 'hub:objects',
+      kind: 'hub',
+      dimension: 'object',
+      label: '业务对象目录',
+      badge: `${DATASET.objectTypes.length} 类`,
+      description: '以业务对象类型为骨架、按上下级关系分层收敛的网关实体目录。高基数设备保持目录定义态，不平铺全量台账。',
+    });
+    addNode({
+      id: 'hub:metrics',
+      kind: 'hub',
+      dimension: 'metric',
+      label: '量测指标目录',
+      badge: `${DATASET.metrics.length} 项`,
+      description: '与业务对象正交的量测定义体系。聚焦具体对象或指标时通过侧向弧线（Jump）按需联动。',
+    });
+    linkParent('root:gateway', 'hub:objects');
+    linkParent('root:gateway', 'hub:metrics');
+
+    // Level 2: Object Types
+    const objectsByType = new Map();
+    for (const o of DATASET.objects) {
+      if (!objectsByType.has(o.typeCode)) objectsByType.set(o.typeCode, []);
+      objectsByType.get(o.typeCode).push(o);
+    }
+
+    for (const t of DATASET.objectTypes) {
+      const count = (objectsByType.get(t.typeCode) || []).length;
+      addNode({
+        id: t.id,
+        kind: 'object_type',
+        dimension: 'object',
+        typeCode: t.typeCode,
+        label: t.label,
+        badge: count > 0 ? String(count) : '目录定义',
+        exploredCount: count,
+        meta: t,
+      });
+      linkParent('hub:objects', t.id);
+    }
+
+    // Schema relations between Object Types (Jump links)
+    for (const t of DATASET.objectTypes) {
+      for (const rel of t.schemaRelations || []) {
+        if (rel.targetId !== t.id) {
+          addJump(t.id, rel.targetId, rel.label, 'schema');
+        }
+      }
+    }
+
+    // Level 3+: Concrete Business Objects (acyclic hierarchy within same type, cross-type as Jump)
+    const objById = new Map(DATASET.objects.map((o) => [o.id, o]));
+    for (const o of DATASET.objects) {
+      addNode({
+        id: o.id,
+        kind: 'object',
+        dimension: 'object',
+        typeCode: o.typeCode,
+        label: o.label,
+        badge: o.tag || '',
+        code: o.code,
+        observedAt: o.observedAt,
+        meta: o,
+      });
+    }
+    for (const o of DATASET.objects) {
+      const parentObj = o.parentId ? objById.get(o.parentId) : null;
+      if (parentObj && parentObj.typeCode === o.typeCode) {
+        linkParent(parentObj.id, o.id);
+      } else {
+        linkParent('type:' + o.typeCode, o.id);
+      }
+      for (const rel of o.relations || []) {
+        addJump(o.id, rel.targetId, rel.relation, 'schema');
+        addJump(rel.targetId, o.id, '下辖对象', 'schema');
+      }
+    }
+
+    // Level 2 & 3: Metric Categories & Metrics
+    for (const g of DATASET.metricGroups) {
+      const members = DATASET.metrics.filter((m) => m.groupId === g.id);
+      addNode({
+        id: g.id,
+        kind: 'metric_group',
+        dimension: 'metric',
+        label: g.label,
+        badge: String(members.length),
+        meta: g,
+      });
+      linkParent('hub:metrics', g.id);
+    }
+    for (const m of DATASET.metrics) {
+      addNode({
+        id: m.id,
+        kind: 'metric',
+        dimension: 'metric',
+        label: m.label,
+        badge: m.unit,
+        code: m.code,
+        observedAt: m.observedAt,
+        meta: m,
+      });
+      linkParent(m.groupId, m.id);
+    }
+
+    // Bidirectional Object <-> Metric Jump links
+    for (const o of DATASET.objects) {
+      for (const mid of o.metricIds || []) {
+        if (nodes.has(mid)) {
+          addJump(o.id, mid, '目录指标', 'metric');
+          addJump(mid, o.id, '适用对象', 'metric');
+        }
+      }
+    }
+
+    return { nodes, childrenMap, parentMap, jumpsMap };
+  }
+
+  function getAncestors(id, parentMap) {
+    const chain = [];
+    const seen = new Set();
+    let cur = id;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      chain.unshift(cur);
+      cur = parentMap.get(cur);
+    }
+    return chain;
+  }
+
+  function measureLabelUnits(text) {
+    let px = 0;
+    for (const ch of String(text || '')) {
+      px += /[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 13 : 7.5;
+    }
+    return px;
+  }
+
+  function computeNodeSize(node) {
+    const labelW = measureLabelUnits(node.label);
+    const badgeW = node.badge ? measureLabelUnits(node.badge) + 18 : 0;
+    if (node.kind === 'root') return { w: Math.max(138, Math.min(220, labelW + badgeW + 58)), h: 44, rx: 12 };
+    if (node.kind === 'hub') return { w: Math.max(154, Math.min(220, labelW + badgeW + 52)), h: 40, rx: 10 };
+    if (node.kind === 'object_type' || node.kind === 'metric_group') {
+      return { w: Math.max(136, Math.min(224, labelW + badgeW + 46)), h: 36, rx: 9 };
+    }
+    if (node.kind === 'overflow') return { w: Math.max(136, Math.min(210, labelW + 36)), h: 30, rx: 15 };
+    return { w: Math.max(122, Math.min(232, labelW + badgeW + 44)), h: 34, rx: 17 };
+  }
+
+  // =========================================================
+  // Deterministic Tidy Plex Layout + Guaranteed Zero-Overlap Jump Wing
+  // =========================================================
+  function computeLayout(index) {
+    const { nodes, childrenMap, parentMap, jumpsMap } = index;
+    const focusChain = getAncestors(state.focusedId, parentMap);
+    const focusSet = new Set(focusChain);
+
+    const isExpanded = (id, depth) => {
+      const kids = childrenMap.get(id) || [];
+      if (!kids.length) return false;
+      if (state.manualCollapsed.has(id)) return false;
+      if (id === 'root:gateway') return true;
+      if (focusSet.has(id)) return true;
+      if (state.manualExpanded.has(id) && depth <= 1) return true;
+      return false;
+    };
+
+    const rankChildren = (parentId) => {
+      const kids = [...(childrenMap.get(parentId) || [])];
+      kids.sort((aId, bId) => {
+        const aFocus = focusSet.has(aId) ? 0 : 1;
+        const bFocus = focusSet.has(bId) ? 0 : 1;
+        if (aFocus !== bFocus) return aFocus - bFocus;
+        const aRich = ((childrenMap.get(aId) || []).length + (jumpsMap.get(aId) || []).length) > 0 ? 0 : 1;
+        const bRich = ((childrenMap.get(bId) || []).length + (jumpsMap.get(bId) || []).length) > 0 ? 0 : 1;
+        if (aRich !== bRich) return aRich - bRich;
+        const aObs = nodes.get(aId)?.observedAt || '';
+        const bObs = nodes.get(bId)?.observedAt || '';
+        if (aObs !== bObs) return bObs.localeCompare(aObs);
+        return (nodes.get(aId)?.label || '').localeCompare(nodes.get(bId)?.label || '', 'zh-CN');
+      });
+      return kids;
+    };
+
+    // Build visible tree structure
+    function buildTree(id, depth) {
+      const base = nodes.get(id);
+      const size = computeNodeSize(base);
+      const allKids = rankChildren(id);
+      const expanded = isExpanded(id, depth);
+      const visibleChildren = [];
+      let overflowCount = 0;
+
+      if (expanded && allKids.length) {
+        const shown = allKids.slice(0, MAX_VISIBLE_CHILDREN);
+        overflowCount = Math.max(0, allKids.length - shown.length);
+        for (const cid of shown) visibleChildren.push(buildTree(cid, depth + 1));
+        if (overflowCount > 0) {
+          const ovNode = {
+            id: `overflow:${id}`,
+            kind: 'overflow',
+            dimension: base.dimension,
+            parentId: id,
+            label: `+${overflowCount} 更多 · 点击筛选`,
+            badge: '',
+            overflowCount,
+          };
+          const ovSize = computeNodeSize(ovNode);
+          visibleChildren.push({
+            id: ovNode.id,
+            node: ovNode,
+            depth: depth + 1,
+            ...ovSize,
+            children: [],
+            totalChildren: 0,
+            expanded: false,
+            jumpCount: 0,
+          });
+        }
+      }
+
+      return {
+        id,
+        node: base,
+        depth,
+        ...size,
+        children: visibleChildren,
+        totalChildren: allKids.length,
+        expanded,
+        jumpCount: (jumpsMap.get(id) || []).length,
+      };
+    }
+
+    const rootTree = buildTree('root:gateway', 0);
+
+    // Prepare Jump Wing items for the focused node ONLY
+    const rawJumps = jumpsMap.get(state.focusedId) || [];
+    const jumpItems = rawJumps.slice(0, MAX_VISIBLE_JUMPS).map((j) => {
+      const target = nodes.get(j.targetId);
+      const size = computeNodeSize(target);
+      return { ...j, target, ...size };
+    });
+    const jumpOverflow = Math.max(0, rawJumps.length - jumpItems.length);
+    const jumpWingHeight = jumpItems.length
+      ? 34 + jumpItems.reduce((sum, item) => sum + item.h + 10, 0) + (jumpOverflow ? 32 : 0)
+      : 0;
+
+    // Column X coordinates based on max width at each depth
+    const colMaxW = new Map();
+    function measureCols(t) {
+      colMaxW.set(t.depth, Math.max(colMaxW.get(t.depth) || 0, t.w));
+      for (const c of t.children) measureCols(c);
+    }
+    measureCols(rootTree);
+
+    const colX = new Map();
+    const depths = [...colMaxW.keys()].sort((a, b) => a - b);
+    for (const d of depths) {
+      if (d === 0) colX.set(0, 0);
+      else colX.set(d, colX.get(d - 1) + colMaxW.get(d - 1) / 2 + 76 + colMaxW.get(d) / 2);
+    }
+
+    // Bottom-up subtree height (reserves safe vertical clearance for focused node's Jump Wing!)
+    const ROW_GAP = 22;
+    const GROUP_GAP = 30;
+    const jumpWingTotalH = jumpItems.length
+      ? 36 + jumpItems.reduce((sum, item, idx) => sum + item.h + (idx > 0 ? 12 : 0), 0) + 12
+      : 0;
+    function measureSubtree(t) {
+      if (!t.children.length) {
+        t.treeH = t.h;
+      } else {
+        let sum = 0;
+        t.children.forEach((c, idx) => {
+          measureSubtree(c);
+          sum += c.subH;
+          if (idx > 0) sum += t.depth === 0 ? GROUP_GAP : ROW_GAP;
+        });
+        t.treeH = Math.max(t.h, sum);
+      }
+      t.extraJumpH = (t.id === state.focusedId && jumpWingTotalH > 0) ? jumpWingTotalH : 0;
+      t.subH = t.treeH + t.extraJumpH;
+    }
+    measureSubtree(rootTree);
+
+    // Top-down Y placement
+    const placedNodes = [];
+    const placedMap = new Map();
+    const hierarchyEdges = [];
+
+    function placeTree(t, topY) {
+      const x = colX.get(t.depth);
+      let y;
+      let childrenBottom = topY;
+      if (!t.children.length) {
+        y = topY + t.h / 2;
+        childrenBottom = topY + t.h;
+      } else {
+        let cursorY = topY;
+        const childCenters = [];
+        t.children.forEach((c, idx) => {
+          if (idx > 0) cursorY += t.depth === 0 ? GROUP_GAP : ROW_GAP;
+          placeTree(c, cursorY);
+          childCenters.push(c.y);
+          cursorY += c.subH;
+        });
+        y = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
+        childrenBottom = cursorY;
+      }
+      t.x = x;
+      t.y = y;
+      t.subtreeBottom = Math.max(y + t.h / 2, childrenBottom);
+      const onLineage = focusSet.has(t.id);
+      const isFocused = t.id === state.focusedId;
+      const isDirectChild = t.node.kind === 'overflow'
+        ? t.node.parentId === state.focusedId
+        : parentMap.get(t.id) === state.focusedId;
+      const item = {
+        ...t,
+        onLineage,
+        isFocused,
+        isDirectChild,
+        isJump: false,
+      };
+      placedNodes.push(item);
+      placedMap.set(t.id, item);
+
+      for (const c of t.children) {
+        hierarchyEdges.push({
+          from: item,
+          to: placedMap.get(c.id),
+          onLineage: onLineage && focusSet.has(c.id),
+          fromFocus: isFocused,
+          dimension: c.node.dimension,
+        });
+      }
+    }
+    placeTree(rootTree, -rootTree.subH / 2);
+
+    // Place Jump Wing strictly below focused node's subtreeBottom and offset RIGHT of anchorX
+    // so sweeping cubic Bézier curves NEVER cross any card or label!
+    const jumpEdges = [];
+    const jumpGroupLabels = [];
+    const focusedPlaced = placedMap.get(state.focusedId);
+    if (focusedPlaced && jumpItems.length) {
+      const anchorX = focusedPlaced.x - Math.min(28, focusedPlaced.w * 0.16);
+      const anchorY = focusedPlaced.y + focusedPlaced.h / 2;
+      let cursorY = focusedPlaced.subtreeBottom + 28;
+      const shelfLeft = anchorX + 46;
+
+      jumpGroupLabels.push({
+        x: shelfLeft,
+        y: cursorY - 10,
+        text: `跨维关联（${jumpItems.length}）`,
+      });
+
+      for (const j of jumpItems) {
+        const jx = shelfLeft + j.w / 2;
+        const jy = cursorY + j.h / 2;
+        const jumpNode = {
+          id: `jump:${j.targetId}`,
+          targetId: j.targetId,
+          node: j.target,
+          x: jx,
+          y: jy,
+          w: j.w,
+          h: j.h,
+          rx: j.rx,
+          isJump: true,
+          jumpStyle: j.style,
+          jumpRelation: j.relation,
+          isFocused: false,
+          onLineage: false,
+          totalChildren: 0,
+          expanded: false,
+          jumpCount: 0,
+        };
+        placedNodes.push(jumpNode);
+        jumpEdges.push({
+          fromX: anchorX,
+          fromY: anchorY,
+          toX: shelfLeft,
+          toY: jy,
+          relation: j.relation,
+          style: j.style,
+        });
+        cursorY += j.h + 12;
+      }
+    }
+
+    return { placedNodes, placedMap, hierarchyEdges, jumpEdges, jumpGroupLabels, focusChain };
+  }
+
+  // =========================================================
+  // Vector Icons (pure SVG paths, zero emoji)
+  // =========================================================
+  function nodeIconPath(node) {
+    switch (node.kind) {
+      case 'root':
+        return '<ellipse cx="0" cy="-3.5" rx="5.5" ry="2.2"/><path d="M-5.5-3.5v7c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2v-7"/><path d="M-5.5 0c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2"/>';
+      case 'hub':
+        return node.dimension === 'metric'
+          ? '<path d="M-6 2.5h2.4l1.8-6 2.6 8 1.8-4.5H6"/>'
+          : '<path d="M0-5.8 5.8-2.6 0 .6-5.8-2.6Z"/><path d="M-5.8 1.2 0 4.4 5.8 1.2"/>';
+      case 'object_type':
+        return '<rect x="-5" y="-5" width="4.2" height="4.2" rx="1"/><rect x=".8" y="-5" width="4.2" height="4.2" rx="1"/><rect x="-5" y=".8" width="4.2" height="4.2" rx="1"/><rect x=".8" y=".8" width="4.2" height="4.2" rx="1"/>';
+      case 'metric_group':
+        return '<path d="M-5 4V0M0 4v-7M5 4v-4.5"/>';
+      case 'metric':
+        return '<path d="M-5.5 1.5h2l1.5-4.5 2 6.5 1.5-3.5h2"/>';
+      case 'overflow':
+        return '<circle cx="-4" cy="0" r="1.2" fill="currentColor" stroke="none"/><circle cx="0" cy="0" r="1.2" fill="currentColor" stroke="none"/><circle cx="4" cy="0" r="1.2" fill="currentColor" stroke="none"/>';
+      default:
+        return '<circle cx="0" cy="0" r="3.6"/>';
+    }
+  }
+
+  // =========================================================
+  // Rendering
+  // =========================================================
+  const svgEl = document.getElementById('mmSvg');
+  const stageEl = document.getElementById('mmStage');
+  const cameraEl = document.getElementById('mmCamera');
+  const edgesLayer = document.getElementById('mmEdgesLayer');
+  const nodesLayer = document.getElementById('mmNodesLayer');
+  const breadcrumbsEl = document.getElementById('mmBreadcrumbs');
+  const inspectorEl = document.getElementById('mmInspector');
+  const inspKickerEl = document.getElementById('inspKicker');
+  const inspTitleEl = document.getElementById('inspTitle');
+  const inspBodyEl = document.getElementById('inspBody');
+  const tooltipEl = document.getElementById('mmTooltip');
+  const zoomLabelEl = document.getElementById('mmZoomLabel');
+  const searchInput = document.getElementById('mmSearch');
+  const searchClear = document.getElementById('mmSearchClear');
+  const searchDropdown = document.getElementById('mmSearchDropdown');
+  const arrivalPill = document.getElementById('mmArrivalPill');
+  const arrivalText = document.getElementById('mmArrivalText');
+  const panelSummary = document.getElementById('panelSummary');
+
+  let currentIndex = buildIndex();
+  let currentLayout = null;
+  let stageSize = { w: 540, h: 720 };
+
+  function escapeHtml(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function applyCamera() {
+    const cx = stageSize.w / 2 + state.pan.x;
+    const cy = stageSize.h / 2 + state.pan.y;
+    cameraEl.setAttribute('transform', `translate(${cx.toFixed(1)} ${cy.toFixed(1)}) scale(${state.zoom.toFixed(3)})`);
+    zoomLabelEl.textContent = Math.round(state.zoom * 100) + '%';
+  }
+
+  function centerOnFocus(layout) {
+    const focused = layout.placedMap.get(state.focusedId);
+    if (!focused) return;
+
+    // Collect the focus neighborhood: focused + parent + visible children + jump wing
+    const cluster = [focused];
+    const pId = currentIndex.parentMap.get(state.focusedId);
+    if (pId && layout.placedMap.has(pId)) cluster.push(layout.placedMap.get(pId));
+    for (const c of focused.children || []) {
+      const cp = layout.placedMap.get(c.id);
+      if (cp) cluster.push(cp);
+    }
+    for (const n of layout.placedNodes) {
+      if (n.isJump) cluster.push(n);
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const item of cluster) {
+      minX = Math.min(minX, item.x - item.w / 2);
+      maxX = Math.max(maxX, item.x + item.w / 2);
+      minY = Math.min(minY, item.y - item.h / 2);
+      maxY = Math.max(maxY, item.y + item.h / 2);
+    }
+
+    const gwWidth = document.getElementById('gatewayMap').getBoundingClientRect().width;
+    const isNarrowFloating = state.inspectorOpen && gwWidth < 880;
+    const inspH = isNarrowFloating ? Math.min(inspectorEl.getBoundingClientRect().height || 228, stageSize.h * 0.46) : 0;
+    const topSafe = 44;
+    const usableW = Math.max(240, stageSize.w - 36);
+    const usableH = Math.max(180, stageSize.h - inspH - topSafe - 24);
+
+    const clusterW = Math.max(120, maxX - minX);
+    const clusterH = Math.max(80, maxY - minY);
+    const fitZoom = Math.min(1.0, usableW / (clusterW + 24), usableH / (clusterH + 24));
+    state.zoom = Math.max(0.64, Math.min(1.0, fitZoom));
+
+    const targetCenterX = (minX + maxX) / 2;
+    const targetCenterY = (minY + maxY) / 2;
+    const desiredScreenYOffset = isNarrowFloating ? -(inspH / 2) + 10 : 8;
+
+    state.pan.x = -targetCenterX * state.zoom;
+    state.pan.y = -targetCenterY * state.zoom + desiredScreenYOffset;
+    applyCamera();
+  }
+
+  function renderBreadcrumbs(focusChain) {
+    breadcrumbsEl.innerHTML = focusChain.map((id, idx) => {
+      const n = currentIndex.nodes.get(id);
+      const isLast = idx === focusChain.length - 1;
+      return `${idx > 0 ? '<span class="mm-crumb-sep" aria-hidden="true">›</span>' : ''}<button type="button" class="mm-crumb${isLast ? ' is-current' : ''}" data-crumb="${escapeHtml(id)}" title="${escapeHtml(n.label)}">${escapeHtml(n.label)}</button>`;
+    }).join('');
+  }
+
+  function renderInspector(index) {
+    if (!state.inspectorOpen) {
+      inspectorEl.hidden = true;
+      return;
+    }
+    inspectorEl.hidden = false;
+    const n = index.nodes.get(state.focusedId);
+    if (!n) return;
+
+    const kindMeta = {
+      root: { label: '数据网关实例', cls: 'is-root' },
+      hub: { label: n.dimension === 'metric' ? '测量维度目录' : '实体维度目录', cls: n.dimension === 'metric' ? 'is-metric' : '' },
+      object_type: { label: '业务对象类型', cls: '' },
+      object: { label: (DATASET.objectTypes.find((t) => t.typeCode === n.typeCode)?.label || '业务对象'), cls: '' },
+      metric_group: { label: '量测指标分类', cls: 'is-metric' },
+      metric: { label: '量测指标定义', cls: 'is-metric' },
+    }[n.kind] || { label: '目录节点', cls: '' };
+
+    inspKickerEl.className = `mm-insp-kicker ${kindMeta.cls}`;
+    inspKickerEl.innerHTML = `<span>${escapeHtml(kindMeta.label)}</span>${n.code ? `<code>${escapeHtml(n.code)}</code>` : ''}`;
+    inspTitleEl.textContent = n.label;
+
+    const parts = [];
+
+    // 1. Node-type-specific Business Attributes
+    if (n.kind === 'root') {
+      parts.push(`<dl class="mm-kv-grid">
+        <div class="mm-kv"><dt>连接状态</dt><dd>在线可用</dd></div>
+        <div class="mm-kv"><dt>运行环境</dt><dd>${escapeHtml(n.meta.environment)}</dd></div>
+        <div class="mm-kv is-wide"><dt>数据源标识</dt><dd>${escapeHtml(n.meta.sourceLabel)}</dd></div>
+        <div class="mm-kv"><dt>对象类型</dt><dd>${DATASET.objectTypes.length} 类（已探 ${DATASET.objects.length} 实例）</dd></div>
+        <div class="mm-kv"><dt>指标目录</dt><dd>${DATASET.metrics.length} 项定义</dd></div>
+      </dl>`);
+    } else if (n.kind === 'hub') {
+      const kids = index.childrenMap.get(n.id) || [];
+      parts.push(`<div class="mm-note-banner${n.dimension === 'object' ? ' is-schema' : ''}">${escapeHtml(n.description)}</div>`);
+      parts.push(`<dl class="mm-kv-grid">
+        <div class="mm-kv"><dt>下辖分类</dt><dd>${kids.length} 类</dd></div>
+        <div class="mm-kv"><dt>同屏展示策略</dt><dd>上限 ${MAX_VISIBLE_CHILDREN} 项 + 筛选</dd></div>
+      </dl>`);
+    } else if (n.kind === 'object_type') {
+      const t = n.meta;
+      parts.push(`<dl class="mm-kv-grid">
+        <div class="mm-kv"><dt>类型编码</dt><dd class="is-mono">${escapeHtml(t.typeCode)}</dd></div>
+        <div class="mm-kv"><dt>已探索样本</dt><dd>${n.exploredCount > 0 ? `${n.exploredCount} 个` : '0（仅目录定义）'}</dd></div>
+        <div class="mm-kv is-wide"><dt>目录源表</dt><dd class="is-mono">${escapeHtml(t.sourceTable)}</dd></div>
+        ${t.schemaHighlights ? `<div class="mm-kv is-wide"><dt>主要属性维度</dt><dd>${escapeHtml(t.schemaHighlights)}</dd></div>` : ''}
+      </dl>`);
+      if (t.description) {
+        parts.push(`<div class="mm-note-banner is-schema">${escapeHtml(t.description)}</div>`);
+      }
+    } else if (n.kind === 'object') {
+      const attrs = Object.entries(n.meta.attributes || {});
+      parts.push(`<dl class="mm-kv-grid">${attrs.map(([k, v], i) => `<div class="mm-kv${attrs.length % 2 === 1 && i === attrs.length - 1 ? ' is-wide' : ''}"><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}</dl>`);
+    } else if (n.kind === 'metric_group') {
+      parts.push(`<div class="mm-note-banner">${escapeHtml(n.meta.description)}</div>`);
+    } else if (n.kind === 'metric') {
+      parts.push(`<dl class="mm-kv-grid">
+        <div class="mm-kv"><dt>计量单位</dt><dd>${escapeHtml(n.meta.unit)}</dd></div>
+        <div class="mm-kv"><dt>适用对象类型</dt><dd class="is-mono">${escapeHtml(n.meta.objType)}</dd></div>
+      </dl>`);
+      parts.push(`<div class="mm-note-banner">目录指标定义：表示网关已注册该量测项，是否具备指定时段实测值需按时间窗查询确认。</div>`);
+    }
+
+    // 2. Overflow / Full Child Filter List when children > MAX_VISIBLE_CHILDREN
+    const allChildren = (index.childrenMap.get(n.id) || []).map((cid) => index.nodes.get(cid));
+    if (allChildren.length > MAX_VISIBLE_CHILDREN) {
+      const q = state.overflowQuery.trim().toLowerCase();
+      const filtered = q ? allChildren.filter((c) => c.label.toLowerCase().includes(q) || (c.code || '').toLowerCase().includes(q)) : allChildren;
+      parts.push(`<div class="mm-overflow-box">
+        <div class="mm-section-label"><span>全部下属项筛选（画布限量 ${MAX_VISIBLE_CHILDREN} 项）</span><span>${filtered.length} / ${allChildren.length}</span></div>
+        <input type="search" id="mmOverflowInput" class="mm-overflow-input" placeholder="输入关键字筛选（例如：青山、500kV）…" value="${escapeHtml(state.overflowQuery)}">
+        <div class="mm-overflow-list">
+          ${filtered.map((c) => `<button type="button" class="mm-overflow-row" data-jump-to="${escapeHtml(c.id)}"><span>${escapeHtml(c.label)}</span><small>${escapeHtml(c.badge || c.code || '')}</small></button>`).join('') || '<small style="color:var(--muted);padding:6px">无匹配项</small>'}
+        </div>
+      </div>`);
+    }
+
+    // 3. Connected Quick-Jump Chips (Parent + Cross-Dimension Jumps)
+    const chips = [];
+    const pid = index.parentMap.get(n.id);
+    if (pid) {
+      const pNode = index.nodes.get(pid);
+      chips.push(`<button type="button" class="mm-jump-chip" data-jump-to="${escapeHtml(pid)}"><span>↑ ${escapeHtml(pNode.label)}</span></button>`);
+    }
+    const jumps = index.jumpsMap.get(n.id) || [];
+    for (const j of jumps) {
+      const target = index.nodes.get(j.targetId);
+      if (!target) continue;
+      const cls = j.style === 'metric' ? 'is-metric' : 'is-schema';
+      chips.push(`<button type="button" class="mm-jump-chip ${cls}" data-jump-to="${escapeHtml(target.id)}"><span>${escapeHtml(target.label)}</span><small>${escapeHtml(target.badge || j.relation)}</small></button>`);
+    }
+    if (chips.length) {
+      parts.push(`<div><div class="mm-section-label"><span>关联快跳（TheBrain Jump）</span><span>${chips.length}</span></div><div class="mm-chip-list">${chips.join('')}</div></div>`);
+    }
+
+    // 4. Collapsible Provenance Receipt
+    const receipt = n.meta?.receipt;
+    if (receipt) {
+      parts.push(`<details class="mm-receipt">
+        <summary>来源回执 · ${escapeHtml(receipt.tool.replace('data_gateway_', ''))} · ${escapeHtml(receipt.time)}</summary>
+        <dl class="mm-receipt-dl">
+          <dt>工具名</dt><dd>${escapeHtml(receipt.tool)}</dd>
+          <dt>调用编号</dt><dd>${escapeHtml(receipt.callId)}</dd>
+          <dt>观测时间</dt><dd>${escapeHtml(n.observedAt || receipt.time)}</dd>
+          ${receipt.table ? `<dt>源表字段</dt><dd>${escapeHtml(receipt.table)}.${escapeHtml(receipt.field || '')}</dd>` : ''}
+          <dt>回执哈希</dt><dd>${escapeHtml(receipt.sha.slice(0, 20))}…</dd>
+        </dl>
+      </details>`);
+    }
+
+    inspBodyEl.innerHTML = parts.join('');
+    if (state.inspectorFilterOpenFor === n.id) {
+      const inp = document.getElementById('mmOverflowInput');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      state.inspectorFilterOpenFor = null;
+    }
+  }
+
+  function render(shouldAutoCenter = true) {
+    currentIndex = buildIndex();
+    const layout = computeLayout(currentIndex);
+    currentLayout = layout;
+
+    panelSummary.textContent = `${DATASET.gateway.label} · ${DATASET.objectTypes.length} 对象类 · ${DATASET.metrics.length} 指标`;
+    renderBreadcrumbs(layout.focusChain);
+    renderInspector(currentIndex);
+
+    // 1. Render Curves (Hierarchy S-Curves + Jump Arcs)
+    const edgeParts = [];
+    for (const e of layout.hierarchyEdges) {
+      const x1 = e.from.x + e.from.w / 2;
+      const y1 = e.from.y;
+      const x2 = e.to.x - e.to.w / 2;
+      const y2 = e.to.y;
+      const dx = Math.max(44, (x2 - x1) * 0.52);
+      const d = `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      let stroke = e.dimension === 'metric' ? 'url(#grad-curve-metric)' : 'url(#grad-curve-obj)';
+      let width = 1.65;
+      let opacity = 0.85;
+      if (e.onLineage) {
+        stroke = e.dimension === 'metric' ? '#2c5377' : '#245b47';
+        width = 2.35;
+        opacity = 1;
+      } else if (!e.fromFocus) {
+        stroke = '#aebfb4';
+        width = 1.25;
+        opacity = 0.52;
+      }
+      edgeParts.push(`<path class="mm-curve" d="${d}" stroke="${stroke}" stroke-width="${width}" stroke-opacity="${opacity}"/>`);
+    }
+
+    for (const j of layout.jumpEdges) {
+      const spanY = Math.max(24, j.toY - j.fromY);
+      const c1y = j.fromY + Math.min(spanY * 0.78, spanY - 8);
+      const c2x = j.fromX + (j.toX - j.fromX) * 0.34;
+      const d = `M ${j.fromX.toFixed(1)} ${j.fromY.toFixed(1)} C ${j.fromX.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${j.toY.toFixed(1)}, ${j.toX.toFixed(1)} ${j.toY.toFixed(1)}`;
+      const color = j.style === 'metric' ? '#3b6794' : '#9a712e';
+      edgeParts.push(`<path class="mm-curve-jump" d="${d}" stroke="${color}" stroke-width="1.65" stroke-opacity="0.88"/>`);
+      edgeParts.push(`<circle cx="${j.toX.toFixed(1)}" cy="${j.toY.toFixed(1)}" r="2.8" fill="#fffef9" stroke="${color}" stroke-width="1.4"/>`);
+    }
+    for (const lbl of layout.jumpGroupLabels || []) {
+      edgeParts.push(`<text x="${lbl.x.toFixed(1)}" y="${lbl.y.toFixed(1)}" font-size="10" font-weight="600" fill="#6f7b72" letter-spacing="0.4">${escapeHtml(lbl.text)}</text>`);
+    }
+    edgesLayer.innerHTML = edgeParts.join('');
+
+    // 2. Render Nodes
+    const nodeParts = [];
+    for (const item of layout.placedNodes) {
+      const n = item.node;
+      const halfW = item.w / 2;
+      const halfH = item.h / 2;
+      const isMetric = n.dimension === 'metric' || item.jumpStyle === 'metric';
+
+      let fill = '#fffef9';
+      let stroke = '#c4d0c5';
+      let strokeW = 1.25;
+      let filter = 'url(#shadow-card)';
+      let dash = '';
+      let iconColor = '#285944';
+      let badgeFill = '#eaf1ec';
+      let badgeText = '#235542';
+      let leftBar = '';
+
+      if (n.kind === 'root') {
+        fill = 'url(#grad-root)';
+        stroke = '#3d6653';
+        strokeW = 1.4;
+        filter = 'url(#shadow-root)';
+        iconColor = '#b4dec4';
+        badgeFill = 'rgba(255,254,249,0.14)';
+        badgeText = '#ddf0e3';
+      } else if (n.kind === 'hub') {
+        fill = '#fffef9';
+        stroke = isMetric ? '#345678' : '#284d3d';
+        strokeW = item.isFocused ? 2 : 1.5;
+        iconColor = isMetric ? '#345678' : '#284d3d';
+        badgeFill = isMetric ? '#e7eff7' : '#e8f1eb';
+        badgeText = isMetric ? '#2a4d70' : '#235542';
+        leftBar = `<rect x="${-halfW + 1.5}" y="${-halfH + 6}" width="3.5" height="${item.h - 12}" rx="2" fill="${iconColor}"/>`;
+      } else if (n.kind === 'object_type') {
+        fill = item.isFocused ? '#fffef9' : '#f4f8f2';
+        stroke = item.isFocused ? '#245b47' : '#b5c6b9';
+        strokeW = item.isFocused ? 2 : 1.25;
+        badgeFill = n.exploredCount > 0 ? '#e6f0e9' : '#f1eee4';
+        badgeText = n.exploredCount > 0 ? '#235542' : '#735c31';
+      } else if (n.kind === 'metric_group' || n.kind === 'metric') {
+        fill = item.isFocused ? '#fffef9' : '#f4f8fc';
+        stroke = item.isFocused ? '#345678' : '#bacae0';
+        strokeW = item.isFocused ? 2 : 1.25;
+        iconColor = '#345678';
+        badgeFill = '#e2ebf6';
+        badgeText = '#284c70';
+      } else if (n.kind === 'overflow') {
+        fill = '#f3f0e6';
+        stroke = '#b3a37f';
+        strokeW = 1.25;
+        dash = ' stroke-dasharray="4 3"';
+        filter = 'none';
+        iconColor = '#7d6636';
+      } else {
+        fill = '#fffef9';
+        stroke = item.isFocused ? '#245b47' : (item.isJump ? '#9a712e' : '#c5d2c7');
+        strokeW = item.isFocused ? 2 : 1.25;
+        badgeFill = item.isJump ? '#f5efe2' : '#eef3ee';
+        badgeText = item.isJump ? '#735622' : '#355644';
+      }
+
+      if (item.isFocused) {
+        filter = isMetric ? 'url(#shadow-focus-metric)' : 'url(#shadow-focus-obj)';
+      }
+
+      const halo = item.isFocused
+        ? `<rect x="${-halfW - 4}" y="${-halfH - 4}" width="${item.w + 8}" height="${item.h + 8}" rx="${item.rx + 3}" fill="none" stroke="${isMetric ? 'rgba(52,86,120,0.18)' : 'rgba(36,91,71,0.18)'}" stroke-width="4"/>`
+        : '';
+
+      const iconX = -halfW + (n.kind === 'hub' ? 20 : 18);
+      const textX = iconX + 13;
+      const badgeW = n.badge ? measureLabelUnits(n.badge) + 14 : 0;
+      const badgeEl = n.badge
+        ? `<rect x="${halfW - badgeW - 10}" y="-9.5" width="${badgeW}" height="19" rx="9.5" fill="${badgeFill}"/><text class="mm-node-chip-text" x="${halfW - badgeW / 2 - 10}" y="0.5" fill="${badgeText}">${escapeHtml(n.badge)}</text>`
+        : '';
+
+      const statusDot = n.kind === 'root'
+        ? `<circle cx="${-halfW + 10}" cy="${-halfH + 10}" r="3.5" fill="#63d198"/>`
+        : '';
+
+      // Gates
+      let gates = '';
+      if (n.kind !== 'root' && !item.isJump) {
+        gates += `<circle cx="${-halfW}" cy="0" r="3.2" fill="#fffef9" stroke="${item.onLineage ? (isMetric ? '#345678' : '#245b47') : '#8aa093'}" stroke-width="1.5"/>`;
+      }
+      if (item.totalChildren > 0 && !item.isJump) {
+        const gStroke = isMetric ? '#345678' : '#245b47';
+        const gFill = item.expanded ? '#fffef9' : gStroke;
+        gates += `<g class="mm-gate" data-gate-id="${escapeHtml(item.id)}" role="button" aria-label="${item.expanded ? '折叠' : '展开'}${escapeHtml(n.label)}">
+          <circle cx="${halfW}" cy="0" r="13" fill="transparent"/>
+          <circle class="mm-gate-dot" cx="${halfW}" cy="0" r="${item.expanded ? 4.4 : 5.2}" fill="${gFill}" stroke="${gStroke}" stroke-width="1.6"/>
+          ${item.expanded ? '' : `<path d="M${halfW - 2.3} 0h4.6M${halfW} -2.3v4.6" stroke="#fffef9" stroke-width="1.3" stroke-linecap="round"/>`}
+        </g>`;
+      }
+      if (item.jumpCount > 0 && !item.isJump) {
+        const jFill = item.isFocused ? '#9a712e' : '#f4eee0';
+        const jStroke = '#9a712e';
+        const jText = item.isFocused ? '#fffef9' : '#735521';
+        const jx = -Math.min(28, item.w * 0.16);
+        gates += `<g pointer-events="none">
+          <rect x="${(jx - 15).toFixed(1)}" y="${halfH - 6.5}" width="30" height="13" rx="6.5" fill="${jFill}" stroke="${jStroke}" stroke-width="1"/>
+          <text class="mm-jump-badge" x="${jx.toFixed(1)}" y="${halfH + 0.5}" fill="${jText}">⇢ ${item.jumpCount}</text>
+        </g>`;
+      }
+
+      const jumpTag = '';
+
+      const clickId = item.isJump ? item.targetId : item.id;
+      nodeParts.push(`<g class="mm-node" data-node-id="${escapeHtml(clickId)}" data-kind="${escapeHtml(n.kind)}" ${item.node.kind === 'overflow' ? `data-overflow-parent="${escapeHtml(item.node.parentId)}"` : ''} transform="translate(${item.x.toFixed(1)} ${item.y.toFixed(1)})" tabindex="0" role="button" aria-label="${escapeHtml(n.label)}">
+        ${jumpTag}
+        ${halo}
+        <rect class="mm-node-body" x="${-halfW}" y="${-halfH}" width="${item.w}" height="${item.h}" rx="${item.rx}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}"${dash} filter="${filter}"/>
+        ${leftBar}
+        ${statusDot}
+        <g transform="translate(${iconX} 0)" fill="none" stroke="${iconColor}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" pointer-events="none">${nodeIconPath(n)}</g>
+        <text class="mm-node-title${n.kind === 'root' ? ' is-root' : ''}${n.kind === 'overflow' ? ' is-overflow' : ''}" x="${textX}" y="0.5">${escapeHtml(n.label)}</text>
+        ${badgeEl}
+        ${gates}
+      </g>`);
+    }
+    nodesLayer.innerHTML = nodeParts.join('');
+
+    if (shouldAutoCenter && !state.userPanned) {
+      centerOnFocus(layout);
+    } else {
+      applyCamera();
+    }
+  }
+
+  // =========================================================
+  // Actions
+  // =========================================================
+  function focusNode(id, openFilter = false) {
+    if (!currentIndex.nodes.has(id)) return;
+    state.focusedId = id;
+    state.inspectorOpen = true;
+    state.userPanned = false;
+    state.manualCollapsed.delete(id);
+    if (openFilter) {
+      state.inspectorFilterOpenFor = id;
+    } else {
+      state.overflowQuery = '';
+    }
+    render(true);
+  }
+
+  function toggleGate(id) {
+    if (state.manualCollapsed.has(id)) {
+      state.manualCollapsed.delete(id);
+      state.manualExpanded.add(id);
+    } else {
+      const nodeInLayout = currentLayout?.placedMap.get(id);
+      if (nodeInLayout?.expanded) {
+        state.manualCollapsed.add(id);
+        state.manualExpanded.delete(id);
+      } else {
+        state.manualCollapsed.delete(id);
+        state.manualExpanded.add(id);
+      }
+    }
+    render(false);
+  }
+
+  // =========================================================
+  // Event Binding (Click, Gate, Pan/Zoom, Tooltip, Search, Keyboard)
+  // =========================================================
+  let drag = null;
+
+  svgEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const gate = e.target.closest('[data-gate-id]');
+    if (gate) return;
+    const nodeEl = e.target.closest('.mm-node');
+    if (nodeEl) return;
+    drag = { startX: e.clientX, startY: e.clientY, panX: state.pan.x, panY: state.pan.y, moved: false };
+    svgEl.classList.add('is-panning');
+    svgEl.setPointerCapture(e.pointerId);
+  });
+
+  svgEl.addEventListener('pointermove', (e) => {
+    if (drag) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      drag.moved = true;
+      state.userPanned = true;
+      state.pan.x = drag.panX + dx;
+      state.pan.y = drag.panY + dy;
+      applyCamera();
+      return;
+    }
+    const nodeEl = e.target.closest('.mm-node');
+    if (!nodeEl) { tooltipEl.hidden = true; return; }
+    const nid = nodeEl.getAttribute('data-node-id');
+    const n = currentIndex.nodes.get(nid);
+    if (!n) { tooltipEl.hidden = true; return; }
+    const stageRect = stageEl.getBoundingClientRect();
+    const nodeRect = nodeEl.getBoundingClientRect();
+    const jCount = (currentIndex.jumpsMap.get(nid) || []).length;
+    const cCount = (currentIndex.childrenMap.get(nid) || []).length;
+    const sub = n.kind === 'metric'
+      ? `指标定义 · 单位 ${n.badge} · 关联 ${jCount} 对象`
+      : n.kind === 'object_type'
+        ? `业务对象类型 · 已探 ${n.exploredCount} 项 · 声明关联 ${jCount}`
+        : `${n.badge ? n.badge + ' · ' : ''}${cCount ? `${cCount} 子项` : '叶节点'}${jCount ? ` · ${jCount} 关联` : ''}`;
+    tooltipEl.innerHTML = `<strong>${escapeHtml(n.label)}</strong><span>${escapeHtml(sub)}</span>`;
+    tooltipEl.style.left = `${Math.max(90, Math.min(stageRect.width - 90, nodeRect.left - stageRect.left + nodeRect.width / 2))}px`;
+    tooltipEl.style.top = `${Math.max(54, nodeRect.top - stageRect.top)}px`;
+    tooltipEl.hidden = false;
+  });
+
+  svgEl.addEventListener('pointerup', () => {
+    drag = null;
+    svgEl.classList.remove('is-panning');
+  });
+  svgEl.addEventListener('pointerleave', () => { tooltipEl.hidden = true; });
+
+  svgEl.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.userPanned = true;
+    const next = Math.max(0.45, Math.min(2.2, state.zoom * Math.exp(-e.deltaY * 0.0018)));
+    state.zoom = next;
+    applyCamera();
+  }, { passive: false });
+
+  svgEl.addEventListener('click', (e) => {
+    const gate = e.target.closest('[data-gate-id]');
+    if (gate) {
+      e.stopPropagation();
+      toggleGate(gate.getAttribute('data-gate-id'));
+      return;
+    }
+    const nodeEl = e.target.closest('.mm-node');
+    if (!nodeEl) return;
+    tooltipEl.hidden = true;
+    const ovParent = nodeEl.getAttribute('data-overflow-parent');
+    if (ovParent) {
+      focusNode(ovParent, true);
+      return;
+    }
+    focusNode(nodeEl.getAttribute('data-node-id'));
+  });
+
+  breadcrumbsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-crumb]');
+    if (btn) focusNode(btn.getAttribute('data-crumb'));
+  });
+
+  inspBodyEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-jump-to]');
+    if (btn) focusNode(btn.getAttribute('data-jump-to'));
+  });
+
+  inspBodyEl.addEventListener('input', (e) => {
+    if (e.target.id === 'mmOverflowInput') {
+      state.overflowQuery = e.target.value;
+      renderInspector(currentIndex);
+      const inp = document.getElementById('mmOverflowInput');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    }
+  });
+
+  document.getElementById('inspClose').addEventListener('click', () => {
+    state.inspectorOpen = false;
+    state.userPanned = false;
+    render(true);
+  });
+
+  document.getElementById('mmZoomIn').addEventListener('click', () => {
+    state.userPanned = true;
+    state.zoom = Math.min(2.2, state.zoom * 1.16);
+    applyCamera();
+  });
+  document.getElementById('mmZoomOut').addEventListener('click', () => {
+    state.userPanned = true;
+    state.zoom = Math.max(0.45, state.zoom / 1.16);
+    applyCamera();
+  });
+  document.getElementById('mmResetView').addEventListener('click', () => {
+    state.userPanned = false;
+    if (currentLayout) centerOnFocus(currentLayout);
+  });
+
+  // Global Instant Search
+  function updateSearch() {
+    const q = searchInput.value.trim().toLowerCase();
+    searchClear.hidden = !q;
+    if (!q) { searchDropdown.hidden = true; return; }
+    const hits = [];
+    for (const n of currentIndex.nodes.values()) {
+      if (n.kind === 'root' || n.kind === 'hub') continue;
+      const hay = `${n.label} ${n.code || ''} ${n.badge || ''}`.toLowerCase();
+      if (hay.includes(q)) hits.push(n);
+    }
+    searchDropdown.innerHTML = hits.slice(0, 12).map((n) => `
+      <button type="button" class="mm-search-item" data-search-hit="${escapeHtml(n.id)}">
+        <span><strong>${escapeHtml(n.label)}</strong><small>${escapeHtml(n.code || n.typeCode || n.kind)}</small></span>
+        <span class="mm-search-tag${n.dimension === 'metric' ? ' is-metric' : ''}">${escapeHtml(n.badge || (n.dimension === 'metric' ? '指标' : '对象'))}</span>
+      </button>`).join('') || '<div style="padding:10px;font-size:12px;color:var(--muted)">未找到匹配的目录节点</div>';
+    searchDropdown.hidden = false;
+  }
+  searchInput.addEventListener('input', updateSearch);
+  searchClear.addEventListener('click', () => { searchInput.value = ''; updateSearch(); searchInput.focus(); });
+  searchDropdown.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-search-hit]');
+    if (!btn) return;
+    const id = btn.getAttribute('data-search-hit');
+    searchDropdown.hidden = true;
+    focusNode(id);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.mm-search-wrap')) searchDropdown.hidden = true;
+  });
+
+  // Keyboard navigation
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') {
+      if (e.key === 'Escape') { searchDropdown.hidden = true; e.target.blur(); }
+      return;
+    }
+    if (e.key === 'Escape' && state.inspectorOpen) {
+      state.inspectorOpen = false; state.userPanned = false; render(true); return;
+    }
+    if (e.key === 'ArrowLeft') {
+      const pid = currentIndex.parentMap.get(state.focusedId);
+      if (pid) { e.preventDefault(); focusNode(pid); }
+    } else if (e.key === 'ArrowRight') {
+      const kids = currentIndex.childrenMap.get(state.focusedId) || [];
+      if (kids.length) { e.preventDefault(); focusNode(kids[0]); }
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const pid = currentIndex.parentMap.get(state.focusedId);
+      if (!pid) return;
+      const sibs = currentIndex.childrenMap.get(pid) || [];
+      const idx = sibs.indexOf(state.focusedId);
+      const next = sibs[idx + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next) { e.preventDefault(); focusNode(next); }
+    }
+  });
+
+  // Prototype Mode Switchers
+  const wsEl = document.getElementById('protoWorkspace');
+  const btnSidebar = document.getElementById('btnSidebarMode');
+  const btnFull = document.getElementById('btnFullscreenMode');
+  function setMode(fullscreen) {
+    wsEl.classList.toggle('is-fullscreen', fullscreen);
+    btnSidebar.setAttribute('aria-pressed', String(!fullscreen));
+    btnFull.setAttribute('aria-pressed', String(fullscreen));
+    state.userPanned = false;
+    requestAnimationFrame(() => { syncStageSize(); render(true); });
+  }
+  btnSidebar.addEventListener('click', () => setMode(false));
+  btnFull.addEventListener('click', () => setMode(true));
+
+  document.getElementById('btnSimulateQuery').addEventListener('click', () => {
+    if (state.simulatedAdded) return;
+    state.simulatedAdded = true;
+    DATASET.objects.unshift({
+      id: 'obj:s_fengning',
+      typeCode: 'substation',
+      label: '220kV丰宁变电站',
+      code: '0111040266',
+      tag: '220kV · 新增',
+      parentId: null,
+      observedAt: '2026-12-04T10:02:18Z',
+      attributes: { 电压等级: '220kV', 调度归属: '冀北电网', 行政区划: '河北省承德市丰宁县', 来源会话: '同工作空间实时同步' },
+      relations: [{ targetId: 'obj:g_jibei', relation: '调度归属', field: 'PG_ID', table: 'SG_CON_SUBSTATION_B' }],
+      metricIds: ['met:p_active', 'met:bus_v'],
+      receipt: { tool: 'data_gateway_get_business_object', callId: 'call_02_simLive20261204', time: '10:02:18', sha: 'f91a04d82e3b6c175049e2d8a173b6f0', table: 'SG_CON_SUBSTATION_B', field: 'PG_ID' },
+    });
+    state.pendingLocateId = 'obj:s_fengning';
+    arrivalText.textContent = '发现 +1 变电站 · +2 关联（220kV丰宁变电站）';
+    arrivalPill.hidden = false;
+    // Background update does NOT jump current camera!
+    render(false);
+  });
+
+  document.getElementById('mmArrivalLocate').addEventListener('click', () => {
+    arrivalPill.hidden = true;
+    if (state.pendingLocateId) focusNode(state.pendingLocateId);
+  });
+
+  // 1:1 CSS-pixel SVG ResizeObserver
+  function syncStageSize() {
+    const rect = stageEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    stageSize = { w: rect.width, h: rect.height };
+    svgEl.setAttribute('viewBox', `0 0 ${rect.width.toFixed(1)} ${rect.height.toFixed(1)}`);
+  }
+  const ro = new ResizeObserver(() => {
+    syncStageSize();
+    if (currentLayout && !state.userPanned) centerOnFocus(currentLayout);
+    else applyCamera();
+  });
+  ro.observe(stageEl);
+
+  // Initial render
+  syncStageSize();
+  render(true);
+})();
+</script>
+</body>
+</html>

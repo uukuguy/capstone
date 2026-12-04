@@ -1,9 +1,211 @@
-.gateway-map{display:flex;flex-direction:column;min-height:420px;height:calc(100dvh - 185px);color:var(--text,#294438)}
-.gateway-map header,.gateway-map footer{padding:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.gateway-map header small,.gateway-map footer{font-size:12px}
-.gateway-map-frame{position:relative;flex:1;min-height:220px;background:radial-gradient(#c8d8ce 1px,transparent 1px) 0 0/18px 18px}
-.gateway-map-frame svg{position:absolute;width:100%;height:100%;touch-action:none;user-select:none;cursor:grab;font:14px system-ui;fill:#294438}
-.gateway-map-frame g[role=button]{cursor:pointer}
-.gateway-map-frame p{position:absolute;inset:45% 0 auto;text-align:center;pointer-events:none}
-.gateway-map-edge{text-anchor:middle;font-size:11px;paint-order:stroke;stroke:#f6f8f4;stroke-width:4px}
-.gateway-map footer{overflow-wrap:anywhere}
+.gateway-map {
+  container: gateway-map / inline-size;
+  background: #f6f5ef;
+  color: #263c32;
+  height: 100%;
+  min-height: 500px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.mm-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px;
+  align-items: center;
+}
+.mm-stage {
+  position: relative;
+  flex: 1;
+  min-height: 440px;
+  overflow: hidden;
+  background: radial-gradient(circle at center, #fffef9, #f6f5ef 70%);
+  background-image: radial-gradient(#d8ded5 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.mm-stage > svg {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.mm-node {
+  cursor: pointer;
+}
+.mm-node rect {
+  fill: #fffef9;
+  stroke: #829e8c;
+}
+.mm-node:focus rect,
+.mm-node.selected rect {
+  stroke: #245d44;
+  stroke-width: 2;
+}
+.mm-node text {
+  fill: #263c32;
+  font-size: 13px;
+}
+.mm-edge {
+  fill: none;
+  stroke: #8ba69a;
+  stroke-width: 1.5;
+}
+.mm-jump {
+  stroke: #718cab;
+  stroke-dasharray: 5 4;
+}
+.mm-inspector {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  max-height: 65%;
+  overflow: auto;
+  width: min(320px, calc(100% - 24px));
+  background: #fffef9ee;
+  border: 1px solid #cbd5ca;
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: 0 8px 24px #263c3220;
+}
+.mm-inspector button {
+  min-height: 24px;
+}
+.mm-inspector dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mm-inspector dd {
+  margin: 0;
+}
+.mm-receipt {
+  overflow-wrap: anywhere;
+}
+.mm-status {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+}
+.mm-search-results {
+  position: absolute;
+  z-index: 3;
+  background: #fff;
+  padding: 8px;
+}
+.mm-search-results button {
+  display: block;
+}
+@container gateway-map (min-width:880px) {
+  .mm-inspector {
+    top: 0;
+    right: 0;
+    bottom: 0;
+    max-height: none;
+    border-radius: 0;
+    width: 320px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gateway-map * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+.mm-stage svg g {
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mm-gate-hit {
+  fill: transparent !important;
+  stroke: none !important;
+}
+.mm-gate {
+  fill: #fffef9;
+  stroke: #245d44;
+  stroke-width: 2;
+}
+.mm-gate-count,
+.mm-jump-count {
+  font-size: 10px !important;
+  fill: #345678 !important;
+}
+.mm-node:has(.mm-gate-hit:hover) .mm-gate {
+  fill: #245d44;
+}
+.mm-node:focus-visible {
+  outline: none;
+}
+.mm-inspector input {
+  max-width: 100%;
+}
+.mm-inspector section {
+  max-height: 220px;
+  overflow: auto;
+}
+.mm-inspector section button {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.mm-node-root > rect {
+  fill: #1e372c;
+  stroke: #3c6250;
+}
+.mm-node-root > text {
+  fill: #fffef9;
+}
+.mm-node-hub > rect {
+  fill: #fffef9;
+  stroke: #284d3d;
+}
+.mm-node-object_type > rect {
+  fill: #f5f8f2;
+  stroke: #b4c5b8;
+}
+.mm-node-metric_group > rect,
+.mm-node-metric > rect {
+  fill: #f4f7fb;
+  stroke: #8ea9c2;
+}
+.mm-node-overflow > rect {
+  fill: #f1efe6;
+  stroke: #afa587;
+  stroke-dasharray: 4 3;
+}
+.mm-node-icon {
+  color: #426654;
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+.mm-node-root .mm-node-icon {
+  color: #fffef9;
+}
+.mm-node-metric .mm-node-icon,
+.mm-node-metric_group .mm-node-icon {
+  color: #345678;
+}
+.mm-node-badge {
+  font-size: 9px !important;
+  fill: #425e52 !important;
+}
+.mm-parent-port {
+  fill: #fffef9;
+  stroke: #789487;
+  stroke-width: 1.5;
+}
+.mm-jump-port {
+  fill: #3d6793;
+}
+.mm-wing-label {
+  font-size: 11px;
+  fill: #405f7a;
+  font-weight: 600;
+}
+.mm-stage {
+  background-color: #f6f5ef;
+  background-image:
+    radial-gradient(#d8ded5 1px, transparent 1px),
+    radial-gradient(circle at 50% 45%, #fffef9, #f6f5ef 72%);
+  background-size:
+    20px 20px,
+    100% 100%;
+}
