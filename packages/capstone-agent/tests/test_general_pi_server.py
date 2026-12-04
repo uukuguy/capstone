@@ -2031,3 +2031,236 @@ def test_bearer_token_requires_bearer_prefix_and_next_uid_is_atomic(tmp_path):
     assert counter.read_text() == '10043'
     assert stat.S_IMODE(counter.stat().st_mode) == 0o600
     assert [p.name for p in counter.parent.iterdir()] == ['next-uid']
+
+
+def test_progressive_slice_metadata_and_thin_gateway_guide_preserve_published_rules(tmp_path, monkeypatch):
+    import json
+    import re
+    import threading
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_server as module
+    from capstone_agent.pi_delegation import PiTaskRequest
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_task_context import native_context_for, research_policy_capabilities
+    from capstone_agent.native_conversation import executor_binding
+    from capstone_agent.native_tool_composition import COMPOSITION_POLICY
+    from test_enterprise_normal_chat import native_executor
+    from test_native_graph_progress import graph_fixture
+
+    class Captured(Exception):
+        pass
+
+    captured = []
+    def launch(**kwargs):
+        captured.append(json.loads(json.dumps(kwargs['sdk_config'])))
+        raise Captured()
+
+    monkeypatch.setattr(module, 'native_pi_launch', launch)
+    monkeypatch.setattr(module.os, 'geteuid', lambda: 0)
+    monkeypatch.setenv('CAPSTONE_THIN_INITIAL_CONTEXT', '1')
+
+    gateway_publication = {
+        'available': True,
+        'catalog': {
+            'revision': 'catalog-revision',
+            'progressive': {'version': '1', 'publication_revision': 'pub-1'},
+            'entry_tools': [],
+            'instructions': 'GATEWAY_INSTRUCTIONS_SENTINEL',
+            'slice_views': 'SLICE_VIEW_RULE_SENTINEL',
+            'verified_view_summary': {
+                'version': 'verified-view-summary/1',
+                'total_verified': 2,
+                'coverage_by_entity': [
+                    {'entity_type': 'substation', 'count': 2, 'capabilities': ['归属查询']},
+                ],
+            },
+            'providers': [
+                {'id': 'provider-a', 'self_description': {'runtime_rules': {'selection': 'PROVIDER_RULE_SENTINEL'}}},
+            ],
+            'tools': {
+                'data_gateway_sample': {
+                    'name': 'sample',
+                    'description': 'Sample action',
+                    'progressive': {'provider_id': 'provider-a', 'tool_contract_revision': 'rev-1'},
+                },
+            },
+            'tool_hashes': {'data_gateway_sample': 'rev-1'},
+        },
+    }
+    executor = native_executor()
+    executor.capability = {
+        **executor.capability,
+        'research_bridge_schemas': ['capstone-research-bridge/1'],
+        'research_graph_schemas': ['capstone-enterprise-graph/2'],
+        'research_policy_profiles': research_policy_capabilities(),
+        'data_gateway': gateway_publication,
+        'tool_composition': COMPOSITION_POLICY,
+        'native_builtin_tools': ['bash', 'write', 'read', 'edit'],
+    }
+    selected = executor_binding(executor, profile_version='1.20.0')
+    native = native_context_for(SimpleNamespace(submission=None, selected_task_reader=None,
+        started_at='2026-10-21T06:00:00Z'), selected)
+    native['deep_research'] = False
+    binding, task, _, _ = graph_fixture()
+    binding['graph_work_edition'] = 'capstone-graph-work/1'
+
+    root = tmp_path / 'private'
+    (root / 'receipts').mkdir(parents=True)
+    runner = module.NativeTaskRunner(root=root, config_root=tmp_path, command=('node', '/opt/pi/dist/cli.js'),
+        model='fixture', relay_origin='http://127.0.0.1:8790')
+    settings_path = Path(__file__).resolve().parents[3] / 'configs/runtime/general-pi/settings.json'
+    published_settings = json.loads(settings_path.read_text())
+    runner.resources = SimpleNamespace(
+        profiles={'direct_pi': SimpleNamespace(revision='test')},
+        task_config=lambda *args, **kwargs: {'settings': published_settings, 'mcp': None})
+    runner.gateway = SimpleNamespace(
+        publication=lambda: gateway_publication,
+        bind=lambda *args, **kwargs: None,
+        revoke=lambda *_: None,
+    )
+    ready = threading.Event()
+    ready.set()
+    runner.bind_research_reader(lambda _: SimpleNamespace(root=tmp_path / 'channel', ready=ready))
+    runner.bind_graph_context_provider(lambda *_: SimpleNamespace(root=tmp_path / 'contexts'))
+
+    request = PiTaskRequest(task, binding['attempt_id'], 'direct', 'Check entity', (), (), {'engine': 'pi'}, 1800,
+        business_context=BusinessContext.empty('workspace', 0),
+        resource_profile={'profile_id': 'direct_pi', 'revision': 'test'},
+        input={'kind': 'text', 'text': 'Check entity'}, native_context=native, research_binding=binding)
+    with pytest.raises(Captured):
+        runner(request, lambda: False, lambda _: None)
+
+    sdk_config = captured[0]
+    assert sdk_config['thinInitialContext'] is True
+    progressive = next(item['content'] for item in sdk_config['contextFiles']
+                       if item['path'] == 'registered-gateway-progressive-discovery')
+    assert re.search(r'BEGIN REGISTERED GATEWAY GUIDANCE ([0-9a-f]{32})\n[^\n]*substation[^\n]*\nEND REGISTERED GATEWAY GUIDANCE \1', progressive, re.S)
+    assert re.search(r'BEGIN REGISTERED GATEWAY GUIDANCE ([0-9a-f]{32})\nSLICE_VIEW_RULE_SENTINEL\nEND REGISTERED GATEWAY GUIDANCE \1', progressive, re.S)
+    assert 'apply only after selecting this service as relevant' in progressive
+    assert 'Admitted gateway toolsets for this task' in progressive
+    assert 'platform: sample' in progressive
+    guide = sdk_config['gatewayGuide']
+    assert 'agent_tools_execute' in guide
+    assert 'GATEWAY_INSTRUCTIONS_SENTINEL' in guide
+    assert 'PROVIDER_RULE_SENTINEL' in guide
+
+
+def test_restricted_task_grant_withholding_slice_ops_strips_slice_summary_and_guidance(tmp_path, monkeypatch):
+    import json
+    import threading
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_server as module
+    from capstone_agent.pi_delegation import PiTaskRequest
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_task_context import native_context_for, research_policy_capabilities
+    from capstone_agent.native_conversation import executor_binding
+    from capstone_agent.native_tool_composition import COMPOSITION_POLICY
+    from test_enterprise_normal_chat import native_executor
+    from test_native_graph_progress import graph_fixture
+
+    captured = []
+    class Captured(Exception):
+        pass
+
+    def launch(**kwargs):
+        captured.append(json.loads(json.dumps(kwargs['sdk_config'])))
+        raise Captured()
+
+    monkeypatch.setattr(module, 'native_pi_launch', launch)
+    monkeypatch.setattr(module.os, 'geteuid', lambda: 0)
+    monkeypatch.setenv('CAPSTONE_THIN_INITIAL_CONTEXT', '1')
+
+    gateway_publication = {
+        'available': True,
+        'catalog': {
+            'revision': 'catalog-revision-restricted',
+            'progressive': {'version': '1', 'publication_revision': 'pub-1'},
+            'entry_tools': [],
+            'instructions': 'GATEWAY_INSTRUCTIONS_SENTINEL',
+            'slice_views': 'SLICE_VIEW_RULE_SENTINEL',
+            'verified_view_summary': {
+                'version': 'verified-view-summary/1',
+                'total_verified': 2,
+                'coverage_by_entity': [
+                    {'entity_type': 'substation', 'count': 2, 'capabilities': ['行政省份与调度省网归属']},
+                ],
+            },
+            'providers': [],
+            'tools': {
+                'data_gateway_find_weather_stations': {
+                    'name': 'find_weather_stations',
+                    'description': 'Find weather stations',
+                    '_meta': {'data-gateway/toolset': 'weather'},
+                    'progressive': {'provider_id': 'weather', 'tool_contract_revision': 'rev-1'},
+                },
+                'data_gateway_list_slice_views': {
+                    'name': 'list_slice_views',
+                    'description': 'List verified slice views',
+                    '_meta': {'data-gateway/toolset': None},
+                    'progressive': {'provider_id': 'platform', 'tool_contract_revision': 'rev-2'},
+                },
+            },
+            'tool_hashes': {
+                'data_gateway_find_weather_stations': 'rev-1',
+                'data_gateway_list_slice_views': 'rev-2',
+            },
+        },
+    }
+    executor = native_executor()
+    executor.capability = {
+        **executor.capability,
+        'research_bridge_schemas': ['capstone-research-bridge/1'],
+        'research_graph_schemas': ['capstone-enterprise-graph/2'],
+        'research_policy_profiles': research_policy_capabilities(),
+        'data_gateway': gateway_publication,
+        'tool_composition': COMPOSITION_POLICY,
+        'native_builtin_tools': ['bash', 'write', 'read', 'edit'],
+    }
+    selected = executor_binding(executor, profile_version='1.20.0')
+    native = native_context_for(SimpleNamespace(submission=None, selected_task_reader=None,
+        started_at='2026-10-21T06:00:00Z'), selected)
+    native['deep_research'] = False
+    # Restrict task policy so slice-view tools are NOT granted
+    native['policy'] = {
+        **native['policy'],
+        'allowed_tools': [t for t in native['policy']['allowed_tools'] if t != 'data_gateway_list_slice_views'],
+    }
+    binding, task, _, _ = graph_fixture()
+    binding['graph_work_edition'] = 'capstone-graph-work/1'
+
+    root = tmp_path / 'private'
+    (root / 'receipts').mkdir(parents=True)
+    runner = module.NativeTaskRunner(root=root, config_root=tmp_path, command=('node', '/opt/pi/dist/cli.js'),
+        model='fixture', relay_origin='http://127.0.0.1:8790')
+    settings_path = Path(__file__).resolve().parents[3] / 'configs/runtime/general-pi/settings.json'
+    published_settings = json.loads(settings_path.read_text())
+    runner.resources = SimpleNamespace(
+        profiles={'direct_pi': SimpleNamespace(revision='test')},
+        task_config=lambda *args, **kwargs: {'settings': published_settings, 'mcp': None})
+    runner.gateway = SimpleNamespace(
+        publication=lambda: gateway_publication,
+        bind=lambda *args, **kwargs: None,
+        revoke=lambda *_: None,
+    )
+    ready = threading.Event()
+    ready.set()
+    runner.bind_research_reader(lambda _: SimpleNamespace(root=tmp_path / 'channel', ready=ready))
+    runner.bind_graph_context_provider(lambda *_: SimpleNamespace(root=tmp_path / 'contexts'))
+
+    request = PiTaskRequest(task, binding['attempt_id'], 'direct', 'Check weather', (), (), {'engine': 'pi'}, 1800,
+        business_context=BusinessContext.empty('workspace', 0),
+        resource_profile={'profile_id': 'direct_pi', 'revision': 'test'},
+        input={'kind': 'text', 'text': 'Check weather'}, native_context=native, research_binding=binding)
+    with pytest.raises(Captured):
+        runner(request, lambda: False, lambda _: None)
+
+    sdk_config = captured[0]
+    task_cat = sdk_config['dataGateway']['catalog']
+    assert 'verified_view_summary' not in task_cat
+    assert 'slice_views' not in task_cat
+    assert list(task_cat['tools']) == ['data_gateway_find_weather_stations']
+    progressive = next(item['content'] for item in sdk_config['contextFiles']
+                       if item['path'] == 'registered-gateway-progressive-discovery')
+    assert 'SLICE_VIEW_RULE_SENTINEL' not in progressive
+    assert '行政省份与调度省网归属' not in progressive
+    assert 'weather: find_weather_stations' in progressive

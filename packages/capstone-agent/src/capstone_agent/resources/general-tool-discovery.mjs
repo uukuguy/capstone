@@ -1,18 +1,191 @@
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {boundToolResult} from './tool-result-context.mjs';
-import {gatewayToolGroup,gatewayToolAccess,gatewayToolUseGuidance,gatewaySelectionSummary,gatewaySearchMetadata} from './gateway-tool-use.mjs';
+import {gatewayToolGroup,gatewayToolAccess,gatewayToolUseGuidance,gatewaySelectionSummary,gatewaySearchMetadata,gatewayIntentText,gatewayExplicitCompanions} from './gateway-tool-use.mjs';
 import {createToolIdentityResolver} from './tool-identity.mjs';
 import {observationPointer,ObservationPointerError} from './observed-action.mjs';
 
 export const discoveryToolNames=['agent_tool_search','agent_tool_load'];
 const reply=value=>({content:[{type:'text',text:JSON.stringify(value)}]});
-const selectionReminder='Use the current task guidance and provider-declared selection conditions. Omitted fields require tools.describe(name). Candidates do not grant tools or impose a workflow; composition does not require direct-menu activation.';
+const selectionReminder='Use the current task guidance and provider-declared selection conditions. Omitted fields require tools.describe(name). Candidates do not grant tools or impose a workflow; composition does not require direct-menu activation. Load needed companion_tools together in one agent_tool_load call.';
 const defaults=JSON.parse(readFileSync(new URL('./application-capacity.json',import.meta.url),'utf8')).limits;
+
+function stemAscii(word){
+  if(word.length>=5&&word.endsWith('ies'))return word.slice(0,-3)+'y';
+  if(word.length>=6&&word.endsWith('ing'))return word.slice(0,-3);
+  if(word.length>=5&&(word.endsWith('ches')||word.endsWith('shes')||word.endsWith('xes')||word.endsWith('zes')||word.endsWith('ses')))return word.slice(0,-2);
+  if(word.length>=4&&word.endsWith('s')&&!word.endsWith('ss')&&!word.endsWith('us')&&!word.endsWith('is'))return word.slice(0,-1);
+  return word;
+}
+
+function indexTokens(text){
+  const lower=String(text??'').toLowerCase(),out=[];
+  for(const match of lower.matchAll(/[a-z0-9]+/g)){
+    const tok=match[0];
+    out.push(tok);
+    const stem=stemAscii(tok);
+    if(stem!==tok)out.push(stem);
+  }
+  for(const match of lower.matchAll(/[\p{Script=Han}]+/gu)){
+    const run=match[0];
+    if(run.length<=2){out.push(run);continue;}
+    for(let i=0;i<=run.length-2;i++)out.push(run.slice(i,i+2));
+    for(let i=0;i<=run.length-3;i++)out.push(run.slice(i,i+3));
+    if(run.length<=6)out.push(run);
+  }
+  return out;
+}
+
+function clauseSubterms(clause){
+  if(!/[\p{Script=Han}]/u.test(clause)){
+    const stem=stemAscii(clause);
+    return stem!==clause?[clause,stem]:[clause];
+  }
+  const parts=[];
+  for(const match of clause.matchAll(/[a-z0-9_.-]{2,}/g)){
+    parts.push(match[0]);
+    const stem=stemAscii(match[0]);
+    if(stem!==match[0])parts.push(stem);
+  }
+  for(const match of clause.matchAll(/[\p{Script=Han}]+/gu)){
+    const run=match[0];
+    if(run.length<=2)parts.push(run);
+    else for(let i=0;i<=run.length-2;i++)parts.push(run.slice(i,i+2));
+  }
+  const unique=[...new Set(parts)];
+  return unique.length?unique:[clause];
+}
+
+const BM25_FIELDS=[
+  {key:'id',weight:4.0,b:0.2},
+  {key:'intent',weight:3.0,b:0.0},
+  {key:'group',weight:2.0,b:0.2},
+  {key:'lead',weight:1.8,b:0.5},
+  {key:'body',weight:0.7,b:0.75},
+];
+
+function buildBm25Index(entries,verifiedViewSummary){
+  const docs=new Map(),df=new Map(),sumLen=Object.fromEntries(BM25_FIELDS.map(f=>[f.key,0]));
+  for(const [name,entry] of entries){
+    const p=entry.publication;
+    const desc=String(p.description??'');
+    const splitAt=desc.search(/[。.!?\n]/);
+    const lead=splitAt===-1?desc:desc.slice(0,splitAt+1);
+    const rest=splitAt===-1?'':desc.slice(splitAt+1);
+    const rawFields={
+      id:[name,p.name].filter(Boolean).join(' '),
+      intent:gatewayIntentText(p,verifiedViewSummary),
+      group:gatewayToolGroup(p)??'',
+      lead,
+      body:rest+' '+entry.searchMetadata,
+    };
+    const docFields={},seen=new Set();
+    for(const {key} of BM25_FIELDS){
+      const tokens=indexTokens(rawFields[key]);
+      const tf=new Map();
+      for(const tok of tokens){tf.set(tok,(tf.get(tok)??0)+1);seen.add(tok);}
+      docFields[key]={tf,len:tokens.length};
+      sumLen[key]+=tokens.length;
+    }
+    for(const tok of seen)df.set(tok,(df.get(tok)??0)+1);
+    docs.set(name,docFields);
+  }
+  const N=Math.max(1,entries.size);
+  const avgdl=Object.fromEntries(BM25_FIELDS.map(f=>[f.key,Math.max(1,sumLen[f.key]/N)]));
+  const idf=tok=>Math.log(1+(N-(df.get(tok)??0)+0.5)/((df.get(tok)??0)+0.5));
+  return {
+    idTokens:name=>docs.get(name)?.id?.tf??new Map(),
+    idf,
+    score(name,queryTokens){
+      const doc=docs.get(name);
+      if(!doc||!queryTokens.length)return 0;
+      const k1=1.2;
+      let total=0;
+      for(const tok of queryTokens){
+        const wIdf=idf(tok);
+        let tokScore=0;
+        for(const {key,weight,b} of BM25_FIELDS){
+          const tf=doc[key].tf.get(tok)??0;
+          if(!tf)continue;
+          const denom=tf+k1*(1-b+b*(doc[key].len/avgdl[key]));
+          tokScore+=weight*(tf*(k1+1))/denom;
+        }
+        total+=wIdf*tokScore;
+      }
+      return total;
+    },
+  };
+}
+
+function buildCompanionIndex(names,entries,identities){
+  const families=new Map();
+  for(const name of names){
+    const p=entries.get(name).publication;
+    const published=String(p.name??name).toLowerCase();
+    const parts=published.split('_').filter(Boolean);
+    if(parts.length<2)continue;
+    const stem=parts.slice(1).map(stemAscii).join('_');
+    if(!stem||/^\d+$/.test(stem))continue;
+    const bucket=(gatewayToolGroup(p)??'__platform__')+':'+stem;
+    const list=families.get(bucket)??[];
+    list.push(name);
+    families.set(bucket,list);
+  }
+  const map=new Map();
+  for(const name of names){
+    const p=entries.get(name).publication;
+    const explicit=gatewayExplicitCompanions(p);
+    const companions=[];
+    for(const raw of explicit){
+      try{
+        const resolved=identities.resolve(raw);
+        if(resolved!==name&&!companions.includes(resolved))companions.push(resolved);
+      }catch{/* Ignore unadmitted companion hints. */}
+    }
+    const published=String(p.name??name).toLowerCase();
+    const parts=published.split('_').filter(Boolean);
+    if(parts.length>=2){
+      const bucket=(gatewayToolGroup(p)??'__platform__')+':'+parts.slice(1).map(stemAscii).join('_');
+      const members=families.get(bucket)??[];
+      if(members.length>=2&&members.length<=8){
+        const sorted=[...members].sort((a,b)=>{
+          const ra=entries.get(a).publication.annotations?.readOnlyHint===true?1:0;
+          const rb=entries.get(b).publication.annotations?.readOnlyHint===true?1:0;
+          return rb-ra;
+        });
+        for(const sibling of sorted)if(sibling!==name&&!companions.includes(sibling))companions.push(sibling);
+      }
+    }
+    if(companions.length)map.set(name,companions);
+  }
+  return map;
+}
+
+function diversifyByGroup(orderedNames,entries,pageSize){
+  if(orderedNames.length<=pageSize)return orderedNames;
+  const namedGroups=new Set(orderedNames.map(name=>gatewayToolGroup(entries.get(name).publication)).filter(Boolean));
+  const buckets=new Set(orderedNames.map(name=>gatewayToolGroup(entries.get(name).publication)??'__ungrouped__'));
+  if(namedGroups.size===0||buckets.size<2)return orderedNames;
+  const perGroupCap=Math.max(1,Math.floor(pageSize/2));
+  const result=[];
+  let remaining=orderedNames;
+  while(remaining.length){
+    const passCounts=new Map(),deferred=[];
+    for(const name of remaining){
+      const bucket=gatewayToolGroup(entries.get(name).publication)??'__ungrouped__';
+      const count=passCounts.get(bucket)??0;
+      if(count<perGroupCap){passCounts.set(bucket,count+1);result.push(name);}
+      else deferred.push(name);
+    }
+    remaining=deferred;
+  }
+  return result;
+}
 
 // This is a task-local index of an already admitted publication. Search and
 // activation cannot refresh a catalog or extend the host's grant.
 export function createToolDiscovery({tools,publications,contractHashes={},admittedNames,cwd,useLedger,initialNames=[],resolveContracts,detailedGuidance=true,appendLoads=false,
+  verifiedViewSummary,
   maxActiveTools=defaults.tool_active_count,maxActiveSchemaChars=defaults.tool_schema_chars,
   pageSize=defaults.tool_search_page_items,maxSummaryChars=defaults.tool_summary_chars}={}) {
   for(const limit of [maxActiveTools,maxActiveSchemaChars,pageSize,maxSummaryChars])
@@ -23,7 +196,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     if(!publication||tool.name.length>256)throw new Error('Invalid tool discovery publication');
     const metadata=Object.fromEntries(['usage','metadata','_meta']
       .filter(key=>Object.hasOwn(publication,key)).map(key=>[key,publication[key]]));
-    return [tool.name,{tool,publication,metadata:JSON.stringify(metadata),searchMetadata:gatewaySearchMetadata(metadata),hash:contractHashes[tool.name]??
+    return [tool.name,{tool,publication,metadata:JSON.stringify(metadata),searchMetadata:gatewaySearchMetadata(metadata,publication,verifiedViewSummary),hash:contractHashes[tool.name]??
       createHash('sha256').update(JSON.stringify(publication)).digest('hex')}];
   }));
   const identities=createToolIdentityResolver(Object.fromEntries(
@@ -44,6 +217,8 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
   }
   checkedContracts(initial);
   const names=[...entries.keys()].sort();
+  const bm25=buildBm25Index(entries,verifiedViewSummary);
+  const companionIndex=buildCompanionIndex(names,entries,identities);
   const groups=new Map();
   for(const name of names){
     const publication=entries.get(name).publication,id=gatewayToolGroup(publication);
@@ -106,32 +281,77 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
         return boundToolResult(reply(result),{cwd,toolName:'agent_tool_search',callId:_id,reader:'agent_observation_read'});
       }
       const query=args.query.trim().toLowerCase(),terms=[...new Set(query.split(/\s+/).filter(Boolean))],offset=args.offset??0;
+      const clauseSpecs=terms.map(term=>({term,subterms:clauseSubterms(term)}));
       const candidates=names.filter(name=>args.toolset===undefined||gatewayToolGroup(entries.get(name).publication)===args.toolset);
-      const matched=new Map(candidates.map(name=>{
+      const matched=new Map(),clauseCounts=new Map(),exactClauseCounts=new Map(),subtermCounts=new Map();
+      for(const name of candidates){
         const entry=entries.get(name),p=entry.publication,text=(name+' '+(p.name??'')+' '+(p.description??'')+' '+entry.searchMetadata).toLowerCase();
-        return [name,terms.filter(term=>text.includes(term))];
-      }));
+        let clauses=0,exactClauses=0;
+        const reported=[],subHits=[];
+        for(const {term,subterms} of clauseSpecs){
+          const exactHit=text.includes(term);
+          const hits=subterms.filter(sub=>text.includes(sub));
+          if(exactHit||hits.length){
+            clauses++;
+            if(exactHit){exactClauses++;reported.push(term);}
+            else reported.push(...hits);
+            subHits.push(...hits);
+          }
+        }
+        matched.set(name,[...new Set(reported)]);
+        clauseCounts.set(name,clauses);
+        exactClauseCounts.set(name,exactClauses);
+        subtermCounts.set(name,new Set(subHits).size);
+      }
       const exact=query?candidates.filter(name=>[name,entries.get(name).publication.name].some(value=>typeof value==='string'&&value.toLowerCase()===query)):[];
       const identityMatches=terms.length?candidates.filter(name=>[name,entries.get(name).publication.name]
         .some(value=>typeof value==='string'&&terms.includes(value.toLowerCase()))):[];
       let mode=exact.length?'exact_name':identityMatches.length?'identity_terms':'all_terms';
-      let matches=exact.length?exact:identityMatches.length?identityMatches:candidates.filter(name=>matched.get(name).length===terms.length);
+      let matches=exact.length?exact:identityMatches.length?identityMatches:candidates.filter(name=>clauseCounts.get(name)===terms.length);
       if(!matches.length&&terms.length){
-        const best=Math.max(0,...candidates.map(name=>matched.get(name).length));
+        const best=Math.max(0,...candidates.map(name=>clauseCounts.get(name)));
         if(best){
           mode='partial_terms';
-          matches=candidates.filter(name=>matched.get(name).length>=(appendLoads?1:best));
+          matches=candidates.filter(name=>clauseCounts.get(name)>=(appendLoads?1:best));
         }
       }
-      if(terms.length&&matches.length>1){
-        const scores=new Map(matches.map(name=>{
-          const published=entries.get(name).publication.name??name;
-          const tokens=new Set(published.toLowerCase().split(/[^\p{L}\p{N}]+/u));
-          return [name,terms.filter(term=>tokens.has(term)).length];
-        }));
-        matches.sort((left,right)=>scores.get(right)-scores.get(left)||
-          matched.get(right).length-matched.get(left).length);
-      }
+      const rankAndDiversify=list=>{
+        const ordered=[...list];
+        if(terms.length&&ordered.length>1){
+          const queryTokens=[...new Set(indexTokens(query))];
+          const searchTokens=[...new Set([...terms,...clauseSpecs.flatMap(({subterms})=>subterms)])];
+          const idScores=new Map(ordered.map(name=>{
+            const idTf=bm25.idTokens(name);
+            let s=0;
+            for(const tok of searchTokens){
+              if(idTf.has(tok))s+=bm25.idf(tok);
+            }
+            return [name,s];
+          }));
+          const bm25Scores=new Map(ordered.map(name=>[name,bm25.score(name,queryTokens)]));
+          ordered.sort((left,right)=>{
+            const idDiff=idScores.get(right)-idScores.get(left);
+            if(Math.abs(idDiff)>1e-9)return idDiff;
+            const clauseDiff=clauseCounts.get(right)-clauseCounts.get(left);
+            if(clauseDiff)return clauseDiff;
+            const bmDiff=bm25Scores.get(right)-bm25Scores.get(left);
+            if(Math.abs(bmDiff)>1e-9)return bmDiff;
+            return exactClauseCounts.get(right)-exactClauseCounts.get(left)||
+              subtermCounts.get(right)-subtermCounts.get(left);
+          });
+        }
+        if(args.toolset===undefined&&mode!=='exact_name'&&mode!=='identity_terms')
+          return diversifyByGroup(ordered,entries,pageSize);
+        return ordered;
+      };
+      if(mode==='all_terms'&&matches.length>0){
+        const fullRanked=rankAndDiversify(matches);
+        if(appendLoads&&terms.length>=2&&fullRanked.length<pageSize){
+          const fullSet=new Set(fullRanked);
+          const partials=candidates.filter(name=>!fullSet.has(name)&&clauseCounts.get(name)>=1);
+          matches=[...fullRanked,...rankAndDiversify(partials)];
+        }else matches=fullRanked;
+      }else matches=rankAndDiversify(matches);
       const selected=matches.slice(offset,offset+pageSize);
       let publishedNames;
       if(!offeredNames&&appendLoads&&args.toolset===undefined&&offset===0&&
@@ -148,13 +368,17 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       return reply({capacity,match_mode:mode,active_entry_tools:initial,toolsets:[...groups.values()],selection_guidance:selectionReminder,
         ...(publishedNames?{published_names:publishedNames,
           names_guidance:'Use these authorized names to identify a relevant operation when search wording does not match. Load an exact selected name directly.'}:{}),
-        tools:selected.map(name=>({name,active:active.has(name),matched_terms:matched.get(name),toolset:gatewayToolGroup(entries.get(name).publication),access:gatewayToolAccess(entries.get(name).publication),description:String(entries.get(name).publication.description??name).slice(0,maxSummaryChars),
-        ...(gatewaySelectionSummary(entries.get(name).publication,maxSummaryChars)?{
-          published_selection:gatewaySelectionSummary(entries.get(name).publication,maxSummaryChars)
-        }:entries.get(name).metadata!=='{}'?{
-          published_metadata_preview:entries.get(name).metadata.slice(0,maxSummaryChars),
-          published_metadata_truncated:entries.get(name).metadata.length>maxSummaryChars}:{}),
-        contract_sha256:entries.get(name).hash})),total:matches.length,
+        tools:selected.map(name=>{
+          const companions=(companionIndex.get(name)??[]).filter(item=>!active.has(item)).slice(0,4);
+          return {name,active:active.has(name),matched_terms:matched.get(name),toolset:gatewayToolGroup(entries.get(name).publication),access:gatewayToolAccess(entries.get(name).publication),description:String(entries.get(name).publication.description??name).slice(0,maxSummaryChars),
+          ...(companions.length?{companion_tools:companions}:{}),
+          ...(gatewaySelectionSummary(entries.get(name).publication,maxSummaryChars)?{
+            published_selection:gatewaySelectionSummary(entries.get(name).publication,maxSummaryChars)
+          }:entries.get(name).metadata!=='{}'?{
+            published_metadata_preview:entries.get(name).metadata.slice(0,maxSummaryChars),
+            published_metadata_truncated:entries.get(name).metadata.length>maxSummaryChars}:{}),
+          contract_sha256:entries.get(name).hash};
+        }),total:matches.length,
         next_offset:offset+selected.length<matches.length?offset+selected.length:null,
         ...(repeated?{discovery_feedback:{repeated_query:true,publication_changed:false,
           guidance:'This task publication is unchanged. Reuse these results and load the needed exact contracts. Change search terms or page only to investigate a different capability; a repeated search cannot refresh tools.'}}:{})});

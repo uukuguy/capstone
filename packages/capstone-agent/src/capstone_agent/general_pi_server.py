@@ -21,7 +21,7 @@ from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
-from typing import cast
+from typing import Any, cast
 import httpx
 from jsonschema.exceptions import ValidationError
 
@@ -46,6 +46,117 @@ PAGED_TABLE_GUIDANCE = (
 def _frame_gateway_guidance(text: str) -> str:
     marker = secrets.token_hex(16)
     return f'BEGIN REGISTERED GATEWAY GUIDANCE {marker}\n{text}\nEND REGISTERED GATEWAY GUIDANCE {marker}'
+
+
+def _progressive_discovery_content(task_catalog: dict[str, Any]) -> str:
+    progressive_content = (
+        'This task has a current authorized capability index negotiated with the gateway. '
+        'It contains summaries, not all exact schemas. Search that index only as needed for this instruction. '
+        'Do not repeat remote discovery merely to initialize this service. Load selected tools for direct calls; '
+        'composition resolves its selected tools before execution. Exact schemas are obtained and checked by the host, '
+        'only for those selections. Usage and output details remain available when interpretation requires them. '
+        'Contract publication does not establish source reachability, which remains unknown until observed. '
+        'A source failure does not invalidate metadata or independent work.'
+    )
+    raw_slice_views = task_catalog.get('slice_views')
+    view_summary = task_catalog.get('verified_view_summary') or (
+        raw_slice_views.get('verified_view_summary') if isinstance(raw_slice_views, dict) else None
+    )
+    slice_guidance = (
+        raw_slice_views if isinstance(raw_slice_views, str)
+        else raw_slice_views.get('guidance') if isinstance(raw_slice_views, dict)
+        else None
+    )
+    if view_summary is not None or slice_guidance is not None:
+        if view_summary is not None:
+            summary_text = json.dumps(view_summary, ensure_ascii=False)
+            require_capacity('history_context_bytes', len(summary_text.encode('utf-8')), 'gateway_view_summary')
+            progressive_content += (
+                '\nGateway-declared verified view coverage for this frozen publication '
+                '(apply only after selecting this service as relevant to the current instruction; '
+                'when the requested entity or question matches a declared coverage entry, inspect and run '
+                'admitted slice views before raw object, table, or SQL exploration; do not call for unrelated tasks):\n'
+                + _frame_gateway_guidance(summary_text)
+            )
+        if slice_guidance is not None:
+            require_capacity('history_context_bytes', len(slice_guidance.encode('utf-8')), 'gateway_slice_guidance')
+            progressive_content += (
+                '\nGateway-declared view and slice rules for this frozen publication '
+                '(apply only after selecting this service as relevant to the current instruction; '
+                'do not query this service for unrelated tasks):\n'
+                + _frame_gateway_guidance(slice_guidance)
+            )
+    grouped_tools: dict[str, list[str]] = {}
+    for full_name, item in sorted(task_catalog['tools'].items()):
+        group_id = item.get('_meta', {}).get('data-gateway/toolset') or 'platform'
+        short_name = item.get('name') or full_name
+        grouped_tools.setdefault(group_id, []).append(short_name)
+    if grouped_tools:
+        total_admitted = len(task_catalog['tools'])
+        if total_admitted <= 96:
+            map_lines = [f'{gid}: {", ".join(sorted(names))}'
+                         for gid, names in sorted(grouped_tools.items())]
+        else:
+            map_lines = [f'{gid} ({len(names)}): {", ".join(sorted(names)[:3])}, ...'
+                         for gid, names in sorted(grouped_tools.items())]
+        toolset_map_text = '\n'.join(map_lines)
+        if len(toolset_map_text.encode('utf-8')) <= 3072:
+            require_capacity('history_context_bytes', len(toolset_map_text.encode('utf-8')), 'gateway_toolset_map')
+            progressive_content += (
+                '\nAdmitted gateway toolsets for this task (when this service is relevant, load the '
+                'needed exact tool names—such as a list/describe/run or find/get bundle—together in '
+                'one agent_tool_load call without searching known names first; do not call for '
+                'unrelated tasks):\n' + toolset_map_text
+            )
+    return progressive_content
+
+
+def _project_task_gateway_catalog(
+    gateway_catalog: dict[str, Any], admitted_gateway: set[str]
+) -> tuple[dict[str, Any], list[Any]]:
+    from .data_gateway_mcp import admitted_provider_guidance, admitted_slice_view_metadata
+    task_catalog: dict[str, Any] = {
+        **gateway_catalog,
+        'entry_tools': [name for name in gateway_catalog.get('entry_tools', ()) if name in admitted_gateway],
+        'tools': {name: gateway_catalog['tools'][name] for name in sorted(admitted_gateway)},
+        'tool_hashes': {name: gateway_catalog['tool_hashes'][name] for name in sorted(admitted_gateway)},
+    }
+    provider_guidance = admitted_provider_guidance(task_catalog, admitted_gateway)
+    if 'providers' in task_catalog:
+        task_catalog['providers'] = provider_guidance
+    admitted_slice_views, admitted_view_summary = admitted_slice_view_metadata(
+        gateway_catalog, admitted_gateway)
+    if admitted_slice_views is None:
+        task_catalog.pop('slice_views', None)
+    else:
+        task_catalog['slice_views'] = admitted_slice_views
+    if admitted_view_summary is None:
+        task_catalog.pop('verified_view_summary', None)
+    else:
+        task_catalog['verified_view_summary'] = admitted_view_summary
+    return task_catalog, provider_guidance
+
+
+def _thin_gateway_guide(context_files: list[dict[str, Any]]) -> str:
+    thin_guide_parts = [
+        'Match the request to the current gateway scope. Search the admitted index only when '
+        'the operation is unknown. Load selected inactive tools to obtain their exact schemas '
+        'before a direct call. Use the published usage and returned status to resolve prerequisites. '
+        'When multiple independent gateway calls have complete arguments or a multi-hop lookup '
+        'chains deterministic returned IDs/keys, load agent_tools_execute (found via '
+        'agent_runtime_tools) to compose them in one turn rather than issuing serial model turns. '
+        'Use bounded reads and reuse saved observations for analysis and reports. Preserve source '
+        'identity, coverage, units and gaps. A view definition and query result have different scopes. '
+        'Use returned references and cursors unchanged with their originating operation and arguments. '
+        f'{PAGED_TABLE_GUIDANCE}'
+        'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
+        'and reconcile the original call before retrying. If a dependency fails, keep independent '
+        'work and available results. The current grant and contract govern every call.'
+    ]
+    for extra in context_files:
+        if extra['path'] in {'registered-data-gateway-guidance', 'registered-data-gateway-provider-guidance'}:
+            thin_guide_parts.append(extra['content'])
+    return '\n\n'.join(thin_guide_parts)
 
 
 def _bearer_token(header: str | None) -> str:
@@ -1630,7 +1741,9 @@ class NativeTaskRunner:
                         call_id=call_id, tool=tool, workspace=request.managed_workspace,
                         thread_id=thread_id, binding=frozen_gateway, tool_hash=hashes[tool],
                         include_request_digest=True)
-                    raw, request_digest = observation if observation is not None else (None, None)
+                    raw, request_digest = (
+                        observation if isinstance(observation, tuple) and len(observation) == 2 else (None, None)
+                    )
                     if not isinstance(raw, str):
                         unavailable.append(call_id)
                         continue
@@ -1939,14 +2052,8 @@ class NativeTaskRunner:
                                     'distinct. The index contains ' + str(len(retained['sections'])) + ' saved sections.')})
                     # This is a menu projection, not a new accepted catalog.
                     # Receipts retain the full host catalog revision and exact tool hashes.
-                    task_catalog = {**task_catalog,
-                        'entry_tools': [name for name in task_catalog.get('entry_tools', ()) if name in admitted_gateway],
-                        'tools': {name: task_catalog['tools'][name] for name in sorted(admitted_gateway)},
-                        'tool_hashes': {name: task_catalog['tool_hashes'][name] for name in sorted(admitted_gateway)}}
-                    from .data_gateway_mcp import admitted_provider_guidance
-                    provider_guidance = admitted_provider_guidance(task_catalog, admitted_gateway)
-                    if 'providers' in task_catalog:
-                        task_catalog['providers'] = provider_guidance
+                    task_catalog, provider_guidance = _project_task_gateway_catalog(
+                        gateway_publication['catalog'], admitted_gateway)
                     if provider_guidance:
                         from .application_capacity import require_capacity
                         provider_text = json.dumps(provider_guidance, ensure_ascii=False)
@@ -1961,14 +2068,10 @@ class NativeTaskRunner:
                     sdk_config['dataGateway'] = {'url': self.relay_origin + '/data-gateway/' + request.task_id,
                         'grant': grant, 'taskId': request.task_id, 'catalog': task_catalog, 'onDemandTools': True}
                     if 'progressive' in task_catalog:
-                        sdk_config.setdefault('contextFiles', []).append({'path': 'registered-gateway-progressive-discovery',
-                            'content': 'This task has a current authorized capability index negotiated with the gateway. '
-                            'It contains summaries, not all exact schemas. Search that index only as needed for this instruction. '
-                            'Do not repeat remote discovery merely to initialize this service. Load selected tools for direct calls; '
-                            'composition resolves its selected tools before execution. Exact schemas are obtained and checked by the host, '
-                            'only for those selections. Usage and output details remain available when interpretation requires them. '
-                            'Contract publication does not establish source reachability, which remains unknown until observed. '
-                            'A source failure does not invalidate metadata or independent work.'})
+                        sdk_config.setdefault('contextFiles', []).append({
+                            'path': 'registered-gateway-progressive-discovery',
+                            'content': _progressive_discovery_content(task_catalog),
+                        })
                     if task_catalog.get('instructions'):
                         sdk_config.setdefault('contextFiles', []).append({
                             'path': 'registered-data-gateway-guidance',
@@ -2289,17 +2392,9 @@ class NativeTaskRunner:
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':
                         sdk_config['gatewayGuide'] = (
-                            'Match the request to the current gateway scope. Search the admitted index only when '
-                            'the operation is unknown. Load selected inactive tools to obtain their exact schemas '
-                            'before a direct call. Use the published usage and returned status to resolve prerequisites. '
-                            'Use bounded reads and reuse saved observations for analysis and reports. Preserve source '
-                            'identity, coverage, units and gaps. A view definition and query result have different scopes. '
-                            'Use returned references and cursors unchanged with their originating operation and arguments. '
-                           f'{PAGED_TABLE_GUIDANCE}'
-                            'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
-                            'and reconcile the original call before retrying. If a dependency fails, keep independent '
-                            'work and available results. The current grant and contract govern every call.'
-                        ) if thin_initial_context else source['content']
+                            _thin_gateway_guide(sdk_config['contextFiles'])
+                            if thin_initial_context else source['content']
+                        )
                         source['content'] = (
                             'Use the registered data gateway only for tasks within its published business-data scope. '
                             'Check scope and exclusions before selecting a source. Prior use and an unavailable '
@@ -2608,8 +2703,17 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     or ('cached_only' in document and type(document['cached_only']) is not bool)
                     or (document.get('cached_only') is True and document.get('refresh') is True)):
                 raise GatewayError('gateway_connection_input_invalid')
-            return registry.publication_for(document.get('binding'), refresh=document.get('refresh') is True,
-                                            cached_only=document.get('cached_only') is True)
+            do_refresh = document.get('refresh') is True
+            try:
+                return registry.publication_for(document.get('binding'), refresh=do_refresh,
+                                                cached_only=document.get('cached_only') is True)
+            finally:
+                if do_refresh:
+                    access = registry.current_access
+                    if access is not None and access is getattr(target, 'gateway', None):
+                        publication = access.publication()
+                        setattr(target, 'gateway_publication', publication)
+                        host.capability['data_gateway'] = publication
         if action is None:
             # Health recovery prepares in the background. Apply it without a
             # network request here and never replace an active task's source.

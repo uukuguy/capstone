@@ -26,10 +26,79 @@ _TOOL_NAME = re.compile(r'[A-Za-z0-9_.-]{1,128}')
 _INSTRUCTIONS_BYTES = 16384
 # Agreed service entry points. Business operations never belong in this list.
 _GATEWAY_ENTRY_POINTS = ('discover_gateway', 'describe_gateway_contract')
+_SLICE_VIEW_OPERATIONS = frozenset({'list_slice_views', 'describe_slice_view', 'run_slice_view'})
 _PROGRESSIVE = 'data-gateway/progressive-discovery'
 
 def identity_text(value):
     return isinstance(value, str) and 0 < len(value) <= 256 and not any(ord(c) < 32 or ord(c) == 127 for c in value)
+
+
+def _guidance_text(value, max_bytes=8192):
+    return (isinstance(value, str) and 0 < len(value.encode('utf-8')) <= max_bytes
+            and not any((ord(c) < 32 and c not in '\n\r\t') or ord(c) == 127 for c in value))
+
+
+def checked_verified_view_summary(value):
+    """Validate bounded gateway-published verified view coverage summary."""
+    if (not isinstance(value, dict) or not set(value) <= {'version', 'total_verified', 'coverage_by_entity'}
+            or 'total_verified' not in value
+            or type(value['total_verified']) is not int or not 0 <= value['total_verified'] <= 100000):
+        raise GatewayError('gateway_catalog_invalid')
+    if 'version' in value and not identity_text(value['version']):
+        raise GatewayError('gateway_catalog_invalid')
+    coverage = value.get('coverage_by_entity', [])
+    if not isinstance(coverage, list) or len(coverage) > 64:
+        raise GatewayError('gateway_catalog_invalid')
+    seen_entities = set()
+    normalized_coverage: list[dict[str, Any]] = []
+    for entry in coverage:
+        if (not isinstance(entry, dict) or not set(entry) <= {'entity_type', 'count', 'capabilities'}
+                or not identity_text(entry.get('entity_type'))
+                or entry['entity_type'] in seen_entities
+                or type(entry.get('count')) is not int or not 0 <= entry['count'] <= 100000):
+            raise GatewayError('gateway_catalog_invalid')
+        seen_entities.add(entry['entity_type'])
+        item: dict[str, Any] = {'entity_type': entry['entity_type'], 'count': entry['count']}
+        if 'capabilities' in entry:
+            caps = entry['capabilities']
+            if (not isinstance(caps, list) or len(caps) > 16
+                    or any(not identity_text(cap) for cap in caps)):
+                raise GatewayError('gateway_catalog_invalid')
+            item['capabilities'] = list(caps)
+        normalized_coverage.append(item)
+    result: dict[str, Any] = {'total_verified': value['total_verified']}
+    if 'version' in value:
+        result['version'] = value['version']
+    if 'coverage_by_entity' in value:
+        result['coverage_by_entity'] = normalized_coverage
+    if len(encode(result)) > 4096:
+        raise GatewayError('gateway_catalog_invalid')
+    return result
+
+
+def checked_slice_views_declaration(value):
+    """Validate bounded gateway-published slice view rules in progressive discovery."""
+    if isinstance(value, str):
+        if not _guidance_text(value, 8192):
+            raise GatewayError('gateway_catalog_invalid')
+        return value
+    if (not isinstance(value, dict) or not value
+            or not set(value) <= {'version', 'guidance', 'verified_view_summary'}):
+        raise GatewayError('gateway_catalog_invalid')
+    result: dict[str, Any] = {}
+    if 'version' in value:
+        if not identity_text(value['version']):
+            raise GatewayError('gateway_catalog_invalid')
+        result['version'] = value['version']
+    if 'guidance' in value:
+        if not _guidance_text(value['guidance'], 8192):
+            raise GatewayError('gateway_catalog_invalid')
+        result['guidance'] = value['guidance']
+    if 'verified_view_summary' in value:
+        result['verified_view_summary'] = checked_verified_view_summary(value['verified_view_summary'])
+    if len(encode(result)) > 8192:
+        raise GatewayError('gateway_catalog_invalid')
+    return result
 
 
 def admitted_provider_guidance(catalog, names):
@@ -39,6 +108,21 @@ def admitted_provider_guidance(catalog, names):
         for name in names if isinstance(tool := catalog.get('tools', {}).get(name), dict)}
     return deepcopy([provider for provider in catalog.get('providers', [])
                      if provider.get('id') in identifiers])
+
+
+def admitted_slice_view_metadata(catalog, names, *, published_names=None):
+    """Strip slice-view guidance/coverage when published slice-view ops are withheld by grants."""
+    tools = catalog.get('tools', {})
+    catalog_ops = (set(published_names) if published_names is not None
+                   else {tool.get('name') for tool in tools.values() if isinstance(tool, dict)})
+    if catalog_ops & _SLICE_VIEW_OPERATIONS:
+        admitted_ops = {
+            tool.get('name') for name in names
+            if isinstance(tool := tools.get(name), dict)
+        }
+        if not (admitted_ops & _SLICE_VIEW_OPERATIONS):
+            return None, None
+    return deepcopy(catalog.get('slice_views')), deepcopy(catalog.get('verified_view_summary'))
 
 
 
@@ -392,7 +476,9 @@ class DataGatewayMcp:
             raise GatewayError('gateway_catalog_invalid') from None
 
     async def _prepare_progressive(self, connection, declaration):
-        tools, cursors, cursor, providers = {}, set(), None, None
+        tools, published_names, cursors, cursor, providers = {}, set(), set(), None, None
+        slice_views_seen, slice_views = False, None
+        summary_seen, verified_view_summary = False, None
         for _ in range(128):
             arguments = {'view': 'tools', 'publication_revision': declaration['publication_revision']}
             if cursor:
@@ -410,6 +496,18 @@ class DataGatewayMcp:
             if providers is not None and providers != current_providers:
                 raise GatewayError('gateway_publication_changed')
             providers = deepcopy(current_providers)
+            current_slice_views = (checked_slice_views_declaration(packet['slice_views'])
+                                   if 'slice_views' in packet else None)
+            if slice_views_seen and current_slice_views != slice_views:
+                raise GatewayError('gateway_publication_changed')
+            slice_views_seen = True
+            slice_views = deepcopy(current_slice_views)
+            current_view_summary = (checked_verified_view_summary(packet['verified_view_summary'])
+                                    if 'verified_view_summary' in packet else None)
+            if summary_seen and current_view_summary != verified_view_summary:
+                raise GatewayError('gateway_publication_changed')
+            summary_seen = True
+            verified_view_summary = deepcopy(current_view_summary)
             for item in items:
                 if (not isinstance(item, dict) or not isinstance(item.get('name'), str)
                         or not _TOOL_NAME.fullmatch(item['name'])
@@ -420,6 +518,7 @@ class DataGatewayMcp:
                 name = self.policy['namespace'] + item['name']
                 if name in tools:
                     raise GatewayError('gateway_catalog_invalid')
+                published_names.add(item['name'])
                 effects = item.get('effects')
                 if self.policy['schema'] == 'capstone-data-gateway/1':
                     admitted = item['name'] in self.policy['allowed_tools']
@@ -457,6 +556,13 @@ class DataGatewayMcp:
         retained_providers = admitted_provider_guidance({**value, 'providers': providers or []}, tools)
         if retained_providers:
             value['providers'] = retained_providers
+        admitted_slice_views, admitted_view_summary = admitted_slice_view_metadata(
+            {'tools': tools, 'slice_views': slice_views, 'verified_view_summary': verified_view_summary},
+            tools, published_names=published_names)
+        if admitted_slice_views is not None:
+            value['slice_views'] = admitted_slice_views
+        if admitted_view_summary is not None:
+            value['verified_view_summary'] = admitted_view_summary
         require_capacity('mcp_frame_bytes', len(encode(value)), 'gateway_catalog')
         return {**value, 'revision': fingerprint(value)}
 
@@ -657,22 +763,28 @@ class DataGatewayMcp:
             raise GatewayError('gateway_tool_not_admitted')
         try:
             async with asyncio.timeout(limits.mcp_catalog_seconds):
-                async with self.connect() as session:
-                    live = checked_instance_identity(getattr(session, 'instance_identity', None))
-                    cached_instance = catalog.get('instance') or {}
-                    if ((live or {}).get('source_sha256') != cached_instance.get('source_sha256')
-                            or (live and live['instance_id'] != cached_instance.get('instance_id'))):
-                        return await self._prepare_connected(session)
-                    if 'progressive' in catalog:
-                        declaration = self._progressive_declaration(session)
-                        if declaration == catalog['progressive']:
-                            return deepcopy(catalog)
-                        return await self._prepare_connected(session)
-                    if 'contract_publication' in catalog:
-                        current = await self._publication(session, 'check_gateway_contract')
-                        if current == catalog['contract_publication']:
-                            return deepcopy(catalog)
-                    return await self._prepare_connected(session)
+                for attempt in range(2):
+                    try:
+                        async with self.connect() as session:
+                            live = checked_instance_identity(getattr(session, 'instance_identity', None))
+                            cached_instance = catalog.get('instance') or {}
+                            if ((live or {}).get('source_sha256') != cached_instance.get('source_sha256')
+                                    or (live and live['instance_id'] != cached_instance.get('instance_id'))):
+                                return await self._prepare_connected(session)
+                            if 'progressive' in catalog:
+                                declaration = self._progressive_declaration(session)
+                                if declaration == catalog['progressive']:
+                                    return deepcopy(catalog)
+                                return await self._prepare_connected(session)
+                            if 'contract_publication' in catalog:
+                                current = await self._publication(session, 'check_gateway_contract')
+                                if current == catalog['contract_publication']:
+                                    return deepcopy(catalog)
+                            return await self._prepare_connected(session)
+                    except GatewayError as error:
+                        if attempt == 0 and str(error) == 'gateway_publication_changed':
+                            continue
+                        raise
         except GatewayError:
             raise
         except Exception as error:
