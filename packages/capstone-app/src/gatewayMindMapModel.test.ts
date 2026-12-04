@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   type RawMapGraph,
   buildMindMapIndex,
+  collectNodeReceipts,
+  computeAnchoredPan,
   computeFocusCamera,
   computeMindMapLayout,
+  computePreservedZoomPan,
   getGatewayMapScopeState,
   measureLabelUnits,
   resetGatewayMapScopesForTest,
@@ -352,5 +355,81 @@ describe('deterministic presentation', () => {
     expect(restored.zoom).toBe(1.24);
     expect(restored.pan).toEqual({ x: 48, y: -32 });
     resetGatewayMapScopesForTest();
+  });
+
+  it("collects deduplicated receipts newest-first and anchors pan without resetting zoom", () => {
+    const receipts = collectNodeReceipts({
+      source_receipt: {
+        tool: "data_gateway_get_business_object",
+        tool_call_id: "call-2",
+        observed_at: "2026-12-04T09:00:00Z",
+        thread_id: "thr-2",
+      },
+      source_receipts: [
+        {
+          tool: "data_gateway_find_business_objects",
+          tool_call_id: "call-1",
+          observed_at: "2026-12-03T09:00:00Z",
+          thread_id: "thr-1",
+        },
+        {
+          tool: "data_gateway_get_business_object",
+          tool_call_id: "call-2",
+          observed_at: "2026-12-04T09:00:00Z",
+          thread_id: "thr-2",
+          attempt_id: "att-2",
+        },
+      ],
+    });
+    expect(receipts.map((r) => r.tool_call_id)).toEqual(["call-2", "call-1"]);
+    expect(receipts[0].attempt_id).toBe("att-2");
+
+    // Merging duplicate object_type nodes preserves receipts from all instances
+    const mergedIndex = buildMindMapIndex({
+      nodes: [
+        {
+          id: "ot-1",
+          kind: "object_type",
+          label: "变电站",
+          identity: ["inst-a", "substation"],
+          source_receipt: { tool: "discover", tool_call_id: "c-a", observed_at: "2026-12-01T00:00:00Z" },
+        },
+        {
+          id: "ot-2",
+          kind: "object_type",
+          label: "变电站",
+          identity: ["inst-b", "substation"],
+          source_receipt: { tool: "discover", tool_call_id: "c-b", observed_at: "2026-12-02T00:00:00Z" },
+        },
+      ],
+      edges: [],
+    });
+    expect(collectNodeReceipts(mergedIndex.nodes.get("ot-1")!).map((r) => r.tool_call_id)).toEqual(["c-b", "c-a"]);
+
+    const pan = computeAnchoredPan(
+      { x: 100, y: 20 },
+      { x: 140, y: -30, w: 160, h: 36 },
+      { x: -120, y: 10 },
+      1.5,
+      { width: 960, height: 700, inspectorOpen: true, floatingInspector: false },
+    );
+    // oldScreenX = 480 - 120 + 100*1.5 = 510; newScreenX = 480 + pan.x + 140*1.5 => pan.x = -180
+    expect(pan.x).toBeCloseTo(-180, 5);
+    expect(pan.y).toBeCloseTo(85, 5);
+
+    const layout = computeMindMapLayout(mergedIndex, {
+      focusedId: "ot-1",
+      manualCollapsed: new Set(),
+      manualExpanded: new Set(["root:gateway", "hub:objects", "ot-1"]),
+    });
+    const preservedPan = computePreservedZoomPan(
+      layout,
+      mergedIndex,
+      { width: 640, height: 600, inspectorOpen: true, inspectorHeight: 220, floatingInspector: true },
+      1.8,
+    );
+    const placed = layout.placedMap.get("ot-1")!;
+    const screenY = 300 + preservedPan.y + placed.y * 1.8;
+    expect(screenY + (placed.h * 1.8) / 2).toBeLessThanOrEqual(600 - 220 - 16);
   });
 })

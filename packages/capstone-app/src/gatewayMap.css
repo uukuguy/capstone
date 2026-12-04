@@ -973,15 +973,90 @@
   transform: rotate(90deg);
 }
 
-.gateway-map .mm-receipt-dl {
-  margin: 7px 0 0;
+.gateway-map .mm-receipt-evidence {
+  margin-top: 7px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #eff3ea;
+  border: 1px solid #dde4d4;
+  color: var(--mm-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.gateway-map .mm-receipt-evidence code {
+  font-family: var(--mm-font-mono);
+  color: var(--mm-ink);
+}
+
+.gateway-map .mm-receipt-list {
+  margin-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.gateway-map .mm-receipt-card {
   padding: 8px 10px;
   border-radius: 7px;
   background: #f3f5ee;
   border: 1px solid #e0e5d9;
+}
+
+.gateway-map .mm-receipt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+
+.gateway-map .mm-receipt-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e3ece5;
+  color: var(--mm-emerald);
+  font-weight: 600;
+  font-size: 10px;
+}
+
+.gateway-map .mm-receipt-head strong {
+  font-family: var(--mm-font-mono);
+  font-size: 11px;
+  color: var(--mm-ink);
+}
+
+.gateway-map .mm-receipt-head time {
+  color: var(--mm-muted);
+  font-family: var(--mm-font-mono);
+  font-size: 10.5px;
+}
+
+.gateway-map .mm-receipt-session-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(36, 91, 71, 0.32);
+  background: #fffef9;
+  color: var(--mm-emerald);
+  font-size: 10.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.gateway-map .mm-receipt-session-btn:hover {
+  background: #e9f2ec;
+  border-color: var(--mm-emerald);
+}
+
+.gateway-map .mm-receipt-dl {
+  margin: 0;
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr);
-  gap: 4px 8px;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 3px 8px;
   font-size: 11px;
 }
 

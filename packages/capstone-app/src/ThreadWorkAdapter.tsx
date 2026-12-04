@@ -37,7 +37,7 @@ import { CapstoneThreadClient } from './threadClient'
 import { ThreadProjectionStore } from './threadProjectionStore'
 import { canReconnect, readPendingCommands, reconnectDelay, writePendingCommands } from './threadSessionState'
 import { projectWorkConversation } from './threadWorkMessages'
-import SessionNavigation,{SessionAdjacentControls,navigateSession} from './SessionNavigation'
+import SessionNavigation,{SessionAdjacentControls,navigateSession,sessionName} from './SessionNavigation'
 import {sessionManagement} from './sessionManagement'
 import {useSessionCatalog,mergeSessionPage} from './sessionCatalog'
 import {readWorkspacePanels} from './workspaceEntry'
@@ -1185,8 +1185,28 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       work={((snapshot.toDocument().works??[]) as Record<string,unknown>[]).find(work=>work.work_id===selectedWork?.workId)}
       workId={selectedWork?.workId} labels={attemptLabels} onLocate={locateContextInstruction}/>
     : undefined
+  const pendingMapLocateKey=`${namespace}.gateway-map.locate:${currentId}`
+  const sessionTitles=useMemo(()=>new Map((sessions?.threads??[]).map(item=>[item.threadId,sessionName(item)])),[sessions?.threads])
+  useEffect(()=>{
+    if(currentId==='new'||!snapshot||!store.conversationHistoryReady)return
+    let pendingAttempt:string|null=null
+    try{pendingAttempt=sessionStorage.getItem(pendingMapLocateKey)}catch{return}
+    if(!pendingAttempt)return
+    try{sessionStorage.removeItem(pendingMapLocateKey)}catch{/* Keep instruction location best-effort. */}
+    void locateInstruction(pendingAttempt,true)
+  },[currentId,snapshot,store.conversationHistoryReady,pendingMapLocateKey])
+  const openGatewayMapSession=useCallback((targetThread:string,targetAttempt?:string)=>{
+    if(targetThread===currentId){
+      if(targetAttempt)void locateInstruction(targetAttempt,true)
+      return
+    }
+    if(targetAttempt){
+      try{sessionStorage.setItem(`${namespace}.gateway-map.locate:${targetThread}`,targetAttempt)}catch{/* Navigation still proceeds if storage is unavailable. */}
+    }
+    navigateSession(targetThread)
+  },[currentId,namespace])
   const contextViews=contextPanel?[
-    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined}/>:null},
+    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession}/>:null},
     {id:'instruction-context',label:'上下文',content:<>{contextPanel}<details className="context-input-group"><summary>任务上下文</summary>{taskContextPanel}</details></>,description:'查看模型请求的输入和任务状态。'},
   ]:[]
   return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"

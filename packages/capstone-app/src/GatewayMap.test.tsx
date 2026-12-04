@@ -437,3 +437,129 @@ it("preserves expanded branches, focus, inspector, and camera zoom when switchin
   expect(screen.getByRole("heading", { name: "500kV千松坝站" })).toBeTruthy();
   expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedLabel);
 });
+
+it("preserves user zoom and anchors clicked node instead of resetting scale", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      { id: "ot-sub", label: "变电站", kind: "object_type", identity: ["catalog", "substation"] },
+      { id: "st-1", label: "500kV千松坝站", kind: "object", identity: ["local", "substation", "1"], type_label: "变电站" },
+      { id: "st-2", label: "500kV白土窑站", kind: "object", identity: ["local", "substation", "2"], type_label: "变电站" },
+    ],
+    edges: [],
+    next_after: null,
+  });
+  const { container } = render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-zoom-anchor"
+      gateway="本机联调"
+    />,
+  );
+  await screen.findByRole("button", { name: "业务对象目录" });
+  const parseCamera = () => {
+    const tf = container.querySelector(".mm-camera")?.getAttribute("transform") ?? "";
+    const match = tf.match(/translate\(([-\d.]+)\s+([-\d.]+)\)\s+scale\(([-\d.]+)\)/);
+    return { tx: Number(match![1]), ty: Number(match![2]), scale: Number(match![3]) };
+  };
+  const parseNodePos = (label: string) => {
+    const tf = container.querySelector(`.mm-node[aria-label="${label}"]`)?.getAttribute("transform") ?? "";
+    const match = tf.match(/translate\(([-\d.]+)\s+([-\d.]+)\)/);
+    return { x: Number(match![1]), y: Number(match![2]) };
+  };
+
+  fireEvent.click(screen.getByRole("button", { name: "放大画布" }));
+  fireEvent.click(screen.getByRole("button", { name: "放大画布" }));
+  const zoomedIn = screen.getByLabelText("缩放比例").textContent!;
+  expect(Number.parseInt(zoomedIn, 10)).toBeGreaterThan(120);
+
+  // Clicking root inside viewport preserves exact screen position and zoom
+  const camBefore = parseCamera();
+  const rootBefore = parseNodePos("本机联调");
+  const screenBeforeX = camBefore.tx + rootBefore.x * camBefore.scale;
+  const screenBeforeY = camBefore.ty + rootBefore.y * camBefore.scale;
+
+  fireEvent.click(container.querySelector('.mm-node[aria-label="本机联调"]')!);
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedIn);
+  const camAfter = parseCamera();
+  const rootAfter = parseNodePos("本机联调");
+  expect(camAfter.scale).toBeCloseTo(camBefore.scale, 3);
+  expect(camAfter.tx + rootAfter.x * camAfter.scale).toBeCloseTo(screenBeforeX, 0);
+  expect(camAfter.ty + rootAfter.y * camAfter.scale).toBeCloseTo(screenBeforeY, 0);
+
+  // Expanding deeper nodes and closing inspector keep exact user zoom intact
+  fireEvent.click(screen.getByRole("button", { name: "业务对象目录" }));
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedIn);
+  fireEvent.click(screen.getByRole("button", { name: "变电站" }));
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedIn);
+  fireEvent.click(screen.getByRole("button", { name: "500kV千松坝站" }));
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedIn);
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedIn);
+});
+
+it("lists multiple source receipts newest-first and jumps to owning session", async () => {
+  const onOpenSession = vi.fn();
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      {
+        id: "st-multi",
+        label: "500kV千松坝站",
+        kind: "object",
+        identity: ["local", "substation", "1"],
+        type_label: "变电站",
+        source_receipt: {
+          tool: "data_gateway_get_business_object",
+          tool_call_id: "call-new",
+          observed_at: "2026-12-04T11:00:00Z",
+          output_sha256: "b".repeat(64),
+          thread_id: "thr-origin",
+          attempt_id: "att-origin",
+        },
+        source_receipts: [
+          {
+            tool: "data_gateway_find_business_objects",
+            tool_call_id: "call-old",
+            observed_at: "2026-12-03T09:00:00Z",
+            output_sha256: "a".repeat(64),
+            thread_id: "thr-current",
+            attempt_id: "att-current",
+          },
+          {
+            tool: "data_gateway_get_business_object",
+            tool_call_id: "call-new",
+            observed_at: "2026-12-04T11:00:00Z",
+            output_sha256: "b".repeat(64),
+            thread_id: "thr-origin",
+            attempt_id: "att-origin",
+          },
+        ],
+      },
+    ],
+    edges: [],
+    next_after: null,
+  });
+  const sessionTitles = new Map([["thr-origin", "千松坝专项分析"]]);
+  render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-current"
+      gateway="本机联调"
+      sessionTitles={sessionTitles}
+      onOpenSession={onOpenSession}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "业务对象目录" }));
+  fireEvent.click(screen.getByRole("button", { name: "变电站" }));
+  fireEvent.click(screen.getByRole("button", { name: "500kV千松坝站" }));
+
+  fireEvent.click(screen.getByText(/来源记录（2 条）/));
+  expect(screen.getByText(/千松坝专项分析/)).toBeTruthy();
+  expect(screen.getByText(/call-old/)).toBeTruthy();
+  expect(screen.getByText(/call-new/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "打开来源会话" }));
+  expect(onOpenSession).toHaveBeenCalledWith("thr-origin", "att-origin");
+
+  fireEvent.click(screen.getByRole("button", { name: "定位本会话指令" }));
+  expect(onOpenSession).toHaveBeenCalledWith("thr-current", "att-current");
+});

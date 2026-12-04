@@ -2009,7 +2009,13 @@ class NativeTaskRunner:
                         from functools import partial
                         from .gateway_discovery_map import GatewayMapStore
                         store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
-                        map_observer = partial(store.observe, request.managed_workspace, frozen_gateway)
+                        map_observer = partial(
+                            store.observe,
+                            request.managed_workspace,
+                            frozen_gateway,
+                            thread_id=document['business_context']['workspace_id'],
+                            attempt_id=request.parent_attempt_id,
+                        )
                         from .debug_commands import debug_commands_enabled
                         from .gateway_investigation import SessionCallJournal, registered_session_call
                         if debug_commands_enabled(os.environ):
