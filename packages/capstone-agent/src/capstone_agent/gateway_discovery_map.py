@@ -5,7 +5,17 @@ import json
 import math
 
 
-_RESERVED = frozenset({'object_ref', 'name', 'object_type_label', 'relations', 'metrics', 'source_evidence', 'attributes', 'properties', 'id', 'kind', 'identity', 'source_receipt', 'measurement_id', 'measurement_object_type', 'unit'})
+MAX_CANDIDATE_LIST_OBSERVE = 25
+
+_RESERVED = frozenset({
+    'object_ref', 'name', 'object_type_label', 'relations', 'metrics', 'source_evidence',
+    'attributes', 'properties', 'id', 'kind', 'identity', 'source_receipt',
+    'measurement_id', 'measurement_object_type', 'measurement_object_type_label', 'unit',
+    'detail_tool', 'find_tool', 'exploration', 'queryable', 'reason',
+    'direct_relations', 'direct_relation_types', 'relationship_edges',
+    'source_table', 'table', 'description', 'summary', 'label',
+    'object_type', 'type', 'matched_by', 'candidate',
+})
 
 
 def _text(value, limit=256):
@@ -13,6 +23,10 @@ def _text(value, limit=256):
         return None
     value = value.strip()
     return value if 0 < len(value) <= limit and all(ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value) else None
+
+
+def _is_excluded_attr_key(key):
+    return key in _RESERVED or key.endswith('_tool') or key.endswith('_ref')
 
 
 def _scalar_attributes(*sources):
@@ -24,13 +38,24 @@ def _scalar_attributes(*sources):
             if len(result) >= 12:
                 return result
             key = _text(key, 64)
-            if not key or key in _RESERVED or key in result:
+            if not key or _is_excluded_attr_key(key) or key in result:
                 continue
             if type(value) is bool or type(value) is int or (type(value) is float and math.isfinite(value)):
                 result[key] = value
-            elif isinstance(value, str) and _text(value, 160):
-                result[key] = _text(value, 160)
+            elif isinstance(value, str):
+                cleaned = _text(value, 160)
+                if cleaned is not None:
+                    result[key] = cleaned
     return result or None
+
+
+def _clean_stored_attributes(attrs):
+    if not isinstance(attrs, dict):
+        return {}
+    return {
+        k: v for k, v in attrs.items()
+        if isinstance(k, str) and not _is_excluded_attr_key(k)
+    }
 
 
 def _merge_document(existing, incoming):
@@ -38,10 +63,17 @@ def _merge_document(existing, incoming):
     for field in ('type_label', 'unit', 'description', 'source_table'):
         if not incoming.get(field) and existing.get(field):
             merged[field] = existing[field]
-    old = existing.get('attributes') if isinstance(existing.get('attributes'), dict) else {}
-    new = incoming.get('attributes') if isinstance(incoming.get('attributes'), dict) else {}
-    if old or new:
-        merged['attributes'] = dict(list({**old, **new}.items())[:12])
+    old = _clean_stored_attributes(existing.get('attributes'))
+    new = _clean_stored_attributes(incoming.get('attributes'))
+    combined = {**old, **new}
+    if combined:
+        merged['attributes'] = dict(list(combined.items())[:12])
+    else:
+        merged.pop('attributes', None)
+    if existing.get('candidate') is True and incoming.get('candidate') is True:
+        merged['candidate'] = True
+    else:
+        merged.pop('candidate', None)
     return merged
 
 
@@ -62,32 +94,49 @@ def directory_facts(content):
         if not all(_text(part) for part in (*identity, label)):
             return None
         key = _identifier([kind, *identity])
-        incoming = {'id': key, 'kind': kind, 'label': label, 'identity': list(identity),
-                    **{k: v for k, v in metadata.items() if _text(v) or (k == 'attributes' and isinstance(v, dict) and v)}}
+        extra = {}
+        for k, v in metadata.items():
+            if k == 'attributes' and isinstance(v, dict) and v:
+                extra[k] = v
+            elif k == 'candidate':
+                if v is True:
+                    extra[k] = True
+            elif _text(v):
+                extra[k] = _text(v)
+        incoming = {'id': key, 'kind': kind, 'label': _text(label), 'identity': [_text(p) for p in identity], **extra}
         nodes[key] = _merge_document(nodes[key], incoming) if key in nodes else incoming
         return key
 
-    def obj(row):
+    def obj(row, *, candidate=False):
         if not isinstance(row, dict) or not isinstance(row.get('object_ref'), dict):
             return None
         ref = row['object_ref']
         return node('object', [ref.get(k) for k in ('source_instance', 'object_type', 'object_id')],
                     row.get('name'), type_label=row.get('object_type_label'),
-                    attributes=_scalar_attributes(row.get('attributes'), row.get('properties'), row))
+                    attributes=_scalar_attributes(row.get('attributes'), row.get('properties'), row),
+                    candidate=candidate)
 
     def edge(start, end, relation, **metadata):
         key = _identifier([start, end, relation])
         edges[key] = {'id': key, 'source': start, 'target': end, 'relation': relation,
-                      **{k: v for k, v in metadata.items() if _text(v)}}
+                      **{k: _text(v) for k, v in metadata.items() if _text(v)}}
 
     def rows(key):
         value = data.get(key)
         return value if isinstance(value, list) else ()
 
-    for item in rows('objects'):
-        obj(item)
-    origin = obj(data.get('object'))
+    object_rows = rows('objects')
+    has_origin = isinstance(data.get('object'), dict)
+    raw_offset = data.get('offset')
+    has_offset = type(raw_offset) is int and raw_offset > 0
+    if has_origin or (len(object_rows) <= MAX_CANDIDATE_LIST_OBSERVE and not has_offset):
+        for item in object_rows:
+            obj(item, candidate=True)
+
+    confirmed_ids = set()
+    origin = obj(data.get('object'), candidate=False)
     if origin:
+        confirmed_ids.add(origin)
         instance = nodes[origin]['identity'][0]
         for rel in rows('relations'):
             if not isinstance(rel, dict) or rel.get('status') != 'resolved' or not _text(rel.get('relation')):
@@ -95,10 +144,12 @@ def directory_facts(content):
             targets = rel.get('targets')
             if not isinstance(targets, list) or len(targets) != 1:
                 continue
-            target = obj(targets[0])
+            target = obj(targets[0], candidate=False)
             evidence = rel.get('source_evidence')
-            if target and nodes[target]['identity'][0] == instance and isinstance(evidence, dict):
-                edge(origin, target, rel['relation'], field=evidence.get('field'), table=evidence.get('table'))
+            if target:
+                confirmed_ids.add(target)
+                if nodes[target]['identity'][0] == instance and isinstance(evidence, dict):
+                    edge(origin, target, rel['relation'], field=evidence.get('field'), table=evidence.get('table'))
         for metric in rows('metrics'):
             if not isinstance(metric, dict):
                 continue
@@ -109,11 +160,15 @@ def directory_facts(content):
                 if metric_type and metric_type != key.get('OBJ_ID'):
                     continue
                 metric_type = key.get('OBJ_ID')
+            metric_type_label = _text(metric.get('measurement_object_type_label')) or nodes[origin].get('type_label')
             target = node('metric', [instance, metric_type, metric.get('measurement_id')],
-                          metric.get('name'), unit=metric.get('unit'),
+                          metric.get('name'), unit=metric.get('unit'), type_label=metric_type_label,
                           attributes=_scalar_attributes(metric.get('attributes'), metric.get('properties'), metric))
             if target:
                 edge(origin, target, 'catalog_metric')
+    for confirmed_key in confirmed_ids:
+        nodes[confirmed_key].pop('candidate', None)
+
     instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
     catalog = {}
     for entry in rows('object_types'):
@@ -122,15 +177,20 @@ def directory_facts(content):
         otype = _text(entry.get('object_type') or entry.get('type') or entry.get('id'))
         if not otype:
             continue
+        exploration = entry.get('exploration')
+        exploration_table = exploration.get('table') if isinstance(exploration, dict) else None
+        source_table = entry.get('source_table') or entry.get('table') or exploration_table
+        description = entry.get('description') or entry.get('summary')
         key = node('object_type', [instance, otype], _text(entry.get('label') or entry.get('name') or otype),
-                   description=entry.get('description'), source_table=entry.get('source_table') or entry.get('table'))
+                   description=description, source_table=source_table)
         if key:
             catalog[otype] = (key, entry)
     for key, entry in catalog.values():
-        relations = entry.get('relations')
-        if not isinstance(relations, list):
-            continue
-        for rel in relations:
+        rel_lists = [
+            *(entry['relations'] if isinstance(entry.get('relations'), list) else ()),
+            *(entry['direct_relations'] if isinstance(entry.get('direct_relations'), list) else ()),
+        ]
+        for rel in rel_lists:
             if not isinstance(rel, dict) or not _text(rel.get('relation')):
                 continue
             targets = rel.get('target_object_types')
@@ -138,7 +198,8 @@ def directory_facts(content):
                 continue
             for target in targets:
                 if isinstance(target, str) and target in catalog:
-                    edge(key, catalog[target][0], rel['relation'], kind='type_relation', field=rel.get('source_field') or rel.get('field'))
+                    edge(key, catalog[target][0], rel['relation'], kind='type_relation',
+                         field=rel.get('source_field') or rel.get('field'))
     if nodes:
         return {'nodes': list(nodes.values()), 'edges': list(edges.values())}
     return None
@@ -184,7 +245,6 @@ class GatewayMapStore:
                         VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace,connection,instance,category,identity)
                         DO UPDATE SET document=excluded.document, observed_at=excluded.observed_at""",
                         (*scope, category, item['id'], json.dumps(incoming, ensure_ascii=False), receipt['observed_at']))
-
 
     def page(self, workspace, binding, after=0, limit=100):
         from contextlib import closing
