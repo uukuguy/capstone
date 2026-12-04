@@ -87,3 +87,122 @@ def test_metric_attributes_are_bounded_and_cleaned():
     facts = directory_facts(content)
     metric = next(n for n in facts['nodes'] if n['kind'] == 'metric')
     assert metric['attributes'] == {'precision': 2}
+
+
+def test_real_object_catalog_exploration_table_and_direct_relations():
+    content = {'status': 'ok', 'data': {'object_types': [
+        {
+            'object_type': 'substation',
+            'label': '变电站',
+            'summary': '各级电压变电站台账',
+            'direct_relations': [
+                {'relation': 'declared_grid', 'source_field': 'PG_ID', 'target_object_types': ['grid']},
+            ],
+            'exploration': {'tool': 'describe_data_table', 'table': 'SG_DATACENTER.SG_CON_SUBSTATION_B'},
+        },
+        {
+            'object_type': 'grid',
+            'label': '电网',
+            'direct_relations': [
+                {'relation': 'parent_grid', 'source_field': 'PARENT_ID', 'target_object_types': ['grid']},
+            ],
+            'exploration': {'tool': 'describe_data_table', 'table': 'SG_DATACENTER.SG_CON_PWRGRID_B'},
+        },
+    ]}}
+    facts = directory_facts(content)
+    assert facts is not None
+    sub_type = next(n for n in facts['nodes'] if n['kind'] == 'object_type' and n['identity'][1] == 'substation')
+    assert sub_type['source_table'] == 'SG_DATACENTER.SG_CON_SUBSTATION_B'
+    assert sub_type['description'] == '各级电压变电站台账'
+    edges = {(e['relation'], e.get('kind'), e.get('field')) for e in facts['edges']}
+    assert ('declared_grid', 'type_relation', 'PG_ID') in edges
+    assert ('parent_grid', 'type_relation', 'PARENT_ID') in edges
+
+
+def test_routing_keys_excluded_from_attributes_and_metric_inherits_origin_type_label(tmp_path):
+    ref = {'source_instance': 'local-business-copy', 'object_type': 'plant', 'object_id': '011101'}
+    content = {'status': 'ok', 'data': {
+        'object': {
+            'object_ref': ref,
+            'name': '张河湾',
+            'object_type_label': '电厂',
+            'detail_tool': 'get_business_object',
+            'find_tool': 'find_business_objects',
+            'exploration': {'tool': 'describe_data_table', 'table': 'SG_CON_PLANT_B'},
+            'queryable': True,
+            'attributes': {'capacity_mw': 1000, 'detail_tool': 'leak', 'custom_tool': 'leak2'},
+        },
+        'metrics': [{
+            'measurement_object_type': '0111',
+            'measurement_id': '00001001',
+            'name': '储能电站频率',
+            'unit': 'Hz',
+        }],
+    }}
+    facts = directory_facts(content)
+    assert facts is not None
+    plant = next(n for n in facts['nodes'] if n['kind'] == 'object')
+    assert plant['attributes'] == {'capacity_mw': 1000}
+    metric = next(n for n in facts['nodes'] if n['kind'] == 'metric')
+    assert metric['type_label'] == '电厂'
+
+    # Legacy stored detail_tool in SQLite is stripped on merge update
+    store = GatewayMapStore(tmp_path / 'legacy.sqlite')
+    binding = {'connection_id': 'c1', 'instance_id': 'i1'}
+    r1 = {'tool': 't1', 'tool_call_id': 'c1', 'output_sha256': 'a' * 64, 'observed_at': '2026-12-01'}
+    r2 = {'tool': 't2', 'tool_call_id': 'c2', 'output_sha256': 'b' * 64, 'observed_at': '2026-12-02'}
+    store.observe('ws', binding, {'status': 'ok', 'data': {'objects': [
+        {'object_ref': ref, 'name': '张河湾', 'object_type_label': '电厂', 'detail_tool': 'get_business_object'},
+    ]}}, r1)
+    # Manually inject legacy polluted attribute to simulate pre-fix SQLite row
+    import json as _json, sqlite3 as _sqlite3
+    with _sqlite3.connect(tmp_path / 'legacy.sqlite') as db:
+        row = db.execute('SELECT seq, document FROM map_item').fetchone()
+        doc = _json.loads(row[1])
+        doc['attributes'] = {'detail_tool': 'get_business_object', 'voltage_kv': 500}
+        db.execute('UPDATE map_item SET document=? WHERE seq=?', (_json.dumps(doc), row[0]))
+    store.observe('ws', binding, {'status': 'ok', 'data': {'objects': [
+        {'object_ref': ref, 'name': '张河湾'},
+    ]}}, r2)
+    node = store.page('ws', binding)['nodes'][0]
+    assert node['attributes'] == {'voltage_kv': 500}
+
+
+def test_bulk_or_paginated_candidate_lists_skipped_and_confirmed_upgrades_candidate(tmp_path):
+    bulk = {'status': 'ok', 'data': {'objects': [obj(str(i), f'站点{i}') for i in range(30)]}}
+    assert directory_facts(bulk) is None
+
+    paginated = {'status': 'ok', 'data': {'offset': 20, 'objects': [obj(str(i), f'站点{i}') for i in range(5)]}}
+    assert directory_facts(paginated) is None
+
+    bounded = {'status': 'ok', 'data': {'objects': [obj('1', '候选一'), obj('2', '候选二')]}}
+    facts = directory_facts(bounded)
+    assert facts is not None
+    assert all(n.get('candidate') is True for n in facts['nodes'])
+
+    store = GatewayMapStore(tmp_path / 'cand.sqlite')
+    binding = {'connection_id': 'c1', 'instance_id': 'i1'}
+    r1 = {'tool': 'find', 'tool_call_id': 'c1', 'output_sha256': 'a' * 64, 'observed_at': '2026-12-01'}
+    r2 = {'tool': 'get', 'tool_call_id': 'c2', 'output_sha256': 'b' * 64, 'observed_at': '2026-12-02'}
+    r3 = {'tool': 'find', 'tool_call_id': 'c3', 'output_sha256': 'c' * 64, 'observed_at': '2026-12-03'}
+    store.observe('ws', binding, bounded, r1)
+    nodes1 = {n['label']: n for n in store.page('ws', binding)['nodes']}
+    assert nodes1['候选一'].get('candidate') is True
+    assert nodes1['候选二'].get('candidate') is True
+
+    # Confirm 候选一 via data.object and 候选二 via resolved relation target
+    confirmed = {'status': 'ok', 'data': {
+        'object': obj('1', '候选一'),
+        'relations': [{'relation': 'peer', 'status': 'resolved', 'targets': [obj('2', '候选二')],
+                       'source_evidence': {'field': 'PEER_ID'}}],
+    }}
+    store.observe('ws', binding, confirmed, r2)
+    nodes2 = {n['label']: n for n in store.page('ws', binding)['nodes']}
+    assert not nodes2['候选一'].get('candidate')
+    assert not nodes2['候选二'].get('candidate')
+
+    # Subsequent bounded search must never demote confirmed nodes back to candidate
+    store.observe('ws', binding, bounded, r3)
+    nodes3 = {n['label']: n for n in store.page('ws', binding)['nodes']}
+    assert not nodes3['候选一'].get('candidate')
+    assert not nodes3['候选二'].get('candidate')
