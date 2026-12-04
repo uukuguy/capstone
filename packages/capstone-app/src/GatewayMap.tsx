@@ -1,15 +1,24 @@
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
   BarChart3,
   Boxes,
   CircleDot,
+  Compass,
   Database,
+  FoldHorizontal,
   FolderTree,
+  GitFork,
+  History,
+  Layers,
   LocateFixed,
   Minus,
   MoreHorizontal,
+  Pin,
   Plus,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import {
@@ -23,12 +32,17 @@ import {
 } from "react";
 import type { HttpThreadTransport } from "./threadHttpTransport";
 import {
+  buildDrillPrompt,
   buildMindMapIndex,
   computeAnchoredPan,
+  computeEgoLayout,
   computeFocusCamera,
   computeMindMapLayout,
   computePreservedZoomPan,
+  createDefaultGatewayMapState,
+  findRelationPaths,
   getGatewayMapScopeState,
+  projectMindMapLens,
   resolveGatewayMapScopeKey,
   searchMindMapNodes,
   subscribeGatewayMapScope,
@@ -36,29 +50,16 @@ import {
   type FocusCameraViewport,
   type GatewayMapPartitionState,
   type GatewayRootInfo,
+  type MapFilterMode,
   type PlacedNode,
   type RawMapGraph,
+  type ViewLens,
 } from "./gatewayMindMapModel";
 import GatewayMapInspector from "./GatewayMapInspector";
 import "./gatewayMap.css";
 
 const MAX_PAGES = 50;
 const EMPTY_GRAPH: RawMapGraph = { nodes: [], edges: [] };
-
-function createLocalState(): GatewayMapPartitionState {
-  return {
-    graph: EMPTY_GRAPH,
-    hasLoaded: false,
-    cameraInitialized: false,
-    focus: "root:gateway",
-    expanded: ["root:gateway"],
-    collapsed: [],
-    open: false,
-    zoom: 1,
-    pan: { x: 0, y: 0 },
-    userPanned: false,
-  };
-}
 
 async function readGraph(
   transport: HttpThreadTransport,
@@ -127,13 +128,24 @@ function nodeVisualTokens(item: PlacedNode, svgUid: string) {
     const hasCandidatesOnly = !hasConfirmed && (n.candidateCount ?? 0) > 0;
     badgeFill = hasConfirmed ? "#e6f0e9" : hasCandidatesOnly ? "#f5efe2" : "#f1eee4";
     badgeText = hasConfirmed ? "#235542" : "#735c31";
-  } else if (n.kind === "metric_group" || n.kind === "metric") {
+  } else if (
+    n.kind === "metric_group" ||
+    n.kind === "metric_unit_group" ||
+    n.kind === "metric"
+  ) {
     fill = item.isFocused ? "#fffef9" : "#f4f8fc";
     stroke = item.isFocused ? "#345678" : "#bacae0";
     strokeWidth = item.isFocused ? 2 : 1.25;
     iconColor = "#345678";
     badgeFill = "#e2ebf6";
     badgeText = "#284c70";
+  } else if (n.kind === "session_group") {
+    fill = item.isFocused ? "#fffef9" : "#f3f7f4";
+    stroke = item.isFocused ? "#245b47" : "#9db8a7";
+    strokeWidth = item.isFocused ? 2 : 1.3;
+    iconColor = "#245b47";
+    badgeFill = "#e3eee7";
+    badgeText = "#1d4939";
   } else if (n.kind === "overflow") {
     fill = "#f3f0e6";
     stroke = "#b3a37f";
@@ -193,13 +205,15 @@ function NodeIcon({
           : FolderTree
         : kind === "object_type"
           ? Boxes
-          : kind === "metric_group"
+          : kind === "metric_group" || kind === "metric_unit_group"
             ? BarChart3
-            : kind === "metric"
-              ? Activity
-              : kind === "overflow"
-                ? MoreHorizontal
-                : CircleDot;
+            : kind === "session_group"
+              ? History
+              : kind === "metric"
+                ? Activity
+                : kind === "overflow"
+                  ? MoreHorizontal
+                  : CircleDot;
   return (
     <Icon
       className="mm-node-icon"
@@ -221,6 +235,7 @@ export default function GatewayMap({
   gatewayInfo,
   sessionTitles,
   onOpenSession,
+  onDraftPrompt,
 }: {
   transport: HttpThreadTransport;
   thread: string;
@@ -228,6 +243,7 @@ export default function GatewayMap({
   gatewayInfo?: GatewayRootInfo;
   sessionTitles?: ReadonlyMap<string, string>;
   onOpenSession?: (threadId: string, attemptId?: string) => void;
+  onDraftPrompt?: (prompt: string) => void;
 }) {
   const rawUid = useId();
   const svgUid = useMemo(() => rawUid.replace(/[^a-zA-Z0-9_-]/g, ""), [rawUid]);
@@ -239,7 +255,7 @@ export default function GatewayMap({
   );
 
   const [viewState, setLocalViewState] = useState<GatewayMapPartitionState>(() =>
-    scopeKey ? getGatewayMapScopeState(scopeKey) : createLocalState(),
+    scopeKey ? getGatewayMapScopeState(scopeKey) : createDefaultGatewayMapState(),
   );
   const [readFailed, setReadFailed] = useState(false);
   const [status, setStatus] = useState(() => {
@@ -324,7 +340,7 @@ export default function GatewayMap({
     setReadFailed(false);
 
     if (!scopeKey) {
-      setLocalViewState(createLocalState());
+      setLocalViewState(createDefaultGatewayMapState());
       setStatus("正在读取网关全景…");
     } else {
       const current = getGatewayMapScopeState(scopeKey);
@@ -438,7 +454,7 @@ export default function GatewayMap({
     return () => document.removeEventListener("pointerdown", handleOutside);
   }, []);
 
-  const index = useMemo(
+  const baseIndex = useMemo(
     () =>
       buildMindMapIndex(effectiveGraph, {
         ...gatewayInfo,
@@ -447,15 +463,59 @@ export default function GatewayMap({
     [effectiveGraph, gateway, gatewayInfo],
   );
 
-  const layout = useMemo(
+  const index = useMemo(
     () =>
-      computeMindMapLayout(index, {
-        focusedId: focus,
-        manualCollapsed: collapsed,
-        manualExpanded: expanded,
+      projectMindMapLens(baseIndex, {
+        lens: viewState.lens,
+        filterMode: viewState.filterMode,
+        sessionTitles,
       }),
-    [index, focus, collapsed, expanded],
+    [baseIndex, viewState.lens, viewState.filterMode, sessionTitles],
   );
+
+  const layout = useMemo(() => {
+    if (viewState.lens === "ego") {
+      return computeEgoLayout(
+        baseIndex,
+        viewState.egoCenterId || focus,
+        viewState.egoHops,
+      );
+    }
+    return computeMindMapLayout(index, {
+      focusedId: focus,
+      manualCollapsed: collapsed,
+      manualExpanded: expanded,
+    });
+  }, [
+    viewState.lens,
+    viewState.egoCenterId,
+    viewState.egoHops,
+    baseIndex,
+    index,
+    focus,
+    collapsed,
+    expanded,
+  ]);
+
+  const activePath = useMemo(
+    () =>
+      viewState.pathTargetId
+        ? findRelationPaths(baseIndex, focus, viewState.pathTargetId)
+        : null,
+    [baseIndex, focus, viewState.pathTargetId],
+  );
+  const pathNodeSet = useMemo(
+    () => new Set(activePath?.nodeIds ?? []),
+    [activePath],
+  );
+  const pathEdgePairs = useMemo(() => {
+    const pairs = new Set<string>();
+    for (const s of activePath?.steps ?? []) {
+      pairs.add(`${s.fromId}->${s.toId}`);
+      pairs.add(`${s.toId}->${s.fromId}`);
+    }
+    return pairs;
+  }, [activePath]);
 
   const searchResults = useMemo(
     () => searchMindMapNodes(index, query).slice(0, 12),
@@ -635,8 +695,13 @@ export default function GatewayMap({
     }
   }
 
-  function select(id: string, mode: "anchor" | "center" = "center") {
+  function select(
+    id: string,
+    mode: "anchor" | "center" = "center",
+    options?: { recordHistory?: boolean },
+  ) {
     setTooltip(undefined);
+    const recordHistory = options?.recordHistory ?? true;
     if (id.startsWith("overflow:jumps:") || id.startsWith("overflow:")) {
       const isItemOverflow = !id.startsWith("overflow:jumps:");
       const target = id.slice(
@@ -645,16 +710,15 @@ export default function GatewayMap({
       setFilterFocus(isItemOverflow);
       const oldPlaced = layout.placedMap.get(target);
       patchViewState((prev) => {
-        const nextPan =
-          oldPlaced
-            ? computeAnchoredPan(
-                oldPlaced,
-                oldPlaced,
-                prev.pan,
-                prev.zoom,
-                readViewport(true),
-              )
-            : prev.pan;
+        const nextPan = oldPlaced
+          ? computeAnchoredPan(
+              oldPlaced,
+              oldPlaced,
+              prev.pan,
+              prev.zoom,
+              readViewport(true),
+            )
+          : prev.pan;
         return {
           ...prev,
           focus: target,
@@ -665,12 +729,17 @@ export default function GatewayMap({
       });
       return;
     }
-    const targetId = index.nodes.has(id) ? id : "root:gateway";
+    const activeIndex = viewState.lens === "ego" ? baseIndex : index;
+    const targetId = activeIndex.nodes.has(id)
+      ? id
+      : baseIndex.nodes.has(id)
+        ? id
+        : "root:gateway";
     const chain: string[] = [];
     let cur: string | undefined = targetId;
     while (cur && !chain.includes(cur)) {
       chain.unshift(cur);
-      cur = index.parentMap.get(cur);
+      cur = activeIndex.parentMap.get(cur);
     }
 
     const oldPlaced = layout.placedMap.get(targetId);
@@ -678,19 +747,49 @@ export default function GatewayMap({
     patchViewState((prev) => {
       const nextCollapsed = new Set(prev.collapsed);
       for (const ancestor of chain) nextCollapsed.delete(ancestor);
-      const nextExpandedList = [...new Set(["root:gateway", ...chain])];
-      const nextLayout = computeMindMapLayout(index, {
-        focusedId: targetId,
-        manualCollapsed: nextCollapsed,
-        manualExpanded: new Set(nextExpandedList),
-      });
+      // Preserve previously expanded branches across clicks so users never lose prior trails
+      const nextExpandedList = [
+        ...new Set([...prev.expanded, "root:gateway", ...chain]),
+      ];
+      const nextLayout =
+        prev.lens === "ego"
+          ? computeEgoLayout(
+              baseIndex,
+              prev.egoCenterId || targetId,
+              prev.egoHops,
+            )
+          : computeMindMapLayout(activeIndex, {
+              focusedId: targetId,
+              manualCollapsed: nextCollapsed,
+              manualExpanded: new Set(nextExpandedList),
+            });
       const newPlaced = nextLayout.placedMap.get(targetId);
       const viewport = readViewport(true);
       const nextPan =
         mode === "anchor" && oldPlaced && newPlaced
           ? computeAnchoredPan(oldPlaced, newPlaced, prev.pan, prev.zoom, viewport)
-          : computePreservedZoomPan(nextLayout, index, viewport, prev.zoom);
-      // Preserve current zoom; active lineage auto-folds unrelated deep branches
+          : computePreservedZoomPan(nextLayout, activeIndex, viewport, prev.zoom);
+
+      let nextHistory = prev.history;
+      let nextHistoryIndex = prev.historyIndex;
+      if (recordHistory) {
+        const trimmed = prev.history.slice(0, prev.historyIndex + 1);
+        if (trimmed[trimmed.length - 1] !== targetId) {
+          nextHistory = [...trimmed, targetId].slice(-30);
+        } else {
+          nextHistory = trimmed;
+        }
+        nextHistoryIndex = Math.max(0, nextHistory.length - 1);
+      }
+
+      const isTrailNode =
+        targetId !== "root:gateway" &&
+        !targetId.startsWith("hub:") &&
+        !targetId.startsWith("session:catalog");
+      const nextRecent = isTrailNode
+        ? [targetId, ...prev.recentIds.filter((x) => x !== targetId)].slice(0, 6)
+        : prev.recentIds;
+
       return {
         ...prev,
         focus: targetId,
@@ -699,8 +798,123 @@ export default function GatewayMap({
         cameraInitialized: true,
         collapsed: [...nextCollapsed],
         expanded: nextExpandedList,
+        history: nextHistory,
+        historyIndex: nextHistoryIndex,
+        recentIds: nextRecent,
+        pathTargetId: undefined,
       };
     });
+  }
+
+  function navigateHistory(delta: -1 | 1) {
+    const nextIdx = viewState.historyIndex + delta;
+    if (nextIdx < 0 || nextIdx >= viewState.history.length) return;
+    const targetId = viewState.history[nextIdx];
+    patchViewState((prev) => ({
+      ...prev,
+      historyIndex: nextIdx,
+    }));
+    select(targetId, "center", { recordHistory: false });
+  }
+
+  function focusOnlyCurrentBranch() {
+    const activeIndex = viewState.lens === "ego" ? baseIndex : index;
+    const chain: string[] = [];
+    let cur: string | undefined = focus;
+    while (cur && !chain.includes(cur)) {
+      chain.unshift(cur);
+      cur = activeIndex.parentMap.get(cur);
+    }
+    patchViewState((prev) => {
+      const nextExpanded = [...new Set(["root:gateway", ...chain])];
+      const nextLayout = computeMindMapLayout(activeIndex, {
+        focusedId: focus,
+        manualCollapsed: new Set(prev.collapsed),
+        manualExpanded: new Set(nextExpanded),
+      });
+      const oldPlaced = layout.placedMap.get(focus);
+      const newPlaced = nextLayout.placedMap.get(focus);
+      const nextPan =
+        oldPlaced && newPlaced
+          ? computeAnchoredPan(
+              oldPlaced,
+              newPlaced,
+              prev.pan,
+              prev.zoom,
+              readViewport(prev.open),
+            )
+          : prev.pan;
+      return {
+        ...prev,
+        expanded: nextExpanded,
+        pan: nextPan,
+      };
+    });
+  }
+
+  function setLens(nextLens: ViewLens, centerId?: string) {
+    patchViewState((prev) => {
+      const nextIndex = projectMindMapLens(baseIndex, {
+        lens: nextLens,
+        filterMode: prev.filterMode,
+        sessionTitles,
+      });
+      const effectiveFocus =
+        nextLens === "ego"
+          ? centerId || prev.egoCenterId || prev.focus
+          : nextIndex.nodes.has(prev.focus)
+            ? prev.focus
+            : "root:gateway";
+      const nextEgoCenter =
+        nextLens === "ego"
+          ? centerId || prev.egoCenterId || prev.focus
+          : prev.egoCenterId;
+      const nextLayout =
+        nextLens === "ego"
+          ? computeEgoLayout(baseIndex, effectiveFocus, prev.egoHops)
+          : computeMindMapLayout(nextIndex, {
+              focusedId: effectiveFocus,
+              manualCollapsed: new Set(prev.collapsed),
+              manualExpanded: new Set(prev.expanded),
+            });
+      const cam = computeFocusCamera(nextLayout, nextIndex, readViewport(prev.open));
+      return {
+        ...prev,
+        lens: nextLens,
+        egoCenterId: nextEgoCenter,
+        focus: effectiveFocus,
+        zoom: cam.zoom,
+        pan: cam.pan,
+        cameraInitialized: true,
+        pathTargetId: undefined,
+      };
+    });
+  }
+
+  function togglePin(nodeId: string) {
+    patchViewState((prev) => {
+      const exists = prev.pinnedIds.includes(nodeId);
+      const pinnedIds = exists
+        ? prev.pinnedIds.filter((x) => x !== nodeId)
+        : [nodeId, ...prev.pinnedIds].slice(0, 12);
+      return { ...prev, pinnedIds };
+    });
+  }
+
+  function toggleBasket(nodeId: string) {
+    patchViewState((prev) => {
+      const exists = prev.basketIds.includes(nodeId);
+      const basketIds = exists
+        ? prev.basketIds.filter((x) => x !== nodeId)
+        : [...prev.basketIds, nodeId].slice(-6);
+      return { ...prev, basketIds };
+    });
+  }
+
+  function cycleFilterMode() {
+    const order: MapFilterMode[] = ["all", "confirmed", "hotspot"];
+    const next = order[(order.indexOf(viewState.filterMode) + 1) % order.length];
+    patchViewState((prev) => ({ ...prev, filterMode: next }));
   }
 
   function showTooltip(item: PlacedNode, targetEl: SVGGElement) {
@@ -733,36 +947,91 @@ export default function GatewayMap({
     });
   }
 
+  const canGoBack = viewState.historyIndex > 0;
+  const canGoForward = viewState.historyIndex < viewState.history.length - 1;
+  const trailPinnedNodes = viewState.pinnedIds
+    .map((id) => baseIndex.nodes.get(id))
+    .filter((n): n is NonNullable<typeof n> => n !== undefined);
+  const pinnedSet = new Set(viewState.pinnedIds);
+  const trailRecentNodes = viewState.recentIds
+    .filter((id) => !pinnedSet.has(id) && id !== focus)
+    .map((id) => baseIndex.nodes.get(id))
+    .filter((n): n is NonNullable<typeof n> => n !== undefined);
+  const basketNodes = viewState.basketIds
+    .map((id) => baseIndex.nodes.get(id))
+    .filter((n): n is NonNullable<typeof n> => n !== undefined);
+  const filterLabel =
+    viewState.filterMode === "confirmed"
+      ? "仅已确认"
+      : viewState.filterMode === "hotspot"
+        ? "跨会话热点"
+        : "全部";
+
   return (
     <section
       className="gateway-map"
       ref={rootRef}
       aria-label="网关目录脑图"
+      onKeyDown={(e) => {
+        if (e.altKey && e.key === "ArrowLeft" && canGoBack) {
+          e.preventDefault();
+          navigateHistory(-1);
+        } else if (e.altKey && e.key === "ArrowRight" && canGoForward) {
+          e.preventDefault();
+          navigateHistory(1);
+        }
+      }}
     >
       <header className="mm-topbar">
-        <nav className="mm-breadcrumbs" aria-label="当前聚焦路径">
-          {layout.focusChain.map((id, idx) => {
-            const node = index.nodes.get(id);
-            const isLast = idx === layout.focusChain.length - 1;
-            return (
-              <Fragment key={id}>
-                {idx > 0 && (
-                  <span className="mm-crumb-sep" aria-hidden="true">
-                    ›
-                  </span>
-                )}
-                <button
-                  type="button"
-                  className={`mm-crumb${isLast ? " is-current" : ""}`}
-                  title={node?.label}
-                  onClick={() => select(id)}
-                >
-                  {node?.label}
-                </button>
-              </Fragment>
-            );
-          })}
-        </nav>
+        <div className="mm-nav-left">
+          <div className="mm-history-group" role="group" aria-label="浏览历史">
+            <button
+              type="button"
+              className="mm-icon-btn"
+              title="后退到上一节点 (Alt+←)"
+              aria-label="后退"
+              disabled={!canGoBack}
+              onClick={() => navigateHistory(-1)}
+            >
+              <ArrowLeft size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="mm-icon-btn"
+              title="前进到下一节点 (Alt+→)"
+              aria-label="前进"
+              disabled={!canGoForward}
+              onClick={() => navigateHistory(1)}
+            >
+              <ArrowRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <nav className="mm-breadcrumbs" aria-label="当前聚焦路径">
+            {layout.focusChain.map((id, idx) => {
+              const node =
+                (viewState.lens === "ego" ? baseIndex : index).nodes.get(id) ??
+                baseIndex.nodes.get(id);
+              const isLast = idx === layout.focusChain.length - 1;
+              return (
+                <Fragment key={id}>
+                  {idx > 0 && (
+                    <span className="mm-crumb-sep" aria-hidden="true">
+                      ›
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className={`mm-crumb${isLast ? " is-current" : ""}`}
+                    title={node?.label}
+                    onClick={() => select(id)}
+                  >
+                    {node?.label}
+                  </button>
+                </Fragment>
+              );
+            })}
+          </nav>
+        </div>
 
         <div className="mm-tools">
           <div className="mm-search-wrap" ref={searchWrapRef}>
@@ -880,6 +1149,97 @@ export default function GatewayMap({
         </div>
       </header>
 
+      <div className="mm-subbar">
+        <div className="mm-lens-group" role="group" aria-label="聚合视角">
+          {(
+            [
+              { id: "catalog", label: "目录", icon: Layers },
+              { id: "topology", label: "拓扑", icon: GitFork },
+              { id: "session", label: "会话", icon: History },
+              { id: "ego", label: "透视", icon: Compass },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={`mm-lens-btn${viewState.lens === id ? " is-active" : ""}`}
+              aria-pressed={viewState.lens === id}
+              onClick={() => setLens(id)}
+            >
+              <Icon size={12} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="mm-subtools">
+          <button
+            type="button"
+            className={`mm-chip-toggle${viewState.highlightCurrentSession ? " is-active" : ""}`}
+            aria-pressed={viewState.highlightCurrentSession}
+            title="高亮当前会话探索到的节点"
+            onClick={() =>
+              patchViewState((prev) => ({
+                ...prev,
+                highlightCurrentSession: !prev.highlightCurrentSession,
+              }))
+            }
+          >
+            <Sparkles size={11} aria-hidden="true" />
+            <span>本会话</span>
+          </button>
+          <button
+            type="button"
+            className={`mm-chip-toggle${viewState.filterMode !== "all" ? " is-active" : ""}`}
+            title="切换筛选模式：全部 / 仅已确认 / 跨会话热点"
+            aria-label={`筛选模式：${filterLabel}`}
+            onClick={cycleFilterMode}
+          >
+            <span>筛选：{filterLabel}</span>
+          </button>
+          {viewState.lens !== "ego" && (
+            <button
+              type="button"
+              className="mm-chip-toggle"
+              title="收起无关分支，只保留根到当前节点路径"
+              aria-label="只留当前路径"
+              onClick={focusOnlyCurrentBranch}
+            >
+              <FoldHorizontal size={11} aria-hidden="true" />
+              <span>只留当前路径</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {(trailPinnedNodes.length > 0 || trailRecentNodes.length > 0) && (
+        <div className="mm-trail-bar" aria-label="钉选与最近访问">
+          {trailPinnedNodes.map((n) => (
+            <button
+              key={`pin:${n.id}`}
+              type="button"
+              className={`mm-trail-chip is-pinned${focus === n.id ? " is-current" : ""}`}
+              aria-label={`钉选节点 ${n.label}`}
+              onClick={() => select(n.id, "center")}
+            >
+              <Pin size={10} aria-hidden="true" />
+              <span>{n.label}</span>
+            </button>
+          ))}
+          {trailRecentNodes.map((n) => (
+            <button
+              key={`rec:${n.id}`}
+              type="button"
+              className="mm-trail-chip"
+              aria-label={`最近访问 ${n.label}`}
+              onClick={() => select(n.id, "center")}
+            >
+              <span>{n.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="mm-body">
         <div className="mm-stage" ref={stageRef}>
           <div className="mm-legend" aria-hidden="true">
@@ -897,10 +1257,80 @@ export default function GatewayMap({
             </span>
           </div>
 
+          {viewState.lens === "ego" && (
+            <div className="mm-ego-pill" role="region" aria-label="中心透视控制">
+              <span>
+                透视中心：
+                <strong>
+                  {baseIndex.nodes.get(layout.focusChain[0])?.label ?? "网关"}
+                </strong>
+              </span>
+              <button
+                type="button"
+                className="mm-ego-btn"
+                onClick={() =>
+                  patchViewState((prev) => ({
+                    ...prev,
+                    egoHops: prev.egoHops === 1 ? 2 : 1,
+                  }))
+                }
+              >
+                {viewState.egoHops} 跳邻域
+              </button>
+              <button
+                type="button"
+                className="mm-ego-btn"
+                onClick={() => setLens("catalog")}
+              >
+                退出透视
+              </button>
+            </div>
+          )}
+
+          {activePath && (
+            <div className="mm-path-pill" role="status">
+              <span>
+                关联路径：{activePath.steps.length} 跳（
+                {baseIndex.nodes.get(activePath.nodeIds[0])?.label} →{" "}
+                {
+                  baseIndex.nodes.get(
+                    activePath.nodeIds[activePath.nodeIds.length - 1],
+                  )?.label
+                }
+                ）
+              </span>
+              <button
+                type="button"
+                aria-label="清除路径高亮"
+                onClick={() =>
+                  patchViewState((prev) => ({ ...prev, pathTargetId: undefined }))
+                }
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           {status && (
-            <p className="mm-status-pill" role="status">
-              {status}
-            </p>
+            <div className="mm-status-pill" role="status">
+              <span>{status}</span>
+              {baseIndex.stats.objectTypeCount === 0 &&
+                baseIndex.stats.metricCount === 0 &&
+                !readFailed &&
+                onDraftPrompt && (
+                  <button
+                    type="button"
+                    className="mm-arrival-btn"
+                    onClick={() =>
+                      onDraftPrompt(
+                        buildDrillPrompt(baseIndex, { kind: "explore_catalog" }),
+                      )
+                    }
+                  >
+                    带入对话探索目录
+                  </button>
+                )}
+            </div>
           )}
 
           {arrival && (
@@ -1058,22 +1488,27 @@ export default function GatewayMap({
               <g className="mm-edges-layer">
                 {layout.hierarchyEdges.map((e) => {
                   const isMetric = e.dimension === "metric";
+                  const onPath = pathEdgePairs.has(`${e.source}->${e.target}`);
                   let stroke = isMetric ? "#3a648c" : "#2f6851";
                   let strokeWidth = 1.75;
-                  let strokeOpacity = 0.9;
-                  if (e.onLineage) {
+                  let strokeOpacity = activePath && !onPath ? 0.25 : 0.9;
+                  if (onPath) {
+                    stroke = "#b65a1a";
+                    strokeWidth = 2.8;
+                    strokeOpacity = 1;
+                  } else if (e.onLineage) {
                     stroke = isMetric ? "#2c5377" : "#245b47";
                     strokeWidth = 2.35;
-                    strokeOpacity = 1;
+                    strokeOpacity = activePath ? 0.45 : 1;
                   } else if (!e.fromFocus) {
                     stroke = isMetric ? "#9eb3c8" : "#aebfb4";
                     strokeWidth = 1.3;
-                    strokeOpacity = 0.58;
+                    strokeOpacity = activePath ? 0.2 : 0.58;
                   }
                   return (
                     <path
                       key={`${e.source}:${e.target}`}
-                      className="mm-curve"
+                      className={`mm-curve${onPath ? " is-path-edge" : ""}`}
                       d={e.path}
                       stroke={stroke}
                       strokeWidth={strokeWidth}
@@ -1083,15 +1518,22 @@ export default function GatewayMap({
                 })}
 
                 {layout.jumpEdges.map((e) => {
-                  const color = e.style === "metric" ? "#3b6794" : "#9a712e";
+                  const targetNodeId =
+                    layout.placedMap.get(e.target)?.targetId ?? e.target;
+                  const onPath = pathEdgePairs.has(`${e.source}->${targetNodeId}`);
+                  const color = onPath
+                    ? "#b65a1a"
+                    : e.style === "metric"
+                      ? "#3b6794"
+                      : "#9a712e";
                   return (
                     <g key={e.target}>
                       <path
-                        className="mm-curve-jump"
+                        className={`mm-curve-jump${onPath ? " is-path-edge" : ""}`}
                         d={e.path}
                         stroke={color}
-                        strokeWidth={1.65}
-                        strokeOpacity={0.88}
+                        strokeWidth={onPath ? 2.5 : 1.65}
+                        strokeOpacity={activePath && !onPath ? 0.28 : 0.88}
                       />
                       {e.toX !== undefined && e.toY !== undefined && (
                         <circle
@@ -1132,23 +1574,47 @@ export default function GatewayMap({
                   const jumpBadgeX = -Math.min(28, p.w * 0.16);
                   const gateStroke = tokens.isMetric ? "#345678" : "#245b47";
                   const gateFill = p.expanded ? "#fffef9" : gateStroke;
+                  const inCurrentSession = Boolean(
+                    baseIndex.nodeSessions.get(clickTargetId)?.includes(thread),
+                  );
+                  const sessionHit =
+                    viewState.highlightCurrentSession && inCurrentSession;
+                  const pathHit = Boolean(activePath && pathNodeSet.has(clickTargetId));
+                  const dimmed =
+                    (Boolean(activePath) && !pathHit) ||
+                    (viewState.highlightCurrentSession &&
+                      !inCurrentSession &&
+                      p.node.kind !== "root" &&
+                      p.node.kind !== "hub");
 
                   return (
                     <g
                       key={p.id}
-                      className={`mm-node mm-node-${p.node.kind}${p.isFocused ? " selected" : ""}`}
+                      className={`mm-node mm-node-${p.node.kind}${p.isFocused ? " selected" : ""}${sessionHit ? " is-session-hit" : ""}${pathHit ? " is-path-hit" : ""}${dimmed ? " is-dimmed" : ""}`}
                       role="button"
                       tabIndex={0}
                       aria-label={ariaLabel}
                       transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-                      onClick={() =>
+                      onClick={(e) => {
+                        if (e.shiftKey && p.node.kind !== "overflow") {
+                          e.stopPropagation();
+                          toggleBasket(clickTargetId);
+                          return;
+                        }
                         select(
                           clickTargetId,
-                          !p.isJump && p.node.kind !== "overflow"
+                          viewState.lens !== "ego" &&
+                            !p.isJump &&
+                            p.node.kind !== "overflow"
                             ? "anchor"
                             : "center",
-                        )
-                      }
+                        );
+                      }}
+                      onDoubleClick={() => {
+                        if (viewState.lens === "ego" && p.node.kind !== "overflow") {
+                          setLens("ego", clickTargetId);
+                        }
+                      }}
                       onPointerEnter={(e) => showTooltip(p, e.currentTarget)}
                       onPointerLeave={() => setTooltip(undefined)}
                       onKeyDown={(e) => {
@@ -1369,15 +1835,73 @@ export default function GatewayMap({
               </g>
             </g>
           </svg>
+        {basketNodes.length > 0 && (
+          <div className="mm-basket-bar" role="region" aria-label="多节点组合分析篮">
+            <span className="mm-basket-label">已选 {basketNodes.length} 项：</span>
+            <div className="mm-basket-chips">
+              {basketNodes.map((bn) => (
+                <button
+                  key={bn.id}
+                  type="button"
+                  className="mm-basket-chip"
+                  title="点击移出分析篮"
+                  onClick={() => toggleBasket(bn.id)}
+                >
+                  <span>{bn.label}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="mm-basket-clear"
+              onClick={() => patchViewState((prev) => ({ ...prev, basketIds: [] }))}
+            >
+              清空
+            </button>
+            {onDraftPrompt && (
+              <button
+                type="button"
+                className="mm-basket-send"
+                onClick={() =>
+                  onDraftPrompt(
+                    buildDrillPrompt(baseIndex, {
+                      kind: "basket",
+                      basketNodes,
+                    }),
+                  )
+                }
+              >
+                带入对话分析
+              </button>
+            )}
+          </div>
+        )}
         </div>
 
         <GatewayMapInspector
-          index={index}
+          index={viewState.lens === "ego" ? baseIndex : index}
+          baseIndex={baseIndex}
           focusedId={focus}
           open={open}
           autoFocusFilter={filterFocus}
           currentThreadId={thread}
           sessionTitles={sessionTitles}
+          lens={viewState.lens}
+          isPinned={viewState.pinnedIds.includes(focus)}
+          inBasket={viewState.basketIds.includes(focus)}
+          pathTargetId={viewState.pathTargetId}
+          activePath={activePath}
+          onTogglePin={togglePin}
+          onSetEgoCenter={(targetId) => setLens("ego", targetId)}
+          onToggleBasket={toggleBasket}
+          onSelectPathTarget={(targetId) =>
+            patchViewState((prev) => ({
+              ...prev,
+              pathTargetId: targetId || undefined,
+            }))
+          }
+          onDraftPrompt={onDraftPrompt}
           onOpenSession={onOpenSession}
           onClose={() => {
             patchViewState((prev) => ({

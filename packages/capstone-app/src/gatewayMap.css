@@ -1071,6 +1071,512 @@
   overflow-wrap: anywhere;
 }
 
+.gateway-map .mm-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.gateway-map .mm-history-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.gateway-map .mm-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--mm-line);
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.gateway-map .mm-icon-btn:hover:not(:disabled) {
+  background: var(--mm-emerald-soft);
+  border-color: var(--mm-emerald);
+  color: var(--mm-emerald);
+}
+
+.gateway-map .mm-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Subbar: view lenses, filters, branch focus */
+.gateway-map .mm-subbar {
+  flex: none;
+  padding: 6px 14px;
+  background: rgba(251, 249, 242, 0.94);
+  border-bottom: 1px solid var(--mm-line-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  z-index: 15;
+}
+
+.gateway-map .mm-lens-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #edf0e6;
+  border: 1px solid #dce2d2;
+}
+
+.gateway-map .mm-lens-btn {
+  border: 0;
+  background: transparent;
+  color: var(--mm-muted);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.gateway-map .mm-lens-btn:hover {
+  color: var(--mm-ink-strong);
+}
+
+.gateway-map .mm-lens-btn.is-active {
+  background: var(--mm-surface);
+  color: var(--mm-emerald);
+  box-shadow: 0 1px 3px rgba(24, 42, 33, 0.08);
+}
+
+.gateway-map .mm-subtools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gateway-map .mm-chip-toggle {
+  border: 1px solid var(--mm-line);
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  border-radius: 999px;
+  padding: 3px 10px;
+  min-height: 25px;
+  font-size: 11px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.gateway-map .mm-chip-toggle:hover {
+  background: var(--mm-emerald-soft);
+  border-color: var(--mm-emerald);
+}
+
+.gateway-map .mm-chip-toggle.is-active {
+  background: #e2ede6;
+  border-color: var(--mm-emerald);
+  color: var(--mm-emerald);
+}
+
+/* Trail bar: pinned & recent nodes */
+.gateway-map .mm-trail-bar {
+  flex: none;
+  padding: 5px 14px;
+  background: #f5f4ec;
+  border-bottom: 1px solid var(--mm-line-soft);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.gateway-map .mm-trail-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--mm-muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.gateway-map .mm-trail-chip {
+  border: 1px solid #d0d8c8;
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  border-radius: 999px;
+  padding: 2px 9px;
+  min-height: 22px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.gateway-map .mm-trail-chip.is-pinned {
+  border-color: var(--mm-brass);
+  background: var(--mm-brass-soft);
+  color: #624a1e;
+}
+
+.gateway-map .mm-trail-chip.is-active {
+  border-color: var(--mm-emerald);
+  background: #e3eee7;
+  color: var(--mm-emerald);
+  font-weight: 600;
+}
+
+.gateway-map .mm-trail-sep {
+  color: #b2bcb0;
+  font-size: 11px;
+  flex: none;
+}
+
+/* Canvas floating overlays for Ego lens, Path highlight, Empty session CTA */
+.gateway-map .mm-ego-pill,
+.gateway-map .mm-path-pill {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 254, 249, 0.94);
+  border: 1px solid #cdd5c6;
+  box-shadow: 0 4px 12px rgba(24, 42, 33, 0.08);
+  font-size: 11.5px;
+  color: var(--mm-ink-strong);
+}
+
+.gateway-map .mm-path-pill {
+  top: auto;
+  bottom: 52px;
+}
+
+.gateway-map .mm-ego-pill button,
+.gateway-map .mm-path-pill button {
+  border: 1px solid #cad3c6;
+  background: #f5f6f0;
+  color: var(--mm-ink);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.gateway-map .mm-ego-pill button.is-active {
+  background: var(--mm-emerald);
+  border-color: var(--mm-emerald);
+  color: #fffef9;
+}
+
+.gateway-map .mm-empty-cta {
+  position: absolute;
+  bottom: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  background: rgba(255, 254, 249, 0.96);
+  border: 1px solid #d2dacb;
+  box-shadow: 0 6px 18px rgba(24, 42, 33, 0.08);
+  font-size: 12px;
+  color: var(--mm-ink);
+}
+
+/* Multi-node analysis basket bar */
+.gateway-map .mm-basket-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 14;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 254, 249, 0.97);
+  border: 1px solid var(--mm-emerald);
+  box-shadow: 0 8px 24px rgba(24, 42, 33, 0.14);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gateway-map .mm-basket-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.gateway-map .mm-basket-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eaf1ec;
+  border: 1px solid #bdd0c3;
+  color: var(--mm-emerald);
+  font-size: 11px;
+}
+
+.gateway-map .mm-basket-chip button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.gateway-map .mm-basket-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mm-ink-strong);
+  white-space: nowrap;
+}
+
+.gateway-map .mm-basket-clear {
+  border: 1px solid #cad3c7;
+  background: var(--mm-surface);
+  color: var(--mm-muted);
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.gateway-map .mm-basket-clear:hover {
+  background: #edf1e9;
+  color: var(--mm-ink);
+}
+
+.gateway-map .mm-basket-send {
+  border: 1px solid var(--mm-emerald);
+  background: var(--mm-emerald);
+  color: #fffef9;
+  border-radius: 6px;
+  padding: 4px 11px;
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.gateway-map .mm-basket-send:hover {
+  background: #1d4a3a;
+}
+
+.gateway-map .mm-basket-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Canvas visual emphasis states */
+.gateway-map .mm-node.is-dimmed {
+  opacity: 0.32;
+}
+
+.gateway-map .mm-node.is-session-hit .mm-node-body {
+  stroke: var(--mm-emerald);
+  stroke-width: 2.2px;
+}
+
+.gateway-map .mm-node.is-path-hit .mm-node-body {
+  stroke: var(--mm-brass);
+  stroke-width: 2.5px;
+}
+
+.gateway-map .mm-curve.is-path-edge {
+  stroke: var(--mm-brass) !important;
+  stroke-width: 3px !important;
+  stroke-opacity: 1 !important;
+}
+
+/* Inspector actions, drill-down buttons & shortest-path panel */
+.gateway-map .mm-insp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.gateway-map .mm-insp-action-btn {
+  border: 1px solid #cad3c7;
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  border-radius: 6px;
+  padding: 3px 7px;
+  min-height: 26px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.gateway-map .mm-insp-action-btn:hover {
+  background: var(--mm-emerald-soft);
+  border-color: var(--mm-emerald);
+  color: var(--mm-emerald);
+}
+
+.gateway-map .mm-insp-action-btn.is-active {
+  background: #e3eee7;
+  border-color: var(--mm-emerald);
+  color: var(--mm-emerald);
+  font-weight: 600;
+}
+
+.gateway-map .mm-drill-bar {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #f2f5ee;
+  border: 1px solid #dbe3d5;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gateway-map .mm-drill-btn {
+  border: 1px solid rgba(36, 91, 71, 0.34);
+  background: #fffef9;
+  color: var(--mm-emerald);
+  border-radius: 999px;
+  padding: 4px 10px;
+  min-height: 26px;
+  font-size: 11.5px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.gateway-map .mm-drill-btn:hover {
+  background: #e5efe9;
+  border-color: var(--mm-emerald);
+}
+
+.gateway-map .mm-path-box {
+  border: 1px solid #d9e0d2;
+  border-radius: 8px;
+  background: #f8f8f3;
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.gateway-map .mm-path-box > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--mm-ink-strong);
+}
+
+.gateway-map .mm-path-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gateway-map .mm-path-controls {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gateway-map .mm-path-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--mm-line);
+  background: var(--mm-surface);
+  color: var(--mm-ink);
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+
+.gateway-map .mm-path-result {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.gateway-map .mm-path-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gateway-map .mm-path-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #eff2ea;
+  font-size: 11px;
+}
+
+.gateway-map .mm-path-step code {
+  font-family: var(--mm-font-mono);
+  font-size: 10.5px;
+  color: var(--mm-emerald);
+}
+
+.gateway-map .mm-path-empty {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: var(--mm-muted);
+}
+
+.gateway-map .mm-receipt-origin-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eceee6;
+  border: 1px solid #d4d9cc;
+  color: #5a655e;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gateway-map * {
     transition: none !important;
