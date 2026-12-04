@@ -345,3 +345,135 @@ def test_multiple_receipts_and_session_attribution_accumulate(tmp_path):
     assert capped['source_receipts'][-1]['tool_call_id'] == 'bulk-05'
 
 
+def test_single_exact_match_confirmed_and_slice_view_source_refs_ingest(tmp_path):
+    store = GatewayMapStore(tmp_path / 'slice.sqlite')
+    binding = {'connection_id': 'c1', 'instance_id': 'i1'}
+
+    # 1. Seed catalog object_types and type_relations (schema-driven, no business hardcoding)
+    catalog_payload = {
+        'status': 'ok',
+        'data': {
+            'object_types': [
+                {
+                    'object_type': 'substation',
+                    'label': '变电站',
+                    'source_table': 'SG_DATACENTER.SG_CON_SUBSTATION_B',
+                    'direct_relations': [
+                        {'relation': 'grid', 'source_field': 'PG_ID', 'target_object_types': ['grid']},
+                    ],
+                },
+                {
+                    'object_type': 'grid',
+                    'label': '电网',
+                    'source_table': 'SG_DATACENTER.SG_CON_PWRGRID_B',
+                    'direct_relations': [
+                        {'relation': 'parent_grid', 'source_field': 'PARENT_ID', 'target_object_types': ['grid']},
+                    ],
+                },
+            ],
+        },
+    }
+    store.observe('ws', binding, catalog_payload, {
+        'tool': 'data_gateway_discover_object_catalog',
+        'tool_call_id': 'cat-1',
+        'observed_at': '2026-12-04T00:00:00Z',
+        'output_sha256': '0' * 64,
+    })
+
+    # 2. Ambiguous slice view must not emit any object nodes
+    ambiguous = {'status': 'ok', 'data': {'status': 'ambiguous', 'ambiguous_candidates': [{'ID': '1'}], 'source_refs': [
+        {'table': 'SG_DATACENTER.SG_CON_SUBSTATION_B', 'primary_key': {'ID': '1'}},
+    ]}}
+    store.observe('ws', binding, ambiguous, {
+        'tool': 'data_gateway_run_slice_view',
+        'tool_call_id': 'slice-amb',
+        'observed_at': '2026-12-04T01:00:00Z',
+        'output_sha256': 'a' * 64,
+    }, thread_id='thr-q')
+    assert [n for n in store.page('ws', binding)['nodes'] if n['kind'] == 'object'] == []
+
+    # 3. Single exact find_business_objects match is confirmed (candidate omitted) and seeds source_instance
+    exact_find = {
+        'status': 'ok',
+        'data': {
+            'name_match': 'exact',
+            'next_offset': None,
+            'objects': [
+                {
+                    'object_ref': {'source_instance': 'local-business-copy', 'object_type': 'substation', 'object_id': '011299'},
+                    'name': '青山500kV变电站',
+                    'object_type_label': '变电站',
+                },
+            ],
+        },
+    }
+    store.observe('ws', binding, exact_find, {
+        'tool': 'data_gateway_find_business_objects',
+        'tool_call_id': 'find-exact',
+        'observed_at': '2026-12-04T02:00:00Z',
+        'output_sha256': '1' * 64,
+    }, thread_id='thr-q')
+    sub_before = next(n for n in store.page('ws', binding)['nodes'] if n['kind'] == 'object')
+    assert sub_before['label'] == '青山500kV变电站'
+    assert not sub_before.get('candidate')
+    assert sub_before['identity'] == ['local-business-copy', 'substation', '011299']
+
+    # 4. Slice view receipt extracts substation + grid_chain + instance edges, skips unregistered dictionary table
+    slice_ok = {
+        'status': 'ok',
+        'data': {
+            'status': 'ok',
+            'matched_by': 'exact',
+            'substation': {'ID': '011299', 'NAME': '青山500kV变电站', 'PG_ID': '010199', 'REGION': 150400},
+            'grid_chain': [
+                {'ID': '010199', 'NAME': '蒙东电网', 'PARENT_ID': '010104', 'LEVEL': 1003},
+                {'ID': '010104', 'NAME': '东北电网', 'PARENT_ID': None, 'LEVEL': 1002},
+            ],
+            'region_chain': [{'CODE': 150400, 'NAME': '赤峰市'}],
+            'source_refs': [
+                {'table': 'SG_DATACENTER.SG_CON_SUBSTATION_B', 'primary_key': {'ID': '011299'}},
+                {'table': 'SG_DATACENTER.SG_DIC_REGION', 'primary_key': {'CODE': 150400}},
+                {'table': 'SG_DATACENTER.SG_CON_PWRGRID_B', 'primary_key': {'ID': '010199'}},
+                {'table': 'SG_DATACENTER.SG_CON_PWRGRID_B', 'primary_key': {'ID': '010104'}},
+            ],
+        },
+    }
+    store.observe('ws', binding, slice_ok, {
+        'tool': 'data_gateway_run_slice_view',
+        'tool_call_id': 'slice-1',
+        'observed_at': '2026-12-04T02:01:00Z',
+        'output_sha256': '2' * 64,
+    }, thread_id='thr-q', attempt_id='att-q')
+
+    page_data = store.page('ws', binding)
+    obj_nodes = {n['label']: n for n in page_data['nodes'] if n['kind'] == 'object'}
+    assert set(obj_nodes) == {'青山500kV变电站', '蒙东电网', '东北电网'}
+    # Inherits source_instance & shares exact identity with exact_find (no duplicate substation node)
+    assert obj_nodes['蒙东电网']['identity'] == ['local-business-copy', 'grid', '010199']
+    assert obj_nodes['青山500kV变电站']['id'] == sub_before['id']
+    assert [r['tool_call_id'] for r in obj_nodes['青山500kV变电站']['source_receipts']] == ['slice-1', 'find-exact']
+    assert 'REGION' in (obj_nodes['青山500kV变电站'].get('attributes') or {})
+
+    instance_edges = {(e['source'], e['relation'], e['target'], e.get('field')) for e in page_data['edges'] if not e.get('kind')}
+    assert (obj_nodes['青山500kV变电站']['id'], 'grid', obj_nodes['蒙东电网']['id'], 'PG_ID') in instance_edges
+    assert (obj_nodes['蒙东电网']['id'], 'parent_grid', obj_nodes['东北电网']['id'], 'PARENT_ID') in instance_edges
+
+    # 5. Even older confirmed slice-view upgrades a newer candidate row cleanly
+    store.observe('ws', binding, {'status': 'ok', 'data': {'objects': [
+        {'object_ref': {'source_instance': 'local-business-copy', 'object_type': 'substation', 'object_id': '999'}, 'name': '新站'}
+    ]}}, {
+        'tool': 'find', 'tool_call_id': 'find-cand-new', 'observed_at': '2026-12-04T05:00:00Z', 'output_sha256': 'c' * 64
+    })
+    assert next(n for n in store.page('ws', binding)['nodes'] if n['label'] == '新站').get('candidate') is True
+    store.observe('ws', binding, {'status': 'ok', 'data': {
+        'substation': {'ID': '999', 'NAME': '新站', 'PG_ID': '010199'},
+        'source_refs': [{'table': 'SG_DATACENTER.SG_CON_SUBSTATION_B', 'primary_key': {'ID': '999'}}],
+    }}, {
+        'tool': 'data_gateway_run_slice_view', 'tool_call_id': 'slice-older', 'observed_at': '2026-12-04T04:00:00Z', 'output_sha256': 'd' * 64
+    }, thread_id='thr-old')
+    upgraded = next(n for n in store.page('ws', binding)['nodes'] if n['label'] == '新站')
+    assert not upgraded.get('candidate')
+    assert [r['tool_call_id'] for r in upgraded['source_receipts']] == ['find-cand-new', 'slice-older']
+
+
+
