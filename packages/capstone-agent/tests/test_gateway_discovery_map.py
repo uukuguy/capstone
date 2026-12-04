@@ -77,3 +77,13 @@ def test_repeated_rows_keep_metadata_and_bound_attributes():
     assert len(node['attributes']) == 12
     huge = directory_facts({'status': 'ok', 'data': {'object': {**rich, 'attributes': {'huge': 10 ** 400}}}})
     assert huge['nodes'][0]['attributes']['huge'] == 10 ** 400
+
+
+def test_metric_attributes_are_bounded_and_cleaned():
+    content = {'status': 'ok', 'data': {
+        'object': {'object_ref': {'source_instance': 's', 'object_type': 'a', 'object_id': '1'}, 'name': 'One'},
+        'metrics': [{'measurement_object_type': 'a', 'measurement_id': 'm', 'name': 'Metric', 'unit': 'MW',
+                     'attributes': {'precision': 2, 'bad': 'x\x7fy', 'nested': {}, 'invalid': float('inf')}}]}}
+    facts = directory_facts(content)
+    metric = next(n for n in facts['nodes'] if n['kind'] == 'metric')
+    assert metric['attributes'] == {'precision': 2}

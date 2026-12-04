@@ -12,7 +12,7 @@ def _text(value, limit=256):
     if not isinstance(value, str):
         return None
     value = value.strip()
-    return value if 0 < len(value) <= limit and all(ord(c) >= 32 for c in value) else None
+    return value if 0 < len(value) <= limit and all(ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value) else None
 
 
 def _scalar_attributes(*sources):
@@ -110,7 +110,8 @@ def directory_facts(content):
                     continue
                 metric_type = key.get('OBJ_ID')
             target = node('metric', [instance, metric_type, metric.get('measurement_id')],
-                          metric.get('name'), unit=metric.get('unit'))
+                          metric.get('name'), unit=metric.get('unit'),
+                          attributes=_scalar_attributes(metric.get('attributes'), metric.get('properties'), metric))
             if target:
                 edge(origin, target, 'catalog_metric')
     instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
