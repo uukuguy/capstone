@@ -140,7 +140,7 @@ export default function GatewayMap({
       layout.placedNodes.find((item) => item.node.id === id);
     if (p)
       setPan({
-        x: (open && size.w >= 880 ? (size.w - 320) / 2 : size.w / 2) - p.x * scale,
+        x: (!open && id === "root:gateway" ? Math.min(size.w / 2, 90) : open && size.w >= 880 ? (size.w - 320) / 2 : size.w / 2) - p.x * scale,
         y: size.h / 2 - (open && size.w < 880 ? 64 : 0) - p.y * scale,
       });
   }
