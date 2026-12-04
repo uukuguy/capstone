@@ -1,4 +1,6 @@
-2026-12-04 数据导图层级升级及画布修复经 PR #579、#580 合入 dev `8b09fb59`，macOS 定向门禁、本机重建及浏览器专项检查通过。见[版本台账](VERSION-CONTROL.md)和[实施计划](../superpowers/plans/2026-12-04-gateway-mindmap-implementation.md)。
+2026-12-04 数据导图按原型标准重做经 PR #582 合入 dev `0c9ceaba`（受检 `268773bf`，macOS gateway-map 门禁 3分06秒通过），干净 `local-dev`（镜像 `b0005ade26d6`）与实页对照原型验收通过。见[版本台账](VERSION-CONTROL.md)和[设计规范](../superpowers/specs/2026-12-04-gateway-mindmap-design.md)。
+
+2026-12-04 早期数据导图层级升级及画布修复经 PR #579、#580 合入 dev `8b09fb59`。见[版本台账](VERSION-CONTROL.md)和[实施计划](../superpowers/plans/2026-12-04-gateway-mindmap-implementation.md)。
 
 2026-12-04 网关切片视图 V2、自动目录刷新与轻量 BM25F 工具发现经 PR #577 合入 dev，见[版本台账](VERSION-CONTROL.md)和[盲测报告](../reports/2026-12-04-slice-view-exploitation-ab-validation.md)。
 
