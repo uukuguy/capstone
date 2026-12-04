@@ -86,3 +86,18 @@ describe("gateway mind map", () => {
     }
   });
 });
+
+describe('deterministic presentation', () => {
+  it('sorts by recency and labels, and uses unique jump identities', () => {
+    const nodes = ['z', 'a', 'b'].map((id) => ({id, kind: 'object', label: id, identity: ['s', 't', id], source_receipt: {observed_at: id === 'z' ? '2026-12-04' : '2026-01-01'}}))
+    const graph: RawMapGraph = {nodes, edges: [{id: 'e1', source: 'a', target: 'b', relation: 'one'}, {id: 'e2', source: 'a', target: 'b', relation: 'two'}]}
+    const index = buildMindMapIndex(graph)
+    const group = index.childrenMap.get('hub:objects')![0]
+    const layout = computeMindMapLayout(index, {focusedId: group, manualCollapsed: new Set(), manualExpanded: new Set()})
+    expect(layout.placedMap.get(group)!.children.map(p => p.id)).toEqual(['a', 'b', 'z'])
+    const focused = computeMindMapLayout(index, {focusedId: 'a', manualCollapsed: new Set(), manualExpanded: new Set()})
+    expect(new Set(focused.jumpEdges.map(e => e.target)).size).toBe(2)
+    expect(focused.placedMap.get('root:gateway')!.h).toBe(44)
+    expect(focused.placedMap.get('hub:objects')!.h).toBe(40)
+  })
+})

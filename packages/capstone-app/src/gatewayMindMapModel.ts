@@ -105,13 +105,13 @@ export function buildMindMapIndex(
     if (!["object", "metric", "object_type"].includes(n.kind)) continue;
     add({ ...n });
     const type = n.identity?.[1] || n.type_label || "unknown";
-    const key = `${n.kind === "metric" ? "metric" : "object"}:${n.identity?.[0] || ""}:${type}`;
+    const key = JSON.stringify([n.kind === "metric" ? "metric" : "object", n.identity?.[0] || "", type]);
     if (n.kind === "object_type") groups.set(key, n.id);
   }
   for (const n of graph.nodes) {
     if (!nodes.has(n.id)) continue;
     const type = n.identity?.[1] || n.type_label || "unknown";
-    const key = `${n.kind === "metric" ? "metric" : "object"}:${n.identity?.[0] || ""}:${type}`;
+    const key = JSON.stringify([n.kind === "metric" ? "metric" : "object", n.identity?.[0] || "", type]);
     if (!groups.has(key)) {
       const id = `group:${key}`;
       groups.set(key, id);
@@ -133,7 +133,8 @@ export function buildMindMapIndex(
     list.push({ targetId: b, relation: e.relation, edge: e });
     jumpsMap.set(a, list);
   };
-  for (const e of graph.edges) {
+  const declaredRelations = new Set(graph.edges.filter(e => e.kind === "type_relation").map(e => JSON.stringify([e.source, e.target, e.relation])));
+  for (const e of [...graph.edges].sort((a, b) => a.id.localeCompare(b.id))) {
     const a = nodes.get(e.source),
       b = nodes.get(e.target);
     if (!a || !b) continue;
@@ -141,8 +142,9 @@ export function buildMindMapIndex(
     if (
       a.kind === "object" &&
       b.kind === "object" &&
+      a.identity?.[0] === b.identity?.[0] &&
       a.identity?.[1] === b.identity?.[1] &&
-      /parent/i.test(e.relation)
+      declaredRelations.has(JSON.stringify([groups.get(JSON.stringify(["object", a.identity?.[0] || "", a.identity?.[1]])), groups.get(JSON.stringify(["object", b.identity?.[0] || "", b.identity?.[1]])), e.relation]))
     ) {
       let p: string | undefined = b.id;
       while (p && p !== a.id) p = parentMap.get(p);
@@ -203,13 +205,17 @@ export function computeMindMapLayout(
           50,
       ),
     ),
-    h: 36,
+    h: n.kind === "root" ? 44 : n.kind === "hub" ? 40 : n.kind === "overflow" ? 30 : n.kind === "object" || n.kind === "metric" ? 34 : 36,
   });
   const visit = (id: string, depth: number): PlacedNode => {
     const node = index.nodes.get(id)!;
     const all = [...(index.childrenMap.get(id) || [])];
     all.sort(
-      (a, b) => Number(focusChain.includes(b)) - Number(focusChain.includes(a)),
+      (a, b) => {
+        const related = (key: string) => Number((index.childrenMap.get(key)?.length || 0) > 0 || (index.jumpsMap.get(key)?.length || 0) > 0);
+        const observed = (key: string) => String(index.nodes.get(key)?.source_receipt?.observed_at || "");
+        return Number(focusChain.includes(b)) - Number(focusChain.includes(a)) || related(b) - related(a) || observed(b).localeCompare(observed(a)) || (index.nodes.get(a)?.label || "").localeCompare(index.nodes.get(b)?.label || "", "zh") || a.localeCompare(b);
+      },
     );
     const expanded =
       (focusChain.includes(id) && id !== state.focusedId) ||
@@ -272,6 +278,16 @@ export function computeMindMapLayout(
     return p;
   };
   visit("root:gateway", 0);
+  const widths: number[] = [];
+  for (const p of placedNodes) widths[p.depth] = Math.max(widths[p.depth] || 0, p.w);
+  const columns: number[] = [0];
+  for (let d = 1; d < widths.length; d++) columns[d] = columns[d - 1] + widths[d - 1] / 2 + 76 + widths[d] / 2;
+  for (const p of placedNodes) p.x = columns[p.depth];
+  for (const e of hierarchyEdges) {
+    const a = placedMap.get(e.source)!, b = placedMap.get(e.target)!;
+    const x1 = a.x + a.w / 2, x2 = b.x - b.w / 2, dx = Math.max(48, (x2 - x1) * 0.52);
+    e.path = `M ${x1} ${a.y} C ${x1 + dx} ${a.y}, ${x2 - dx} ${b.y}, ${x2} ${b.y}`;
+  }
   const focus = placedMap.get(state.focusedId);
   if (focus) {
     const jumps = index.jumpsMap.get(focus.id) || [];
@@ -281,7 +297,7 @@ export function computeMindMapLayout(
       const n = index.nodes.get(j.targetId);
       if (!n) continue;
       const p: PlacedNode = {
-        id: `jump:${n.id}`,
+        id: `jump:${j.edge.id}:${n.id}`,
         node: n,
         x: wingX,
         y: row++ * 65,
