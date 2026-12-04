@@ -6,10 +6,11 @@ import math
 
 
 MAX_CANDIDATE_LIST_OBSERVE = 25
+MAX_SOURCE_RECEIPTS = 20
 
 _RESERVED = frozenset({
     'object_ref', 'name', 'object_type_label', 'relations', 'metrics', 'source_evidence',
-    'attributes', 'properties', 'id', 'kind', 'identity', 'source_receipt',
+    'attributes', 'properties', 'id', 'kind', 'identity', 'source_receipt', 'source_receipts',
     'measurement_id', 'measurement_object_type', 'measurement_object_type_label', 'unit',
     'detail_tool', 'find_tool', 'exploration', 'queryable', 'reason',
     'direct_relations', 'direct_relation_types', 'relationship_edges',
@@ -61,6 +62,60 @@ def _clean_stored_attributes(attrs):
         k: v for k, v in attrs.items()
         if isinstance(k, str) and not _is_excluded_attr_key(k)
     }
+
+
+def _clean_receipt(raw):
+    if not isinstance(raw, dict):
+        return None
+    cleaned = {}
+    for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256', 'thread_id', 'attempt_id'):
+        val = _text(raw.get(key), 256)
+        if val:
+            cleaned[key] = val
+    return cleaned if cleaned else None
+
+
+def _receipt_identity(receipt):
+    tool = receipt.get('tool') or ''
+    call_id = receipt.get('tool_call_id') or ''
+    if call_id:
+        return (tool, call_id)
+    return (tool, '', receipt.get('observed_at') or '', receipt.get('output_sha256') or '')
+
+
+def _merge_receipts(existing_doc, incoming_receipt):
+    by_key = {}
+    candidates = []
+    if isinstance(existing_doc, dict):
+        raw_list = existing_doc.get('source_receipts')
+        if isinstance(raw_list, list):
+            candidates.extend(raw_list)
+        if isinstance(existing_doc.get('source_receipt'), dict):
+            candidates.append(existing_doc['source_receipt'])
+    if isinstance(incoming_receipt, dict):
+        candidates.append(incoming_receipt)
+
+    for raw in candidates:
+        cleaned = _clean_receipt(raw)
+        if not cleaned:
+            continue
+        key = _receipt_identity(cleaned)
+        prior = by_key.get(key)
+        if prior is None:
+            by_key[key] = cleaned
+            continue
+        # Preserve non-empty attribution fields while letting the newer timestamp win
+        if (cleaned.get('observed_at') or '') >= (prior.get('observed_at') or ''):
+            by_key[key] = {**prior, **cleaned}
+        else:
+            by_key[key] = {**cleaned, **prior}
+
+    ordered = sorted(
+        by_key.values(),
+        key=lambda r: (r.get('observed_at') or '', r.get('tool_call_id') or '', r.get('tool') or ''),
+        reverse=True,
+    )
+    return ordered[:MAX_SOURCE_RECEIPTS]
 
 
 def _merge_document(existing, incoming):
@@ -274,25 +329,48 @@ class GatewayMapStore:
             UNIQUE(workspace, connection, instance, category, identity))""")
         return db
 
-    def observe(self, workspace, binding, content, receipt):
+    def observe(self, workspace, binding, content, receipt, *, thread_id=None, attempt_id=None):
         from contextlib import closing
         facts = directory_facts(content)
         if not facts:
             return
         scope = (workspace, binding['connection_id'], binding['instance_id'])
-        provenance = {key: receipt[key] for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')}
+        provenance = {
+            key: receipt[key]
+            for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')
+            if key in receipt
+        }
+        resolved_thread_id = _text(thread_id or receipt.get('thread_id'), 128)
+        resolved_attempt_id = _text(attempt_id or receipt.get('attempt_id') or receipt.get('parent_attempt_id'), 128)
+        if resolved_thread_id:
+            provenance['thread_id'] = resolved_thread_id
+        if resolved_attempt_id:
+            provenance['attempt_id'] = resolved_attempt_id
+
         with closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             for category, items in facts.items():
                 for item in items:
-                    incoming = {**item, 'source_receipt': provenance}
                     existing = db.execute("""SELECT document, observed_at FROM map_item
                         WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
                         (*scope, category, item['id'])).fetchone()
-                    if existing and receipt['observed_at'] <= existing[1]:
-                        continue
                     if existing:
-                        incoming = _merge_document(json.loads(existing[0]), incoming)
+                        existing_doc = json.loads(existing[0])
+                        merged_receipts = _merge_receipts(existing_doc, provenance)
+                        if receipt['observed_at'] <= existing[1]:
+                            if existing_doc.get('source_receipts') != merged_receipts:
+                                existing_doc['source_receipts'] = merged_receipts
+                                db.execute("""UPDATE map_item SET document=?
+                                    WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
+                                    (json.dumps(existing_doc, ensure_ascii=False), *scope, category, item['id']))
+                            continue
+                        incoming = {**item, 'source_receipt': merged_receipts[0], 'source_receipts': merged_receipts}
+                        incoming = _merge_document(existing_doc, incoming)
+                        incoming['source_receipt'] = merged_receipts[0]
+                        incoming['source_receipts'] = merged_receipts
+                    else:
+                        receipts = _merge_receipts({}, provenance)
+                        incoming = {**item, 'source_receipt': receipts[0], 'source_receipts': receipts}
                     db.execute("""INSERT INTO map_item
                         (workspace,connection,instance,category,identity,document,observed_at)
                         VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace,connection,instance,category,identity)

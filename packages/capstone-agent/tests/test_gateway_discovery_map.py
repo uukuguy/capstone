@@ -298,3 +298,50 @@ def test_standalone_metrics_database_series_and_dictionary_rows(tmp_path):
     loaded = store.page('ws', binding)['nodes'][0]
     assert 'attributes' not in loaded
 
+
+def test_multiple_receipts_and_session_attribution_accumulate(tmp_path):
+    store = GatewayMapStore(tmp_path / 'multi.sqlite')
+    binding = {'connection_id': 'c1', 'instance_id': 'i1'}
+    payload = {'status': 'ok', 'data': {'object': {**obj('1', '张河湾'), 'attributes': {'cap': 100}}}}
+
+    r1 = {'tool': 'data_gateway_find_business_objects', 'tool_call_id': 'call-1',
+          'output_sha256': '1' * 64, 'observed_at': '2026-12-03T10:00:00Z'}
+    store.observe('ws', binding, payload, r1, thread_id='thr-alpha', attempt_id='att-1')
+
+    r2 = {'tool': 'data_gateway_get_business_object', 'tool_call_id': 'call-2',
+          'output_sha256': '2' * 64, 'observed_at': '2026-12-04T10:00:00Z'}
+    store.observe('ws', binding, {'status': 'ok', 'data': {'object': {**obj('1', '张河湾'), 'attributes': {'kv': 500}}}},
+                  r2, thread_id='thr-beta', attempt_id='att-2')
+
+    # Older out-of-order observation from another session appends to source_receipts without regressing latest fields
+    r_old = {'tool': 'data_gateway_get_power_resource', 'tool_call_id': 'call-0',
+             'output_sha256': '0' * 64, 'observed_at': '2026-12-02T10:00:00Z',
+             'thread_id': 'thr-early', 'parent_attempt_id': 'att-0'}
+    store.observe('ws', binding, {'status': 'ok', 'data': {'object': obj('1', '旧名称')}}, r_old)
+
+    # Duplicate call-2 updates attribution without creating duplicate entry
+    store.observe('ws', binding, payload, {**r2, 'observed_at': '2026-12-04T10:00:00Z'},
+                  thread_id='thr-beta', attempt_id='att-2')
+
+    node = store.page('ws', binding)['nodes'][0]
+    assert node['label'] == '张河湾'
+    assert node['attributes'] == {'cap': 100, 'kv': 500}
+    assert node['source_receipt']['tool_call_id'] == 'call-2'
+    assert node['source_receipt']['thread_id'] == 'thr-beta'
+    assert node['source_receipt']['attempt_id'] == 'att-2'
+    assert [r['tool_call_id'] for r in node['source_receipts']] == ['call-2', 'call-1', 'call-0']
+    assert [r['thread_id'] for r in node['source_receipts']] == ['thr-beta', 'thr-alpha', 'thr-early']
+    assert node['source_receipts'][2]['attempt_id'] == 'att-0'
+
+    # Bounded at MAX_SOURCE_RECEIPTS (20)
+    for idx in range(25):
+        store.observe('ws', binding, payload, {
+            'tool': 'find', 'tool_call_id': f'bulk-{idx:02d}',
+            'output_sha256': 'x' * 64, 'observed_at': f'2026-12-05T00:{idx:02d}:00Z',
+        }, thread_id=f'thr-{idx}')
+    capped = store.page('ws', binding)['nodes'][0]
+    assert len(capped['source_receipts']) == 20
+    assert capped['source_receipt']['tool_call_id'] == 'bulk-24'
+    assert capped['source_receipts'][-1]['tool_call_id'] == 'bulk-05'
+
+

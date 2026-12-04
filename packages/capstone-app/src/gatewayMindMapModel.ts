@@ -1,6 +1,16 @@
 export const MAX_VISIBLE_CHILDREN = 6;
 export const MAX_VISIBLE_JUMPS = 5;
 
+export interface SourceReceipt {
+  tool?: string;
+  tool_call_id?: string;
+  observed_at?: string;
+  output_sha256?: string;
+  thread_id?: string;
+  attempt_id?: string;
+  [key: string]: unknown;
+}
+
 export interface RawMapNode {
   id: string;
   kind: string;
@@ -12,7 +22,8 @@ export interface RawMapNode {
   source_table?: string;
   attributes?: Record<string, unknown>;
   candidate?: boolean;
-  source_receipt?: Record<string, unknown>;
+  source_receipt?: SourceReceipt;
+  source_receipts?: SourceReceipt[];
   [key: string]: unknown;
 }
 
@@ -24,7 +35,8 @@ export interface RawMapEdge {
   kind?: string;
   field?: string;
   table?: string;
-  source_receipt?: Record<string, unknown>;
+  source_receipt?: SourceReceipt;
+  source_receipts?: SourceReceipt[];
   [key: string]: unknown;
 }
 
@@ -410,6 +422,63 @@ function nodeGeometry(node: MindMapNode): {
   return { w, h, rx, displayLabel, iconX, textX, badgeW };
 }
 
+function cleanReceiptRecord(raw: unknown): SourceReceipt | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const src = raw as Record<string, unknown>;
+  const out: SourceReceipt = {};
+  for (const key of [
+    "tool",
+    "tool_call_id",
+    "observed_at",
+    "output_sha256",
+    "thread_id",
+    "attempt_id",
+  ] as const) {
+    const val = src[key];
+    if (typeof val === "string" && val.trim()) {
+      out[key] = val.trim();
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export function collectNodeReceipts(
+  node: Pick<RawMapNode, "source_receipt" | "source_receipts">,
+): SourceReceipt[] {
+  const candidates: unknown[] = [];
+  if (Array.isArray(node.source_receipts)) {
+    candidates.push(...node.source_receipts);
+  }
+  if (node.source_receipt) {
+    candidates.push(node.source_receipt);
+  }
+  const byKey = new Map<string, SourceReceipt>();
+  for (const raw of candidates) {
+    const cleaned = cleanReceiptRecord(raw);
+    if (!cleaned) continue;
+    const key = cleaned.tool_call_id
+      ? `${cleaned.tool ?? ""}|${cleaned.tool_call_id}`
+      : `${cleaned.tool ?? ""}||${cleaned.observed_at ?? ""}|${cleaned.output_sha256 ?? ""}|${cleaned.thread_id ?? ""}`;
+    const prior = byKey.get(key);
+    if (!prior) {
+      byKey.set(key, cleaned);
+      continue;
+    }
+    if ((cleaned.observed_at ?? "") >= (prior.observed_at ?? "")) {
+      byKey.set(key, { ...prior, ...cleaned });
+    } else {
+      byKey.set(key, { ...cleaned, ...prior });
+    }
+  }
+  return [...byKey.values()].sort((a, b) => {
+    const cmpTime = (b.observed_at ?? "").localeCompare(a.observed_at ?? "");
+    if (cmpTime !== 0) return cmpTime;
+    const cmpCall = (b.tool_call_id ?? "").localeCompare(a.tool_call_id ?? "");
+    if (cmpCall !== 0) return cmpCall;
+    return (b.tool ?? "").localeCompare(a.tool ?? "");
+  });
+}
+
 export function buildMindMapIndex(
   graph: RawMapGraph,
   gatewayInfo: GatewayRootInfo = {},
@@ -492,6 +561,17 @@ export function buildMindMapIndex(
         if (!existing.source_table && raw.source_table) existing.source_table = raw.source_table;
         if (!existing.description && raw.description) existing.description = raw.description;
         if (existing.label === typeCode && raw.label && raw.label !== typeCode) existing.label = raw.label;
+        const mergedReceipts = collectNodeReceipts({
+          source_receipt: existing.source_receipt ?? raw.source_receipt,
+          source_receipts: [
+            ...collectNodeReceipts(existing),
+            ...collectNodeReceipts(raw),
+          ],
+        });
+        if (mergedReceipts.length > 0) {
+          existing.source_receipt = mergedReceipts[0];
+          existing.source_receipts = mergedReceipts;
+        }
       } else {
         objectTypeGroupByCode.set(typeCode, raw.id);
         rawIdToResolvedGroup.set(raw.id, raw.id);
@@ -1307,14 +1387,27 @@ export function computeMindMapLayout(
   };
 }
 
-export function computeFocusCamera(
+function resolveFloatingInspectorHeight(viewport: FocusCameraViewport): number {
+  const isNarrowFloating =
+    viewport.floatingInspector ?? (viewport.inspectorOpen && viewport.width < 880);
+  return isNarrowFloating
+    ? Math.min(viewport.inspectorHeight || 228, viewport.height * 0.46)
+    : 0;
+}
+
+function focusClusterBounds(
   layout: MindMapLayout,
   index: MindMapIndex,
-  viewport: FocusCameraViewport,
-): FocusCamera {
+): {
+  focused: PlacedNode;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} | null {
   const focusId = layout.focusChain.at(-1) ?? "root:gateway";
   const focused = layout.placedMap.get(focusId);
-  if (!focused) return { zoom: 1, pan: { x: 0, y: 0 } };
+  if (!focused) return null;
 
   const cluster: PlacedNode[] = [focused];
   const parentId = index.parentMap.get(focusId);
@@ -1339,12 +1432,19 @@ export function computeFocusCamera(
     minY = Math.min(minY, item.y - item.h / 2 - 14);
     maxY = Math.max(maxY, item.y + item.h / 2 + 18);
   }
+  return { focused, minX, maxX, minY, maxY };
+}
 
-  const isNarrowFloating =
-    viewport.floatingInspector ?? (viewport.inspectorOpen && viewport.width < 880);
-  const inspH = isNarrowFloating
-    ? Math.min(viewport.inspectorHeight || 228, viewport.height * 0.46)
-    : 0;
+export function computeFocusCamera(
+  layout: MindMapLayout,
+  index: MindMapIndex,
+  viewport: FocusCameraViewport,
+): FocusCamera {
+  const bounds = focusClusterBounds(layout, index);
+  if (!bounds) return { zoom: 1, pan: { x: 0, y: 0 } };
+  const { focused, minX, maxX, minY, maxY } = bounds;
+
+  const inspH = resolveFloatingInspectorHeight(viewport);
   const topSafe = 44;
   const usableW = Math.max(220, viewport.width - 36);
   const usableH = Math.max(160, viewport.height - inspH - topSafe - 24);
@@ -1360,12 +1460,12 @@ export function computeFocusCamera(
 
   const targetCenterX = (minX + maxX) / 2;
   const targetCenterY = (minY + maxY) / 2;
-  const desiredScreenYOffset = isNarrowFloating ? -(inspH / 2) + 8 : 8;
+  const desiredScreenYOffset = inspH > 0 ? -(inspH / 2) + 8 : 8;
 
   let panY = -targetCenterY * zoom + desiredScreenYOffset;
 
   // Enforce WCAG focus-not-obscured: keep focused node strictly above narrow floating inspector
-  if (isNarrowFloating) {
+  if (inspH > 0) {
     const maxAllowedBottom = viewport.height - inspH - 18;
     const focusedBottom = viewport.height / 2 + panY + (focused.y + focused.h / 2) * zoom;
     if (focusedBottom > maxAllowedBottom) {
@@ -1385,4 +1485,105 @@ export function computeFocusCamera(
       y: panY,
     },
   };
+}
+
+function clampPanVertically(
+  node: Pick<PlacedNode, "y" | "h">,
+  panY: number,
+  zoom: number,
+  viewport: FocusCameraViewport,
+  bottomMargin = 16,
+): number {
+  const inspH = resolveFloatingInspectorHeight(viewport);
+  const minY = 44;
+  const maxY = Math.max(minY + 44, viewport.height - inspH - bottomMargin);
+  const top = viewport.height / 2 + panY + (node.y - node.h / 2) * zoom;
+  const bottom = viewport.height / 2 + panY + (node.y + node.h / 2) * zoom;
+  if (top < minY) {
+    return panY + (minY - top);
+  }
+  if (bottom > maxY) {
+    const shifted = panY - (bottom - maxY);
+    const adjustedTop = viewport.height / 2 + shifted + (node.y - node.h / 2) * zoom;
+    return adjustedTop < minY ? shifted + (minY - adjustedTop) : shifted;
+  }
+  return panY;
+}
+
+function clampPanToKeepNodeVisible(
+  node: Pick<PlacedNode, "x" | "y" | "w" | "h">,
+  pan: { x: number; y: number },
+  zoom: number,
+  viewport: FocusCameraViewport,
+): { x: number; y: number } {
+  const minX = 16;
+  const maxX = Math.max(minX + 40, viewport.width - 16);
+
+  let panX = pan.x;
+  const left = viewport.width / 2 + panX + (node.x - node.w / 2) * zoom;
+  const right = viewport.width / 2 + panX + (node.x + node.w / 2) * zoom;
+  if (node.w * zoom <= maxX - minX) {
+    if (left < minX) panX += minX - left;
+    else if (right > maxX) panX -= right - maxX;
+  } else {
+    panX = -node.x * zoom;
+  }
+
+  return {
+    x: panX,
+    y: clampPanVertically(node, pan.y, zoom, viewport, 16),
+  };
+}
+
+export function computeAnchoredPan(
+  oldPlaced: Pick<PlacedNode, "x" | "y">,
+  newPlaced: Pick<PlacedNode, "x" | "y" | "w" | "h">,
+  currentPan: { x: number; y: number },
+  currentZoom: number,
+  viewport: FocusCameraViewport,
+): { x: number; y: number } {
+  let panX = currentPan.x - (newPlaced.x - oldPlaced.x) * currentZoom;
+  const centerX = viewport.width / 2 + panX + newPlaced.x * currentZoom;
+  const minCenter = 24;
+  const maxCenter = Math.max(64, viewport.width - 24);
+  if (centerX < minCenter) {
+    panX += minCenter - centerX;
+  } else if (centerX > maxCenter) {
+    panX -= centerX - maxCenter;
+  }
+
+  const panY = clampPanVertically(
+    newPlaced,
+    currentPan.y - (newPlaced.y - oldPlaced.y) * currentZoom,
+    currentZoom,
+    viewport,
+    12,
+  );
+  return { x: panX, y: panY };
+}
+
+export function computePreservedZoomPan(
+  layout: MindMapLayout,
+  index: MindMapIndex,
+  viewport: FocusCameraViewport,
+  currentZoom: number,
+): { x: number; y: number } {
+  const bounds = focusClusterBounds(layout, index);
+  if (!bounds) return { x: 0, y: 0 };
+  const { focused, minX, maxX, minY, maxY } = bounds;
+
+  const inspH = resolveFloatingInspectorHeight(viewport);
+  const targetCenterX = (minX + maxX) / 2;
+  const targetCenterY = (minY + maxY) / 2;
+  const desiredScreenYOffset = inspH > 0 ? -(inspH / 2) + 8 : 8;
+
+  return clampPanToKeepNodeVisible(
+    focused,
+    {
+      x: -targetCenterX * currentZoom,
+      y: -targetCenterY * currentZoom + desiredScreenYOffset,
+    },
+    currentZoom,
+    viewport,
+  );
 }

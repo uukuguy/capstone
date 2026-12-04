@@ -24,13 +24,16 @@ import {
 import type { HttpThreadTransport } from "./threadHttpTransport";
 import {
   buildMindMapIndex,
+  computeAnchoredPan,
   computeFocusCamera,
   computeMindMapLayout,
+  computePreservedZoomPan,
   getGatewayMapScopeState,
   resolveGatewayMapScopeKey,
   searchMindMapNodes,
   subscribeGatewayMapScope,
   updateGatewayMapScopeState,
+  type FocusCameraViewport,
   type GatewayMapPartitionState,
   type GatewayRootInfo,
   type PlacedNode,
@@ -216,11 +219,15 @@ export default function GatewayMap({
   thread,
   gateway,
   gatewayInfo,
+  sessionTitles,
+  onOpenSession,
 }: {
   transport: HttpThreadTransport;
   thread: string;
   gateway?: string;
   gatewayInfo?: GatewayRootInfo;
+  sessionTitles?: ReadonlyMap<string, string>;
+  onOpenSession?: (threadId: string, attemptId?: string) => void;
 }) {
   const rawUid = useId();
   const svgUid = useMemo(() => rawUid.replace(/[^a-zA-Z0-9_-]/g, ""), [rawUid]);
@@ -310,9 +317,6 @@ export default function GatewayMap({
   panRef.current = pan;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
-  const lastCenteredRef = useRef<
-    { focus: string; open: boolean; scopeKey: string | undefined } | undefined
-  >(undefined);
 
   useEffect(() => {
     setArrival(undefined);
@@ -458,50 +462,43 @@ export default function GatewayMap({
     [index, query],
   );
 
+  const readViewport = useCallback(
+    (inspectorOpen: boolean): FocusCameraViewport => {
+      const inspectorEl =
+        rootRef.current?.querySelector<HTMLElement>(".mm-inspector");
+      const inspectorHeight = inspectorEl
+        ? inspectorEl.getBoundingClientRect().height || 228
+        : 228;
+      return {
+        width: size.w,
+        height: size.h,
+        inspectorOpen,
+        inspectorHeight,
+        floatingInspector: inspectorOpen && containerW < 880,
+      };
+    },
+    [size.w, size.h, containerW],
+  );
+
   const centerOnCurrentFocus = useCallback(() => {
-    const inspectorEl =
-      rootRef.current?.querySelector<HTMLElement>(".mm-inspector");
-    const inspectorHeight = inspectorEl
-      ? inspectorEl.getBoundingClientRect().height || 228
-      : 228;
-    const cam = computeFocusCamera(layout, index, {
-      width: size.w,
-      height: size.h,
-      inspectorOpen: open,
-      inspectorHeight,
-      floatingInspector: open && containerW < 880,
-    });
+    const cam = computeFocusCamera(layout, index, readViewport(open));
     patchViewState((prev) => ({
       ...prev,
       zoom: cam.zoom,
       pan: cam.pan,
       cameraInitialized: true,
     }));
-  }, [layout, index, size.w, size.h, open, containerW, patchViewState]);
+  }, [layout, index, open, readViewport, patchViewState]);
 
   useEffect(() => {
-    if (stageHidden) return;
-    const prev = lastCenteredRef.current;
-    if (!prev && viewState.cameraInitialized) {
-      lastCenteredRef.current = { focus, open, scopeKey };
+    if (stageHidden || viewState.cameraInitialized || index.nodes.size === 0) {
       return;
     }
-    const changed =
-      !prev ||
-      prev.focus !== focus ||
-      prev.open !== open ||
-      prev.scopeKey !== scopeKey;
-    lastCenteredRef.current = { focus, open, scopeKey };
-    if (!viewState.cameraInitialized || (changed && !userPanned)) {
-      centerOnCurrentFocus();
-    }
+    centerOnCurrentFocus();
   }, [
-    focus,
-    open,
-    scopeKey,
     stageHidden,
-    userPanned,
     viewState.cameraInitialized,
+    index.nodes.size,
     centerOnCurrentFocus,
   ]);
 
@@ -568,17 +565,35 @@ export default function GatewayMap({
   );
 
   function toggleGate(id: string) {
-    const placed = layout.placedMap.get(id);
-    if (placed?.expanded) {
+    const oldPlaced = layout.placedMap.get(id);
+    if (oldPlaced?.expanded) {
       patchViewState((prev) => {
         const nextFocus = layout.focusChain.includes(id) ? id : prev.focus;
         const nextCollapsed = new Set(prev.collapsed);
         nextCollapsed.add(id);
         const nextExpanded = new Set(prev.expanded);
         nextExpanded.delete(id);
+        const nextLayout = computeMindMapLayout(index, {
+          focusedId: nextFocus,
+          manualCollapsed: nextCollapsed,
+          manualExpanded: nextExpanded,
+        });
+        const newPlaced = nextLayout.placedMap.get(id);
+        const nextPan =
+          oldPlaced && newPlaced
+            ? computeAnchoredPan(
+                oldPlaced,
+                newPlaced,
+                prev.pan,
+                prev.zoom,
+                readViewport(prev.open),
+              )
+            : prev.pan;
         return {
           ...prev,
           focus: nextFocus,
+          pan: nextPan,
+          cameraInitialized: true,
           collapsed: [...nextCollapsed],
           expanded: [...nextExpanded],
         };
@@ -593,8 +608,26 @@ export default function GatewayMap({
         }
         const nextExpanded = new Set(prev.expanded);
         nextExpanded.add(id);
+        const nextLayout = computeMindMapLayout(index, {
+          focusedId: prev.focus,
+          manualCollapsed: nextCollapsed,
+          manualExpanded: nextExpanded,
+        });
+        const newPlaced = nextLayout.placedMap.get(id);
+        const nextPan =
+          oldPlaced && newPlaced
+            ? computeAnchoredPan(
+                oldPlaced,
+                newPlaced,
+                prev.pan,
+                prev.zoom,
+                readViewport(prev.open),
+              )
+            : prev.pan;
         return {
           ...prev,
+          pan: nextPan,
+          cameraInitialized: true,
           collapsed: [...nextCollapsed],
           expanded: [...nextExpanded],
         };
@@ -602,28 +635,34 @@ export default function GatewayMap({
     }
   }
 
-  function select(id: string) {
+  function select(id: string, mode: "anchor" | "center" = "center") {
     setTooltip(undefined);
-    if (id.startsWith("overflow:jumps:")) {
-      const target = id.slice("overflow:jumps:".length);
-      setFilterFocus(false);
-      patchViewState((prev) => ({
-        ...prev,
-        focus: target,
-        open: true,
-        userPanned: false,
-      }));
-      return;
-    }
-    if (id.startsWith("overflow:")) {
-      const target = id.slice("overflow:".length);
-      setFilterFocus(true);
-      patchViewState((prev) => ({
-        ...prev,
-        focus: target,
-        open: true,
-        userPanned: false,
-      }));
+    if (id.startsWith("overflow:jumps:") || id.startsWith("overflow:")) {
+      const isItemOverflow = !id.startsWith("overflow:jumps:");
+      const target = id.slice(
+        isItemOverflow ? "overflow:".length : "overflow:jumps:".length,
+      );
+      setFilterFocus(isItemOverflow);
+      const oldPlaced = layout.placedMap.get(target);
+      patchViewState((prev) => {
+        const nextPan =
+          oldPlaced
+            ? computeAnchoredPan(
+                oldPlaced,
+                oldPlaced,
+                prev.pan,
+                prev.zoom,
+                readViewport(true),
+              )
+            : prev.pan;
+        return {
+          ...prev,
+          focus: target,
+          open: true,
+          pan: nextPan,
+          cameraInitialized: true,
+        };
+      });
       return;
     }
     const targetId = index.nodes.has(id) ? id : "root:gateway";
@@ -634,18 +673,32 @@ export default function GatewayMap({
       cur = index.parentMap.get(cur);
     }
 
+    const oldPlaced = layout.placedMap.get(targetId);
     setFilterFocus(false);
     patchViewState((prev) => {
       const nextCollapsed = new Set(prev.collapsed);
       for (const ancestor of chain) nextCollapsed.delete(ancestor);
-      // Active Plex: retain root + active hub + active lineage, auto-folding unrelated deep branches
+      const nextExpandedList = [...new Set(["root:gateway", ...chain])];
+      const nextLayout = computeMindMapLayout(index, {
+        focusedId: targetId,
+        manualCollapsed: nextCollapsed,
+        manualExpanded: new Set(nextExpandedList),
+      });
+      const newPlaced = nextLayout.placedMap.get(targetId);
+      const viewport = readViewport(true);
+      const nextPan =
+        mode === "anchor" && oldPlaced && newPlaced
+          ? computeAnchoredPan(oldPlaced, newPlaced, prev.pan, prev.zoom, viewport)
+          : computePreservedZoomPan(nextLayout, index, viewport, prev.zoom);
+      // Preserve current zoom; active lineage auto-folds unrelated deep branches
       return {
         ...prev,
         focus: targetId,
         open: true,
-        userPanned: false,
+        pan: nextPan,
+        cameraInitialized: true,
         collapsed: [...nextCollapsed],
-        expanded: [...new Set(["root:gateway", ...chain])],
+        expanded: nextExpandedList,
       };
     });
   }
@@ -1088,7 +1141,14 @@ export default function GatewayMap({
                       tabIndex={0}
                       aria-label={ariaLabel}
                       transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-                      onClick={() => select(clickTargetId)}
+                      onClick={() =>
+                        select(
+                          clickTargetId,
+                          !p.isJump && p.node.kind !== "overflow"
+                            ? "anchor"
+                            : "center",
+                        )
+                      }
                       onPointerEnter={(e) => showTooltip(p, e.currentTarget)}
                       onPointerLeave={() => setTooltip(undefined)}
                       onKeyDown={(e) => {
@@ -1316,14 +1376,16 @@ export default function GatewayMap({
           focusedId={focus}
           open={open}
           autoFocusFilter={filterFocus}
+          currentThreadId={thread}
+          sessionTitles={sessionTitles}
+          onOpenSession={onOpenSession}
           onClose={() => {
             patchViewState((prev) => ({
               ...prev,
               open: false,
-              userPanned: false,
             }));
           }}
-          onJumpTo={select}
+          onJumpTo={(targetId) => select(targetId, "center")}
         />
       </div>
     </section>

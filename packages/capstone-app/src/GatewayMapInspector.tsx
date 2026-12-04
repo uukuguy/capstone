@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
+  collectNodeReceipts,
   MAX_VISIBLE_CHILDREN,
   type MindMapIndex,
   type MindMapNode,
@@ -80,6 +81,9 @@ export default function GatewayMapInspector({
   focusedId,
   open,
   autoFocusFilter,
+  currentThreadId,
+  sessionTitles,
+  onOpenSession,
   onClose,
   onJumpTo,
 }: {
@@ -87,6 +91,9 @@ export default function GatewayMapInspector({
   focusedId: string;
   open: boolean;
   autoFocusFilter: boolean;
+  currentThreadId?: string;
+  sessionTitles?: ReadonlyMap<string, string>;
+  onOpenSession?: (threadId: string, attemptId?: string) => void;
   onClose: () => void;
   onJumpTo: (id: string) => void;
 }) {
@@ -121,7 +128,7 @@ export default function GatewayMapInspector({
   const parentId = index.parentMap.get(focusedId);
   const parentNode = parentId ? index.nodes.get(parentId) : undefined;
   const jumps = index.jumpsMap.get(focusedId) ?? [];
-  const receipt = node.source_receipt;
+  const receipts = collectNodeReceipts(node);
   const cleanAttrs = filterDisplayAttributes(node.attributes);
 
   const relationEvidence = jumps
@@ -443,46 +450,119 @@ export default function GatewayMapInspector({
           </div>
         )}
 
-        {receipt && (
+        {receipts.length > 0 && (
           <details className="mm-receipt">
             <summary>
-              来源记录 · {shortToolName(receipt.tool)}
-              {formatReceiptTime(receipt.observed_at)
-                ? ` · ${formatReceiptTime(receipt.observed_at)}`
+              {receipts.length > 1
+                ? `来源记录（${receipts.length} 条） · 最近 ${shortToolName(receipts[0].tool)}`
+                : `来源记录 · ${shortToolName(receipts[0].tool)}`}
+              {formatReceiptTime(receipts[0].observed_at)
+                ? ` · ${formatReceiptTime(receipts[0].observed_at)}`
                 : ""}
             </summary>
-            <dl className="mm-receipt-dl">
-              {receipt.tool ? (
-                <>
-                  <dt>工具名</dt>
-                  <dd>{String(receipt.tool)}</dd>
-                </>
-              ) : null}
-              {receipt.tool_call_id ? (
-                <>
-                  <dt>调用编号</dt>
-                  <dd>{String(receipt.tool_call_id)}</dd>
-                </>
-              ) : null}
-              {receipt.observed_at ? (
-                <>
-                  <dt>观测时间</dt>
-                  <dd>{String(receipt.observed_at)}</dd>
-                </>
-              ) : null}
-              {uniqueEvidence.length > 0 ? (
-                <>
-                  <dt>源表字段</dt>
-                  <dd>{uniqueEvidence.join("；")}</dd>
-                </>
-              ) : null}
-              {receipt.output_sha256 ? (
-                <>
-                  <dt>回执哈希</dt>
-                  <dd>{String(receipt.output_sha256)}</dd>
-                </>
-              ) : null}
-            </dl>
+            {uniqueEvidence.length > 0 && (
+              <div className="mm-receipt-evidence">
+                <span>源表字段：</span>
+                <code>{uniqueEvidence.join("；")}</code>
+              </div>
+            )}
+            <div className="mm-receipt-list">
+              {receipts.map((receipt, idx) => {
+                const rThreadId =
+                  typeof receipt.thread_id === "string"
+                    ? receipt.thread_id
+                    : undefined;
+                const rAttemptId =
+                  typeof receipt.attempt_id === "string"
+                    ? receipt.attempt_id
+                    : undefined;
+                const isCurrent = Boolean(
+                  rThreadId && currentThreadId && rThreadId === currentThreadId,
+                );
+                const resolvedTitle = rThreadId
+                  ? sessionTitles?.get(rThreadId)
+                  : undefined;
+                const canJump = Boolean(
+                  rThreadId && onOpenSession && (!isCurrent || rAttemptId),
+                );
+                return (
+                  <div
+                    key={`${receipt.tool ?? ""}:${receipt.tool_call_id ?? ""}:${receipt.observed_at ?? ""}:${idx}`}
+                    className="mm-receipt-card"
+                  >
+                    <div className="mm-receipt-head">
+                      <span className="mm-receipt-tag">
+                        {receipts.length > 1
+                          ? idx === 0
+                            ? "最新"
+                            : `#${idx + 1}`
+                          : "回执"}
+                      </span>
+                      <strong>
+                        {shortToolName(receipt.tool) || "网关调用"}
+                      </strong>
+                      {formatReceiptTime(receipt.observed_at) && (
+                        <time dateTime={String(receipt.observed_at)}>
+                          {formatReceiptTime(receipt.observed_at)}
+                        </time>
+                      )}
+                      {canJump && rThreadId && (
+                        <button
+                          type="button"
+                          className="mm-receipt-session-btn"
+                          title={
+                            resolvedTitle
+                              ? `跳转到会话：${resolvedTitle}`
+                              : `跳转到会话 ${rThreadId}`
+                          }
+                          onClick={() => onOpenSession!(rThreadId, rAttemptId)}
+                        >
+                          {isCurrent ? "定位本会话指令" : "打开来源会话"}
+                        </button>
+                      )}
+                    </div>
+                    <dl className="mm-receipt-dl">
+                      {receipt.tool ? (
+                        <>
+                          <dt>工具名</dt>
+                          <dd>{String(receipt.tool)}</dd>
+                        </>
+                      ) : null}
+                      {rThreadId ? (
+                        <>
+                          <dt>所属会话</dt>
+                          <dd>
+                            {resolvedTitle
+                              ? `${resolvedTitle} (${rThreadId})`
+                              : isCurrent
+                                ? `当前会话 (${rThreadId})`
+                                : rThreadId}
+                          </dd>
+                        </>
+                      ) : null}
+                      {receipt.tool_call_id ? (
+                        <>
+                          <dt>调用编号</dt>
+                          <dd>{String(receipt.tool_call_id)}</dd>
+                        </>
+                      ) : null}
+                      {receipt.observed_at ? (
+                        <>
+                          <dt>观测时间</dt>
+                          <dd>{String(receipt.observed_at)}</dd>
+                        </>
+                      ) : null}
+                      {receipt.output_sha256 ? (
+                        <>
+                          <dt>回执哈希</dt>
+                          <dd>{String(receipt.output_sha256)}</dd>
+                        </>
+                      ) : null}
+                    </dl>
+                  </div>
+                );
+              })}
+            </div>
           </details>
         )}
       </div>
