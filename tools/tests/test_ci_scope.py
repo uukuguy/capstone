@@ -820,3 +820,10 @@ def test_backend_packaging_gate_limits_managed_cache_change(monkeypatch):
     assert backend_extension_install_only(['Dockerfile', 'tools/tests/test_image_layer_order.py'], 'base', 'head')
     documents['head:Dockerfile'] += '\nUSER root'
     assert not backend_extension_install_only(['Dockerfile'], 'base', 'head')
+
+
+def test_gateway_map_ui_owner_selects_scoped_gate_without_claiming_shared_files():
+    from tools.ci_scope import classify as classify_changes
+    assert classify_changes(['packages/capstone-app/src/gatewayMap.css', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py']) == 'gateway-map'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'gateway-map'
+    assert classify_changes(['packages/capstone-app/src/ThreadWorkAdapter.tsx']) != 'gateway-map'

@@ -976,7 +976,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'product'
     map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
     map_scope = {
-        map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', '.github/workflows/verify.yml',
+        map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
         'packages/capstone-agent/tests/test_gateway_discovery_map.py',
         *(f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in
           ('data_gateway_relay', 'general_pi_server', 'grid_source_http')),
@@ -985,7 +985,10 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
            'gatewayMindMapModel.ts', 'gatewayMindMapModel.test.ts', 'GatewayMapInspector.tsx',
            'threadHttpTransport.ts', 'ThreadWorkExecution.test.tsx')),
     }
-    if map_owner in paths and all(path in map_scope or path.startswith('docs/') for path in paths):
+    map_owners = {map_owner, *(f'packages/capstone-app/src/{name}' for name in
+        ('GatewayMap.tsx', 'GatewayMap.test.tsx', 'gatewayMap.css', 'gatewayMindMapModel.ts',
+         'gatewayMindMapModel.test.ts', 'GatewayMapInspector.tsx'))}
+    if map_owners.intersection(paths) and all(path in map_scope or path.startswith('docs/') for path in paths):
         return 'gateway-map'
     thread_validation = {
         'validation/thread/m11_matrix.py', 'validation/thread/m11_session.py',
