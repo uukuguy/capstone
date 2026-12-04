@@ -35,6 +35,12 @@ def _is_excluded_attr_key(key):
     return key in _RESERVED or key.endswith('_tool') or key.endswith('_ref')
 
 
+def _scalar_id_text(value, limit=256):
+    if type(value) is int:
+        return str(value)
+    return _text(value, limit)
+
+
 def _scalar_attributes(*sources):
     result = {}
     for source in sources:
@@ -141,7 +147,116 @@ def _identifier(parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
-def directory_facts(content):
+def _extract_record_attributes(record, pk_col):
+    if not isinstance(record, dict):
+        return None
+    skip_upper = {pk_col.upper(), 'NAME', 'NAME_CHN', 'LABEL'}
+    filtered = {
+        k: v for k, v in record.items()
+        if isinstance(k, str) and k.upper() not in skip_upper
+    }
+    return _scalar_attributes(filtered)
+
+
+def _merge_catalog_schema(catalog_schema):
+    table_to_type = {}
+    relations_by_type_field = {}
+    existing_objects = {}
+    default_instance = None
+    if isinstance(catalog_schema, dict):
+        for k, v in (catalog_schema.get('table_to_type') or {}).items():
+            if isinstance(k, str) and isinstance(v, dict):
+                table_to_type[k.upper()] = dict(v)
+        for k, v in (catalog_schema.get('relations_by_type_field') or {}).items():
+            if isinstance(k, tuple) and len(k) == 2 and isinstance(v, list):
+                relations_by_type_field[(k[0], k[1].upper())] = list(v)
+        for k, v in (catalog_schema.get('existing_objects') or {}).items():
+            if isinstance(k, tuple) and len(k) == 2 and isinstance(v, str):
+                existing_objects[k] = v
+        default_instance = _text(catalog_schema.get('default_source_instance'))
+    return table_to_type, relations_by_type_field, existing_objects, default_instance
+
+
+def _load_catalog_schema(db, scope):
+    rows = db.execute(
+        'SELECT category, document FROM map_item WHERE workspace=? AND connection=? AND instance=?',
+        scope,
+    ).fetchall()
+    nodes_by_id = {}
+    edge_docs = []
+    for cat, doc_s in rows:
+        try:
+            doc = json.loads(doc_s)
+        except ValueError:
+            continue
+        if not isinstance(doc, dict) or not doc.get('id'):
+            continue
+        if cat == 'nodes':
+            nodes_by_id[doc['id']] = doc
+        elif cat == 'edges':
+            edge_docs.append(doc)
+
+    table_to_type = {}
+    existing_objects = {}
+    instance_counts = {}
+    for nid, doc in nodes_by_id.items():
+        kind = doc.get('kind')
+        ident = doc.get('identity')
+        if kind == 'object_type' and isinstance(ident, list) and len(ident) >= 2:
+            otype = _text(ident[1])
+            src_table = _text(doc.get('source_table'))
+            if otype and src_table:
+                info = {
+                    'object_type': otype,
+                    'type_label': _text(doc.get('label')) or otype,
+                    'source_table': src_table,
+                }
+                table_to_type[src_table.upper()] = info
+                short_table = src_table.split('.')[-1].upper()
+                table_to_type.setdefault(short_table, info)
+        elif kind == 'object' and isinstance(ident, list) and len(ident) >= 3:
+            inst = _text(ident[0])
+            otype = _text(ident[1])
+            oid = _text(ident[2])
+            if inst and otype and oid:
+                existing_objects[(otype, oid)] = nid
+                instance_counts[inst] = instance_counts.get(inst, 0) + 1
+
+    relations_by_type_field = {}
+    for edoc in edge_docs:
+        if edoc.get('kind') != 'type_relation':
+            continue
+        src_doc = nodes_by_id.get(edoc.get('source'))
+        tgt_doc = nodes_by_id.get(edoc.get('target'))
+        field = _text(edoc.get('field'))
+        relation = _text(edoc.get('relation'))
+        if not (src_doc and tgt_doc and field and relation):
+            continue
+        s_ident = src_doc.get('identity')
+        t_ident = tgt_doc.get('identity')
+        if not (isinstance(s_ident, list) and len(s_ident) >= 2 and isinstance(t_ident, list) and len(t_ident) >= 2):
+            continue
+        src_type = _text(s_ident[1])
+        tgt_type = _text(t_ident[1])
+        if src_type and tgt_type:
+            relations_by_type_field.setdefault((src_type, field.upper()), []).append({
+                'target_type': tgt_type,
+                'relation': relation,
+                'field': field,
+            })
+
+    default_instance = None
+    if instance_counts:
+        default_instance = max(instance_counts.items(), key=lambda item: item[1])[0]
+    return {
+        'table_to_type': table_to_type,
+        'relations_by_type_field': relations_by_type_field,
+        'existing_objects': existing_objects,
+        'default_source_instance': default_instance,
+    }
+
+
+def directory_facts(content, *, catalog_schema=None):
     """Return source-local identities. The caller owns gateway and access scoping."""
     if not isinstance(content, dict) or content.get('status') not in ('ok', 'partial'):
         return None
@@ -149,6 +264,9 @@ def directory_facts(content):
     if not isinstance(data, dict):
         return None
     nodes, edges = {}, {}
+    table_to_type, relations_by_type_field, existing_objects, schema_default_instance = _merge_catalog_schema(
+        catalog_schema
+    )
 
     def node(kind, identity, label, **metadata):
         if not all(_text(part) for part in (*identity, label)):
@@ -190,8 +308,15 @@ def directory_facts(content):
     raw_offset = data.get('offset')
     has_offset = type(raw_offset) is int and raw_offset > 0
     if has_origin or (len(object_rows) <= MAX_CANDIDATE_LIST_OBSERVE and not has_offset):
+        single_exact = (
+            not has_origin
+            and len(object_rows) == 1
+            and not has_offset
+            and data.get('next_offset') is None
+            and data.get('name_match') == 'exact'
+        )
         for item in object_rows:
-            obj(item, candidate=True)
+            obj(item, candidate=not single_exact)
 
     confirmed_ids = set()
     origin = obj(data.get('object'), candidate=False)
@@ -289,25 +414,137 @@ def directory_facts(content):
         exploration_table = exploration.get('table') if isinstance(exploration, dict) else None
         source_table = entry.get('source_table') or entry.get('table') or exploration_table
         description = entry.get('description') or entry.get('summary')
-        key = node('object_type', [instance, otype], _text(entry.get('label') or entry.get('name') or otype),
+        label = _text(entry.get('label') or entry.get('name') or otype)
+        key = node('object_type', [instance, otype], label,
                    description=description, source_table=source_table)
         if key:
             catalog[otype] = (key, entry)
+            if _text(source_table):
+                info = {
+                    'object_type': otype,
+                    'type_label': label or otype,
+                    'source_table': _text(source_table),
+                }
+                table_to_type[info['source_table'].upper()] = info
+                table_to_type.setdefault(info['source_table'].split('.')[-1].upper(), info)
     for key, entry in catalog.values():
         rel_lists = [
             *(entry['relations'] if isinstance(entry.get('relations'), list) else ()),
             *(entry['direct_relations'] if isinstance(entry.get('direct_relations'), list) else ()),
         ]
+        src_otype = _text(entry.get('object_type') or entry.get('type') or entry.get('id'))
         for rel in rel_lists:
             if not isinstance(rel, dict) or not _text(rel.get('relation')):
                 continue
             targets = rel.get('target_object_types')
             if not isinstance(targets, list):
                 continue
+            rel_field = _text(rel.get('source_field') or rel.get('field'))
             for target in targets:
                 if isinstance(target, str) and target in catalog:
                     edge(key, catalog[target][0], rel['relation'], kind='type_relation',
-                         field=rel.get('source_field') or rel.get('field'))
+                         field=rel_field)
+                if src_otype and isinstance(target, str) and rel_field:
+                    relations_by_type_field.setdefault((src_otype, rel_field.upper()), []).append({
+                        'target_type': target,
+                        'relation': _text(rel['relation']),
+                        'field': rel_field,
+                    })
+
+    # Structured source_refs extraction (e.g. run_slice_view): strictly driven by registered catalog schema
+    raw_source_refs = data.get('source_refs')
+    if (
+        isinstance(raw_source_refs, list)
+        and table_to_type
+        and data.get('status') in (None, 'ok', 'partial')
+        and not data.get('ambiguous_candidates')
+    ):
+        raw_prov = content.get('provenance')
+        prov = raw_prov if isinstance(raw_prov, dict) else {}
+        ref_instance = (
+            _text(prov.get('source_instance'))
+            or _text(data.get('source_instance'))
+            or (nodes[origin]['identity'][0] if origin else None)
+            or schema_default_instance
+            or 'catalog'
+        )
+        candidate_records = []
+        for k, v in data.items():
+            if k in ('source_refs', 'diagnostics', 'gaps', 'limitations'):
+                continue
+            if isinstance(v, dict):
+                candidate_records.append(v)
+            elif isinstance(v, list):
+                for item in v[:50]:
+                    if isinstance(item, dict):
+                        candidate_records.append(item)
+
+        records_by_kv = {}
+        for rec in candidate_records:
+            for rk, rv in rec.items():
+                if not isinstance(rk, str):
+                    continue
+                val_txt = _scalar_id_text(rv)
+                if val_txt:
+                    records_by_kv.setdefault((rk.upper(), val_txt), []).append(rec)
+
+        emitted_records = []
+        emitted_by_type_id = {}
+        for ref in raw_source_refs[:50]:
+            if not isinstance(ref, dict):
+                continue
+            tbl_name = _text(ref.get('table'))
+            pk = ref.get('primary_key')
+            if not tbl_name or not isinstance(pk, dict) or len(pk) != 1:
+                continue
+            type_info = table_to_type.get(tbl_name.upper()) or table_to_type.get(tbl_name.split('.')[-1].upper())
+            if not type_info:
+                continue
+            pk_col, raw_pk_val = next(iter(pk.items()))
+            pk_val = _scalar_id_text(raw_pk_val)
+            if not isinstance(pk_col, str) or not pk_val:
+                continue
+            matched_record = None
+            matched_label = None
+            for rec in records_by_kv.get((pk_col.upper(), pk_val), ()):
+                for lbl_key in ('NAME', 'name', 'NAME_CHN', 'LABEL', 'label'):
+                    candidate_lbl = _text(rec.get(lbl_key))
+                    if candidate_lbl:
+                        matched_record = rec
+                        matched_label = candidate_lbl
+                        break
+                if matched_record is not None:
+                    break
+            if matched_record is None or not matched_label:
+                continue
+            nid = node(
+                'object',
+                [ref_instance, type_info['object_type'], pk_val],
+                matched_label,
+                type_label=type_info['type_label'],
+                attributes=_extract_record_attributes(matched_record, pk_col),
+                candidate=False,
+            )
+            if nid:
+                nodes[nid].pop('candidate', None)
+                emitted_by_type_id[(type_info['object_type'], pk_val)] = nid
+                emitted_records.append((type_info['object_type'], type_info['source_table'], nid, matched_record))
+
+        for src_type, src_table, src_nid, rec in emitted_records:
+            for rk, rv in rec.items():
+                if not isinstance(rk, str):
+                    continue
+                fk_val = _scalar_id_text(rv)
+                if not fk_val:
+                    continue
+                for rel_def in relations_by_type_field.get((src_type, rk.upper()), ()):
+                    tgt_nid = (
+                        emitted_by_type_id.get((rel_def['target_type'], fk_val))
+                        or existing_objects.get((rel_def['target_type'], fk_val))
+                    )
+                    if tgt_nid and tgt_nid != src_nid:
+                        edge(src_nid, tgt_nid, rel_def['relation'], field=rel_def['field'], table=src_table)
+
     if nodes:
         return {'nodes': list(nodes.values()), 'edges': list(edges.values())}
     return None
@@ -331,9 +568,6 @@ class GatewayMapStore:
 
     def observe(self, workspace, binding, content, receipt, *, thread_id=None, attempt_id=None):
         from contextlib import closing
-        facts = directory_facts(content)
-        if not facts:
-            return
         scope = (workspace, binding['connection_id'], binding['instance_id'])
         provenance = {
             key: receipt[key]
@@ -349,6 +583,10 @@ class GatewayMapStore:
 
         with closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            catalog_schema = _load_catalog_schema(db, scope)
+            facts = directory_facts(content, catalog_schema=catalog_schema)
+            if not facts:
+                return
             for category, items in facts.items():
                 for item in items:
                     existing = db.execute("""SELECT document, observed_at FROM map_item
@@ -357,8 +595,16 @@ class GatewayMapStore:
                     if existing:
                         existing_doc = json.loads(existing[0])
                         merged_receipts = _merge_receipts(existing_doc, provenance)
+                        upgrade_confirmed = bool(existing_doc.get('candidate')) and not item.get('candidate')
                         if receipt['observed_at'] <= existing[1]:
-                            if existing_doc.get('source_receipts') != merged_receipts:
+                            if upgrade_confirmed:
+                                upgraded = _merge_document(existing_doc, item)
+                                upgraded['source_receipt'] = merged_receipts[0]
+                                upgraded['source_receipts'] = merged_receipts
+                                db.execute("""UPDATE map_item SET document=?
+                                    WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
+                                    (json.dumps(upgraded, ensure_ascii=False), *scope, category, item['id']))
+                            elif existing_doc.get('source_receipts') != merged_receipts:
                                 existing_doc['source_receipts'] = merged_receipts
                                 db.execute("""UPDATE map_item SET document=?
                                     WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
