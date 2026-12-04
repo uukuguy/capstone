@@ -1,3 +1,5 @@
+2026-12-04 数据导图节点点击保缩放锚定、多来源回执历史与来源会话跳转经 PR #586 合入 dev `d758b25e`（受检 `f89511c8`，macOS verify 门禁 3分14秒通过），干净 `local-dev`（镜像 `8fe4c7be591a`）与实页缩放/会话跳转验收通过。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
+
 2026-12-04 数据导图单子项悬空边、切会话 SVG 变虚重置与量测目录提取修复经 PR #584 合入 dev `f5b50b65`（受检 `5e96b3d8`，macOS gateway-map 门禁 3分03秒通过），干净 `local-dev`（镜像 `7c98e3201d93`）与双会话实页验收通过。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-04 数据导图按原型标准重做经 PR #582 合入 dev `0c9ceaba`（受检 `268773bf`，macOS gateway-map 门禁 3分06秒通过），干净 `local-dev`（镜像 `b0005ade26d6`）与实页对照原型验收通过。见[版本台账](VERSION-CONTROL.md)和[设计规范](../superpowers/specs/2026-12-04-gateway-mindmap-design.md)。
