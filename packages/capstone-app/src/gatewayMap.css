@@ -1247,13 +1247,36 @@
   flex: none;
 }
 
+/* Canvas floating overlay stack (Legend, Ego pill, Path summary pill) */
+.gateway-map .mm-overlay-stack {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.gateway-map .mm-overlay-stack > .mm-legend,
+.gateway-map .mm-overlay-stack > .mm-ego-pill,
+.gateway-map .mm-overlay-stack > .mm-path-pill {
+  position: relative;
+  inset: auto;
+  pointer-events: auto;
+}
+
+.gateway-map .mm-overlay-stack > .mm-legend {
+  pointer-events: none;
+}
+
 /* Canvas floating overlays for Ego lens, Path highlight, Empty session CTA */
 .gateway-map .mm-ego-pill,
 .gateway-map .mm-path-pill {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 12;
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1264,11 +1287,12 @@
   box-shadow: 0 4px 12px rgba(24, 42, 33, 0.08);
   font-size: 11.5px;
   color: var(--mm-ink-strong);
+  max-width: 100%;
 }
 
 .gateway-map .mm-path-pill {
-  top: auto;
-  bottom: 52px;
+  border-color: var(--mm-brass);
+  background: rgba(255, 251, 241, 0.96);
 }
 
 .gateway-map .mm-ego-pill button,
@@ -1306,18 +1330,15 @@
   color: var(--mm-ink);
 }
 
-/* Multi-node analysis basket bar */
+/* Multi-node analysis basket bar (docked footer, never overlays canvas/inspector) */
 .gateway-map .mm-basket-bar {
-  position: absolute;
-  bottom: 12px;
-  left: 12px;
-  right: 12px;
+  position: relative;
+  inset: auto;
+  flex: none;
   z-index: 14;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: rgba(255, 254, 249, 0.97);
-  border: 1px solid var(--mm-emerald);
-  box-shadow: 0 8px 24px rgba(24, 42, 33, 0.14);
+  padding: 7px 14px;
+  background: rgba(255, 254, 249, 0.98);
+  border-top: 1px solid #c5d1c7;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
