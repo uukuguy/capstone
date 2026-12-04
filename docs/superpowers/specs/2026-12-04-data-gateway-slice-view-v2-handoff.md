@@ -149,4 +149,3 @@ Capstone 工具发现引擎现已升级为分字段 BM25F（含词干归一与�
 
 1. **`verified_view_summary.coverage_by_entity[*].capabilities`**：在已验证视图覆盖摘要中为每个实体补充 1–3 条简短能力标签（如 `{"entity_type": "substation", "count": 1, "capabilities": ["行政省份与调度省网归属"]}`），让模型在首轮无需额外查对象目录即可识别语义视图直接覆盖当前问题。
 2. **`_meta['data-gateway/capability'].semantics.search_aliases` 与 `companion_tools`**：在发布期为高频工具声明中英文同义词列表（进入 BM25F `intent` 高权重槽位，如气象工具附带 `["气象站", "weather station", "meteorological"]`）以及跨前缀的显式配套工具列表（如 `["describe_slice_view", "run_slice_view"]`）。
-
