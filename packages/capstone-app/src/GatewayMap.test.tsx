@@ -1,9 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import GatewayMap from "./GatewayMap";
+import { resetGatewayMapScopesForTest } from "./gatewayMindMapModel";
 import type { HttpThreadTransport } from "./threadHttpTransport";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetGatewayMapScopesForTest();
+  sessionStorage.clear();
+});
 it("reads every page and exposes the receipt on a selected node", async () => {
   const source_receipt = {
     tool: "directory",
@@ -315,4 +320,120 @@ it("supports zoom controls, breadcrumbs, and non-disruptive polling arrival bann
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("uses solid hex strokes for single-child horizontal curves so no child node ever dangles", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      { id: "p-1", label: "张河湾", kind: "object", identity: ["local", "plant", "1"], type_label: "电厂" },
+      { id: "m-1", label: "储能电站频率", kind: "metric", identity: ["local", "0111", "00001001"], unit: "Hz" },
+    ],
+    edges: [{ id: "e-1", source: "p-1", target: "m-1", relation: "catalog_metric" }],
+    next_after: null,
+  });
+  const { container } = render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-single-child"
+      gateway="本机联调"
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "量测指标目录" }));
+  expect(screen.getByRole("button", { name: "电厂量测" })).toBeTruthy();
+  const curves = [...container.querySelectorAll("path.mm-curve")];
+  expect(curves.length).toBeGreaterThanOrEqual(3);
+  for (const curve of curves) {
+    const stroke = curve.getAttribute("stroke") ?? "";
+    expect(stroke.startsWith("#")).toBe(true);
+    expect(stroke).not.toContain("url(");
+  }
+});
+
+it("isolates SVG defs IDs across hidden Activity instances to prevent ghosted rendering", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      { id: "ot-1", label: "变电站", kind: "object_type", identity: ["catalog", "substation"] },
+    ],
+    edges: [],
+    next_after: null,
+  });
+  const transport = {
+    workspaceName: "enterprise",
+    gatewayMapPage,
+  } as unknown as HttpThreadTransport;
+  const info = { instanceId: "inst-1", instanceName: "本机联调", available: true };
+  const { container } = render(
+    <>
+      <div style={{ display: "none" }} data-testid="hidden-session">
+        <GatewayMap transport={transport} thread="thr-hidden" gateway="本机联调" gatewayInfo={info} />
+      </div>
+      <div data-testid="visible-session">
+        <GatewayMap transport={transport} thread="thr-visible" gateway="本机联调" gatewayInfo={info} />
+      </div>
+    </>,
+  );
+  await screen.findAllByRole("button", { name: "本机联调" });
+  const hiddenSvg = container.querySelector('[data-testid="hidden-session"] .mm-stage > svg')!;
+  const visibleSvg = container.querySelector('[data-testid="visible-session"] .mm-stage > svg')!;
+  const hiddenIds = new Set([...hiddenSvg.querySelectorAll("defs [id]")].map((el) => el.id));
+  const visibleIds = new Set([...visibleSvg.querySelectorAll("defs [id]")].map((el) => el.id));
+  expect(hiddenIds.size).toBeGreaterThanOrEqual(4);
+  expect(visibleIds.size).toBe(hiddenIds.size);
+  for (const id of visibleIds) {
+    expect(hiddenIds.has(id)).toBe(false);
+  }
+  const visibleRefs = [...visibleSvg.querySelectorAll(".mm-node-body")].flatMap((el) =>
+    [el.getAttribute("fill"), el.getAttribute("filter")]
+      .filter((val): val is string => Boolean(val && val.startsWith("url(#")))
+      .map((val) => val.slice(5, -1)),
+  );
+  expect(visibleRefs.length).toBeGreaterThan(0);
+  for (const refId of visibleRefs) {
+    expect(visibleIds.has(refId)).toBe(true);
+    expect(hiddenIds.has(refId)).toBe(false);
+  }
+});
+
+it("preserves expanded branches, focus, inspector, and camera zoom when switching sessions in the same gateway partition", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      { id: "ot-sub", label: "变电站", kind: "object_type", identity: ["catalog", "substation"] },
+      { id: "st-1", label: "500kV千松坝站", kind: "object", identity: ["local", "substation", "1"], type_label: "变电站" },
+    ],
+    edges: [],
+    next_after: null,
+  });
+  const transport = {
+    workspaceName: "enterprise",
+    gatewayMapPage,
+  } as unknown as HttpThreadTransport;
+  const info = { instanceId: "inst-shared", instanceName: "本机联调", available: true };
+
+  const first = render(
+    <GatewayMap transport={transport} thread="thr-session-a" gateway="本机联调" gatewayInfo={info} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "业务对象目录" }));
+  fireEvent.click(screen.getByRole("button", { name: "变电站" }));
+  fireEvent.click(screen.getByRole("button", { name: "500kV千松坝站" }));
+  fireEvent.click(screen.getByRole("button", { name: "放大画布" }));
+  const zoomedLabel = screen.getByLabelText("缩放比例").textContent;
+  expect(screen.getByRole("heading", { name: "500kV千松坝站" })).toBeTruthy();
+
+  first.unmount();
+
+  // Mount session B initially without resolved gatewayInfo (transient switch state), then with full info
+  const second = render(
+    <GatewayMap transport={transport} thread="thr-session-b" />,
+  );
+  expect(screen.getByRole("heading", { name: "500kV千松坝站" })).toBeTruthy();
+  expect(
+    second.container.querySelector('.mm-node.selected[aria-label="500kV千松坝站"]'),
+  ).toBeTruthy();
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedLabel);
+
+  second.rerender(
+    <GatewayMap transport={transport} thread="thr-session-b" gateway="本机联调" gatewayInfo={info} />,
+  );
+  expect(screen.getByRole("heading", { name: "500kV千松坝站" })).toBeTruthy();
+  expect(screen.getByLabelText("缩放比例").textContent).toBe(zoomedLabel);
 });

@@ -537,17 +537,17 @@
   outline: none;
 }
 
-.gateway-map .mm-node:focus-visible .mm-node-body {
+.gateway-map .mm-node:focus-visible:not(.selected) .mm-node-body {
   stroke: var(--mm-focus);
-  stroke-width: 2.4px;
+  stroke-width: 2.2px;
 }
 
 .gateway-map .mm-node .mm-node-body {
-  transition: stroke 150ms ease, fill 150ms ease, filter 150ms ease;
+  transition: stroke 150ms ease, fill 150ms ease, stroke-width 150ms ease;
 }
 
-.gateway-map .mm-node:hover .mm-node-body {
-  filter: url(#mm-shadow-hover);
+.gateway-map .mm-node:hover:not(.selected) .mm-node-body {
+  stroke-width: 1.65px;
 }
 
 .gateway-map .mm-node-icon {

@@ -1186,7 +1186,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       workId={selectedWork?.workId} labels={attemptLabels} onLocate={locateContextInstruction}/>
     : undefined
   const contextViews=contextPanel?[
-    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap key={currentId+':'+(selectedGateway?.instance_id??'')} thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined}/>:null},
+    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined}/>:null},
     {id:'instruction-context',label:'上下文',content:<>{contextPanel}<details className="context-input-group"><summary>任务上下文</summary>{taskContextPanel}</details></>,description:'查看模型请求的输入和任务状态。'},
   ]:[]
   return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"

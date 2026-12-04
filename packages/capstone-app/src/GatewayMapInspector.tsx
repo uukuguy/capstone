@@ -235,8 +235,12 @@ export default function GatewayMapInspector({
                 </div>
               )}
             </dl>
-            {typeof node.description === "string" && (
+            {typeof node.description === "string" ? (
               <p className="mm-note-banner is-schema">{node.description}</p>
+            ) : (
+              <p className="mm-note-banner is-schema">
+                网关对象目录登记的实体/设备台账类型（非时序量测指标）。
+              </p>
             )}
           </>
         )}
@@ -321,6 +325,13 @@ export default function GatewayMapInspector({
                   </dd>
                 </div>
               )}
+              {typeof node.description === "string" &&
+                node.description !== node.label && (
+                  <div className="mm-kv is-wide">
+                    <dt>指标释义</dt>
+                    <dd>{node.description}</dd>
+                  </div>
+                )}
               {cleanAttrs.map(([k, v]) => (
                 <div key={k} className="mm-kv">
                   <dt>{k}</dt>
