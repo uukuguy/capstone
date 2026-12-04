@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 数据导图收口（2026-12-04）
+
+PR #579 合入 `9a98d7a6`，画布修复 PR #580 合入 `8b09fb59`。两个 macOS 定向门禁通过；local-dev 重建、目录折叠、搜索与来源、指标关联、窄屏焦点和 Vivaldi 刷新通过。跨会话 1008 节点及增量提示已观察。Session A 在 22 次不同搜索调用后取消，调用次数原因留作独立诊断；本轮没有重跑。部署身份和验证范围见[版本台账](../../status/VERSION-CONTROL.md)。
+
 ## DeepSeek Flash 薄上下文与校验器收口
 
 PR267 合入 `774a49f5`。薄上下文作为可选配置接入 dev。注册 case14 的未缓存输入在单组对照中下降 56%。报告和同 Work 追问样本的总耗时上升，因此默认关闭。真实 DeepSeek Flash 候选交付了正式证据表和独立 HTML，原生正式答复异常外壳的线程落盘回归通过。[定向验收与开关](2026-11-25-deepseek-flash-thin-context.md)。
