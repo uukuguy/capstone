@@ -138,10 +138,12 @@ export default function GatewayMap({
     const p =
       layout.placedMap.get(id) ??
       layout.placedNodes.find((item) => item.node.id === id);
+    const drawer = open && size.w < 880 ? stage.current?.querySelector<HTMLElement>(".mm-inspector") : null;
+    const availableHeight = drawer ? Math.max(p?.h ?? 36, size.h - drawer.offsetHeight - 24) : size.h;
     if (p)
       setPan({
         x: (!open && id === "root:gateway" ? Math.min(size.w / 2, 90) : open && size.w >= 880 ? (size.w - 320) / 2 : size.w / 2) - p.x * scale,
-        y: size.h / 2 - (open && size.w < 880 ? 64 : 0) - p.y * scale,
+        y: availableHeight / 2 - p.y * scale,
       });
   }
   useEffect(() => {
