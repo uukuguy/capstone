@@ -58,20 +58,21 @@ export default function GatewayMapInspector({
           ))}
         </dl>
       )}
-      {children.length > MAX_VISIBLE_CHILDREN && (
+      {children.length > 0 && (
         <section>
-          <label>
+          <strong>子项 · {children.length}</strong>
+          {children.length > MAX_VISIBLE_CHILDREN && <label>
             筛选子项{" "}
             <input
               ref={input}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
-          </label>
+          </label>}
           {children
             .filter((n) => n.label.toLowerCase().includes(filter.toLowerCase()))
             .map((n) => (
-              <button key={n.id} onClick={() => onJumpTo(n.id)}>
+              <button key={n.id} aria-label={`定位子项 ${n.label}`} onClick={() => onJumpTo(n.id)}>
                 {n.label}
               </button>
             ))}
@@ -104,8 +105,8 @@ export default function GatewayMapInspector({
         </button>
       )}
       {(index.jumpsMap.get(focusedId) ?? []).map((j) => (
-        <button key={j.targetId} onClick={() => onJumpTo(j.targetId)}>
-          {index.nodes.get(j.targetId)?.label}
+        <button key={j.edge.id} aria-label={index.nodes.get(j.targetId)?.label} onClick={() => onJumpTo(j.targetId)}>
+          {j.relation} · {index.nodes.get(j.targetId)?.label}
         </button>
       ))}
       {receipt && (
@@ -119,6 +120,9 @@ export default function GatewayMapInspector({
           </p>
           <p>{String(receipt.observed_at ?? "")}</p>
           <p>{String(receipt.output_sha256 ?? "")}</p>
+          {(index.jumpsMap.get(focusedId) ?? []).filter(({edge}) => edge.table || edge.field).map(({edge}) => (
+            <p key={edge.id}>{[edge.table, edge.field].filter(Boolean).join(" · ")}</p>
+          ))}
         </details>
       )}
     </aside>

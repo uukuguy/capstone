@@ -86,7 +86,10 @@ export default function GatewayMap({
         if (prior) {
           const added = next.nodes.filter((n) => !prior!.has(n.id));
           const count = [...ids].filter((id) => !prior!.has(id)).length;
-          if (count) setArrival({ id: added[0]?.id ?? "root:gateway", count });
+          if (count) {
+            const edge = next.edges.find((item) => !prior!.has(item.id));
+            setArrival({ id: added[0]?.id ?? edge?.source ?? "root:gateway", count });
+          }
         }
         prior = ids;
         setGraph(next);
@@ -131,19 +134,19 @@ export default function GatewayMap({
     [index, focus, collapsed, expanded],
   );
   const results = searchMindMapNodes(index, query);
-  function focusCamera(id: string) {
+  function focusCamera(id: string, scale = zoom) {
     const p =
       layout.placedMap.get(id) ??
       layout.placedNodes.find((item) => item.node.id === id);
     if (p)
       setPan({
-        x: (size.w >= 880 ? (size.w - 320) / 2 : size.w / 2) - p.x * zoom,
-        y: size.h / 2 - (size.w < 880 ? 64 : 0) - p.y * zoom,
+        x: (open && size.w >= 880 ? (size.w - 320) / 2 : size.w / 2) - p.x * scale,
+        y: size.h / 2 - (open && size.w < 880 ? 64 : 0) - p.y * scale,
       });
   }
   useEffect(() => {
     focusCamera(focus);
-  }, [focus, size.w, size.h]);
+  }, [focus, open, size.w, size.h]);
   function toggle(id: string) {
     const placed = layout.placedMap.get(id);
     if (placed?.expanded) {
@@ -226,10 +229,11 @@ export default function GatewayMap({
         <button onClick={() => setZoom((z) => Math.max(0.2, z - 0.2))}>
           缩小
         </button>
+        <output aria-label="缩放比例">{Math.round(zoom * 100)}%</output>
         <button
           onClick={() => {
             setZoom(1);
-            setPan({ x: 40, y: 80 });
+            focusCamera(focus, 1);
           }}
         >
           重置

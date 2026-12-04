@@ -83,7 +83,7 @@ it("opens overflow filter and finds hidden items", async () => {
   fireEvent.change(screen.getByLabelText("筛选子项"), {
     target: { value: "对象7" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "对象7" }));
+  fireEvent.click(screen.getByRole("button", { name: "定位子项 对象7" }));
   expect(screen.getByRole("heading", { name: "对象7" })).toBeTruthy();
 });
 
