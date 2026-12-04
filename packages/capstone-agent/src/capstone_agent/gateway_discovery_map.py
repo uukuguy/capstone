@@ -2,10 +2,47 @@
 
 import hashlib
 import json
+import math
 
 
-def _text(value):
-    return value if isinstance(value, str) and 0 < len(value.strip()) <= 256 else None
+_RESERVED = frozenset({'object_ref', 'name', 'object_type_label', 'relations', 'metrics', 'source_evidence', 'attributes', 'properties', 'id', 'kind', 'identity', 'source_receipt', 'measurement_id', 'measurement_object_type', 'unit'})
+
+
+def _text(value, limit=256):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if 0 < len(value) <= limit and all(ord(c) >= 32 for c in value) else None
+
+
+def _scalar_attributes(*sources):
+    result = {}
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        for key, value in source.items():
+            if len(result) >= 12:
+                return result
+            key = _text(key, 64)
+            if not key or key in _RESERVED or key in result:
+                continue
+            if type(value) is bool or (type(value) in (int, float) and math.isfinite(value)):
+                result[key] = value
+            elif isinstance(value, str) and _text(value, 160):
+                result[key] = _text(value, 160)
+    return result or None
+
+
+def _merge_document(existing, incoming):
+    merged = {**existing, **incoming}
+    for field in ('type_label', 'unit', 'description', 'source_table'):
+        if not incoming.get(field) and existing.get(field):
+            merged[field] = existing[field]
+    old = existing.get('attributes') if isinstance(existing.get('attributes'), dict) else {}
+    new = incoming.get('attributes') if isinstance(incoming.get('attributes'), dict) else {}
+    if old or new:
+        merged['attributes'] = dict(list({**old, **new}.items())[:12])
+    return merged
 
 
 def _identifier(parts):
@@ -26,7 +63,7 @@ def directory_facts(content):
             return None
         key = _identifier([kind, *identity])
         nodes[key] = {'id': key, 'kind': kind, 'label': label, 'identity': list(identity),
-                      **{k: v for k, v in metadata.items() if _text(v)}}
+                      **{k: v for k, v in metadata.items() if _text(v) or (k == 'attributes' and isinstance(v, dict) and v)}}
         return key
 
     def obj(row):
@@ -34,7 +71,8 @@ def directory_facts(content):
             return None
         ref = row['object_ref']
         return node('object', [ref.get(k) for k in ('source_instance', 'object_type', 'object_id')],
-                    row.get('name'), type_label=row.get('object_type_label'))
+                    row.get('name'), type_label=row.get('object_type_label'),
+                    attributes=_scalar_attributes(row.get('attributes'), row.get('properties'), row))
 
     def edge(start, end, relation, **metadata):
         key = _identifier([start, end, relation])
@@ -74,6 +112,31 @@ def directory_facts(content):
                           metric.get('name'), unit=metric.get('unit'))
             if target:
                 edge(origin, target, 'catalog_metric')
+    instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
+    catalog = {}
+    for entry in rows('object_types'):
+        if not isinstance(entry, dict):
+            continue
+        otype = _text(entry.get('object_type') or entry.get('type') or entry.get('id'))
+        if not otype:
+            continue
+        key = node('object_type', [instance, otype], _text(entry.get('label') or entry.get('name') or otype),
+                   description=entry.get('description'), source_table=entry.get('source_table') or entry.get('table'))
+        if key:
+            catalog[otype] = (key, entry)
+    for key, entry in catalog.values():
+        relations = entry.get('relations')
+        if not isinstance(relations, list):
+            continue
+        for rel in relations:
+            if not isinstance(rel, dict) or not _text(rel.get('relation')):
+                continue
+            targets = rel.get('target_object_types')
+            if not isinstance(targets, list):
+                continue
+            for target in targets:
+                if isinstance(target, str) and target in catalog:
+                    edge(key, catalog[target][0], rel['relation'], kind='type_relation', field=rel.get('source_field') or rel.get('field'))
     if nodes:
         return {'nodes': list(nodes.values()), 'edges': list(edges.values())}
     return None
@@ -104,13 +167,21 @@ class GatewayMapStore:
         provenance = {key: receipt[key] for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')}
         with closing(self._connect()) as db, db:
             for category, items in facts.items():
-                db.executemany("""INSERT INTO map_item
-                    (workspace,connection,instance,category,identity,document,observed_at)
-                    VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace,connection,instance,category,identity)
-                    DO UPDATE SET document=excluded.document, observed_at=excluded.observed_at
-                    WHERE excluded.observed_at > map_item.observed_at""",
-                    [(*scope, category, item['id'], json.dumps({**item, 'source_receipt': provenance},
-                      ensure_ascii=False), receipt['observed_at']) for item in items])
+                for item in items:
+                    incoming = {**item, 'source_receipt': provenance}
+                    existing = db.execute("""SELECT document, observed_at FROM map_item
+                        WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
+                        (*scope, category, item['id'])).fetchone()
+                    if existing and receipt['observed_at'] <= existing[1]:
+                        continue
+                    if existing:
+                        incoming = _merge_document(json.loads(existing[0]), incoming)
+                    db.execute("""INSERT INTO map_item
+                        (workspace,connection,instance,category,identity,document,observed_at)
+                        VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace,connection,instance,category,identity)
+                        DO UPDATE SET document=excluded.document, observed_at=excluded.observed_at""",
+                        (*scope, category, item['id'], json.dumps(incoming, ensure_ascii=False), receipt['observed_at']))
+
 
     def page(self, workspace, binding, after=0, limit=100):
         from contextlib import closing
