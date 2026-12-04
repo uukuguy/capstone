@@ -25,14 +25,41 @@ export function gatewayToolGroup(publication){
 // Compatibility projection: names do not imply an access class.
 export function gatewayToolAccess(){return 'published_operation';}
 
-export function gatewaySearchMetadata(metadata){
+const SLICE_VIEW_INDEX_OPERATION='list_slice_views';
+function capabilitySemantics(publication){
+  return publication?._meta?.['data-gateway/capability']?.semantics??publication?.progressive?.capability?.semantics;
+}
+function verifiedCoverageEntries(publication,verifiedViewSummary){
+  if(publication?.name!==SLICE_VIEW_INDEX_OPERATION)return;
+  if(!verifiedViewSummary||typeof verifiedViewSummary!=='object')return;
+  if(!Number.isInteger(verifiedViewSummary.total_verified)||verifiedViewSummary.total_verified<=0)return;
+  const coverage=verifiedViewSummary.coverage_by_entity;
+  return Array.isArray(coverage)&&coverage.length>0?coverage:undefined;
+}
+export function gatewayIntentText(publication,verifiedViewSummary){
+  const sem=capabilitySemantics(publication)??{};
+  const parts=['applicable_questions','search_aliases','synonyms','exploration']
+    .map(k=>sem[k]).filter(Boolean).map(v=>typeof v==='string'?v:JSON.stringify(v));
+  const coverage=verifiedCoverageEntries(publication,verifiedViewSummary);
+  if(coverage)parts.push(JSON.stringify(coverage));
+  return parts.join(' ');
+}
+export function gatewayExplicitCompanions(publication){
+  const explicit=capabilitySemantics(publication)?.companion_tools;
+  return Array.isArray(explicit)?explicit.filter(item=>typeof item==='string'):[];
+}
+
+export function gatewaySearchMetadata(metadata,publication,verifiedViewSummary){
   const capability=metadata._meta?.['data-gateway/capability'];
-  if(capability?.summary_version!=='capability-summary/1'||!Array.isArray(capability.semantics?.out_of_scope))
-    return JSON.stringify(metadata);
-  const semantics={...capability.semantics};
-  delete semantics.out_of_scope;
-  return JSON.stringify({...metadata,_meta:{...metadata._meta,
-    'data-gateway/capability':{...capability,semantics}}});
+  let result=metadata;
+  if(capability?.summary_version==='capability-summary/1'&&Array.isArray(capability.semantics?.out_of_scope)){
+    const semantics={...capability.semantics};
+    delete semantics.out_of_scope;
+    result={...result,_meta:{...result._meta,'data-gateway/capability':{...capability,semantics}}};
+  }
+  const coverage=verifiedCoverageEntries(publication,verifiedViewSummary);
+  if(coverage)result={...result,verified_view_coverage:coverage};
+  return JSON.stringify(result);
 }
 
 // This versioned gateway declaration is adapted here, not in the neutral Kernel.

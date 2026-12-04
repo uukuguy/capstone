@@ -241,3 +241,63 @@ def test_paged_export_crosses_agent_and_app_with_a_focused_gate():
     assert classify(changes, target='main') == 'release'
     assert classify(changes, release=True) == 'release'
     assert classify([*changes, SOURCE + 'thread_worker.py']) != 'tool-composition'
+
+
+def test_slice_view_discovery_sdk_diff_is_strictly_bounded():
+    from tools.ci_scope import gateway_slice_discovery_document, gateway_slice_discovery_diff
+    anchor = ('    initialNames:gateway?.catalog.entry_tools??[],'
+              'detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,\n')
+    addition = '    verifiedViewSummary:gateway?.catalog.verified_view_summary,\n'
+    old = 'export function createApplicationToolDiscovery(config) {\n' + anchor + '    admittedNames});\n}\n'
+    new = old.replace(anchor, anchor + addition)
+    assert gateway_slice_discovery_document(old, new)
+    assert not gateway_slice_discovery_document(old, new + addition)
+    assert not gateway_slice_discovery_document(old, new.replace('admittedNames', 'ungrantedNames'))
+    assert not gateway_slice_discovery_document(new, old)
+    assert not gateway_slice_discovery_document(new, new)
+
+
+def test_slice_view_discovery_diff_reads_both_revisions(monkeypatch):
+    from tools.ci_scope import gateway_slice_discovery_diff
+    anchor = ('    initialNames:gateway?.catalog.entry_tools??[],'
+              'detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,\n')
+    old = 'export function createApplicationToolDiscovery(config) {\n' + anchor + '    admittedNames});\n}\n'
+    new = old.replace(anchor, anchor + '    verifiedViewSummary:gateway?.catalog.verified_view_summary,\n')
+    calls = []
+
+    def show(command, **kwargs):
+        calls.append(command)
+        return old if command[-1].startswith('base:') else new
+
+    monkeypatch.setattr('tools.ci_scope.subprocess.check_output', show)
+    path = SOURCE + 'resources/general-sdk.mjs'
+    assert gateway_slice_discovery_diff([path], 'base', 'head')
+    assert [call[-1] for call in calls] == ['base:' + path, 'head:' + path]
+    new += 'unrelated();\n'
+    assert not gateway_slice_discovery_diff([path], 'base', 'head')
+
+
+def test_slice_view_discovery_uses_focused_gateway_bindings_gate():
+    paths = [
+        'configs/runtime/general-pi/skills/data-investigation/SKILL.md',
+        SOURCE + 'data_gateway_mcp.py',
+        SOURCE + 'general_pi_server.py',
+        SOURCE + 'resources/gateway-tool-use.mjs',
+        SOURCE + 'resources/general-sdk.mjs',
+        SOURCE + 'resources/general-tool-discovery.mjs',
+        'packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs',
+        'packages/capstone-agent/tests/test_gateway_progressive.py',
+        'packages/capstone-agent/tests/test_general_pi_server.py',
+        'docs/superpowers/specs/2026-12-04-efficient-data-exploration-and-slice-views-design.md',
+        'docs/superpowers/specs/2026-12-04-data-gateway-slice-view-v2-handoff.md',
+        'docs/reports/2026-12-04-slice-view-exploitation-ab-validation.md',
+        'docs/reports/2026-12-04-capstone-slice-view-v2-reply-receipt.md',
+        'tools/ci_scope.py',
+        'tools/tests/test_ci_gateway_bindings.py',
+        '.github/workflows/verify.yml',
+    ]
+    assert classify(paths) != 'gateway-bindings'
+    assert classify(paths, gateway_slice_discovery=True) == 'gateway-bindings'
+    assert classify(paths, gateway_slice_discovery=True, target='main') == 'release'
+    assert classify(paths, gateway_slice_discovery=True, release=True) == 'release'
+    assert classify([*paths, SOURCE + 'thread_worker.py'], gateway_slice_discovery=True) != 'gateway-bindings'

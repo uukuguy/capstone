@@ -677,7 +677,31 @@ def gateway_bindings_startup_diff(paths: list[str], base: str, head: str) -> boo
         return False
 
 
-def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startup: bool = False) -> bool:
+def gateway_slice_discovery_document(old: str, new: str) -> bool:
+    """Admit only the catalog verifiedViewSummary binding in createApplicationToolDiscovery."""
+    anchor = ('    initialNames:gateway?.catalog.entry_tools??[],'
+              'detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,\n')
+    addition = '    verifiedViewSummary:gateway?.catalog.verified_view_summary,\n'
+    return (old.count(anchor) == new.count(anchor) == 1
+            and old.count(addition) == 0 and new.count(addition) == 1
+            and anchor + addition in new
+            and old == new.replace(addition, '', 1))
+
+
+def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool:
+    path = 'packages/capstone-agent/src/capstone_agent/resources/general-sdk.mjs'
+    if path not in paths:
+        return False
+    try:
+        old, new = [subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
+                    for revision in (base, head)]
+        return gateway_slice_discovery_document(old, new)
+    except (subprocess.CalledProcessError, OSError):
+        return False
+
+
+def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startup: bool = False,
+                           slice_discovery: bool = False) -> bool:
     source = 'packages/capstone-agent/src/capstone_agent/'
     guidance_suite = {
         source + 'general_pi_server.py',
@@ -694,6 +718,22 @@ def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startu
         resources.update(source + 'resources/' + name + '.mjs' for name in ('general-data-gateway', 'general-sdk'))
     if startup:
         resources.add(source + 'resources/general-sdk.mjs')
+    slice_discovery_core = {
+        source + 'data_gateway_mcp.py',
+        source + 'general_pi_server.py',
+        source + 'resources/gateway-tool-use.mjs',
+        source + 'resources/general-tool-discovery.mjs',
+    }
+    skill_consumers: set[str] = set()
+    if slice_discovery and slice_discovery_core <= set(paths):
+        resources.add(source + 'resources/general-sdk.mjs')
+        skill_consumers = {
+            'configs/runtime/general-pi/skills/data-investigation/SKILL.md',
+            'packages/capstone-agent/tests/test_investigation_skills.py',
+            'packages/capstone-agent/tests/fixtures/investigation-skills.test.mjs',
+            'packages/capstone-agent/tests/fixtures/gateway-selection-projection.test.mjs',
+            'packages/capstone-agent/tests/general-sdk-capacity.test.mjs',
+        }
     anchors = {source + 'data_gateway_views.py'} | {
         source + 'resources/' + name + '.mjs' for name in (
             'gateway-tool-use', 'general-tool-discovery', 'tool-composition')}
@@ -710,7 +750,7 @@ def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startu
     app_consumers = {'packages/capstone-app/src/electricalModelView.ts',
                      'packages/capstone-app/src/electricalModelView.test.ts'}
     return all('..' not in PurePosixPath(path).parts and (
-        path in sources | resources | tests | fixtures | deployments | app_consumers
+        path in sources | resources | tests | fixtures | deployments | app_consumers | skill_consumers
         or path in {'tools/tests/test_host_runtime_contract.py', 'tools/tests/test_image_layer_order.py'}
         or _control_path(path)) for path in paths)
 
@@ -926,7 +966,8 @@ DEBUG_DEV_FILES = {
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
-             gateway_bindings_startup: bool = False, session_capacity_deployment: bool = False,
+             gateway_bindings_startup: bool = False, gateway_slice_discovery: bool = False,
+             session_capacity_deployment: bool = False,
              execution_lifecycle_deployment: bool = False, debug_deployment: bool = False,
              code_mode_deployment: bool = False) -> str:
     if target == 'main' or release:
@@ -1485,7 +1526,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
             and any(_app_path(path) for path in paths)
             and all(path in paged_export_files or _control_path(path) for path in paths)):
         return 'tool-composition'
-    if gateway_bindings_paths(paths, deployment=gateway_bindings_deployment, startup=gateway_bindings_startup):
+    if gateway_bindings_paths(paths, deployment=gateway_bindings_deployment,
+                              startup=gateway_bindings_startup,
+                              slice_discovery=gateway_slice_discovery):
         return 'gateway-bindings'
     if gateway_controls_paths(paths, deployment=gateway_deployment):
         return 'gateway-controls'
@@ -1629,6 +1672,7 @@ def main() -> None:
                        execution_lifecycle_deployment=execution_lifecycle_deployment_diff(paths, args.base, args.head),
                        session_capacity_deployment=session_capacity_deployment_diff(paths, args.base, args.head),
                        gateway_bindings_startup=gateway_bindings_startup_diff(paths, args.base, args.head),
+                       gateway_slice_discovery=gateway_slice_discovery_diff(paths, args.base, args.head),
                        gateway_bindings_deployment=gateway_bindings_deployment_diff(paths, args.base, args.head),
                        gateway_deployment=gateway_deployment_diff(paths, args.base, args.head),
                        runtime_dependencies=runtime_dependency_diff(paths, args.base, args.head),

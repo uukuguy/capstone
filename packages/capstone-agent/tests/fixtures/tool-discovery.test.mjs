@@ -670,3 +670,188 @@ test('unavailable historical gateway actions expose a failed continuation withou
  });
  assert.ok(customTools.some(tool=>tool.name==='registered_read'));
 });
+
+test('CJK compound and unspaced queries match sibling tools by sub-concepts without dropping verified view readers',async()=>{
+  const publications={
+    data_gateway_prepare_slice_view:{name:'prepare_slice_view',description:'探索并准备切片视图草案',_meta:{'data-gateway/toolset':'slice_views'}},
+    data_gateway_run_slice_view:{name:'run_slice_view',description:'运行已保存的切片视图',_meta:{'data-gateway/toolset':'slice_views'}},
+    data_gateway_list_slice_views:{name:'list_slice_views',description:'查已有业务清单或对象指标时序视图',_meta:{'data-gateway/toolset':'slice_views'}},
+    data_gateway_describe_slice_view:{name:'describe_slice_view',description:'读取已保存视图的参数契约',_meta:{'data-gateway/toolset':'slice_views'}},
+    data_gateway_find_objects:{name:'find_business_objects',description:'检索变电站、电网对象及行政省份归属',_meta:{'data-gateway/toolset':'directory'}},
+  };
+  const c=createToolDiscovery({publications,tools:Object.keys(publications).map(name=>({name})),
+    admittedNames:Object.keys(publications),pageSize:4,appendLoads:true});
+  const search=async args=>JSON.parse((await c.tools[0].execute('find',args)).content[0].text);
+
+  const mixed=await search({query:'切片视图 slice'});
+  assert.equal(mixed.match_mode,'all_terms');
+  assert.equal(mixed.total,4);
+  assert.ok(mixed.tools.some(t=>t.name==='data_gateway_list_slice_views'));
+  assert.ok(mixed.tools.some(t=>t.name==='data_gateway_describe_slice_view'));
+
+  const unspaced=await search({query:'变电站所属省份'});
+  assert.equal(unspaced.tools[0].name,'data_gateway_find_objects');
+  assert.ok(unspaced.tools[0].matched_terms.includes('变电'));
+  assert.ok(unspaced.tools[0].matched_terms.includes('省份'));
+});
+
+test('cross-toolset search diversifies page one without dropping or duplicating entries across pages',async()=>{
+  const publications={
+    data_gateway_weather_1:{name:'find_weather_stations',description:'查询气象站点，不要用ID前缀当省份',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_weather_2:{name:'get_station_observations',description:'查询气象站点观测，不要用ID前缀当省份',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_weather_3:{name:'get_station_forecast',description:'查询气象站点预报与省份提示',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_weather_4:{name:'get_station_climatology',description:'查询气象站点气候与省份提示',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_find_objects:{name:'find_business_objects',description:'按业务类别检索站点与省份对象',_meta:{'data-gateway/toolset':'directory'}},
+    data_gateway_list_views:{name:'list_slice_views',description:'查询已验证视图与省份归属清单',_meta:{'data-gateway/toolset':'views'}},
+  };
+  const c=createToolDiscovery({publications,tools:Object.keys(publications).map(name=>({name})),
+    admittedNames:Object.keys(publications),pageSize:4,appendLoads:true});
+  const search=async args=>JSON.parse((await c.tools[0].execute('find',args)).content[0].text);
+
+  const page1=await search({query:'station province 站点 省份 查询',offset:0});
+  const page2=await search({query:'station province 站点 省份 查询',offset:4});
+  assert.equal(page1.total,6);
+  assert.equal(page1.tools.length,4);
+  assert.equal(page1.tools.filter(t=>t.toolset==='weather').length,2);
+  assert.ok(page1.tools.some(t=>t.toolset==='directory'));
+  assert.ok(page1.tools.some(t=>t.toolset==='views'));
+  const combined=[...page1.tools,...page2.tools].map(t=>t.name);
+  assert.equal(combined.length,6);
+  assert.equal(new Set(combined).size,6);
+});
+
+test('multi-concept thin search keeps full matches first and fills remaining page slots with top partial matches',async()=>{
+  const publications={
+    data_gateway_validate_slice_view:{name:'validate_slice_view',description:'验证变电站行政省份与调度省网归属切片',_meta:{'data-gateway/toolset':null}},
+    data_gateway_find_objects:{name:'find_business_objects',description:'检索变电站与省份对象',_meta:{'data-gateway/toolset':'objects'}},
+    data_gateway_list_slice_views:{name:'list_slice_views',description:'检索已验证切片视图（slice views）',_meta:{'data-gateway/toolset':null}},
+    data_gateway_describe_slice_view:{name:'describe_slice_view',description:'读取已验证切片视图的参数契约',_meta:{'data-gateway/toolset':null}},
+  };
+  const c=createToolDiscovery({publications,tools:Object.keys(publications).map(name=>({name})),
+    admittedNames:Object.keys(publications),pageSize:4,appendLoads:true});
+  const search=async args=>JSON.parse((await c.tools[0].execute('find',args)).content[0].text);
+
+  const page1=await search({query:'变电站 切片视图 省份'});
+  assert.equal(page1.tools[0].name,'data_gateway_validate_slice_view');
+  assert.equal(page1.tools.length,4);
+  assert.ok(page1.tools.some(t=>t.name==='data_gateway_find_objects'));
+  assert.ok(page1.tools.some(t=>t.name==='data_gateway_list_slice_views'));
+});
+
+test('BM25F IDF weighting ranks focused domain tools above verbose generic disclaimers and surfaces companion_tools',async()=>{
+  const publications={
+    data_gateway_execute_readonly_sql:{name:'execute_readonly_sql',description:'仅当已发布工具没有对应业务操作时才执行只读SQL。对象、区域、指标曲线、统计、气象观测和目录检索应使用各自工具，不在这里重写查询。请先核对索引顺序和扫描预算，避免全表扫描与临时树，禁止写入与外部文件，返回结果截断说明。',_meta:{'data-gateway/toolset':'readonly_sql'}},
+    data_gateway_query_grid_weather:{name:'query_grid_weather',description:'读取电网关联的气温、湿度、风向和风速观测。',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_find_weather_stations:{name:'find_weather_stations',description:'按准确站名或电网区域分页发现气象站。',_meta:{'data-gateway/toolset':'weather'}},
+    data_gateway_list_slice_views:{name:'list_slice_views',description:'检索已验证切片视图清单。',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_describe_slice_view:{name:'describe_slice_view',description:'读取已验证切片视图契约。',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_run_slice_view:{name:'run_slice_view',description:'执行已保存切片视图。',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_save_slice_view:{name:'save_slice_view',description:'保存切片视图。',annotations:{readOnlyHint:false},_meta:{'data-gateway/toolset':null}},
+    data_gateway_find_business_objects:{name:'find_business_objects',description:'检索变电站与电网对象。',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':'objects'}},
+    data_gateway_get_business_object:{name:'get_business_object',description:'读取单个业务对象详情。',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':'objects'}},
+    data_gateway_unadmitted_slice_view:{name:'drop_slice_view',description:'未授权操作。',_meta:{'data-gateway/toolset':null}},
+  };
+  const admitted=Object.keys(publications).filter(k=>k!=='data_gateway_unadmitted_slice_view');
+  const c=createToolDiscovery({publications,tools:Object.keys(publications).map(name=>({name})),
+    admittedNames:admitted,pageSize:4,appendLoads:true});
+  const search=async args=>JSON.parse((await c.tools[0].execute('find',args)).content[0].text);
+
+  const weather=await search({query:'查询张北附近气象站昨天的风速观测'});
+  assert.ok(['data_gateway_query_grid_weather','data_gateway_find_weather_stations'].includes(weather.tools[0].name));
+  assert.notEqual(weather.tools[0].name,'data_gateway_execute_readonly_sql');
+
+  const stemmed=await search({query:'weather station'});
+  assert.equal(stemmed.tools[0].name,'data_gateway_find_weather_stations');
+
+  const slice=await search({query:'slice views'});
+  const listed=slice.tools.find(t=>t.name==='data_gateway_list_slice_views');
+  assert.ok(listed);
+  assert.ok(listed.companion_tools.includes('data_gateway_describe_slice_view'));
+  assert.ok(listed.companion_tools.includes('data_gateway_run_slice_view'));
+  assert.ok(!listed.companion_tools.includes('data_gateway_unadmitted_slice_view'));
+
+  const obj=await search({query:'变电站'});
+  assert.equal(obj.tools[0].name,'data_gateway_find_business_objects');
+  assert.deepEqual(obj.tools[0].companion_tools,['data_gateway_get_business_object']);
+});
+
+test('verifiedViewSummary coverage and unpenalized dynamic search_aliases rank saved-view and alias tools first across progressive and standard catalogs',async()=>{
+  const manyDynamicAliases=[
+    '查找切片视图','已验证视图','变电站行政省份与调度省网归属','属于哪个省','归哪个省网',
+    ...Array.from({length:25},(_,i)=>`动态业务切片视图能力_${i}_统计分析`),
+  ];
+  const publications={
+    data_gateway_list_slice_views:{
+      name:'list_slice_views',
+      description:'检索已验证切片视图清单。',
+      annotations:{readOnlyHint:true},
+      _meta:{
+        'data-gateway/toolset':null,
+        'data-gateway/capability':{
+          summary_version:'capability-summary/1',
+          declaration_basis:'provider_declared',
+          semantics:{
+            search_aliases:manyDynamicAliases,
+            companion_tools:['describe_slice_view','run_slice_view'],
+          },
+        },
+      },
+    },
+    data_gateway_describe_slice_view:{name:'describe_slice_view',description:'查看切片视图契约',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_run_slice_view:{name:'run_slice_view',description:'运行已验证切片视图',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_find_business_objects:{
+      name:'find_business_objects',
+      description:'按关键字检索变电站、电网、区域等业务对象。',
+      annotations:{readOnlyHint:true},
+      _meta:{'data-gateway/toolset':'objects'},
+    },
+    data_gateway_find_weather_stations:{
+      name:'find_weather_stations',
+      description:'分页发现气象站点。',
+      annotations:{readOnlyHint:true},
+      _meta:{
+        'data-gateway/toolset':'weather',
+        'data-gateway/capability':{
+          summary_version:'capability-summary/1',
+          declaration_basis:'provider_declared',
+          semantics:{
+            search_aliases:['气象站','附近气象站','weather station'],
+            companion_tools:['query_grid_weather'],
+          },
+        },
+      },
+    },
+    data_gateway_query_grid_weather:{name:'query_grid_weather',description:'查询网格气象观测',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':'weather'}},
+  };
+  const verifiedViewSummary={
+    version:'verified-view-summary/1',
+    total_verified:4,
+    coverage_by_entity:[
+      {entity_type:'substation',count:1,capabilities:['行政省份与调度省网归属']},
+      {entity_type:'region',count:1},
+    ],
+  };
+  const c=createToolDiscovery({
+    publications,
+    tools:Object.keys(publications).map(name=>({name})),
+    admittedNames:Object.keys(publications),
+    verifiedViewSummary,
+    pageSize:4,
+    appendLoads:true,
+  });
+  const search=async args=>JSON.parse((await c.tools[0].execute('find',args)).content[0].text);
+
+  // 1. Natural Chinese province/grid query ranks list_slice_views #1 despite 30 dynamic aliases (b: 0.0 on intent)
+  const jurisdiction=await search({query:'千松坝站归哪个省网'});
+  assert.equal(jurisdiction.tools[0].name,'data_gateway_list_slice_views');
+  assert.deepEqual(jurisdiction.tools[0].companion_tools,['data_gateway_describe_slice_view','data_gateway_run_slice_view']);
+
+  // 2. Entity + capability coverage query from verifiedViewSummary hits list_slice_views #1
+  const entityCoverage=await search({query:'substation 行政省份'});
+  assert.equal(entityCoverage.tools[0].name,'data_gateway_list_slice_views');
+
+  // 3. Dedicated tool search_aliases work identically on standard non-progressive _meta
+  const weather=await search({query:'附近气象站有哪些'});
+  assert.equal(weather.tools[0].name,'data_gateway_find_weather_stations');
+  assert.deepEqual(weather.tools[0].companion_tools,['data_gateway_query_grid_weather']);
+});
