@@ -1,3 +1,5 @@
+2026-12-04 数据导图多视角聚合（目录/拓扑/会话/透视）、量测单位分组、协同提问草稿、`←/→` 历史轨迹、4 跳最短路径寻路及窄屏浮层防遮挡经 PR #588/#589 合入 dev `e1d51cd3`（macOS verify 门禁 6分28秒 / 1分41秒通过），干净 `local-dev`（镜像 `139f00b43614`，清理 13 条合成样本保留 12 条真实会话实例）与 5174 实页 Playwright 验收全通。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
+
 2026-12-04 数据导图节点点击保缩放锚定、多来源回执历史与来源会话跳转经 PR #586 合入 dev `d758b25e`（受检 `f89511c8`，macOS verify 门禁 3分14秒通过），干净 `local-dev`（镜像 `8fe4c7be591a`）与实页缩放/会话跳转验收通过。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-04 数据导图单子项悬空边、切会话 SVG 变虚重置与量测目录提取修复经 PR #584 合入 dev `f5b50b65`（受检 `5e96b3d8`，macOS gateway-map 门禁 3分03秒通过），干净 `local-dev`（镜像 `7c98e3201d93`）与双会话实页验收通过。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。

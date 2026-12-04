@@ -1,3 +1,5 @@
+2026-12-04 数据导图演进（跨会话保持面板、指标单位分组与协同钻探、`←/→` 历史轨迹与分析篮、四视角聚合、`<=4` 跳最短路径寻路及窄屏浮层堆叠修正）经 [PR #588](https://github.com/uukuguy/capstone/pull/588)（合入 dev `13a382f9`，受检 `15fc779f`，[macOS verify](https://github.com/uukuguy/capstone/actions/runs/47318581240) 6分28秒）与 [PR #589](https://github.com/uukuguy/capstone/pull/589)（合入 dev `e1d51cd3`，受检 `64404b9b`，[macOS verify](https://github.com/uukuguy/capstone/actions/runs/47349052698) 1分41秒）合入 dev。`ThreadWorkAdapter`/`CapstoneAssistantThread` 在“打开来源会话”后保持右栏停留在“数据导图”并支持“对象+指标 / 路径 / 分析篮”草稿回填输入框而不自动发送；非会话回执显式标注 `非会话观测 / 公共目录（无所属会话）`；超过 10 项的多单位量测集合自动聚合为 `metric_unit_group`；画布新增叠加展开+`只留当前路径`、`←/→` 历史与钉选/最近轨迹、分析篮、`目录`/`拓扑`/`会话`/`透视` 四视角及最短路径寻路，且顶左浮层与底栏互不遮挡。`local-dev` 后端从干净 `13a382f9` 重建（API 与三 Worker 同镜像 `139f00b43614`，后端包在 `e1d51cd3` 无变化），5174 Vite App 运行 `e1d51cd3`，`gateway-map.sqlite3` 清理 13 条合成 `live_refresh_*` 样本（保留 12 条真实会话实例、18 类对象、33 条声明关系、5 类量测映射、126 项真实指标），Playwright 实页通过全部四场景验收与截图复查，截图见 `runs/gateway-map-evolve-20261204/`。
+
 2026-12-04 数据导图节点点击保缩放锚定、多条来源回执与来源会话跳转经 [PR #586](https://github.com/uukuguy/capstone/pull/586) 合入 dev `d758b25e`，受检源码 `f89511c8` 的 [macOS verify 门禁](https://github.com/uukuguy/capstone/actions/runs/47302446438)通过（3分14秒）。前端将初始化镜头与交互聚焦解耦：点击节点保持当前缩放并按屏幕坐标原位锚定（`computeAnchoredPan`），搜索/跳链定位保持当前缩放并维持焦点可见（`computePreservedZoomPan`），仅初次加载或显式点击“居中聚焦当前节点”时重算适配缩放；后端 `GatewayMapStore.observe` 新增 `source_receipts`（保留最新 20 条去重排序、兼容 `source_receipt`）并由 `general_pi_server` 透传 `thread_id`/`attempt_id`，详情面板支持列出全部来源回执并点击“打开来源会话 / 定位本会话指令”跳转对应会话与原指令。`local-dev` 已从干净 `d758b25e` 规范重建，API 与三 Worker 同镜像 `8fe4c7be591a`，补全既有 25 条历史节点的真实会话/指令归属并通过 5174 实页 `139%` 缩放零重置、零漂移与跨会话跳转 Playwright 验收，截图见 `runs/gateway-map-focus-20261204/`。
 
 2026-12-04 数据导图多会话体验与指标目录治理经 [PR #584](https://github.com/uukuguy/capstone/pull/584) 合入 dev `f5b50b65`，受检源码 `5e96b3d8` 的 [macOS gateway-map 门禁](https://github.com/uukuguy/capstone/actions/runs/47290199149)通过（3分03秒）。修复单子项水平 Bézier 曲线 `objectBoundingBox` 渐变消失导致的悬空节点；以 `useId()` 隔离 React `<Activity mode="hidden">` 下的 SVG `<defs>` 标识彻底消除切会话后画布变虚；建立按 `(workspace, gatewayInstance)` 共享的全局导图状态与 `sessionStorage` 持久化，切换会话不重置展开路径与镜头；按确认实例与 `type_relation` 拓扑度排序对象目录，并扩展后端独立 `data.metrics`、`database_series`（`metric_type`）与量测字典行提取及按源表自动联接。`local-dev` 已从干净 `f5b50b65` 规范重建，API 与三 Worker 同镜像 `7c98e3201d93`，5174 刷新真实网关回执（18 类含源表、33 条声明关系、5 类量测映射、126 项真实指标）并通过双会话 `<Activity>` 切换零变虚、零重置 Playwright 验收，截图见 `runs/gateway-map-fix-20261204/`。
@@ -1394,7 +1396,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 网关切片视图与数据导图 | PR #586 实现点击节点保缩放锚定、多条来源回执与所属会话跳转合入 `d758b25e`；干净 `local-dev` 重建与实页验收通过 | 保持控制台账与实际 dev 同步 |
+| dev | 网关切片视图与数据导图 | PR #588/#589 实现数据导图跨会话面板保留、单位聚合、协同草稿、四视角、最短路经寻路及浮层防遮挡合入 `e1d51cd3`；`local-dev` 清理合成样本后实页 Playwright 全通 | 保持控制台账与实际 dev 同步 |
 
 ## 功能包前沿
 
@@ -1402,7 +1404,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 功能包 | 阶段 | 状态 | 交付内容 | 来源 | 下一步 | 对比起点 | 新增或更新 | 交付记录 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| gateway-mindmap | 数据导图（TheBrain Plex 与目录治理） | 1 | 已合入 dev，干净本机重建及实页缩放锚定/来源跳转验收通过 | 双维脑图、实色连线、`useId` SVG 隔离、全局跨会话视角、保缩放锚定聚焦、多来源回执（`source_receipts`）与会话跳转 | d758b25e | 按实际使用反馈维护 | dev 61a137af | PR #586 修复点击缩放重置失焦、支持多来源回执并实现跳转所属会话 | [设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) · [原型](../design/gateway-mindmap-prototype.html) |
+| gateway-mindmap | 数据导图（TheBrain Plex 与目录治理） | 1 | 已合入 dev，干净本机重建及四视角/寻路/协同钻探实页验收通过 | 跨会话保留导图面板、非会话显式 provenance、量测单位自动聚合、`←/→` 历史轨迹与分析篮、`目录/拓扑/会话/透视` 四视角与 4 跳寻路，叠加浮层无遮挡 | e1d51cd3 | 按实际使用反馈维护 | dev d758b25e | PR #588/#589 完成脑图导航聚合能力演进与浮层修正 | [设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) · [原型](../design/gateway-mindmap-prototype.html) |
 | continuous-task-context | 持续任务上下文 | 1 | 已合入 dev。工作台控件通过 local-dev 验证 | 持久上下文、压缩恢复、Goal 自主归档、Mission 直办与混合委派、主会话呈现 | bf677373 | 修复复杂 Goal 步骤的原始证据缺失与复盘提前结算 | dev bf677373 | PR190–193、PR195–197、PR199、PR200、PR203、PR207、PR209、PR211 合入 | [工作台实施与验收缺口](../superpowers/plans/2026-11-22-enterprise-workspace-controls.md)。实际 local-dev 双行锁接管及续作已通过。 |
 | shared-task-continuation | Goal、Mission 与跨会话续作 | 1 | 已合入 dev，本机真实任务验证通过 | 共享状态、原会话记录和版本化交接 | f9edde5e | 维护已交付路径 | dev af8f2859 | PR186 同工作区按指定版本续作 | macOS CI 44801937892 通过。[交付记录](../superpowers/plans/2026-10-16-enterprise-unified-execution.md#goal-mission-and-cross-session-continuation) |
 | task-state-presentation | 回答内任务缺口 | 1 | 已合入 dev，真实浏览器续接通过 | 在原回答下显示缺口，日常会话无验收入口 | 8093ef56 | 延续 Goal、Mission 状态接入 | dev 90a65f81 | PR180 成果可用即可继续工作 | macOS CI 44711900479 通过。[交付记录](../superpowers/plans/2026-10-16-enterprise-unified-execution.md#ordinary-work-task-state-accepted) |
@@ -1817,6 +1819,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | slice-view-v2-merge-20261204 | 24c06fff | main | 网关切片视图 V2 与轻量工具发现 | PR #577 macOS 门禁与 local-dev 五组盲测通过 | 渐进目录自动重连并消费运行时视图覆盖，BM25F 无长度稀释且无关任务保持零网关调用。[盲测](../reports/2026-12-04-slice-view-exploitation-ab-validation.md) | shared-agent |
 | gateway-mindmap-candidate | d1e0cc92 | feature | 数据导图层级与 Inspector 候选 | 历史候选，后续 PR #579 已合入 | 对象和指标目录分层展示并提供关联与来源详情。[计划](../superpowers/plans/2026-12-04-gateway-mindmap-implementation.md) | gateway-mindmap |
 | gateway-mindmap-rebuild | 0c9ceaba | main | 数据导图按原型标准重做合入 | PR #582 macOS gateway-map 门禁 47270069425 通过（3分06秒），干净 local-dev 重建与实页几何/截图对照原型通过 | 还原暖纸视觉与四段式 Inspector，修复底部 Jump 侧翼、邻域相机、18 类目录统一合并、真实目录源表/关系提取与批量候选边界。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
+| gateway-mindmap-evolve | e1d51cd3 | main | 数据导图多视角聚合、协同钻探、最短路经寻路与浮层修正合入 | PR #588/#589 macOS verify 门禁 47318581240/47349052698 通过，干净 local-dev 后端（`13a382f9`）与 5174 App（`e1d51cd3`）在清理 13 条合成样本后实页验收通过 | 新增四视角（目录/拓扑/会话/透视）、`metric_unit_group` 单位聚合、`<-/->` 历史轨迹、分析篮与协同草稿注入、`<=4` 跳路径寻路及浮层防遮挡；跨会话跳转保留导图打开并显式标注非会话归属。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
+| gateway-mindmap-evolve-source | 64404b9b | feature | 数据导图导航聚合演进与浮层修正产品来源 | PR #588 (`15fc779f`) 与 PR #589 (`64404b9b`) 受检源码，82 项定向前端单测与构建通过，5174 实页四截图无遮挡 | `projectMindMapLens`、`computeEgoLayout`、`findRelationPaths`、`buildDrillPrompt`、`injectedDraft` 与 `mm-overlay-stack` / 停靠底栏。[原型](../design/gateway-mindmap-prototype.html) | gateway-mindmap |
 | gateway-mindmap-focus | d758b25e | main | 数据导图保缩放锚定、多来源回执与会话跳转合入 | PR #586 macOS verify 门禁 47302446438 通过（3分14秒），干净 local-dev 重建与实页 139% 缩放锚定及来源跳转验收通过 | 点击节点按当前缩放原位锚定，搜索/跳链维持缩放不变；后端累计最多 20 条去重 `source_receipts` 并记录 `thread_id`/`attempt_id`，详情面板支持跳转来源会话与原指令。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
 | gateway-mindmap-focus-source | f89511c8 | feature | 数据导图保缩放与多来源回执产品来源 | PR #586 受检源码，macOS verify 门禁通过，local-dev 5174 实页缩放与会话跳转验收通过 | `computeAnchoredPan`/`computePreservedZoomPan` 保缩放镜头策略、`source_receipts` 历史归并与 `openGatewayMapSession` 跨会话指令定位。[原型](../design/gateway-mindmap-prototype.html) | gateway-mindmap |
 | gateway-mindmap-polish | f5b50b65 | main | 数据导图切会话连续性与指标目录治理合入 | PR #584 macOS gateway-map 门禁 47290199149 通过（3分03秒），干净 local-dev 重建与双会话 Activity 切换实页验收通过 | 修复单子项水平边消失、Activity 隐藏 SVG defs 冲突与跨会话重置，新增 `database_series` 量测映射提取与对象目录拓扑度排序。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
@@ -2164,6 +2168,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | slice-view-v2-merge-20261204 | 开发主线合并及本机部署来源 | dev | 渐进目录透传切片视图覆盖并自动刷新；分字段 BM25F 与工具集地图消除误探 | PR #577 macOS 门禁（47236831142）与五组盲测通过。 |
 | gateway-mindmap-candidate | 数据导图历史候选 | feat/gateway-mindmap-20261204 | 对象与指标目录采用层级布局；Inspector 展示属性与来源 | 历史候选，后续 PR #579 已合入。 |
 | gateway-mindmap-rebuild | 数据导图原型级重构 | dev | 还原暖纸双维脑图、底部 Jump 侧翼与邻域相机；修复目录统一合并、真实源表关系与批量候选边界 | PR #582 macOS 门禁 47270069425、干净 local-dev 重建与实页零重叠/零泄露通过。 |
+| gateway-mindmap-evolve | 数据导图导航聚合演进与浮层修正 | dev | 新增四视角聚合、单位分组与协同草稿及最短路径寻路；清理合成样本并保留跨会话面板与无遮挡验收 | PR #588/#589 合入 dev `e1d51cd3`；`local-dev`（镜像 `139f00b43614`）与 5174 实页 Playwright 通过。 |
+| gateway-mindmap-evolve-source | 本机开发演进产品来源 | dev | `projectMindMapLens`/`computeEgoLayout`/`findRelationPaths` 与草稿注入实现；浮层顶左堆叠与停靠分析篮修复窄屏遮挡 | PR #588/589 受检 `15fc779f`/`64404b9b`；82 项定向单测与 5174 实页四截图通过。 |
 | gateway-mindmap-focus | 数据导图保缩放锚定与来源溯源跳转 | dev | 点击节点保持当前缩放并原位锚定；支持多条来源回执（`source_receipts`）与跳转到所属会话/指令 | PR #586 macOS 门禁 47302446438、干净 local-dev 重建与实页 139% 缩放锚定及来源跳转验收通过。 |
 | gateway-mindmap-focus-source | 本机开发产品来源 | dev | `computeAnchoredPan` 保持缩放原位锚定；`source_receipts` 多来源回执与 `openGatewayMapSession` 会话跳转 | PR #586 受检 f89511c8；local-dev 镜像 8fe4c7be591a 与 5174 实页验收通过。 |
 | gateway-mindmap-polish | 数据导图切会话与指标治理 | dev | 修复单子项悬空边、Activity SVG 变虚与切会话重置；扩展量测映射提取与对象拓扑度排序 | PR #584 macOS 门禁 47290199149、干净 local-dev 重建与双会话实页验收通过。 |
@@ -2172,7 +2178,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | gateway-mindmap-repair | 数据导图画布修复 | dev | 修复画布显示并保留焦点；验证折叠、搜索、来源和关联 | PR #580 macOS 门禁 47258009858 与浏览器专项通过。 |
 | local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
 | gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
-| dev-head | 当前研发位置 | dev | 数据导图点击保缩放原位锚定；多条来源回执与来源会话跳转 | PR #586 合入 d758b25e；干净 local-dev 重建与实页 139% 缩放锚定及来源跳转验收通过。 |
+| dev-head | 当前研发位置 | dev | 数据导图四视角聚合、单位分组、协同草稿与最短路径寻路；跨会话面板保留与浮层防遮挡 | PR #588/#589 合入 e1d51cd3；`local-dev` 清理合成样本后实页 Playwright 全通。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2242,6 +2248,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 589 | 数据导图顶左浮层堆叠与分析篮底栏停靠 | fix/gateway-map-overlay-layout | dev | MERGED | 合入 e1d51cd3；受检 64404b9b，macOS verify 门禁 47349052698 通过（1分41秒），5174 窄屏实页透视与路径浮层无遮挡通过。 |
+| 588 | 数据导图导航、四视角聚合、单位分组、路径寻路与协同钻探 | feat/gateway-mindmap-navigation-aggregation | dev | MERGED | 合入 13a382f9；受检 15fc779f，macOS verify 门禁 47318581240 通过（6分28秒），82 项前端定向单测与干净 local-dev 重建实页验收通过。 |
 | 586 | 数据导图保缩放锚定、多条来源回执与所属会话跳转 | fix/gateway-mindmap-focus-provenance | dev | MERGED | 合入 d758b25e；受检 f89511c8，macOS verify 门禁 47302446438 通过（3分14秒），干净 local-dev 重建与实页 139% 缩放锚定及来源跳转验收通过。 |
 | 585 | 数据导图优化控制台账与全景图收口 | docs/gateway-mindmap-polish-closeout-20261204 | dev | MERGED | 合入 61a137af；macOS docs 门禁通过。 |
 | 582 | 数据导图按原型标准重做与目录治理 | fix/gateway-mindmap-rebuild-20261204 | dev | MERGED | 合入 0c9ceaba；受检 268773bf，macOS gateway-map 门禁 47270069425 通过（3分06秒），干净 local-dev 重建及实页对照原型验收通过。 |
@@ -2788,7 +2796,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 干净合并提交 `d758b25e`（隔离工作树重建） | API 与三 Worker 同镜像 `8fe4c7be591a`；8 容器 Healthy，ready 200 | App http://127.0.0.1:5174/ 与 5173（产品修订 `f89511c8`，仓库修订 `d758b25e`）；补全既有 25 条历史节点的真实会话/指令归属，Playwright 实页 `139%` 缩放点击锚定零重置、零漂移与跨会话跳转验证通过，截图见 `runs/gateway-map-focus-20261204/`。 |
+| local-dev | 干净合并提交 `e1d51cd3`（后端 `13a382f9` 隔离构建，App `e1d51cd3`） | API 与三 Worker 同镜像 `139f00b43614`；8 容器 Healthy，ready 200 | App http://127.0.0.1:5174/（产品修订 `64404b9b`，仓库修订 `e1d51cd3`）；`gateway-map.sqlite3` 清除 13 条合成 `live_refresh_*` 节点后保留 12 条真实会话实例（18 类/33 关系/5 量测/126 指标），Playwright 实页跨会话面板保留、单位分组草稿、`会话`/`透视` 视角与无遮挡路径寻路全通，截图见 `runs/gateway-map-evolve-20261204/`。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
