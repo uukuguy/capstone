@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import GatewayMap from "./GatewayMap";
 import { resetGatewayMapScopesForTest } from "./gatewayMindMapModel";
@@ -562,4 +562,161 @@ it("lists multiple source receipts newest-first and jumps to owning session", as
 
   fireEvent.click(screen.getByRole("button", { name: "定位本会话指令" }));
   expect(onOpenSession).toHaveBeenCalledWith("thr-current", "att-current");
+});
+
+it("preserves prior branch on additive expand, supports history back/forward, focuses current branch, and exposes non-session origin", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      {
+        id: "obj-tx",
+        label: "1# 变压器",
+        kind: "object",
+        identity: ["local", "transformer", "tx-1"],
+        type_label: "变压器",
+        source_receipt: {
+          tool: "directory",
+          tool_call_id: "dir-tx-1",
+          observed_at: "2026-12-04T09:00:00Z",
+        },
+      },
+      {
+        id: "m-volt",
+        label: "母线电压",
+        kind: "metric",
+        identity: ["local", "0101", "v1"],
+        unit: "kV",
+      },
+    ],
+    edges: [],
+    next_after: null,
+  });
+
+  render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-main"
+      gateway="本机联调"
+    />,
+  );
+
+  // Additive expand: expanding objects then metrics keeps both branches visible until 只留当前路径
+  fireEvent.click(await screen.findByRole("button", { name: "业务对象目录" }));
+  expect(screen.getByRole("button", { name: "变压器" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "量测指标目录" }));
+  expect(screen.getByRole("button", { name: "变压器" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "0101" })).toBeTruthy();
+
+  // Only keep current path collapses the earlier object sibling branch
+  fireEvent.click(screen.getByRole("button", { name: "只留当前路径" }));
+  expect(screen.queryByRole("button", { name: "变压器" })).toBeNull();
+  expect(screen.getByRole("button", { name: "0101" })).toBeTruthy();
+
+  // History back restores previous focus (业务对象目录) and Recent Trail records both
+  const backBtn = screen.getByRole("button", { name: "后退" });
+  expect(backBtn.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(backBtn);
+  expect(
+    screen
+      .getAllByRole("button", { name: "业务对象目录" })
+      .some((el) => el.classList.contains("is-current")),
+  ).toBe(true);
+
+  // Re-expand objects and check explicit non-session provenance on 1# 变压器
+  fireEvent.click(screen.getByRole("button", { name: "变压器" }));
+  fireEvent.click(screen.getByRole("button", { name: "1# 变压器" }));
+  fireEvent.click(screen.getByText(/来源记录/));
+  expect(screen.getByText(/非会话观测 \/ 公共目录（无所属会话）/)).toBeTruthy();
+});
+
+it("navigates metrics to objects, runs path finder & basket drafts, and switches lenses with zero implicit gateway calls", async () => {
+  const onDraftPrompt = vi.fn();
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      {
+        id: "ot-plant",
+        kind: "object_type",
+        label: "电厂",
+        identity: ["local", "plant"],
+        source_table: "tb_plant",
+      },
+      {
+        id: "mt-0111",
+        kind: "metric_type",
+        label: "电厂量测",
+        identity: ["local", "0111"],
+        source_table: "tb_plant",
+      },
+      {
+        id: "obj-zhw",
+        kind: "object",
+        label: "张河湾",
+        type_label: "电厂",
+        identity: ["local", "plant", "zhw"],
+        source_receipt: {
+          tool: "data_gateway_get_business_object",
+          tool_call_id: "call-zhw",
+          observed_at: "2026-12-04T10:00:00Z",
+          thread_id: "thr-1",
+        },
+      },
+      {
+        id: "m-out",
+        kind: "metric",
+        label: "有功出力",
+        identity: ["local", "0111", "p_out"],
+        unit: "MW",
+      },
+    ],
+    edges: [],
+    next_after: null,
+  });
+
+  render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-1"
+      gateway="本机联调"
+      sessionTitles={new Map([["thr-1", "张河湾运行"]])}
+      onDraftPrompt={onDraftPrompt}
+    />,
+  );
+
+  // Drill into metric and compose object+metric prompt draft without invoking gateway
+  fireEvent.click(await screen.findByRole("button", { name: "量测指标目录" }));
+  fireEvent.click(screen.getByRole("button", { name: "电厂量测" }));
+  fireEvent.click(screen.getByRole("button", { name: "有功出力" }));
+
+  fireEvent.click(screen.getByRole("button", { name: "查 张河湾 的 有功出力" }));
+  expect(onDraftPrompt).toHaveBeenCalledTimes(1);
+  expect(onDraftPrompt.mock.calls[0][0]).toContain("张河湾");
+  expect(onDraftPrompt.mock.calls[0][0]).toContain("有功出力");
+
+  // Shortest relation path finder from 有功出力 -> 张河湾
+  fireEvent.click(screen.getByText(/发现关系路径/));
+  fireEvent.change(screen.getByLabelText("选择关系路径终点"), {
+    target: { value: "obj-zhw" },
+  });
+  expect(screen.getByText(/2 跳可达/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "沿此路径生成查询草稿" }));
+  expect(onDraftPrompt).toHaveBeenCalledTimes(2);
+
+  // Basket draft & view lenses
+  fireEvent.click(screen.getByRole("button", { name: "加入分析篮" }));
+  fireEvent.click(screen.getByRole("button", { name: "带入对话分析" }));
+  expect(onDraftPrompt).toHaveBeenCalledTimes(3);
+
+  fireEvent.click(screen.getByRole("button", { name: "会话" }));
+  expect(
+    screen.getAllByRole("button", { name: "张河湾运行" }).length,
+  ).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "聚合视角" })).getByRole("button", {
+      name: "透视",
+    }),
+  );
+  expect(screen.getByText(/透视中心：/)).toBeTruthy();
+
+  expect(gatewayMapPage).toHaveBeenCalledTimes(1);
 });

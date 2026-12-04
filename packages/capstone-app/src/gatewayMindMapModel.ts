@@ -1,5 +1,24 @@
 export const MAX_VISIBLE_CHILDREN = 6;
 export const MAX_VISIBLE_JUMPS = 5;
+export const METRIC_UNIT_GROUP_THRESHOLD = 10;
+
+export type ViewLens = "catalog" | "topology" | "session" | "ego";
+export type MapFilterMode = "all" | "confirmed" | "hotspot";
+
+export interface RelationPathStep {
+  fromId: string;
+  toId: string;
+  relation: string;
+  field?: string;
+  table?: string;
+  direction: "out" | "in";
+  edgeKind: "type_relation" | "instance" | "metric_map" | "type_membership";
+}
+
+export interface RelationPathResult {
+  nodeIds: string[];
+  steps: RelationPathStep[];
+}
 
 export interface SourceReceipt {
   tool?: string;
@@ -67,6 +86,12 @@ export interface MindMapNode extends RawMapNode {
   exploredCount?: number;
   confirmedCount?: number;
   candidateCount?: number;
+  sessionIds?: string[];
+  sessionCount?: number;
+  hasSessionSource?: boolean;
+  applicableObjectTypeId?: string;
+  unitKey?: string;
+  threadId?: string;
 }
 
 export interface Jump {
@@ -81,12 +106,19 @@ export interface MindMapIndex {
   childrenMap: Map<string, string[]>;
   parentMap: Map<string, string>;
   jumpsMap: Map<string, Jump[]>;
+  rawEdges: RawMapEdge[];
+  metricGroupToObjectType: Map<string, string>;
+  objectTypeToObjects: Map<string, string[]>;
+  nodeSessions: Map<string, string[]>;
   gatewayInfo: GatewayRootInfo;
   stats: {
     objectTypeCount: number;
     objectCount: number;
     metricGroupCount: number;
     metricCount: number;
+    sessionCount: number;
+    hotspotCount: number;
+    exploredTypeCount: number;
   };
 }
 
@@ -162,6 +194,17 @@ export interface GatewayMapPartitionState {
   zoom: number;
   pan: { x: number; y: number };
   userPanned: boolean;
+  lens: ViewLens;
+  egoCenterId?: string;
+  egoHops: 1 | 2;
+  filterMode: MapFilterMode;
+  highlightCurrentSession: boolean;
+  history: string[];
+  historyIndex: number;
+  recentIds: string[];
+  pinnedIds: string[];
+  basketIds: string[];
+  pathTargetId?: string;
 }
 
 const VIEW_STORAGE_PREFIX = "capstone.gateway-map.view.v1:";
@@ -169,7 +212,7 @@ const partitionStates = new Map<string, GatewayMapPartitionState>();
 const partitionListeners = new Map<string, Set<() => void>>();
 const lastInstanceIdByWorkspace = new Map<string, string>();
 
-function defaultPartitionState(): GatewayMapPartitionState {
+export function createDefaultGatewayMapState(): GatewayMapPartitionState {
   return {
     graph: { nodes: [], edges: [] },
     hasLoaded: false,
@@ -181,7 +224,22 @@ function defaultPartitionState(): GatewayMapPartitionState {
     zoom: 1,
     pan: { x: 0, y: 0 },
     userPanned: false,
+    lens: "catalog",
+    egoCenterId: undefined,
+    egoHops: 1,
+    filterMode: "all",
+    highlightCurrentSession: false,
+    history: ["root:gateway"],
+    historyIndex: 0,
+    recentIds: [],
+    pinnedIds: [],
+    basketIds: [],
+    pathTargetId: undefined,
   };
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === "string" && item.length > 0);
 }
 
 function readPersistedView(scopeKey: string): Partial<GatewayMapPartitionState> | null {
@@ -193,12 +251,8 @@ function readPersistedView(scopeKey: string): Partial<GatewayMapPartitionState> 
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
     const out: Partial<GatewayMapPartitionState> = {};
     if (typeof parsed.focus === "string" && parsed.focus) out.focus = parsed.focus;
-    if (Array.isArray(parsed.expanded) && parsed.expanded.every((v) => typeof v === "string")) {
-      out.expanded = [...new Set(parsed.expanded)];
-    }
-    if (Array.isArray(parsed.collapsed) && parsed.collapsed.every((v) => typeof v === "string")) {
-      out.collapsed = [...new Set(parsed.collapsed)];
-    }
+    if (isStringArray(parsed.expanded)) out.expanded = [...new Set(parsed.expanded)];
+    if (isStringArray(parsed.collapsed)) out.collapsed = [...new Set(parsed.collapsed)];
     if (typeof parsed.open === "boolean") out.open = parsed.open;
     if (typeof parsed.userPanned === "boolean") out.userPanned = parsed.userPanned;
     if (typeof parsed.cameraInitialized === "boolean") out.cameraInitialized = parsed.cameraInitialized;
@@ -219,6 +273,43 @@ function readPersistedView(scopeKey: string): Partial<GatewayMapPartitionState> 
         y: (parsed.pan as { y: number }).y,
       };
     }
+    if (
+      parsed.lens === "catalog" ||
+      parsed.lens === "topology" ||
+      parsed.lens === "session" ||
+      parsed.lens === "ego"
+    ) {
+      out.lens = parsed.lens;
+    }
+    if (typeof parsed.egoCenterId === "string" && parsed.egoCenterId) {
+      out.egoCenterId = parsed.egoCenterId;
+    }
+    if (parsed.egoHops === 1 || parsed.egoHops === 2) {
+      out.egoHops = parsed.egoHops;
+    }
+    if (
+      parsed.filterMode === "all" ||
+      parsed.filterMode === "confirmed" ||
+      parsed.filterMode === "hotspot"
+    ) {
+      out.filterMode = parsed.filterMode;
+    }
+    if (typeof parsed.highlightCurrentSession === "boolean") {
+      out.highlightCurrentSession = parsed.highlightCurrentSession;
+    }
+    if (isStringArray(parsed.history) && parsed.history.length > 0) {
+      out.history = parsed.history.slice(-30);
+    }
+    if (typeof parsed.historyIndex === "number" && Number.isSafeInteger(parsed.historyIndex)) {
+      const len = out.history?.length ?? 1;
+      out.historyIndex = Math.max(0, Math.min(len - 1, parsed.historyIndex));
+    }
+    if (isStringArray(parsed.recentIds)) out.recentIds = [...new Set(parsed.recentIds)].slice(0, 8);
+    if (isStringArray(parsed.pinnedIds)) out.pinnedIds = [...new Set(parsed.pinnedIds)].slice(0, 12);
+    if (isStringArray(parsed.basketIds)) out.basketIds = [...new Set(parsed.basketIds)].slice(0, 6);
+    if (typeof parsed.pathTargetId === "string" && parsed.pathTargetId) {
+      out.pathTargetId = parsed.pathTargetId;
+    }
     return out;
   } catch {
     return null;
@@ -237,6 +328,17 @@ function writePersistedView(scopeKey: string, state: GatewayMapPartitionState): 
       pan: state.pan,
       userPanned: state.userPanned,
       cameraInitialized: state.cameraInitialized,
+      lens: state.lens,
+      egoCenterId: state.egoCenterId,
+      egoHops: state.egoHops,
+      filterMode: state.filterMode,
+      highlightCurrentSession: state.highlightCurrentSession,
+      history: state.history.slice(-30),
+      historyIndex: state.historyIndex,
+      recentIds: state.recentIds.slice(0, 8),
+      pinnedIds: state.pinnedIds.slice(0, 12),
+      basketIds: state.basketIds.slice(0, 6),
+      pathTargetId: state.pathTargetId,
     });
     if (payload.length <= 65536) {
       sessionStorage.setItem(`${VIEW_STORAGE_PREFIX}${scopeKey}`, payload);
@@ -285,7 +387,7 @@ export function getGatewayMapScopeState(scopeKey: string): GatewayMapPartitionSt
   let state = partitionStates.get(scopeKey);
   if (!state) {
     const persisted = readPersistedView(scopeKey);
-    state = { ...defaultPartitionState(), ...(persisted ?? {}) };
+    state = { ...createDefaultGatewayMapState(), ...(persisted ?? {}) };
     partitionStates.set(scopeKey, state);
   }
   return state;
@@ -401,7 +503,10 @@ function nodeGeometry(node: MindMapNode): {
       ? 44
       : node.kind === "hub"
         ? 40
-        : node.kind === "object_type" || node.kind === "metric_group"
+        : node.kind === "object_type" ||
+            node.kind === "metric_group" ||
+            node.kind === "metric_unit_group" ||
+            node.kind === "session_group"
           ? 36
           : node.kind === "overflow"
             ? 30
@@ -411,7 +516,10 @@ function nodeGeometry(node: MindMapNode): {
       ? 12
       : node.kind === "hub"
         ? 10
-        : node.kind === "object_type" || node.kind === "metric_group"
+        : node.kind === "object_type" ||
+            node.kind === "metric_group" ||
+            node.kind === "metric_unit_group" ||
+            node.kind === "session_group"
           ? 9
           : node.kind === "overflow"
             ? 15
@@ -487,11 +595,33 @@ export function buildMindMapIndex(
   const childrenMap = new Map<string, string[]>();
   const parentMap = new Map<string, string>();
   const jumpsMap = new Map<string, Jump[]>();
+  const metricGroupToObjectType = new Map<string, string>();
+  const objectTypeToObjects = new Map<string, string[]>();
+  const nodeSessions = new Map<string, string[]>();
+  const allSessionIds = new Set<string>();
+
+  const attachSessionMeta = (n: MindMapNode): MindMapNode => {
+    const receipts = collectNodeReceipts(n);
+    const sids = [
+      ...new Set(
+        receipts
+          .map((r) => (typeof r.thread_id === "string" ? r.thread_id : ""))
+          .filter(Boolean),
+      ),
+    ];
+    for (const sid of sids) allSessionIds.add(sid);
+    nodeSessions.set(n.id, sids);
+    return {
+      ...n,
+      ...(sids.length > 0 ? { sessionIds: sids, sessionCount: sids.length, hasSessionSource: true } : {}),
+    };
+  };
 
   const add = (n: MindMapNode) => {
-    nodes.set(n.id, n);
-    if (!childrenMap.has(n.id)) childrenMap.set(n.id, []);
-    if (!jumpsMap.has(n.id)) jumpsMap.set(n.id, []);
+    const withSessions = attachSessionMeta(n);
+    nodes.set(withSessions.id, withSessions);
+    if (!childrenMap.has(withSessions.id)) childrenMap.set(withSessions.id, []);
+    if (!jumpsMap.has(withSessions.id)) jumpsMap.set(withSessions.id, []);
   };
   const link = (p: string, c: string) => {
     const list = childrenMap.get(p);
@@ -571,6 +701,8 @@ export function buildMindMapIndex(
         if (mergedReceipts.length > 0) {
           existing.source_receipt = mergedReceipts[0];
           existing.source_receipts = mergedReceipts;
+          const refreshed = attachSessionMeta(existing);
+          nodes.set(existingId, refreshed);
         }
       } else {
         objectTypeGroupByCode.set(typeCode, raw.id);
@@ -631,6 +763,9 @@ export function buildMindMapIndex(
       badge: objBadge,
     });
     link(groupId, raw.id);
+    const list = objectTypeToObjects.get(groupId) ?? [];
+    list.push(raw.id);
+    objectTypeToObjects.set(groupId, list);
     const groupNode = nodes.get(groupId)!;
     groupNode.exploredCount = (groupNode.exploredCount ?? 0) + 1;
     if (raw.candidate) {
@@ -774,6 +909,13 @@ export function buildMindMapIndex(
     });
     link("hub:metrics", groupId);
 
+    const applicableObjectTypeId =
+      matchedByTable?.id ??
+      (matchedObjectTypeId && nodes.has(matchedObjectTypeId) ? matchedObjectTypeId : undefined);
+    if (applicableObjectTypeId) {
+      metricGroupToObjectType.set(groupId, applicableObjectTypeId);
+    }
+
     if (matchedByTable) {
       const mapEdge: RawMapEdge = {
         id: `metric-map:${matchedByTable.id}:${groupId}`,
@@ -786,17 +928,69 @@ export function buildMindMapIndex(
       addJump(groupId, matchedByTable.id, "适用对象类型", "metric", mapEdge);
     }
 
+    const resolveUnitBucket = (rawUnit?: string): { bucket: string; badge?: string } => {
+      const cleaned = String(rawUnit ?? "").trim();
+      const short = cleaned && measureLabelUnits(cleaned) <= 84 ? cleaned : undefined;
+      return { bucket: short || "其他/无单位", badge: short };
+    };
+
+    const buckets = new Map<string, RawMapNode[]>();
     for (const raw of members) {
-      const unitBadge =
-        raw.unit && measureLabelUnits(raw.unit) <= 84 ? raw.unit : undefined;
-      add({
-        ...raw,
-        dimension: "metric",
-        typeCode: mCode,
-        code: raw.identity?.[2],
-        badge: unitBadge,
+      const { bucket } = resolveUnitBucket(raw.unit);
+      const list = buckets.get(bucket) ?? [];
+      list.push(raw);
+      buckets.set(bucket, list);
+    }
+
+    const useUnitSubgroups = members.length > METRIC_UNIT_GROUP_THRESHOLD && buckets.size >= 2;
+    if (useUnitSubgroups) {
+      const orderedBuckets = [...buckets.entries()].sort((a, b) => {
+        if (a[0] === "其他/无单位") return 1;
+        if (b[0] === "其他/无单位") return -1;
+        if (a[1].length !== b[1].length) return b[1].length - a[1].length;
+        return a[0].localeCompare(b[0], "zh-CN");
       });
-      link(groupId, raw.id);
+      for (const [bucket, bucketMembers] of orderedBuckets) {
+        const unitNodeId = `unit:${mCode}:${bucket}`;
+        add({
+          id: unitNodeId,
+          kind: "metric_unit_group",
+          dimension: "metric",
+          label: bucket,
+          unitKey: bucket,
+          typeCode: mCode,
+          code: bucket,
+          badge: String(bucketMembers.length),
+          applicableObjectTypeId,
+          description: `${groupLabel} 下单位为「${bucket}」的指标分组（共 ${bucketMembers.length} 项）。`,
+        });
+        link(groupId, unitNodeId);
+        for (const raw of bucketMembers) {
+          const { badge } = resolveUnitBucket(raw.unit);
+          add({
+            ...raw,
+            dimension: "metric",
+            typeCode: mCode,
+            code: raw.identity?.[2],
+            badge,
+            applicableObjectTypeId,
+          });
+          link(unitNodeId, raw.id);
+        }
+      }
+    } else {
+      for (const raw of members) {
+        const { badge } = resolveUnitBucket(raw.unit);
+        add({
+          ...raw,
+          dimension: "metric",
+          typeCode: mCode,
+          code: raw.identity?.[2],
+          badge,
+          applicableObjectTypeId,
+        });
+        link(groupId, raw.id);
+      }
     }
   }
 
@@ -814,6 +1008,7 @@ export function buildMindMapIndex(
 
   // 4. Process edges deterministically: self-type declared hierarchy + Jump links
   const sortedEdges = [...graph.edges].sort((a, b) => a.id.localeCompare(b.id));
+  const rawEdges: RawMapEdge[] = [];
   const selfTypeHierarchyRelations = new Set<string>();
   for (const e of sortedEdges) {
     if (e.kind === "type_relation") {
@@ -822,6 +1017,7 @@ export function buildMindMapIndex(
       const srcNode = nodes.get(src);
       const tgtNode = nodes.get(tgt);
       if (srcNode?.kind === "object_type" && tgtNode?.kind === "object_type") {
+        rawEdges.push({ ...e, source: src, target: tgt });
         if (src === tgt && srcNode.typeCode) {
           selfTypeHierarchyRelations.add(`${srcNode.typeCode}::${e.relation}`);
         } else {
@@ -837,6 +1033,7 @@ export function buildMindMapIndex(
     const a = nodes.get(e.source);
     const b = nodes.get(e.target);
     if (!a || !b) continue;
+    rawEdges.push(e);
 
     let hierarchical = false;
     if (
@@ -887,17 +1084,31 @@ export function buildMindMapIndex(
     }
   }
 
+  let hotspotCount = 0;
+  let exploredTypeCount = 0;
+  for (const n of nodes.values()) {
+    if (n.kind === "object" && (n.sessionCount ?? 0) >= 2) hotspotCount++;
+    if (n.kind === "object_type" && (n.exploredCount ?? 0) > 0) exploredTypeCount++;
+  }
+
   return {
     nodes,
     childrenMap,
     parentMap,
     jumpsMap,
+    rawEdges,
+    metricGroupToObjectType,
+    objectTypeToObjects,
+    nodeSessions,
     gatewayInfo,
     stats: {
       objectTypeCount,
       objectCount: rawObjects.length,
       metricGroupCount,
       metricCount: rawMetrics.length,
+      sessionCount: allSessionIds.size,
+      hotspotCount,
+      exploredTypeCount,
     },
   };
 }
@@ -958,6 +1169,165 @@ interface InternalTreeNode {
   x: number;
   y: number;
   subtreeBottom: number;
+}
+
+function buildHorizontalBezierPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  direction: 1 | -1 = 1,
+): string {
+  const dx = Math.max(44, Math.abs(x2 - x1) * 0.52) * direction;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+}
+
+function measureFocusedJumpWing(
+  index: MindMapIndex,
+  effectiveFocusId: string,
+): {
+  rawCount: number;
+  visibleJumps: { jump: Jump; target: MindMapNode; geom: ReturnType<typeof nodeGeometry> }[];
+  jumpOverflowNode?: MindMapNode;
+  jumpOverflowGeom?: ReturnType<typeof nodeGeometry>;
+  totalHeight: number;
+} {
+  const rawJumps = index.jumpsMap.get(effectiveFocusId) ?? [];
+  const visibleJumps = rawJumps
+    .slice(0, MAX_VISIBLE_JUMPS)
+    .map((j) => {
+      const target = index.nodes.get(j.targetId);
+      if (!target) return undefined;
+      return { jump: j, target, geom: nodeGeometry(target) };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== undefined);
+
+  const jumpOverflowCount = Math.max(0, rawJumps.length - visibleJumps.length);
+  const jumpOverflowNode: MindMapNode | undefined =
+    jumpOverflowCount > 0
+      ? {
+          id: `overflow:jumps:${effectiveFocusId}`,
+          kind: "overflow",
+          dimension: index.nodes.get(effectiveFocusId)?.dimension ?? "object",
+          parentId: effectiveFocusId,
+          label: `+${jumpOverflowCount} 更多…`,
+          overflowCount: jumpOverflowCount,
+        }
+      : undefined;
+  const jumpOverflowGeom = jumpOverflowNode ? nodeGeometry(jumpOverflowNode) : undefined;
+  const totalHeight =
+    visibleJumps.length > 0
+      ? 36 +
+        visibleJumps.reduce((sum, item, idx) => sum + item.geom.h + (idx > 0 ? 12 : 0), 0) +
+        (jumpOverflowGeom ? 12 + jumpOverflowGeom.h : 0) +
+        14
+      : 0;
+
+  return {
+    rawCount: rawJumps.length,
+    visibleJumps,
+    jumpOverflowNode,
+    jumpOverflowGeom,
+    totalHeight,
+  };
+}
+
+function appendFocusedJumpShelf(
+  wing: ReturnType<typeof measureFocusedJumpWing>,
+  focusedPlaced: PlacedNode,
+  shelfTopY: number,
+  placedNodes: PlacedNode[],
+  placedMap: Map<string, PlacedNode>,
+  jumpEdges: LayoutEdge[],
+  jumpGroupLabels: { x: number; y: number; label: string }[],
+): void {
+  if (wing.visibleJumps.length === 0) return;
+  const anchorX = focusedPlaced.x - Math.min(28, focusedPlaced.w * 0.16);
+  const anchorY = focusedPlaced.y + focusedPlaced.h / 2;
+  let cursorY = shelfTopY;
+  const shelfLeft = anchorX + 46;
+
+  jumpGroupLabels.push({
+    x: shelfLeft,
+    y: cursorY - 10,
+    label: `跨维关联（${wing.rawCount}）`,
+  });
+
+  for (const item of wing.visibleJumps) {
+    const jx = shelfLeft + item.geom.w / 2;
+    const jy = cursorY + item.geom.h / 2;
+    const jumpPlacedId = `jump:${item.jump.edge.id}:${item.target.id}`;
+    const jumpPlaced: PlacedNode = {
+      id: jumpPlacedId,
+      targetId: item.target.id,
+      node: item.target,
+      x: jx,
+      y: jy,
+      w: item.geom.w,
+      h: item.geom.h,
+      rx: item.geom.rx,
+      depth: focusedPlaced.depth + 1,
+      children: [],
+      expanded: false,
+      totalChildren: 0,
+      jumpCount: 0,
+      onLineage: false,
+      isFocused: false,
+      isDirectChild: false,
+      isJump: true,
+      jumpStyle: item.jump.style,
+      jumpRelation: item.jump.relation,
+      displayLabel: item.geom.displayLabel,
+      iconX: item.geom.iconX,
+      textX: item.geom.textX,
+      badgeW: item.geom.badgeW,
+    };
+    placedNodes.push(jumpPlaced);
+    placedMap.set(jumpPlacedId, jumpPlaced);
+
+    const spanY = Math.max(24, jy - anchorY);
+    const c1y = anchorY + Math.min(spanY * 0.78, spanY - 8);
+    const c2x = anchorX + (shelfLeft - anchorX) * 0.34;
+    jumpEdges.push({
+      source: focusedPlaced.id,
+      target: jumpPlacedId,
+      style: item.jump.style,
+      relation: item.jump.relation,
+      toX: shelfLeft,
+      toY: jy,
+      path: `M ${anchorX.toFixed(1)} ${anchorY.toFixed(1)} C ${anchorX.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${jy.toFixed(1)}, ${shelfLeft.toFixed(1)} ${jy.toFixed(1)}`,
+    });
+    cursorY += item.geom.h + 12;
+  }
+
+  if (wing.jumpOverflowNode && wing.jumpOverflowGeom) {
+    const ox = shelfLeft + wing.jumpOverflowGeom.w / 2;
+    const oy = cursorY + wing.jumpOverflowGeom.h / 2;
+    const ovPlaced: PlacedNode = {
+      id: wing.jumpOverflowNode.id,
+      node: wing.jumpOverflowNode,
+      x: ox,
+      y: oy,
+      w: wing.jumpOverflowGeom.w,
+      h: wing.jumpOverflowGeom.h,
+      rx: wing.jumpOverflowGeom.rx,
+      depth: focusedPlaced.depth + 1,
+      children: [],
+      expanded: false,
+      totalChildren: 0,
+      jumpCount: 0,
+      onLineage: false,
+      isFocused: false,
+      isDirectChild: false,
+      isJump: true,
+      displayLabel: wing.jumpOverflowGeom.displayLabel,
+      iconX: wing.jumpOverflowGeom.iconX,
+      textX: wing.jumpOverflowGeom.textX,
+      badgeW: wing.jumpOverflowGeom.badgeW,
+    };
+    placedNodes.push(ovPlaced);
+    placedMap.set(ovPlaced.id, ovPlaced);
+  }
 }
 
 export function computeMindMapLayout(
@@ -1113,38 +1483,8 @@ export function computeMindMapLayout(
 
   const rootTree = buildTree("root:gateway", 0);
 
-  // Prepare bottom Jump Wing items for the focused node ONLY
-  const rawJumps = index.jumpsMap.get(effectiveFocusId) ?? [];
-  const visibleJumps = rawJumps
-    .slice(0, MAX_VISIBLE_JUMPS)
-    .map((j) => {
-      const target = index.nodes.get(j.targetId);
-      if (!target) return undefined;
-      return { jump: j, target, geom: nodeGeometry(target) };
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== undefined);
-
-  const jumpOverflowCount = Math.max(0, rawJumps.length - visibleJumps.length);
-  const jumpOverflowNode: MindMapNode | undefined =
-    jumpOverflowCount > 0
-      ? {
-          id: `overflow:jumps:${effectiveFocusId}`,
-          kind: "overflow",
-          dimension: index.nodes.get(effectiveFocusId)?.dimension ?? "object",
-          parentId: effectiveFocusId,
-          label: `+${jumpOverflowCount} 更多…`,
-          overflowCount: jumpOverflowCount,
-        }
-      : undefined;
-  const jumpOverflowGeom = jumpOverflowNode ? nodeGeometry(jumpOverflowNode) : undefined;
-
-  const jumpWingTotalH =
-    visibleJumps.length > 0
-      ? 36 +
-        visibleJumps.reduce((sum, item, idx) => sum + item.geom.h + (idx > 0 ? 12 : 0), 0) +
-        (jumpOverflowGeom ? 12 + jumpOverflowGeom.h : 0) +
-        14
-      : 0;
+  const jumpWing = measureFocusedJumpWing(index, effectiveFocusId);
+  const jumpWingTotalH = jumpWing.totalHeight;
 
   // Measure column max widths
   const colMaxW = new Map<number, number>();
@@ -1258,14 +1598,13 @@ export function computeMindMapLayout(
       const y1 = placed.y;
       const x2 = c.x - c.w / 2;
       const y2 = c.y;
-      const dx = Math.max(44, (x2 - x1) * 0.52);
       hierarchyEdges.push({
         source: placed.id,
         target: c.id,
         dimension: c.node.dimension,
         onLineage: onLineage && focusSet.has(c.id),
         fromFocus: isFocused,
-        path: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+        path: buildHorizontalBezierPath(x1, y1, x2, y2, 1),
       });
     }
     return placed;
@@ -1288,93 +1627,16 @@ export function computeMindMapLayout(
   const jumpGroupLabels: { x: number; y: number; label: string }[] = [];
   const focusedPlaced = placedMap.get(effectiveFocusId);
 
-  if (focusedPlaced && focusedInternal && visibleJumps.length > 0) {
-    const anchorX = focusedPlaced.x - Math.min(28, focusedPlaced.w * 0.16);
-    const anchorY = focusedPlaced.y + focusedPlaced.h / 2;
-    let cursorY = focusedInternal.subtreeBottom + 28;
-    const shelfLeft = anchorX + 46;
-
-    jumpGroupLabels.push({
-      x: shelfLeft,
-      y: cursorY - 10,
-      label: `跨维关联（${rawJumps.length}）`,
-    });
-
-    for (const item of visibleJumps) {
-      const jx = shelfLeft + item.geom.w / 2;
-      const jy = cursorY + item.geom.h / 2;
-      const jumpPlacedId = `jump:${item.jump.edge.id}:${item.target.id}`;
-      const jumpPlaced: PlacedNode = {
-        id: jumpPlacedId,
-        targetId: item.target.id,
-        node: item.target,
-        x: jx,
-        y: jy,
-        w: item.geom.w,
-        h: item.geom.h,
-        rx: item.geom.rx,
-        depth: focusedPlaced.depth + 1,
-        children: [],
-        expanded: false,
-        totalChildren: 0,
-        jumpCount: 0,
-        onLineage: false,
-        isFocused: false,
-        isDirectChild: false,
-        isJump: true,
-        jumpStyle: item.jump.style,
-        jumpRelation: item.jump.relation,
-        displayLabel: item.geom.displayLabel,
-        iconX: item.geom.iconX,
-        textX: item.geom.textX,
-        badgeW: item.geom.badgeW,
-      };
-      placedNodes.push(jumpPlaced);
-      placedMap.set(jumpPlacedId, jumpPlaced);
-
-      const spanY = Math.max(24, jy - anchorY);
-      const c1y = anchorY + Math.min(spanY * 0.78, spanY - 8);
-      const c2x = anchorX + (shelfLeft - anchorX) * 0.34;
-      jumpEdges.push({
-        source: focusedPlaced.id,
-        target: jumpPlacedId,
-        style: item.jump.style,
-        relation: item.jump.relation,
-        toX: shelfLeft,
-        toY: jy,
-        path: `M ${anchorX.toFixed(1)} ${anchorY.toFixed(1)} C ${anchorX.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${jy.toFixed(1)}, ${shelfLeft.toFixed(1)} ${jy.toFixed(1)}`,
-      });
-      cursorY += item.geom.h + 12;
-    }
-
-    if (jumpOverflowNode && jumpOverflowGeom) {
-      const ox = shelfLeft + jumpOverflowGeom.w / 2;
-      const oy = cursorY + jumpOverflowGeom.h / 2;
-      const ovPlaced: PlacedNode = {
-        id: jumpOverflowNode.id,
-        node: jumpOverflowNode,
-        x: ox,
-        y: oy,
-        w: jumpOverflowGeom.w,
-        h: jumpOverflowGeom.h,
-        rx: jumpOverflowGeom.rx,
-        depth: focusedPlaced.depth + 1,
-        children: [],
-        expanded: false,
-        totalChildren: 0,
-        jumpCount: 0,
-        onLineage: false,
-        isFocused: false,
-        isDirectChild: false,
-        isJump: true,
-        displayLabel: jumpOverflowGeom.displayLabel,
-        iconX: jumpOverflowGeom.iconX,
-        textX: jumpOverflowGeom.textX,
-        badgeW: jumpOverflowGeom.badgeW,
-      };
-      placedNodes.push(ovPlaced);
-      placedMap.set(ovPlaced.id, ovPlaced);
-    }
+  if (focusedPlaced && focusedInternal && jumpWing.visibleJumps.length > 0) {
+    appendFocusedJumpShelf(
+      jumpWing,
+      focusedPlaced,
+      focusedInternal.subtreeBottom + 28,
+      placedNodes,
+      placedMap,
+      jumpEdges,
+      jumpGroupLabels,
+    );
   }
 
   return {
@@ -1586,4 +1848,691 @@ export function computePreservedZoomPan(
     currentZoom,
     viewport,
   );
+}
+
+export function projectMindMapLens(
+  base: MindMapIndex,
+  options: {
+    lens: ViewLens;
+    filterMode?: MapFilterMode;
+    sessionTitles?: ReadonlyMap<string, string>;
+  },
+): MindMapIndex {
+  const filterMode = options.filterMode ?? "all";
+  if (options.lens === "ego") return base;
+  if (options.lens === "catalog" && filterMode === "all") return base;
+
+  const objectPasses = (n: MindMapNode): boolean => {
+    if (n.kind !== "object") return true;
+    if (filterMode === "confirmed") return !n.candidate;
+    if (filterMode === "hotspot") return (n.sessionCount ?? 0) >= 2;
+    return true;
+  };
+
+  if (options.lens === "catalog") {
+    const nodes = new Map<string, MindMapNode>();
+    const childrenMap = new Map<string, string[]>();
+    const parentMap = new Map<string, string>();
+    const jumpsMap = new Map<string, Jump[]>();
+
+    for (const [id, node] of base.nodes) {
+      if (node.kind === "object" && !objectPasses(node)) continue;
+      nodes.set(id, { ...node });
+      childrenMap.set(id, []);
+      jumpsMap.set(id, []);
+    }
+    for (const [parentId, kids] of base.childrenMap) {
+      if (!nodes.has(parentId)) continue;
+      const kept: string[] = [];
+      for (const cid of kids) {
+        if (nodes.has(cid)) {
+          kept.push(cid);
+          parentMap.set(cid, parentId);
+        }
+      }
+      childrenMap.set(parentId, kept);
+    }
+    // Re-attach filtered objects whose parent object was filtered out directly to their object_type group
+    for (const [id, node] of nodes) {
+      if (node.kind === "object" && !parentMap.has(id) && node.typeCode) {
+        const typeGroup = [...nodes.values()].find(
+          (g) => g.kind === "object_type" && g.typeCode === node.typeCode,
+        );
+        if (typeGroup) {
+          childrenMap.get(typeGroup.id)?.push(id);
+          parentMap.set(id, typeGroup.id);
+        }
+      }
+    }
+    for (const [id, jumps] of base.jumpsMap) {
+      if (!nodes.has(id)) continue;
+      jumpsMap.set(
+        id,
+        jumps.filter((j) => nodes.has(j.targetId)),
+      );
+    }
+    return { ...base, nodes, childrenMap, parentMap, jumpsMap };
+  }
+
+  const nodes = new Map<string, MindMapNode>();
+  const childrenMap = new Map<string, string[]>();
+  const parentMap = new Map<string, string>();
+  const jumpsMap = new Map<string, Jump[]>();
+
+  const putNode = (n: MindMapNode) => {
+    nodes.set(n.id, n);
+    if (!childrenMap.has(n.id)) childrenMap.set(n.id, []);
+    if (!jumpsMap.has(n.id)) jumpsMap.set(n.id, []);
+  };
+  const connect = (p: string, c: string) => {
+    const list = childrenMap.get(p);
+    if (list && !list.includes(c)) list.push(c);
+    parentMap.set(c, p);
+  };
+  const addJump = (
+    fromId: string,
+    targetId: string,
+    relation: string,
+    style: "metric" | "schema",
+    edge: RawMapEdge,
+  ) => {
+    if (fromId === targetId) return;
+    const list = jumpsMap.get(fromId) ?? [];
+    if (!list.some((item) => item.targetId === targetId && item.relation === relation)) {
+      list.push({ targetId, relation, style, edge });
+      jumpsMap.set(fromId, list);
+    }
+  };
+
+  const root = base.nodes.get("root:gateway");
+  if (root) putNode({ ...root });
+
+  if (options.lens === "topology") {
+    const allObjects = [...base.nodes.values()].filter(
+      (n) => n.kind === "object" && objectPasses(n),
+    );
+    const objSet = new Set(allObjects.map((o) => o.id));
+    for (const o of allObjects) {
+      putNode({
+        ...o,
+        badge:
+          (o.sessionCount ?? 0) >= 2 && !o.candidate
+            ? `×${o.sessionCount} 会话`
+            : o.type_label ?? o.badge,
+      });
+    }
+    // Keep metrics subtree reachable under root for cross-dimension jumps & search
+    const metricsHub = base.nodes.get("hub:metrics");
+    if (metricsHub) {
+      putNode({ ...metricsHub });
+      const copySubtree = (pid: string) => {
+        for (const cid of base.childrenMap.get(pid) ?? []) {
+          const cn = base.nodes.get(cid);
+          if (!cn) continue;
+          putNode({ ...cn });
+          connect(pid, cid);
+          copySubtree(cid);
+        }
+      };
+      copySubtree("hub:metrics");
+    }
+
+    const childToParent = new Map<string, string>();
+    const hasCycle = (childId: string, candidateParentId: string): boolean => {
+      let cur: string | undefined = candidateParentId;
+      const seen = new Set<string>();
+      while (cur) {
+        if (cur === childId || seen.has(cur)) return true;
+        seen.add(cur);
+        cur = childToParent.get(cur);
+      }
+      return false;
+    };
+
+    for (const e of base.rawEdges) {
+      if (e.kind === "type_relation" || e.relation === "catalog_metric") continue;
+      if (!objSet.has(e.source) || !objSet.has(e.target) || e.source === e.target) continue;
+      if (!childToParent.has(e.source) && !hasCycle(e.source, e.target)) {
+        childToParent.set(e.source, e.target);
+      }
+    }
+
+    const parentHasChildren = new Set(childToParent.values());
+    const hierarchyRoots: string[] = [];
+    const standalones: string[] = [];
+    for (const o of allObjects) {
+      const parentId = childToParent.get(o.id);
+      if (parentId) {
+        connect(parentId, o.id);
+      } else if (parentHasChildren.has(o.id)) {
+        hierarchyRoots.push(o.id);
+      } else {
+        standalones.push(o.id);
+      }
+    }
+
+    putNode({
+      id: "hub:topology:hierarchy",
+      kind: "hub",
+      dimension: "object",
+      label: "资产拓扑归属",
+      badge: `${hierarchyRoots.length} 根`,
+      description: "按真实上级电网/厂站归属关系跨类型构建的层次树（已排除环路）。",
+    });
+    connect("root:gateway", "hub:topology:hierarchy");
+    for (const rid of hierarchyRoots) connect("hub:topology:hierarchy", rid);
+
+    putNode({
+      id: "hub:topology:standalone",
+      kind: "hub",
+      dimension: "object",
+      label: "独立观测实体",
+      badge: `${standalones.length}`,
+      description: "尚未解析出上下级关联边的已探索或候选业务对象。",
+    });
+    connect("root:gateway", "hub:topology:standalone");
+    for (const sid of standalones) connect("hub:topology:standalone", sid);
+
+    if (metricsHub) connect("root:gateway", "hub:metrics");
+
+    for (const [id, jumps] of base.jumpsMap) {
+      if (!nodes.has(id)) continue;
+      for (const j of jumps) {
+        if (!nodes.has(j.targetId)) continue;
+        if (childToParent.get(id) === j.targetId || childToParent.get(j.targetId) === id) continue;
+        addJump(id, j.targetId, j.relation, j.style, j.edge);
+      }
+    }
+    return { ...base, nodes, childrenMap, parentMap, jumpsMap };
+  }
+
+  // options.lens === "session"
+  const sessionLatestObs = new Map<string, string>();
+  const sessionMembers = new Map<string, MindMapNode[]>();
+  const catalogFallback: MindMapNode[] = [];
+
+  for (const n of base.nodes.values()) {
+    if (n.kind !== "object" && n.kind !== "metric") continue;
+    if (n.kind === "object" && !objectPasses(n)) continue;
+    const receipts = collectNodeReceipts(n);
+    const sessionReceipts = receipts.filter((r) => typeof r.thread_id === "string" && r.thread_id);
+    if (sessionReceipts.length === 0) {
+      catalogFallback.push(n);
+      continue;
+    }
+    for (const r of sessionReceipts) {
+      const tid = String(r.thread_id);
+      const obs = String(r.observed_at ?? "");
+      if (obs >= (sessionLatestObs.get(tid) ?? "")) {
+        sessionLatestObs.set(tid, obs);
+      }
+    }
+    const primaryTid = String(sessionReceipts[0].thread_id);
+    const list = sessionMembers.get(primaryTid) ?? [];
+    list.push(n);
+    sessionMembers.set(primaryTid, list);
+    for (let i = 1; i < sessionReceipts.length; i++) {
+      const otherTid = String(sessionReceipts[i].thread_id);
+      if (otherTid !== primaryTid && !sessionMembers.has(otherTid)) {
+        sessionMembers.set(otherTid, []);
+      }
+    }
+  }
+
+  const orderedSessionIds = [...sessionMembers.keys()].sort((a, b) =>
+    (sessionLatestObs.get(b) ?? "").localeCompare(sessionLatestObs.get(a) ?? ""),
+  );
+
+  for (const tid of orderedSessionIds) {
+    const members = sessionMembers.get(tid) ?? [];
+    const title = options.sessionTitles?.get(tid) || tid;
+    const groupId = `session:${tid}`;
+    putNode({
+      id: groupId,
+      kind: "session_group",
+      dimension: "object",
+      threadId: tid,
+      label: title,
+      code: tid,
+      badge: `${members.length}`,
+      description: `所属会话 ${tid} 中探索沉淀的实体与指标。`,
+    });
+    connect("root:gateway", groupId);
+    for (const member of members) {
+      const badge =
+        (member.sessionCount ?? 0) >= 2
+          ? `×${member.sessionCount} 会话`
+          : member.type_label ?? member.badge;
+      putNode({ ...member, badge });
+      connect(groupId, member.id);
+    }
+  }
+
+  // Wire secondary session jumps for multi-session hotspot nodes
+  for (const n of nodes.values()) {
+    if (n.kind !== "object" && n.kind !== "metric") continue;
+    const sids = base.nodeSessions.get(n.id) ?? [];
+    if (sids.length < 2) continue;
+    for (const tid of sids) {
+      const sid = `session:${tid}`;
+      if (nodes.has(sid) && parentMap.get(n.id) !== sid) {
+        const refEdge: RawMapEdge = {
+          id: `session-ref:${sid}:${n.id}`,
+          source: sid,
+          target: n.id,
+          relation: "跨会话引用",
+        };
+        addJump(sid, n.id, "跨会话引用", "schema", refEdge);
+        addJump(n.id, sid, "也出现于会话", "schema", refEdge);
+      }
+    }
+  }
+
+  // Keep object_types + non-session metrics grouped under a secondary collapsed catalog node
+  putNode({
+    id: "session:catalog",
+    kind: "hub",
+    dimension: "metric",
+    label: "网关公共目录字典",
+    badge: `${base.stats.objectTypeCount}类/${catalogFallback.length}项`,
+    description: "网关公开声明的对象类型骨架与尚未在会话中单独点名查询的指标定义。",
+  });
+  connect("root:gateway", "session:catalog");
+  for (const n of base.nodes.values()) {
+    if (n.kind === "object_type") {
+      putNode({ ...n });
+      connect("session:catalog", n.id);
+    }
+  }
+  for (const m of catalogFallback) {
+    putNode({ ...m });
+    connect("session:catalog", m.id);
+  }
+
+  for (const [id, jumps] of base.jumpsMap) {
+    if (!nodes.has(id)) continue;
+    for (const j of jumps) {
+      if (nodes.has(j.targetId)) addJump(id, j.targetId, j.relation, j.style, j.edge);
+    }
+  }
+  return { ...base, nodes, childrenMap, parentMap, jumpsMap };
+}
+
+export function computeEgoLayout(
+  base: MindMapIndex,
+  centerId: string,
+  hops: 1 | 2 = 1,
+): MindMapLayout {
+  let effectiveCenterId = base.nodes.has(centerId) ? centerId : "root:gateway";
+  if (effectiveCenterId === "root:gateway" || effectiveCenterId.startsWith("hub:")) {
+    const firstObj = [...base.nodes.values()].find((n) => n.kind === "object" && !n.candidate)
+      ?? [...base.nodes.values()].find((n) => n.kind === "object" || n.kind === "object_type");
+    if (firstObj) effectiveCenterId = firstObj.id;
+  }
+  const centerNode = base.nodes.get(effectiveCenterId);
+  if (!centerNode) {
+    return computeMindMapLayout(base, {
+      focusedId: "root:gateway",
+      manualCollapsed: new Set(),
+      manualExpanded: new Set(),
+    });
+  }
+
+  const placedNodes: PlacedNode[] = [];
+  const placedMap = new Map<string, PlacedNode>();
+  const hierarchyEdges: LayoutEdge[] = [];
+  const jumpEdges: LayoutEdge[] = [];
+  const jumpGroupLabels: { x: number; y: number; label: string }[] = [];
+
+  const cGeom = nodeGeometry(centerNode);
+  const centerPlaced: PlacedNode = {
+    id: centerNode.id,
+    node: centerNode,
+    x: 0,
+    y: 0,
+    ...cGeom,
+    depth: 1,
+    children: [],
+    expanded: true,
+    totalChildren: (base.childrenMap.get(centerNode.id) ?? []).length,
+    jumpCount: (base.jumpsMap.get(centerNode.id) ?? []).length,
+    onLineage: true,
+    isFocused: true,
+    isDirectChild: false,
+    isJump: false,
+  };
+  placedNodes.push(centerPlaced);
+  placedMap.set(centerPlaced.id, centerPlaced);
+
+  // Partition 1-hop neighbors into Upstream (left) vs Downstream (right)
+  const used = new Set<string>([effectiveCenterId]);
+  const leftIds: string[] = [];
+  const rightIds: string[] = [];
+
+  const treeParent = base.parentMap.get(effectiveCenterId);
+  if (treeParent && base.nodes.has(treeParent)) {
+    used.add(treeParent);
+    leftIds.push(treeParent);
+  }
+  for (const cid of base.childrenMap.get(effectiveCenterId) ?? []) {
+    if (!used.has(cid) && base.nodes.has(cid) && rightIds.length < MAX_VISIBLE_CHILDREN) {
+      used.add(cid);
+      rightIds.push(cid);
+    }
+  }
+  for (const j of base.jumpsMap.get(effectiveCenterId) ?? []) {
+    if (j.style === "metric") continue;
+    if (used.has(j.targetId) || !base.nodes.has(j.targetId)) continue;
+    used.add(j.targetId);
+    const isUpstream =
+      j.edge.source === effectiveCenterId ||
+      HIERARCHY_RELATION_RE.test(j.relation) ||
+      j.relation === "grid" ||
+      j.relation === "station";
+    if (isUpstream && leftIds.length < MAX_VISIBLE_CHILDREN) {
+      leftIds.push(j.targetId);
+    } else if (rightIds.length < MAX_VISIBLE_CHILDREN) {
+      rightIds.push(j.targetId);
+    }
+  }
+
+  interface WingItem {
+    id: string;
+    node: MindMapNode;
+    geom: ReturnType<typeof nodeGeometry>;
+    hop2: { id: string; node: MindMapNode; geom: ReturnType<typeof nodeGeometry> }[];
+  }
+
+  const collectHop2 = (nid: string): { id: string; node: MindMapNode; geom: ReturnType<typeof nodeGeometry> }[] => {
+    if (hops < 2) return [];
+    const out: { id: string; node: MindMapNode; geom: ReturnType<typeof nodeGeometry> }[] = [];
+    const candidates = [
+      ...(base.childrenMap.get(nid) ?? []),
+      ...(base.jumpsMap.get(nid) ?? []).filter((j) => j.style !== "metric").map((j) => j.targetId),
+    ];
+    for (const cid of candidates) {
+      if (used.has(cid) || out.length >= 3) continue;
+      const cn = base.nodes.get(cid);
+      if (!cn || cn.kind === "overflow") continue;
+      used.add(cid);
+      out.push({ id: cid, node: cn, geom: nodeGeometry(cn) });
+    }
+    return out;
+  };
+
+  const placeWing = (ids: string[], dir: -1 | 1): number => {
+    if (ids.length === 0) return cGeom.h / 2;
+    const items: WingItem[] = ids
+      .map((id) => {
+        const n = base.nodes.get(id);
+        return n ? { id, node: n, geom: nodeGeometry(n), hop2: collectHop2(id) } : null;
+      })
+      .filter((x): x is WingItem => x !== null);
+    if (items.length === 0) return cGeom.h / 2;
+
+    const col1MaxW = Math.max(...items.map((it) => it.geom.w));
+    const col1X = dir * (cGeom.w / 2 + 78 + col1MaxW / 2);
+    const hop2All = items.flatMap((it) => it.hop2);
+    const col2MaxW = hop2All.length > 0 ? Math.max(...hop2All.map((h) => h.geom.w)) : 0;
+    const col2X = dir * (Math.abs(col1X) + col1MaxW / 2 + 68 + col2MaxW / 2);
+
+    const rowH = (it: WingItem) =>
+      Math.max(
+        it.geom.h,
+        it.hop2.reduce((acc, h, idx) => acc + h.geom.h + (idx > 0 ? 14 : 0), 0),
+      );
+    const totalH = items.reduce((acc, it, idx) => acc + rowH(it) + (idx > 0 ? 22 : 0), 0);
+    let cursorY = -totalH / 2;
+    let maxBottom = cGeom.h / 2;
+
+    for (const it of items) {
+      const rh = rowH(it);
+      const y = cursorY + rh / 2;
+      const placed1: PlacedNode = {
+        id: it.id,
+        node: it.node,
+        x: col1X,
+        y,
+        ...it.geom,
+        depth: dir === -1 ? 0 : 2,
+        children: [],
+        expanded: it.hop2.length > 0,
+        totalChildren: it.hop2.length,
+        jumpCount: (base.jumpsMap.get(it.id) ?? []).length,
+        onLineage: true,
+        isFocused: false,
+        isDirectChild: dir === 1,
+        isJump: false,
+      };
+      placedNodes.push(placed1);
+      placedMap.set(placed1.id, placed1);
+      maxBottom = Math.max(maxBottom, y + rh / 2);
+
+      const x1 = dir === 1 ? centerPlaced.x + centerPlaced.w / 2 : centerPlaced.x - centerPlaced.w / 2;
+      const x2 = dir === 1 ? placed1.x - placed1.w / 2 : placed1.x + placed1.w / 2;
+      hierarchyEdges.push({
+        source: centerPlaced.id,
+        target: placed1.id,
+        dimension: it.node.dimension,
+        onLineage: true,
+        fromFocus: true,
+        path: buildHorizontalBezierPath(x1, centerPlaced.y, x2, placed1.y, dir),
+      });
+
+      if (it.hop2.length > 0) {
+        const subH = it.hop2.reduce((acc, h, idx) => acc + h.geom.h + (idx > 0 ? 14 : 0), 0);
+        let sy = y - subH / 2;
+        for (const h2 of it.hop2) {
+          const hy = sy + h2.geom.h / 2;
+          const placed2: PlacedNode = {
+            id: h2.id,
+            node: h2.node,
+            x: col2X,
+            y: hy,
+            ...h2.geom,
+            depth: dir === -1 ? 0 : 3,
+            children: [],
+            expanded: false,
+            totalChildren: 0,
+            jumpCount: 0,
+            onLineage: false,
+            isFocused: false,
+            isDirectChild: false,
+            isJump: false,
+          };
+          placedNodes.push(placed2);
+          placedMap.set(placed2.id, placed2);
+          const hx1 = dir === 1 ? placed1.x + placed1.w / 2 : placed1.x - placed1.w / 2;
+          const hx2 = dir === 1 ? placed2.x - placed2.w / 2 : placed2.x + placed2.w / 2;
+          hierarchyEdges.push({
+            source: placed1.id,
+            target: placed2.id,
+            dimension: h2.node.dimension,
+            onLineage: false,
+            fromFocus: false,
+            path: buildHorizontalBezierPath(hx1, placed1.y, hx2, placed2.y, dir),
+          });
+          sy += h2.geom.h + 14;
+        }
+      }
+      cursorY += rh + 22;
+    }
+    return maxBottom;
+  };
+
+  const leftBottom = placeWing(leftIds, -1);
+  const rightBottom = placeWing(rightIds, 1);
+
+  const wing = measureFocusedJumpWing(base, effectiveCenterId);
+  if (wing.visibleJumps.length > 0) {
+    const shelfTop = Math.max(cGeom.h / 2, leftBottom, rightBottom) + 32;
+    appendFocusedJumpShelf(
+      wing,
+      centerPlaced,
+      shelfTop,
+      placedNodes,
+      placedMap,
+      jumpEdges,
+      jumpGroupLabels,
+    );
+  }
+
+  return {
+    placedNodes,
+    placedMap,
+    hierarchyEdges,
+    jumpEdges,
+    jumpGroupLabels,
+    focusChain: [effectiveCenterId],
+  };
+}
+
+export function findRelationPaths(
+  base: MindMapIndex,
+  fromId: string,
+  toId: string,
+  maxHops = 4,
+): RelationPathResult | null {
+  if (!fromId || !toId || fromId === toId) return null;
+  if (!base.nodes.has(fromId) || !base.nodes.has(toId)) return null;
+
+  interface AdjStep {
+    nextId: string;
+    step: RelationPathStep;
+  }
+  const adj = new Map<string, AdjStep[]>();
+  const addUndirected = (
+    a: string,
+    b: string,
+    relation: string,
+    edgeKind: RelationPathStep["edgeKind"],
+    field?: string,
+    table?: string,
+  ) => {
+    if (a === b || !base.nodes.has(a) || !base.nodes.has(b)) return;
+    const listA = adj.get(a) ?? [];
+    if (!listA.some((x) => x.nextId === b && x.step.relation === relation)) {
+      listA.push({
+        nextId: b,
+        step: { fromId: a, toId: b, relation, field, table, direction: "out", edgeKind },
+      });
+      adj.set(a, listA);
+    }
+    const listB = adj.get(b) ?? [];
+    if (!listB.some((x) => x.nextId === a && x.step.relation === relation)) {
+      listB.push({
+        nextId: a,
+        step: { fromId: b, toId: a, relation, field, table, direction: "in", edgeKind },
+      });
+      adj.set(b, listB);
+    }
+  };
+
+  for (const e of base.rawEdges) {
+    const kind = e.kind === "type_relation" ? "type_relation" : "instance";
+    addUndirected(e.source, e.target, e.relation, kind, e.field, e.table);
+  }
+  for (const [mGroupId, oTypeId] of base.metricGroupToObjectType) {
+    addUndirected(mGroupId, oTypeId, "适用对象类型", "metric_map");
+  }
+  for (const [oTypeId, objIds] of base.objectTypeToObjects) {
+    for (const oid of objIds) {
+      addUndirected(oid, oTypeId, "归属类型", "type_membership");
+    }
+  }
+  for (const [id, node] of base.nodes) {
+    if (node.kind === "metric" && node.applicableObjectTypeId) {
+      addUndirected(id, node.applicableObjectTypeId, "适用对象类型", "metric_map");
+    }
+  }
+
+  const visited = new Set<string>([fromId]);
+  const queue: { id: string; nodeIds: string[]; steps: RelationPathStep[] }[] = [
+    { id: fromId, nodeIds: [fromId], steps: [] },
+  ];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.steps.length >= maxHops) continue;
+    const neighbors = [...(adj.get(cur.id) ?? [])].sort((a, b) => {
+      const rank = (k: RelationPathStep["edgeKind"]) =>
+        k === "type_relation" || k === "instance" ? 0 : k === "metric_map" ? 1 : 2;
+      return rank(a.step.edgeKind) - rank(b.step.edgeKind);
+    });
+    for (const edge of neighbors) {
+      if (visited.has(edge.nextId)) continue;
+      const nextNodes = [...cur.nodeIds, edge.nextId];
+      const nextSteps = [...cur.steps, edge.step];
+      if (edge.nextId === toId) {
+        return { nodeIds: nextNodes, steps: nextSteps };
+      }
+      visited.add(edge.nextId);
+      queue.push({ id: edge.nextId, nodeIds: nextNodes, steps: nextSteps });
+    }
+  }
+  return null;
+}
+
+export function buildDrillPrompt(
+  index: MindMapIndex,
+  action:
+    | { kind: "explore_catalog" }
+    | { kind: "search_type"; node: MindMapNode }
+    | { kind: "verify_object"; node: MindMapNode }
+    | { kind: "drill_relation"; node: MindMapNode; relation?: string; targetLabel?: string }
+    | { kind: "list_metrics"; node: MindMapNode }
+    | { kind: "query_metric"; metric: MindMapNode; object?: MindMapNode }
+    | { kind: "query_path"; from: MindMapNode; to: MindMapNode; path: RelationPathResult }
+    | { kind: "basket"; basketNodes: MindMapNode[] },
+): string {
+  switch (action.kind) {
+    case "explore_catalog":
+      return "请先探索当前数据网关的对象目录与量测指标目录，列出可用的业务对象类型及可查询指标分类。";
+    case "search_type": {
+      const n = action.node;
+      const table = typeof n.source_table === "string" ? `（源表 ${n.source_table}）` : "";
+      return `请在当前数据网关中检索对象类型「${n.label}」（object_type=${n.typeCode || n.code || n.label}）${table}的代表对象与核心属性，返回前 10 条。`;
+    }
+    case "verify_object": {
+      const n = action.node;
+      return `请读取业务对象「${n.label}」（object_type=${n.typeCode || n.identity?.[1] || ""}，object_id=${n.code || n.identity?.[2] || ""}）的完整详情、属性及关联对象。`;
+    }
+    case "drill_relation": {
+      const n = action.node;
+      const relPart = action.relation
+        ? `沿关联关系「${action.relation}」${action.targetLabel ? `（目标：${action.targetLabel}）` : ""}`
+        : "全部已关联设备与上下级对象";
+      return `请围绕业务对象「${n.label}」（object_type=${n.typeCode || ""}，object_id=${n.code || ""}）查询${relPart}。`;
+    }
+    case "list_metrics": {
+      const n = action.node;
+      return `请列出业务对象「${n.label}」（object_type=${n.typeCode || ""}，object_id=${n.code || ""}）可查询的全部量测指标与计量单位。`;
+    }
+    case "query_metric": {
+      const m = action.metric;
+      const unitPart = m.unit ? `（单位 ${m.unit}）` : "";
+      if (action.object) {
+        const o = action.object;
+        return `请查询业务对象「${o.label}」（object_type=${o.typeCode || ""}，object_id=${o.code || ""}）的指标「${m.label}」（measurement_id=${m.code || m.identity?.[2] || ""}）${unitPart}，时间范围：<请补充开始至结束时间，例如最近7天>。`;
+      }
+      return `请确认指标「${m.label}」（measurement_object_type=${m.typeCode || ""}，measurement_id=${m.code || m.identity?.[2] || ""}）${unitPart}的适用对象范围，并提示我补充目标对象与时间范围。`;
+    }
+    case "query_path": {
+      const hopsText = action.path.steps
+        .map((s) => {
+          const fromLabel = index.nodes.get(s.fromId)?.label ?? s.fromId;
+          const toLabel = index.nodes.get(s.toId)?.label ?? s.toId;
+          const field = s.field ? ` (${s.field})` : "";
+          return `${fromLabel} --[${s.relation}${field}]--> ${toLabel}`;
+        })
+        .join(" ； ");
+      return `请按已发现关联路径「${action.from.label} → ${action.to.label}」（${hopsText}）核查两者的源表关联与实际数据样本。`;
+    }
+    case "basket": {
+      const items = action.basketNodes.map(
+        (n) => `${n.label}(${[n.typeCode, n.code].filter(Boolean).join(":") || n.kind})`,
+      );
+      return `请围绕以下已选网关目录节点进行关联核查与对比分析：${items.join("、")}。`;
+    }
+  }
 }

@@ -1185,28 +1185,64 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       work={((snapshot.toDocument().works??[]) as Record<string,unknown>[]).find(work=>work.work_id===selectedWork?.workId)}
       workId={selectedWork?.workId} labels={attemptLabels} onLocate={locateContextInstruction}/>
     : undefined
-  const pendingMapLocateKey=`${namespace}.gateway-map.locate:${currentId}`
+  const [injectedDraft, setInjectedDraft] = useState<{ text: string; nonce: number } | undefined>()
+  const draftNonceRef = useRef(0)
+  const pendingMapHandoffKey=`${namespace}.gateway-map.handoff:${currentId}`
   const sessionTitles=useMemo(()=>new Map((sessions?.threads??[]).map(item=>[item.threadId,sessionName(item)])),[sessions?.threads])
   useEffect(()=>{
+    if(currentId==='new')return
+    try{
+      const raw=sessionStorage.getItem(pendingMapHandoffKey)
+      if(!raw)return
+      const parsed=JSON.parse(raw) as {attemptId?:string;keepGatewayMap?:boolean}
+      if(!parsed||typeof parsed!=='object')return
+      if(parsed.keepGatewayMap){
+        markManualView()
+        setResourceView('gateway-map')
+        setProductsOpen(true)
+        if(parsed.attemptId){
+          sessionStorage.setItem(pendingMapHandoffKey,JSON.stringify({attemptId:parsed.attemptId}))
+        }else{
+          sessionStorage.removeItem(pendingMapHandoffKey)
+        }
+      }
+    }catch{/* Keep handoff best-effort. */}
+  },[currentId,pendingMapHandoffKey])
+  useEffect(()=>{
     if(currentId==='new'||!snapshot||!store.conversationHistoryReady)return
-    let pendingAttempt:string|null=null
-    try{pendingAttempt=sessionStorage.getItem(pendingMapLocateKey)}catch{return}
-    if(!pendingAttempt)return
-    try{sessionStorage.removeItem(pendingMapLocateKey)}catch{/* Keep instruction location best-effort. */}
-    void locateInstruction(pendingAttempt,true)
-  },[currentId,snapshot,store.conversationHistoryReady,pendingMapLocateKey])
+    try{
+      const raw=sessionStorage.getItem(pendingMapHandoffKey)
+      if(!raw)return
+      const parsed=JSON.parse(raw) as {attemptId?:string}
+      sessionStorage.removeItem(pendingMapHandoffKey)
+      if(typeof parsed?.attemptId==='string'&&parsed.attemptId){
+        void locateInstruction(parsed.attemptId,true)
+      }
+    }catch{/* Keep instruction location best-effort. */}
+  },[currentId,snapshot,store.conversationHistoryReady,pendingMapHandoffKey])
   const openGatewayMapSession=useCallback((targetThread:string,targetAttempt?:string)=>{
     if(targetThread===currentId){
+      markManualView()
+      setResourceView('gateway-map')
+      setProductsOpen(true)
       if(targetAttempt)void locateInstruction(targetAttempt,true)
       return
     }
-    if(targetAttempt){
-      try{sessionStorage.setItem(`${namespace}.gateway-map.locate:${targetThread}`,targetAttempt)}catch{/* Navigation still proceeds if storage is unavailable. */}
-    }
+    try{
+      sessionStorage.setItem(`${namespace}.gateway-map.handoff:${targetThread}`,JSON.stringify({
+        ...(targetAttempt?{attemptId:targetAttempt}:{}),
+        keepGatewayMap:true,
+      }))
+    }catch{/* Navigation still proceeds if storage is unavailable. */}
     navigateSession(targetThread)
   },[currentId,namespace])
+  const draftFromGatewayMap=useCallback((promptText:string)=>{
+    const trimmed=promptText.trim()
+    if(!trimmed)return
+    setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
+  },[])
   const contextViews=contextPanel?[
-    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession}/>:null},
+    {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession} onDraftPrompt={draftFromGatewayMap}/>:null},
     {id:'instruction-context',label:'上下文',content:<>{contextPanel}<details className="context-input-group"><summary>任务上下文</summary>{taskContextPanel}</details></>,description:'查看模型请求的输入和任务状态。'},
   ]:[]
   return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"
@@ -1310,7 +1346,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined}
       inputCatalog={inputCatalog} inputCatalogLoading={catalogLoading} onRefreshInputCatalog={()=>setCatalogReload(value=>value+1)} inputControlsDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy}
       welcomeGateway={sharedNavigation?sharedNavigation.gateway:welcomeGateway}
-      sendLabel={viewingLegacy?'确认原保存请求':nativeChat?(pendingMessage||missionPending)?'重试发送':'发送':pendingMessage ? '重试保存' : '保存任务'} initialText={missionPending?.text??initialText} onDraftChange={onDraftChange}
+      sendLabel={viewingLegacy?'确认原保存请求':nativeChat?(pendingMessage||missionPending)?'重试发送':'发送':pendingMessage ? '重试保存' : '保存任务'} initialText={missionPending?.text??initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange}
       storageKey={liveConversation?`${key}.conversation`:`${key}.${selected}`} disabled={((recovery||viewingLegacy) && !pendingMessage) || (nativeChat&&!conversationExecutionAvailable&&!pendingMessage) || busy || uploadBusy || (!snapshot && !professional) || ((!nativeChat||!pendingMessage)&&!concurrentSend&&(!!currentAttempt||active)) || (!!pendingCommand && !pendingMessage) || projection.connection !== 'live'} lockDraft={!!pendingMessage||!!missionPending}
       allowConcurrentSend={queueAvailable}
       transcriptStatus={debugActivity?.thread===currentId&&<section ref={debugCard} className="thread-debug-status" aria-label="Debug 调查" role="status">

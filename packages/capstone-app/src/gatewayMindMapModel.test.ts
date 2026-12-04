@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   type RawMapGraph,
+  buildDrillPrompt,
   buildMindMapIndex,
   collectNodeReceipts,
   computeAnchoredPan,
+  computeEgoLayout,
   computeFocusCamera,
   computeMindMapLayout,
   computePreservedZoomPan,
+  findRelationPaths,
   getGatewayMapScopeState,
   measureLabelUnits,
+  projectMindMapLens,
   resetGatewayMapScopesForTest,
   resolveGatewayMapScopeKey,
   searchMindMapNodes,
@@ -431,5 +435,170 @@ describe('deterministic presentation', () => {
     const placed = layout.placedMap.get("ot-1")!;
     const screenY = 300 + preservedPan.y + placed.y * 1.8;
     expect(screenY + (placed.h * 1.8) / 2).toBeLessThanOrEqual(600 - 220 - 16);
+  });
+
+  it("groups large multi-unit metrics under metric_unit_group and keeps small groups flat", () => {
+    const manyMetrics = Array.from({ length: 12 }, (_, i) => ({
+      id: `m-big-${i}`,
+      kind: "metric",
+      label: `电压量测 ${i}`,
+      identity: ["local", "0101", `m_${i}`],
+      unit: i < 7 ? "kV" : "MW",
+    }));
+    const fewMetrics = Array.from({ length: 4 }, (_, i) => ({
+      id: `m-small-${i}`,
+      kind: "metric",
+      label: `小型量测 ${i}`,
+      identity: ["local", "0160", `s_${i}`],
+      unit: i % 2 === 0 ? "Hz" : "%",
+    }));
+    const index = buildMindMapIndex({
+      nodes: [...manyMetrics, ...fewMetrics],
+      edges: [],
+    });
+
+    const bigChildren = index.childrenMap.get("group:metric:0101") ?? [];
+    expect(bigChildren.map((id) => index.nodes.get(id)?.kind)).toEqual([
+      "metric_unit_group",
+      "metric_unit_group",
+    ]);
+    expect(index.nodes.get("unit:0101:kV")?.badge).toBe("7");
+    expect(index.nodes.get("unit:0101:MW")?.badge).toBe("5");
+    expect(index.childrenMap.get("unit:0101:kV")?.length).toBe(7);
+
+    const smallChildren = index.childrenMap.get("group:metric:0160") ?? [];
+    expect(smallChildren.every((id) => index.nodes.get(id)?.kind === "metric")).toBe(true);
+    expect(smallChildren.length).toBe(4);
+  });
+
+  it("projects topology and session lenses, builds 2-hop ego plex, and finds shortest relation paths", () => {
+    const graph: RawMapGraph = {
+      nodes: [
+        {
+          id: "ot-plant",
+          kind: "object_type",
+          label: "电厂",
+          identity: ["local", "plant"],
+          source_table: "tb_plant",
+        },
+        {
+          id: "ot-unit",
+          kind: "object_type",
+          label: "发电机组",
+          identity: ["local", "unit"],
+          source_table: "tb_unit",
+        },
+        {
+          id: "mt-0111",
+          kind: "metric_type",
+          label: "电厂量测",
+          identity: ["local", "0111"],
+          source_table: "tb_plant",
+        },
+        {
+          id: "m-p",
+          kind: "metric",
+          label: "有功出力",
+          identity: ["local", "0111", "p"],
+          unit: "MW",
+        },
+        {
+          id: "obj-p1",
+          kind: "object",
+          label: "张河湾电厂",
+          type_label: "电厂",
+          identity: ["local", "plant", "p1"],
+          source_receipts: [
+            { tool: "get", tool_call_id: "c1", observed_at: "2026-12-01T10:00:00Z", thread_id: "thr-A" },
+            { tool: "get", tool_call_id: "c2", observed_at: "2026-12-02T10:00:00Z", thread_id: "thr-B" },
+          ],
+        },
+        {
+          id: "obj-u1",
+          kind: "object",
+          label: "1#机组",
+          type_label: "发电机组",
+          identity: ["local", "unit", "u1"],
+          candidate: true,
+          source_receipt: { tool: "find", tool_call_id: "c3", observed_at: "2026-12-02T11:00:00Z", thread_id: "thr-A" },
+        },
+      ],
+      edges: [
+        {
+          id: "e-tr",
+          source: "ot-unit",
+          target: "ot-plant",
+          relation: "所属电厂",
+          kind: "type_relation",
+          field: "plant_id",
+        },
+        {
+          id: "e-inst",
+          source: "obj-u1",
+          target: "obj-p1",
+          relation: "所属电厂",
+          kind: "belongs_to",
+        },
+      ],
+    };
+
+    const base = buildMindMapIndex(graph);
+    expect(base.stats.hotspotCount).toBe(1);
+    expect(base.nodes.get("obj-p1")?.sessionCount).toBe(2);
+
+    const topoIndex = projectMindMapLens(base, { lens: "topology" });
+    expect(topoIndex.childrenMap.get("obj-p1")).toContain("obj-u1");
+
+    const sessionIndex = projectMindMapLens(base, {
+      lens: "session",
+      sessionTitles: new Map([["thr-A", "华北电源排查"]]),
+    });
+    const sessionGroup = sessionIndex.nodes.get("session:thr-A");
+    expect(sessionGroup?.label).toBe("华北电源排查");
+    expect(sessionIndex.childrenMap.get("session:thr-B")).toContain("obj-p1");
+    expect(sessionIndex.childrenMap.get("session:thr-A")).toContain("obj-u1");
+    expect(
+      sessionIndex.jumpsMap.get("session:thr-A")?.some((j) => j.targetId === "obj-p1"),
+    ).toBe(true);
+
+    const hotspotCatalog = projectMindMapLens(base, { lens: "catalog", filterMode: "hotspot" });
+    expect(hotspotCatalog.nodes.has("obj-p1")).toBe(true);
+    expect(hotspotCatalog.nodes.has("obj-u1")).toBe(false);
+
+    const ego2 = computeEgoLayout(base, "obj-p1", 2);
+    expect(ego2.placedMap.has("obj-p1")).toBe(true);
+    expect(ego2.placedMap.has("obj-u1")).toBe(true);
+    expect(ego2.jumpEdges.length + ego2.hierarchyEdges.length).toBeGreaterThanOrEqual(1);
+
+    const path = findRelationPaths(base, "obj-u1", "m-p", 4);
+    expect(path).not.toBeNull();
+    expect(path!.steps.length).toBeGreaterThanOrEqual(2);
+    expect(path!.nodeIds[0]).toBe("obj-u1");
+    expect(path!.nodeIds.at(-1)).toBe("m-p");
+    expect(findRelationPaths(base, "obj-u1", "missing", 4)).toBeNull();
+
+    const metricPrompt = buildDrillPrompt(base, {
+      kind: "query_metric",
+      metric: base.nodes.get("m-p")!,
+      object: base.nodes.get("obj-p1")!,
+    });
+    expect(metricPrompt).toContain("张河湾电厂");
+    expect(metricPrompt).toContain("有功出力");
+
+    const pathPrompt = buildDrillPrompt(base, {
+      kind: "query_path",
+      from: base.nodes.get("obj-u1")!,
+      to: base.nodes.get("m-p")!,
+      path: path!,
+    });
+    expect(pathPrompt).toContain("1#机组");
+    expect(pathPrompt).toContain("有功出力");
+
+    const basketPrompt = buildDrillPrompt(base, {
+      kind: "basket",
+      basketNodes: [base.nodes.get("obj-p1")!, base.nodes.get("obj-u1")!],
+    });
+    expect(basketPrompt).toContain("张河湾电厂");
+    expect(basketPrompt).toContain("1#机组");
   });
 })
