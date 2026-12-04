@@ -98,7 +98,7 @@ jobs:
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_gateway_discovery_map.py packages/capstone-agent/tests/test_grid_source_http.py
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
-          npm test --prefix packages/capstone-app -- src/GatewayMap.test.tsx src/threadHttpTransport.test.ts
+          npm test --prefix packages/capstone-app -- src/GatewayMap.test.tsx src/gatewayMindMapModel.test.ts src/threadHttpTransport.test.ts
           npm test --prefix packages/capstone-app -- src/ThreadWorkExecution.test.tsx -t 'opens one inspector'
       - name: Verify packaged research resources
         if: steps.scope.outputs.gate == 'research-resource-packaging'

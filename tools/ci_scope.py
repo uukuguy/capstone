@@ -982,6 +982,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
           ('data_gateway_relay', 'general_pi_server', 'grid_source_http')),
         *(f'packages/capstone-app/src/{name}' for name in
           ('GatewayMap.tsx', 'GatewayMap.test.tsx', 'gatewayMap.css', 'ThreadWorkAdapter.tsx',
+           'gatewayMindMapModel.ts', 'gatewayMindMapModel.test.ts', 'GatewayMapInspector.tsx',
            'threadHttpTransport.ts', 'ThreadWorkExecution.test.tsx')),
     }
     if map_owner in paths and all(path in map_scope or path.startswith('docs/') for path in paths):
