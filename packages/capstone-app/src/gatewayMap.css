@@ -171,3 +171,41 @@
   stroke: #afa587;
   stroke-dasharray: 4 3;
 }
+.mm-node-icon {
+  color: #426654;
+  stroke-width: 1.7;
+  pointer-events: none;
+}
+.mm-node-root .mm-node-icon {
+  color: #fffef9;
+}
+.mm-node-metric .mm-node-icon,
+.mm-node-metric_group .mm-node-icon {
+  color: #345678;
+}
+.mm-node-badge {
+  font-size: 9px !important;
+  fill: #425e52 !important;
+}
+.mm-parent-port {
+  fill: #fffef9;
+  stroke: #789487;
+  stroke-width: 1.5;
+}
+.mm-jump-port {
+  fill: #3d6793;
+}
+.mm-wing-label {
+  font-size: 11px;
+  fill: #405f7a;
+  font-weight: 600;
+}
+.mm-stage {
+  background-color: #f6f5ef;
+  background-image:
+    radial-gradient(#d8ded5 1px, transparent 1px),
+    radial-gradient(circle at 50% 45%, #fffef9, #f6f5ef 72%);
+  background-size:
+    20px 20px,
+    100% 100%;
+}

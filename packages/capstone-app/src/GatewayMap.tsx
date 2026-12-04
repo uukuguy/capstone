@@ -1,3 +1,4 @@
+import { Database, FolderTree, Activity, Boxes, CircleDot } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HttpThreadTransport } from "./threadHttpTransport";
 import {
@@ -162,6 +163,12 @@ export default function GatewayMap({
     }
   }
   function select(id: string) {
+    if (id.startsWith("overflow:jumps:")) {
+      setFocus(id.slice("overflow:jumps:".length));
+      setFilterFocus(false);
+      setOpen(true);
+      return;
+    }
     if (id.startsWith("overflow:")) {
       setFocus(id.slice(9));
       setFilterFocus(true);
@@ -261,6 +268,25 @@ export default function GatewayMap({
             {layout.jumpEdges.map((e) => (
               <path key={e.target} className="mm-edge mm-jump" d={e.path} />
             ))}
+            {layout.jumpEdges.length > 0 &&
+              (() => {
+                const first = layout.placedMap.get(layout.jumpEdges[0].target);
+                return first ? (
+                  <text
+                    className="mm-wing-label"
+                    x={first.x}
+                    y={first.y - first.h / 2 - 12}
+                    textAnchor="middle"
+                  >
+                    关联目录
+                  </text>
+                ) : null;
+              })()}
+            {layout.jumpGroupLabels.map((label, i) => (
+              <text className="mm-wing-label" key={i} x={label.x} y={label.y}>
+                {label.label}
+              </text>
+            ))}
             {layout.placedNodes.map((p) => (
               <g
                 key={p.id}
@@ -295,11 +321,77 @@ export default function GatewayMap({
                   y={-p.h / 2}
                   width={p.w}
                   height={p.h}
-                  rx="18"
+                  rx={
+                    p.node.kind === "root"
+                      ? 12
+                      : p.node.kind === "hub"
+                        ? 10
+                        : ["object_type", "metric_group"].includes(p.node.kind)
+                          ? 9
+                          : 18
+                  }
                 />
-                <text textAnchor="middle" dominantBaseline="central">
-                  {p.node.label}
+                {p.node.kind !== "overflow" &&
+                  (() => {
+                    const Icon =
+                      p.node.kind === "root"
+                        ? Database
+                        : p.node.kind === "hub"
+                          ? FolderTree
+                          : p.node.kind === "metric" ||
+                              p.node.kind === "metric_group"
+                            ? Activity
+                            : p.node.kind === "object_type"
+                              ? Boxes
+                              : CircleDot;
+                    return (
+                      <Icon
+                        className="mm-node-icon"
+                        x={-p.w / 2 + 12}
+                        y={-7}
+                        width={14}
+                        height={14}
+                        aria-hidden="true"
+                      />
+                    );
+                  })()}
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  className="mm-node-label"
+                >
+                  {p.node.label.length > 13
+                    ? `${p.node.label.slice(0, 12)}…`
+                    : p.node.label}
                 </text>
+                {p.node.unit && (
+                  <text
+                    className="mm-node-badge"
+                    x={p.w / 2 - 10}
+                    y={-p.h / 2 + 10}
+                    textAnchor="end"
+                  >
+                    {p.node.unit}
+                  </text>
+                )}
+                {p.node.kind === "object_type" && p.totalChildren === 0 && (
+                  <text
+                    className="mm-node-badge"
+                    x={p.w / 2 - 8}
+                    y={p.h / 2 - 4}
+                    textAnchor="end"
+                  >
+                    目录定义
+                  </text>
+                )}
+                {p.depth > 0 && (
+                  <circle
+                    className="mm-parent-port"
+                    cx={-p.w / 2}
+                    cy="0"
+                    r="4"
+                  />
+                )}
                 <title>{p.node.label}</title>
                 {p.totalChildren > 0 && (
                   <g
@@ -336,7 +428,7 @@ export default function GatewayMap({
                     textAnchor="middle"
                     y={p.h / 2 + 14}
                   >
-                    ◦ {p.jumpCount}
+                    <tspan className="mm-jump-port">●</tspan> {p.jumpCount}
                   </text>
                 )}
               </g>

@@ -142,3 +142,39 @@ it("clears the previous partition before a failed read", async () => {
   expect(await screen.findByText(/暂时无法读取/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "旧分区对象" })).toBeNull();
 });
+it("opens all jump links from the wing overflow", async () => {
+  const nodes = [
+    { id: "o", label: "对象", kind: "object", identity: ["src", "type", "o"] },
+    ...Array.from({ length: 7 }, (_, i) => ({
+      id: `m${i}`,
+      label: `指标${i}`,
+      kind: "metric",
+      identity: ["src", "type", `${i}`],
+    })),
+  ];
+  const edges = nodes
+    .slice(1)
+    .map((n) => ({
+      id: `e${n.id}`,
+      source: "o",
+      target: n.id,
+      relation: "catalog_metric",
+    }));
+  render(
+    <GatewayMap
+      transport={
+        {
+          gatewayMapPage: vi
+            .fn()
+            .mockResolvedValue({ nodes, edges, next_after: null }),
+        } as unknown as HttpThreadTransport
+      }
+      thread="thr"
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "业务对象目录" }));
+  fireEvent.click(screen.getByRole("button", { name: "type" }));
+  fireEvent.click(screen.getByRole("button", { name: "对象" }));
+  fireEvent.click(screen.getByRole("button", { name: "+2 更多…" }));
+  expect(screen.getByRole("button", { name: "指标6" })).toBeTruthy();
+});
