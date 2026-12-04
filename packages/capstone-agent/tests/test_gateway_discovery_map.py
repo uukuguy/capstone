@@ -63,3 +63,17 @@ def test_catalog_attributes_and_sparse_merge(tmp_path):
     assert node['attributes'] == {'value': 42}
     assert node['type_label'] == 'A'
     assert node['source_receipt'] == receipt2
+
+
+def test_repeated_rows_keep_metadata_and_bound_attributes():
+    ref = {'source_instance': 'src', 'object_type': 'a', 'object_id': '1'}
+    attrs = {f'k{i}': i for i in range(20)}
+    attrs['huge'] = 10 ** 400
+    rich = {'object_ref': ref, 'name': 'One', 'object_type_label': 'Type', 'attributes': attrs}
+    sparse = {'object_ref': ref, 'name': 'One'}
+    facts = directory_facts({'status': 'ok', 'data': {'objects': [rich, sparse]}})
+    node = facts['nodes'][0]
+    assert node['type_label'] == 'Type'
+    assert len(node['attributes']) == 12
+    huge = directory_facts({'status': 'ok', 'data': {'object': {**rich, 'attributes': {'huge': 10 ** 400}}}})
+    assert huge['nodes'][0]['attributes']['huge'] == 10 ** 400

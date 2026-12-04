@@ -26,7 +26,7 @@ def _scalar_attributes(*sources):
             key = _text(key, 64)
             if not key or key in _RESERVED or key in result:
                 continue
-            if type(value) is bool or (type(value) in (int, float) and math.isfinite(value)):
+            if type(value) is bool or type(value) is int or (type(value) is float and math.isfinite(value)):
                 result[key] = value
             elif isinstance(value, str) and _text(value, 160):
                 result[key] = _text(value, 160)
@@ -62,8 +62,9 @@ def directory_facts(content):
         if not all(_text(part) for part in (*identity, label)):
             return None
         key = _identifier([kind, *identity])
-        nodes[key] = {'id': key, 'kind': kind, 'label': label, 'identity': list(identity),
-                      **{k: v for k, v in metadata.items() if _text(v) or (k == 'attributes' and isinstance(v, dict) and v)}}
+        incoming = {'id': key, 'kind': kind, 'label': label, 'identity': list(identity),
+                    **{k: v for k, v in metadata.items() if _text(v) or (k == 'attributes' and isinstance(v, dict) and v)}}
+        nodes[key] = _merge_document(nodes[key], incoming) if key in nodes else incoming
         return key
 
     def obj(row):
@@ -166,6 +167,7 @@ class GatewayMapStore:
         scope = (workspace, binding['connection_id'], binding['instance_id'])
         provenance = {key: receipt[key] for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')}
         with closing(self._connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
             for category, items in facts.items():
                 for item in items:
                     incoming = {**item, 'source_receipt': provenance}
