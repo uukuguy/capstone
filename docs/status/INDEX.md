@@ -1,3 +1,5 @@
+2026-12-04 网关切片视图 V2、自动目录刷新与轻量 BM25F 工具发现经 PR #577 合入 dev，见[版本台账](VERSION-CONTROL.md)和[盲测报告](../reports/2026-12-04-slice-view-exploitation-ab-validation.md)。
+
 2026-12-02 数据探索模板已合入 dev，见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-11-30 local-dev 的后端与 App 来源、镜像及 Mission 重建回读结果见[环境台账](VERSION-CONTROL.md#环境台账)。
@@ -978,6 +980,7 @@ dev默认开发集成主线和main发布主线均启用轻量保护：PR与两�
 | `2026-09-22-capstone-opensource-research.md` | 企业业务 API/framework 的历史选型研究；HTTP 测试实验已完成，其他候选仍待独立决策。 |
 | `capstone-scope-cleanup-backlog.md` | 超纲实现清理候选、实际位置与风险；静态产物缺口已由7e9b10c补齐，当前不执行删除。 |
 | `2026-10-01-capstone-m5-verification.md` | M5 provider-free 双 Authority 验证、完整 release 门禁与 clean-wheel 工件闭包。 |
+| `2026-10-29-lightweight-rerun.md` | 2026-10-29 轻量执行复测历史记录；后续结果见主路径诊断报告。 |
 
 ## External execution anchors
 

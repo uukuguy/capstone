@@ -1384,7 +1384,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 数据网关探索导图 | PR #575 合入，工作台右栏支持跨会话网关全景 | local-dev 两个会话刷新后均读到 10 个节点和 5 条关系 |
+| dev | 网关切片视图 V2 与轻量工具发现 | PR #577 合入 24c06fff（产品源码 a7665ee5），local-dev 五组盲测与数据导图均已就绪 | 保持 dev 控制同步；按需推进调度监管分支或数据导图跨会话增量设计 |
 
 ## 功能包前沿
 
@@ -1491,6 +1491,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| slice-view-v2-merge-20261204 | PR #577 合入网关切片视图 V2、自动目录刷新与轻量 BM25F 发现 |
 | gateway-map-app | local-dev 数据导图前端及实时查询验收 |
 | independent-debug-merge-20261126 | PR273 合入独立 Debug 调查 |
 | debug-stage-findings-merge-20261126 | PR275 合入 Debug 阶段结论和现场快照 |
@@ -1796,6 +1797,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | local-demo-defaults-20261203 | c6cff120 | main | 数据探索收口与演示重建修复 | PR #571 macOS 通过，local-demo 后端运行 | 重建保留会话置顶状态，按仓库提交核对 App；默认网关已连接。[运行手册](../RUNBOOK.md) | local-dev |
 | gateway-map-backend | 20f134d3 | main | 数据导图 · local-dev 后端 | API 与三 Worker 就绪，真实目录回执已保存 | 按工作空间、连接及实例保存节点、关系与来源。[设计](../superpowers/specs/2026-12-03-gateway-exploration-map.md) | local-dev |
 | gateway-map-app | df0e987d | main | 数据导图 · local-dev 工作台 | 跨会话和刷新读回通过 | 无限画布展示目录关系，点击节点查看来源。[PR #575](https://github.com/uukuguy/capstone/pull/575) | local-dev |
+| slice-view-v2-source-20261204 | a7665ee5 | main | 切片视图 V2 · 产品源码修订 | local-dev 重建与五组全空白盲测通过 | 渐进目录透传已验证视图覆盖并按授权隔离，分字段 BM25F 与工具集地图消除冷启动误探。[设计](../superpowers/specs/2026-12-04-efficient-data-exploration-and-slice-views-design.md) | local-dev |
+| slice-view-v2-merge-20261204 | 24c06fff | main | 网关切片视图 V2 与轻量工具发现 | PR #577 macOS 门禁与 local-dev 五组盲测通过 | 渐进目录自动重连并消费运行时视图覆盖，BM25F 无长度稀释且无关任务保持零网关调用。[盲测](../reports/2026-12-04-slice-view-exploitation-ab-validation.md) | shared-agent |
 | local-dev-gateway-url-candidate | ec563fe3 | feature | 首页网关与统一入口候选 | 本地 API 与三 Worker 已核对；源码树与 7ea3f08b 一致 | 归一工作区 URL，首页卡片回读会话网关。[PR #573](https://github.com/uukuguy/capstone/pull/573) | local-dev |
 | gateway-url-merge-20261203 | 7ea3f08b | main | 首页网关与工作区入口统一 | PR #573 macOS 通过；两个本地 App 已载入 | 旧企业路径保留参数并归一；首页使用会话目录中的已准入网关。[运行手册](../RUNBOOK.md) | local-dev |
 | dev-head | origin/dev | main | dev · 当前研发位置 | 研发主线以远端已合并提交为准 | 动态绑定实际 dev 并连接已核对的祖先，保留本地工作分支和运行来源。[当前状态](CURRENT-STATE.md) | shared-agent |
@@ -2133,9 +2136,11 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | local-demo-defaults-20261203 | 本机演示后端来源 | dev | 保留持久置顶状态；修正重建身份校验 | 定向 macOS 通过，后端及网关就绪。 |
 | gateway-map-backend | 本机研发后端来源 | dev | 真实目录回执形成导图；隔离保存工作空间和实例数据 | local-dev API 与三 Worker 镜像一致。 |
 | gateway-map-app | 本机研发前端来源 | dev | 右栏展示网关全景；点击对象和指标核对来源 | 两个会话刷新后均显示 10 节点、5 条关系。 |
+| slice-view-v2-source-20261204 | 本机研发部署来源 | dev | 渐进目录透传已验证视图覆盖并自动刷新；分字段 BM25F 与工具集地图消除误探 | local-dev 镜像 335eeb4d0835 与五组盲测通过。 |
+| slice-view-v2-merge-20261204 | 开发主线合并及本机部署来源 | dev | 渐进目录透传切片视图覆盖并自动刷新；分字段 BM25F 与工具集地图消除误探 | PR #577 macOS 门禁（47236831142）与五组盲测通过。 |
 | local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
 | gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
-| dev-head | 当前研发位置 | dev | 查询网关自动更新导图；跨会话保留目录关系 | PR #575 定向 macOS 通过并合入 a092df4b。 |
+| dev-head | 当前研发位置 | dev | 渐进目录透传切片视图覆盖并自动刷新；分字段 BM25F 与工具集地图消除误探 | PR #577 定向 macOS 门禁通过并合入 24c06fff。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2205,6 +2210,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 578 | 切片视图 V2 控制与全景同步 | docs/slice-view-v2-control-20261204 | dev | OPEN | 同步 PR #575–#577 台账、local-dev 镜像 335eeb4d0835、CURRENT-STATE 与 INDEX。 |
+| 577 | 网关切片视图 V2 与轻量工具发现 | feat/slice-view-v2-discovery-20261204 | dev | MERGED | 合入 24c06fff（受检 ef6d454f，产品源码 a7665ee5）。macOS gateway-bindings 门禁 47236831142 通过，local-dev 五组盲测通过。 |
+| 576 | 数据导图部署来源与控制记录 | docs/gateway-map-control | dev | MERGED | 合入 f4c69fb7。登记数据导图部署来源与双会话实测。 |
+| 575 | 数据导图第一阶段「网关全景」 | feat/gateway-exploration-map | dev | MERGED | 合入 a092df4b。右栏无限画布展示跨会话网关对象、指标与关系。 |
 | 564 | 文档门禁初始化 | fix/docs-ci-bootstrap | dev | MERGED | 合入 95806f10。文档门禁跳过产品环境初始化。 |
 | 563 | 运行时验收文档 | docs/runtime-image-cache-evidence | dev | MERGED | 合入 b06c6b2a。记录 Goal 与 Mission 交付及运行时复核。 |
 | 562 | 后端资源构建缓存 | fix/backend-resource-build-cache | dev | MERGED | 合入 f16e3ca0。macOS 打包和本地镜像验收通过。 |
@@ -2739,7 +2748,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端 `20f134d3`，App `df0e987d` | API 与三 Worker 同镜像 `bdd8d9facb67`，目录查询与跨会话读取通过 | App http://127.0.0.1:5174/；真实张河湾目录查询产生 7 节点、5 条关系。 |
+| local-dev | 全角色源码 `24c06fff` | API 与三 Worker 同镜像 `335eeb4d0835`，切片视图 V2、自动目录刷新与数据导图就绪 | App http://127.0.0.1:5174/（产品修订 `a7665ee5`）；五组全空白盲测（显式视图 10.59s/4 工具，自然问法零气象误探，无关任务零网关调用）通过。[盲测](../reports/2026-12-04-slice-view-exploitation-ab-validation.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
