@@ -1242,74 +1242,78 @@ export default function GatewayMap({
 
       <div className="mm-body">
         <div className="mm-stage" ref={stageRef}>
-          <div className="mm-legend" aria-hidden="true">
-            <span className="mm-legend-item">
-              <i className="mm-legend-line" />
-              层级主干
-            </span>
-            <span className="mm-legend-item">
-              <i className="mm-legend-line is-jump" />
-              跨维指标
-            </span>
-            <span className="mm-legend-item">
-              <i className="mm-legend-line is-schema" />
-              声明关联
-            </span>
+          <div className="mm-overlay-stack">
+            {viewState.lens !== "ego" && (
+              <div className="mm-legend" aria-hidden="true">
+                <span className="mm-legend-item">
+                  <i className="mm-legend-line" />
+                  层级主干
+                </span>
+                <span className="mm-legend-item">
+                  <i className="mm-legend-line is-jump" />
+                  跨维指标
+                </span>
+                <span className="mm-legend-item">
+                  <i className="mm-legend-line is-schema" />
+                  声明关联
+                </span>
+              </div>
+            )}
+
+            {viewState.lens === "ego" && (
+              <div className="mm-ego-pill" role="region" aria-label="中心透视控制">
+                <span>
+                  透视中心：
+                  <strong>
+                    {baseIndex.nodes.get(layout.focusChain[0])?.label ?? "网关"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  className="mm-ego-btn"
+                  onClick={() =>
+                    patchViewState((prev) => ({
+                      ...prev,
+                      egoHops: prev.egoHops === 1 ? 2 : 1,
+                    }))
+                  }
+                >
+                  {viewState.egoHops} 跳邻域
+                </button>
+                <button
+                  type="button"
+                  className="mm-ego-btn"
+                  onClick={() => setLens("catalog")}
+                >
+                  退出透视
+                </button>
+              </div>
+            )}
+
+            {activePath && (
+              <div className="mm-path-pill" role="status">
+                <span>
+                  关联路径：{activePath.steps.length} 跳（
+                  {baseIndex.nodes.get(activePath.nodeIds[0])?.label} →{" "}
+                  {
+                    baseIndex.nodes.get(
+                      activePath.nodeIds[activePath.nodeIds.length - 1],
+                    )?.label
+                  }
+                  ）
+                </span>
+                <button
+                  type="button"
+                  aria-label="清除路径高亮"
+                  onClick={() =>
+                    patchViewState((prev) => ({ ...prev, pathTargetId: undefined }))
+                  }
+                >
+                  ×
+                </button>
+              </div>
+            )}
           </div>
-
-          {viewState.lens === "ego" && (
-            <div className="mm-ego-pill" role="region" aria-label="中心透视控制">
-              <span>
-                透视中心：
-                <strong>
-                  {baseIndex.nodes.get(layout.focusChain[0])?.label ?? "网关"}
-                </strong>
-              </span>
-              <button
-                type="button"
-                className="mm-ego-btn"
-                onClick={() =>
-                  patchViewState((prev) => ({
-                    ...prev,
-                    egoHops: prev.egoHops === 1 ? 2 : 1,
-                  }))
-                }
-              >
-                {viewState.egoHops} 跳邻域
-              </button>
-              <button
-                type="button"
-                className="mm-ego-btn"
-                onClick={() => setLens("catalog")}
-              >
-                退出透视
-              </button>
-            </div>
-          )}
-
-          {activePath && (
-            <div className="mm-path-pill" role="status">
-              <span>
-                关联路径：{activePath.steps.length} 跳（
-                {baseIndex.nodes.get(activePath.nodeIds[0])?.label} →{" "}
-                {
-                  baseIndex.nodes.get(
-                    activePath.nodeIds[activePath.nodeIds.length - 1],
-                  )?.label
-                }
-                ）
-              </span>
-              <button
-                type="button"
-                aria-label="清除路径高亮"
-                onClick={() =>
-                  patchViewState((prev) => ({ ...prev, pathTargetId: undefined }))
-                }
-              >
-                ×
-              </button>
-            </div>
-          )}
 
           {status && (
             <div className="mm-status-pill" role="status">
@@ -1835,48 +1839,6 @@ export default function GatewayMap({
               </g>
             </g>
           </svg>
-        {basketNodes.length > 0 && (
-          <div className="mm-basket-bar" role="region" aria-label="多节点组合分析篮">
-            <span className="mm-basket-label">已选 {basketNodes.length} 项：</span>
-            <div className="mm-basket-chips">
-              {basketNodes.map((bn) => (
-                <button
-                  key={bn.id}
-                  type="button"
-                  className="mm-basket-chip"
-                  title="点击移出分析篮"
-                  onClick={() => toggleBasket(bn.id)}
-                >
-                  <span>{bn.label}</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="mm-basket-clear"
-              onClick={() => patchViewState((prev) => ({ ...prev, basketIds: [] }))}
-            >
-              清空
-            </button>
-            {onDraftPrompt && (
-              <button
-                type="button"
-                className="mm-basket-send"
-                onClick={() =>
-                  onDraftPrompt(
-                    buildDrillPrompt(baseIndex, {
-                      kind: "basket",
-                      basketNodes,
-                    }),
-                  )
-                }
-              >
-                带入对话分析
-              </button>
-            )}
-          </div>
-        )}
         </div>
 
         <GatewayMapInspector
@@ -1912,6 +1874,49 @@ export default function GatewayMap({
           onJumpTo={(targetId) => select(targetId, "center")}
         />
       </div>
+
+      {basketNodes.length > 0 && (
+        <div className="mm-basket-bar" role="region" aria-label="多节点组合分析篮">
+          <span className="mm-basket-label">已选 {basketNodes.length} 项：</span>
+          <div className="mm-basket-chips">
+            {basketNodes.map((bn) => (
+              <button
+                key={bn.id}
+                type="button"
+                className="mm-basket-chip"
+                title="点击移出分析篮"
+                onClick={() => toggleBasket(bn.id)}
+              >
+                <span>{bn.label}</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="mm-basket-clear"
+            onClick={() => patchViewState((prev) => ({ ...prev, basketIds: [] }))}
+          >
+            清空
+          </button>
+          {onDraftPrompt && (
+            <button
+              type="button"
+              className="mm-basket-send"
+              onClick={() =>
+                onDraftPrompt(
+                  buildDrillPrompt(baseIndex, {
+                    kind: "basket",
+                    basketNodes,
+                  }),
+                )
+              }
+            >
+              带入对话分析
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }
