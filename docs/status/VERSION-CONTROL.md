@@ -2210,6 +2210,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 578 | 切片视图 V2 控制与全景同步 | docs/slice-view-v2-control-20261204 | dev | OPEN | 同步 PR #575–#577 台账、local-dev 镜像 335eeb4d0835、CURRENT-STATE 与 INDEX。 |
 | 577 | 网关切片视图 V2 与轻量工具发现 | feat/slice-view-v2-discovery-20261204 | dev | MERGED | 合入 24c06fff（受检 ef6d454f，产品源码 a7665ee5）。macOS gateway-bindings 门禁 47236831142 通过，local-dev 五组盲测通过。 |
 | 576 | 数据导图部署来源与控制记录 | docs/gateway-map-control | dev | MERGED | 合入 f4c69fb7。登记数据导图部署来源与双会话实测。 |
 | 575 | 数据导图第一阶段「网关全景」 | feat/gateway-exploration-map | dev | MERGED | 合入 a092df4b。右栏无限画布展示跨会话网关对象、指标与关系。 |
