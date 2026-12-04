@@ -4,8 +4,12 @@ import {
   buildMindMapIndex,
   computeFocusCamera,
   computeMindMapLayout,
+  getGatewayMapScopeState,
   measureLabelUnits,
+  resetGatewayMapScopesForTest,
+  resolveGatewayMapScopeKey,
   searchMindMapNodes,
+  updateGatewayMapScopeState,
 } from "./gatewayMindMapModel";
 
 describe("gateway mind map", () => {
@@ -277,5 +281,76 @@ describe('deterministic presentation', () => {
     expect(placed.textX + measureLabelUnits(placed.displayLabel)).toBeLessThanOrEqual(
       placed.w / 2 - placed.badgeW - 14,
     );
+  });
+
+  it('unifies metric_type via source_table, caps oversized unit badges, and ranks hub object types by confirmed status and schema degree', () => {
+    const graph: RawMapGraph = {
+      nodes: [
+        { id: 'ot-grid', kind: 'object_type', label: '电网', identity: ['catalog', 'grid'], source_table: 'SG_DATACENTER.SG_CON_PWRGRID_B' },
+        { id: 'ot-sub', kind: 'object_type', label: '变电站', identity: ['catalog', 'substation'], source_table: 'SG_DATACENTER.SG_CON_SUBSTATION_B' },
+        { id: 'ot-line', kind: 'object_type', label: '交流线路', identity: ['catalog', 'line'], source_table: 'SG_DATACENTER.SG_DEV_ACLINE_B' },
+        { id: 'ot-load', kind: 'object_type', label: '负荷', identity: ['catalog', 'load'], source_table: 'SG_DATACENTER.SG_CON_LOAD_B' },
+        { id: 'o-load-1', kind: 'object', label: '张家口备用线04负荷', identity: ['local', 'load', '1'], type_label: '负荷', candidate: true },
+        { id: 'o-load-2', kind: 'object', label: '张家口备用线08负荷', identity: ['local', 'load', '2'], type_label: '负荷', candidate: true },
+        { id: 'o-grid-1', kind: 'object', label: '冀北电网', identity: ['local', 'grid', '1'], type_label: '电网' },
+        { id: 'mt-0101', kind: 'metric_type', label: '0101', identity: ['catalog', '0101'], source_table: 'SG_DATACENTER.SG_CON_PWRGRID_B', description: 'SG_CON_PWRGRID_H1_MEA_{year}' },
+        { id: 'm-1', kind: 'metric', label: '风向(Wd)', identity: ['local', '0101', '00001010'], unit: '气象学中共16个方位：比如N表示北方，NNE表示东北东等等' },
+        { id: 'm-2', kind: 'metric', label: '频率', identity: ['local', '0101', '00001001'], unit: 'Hz' },
+      ],
+      edges: [
+        { id: 'e-sub-grid', source: 'ot-sub', target: 'ot-grid', relation: 'grid', kind: 'type_relation' },
+        { id: 'e-line-sub', source: 'ot-line', target: 'ot-sub', relation: 'start_station', kind: 'type_relation' },
+        { id: 'e-load-sub', source: 'ot-load', target: 'ot-sub', relation: 'station', kind: 'type_relation' },
+      ],
+    };
+    const index = buildMindMapIndex(graph);
+    const mGroup = index.nodes.get('group:metric:0101')!;
+    expect(mGroup.label).toBe('电网量测');
+    expect(mGroup.badge).toBe('2');
+    expect(index.nodes.get('hub:metrics')!.badge).toBe('已探 2 项');
+    expect(index.jumpsMap.get('ot-grid')?.some((j) => j.targetId === 'group:metric:0101' && j.style === 'metric')).toBe(true);
+    // Long descriptive unit string is hidden from capsule badge while short Hz remains
+    expect(index.nodes.get('m-1')!.badge).toBeUndefined();
+    expect(index.nodes.get('m-1')!.unit).toContain('气象学中共16个方位');
+    expect(index.nodes.get('m-2')!.badge).toBe('Hz');
+
+    // Candidate-only object_type shows 候选 badge and ranks below confirmed and higher-degree hub types
+    expect(index.nodes.get('ot-load')!.badge).toBe('2 候选');
+    const layout = computeMindMapLayout(index, {
+      focusedId: 'hub:objects',
+      manualCollapsed: new Set(),
+      manualExpanded: new Set(['root:gateway', 'hub:objects']),
+    });
+    const order = layout.placedMap.get('hub:objects')!.children.map((c) => c.id);
+    expect(order[0]).toBe('ot-grid'); // confirmed object
+    expect(order[1]).toBe('ot-sub'); // highest schema degree (3)
+    expect(order.indexOf('ot-sub')).toBeLessThan(order.indexOf('ot-load'));
+  });
+
+  it('shares partition view state across threads including initial undefined instanceId resolution', () => {
+    resetGatewayMapScopesForTest();
+    expect(resolveGatewayMapScopeKey(undefined, undefined, undefined)).toBeUndefined();
+
+    const keyA = resolveGatewayMapScopeKey('enterprise', 'inst-1', '本机联调')!;
+    expect(keyA).toBe('enterprise::inst-1');
+    updateGatewayMapScopeState(keyA, (prev) => ({
+      ...prev,
+      focus: 'group:metric:0101',
+      expanded: ['root:gateway', 'hub:metrics', 'group:metric:0101'],
+      zoom: 1.24,
+      pan: { x: 48, y: -32 },
+      userPanned: true,
+      cameraInitialized: true,
+    }));
+
+    // Newly switched thread before selectedGateway resolves (instanceId undefined) binds to remembered workspace instance
+    const keyBTransient = resolveGatewayMapScopeKey('enterprise', undefined, undefined)!;
+    expect(keyBTransient).toBe('enterprise::inst-1');
+    const restored = getGatewayMapScopeState(keyBTransient);
+    expect(restored.focus).toBe('group:metric:0101');
+    expect(restored.expanded).toContain('group:metric:0101');
+    expect(restored.zoom).toBe(1.24);
+    expect(restored.pan).toEqual({ x: 48, y: -32 });
+    resetGatewayMapScopesForTest();
   });
 })

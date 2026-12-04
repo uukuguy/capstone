@@ -16,6 +16,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -25,7 +26,12 @@ import {
   buildMindMapIndex,
   computeFocusCamera,
   computeMindMapLayout,
+  getGatewayMapScopeState,
+  resolveGatewayMapScopeKey,
   searchMindMapNodes,
+  subscribeGatewayMapScope,
+  updateGatewayMapScopeState,
+  type GatewayMapPartitionState,
   type GatewayRootInfo,
   type PlacedNode,
   type RawMapGraph,
@@ -34,6 +40,22 @@ import GatewayMapInspector from "./GatewayMapInspector";
 import "./gatewayMap.css";
 
 const MAX_PAGES = 50;
+const EMPTY_GRAPH: RawMapGraph = { nodes: [], edges: [] };
+
+function createLocalState(): GatewayMapPartitionState {
+  return {
+    graph: EMPTY_GRAPH,
+    hasLoaded: false,
+    cameraInitialized: false,
+    focus: "root:gateway",
+    expanded: ["root:gateway"],
+    collapsed: [],
+    open: false,
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    userPanned: false,
+  };
+}
 
 async function readGraph(
   transport: HttpThreadTransport,
@@ -65,13 +87,13 @@ async function readGraph(
   return graph;
 }
 
-function nodeVisualTokens(item: PlacedNode) {
+function nodeVisualTokens(item: PlacedNode, svgUid: string) {
   const n = item.node;
   const isMetric = n.dimension === "metric" || item.jumpStyle === "metric";
   let fill = "#fffef9";
   let stroke = "#c4d0c5";
   let strokeWidth = 1.25;
-  let filter = "url(#mm-shadow-card)";
+  let filter = `url(#mm-shadow-card-${svgUid})`;
   let strokeDasharray: string | undefined;
   let iconColor = "#285944";
   let badgeFill = "#eaf1ec";
@@ -79,10 +101,10 @@ function nodeVisualTokens(item: PlacedNode) {
   let accentBarColor: string | undefined;
 
   if (n.kind === "root") {
-    fill = "url(#mm-grad-root)";
+    fill = `url(#mm-grad-root-${svgUid})`;
     stroke = "#3d6653";
     strokeWidth = 1.4;
-    filter = "url(#mm-shadow-root)";
+    filter = `url(#mm-shadow-root-${svgUid})`;
     iconColor = "#b4dec4";
     badgeFill = "rgba(255,254,249,0.16)";
     badgeText = "#ddf0e3";
@@ -98,8 +120,10 @@ function nodeVisualTokens(item: PlacedNode) {
     fill = item.isFocused ? "#fffef9" : "#f4f8f2";
     stroke = item.isFocused ? "#245b47" : "#b5c6b9";
     strokeWidth = item.isFocused ? 2 : 1.25;
-    badgeFill = (n.exploredCount ?? 0) > 0 ? "#e6f0e9" : "#f1eee4";
-    badgeText = (n.exploredCount ?? 0) > 0 ? "#235542" : "#735c31";
+    const hasConfirmed = (n.confirmedCount ?? 0) > 0;
+    const hasCandidatesOnly = !hasConfirmed && (n.candidateCount ?? 0) > 0;
+    badgeFill = hasConfirmed ? "#e6f0e9" : hasCandidatesOnly ? "#f5efe2" : "#f1eee4";
+    badgeText = hasConfirmed ? "#235542" : "#735c31";
   } else if (n.kind === "metric_group" || n.kind === "metric") {
     fill = item.isFocused ? "#fffef9" : "#f4f8fc";
     stroke = item.isFocused ? "#345678" : "#bacae0";
@@ -128,8 +152,8 @@ function nodeVisualTokens(item: PlacedNode) {
 
   if (item.isFocused) {
     filter = isMetric
-      ? "url(#mm-shadow-focus-metric)"
-      : "url(#mm-shadow-focus-obj)";
+      ? `url(#mm-shadow-focus-metric-${svgUid})`
+      : `url(#mm-shadow-focus-obj-${svgUid})`;
   }
 
   return {
@@ -198,29 +222,73 @@ export default function GatewayMap({
   gateway?: string;
   gatewayInfo?: GatewayRootInfo;
 }) {
-  const [graph, setGraph] = useState<RawMapGraph>({ nodes: [], edges: [] });
-  const [status, setStatus] = useState("正在读取网关全景…");
-  const [focus, setFocus] = useState("root:gateway");
-  const [open, setOpen] = useState(false);
+  const rawUid = useId();
+  const svgUid = useMemo(() => rawUid.replace(/[^a-zA-Z0-9_-]/g, ""), [rawUid]);
+  const workspaceName = (transport as { workspaceName?: string }).workspaceName;
+  const scopeKey = resolveGatewayMapScopeKey(
+    workspaceName,
+    gatewayInfo?.instanceId,
+    gatewayInfo?.instanceName ?? gateway,
+  );
+
+  const [viewState, setLocalViewState] = useState<GatewayMapPartitionState>(() =>
+    scopeKey ? getGatewayMapScopeState(scopeKey) : createLocalState(),
+  );
+  const [readFailed, setReadFailed] = useState(false);
+  const [status, setStatus] = useState(() => {
+    const initial = scopeKey ? getGatewayMapScopeState(scopeKey) : undefined;
+    if (initial?.hasLoaded) {
+      return initial.graph.nodes.length ? "" : "尚未探索此网关";
+    }
+    return "正在读取网关全景…";
+  });
   const [filterFocus, setFilterFocus] = useState(false);
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [arrival, setArrival] = useState<
     { id: string; count: number } | undefined
   >();
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [userPanned, setUserPanned] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [size, setSize] = useState({ w: 540, h: 640 });
   const [containerW, setContainerW] = useState(540);
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () => new Set(["root:gateway"]),
-  );
+  const [stageHidden, setStageHidden] = useState(false);
   const [tooltip, setTooltip] = useState<
     { title: string; subtitle: string; left: number; top: number } | undefined
   >();
+
+  const patchViewState = useCallback(
+    (updater: (prev: GatewayMapPartitionState) => GatewayMapPartitionState) => {
+      if (scopeKey) {
+        updateGatewayMapScopeState(scopeKey, updater);
+      } else {
+        setLocalViewState(updater);
+      }
+    },
+    [scopeKey],
+  );
+
+  useEffect(() => {
+    if (!scopeKey) return;
+    setLocalViewState(getGatewayMapScopeState(scopeKey));
+    return subscribeGatewayMapScope(scopeKey, () => {
+      setLocalViewState(getGatewayMapScopeState(scopeKey));
+    });
+  }, [scopeKey]);
+
+  const effectiveGraph = readFailed ? EMPTY_GRAPH : viewState.graph;
+  const focus = viewState.focus;
+  const open = viewState.open;
+  const zoom = viewState.zoom;
+  const pan = viewState.pan;
+  const userPanned = viewState.userPanned;
+  const collapsed = useMemo(
+    () => new Set(viewState.collapsed),
+    [viewState.collapsed],
+  );
+  const expanded = useMemo(
+    () => new Set(viewState.expanded),
+    [viewState.expanded],
+  );
 
   const rootRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -240,21 +308,42 @@ export default function GatewayMap({
   const panRef = useRef(pan);
   zoomRef.current = zoom;
   panRef.current = pan;
+  const scopeKeyRef = useRef(scopeKey);
+  scopeKeyRef.current = scopeKey;
+  const lastCenteredRef = useRef<
+    { focus: string; open: boolean; scopeKey: string | undefined } | undefined
+  >(undefined);
 
   useEffect(() => {
-    setGraph({ nodes: [], edges: [] });
-    setFocus("root:gateway");
     setArrival(undefined);
-    setOpen(false);
-    setUserPanned(false);
     setTooltip(undefined);
-    setStatus("正在读取网关全景…");
-    setCollapsed(new Set());
-    setExpanded(new Set(["root:gateway"]));
+    setReadFailed(false);
+
+    if (!scopeKey) {
+      setLocalViewState(createLocalState());
+      setStatus("正在读取网关全景…");
+    } else {
+      const current = getGatewayMapScopeState(scopeKey);
+      setStatus(
+        current.hasLoaded
+          ? current.graph.nodes.length
+            ? ""
+            : "尚未探索此网关"
+          : "正在读取网关全景…",
+      );
+    }
+
+    if (stageHidden) return;
 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let prior: Set<string> | undefined;
+    const initialState = scopeKey ? getGatewayMapScopeState(scopeKey) : undefined;
+    let prior: Set<string> | undefined = initialState?.hasLoaded
+      ? new Set([
+          ...initialState.graph.nodes.map((n) => n.id),
+          ...initialState.graph.edges.map((e) => e.id),
+        ])
+      : undefined;
 
     async function refresh() {
       try {
@@ -276,10 +365,16 @@ export default function GatewayMap({
           }
         }
         prior = ids;
-        setGraph(next);
+        setReadFailed(false);
+        patchViewState((prev) => ({
+          ...prev,
+          graph: next,
+          hasLoaded: true,
+        }));
         setStatus(next.nodes.length ? "" : "尚未探索此网关");
       } catch {
         if (!controller.signal.aborted) {
+          setReadFailed(true);
           setStatus("暂时无法读取网关全景，正在重试。");
         }
       } finally {
@@ -293,7 +388,7 @@ export default function GatewayMap({
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [transport, thread, gateway]);
+  }, [transport, thread, scopeKey, stageHidden, patchViewState]);
 
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
@@ -304,12 +399,21 @@ export default function GatewayMap({
       if (stageEl) {
         const r = stageEl.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
-          setSize({ w: r.width, h: r.height });
+          setStageHidden(false);
+          setSize((prev) =>
+            Math.abs(prev.w - r.width) < 0.5 && Math.abs(prev.h - r.height) < 0.5
+              ? prev
+              : { w: r.width, h: r.height },
+          );
+        } else {
+          setStageHidden(true);
         }
       }
       if (rootEl) {
         const rr = rootEl.getBoundingClientRect();
-        if (rr.width > 0) setContainerW(rr.width);
+        if (rr.width > 0) {
+          setContainerW((prev) => (Math.abs(prev - rr.width) < 0.5 ? prev : rr.width));
+        }
       }
     });
     if (stageEl) observer.observe(stageEl);
@@ -332,11 +436,11 @@ export default function GatewayMap({
 
   const index = useMemo(
     () =>
-      buildMindMapIndex(graph, {
+      buildMindMapIndex(effectiveGraph, {
         ...gatewayInfo,
         instanceName: gatewayInfo?.instanceName ?? gateway,
       }),
-    [graph, gateway, gatewayInfo],
+    [effectiveGraph, gateway, gatewayInfo],
   );
 
   const layout = useMemo(
@@ -367,15 +471,39 @@ export default function GatewayMap({
       inspectorHeight,
       floatingInspector: open && containerW < 880,
     });
-    setZoom(cam.zoom);
-    setPan(cam.pan);
-  }, [layout, index, size.w, size.h, open, containerW]);
+    patchViewState((prev) => ({
+      ...prev,
+      zoom: cam.zoom,
+      pan: cam.pan,
+      cameraInitialized: true,
+    }));
+  }, [layout, index, size.w, size.h, open, containerW, patchViewState]);
 
   useEffect(() => {
-    if (!userPanned) {
+    if (stageHidden) return;
+    const prev = lastCenteredRef.current;
+    if (!prev && viewState.cameraInitialized) {
+      lastCenteredRef.current = { focus, open, scopeKey };
+      return;
+    }
+    const changed =
+      !prev ||
+      prev.focus !== focus ||
+      prev.open !== open ||
+      prev.scopeKey !== scopeKey;
+    lastCenteredRef.current = { focus, open, scopeKey };
+    if (!viewState.cameraInitialized || (changed && !userPanned)) {
       centerOnCurrentFocus();
     }
-  }, [focus, open, size.w, size.h, containerW, userPanned, centerOnCurrentFocus]);
+  }, [
+    focus,
+    open,
+    scopeKey,
+    stageHidden,
+    userPanned,
+    viewState.cameraInitialized,
+    centerOnCurrentFocus,
+  ]);
 
   // Attach non-passive wheel listener for smooth cursor-anchored zooming
   useEffect(() => {
@@ -393,53 +521,84 @@ export default function GatewayMap({
       );
       const ratio = nextZoom / prevZoom;
       const prevPan = panRef.current;
-      setUserPanned(true);
-      setZoom(nextZoom);
-      setPan({
+      const nextPan = {
         x: dx - (dx - prevPan.x) * ratio,
         y: dy - (dy - prevPan.y) * ratio,
-      });
+      };
+      const key = scopeKeyRef.current;
+      if (key) {
+        updateGatewayMapScopeState(key, (prev) => ({
+          ...prev,
+          zoom: nextZoom,
+          pan: nextPan,
+          userPanned: true,
+          cameraInitialized: true,
+        }));
+      } else {
+        setLocalViewState((prev) => ({
+          ...prev,
+          zoom: nextZoom,
+          pan: nextPan,
+          userPanned: true,
+          cameraInitialized: true,
+        }));
+      }
     }
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, []);
 
-  const zoomBy = useCallback((factor: number) => {
-    setUserPanned(true);
-    const prevZoom = zoomRef.current;
-    const nextZoom = Math.max(0.45, Math.min(2.4, prevZoom * factor));
-    const ratio = nextZoom / prevZoom;
-    setZoom(nextZoom);
-    setPan((prevPan) => ({
-      x: prevPan.x * ratio,
-      y: prevPan.y * ratio,
-    }));
-  }, []);
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const prevZoom = zoomRef.current;
+      const nextZoom = Math.max(0.45, Math.min(2.4, prevZoom * factor));
+      const ratio = nextZoom / prevZoom;
+      patchViewState((prev) => ({
+        ...prev,
+        zoom: nextZoom,
+        pan: {
+          x: prev.pan.x * ratio,
+          y: prev.pan.y * ratio,
+        },
+        userPanned: true,
+        cameraInitialized: true,
+      }));
+    },
+    [patchViewState],
+  );
 
   function toggleGate(id: string) {
     const placed = layout.placedMap.get(id);
     if (placed?.expanded) {
-      // If current focus is inside this branch, pull focus to the collapsed node
-      if (layout.focusChain.includes(id)) {
-        setFocus(id);
-      }
-      setCollapsed((prev) => new Set(prev).add(id));
-      setExpanded((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
+      patchViewState((prev) => {
+        const nextFocus = layout.focusChain.includes(id) ? id : prev.focus;
+        const nextCollapsed = new Set(prev.collapsed);
+        nextCollapsed.add(id);
+        const nextExpanded = new Set(prev.expanded);
+        nextExpanded.delete(id);
+        return {
+          ...prev,
+          focus: nextFocus,
+          collapsed: [...nextCollapsed],
+          expanded: [...nextExpanded],
+        };
       });
     } else {
-      setCollapsed((prev) => {
-        const next = new Set(prev);
+      patchViewState((prev) => {
+        const nextCollapsed = new Set(prev.collapsed);
         let cur: string | undefined = id;
         while (cur) {
-          next.delete(cur);
+          nextCollapsed.delete(cur);
           cur = index.parentMap.get(cur);
         }
-        return next;
+        const nextExpanded = new Set(prev.expanded);
+        nextExpanded.add(id);
+        return {
+          ...prev,
+          collapsed: [...nextCollapsed],
+          expanded: [...nextExpanded],
+        };
       });
-      setExpanded((prev) => new Set(prev).add(id));
     }
   }
 
@@ -447,18 +606,24 @@ export default function GatewayMap({
     setTooltip(undefined);
     if (id.startsWith("overflow:jumps:")) {
       const target = id.slice("overflow:jumps:".length);
-      setFocus(target);
       setFilterFocus(false);
-      setOpen(true);
-      setUserPanned(false);
+      patchViewState((prev) => ({
+        ...prev,
+        focus: target,
+        open: true,
+        userPanned: false,
+      }));
       return;
     }
     if (id.startsWith("overflow:")) {
       const target = id.slice("overflow:".length);
-      setFocus(target);
       setFilterFocus(true);
-      setOpen(true);
-      setUserPanned(false);
+      patchViewState((prev) => ({
+        ...prev,
+        focus: target,
+        open: true,
+        userPanned: false,
+      }));
       return;
     }
     const targetId = index.nodes.has(id) ? id : "root:gateway";
@@ -469,17 +634,20 @@ export default function GatewayMap({
       cur = index.parentMap.get(cur);
     }
 
-    setFocus(targetId);
     setFilterFocus(false);
-    setOpen(true);
-    setUserPanned(false);
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      for (const ancestor of chain) next.delete(ancestor);
-      return next;
+    patchViewState((prev) => {
+      const nextCollapsed = new Set(prev.collapsed);
+      for (const ancestor of chain) nextCollapsed.delete(ancestor);
+      // Active Plex: retain root + active hub + active lineage, auto-folding unrelated deep branches
+      return {
+        ...prev,
+        focus: targetId,
+        open: true,
+        userPanned: false,
+        collapsed: [...nextCollapsed],
+        expanded: [...new Set(["root:gateway", ...chain])],
+      };
     });
-    // Active Plex: retain root + active hub + active lineage, auto-folding unrelated deep branches
-    setExpanded(new Set(["root:gateway", ...chain]));
   }
 
   function showTooltip(item: PlacedNode, targetEl: SVGGElement) {
@@ -649,7 +817,7 @@ export default function GatewayMap({
               title="居中聚焦当前节点"
               aria-label="居中聚焦当前节点"
               onClick={() => {
-                setUserPanned(false);
+                patchViewState((prev) => ({ ...prev, userPanned: false }));
                 centerOnCurrentFocus();
               }}
             >
@@ -737,9 +905,13 @@ export default function GatewayMap({
               if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
               d.moved = true;
               setIsPanning(true);
-              setUserPanned(true);
               setTooltip(undefined);
-              setPan({ x: d.panX + dx, y: d.panY + dy });
+              patchViewState((prev) => ({
+                ...prev,
+                pan: { x: d.panX + dx, y: d.panY + dy },
+                userPanned: true,
+                cameraInitialized: true,
+              }));
             }}
             onPointerUp={() => {
               dragRef.current = undefined;
@@ -755,7 +927,7 @@ export default function GatewayMap({
           >
             <defs>
               <linearGradient
-                id="mm-grad-root"
+                id={`mm-grad-root-${svgUid}`}
                 x1="0%"
                 y1="0%"
                 x2="100%"
@@ -764,28 +936,8 @@ export default function GatewayMap({
                 <stop offset="0%" stopColor="#274738" />
                 <stop offset="100%" stopColor="#192f25" />
               </linearGradient>
-              <linearGradient
-                id="mm-grad-curve-obj"
-                x1="0%"
-                y1="0%"
-                x2="100%"
-                y2="0%"
-              >
-                <stop offset="0%" stopColor="#285944" />
-                <stop offset="100%" stopColor="#7ca08d" />
-              </linearGradient>
-              <linearGradient
-                id="mm-grad-curve-metric"
-                x1="0%"
-                y1="0%"
-                x2="100%"
-                y2="0%"
-              >
-                <stop offset="0%" stopColor="#345a7e" />
-                <stop offset="100%" stopColor="#7f9fc0" />
-              </linearGradient>
               <filter
-                id="mm-shadow-root"
+                id={`mm-shadow-root-${svgUid}`}
                 x="-15%"
                 y="-25%"
                 width="130%"
@@ -800,7 +952,7 @@ export default function GatewayMap({
                 />
               </filter>
               <filter
-                id="mm-shadow-card"
+                id={`mm-shadow-card-${svgUid}`}
                 x="-12%"
                 y="-20%"
                 width="124%"
@@ -815,22 +967,7 @@ export default function GatewayMap({
                 />
               </filter>
               <filter
-                id="mm-shadow-hover"
-                x="-15%"
-                y="-25%"
-                width="130%"
-                height="175%"
-              >
-                <feDropShadow
-                  dx="0"
-                  dy="5"
-                  stdDeviation="6"
-                  floodColor="#1c3c2e"
-                  floodOpacity="0.14"
-                />
-              </filter>
-              <filter
-                id="mm-shadow-focus-obj"
+                id={`mm-shadow-focus-obj-${svgUid}`}
                 x="-18%"
                 y="-30%"
                 width="136%"
@@ -845,7 +982,7 @@ export default function GatewayMap({
                 />
               </filter>
               <filter
-                id="mm-shadow-focus-metric"
+                id={`mm-shadow-focus-metric-${svgUid}`}
                 x="-18%"
                 y="-30%"
                 width="136%"
@@ -868,19 +1005,17 @@ export default function GatewayMap({
               <g className="mm-edges-layer">
                 {layout.hierarchyEdges.map((e) => {
                   const isMetric = e.dimension === "metric";
-                  let stroke = isMetric
-                    ? "url(#mm-grad-curve-metric)"
-                    : "url(#mm-grad-curve-obj)";
-                  let strokeWidth = 1.65;
-                  let strokeOpacity = 0.86;
+                  let stroke = isMetric ? "#3a648c" : "#2f6851";
+                  let strokeWidth = 1.75;
+                  let strokeOpacity = 0.9;
                   if (e.onLineage) {
                     stroke = isMetric ? "#2c5377" : "#245b47";
                     strokeWidth = 2.35;
                     strokeOpacity = 1;
                   } else if (!e.fromFocus) {
-                    stroke = "#aebfb4";
-                    strokeWidth = 1.25;
-                    strokeOpacity = 0.52;
+                    stroke = isMetric ? "#9eb3c8" : "#aebfb4";
+                    strokeWidth = 1.3;
+                    strokeOpacity = 0.58;
                   }
                   return (
                     <path
@@ -935,7 +1070,7 @@ export default function GatewayMap({
                 {layout.placedNodes.map((p) => {
                   const halfW = p.w / 2;
                   const halfH = p.h / 2;
-                  const tokens = nodeVisualTokens(p);
+                  const tokens = nodeVisualTokens(p, svgUid);
                   const clickTargetId = p.isJump && p.targetId ? p.targetId : p.node.id;
                   const ariaLabel =
                     p.isJump && p.node.kind !== "overflow"
@@ -985,7 +1120,7 @@ export default function GatewayMap({
                             select(next);
                           }
                         } else if (e.key === "Escape") {
-                          setOpen(false);
+                          patchViewState((prev) => ({ ...prev, open: false }));
                         }
                       }}
                     >
@@ -1182,8 +1317,11 @@ export default function GatewayMap({
           open={open}
           autoFocusFilter={filterFocus}
           onClose={() => {
-            setOpen(false);
-            setUserPanned(false);
+            patchViewState((prev) => ({
+              ...prev,
+              open: false,
+              userPanned: false,
+            }));
           }}
           onJumpTo={select}
         />

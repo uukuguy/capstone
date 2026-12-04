@@ -15,6 +15,11 @@ _RESERVED = frozenset({
     'direct_relations', 'direct_relation_types', 'relationship_edges',
     'source_table', 'table', 'description', 'summary', 'label',
     'object_type', 'type', 'matched_by', 'candidate',
+    'definition', 'obsolete', 'query_options', 'queryability', 'window_data_verified',
+    'gaps', 'database_series', 'table_pattern', 'object_table', 'sample_seconds',
+    'bucket_seconds', 'value_columns', 'value_column', 'object_column',
+    'measurement_column', 'source_column', 'time_column', 'timezone',
+    'OBJ_ID', 'MEAS_ID', 'NAME_CHN', 'TABLE_NAME_ENG', 'TABLE_NAME_CHN', 'DESCR', 'UNIT',
 })
 
 
@@ -150,26 +155,74 @@ def directory_facts(content):
                 confirmed_ids.add(target)
                 if nodes[target]['identity'][0] == instance and isinstance(evidence, dict):
                     edge(origin, target, rel['relation'], field=evidence.get('field'), table=evidence.get('table'))
-        for metric in rows('metrics'):
-            if not isinstance(metric, dict):
-                continue
-            evidence = metric.get('source_evidence')
-            key = evidence.get('key') if isinstance(evidence, dict) else None
-            metric_type = metric.get('measurement_object_type')
-            if isinstance(key, dict) and key.get('MEAS_ID') == metric.get('measurement_id'):
-                if metric_type and metric_type != key.get('OBJ_ID'):
-                    continue
-                metric_type = key.get('OBJ_ID')
-            metric_type_label = _text(metric.get('measurement_object_type_label')) or nodes[origin].get('type_label')
-            target = node('metric', [instance, metric_type, metric.get('measurement_id')],
-                          metric.get('name'), unit=metric.get('unit'), type_label=metric_type_label,
-                          attributes=_scalar_attributes(metric.get('attributes'), metric.get('properties'), metric))
-            if target:
-                edge(origin, target, 'catalog_metric')
     for confirmed_key in confirmed_ids:
         nodes[confirmed_key].pop('candidate', None)
 
-    instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
+    default_instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
+
+    for metric in rows('metrics'):
+        if not isinstance(metric, dict) or metric.get('obsolete') is True:
+            continue
+        evidence = metric.get('source_evidence')
+        key = evidence.get('key') if isinstance(evidence, dict) else None
+        q_metric_ref = None
+        q_opts = metric.get('query_options')
+        if isinstance(q_opts, list):
+            for opt in q_opts:
+                if isinstance(opt, dict) and isinstance(opt.get('metric_ref'), dict):
+                    q_metric_ref = opt['metric_ref']
+                    break
+        metric_type = metric.get('measurement_object_type')
+        if isinstance(key, dict) and key.get('MEAS_ID') == metric.get('measurement_id'):
+            if metric_type and metric_type != key.get('OBJ_ID'):
+                continue
+            metric_type = key.get('OBJ_ID')
+        if not metric_type and isinstance(q_metric_ref, dict):
+            metric_type = q_metric_ref.get('measurement_object_type')
+        q_obj_ref = q_metric_ref.get('object_ref') if isinstance(q_metric_ref, dict) else None
+        m_instance = (
+            (nodes[origin]['identity'][0] if origin else None)
+            or (q_obj_ref.get('source_instance') if isinstance(q_obj_ref, dict) else None)
+            or default_instance
+        )
+        metric_type_label = (
+            _text(metric.get('measurement_object_type_label'))
+            or (nodes[origin].get('type_label') if origin else None)
+        )
+        m_desc = metric.get('definition') or metric.get('description')
+        m_table = evidence.get('table') if isinstance(evidence, dict) else None
+        target = node('metric', [m_instance, metric_type, metric.get('measurement_id')],
+                      metric.get('name'), unit=metric.get('unit'), type_label=metric_type_label,
+                      description=m_desc, source_table=m_table,
+                      attributes=_scalar_attributes(metric.get('attributes'), metric.get('properties'), metric))
+        if origin and target and nodes[origin]['identity'][0] == m_instance:
+            edge(origin, target, 'catalog_metric')
+
+    for series in rows('database_series'):
+        if not isinstance(series, dict):
+            continue
+        mtype = _text(series.get('object_type'))
+        if not mtype:
+            continue
+        node('metric_type', [default_instance, mtype], _text(series.get('label')) or mtype,
+             source_table=series.get('object_table'), description=series.get('table_pattern'))
+
+    for key_name in ('rows', 'records'):
+        rec_rows = rows(key_name)
+        if not rec_rows or len(rec_rows) > 200 or has_offset:
+            continue
+        for item in rec_rows:
+            if not isinstance(item, dict):
+                continue
+            obj_id = _text(item.get('OBJ_ID'))
+            meas_id = _text(item.get('MEAS_ID'))
+            name_chn = _text(item.get('NAME_CHN'))
+            if obj_id and meas_id and name_chn:
+                node('metric', [default_instance, obj_id, meas_id], name_chn,
+                     unit=item.get('UNIT'), description=item.get('DESCR'),
+                     type_label=item.get('TABLE_NAME_CHN'), source_table=item.get('TABLE_NAME_ENG'))
+
+    instance = default_instance
     catalog = {}
     for entry in rows('object_types'):
         if not isinstance(entry, dict):
@@ -256,5 +309,12 @@ class GatewayMapStore:
                 (workspace, binding['connection_id'], binding['instance_id'], after, limit+1)).fetchall()
         result = {'nodes': [], 'edges': [], 'next_after': rows[limit-1][0] if len(rows)>limit else None}
         for _, category, document in rows[:limit]:
-            result[category].append(json.loads(document))
+            doc = json.loads(document)
+            if category == 'nodes' and 'attributes' in doc:
+                cleaned = _clean_stored_attributes(doc.get('attributes'))
+                if cleaned:
+                    doc['attributes'] = cleaned
+                else:
+                    doc.pop('attributes', None)
+            result[category].append(doc)
         return result

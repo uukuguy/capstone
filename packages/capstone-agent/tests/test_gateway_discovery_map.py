@@ -206,3 +206,95 @@ def test_bulk_or_paginated_candidate_lists_skipped_and_confirmed_upgrades_candid
     nodes3 = {n['label']: n for n in store.page('ws', binding)['nodes']}
     assert not nodes3['候选一'].get('candidate')
     assert not nodes3['候选二'].get('candidate')
+
+
+def test_standalone_metrics_database_series_and_dictionary_rows(tmp_path):
+    standalone = {'status': 'ok', 'data': {
+        'metrics': [
+            {
+                'measurement_id': '00001001',
+                'name': '频率',
+                'definition': '系统频率(F)',
+                'unit': 'Hz',
+                'obsolete': False,
+                'query_options': [{
+                    'metric_ref': {
+                        'object_ref': {'source_instance': 'local-copy', 'object_type': 'grid', 'object_id': '0101'},
+                        'measurement_object_type': '0101',
+                    },
+                }],
+                'source_evidence': {'table': 'SG_DATACENTER.SG_SYS_MEAS_B'},
+            },
+            {
+                'measurement_id': '00009999',
+                'name': '作废指标',
+                'measurement_object_type': '0101',
+                'obsolete': True,
+            },
+        ],
+    }}
+    facts = directory_facts(standalone)
+    assert facts is not None
+    assert len(facts['nodes']) == 1
+    metric = facts['nodes'][0]
+    assert metric['kind'] == 'metric'
+    assert metric['identity'] == ['local-copy', '0101', '00001001']
+    assert metric['description'] == '系统频率(F)'
+    assert metric['source_table'] == 'SG_DATACENTER.SG_SYS_MEAS_B'
+    assert 'attributes' not in metric
+
+    inventory = {'status': 'ok', 'data': {
+        'database_series': [
+            {
+                'id': 'grid.minute',
+                'object_type': '0101',
+                'object_table': 'SG_DATACENTER.SG_CON_PWRGRID_B',
+                'table_pattern': 'SG_DATACENTER.SG_CON_PWRGRID_H1_MEA_{year}',
+                'sample_seconds': 60,
+            },
+        ],
+    }}
+    inv_facts = directory_facts(inventory)
+    assert inv_facts is not None
+    mtype = inv_facts['nodes'][0]
+    assert mtype['kind'] == 'metric_type'
+    assert mtype['identity'] == ['catalog', '0101']
+    assert mtype['source_table'] == 'SG_DATACENTER.SG_CON_PWRGRID_B'
+    assert mtype['description'] == 'SG_DATACENTER.SG_CON_PWRGRID_H1_MEA_{year}'
+
+    dict_rows = {'status': 'ok', 'data': {
+        'rows': [
+            {
+                'OBJ_ID': '1311',
+                'MEAS_ID': '11032001',
+                'NAME_CHN': '有功功率',
+                'UNIT': 'MW',
+                'DESCR': '主变有功',
+                'TABLE_NAME_CHN': '变压器基本信息',
+                'TABLE_NAME_ENG': 'SG_DEV_PWRTRANSFM_B',
+            },
+        ],
+    }}
+    row_facts = directory_facts(dict_rows)
+    assert row_facts is not None
+    rmetric = row_facts['nodes'][0]
+    assert rmetric['kind'] == 'metric'
+    assert rmetric['identity'] == ['catalog', '1311', '11032001']
+    assert rmetric['label'] == '有功功率'
+    assert rmetric['type_label'] == '变压器基本信息'
+    assert rmetric['source_table'] == 'SG_DEV_PWRTRANSFM_B'
+
+    # page() sanitizes legacy stored attributes on read even without a new write
+    import json as _json, sqlite3 as _sqlite3
+    store = GatewayMapStore(tmp_path / 'page-clean.sqlite')
+    binding = {'connection_id': 'c1', 'instance_id': 'i1'}
+    r1 = {'tool': 't1', 'tool_call_id': 'c1', 'output_sha256': 'a' * 64, 'observed_at': '2026-12-01'}
+    store.observe('ws', binding, {'status': 'ok', 'data': {'objects': [obj('1', '甲')]}}, r1)
+    with _sqlite3.connect(tmp_path / 'page-clean.sqlite') as db:
+        seq, raw_doc = db.execute('SELECT seq, document FROM map_item').fetchone()
+        doc = _json.loads(raw_doc)
+        doc['attributes'] = {'detail_tool': 'get_business_object'}
+        db.execute('UPDATE map_item SET document=? WHERE seq=?', (_json.dumps(doc), seq))
+    loaded = store.page('ws', binding)['nodes'][0]
+    assert 'attributes' not in loaded
+

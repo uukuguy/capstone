@@ -139,8 +139,195 @@ export interface FocusCamera {
   pan: { x: number; y: number };
 }
 
+export interface GatewayMapPartitionState {
+  graph: RawMapGraph;
+  hasLoaded: boolean;
+  cameraInitialized: boolean;
+  focus: string;
+  expanded: string[];
+  collapsed: string[];
+  open: boolean;
+  zoom: number;
+  pan: { x: number; y: number };
+  userPanned: boolean;
+}
+
+const VIEW_STORAGE_PREFIX = "capstone.gateway-map.view.v1:";
+const partitionStates = new Map<string, GatewayMapPartitionState>();
+const partitionListeners = new Map<string, Set<() => void>>();
+const lastInstanceIdByWorkspace = new Map<string, string>();
+
+function defaultPartitionState(): GatewayMapPartitionState {
+  return {
+    graph: { nodes: [], edges: [] },
+    hasLoaded: false,
+    cameraInitialized: false,
+    focus: "root:gateway",
+    expanded: ["root:gateway"],
+    collapsed: [],
+    open: false,
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    userPanned: false,
+  };
+}
+
+function readPersistedView(scopeKey: string): Partial<GatewayMapPartitionState> | null {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const raw = sessionStorage.getItem(`${VIEW_STORAGE_PREFIX}${scopeKey}`);
+    if (!raw || raw.length > 65536) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: Partial<GatewayMapPartitionState> = {};
+    if (typeof parsed.focus === "string" && parsed.focus) out.focus = parsed.focus;
+    if (Array.isArray(parsed.expanded) && parsed.expanded.every((v) => typeof v === "string")) {
+      out.expanded = [...new Set(parsed.expanded)];
+    }
+    if (Array.isArray(parsed.collapsed) && parsed.collapsed.every((v) => typeof v === "string")) {
+      out.collapsed = [...new Set(parsed.collapsed)];
+    }
+    if (typeof parsed.open === "boolean") out.open = parsed.open;
+    if (typeof parsed.userPanned === "boolean") out.userPanned = parsed.userPanned;
+    if (typeof parsed.cameraInitialized === "boolean") out.cameraInitialized = parsed.cameraInitialized;
+    if (typeof parsed.zoom === "number" && Number.isFinite(parsed.zoom)) {
+      out.zoom = Math.max(0.45, Math.min(2.4, parsed.zoom));
+    }
+    if (
+      parsed.pan &&
+      typeof parsed.pan === "object" &&
+      !Array.isArray(parsed.pan) &&
+      typeof (parsed.pan as Record<string, unknown>).x === "number" &&
+      typeof (parsed.pan as Record<string, unknown>).y === "number" &&
+      Number.isFinite((parsed.pan as Record<string, unknown>).x) &&
+      Number.isFinite((parsed.pan as Record<string, unknown>).y)
+    ) {
+      out.pan = {
+        x: (parsed.pan as { x: number }).x,
+        y: (parsed.pan as { y: number }).y,
+      };
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedView(scopeKey: string, state: GatewayMapPartitionState): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    const payload = JSON.stringify({
+      focus: state.focus,
+      expanded: state.expanded,
+      collapsed: state.collapsed,
+      open: state.open,
+      zoom: state.zoom,
+      pan: state.pan,
+      userPanned: state.userPanned,
+      cameraInitialized: state.cameraInitialized,
+    });
+    if (payload.length <= 65536) {
+      sessionStorage.setItem(`${VIEW_STORAGE_PREFIX}${scopeKey}`, payload);
+    }
+  } catch {
+    /* Storage quota never blocks live mind-map interaction. */
+  }
+}
+
+export function resolveGatewayMapScopeKey(
+  workspaceName?: string,
+  instanceId?: string,
+  gatewayName?: string,
+): string | undefined {
+  const ws = workspaceName?.trim();
+  const inst = instanceId?.trim();
+  const name = gatewayName?.trim();
+  if (!ws && !inst && !name) return undefined;
+  const scopeWs = ws || "default";
+  if (inst) {
+    lastInstanceIdByWorkspace.set(scopeWs, inst);
+    const key = `${scopeWs}::${inst}`;
+    if (!partitionStates.has(key)) {
+      const candidates = [
+        ...(name ? [`${scopeWs}::name:${name}`] : []),
+        `${scopeWs}::active`,
+      ];
+      for (const fallback of candidates) {
+        const existing = partitionStates.get(fallback);
+        if (existing) {
+          partitionStates.set(key, existing);
+          writePersistedView(key, existing);
+          break;
+        }
+      }
+    }
+    return key;
+  }
+  const remembered = lastInstanceIdByWorkspace.get(scopeWs);
+  if (remembered) return `${scopeWs}::${remembered}`;
+  if (name) return `${scopeWs}::name:${name}`;
+  return `${scopeWs}::active`;
+}
+
+export function getGatewayMapScopeState(scopeKey: string): GatewayMapPartitionState {
+  let state = partitionStates.get(scopeKey);
+  if (!state) {
+    const persisted = readPersistedView(scopeKey);
+    state = { ...defaultPartitionState(), ...(persisted ?? {}) };
+    partitionStates.set(scopeKey, state);
+  }
+  return state;
+}
+
+export function updateGatewayMapScopeState(
+  scopeKey: string,
+  updater: (prev: GatewayMapPartitionState) => GatewayMapPartitionState,
+): GatewayMapPartitionState {
+  const prev = getGatewayMapScopeState(scopeKey);
+  const next = updater(prev);
+  if (next === prev) return prev;
+  partitionStates.set(scopeKey, next);
+  writePersistedView(scopeKey, next);
+  const listeners = partitionListeners.get(scopeKey);
+  if (listeners) {
+    for (const listener of [...listeners]) {
+      listener();
+    }
+  }
+  return next;
+}
+
+export function subscribeGatewayMapScope(
+  scopeKey: string,
+  listener: () => void,
+): () => void {
+  let set = partitionListeners.get(scopeKey);
+  if (!set) {
+    set = new Set();
+    partitionListeners.set(scopeKey, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) {
+      partitionListeners.delete(scopeKey);
+    }
+  };
+}
+
+export function resetGatewayMapScopesForTest(): void {
+  partitionStates.clear();
+  partitionListeners.clear();
+  lastInstanceIdByWorkspace.clear();
+}
+
 const HIERARCHY_RELATION_RE = /(^|_)(parent|super|upper|owner)($|_)/i;
 const NUMERIC_CODE_RE = /^\d{2,}$/;
+
+function cleanMetricTypeLabel(raw: string): string {
+  const cleaned = raw.replace(/(基本信息|台账)$/, "").trim();
+  return cleaned || raw;
+}
 
 export function measureLabelUnits(text: string): number {
   let px = 0;
@@ -293,6 +480,7 @@ export function buildMindMapIndex(
   const rawIdToResolvedGroup = new Map<string, string>();
   const rawObjects: RawMapNode[] = [];
   const rawMetrics: RawMapNode[] = [];
+  const rawMetricTypes: RawMapNode[] = [];
 
   for (const raw of graph.nodes) {
     if (raw.kind === "object_type") {
@@ -322,6 +510,8 @@ export function buildMindMapIndex(
       rawObjects.push(raw);
     } else if (raw.kind === "metric") {
       rawMetrics.push(raw);
+    } else if (raw.kind === "metric_type") {
+      rawMetricTypes.push(raw);
     }
   }
 
@@ -370,10 +560,26 @@ export function buildMindMapIndex(
     }
   }
 
+  const objectTypeByTable = new Map<string, MindMapNode>();
   for (const groupId of objectTypeGroupByCode.values()) {
     const groupNode = nodes.get(groupId)!;
-    const count = groupNode.exploredCount ?? 0;
-    groupNode.badge = count > 0 ? String(count) : "目录定义";
+    const confirmed = groupNode.confirmedCount ?? 0;
+    const candidates = groupNode.candidateCount ?? 0;
+    if (confirmed > 0) {
+      groupNode.badge = String(groupNode.exploredCount ?? confirmed);
+      groupNode.candidate = undefined;
+    } else if (candidates > 0) {
+      groupNode.badge = `${candidates} 候选`;
+      groupNode.candidate = true;
+    } else {
+      groupNode.badge = "目录定义";
+      groupNode.candidate = undefined;
+    }
+    if (typeof groupNode.source_table === "string" && groupNode.source_table) {
+      objectTypeByTable.set(groupNode.source_table, groupNode);
+      const shortTable = groupNode.source_table.split(".").pop();
+      if (shortTable) objectTypeByTable.set(shortTable, groupNode);
+    }
   }
 
   // Pre-scan catalog_metric edges to infer human labels for numeric metric group codes (e.g. '0111' -> '电厂量测')
@@ -391,7 +597,27 @@ export function buildMindMapIndex(
     }
   }
 
-  // 3. Register metric groups & metric definitions
+  // 3. Register metric groups & metric definitions (unifying catalog metric_type and observed metrics)
+  const metricTypeByCode = new Map<string, RawMapNode>();
+  for (const raw of rawMetricTypes) {
+    const mCode = raw.identity?.[1] || raw.label || raw.id;
+    const prev = metricTypeByCode.get(mCode);
+    if (!prev) {
+      metricTypeByCode.set(mCode, { ...raw });
+    } else {
+      if (!prev.source_table && raw.source_table) prev.source_table = raw.source_table;
+      if (!prev.description && raw.description) prev.description = raw.description;
+      else if (
+        prev.description &&
+        raw.description &&
+        !prev.description.includes(raw.description)
+      ) {
+        prev.description = `${prev.description}；${raw.description}`;
+      }
+      if (prev.label === mCode && raw.label && raw.label !== mCode) prev.label = raw.label;
+    }
+  }
+
   const metricGroupByCode = new Map<string, string>();
   const metricGroupMembers = new Map<string, RawMapNode[]>();
   for (const raw of rawMetrics) {
@@ -401,30 +627,54 @@ export function buildMindMapIndex(
     metricGroupMembers.set(mCode, list);
   }
 
-  for (const [mCode, members] of metricGroupMembers.entries()) {
+  const allMetricCodes = new Set<string>([
+    ...metricTypeByCode.keys(),
+    ...metricGroupMembers.keys(),
+  ]);
+
+  const lookupObjectTypeByTable = (table?: string): MindMapNode | undefined => {
+    if (!table) return undefined;
+    return objectTypeByTable.get(table) ?? objectTypeByTable.get(table.split(".").pop() ?? "");
+  };
+
+  for (const mCode of allMetricCodes) {
+    const members = metricGroupMembers.get(mCode) ?? [];
+    const mTypeMeta = metricTypeByCode.get(mCode);
     const groupId = `group:metric:${mCode}`;
     metricGroupByCode.set(mCode, groupId);
+
+    const matchedByTable =
+      lookupObjectTypeByTable(mTypeMeta?.source_table) ??
+      lookupObjectTypeByTable(members.find((m) => typeof m.source_table === "string")?.source_table);
     const explicitTypeLabel = members.find((m) => m.type_label)?.type_label;
     const matchedObjectTypeId = objectTypeGroupByCode.get(mCode);
     const matchedObjectTypeLabel = matchedObjectTypeId ? nodes.get(matchedObjectTypeId)?.label : undefined;
 
-    let groupLabel = explicitTypeLabel || mCode;
-    if (!explicitTypeLabel) {
-      if (matchedObjectTypeLabel && matchedObjectTypeLabel !== mCode) {
-        groupLabel = `${matchedObjectTypeLabel}量测`;
-      } else if (NUMERIC_CODE_RE.test(mCode)) {
-        const linkedLabels = new Set<string>();
-        for (const m of members) {
-          for (const lbl of metricLinkedTypeLabels.get(m.id) ?? []) {
-            linkedLabels.add(lbl);
-          }
-        }
-        if (linkedLabels.size === 1) {
-          groupLabel = `${[...linkedLabels][0]}量测`;
+    let groupLabel = mCode;
+    if (matchedByTable) {
+      groupLabel = `${matchedByTable.label}量测`;
+    } else if (explicitTypeLabel) {
+      const cleaned = cleanMetricTypeLabel(explicitTypeLabel);
+      groupLabel =
+        NUMERIC_CODE_RE.test(mCode) && !cleaned.endsWith("量测")
+          ? `${cleaned}量测`
+          : cleaned;
+    } else if (matchedObjectTypeLabel && matchedObjectTypeLabel !== mCode) {
+      groupLabel = `${matchedObjectTypeLabel}量测`;
+    } else if (NUMERIC_CODE_RE.test(mCode)) {
+      const linkedLabels = new Set<string>();
+      for (const m of members) {
+        for (const lbl of metricLinkedTypeLabels.get(m.id) ?? []) {
+          linkedLabels.add(lbl);
         }
       }
-    } else if (NUMERIC_CODE_RE.test(mCode) && !explicitTypeLabel.endsWith("量测")) {
-      groupLabel = `${explicitTypeLabel}量测`;
+      if (linkedLabels.size === 1) {
+        groupLabel = `${[...linkedLabels][0]}量测`;
+      } else if (mTypeMeta?.label && mTypeMeta.label !== mCode) {
+        groupLabel = mTypeMeta.label;
+      }
+    } else if (mTypeMeta?.label && mTypeMeta.label !== mCode) {
+      groupLabel = mTypeMeta.label;
     }
 
     add({
@@ -434,19 +684,37 @@ export function buildMindMapIndex(
       label: groupLabel,
       typeCode: mCode,
       code: mCode,
-      badge: String(members.length),
-      identity: members[0]?.identity?.slice(0, 2),
-      description: `归属于 ${groupLabel}（编码 ${mCode}）的目录量测指标定义。`,
+      badge: members.length > 0 ? String(members.length) : "量测映射",
+      source_table: mTypeMeta?.source_table,
+      source_receipt: mTypeMeta?.source_receipt ?? members[0]?.source_receipt,
+      identity: (mTypeMeta?.identity ?? members[0]?.identity)?.slice(0, 2),
+      description: mTypeMeta?.description
+        ? `量测序列映射：${mTypeMeta.description}`
+        : `归属于 ${groupLabel}（编码 ${mCode}）的目录量测指标定义。`,
     });
     link("hub:metrics", groupId);
 
+    if (matchedByTable) {
+      const mapEdge: RawMapEdge = {
+        id: `metric-map:${matchedByTable.id}:${groupId}`,
+        source: matchedByTable.id,
+        target: groupId,
+        relation: "量测映射",
+        table: mTypeMeta?.source_table ?? matchedByTable.source_table,
+      };
+      addJump(matchedByTable.id, groupId, "量测映射", "metric", mapEdge);
+      addJump(groupId, matchedByTable.id, "适用对象类型", "metric", mapEdge);
+    }
+
     for (const raw of members) {
+      const unitBadge =
+        raw.unit && measureLabelUnits(raw.unit) <= 84 ? raw.unit : undefined;
       add({
         ...raw,
         dimension: "metric",
         typeCode: mCode,
         code: raw.identity?.[2],
-        badge: raw.unit || undefined,
+        badge: unitBadge,
       });
       link(groupId, raw.id);
     }
@@ -459,7 +727,9 @@ export function buildMindMapIndex(
     nodes.get("hub:objects")!.badge = `${objectTypeCount} 类`;
   }
   if (rawMetrics.length > 0) {
-    nodes.get("hub:metrics")!.badge = `${rawMetrics.length} 项`;
+    nodes.get("hub:metrics")!.badge = `已探 ${rawMetrics.length} 项`;
+  } else if (metricGroupCount > 0) {
+    nodes.get("hub:metrics")!.badge = `${metricGroupCount} 类映射`;
   }
 
   // 4. Process edges deterministically: self-type declared hierarchy + Jump links
@@ -639,6 +909,28 @@ export function computeMindMapLayout(
 
       const aNode = index.nodes.get(aId);
       const bNode = index.nodes.get(bId);
+
+      if (parentId === "hub:objects") {
+        const aHasConfirmed = (aNode?.confirmedCount ?? 0) > 0 ? 0 : 1;
+        const bHasConfirmed = (bNode?.confirmedCount ?? 0) > 0 ? 0 : 1;
+        if (aHasConfirmed !== bHasConfirmed) return aHasConfirmed - bHasConfirmed;
+
+        const aDegree = index.jumpsMap.get(aId)?.length ?? 0;
+        const bDegree = index.jumpsMap.get(bId)?.length ?? 0;
+        if (aDegree !== bDegree) return bDegree - aDegree;
+
+        const aConfCount = aNode?.confirmedCount ?? 0;
+        const bConfCount = bNode?.confirmedCount ?? 0;
+        if (aConfCount !== bConfCount) return bConfCount - aConfCount;
+
+        const aCandCount = aNode?.candidateCount ?? 0;
+        const bCandCount = bNode?.candidateCount ?? 0;
+        if (aCandCount !== bCandCount) return bCandCount - aCandCount;
+
+        const cmp = (aNode?.label ?? "").localeCompare(bNode?.label ?? "", "zh-CN");
+        return cmp || aId.localeCompare(bId);
+      }
+
       const aCand = aNode?.candidate ? 1 : 0;
       const bCand = bNode?.candidate ? 1 : 0;
       if (aCand !== bCand) return aCand - bCand;
