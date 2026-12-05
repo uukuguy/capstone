@@ -1,0 +1,343 @@
+/* Warm Paper Task Plan Workbench & 3-Layer Composer De-cluttering */
+
+.tp-topbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.tp-topbar-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tp-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+}
+
+.tp-topbar-title h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--wb-ink-strong, #15251e);
+  overflow-wrap: anywhere;
+}
+
+.tp-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tp-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--wb-muted, #55645c);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-progress-bar {
+  flex: 1 1 120px;
+  min-width: 80px;
+  max-width: 240px;
+  height: 6px;
+  border-radius: 999px;
+  background: #e5ebe2;
+  overflow: hidden;
+}
+
+.tp-progress-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--wb-emerald, #245b47);
+  transition: width 180ms ease;
+}
+
+.tp-workbench-stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tp-step-list,
+.tp-criteria-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.tp-step-card {
+  border: 1px solid var(--wb-line-soft, #e4e8de);
+  border-radius: 7px;
+  padding: 9px 11px;
+  background: #fcfcf8;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tp-step-card[aria-current="step"],
+.tp-step-card.is-highlighted {
+  border-color: var(--wb-emerald, #245b47);
+  background: #f4f9f5;
+  box-shadow: 0 0 0 1px rgba(36, 91, 71, 0.14);
+}
+
+.tp-step-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tp-step-title {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wb-ink-strong, #15251e);
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.tp-step-index {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--wb-emerald-soft, #eaf1ec);
+  color: var(--wb-emerald-deep, #1d392d);
+  font-size: 11px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-step-meta,
+.tp-step-actions,
+.tp-criterion-evidence {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tp-step-note,
+.tp-criterion-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--wb-muted, #55645c);
+  overflow-wrap: anywhere;
+}
+
+.tp-gap-note {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--wb-brass-soft, #f5efe2);
+  color: var(--wb-brass, #8a6220);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.tp-criterion-row {
+  padding: 7px 0;
+  border-top: 1px solid var(--wb-line-soft, #e4e8de);
+  display: grid;
+  gap: 5px;
+}
+
+.tp-criterion-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.tp-criterion-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tp-criterion-title {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--wb-ink-strong, #15251e);
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.tp-criterion-title > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.tp-evidence-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.tp-settings-form {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.tp-settings-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--wb-ink, #1f332b);
+}
+
+.tp-settings-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--wb-line, #d6dcd0);
+  border-radius: 6px;
+  background: #fff;
+  font: inherit;
+  font-size: 12px;
+  color: var(--wb-ink-strong, #15251e);
+}
+
+/* Remove cramped 12rem height cap when mounted inside WorkbenchShell */
+.wb-root .goal-plan-body,
+.wb-root .mission-status-body {
+  max-block-size: none;
+  max-height: none;
+}
+
+/* Composer 3-layer enhancements preserving unified white card & ghost icons */
+.composer-active-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 2px 6px;
+  font-size: 12px;
+}
+
+.composer-active-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.composer-material-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f1f4ee;
+  border: 1px solid #d9dfd4;
+  color: #1f332b;
+  font-size: 11.5px;
+  max-width: 240px;
+}
+
+.composer-material-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-material-chip button,
+.composer-manage-context {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 11.5px;
+  color: #245b47;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.composer-manage-context:hover {
+  background: #eaf1ec;
+}
+
+.composer-mode-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.composer-mode-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 196px;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid #d6dcd0;
+  background: #fffef9;
+  box-shadow: 0 8px 20px rgba(21, 37, 30, 0.12);
+  display: grid;
+  gap: 3px;
+}
+
+.composer-mode-option {
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: #1f332b;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.composer-mode-option:hover,
+.composer-mode-option[aria-checked="true"] {
+  background: #eaf1ec;
+  color: #1d392d;
+  font-weight: 600;
+}
