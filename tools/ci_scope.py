@@ -992,7 +992,10 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'gateway-map'
     lane_owners = {
         'deploy/intranet/clone_snapshot.sh',
+        'packages/capstone-agent/src/capstone_agent/gateway_map_pg.py',
         'packages/capstone-agent/tests/test_execution_lane_isolation.py',
+        'packages/capstone-agent/tests/test_gateway_map_pg.py',
+        'tools/migrate_gateway_sqlite_to_pg.py',
         'tools/tests/test_clone_snapshot.py',
     }
     lane_scope = lane_owners | {
@@ -1002,8 +1005,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-control/src/capstone_control/store.py',
         'packages/capstone-app/vite.config.ts',
         *(f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in (
-            'cli', 'control_host', 'host_api', 'hosting',
+            'cli', 'control_host', 'gateway_discovery_map', 'general_pi_server',
+            'grid_source_http', 'host_api', 'hosting',
             'product_index_host', 'product_index_jobs', 'thread_service',
+        )),
+        *(f'packages/capstone-agent/tests/{name}.py' for name in (
+            'test_gateway_discovery_map', 'test_grid_source_http',
         )),
         *(f'packages/capstone-app/src/{name}' for name in (
             'AppHeader.tsx', 'AppHeader.test.tsx', 'WorkspaceNavigationFrame.tsx',

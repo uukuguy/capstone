@@ -10,7 +10,8 @@ from .pi_delegation import PiHTTPFailure
 from .grid_electrical_view import ElectricalViewError, checked_electrical_request
 
 
-def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None):
+def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None,
+                               gateway_map_store=None):
     def session_binding(request):
         thread_id = request.path_params.get('thread_id') if request is not None else None
         if thread_id is None:
@@ -136,6 +137,20 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         authorize(request)
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise HTTPException(400, 'gateway_map_invalid_page')
+        if gateway_map_store is not None:
+            map_store = gateway_map_store
+            def read_pg():
+                thread_id = request.path_params.get('thread_id')
+                saved = thread_service.read_thread_gateway(thread_id) if (thread_service is not None and thread_id) else None
+                if saved and saved.get('connection_id') and saved.get('instance_id'):
+                    binding = {'connection_id': saved['connection_id'], 'instance_id': saved['instance_id']}
+                else:
+                    binding = session_binding(request)
+                return map_store.page(request.state.workspace_name, binding, after, limit)
+            try:
+                return await run_in_threadpool(read_pg)
+            except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
+                raise HTTPException(503, 'gateway_map_unavailable') from None
         binding = await run_in_threadpool(session_binding, request)
         args = {'workspace': request.state.workspace_name, 'after': after, 'limit': limit}
         try:

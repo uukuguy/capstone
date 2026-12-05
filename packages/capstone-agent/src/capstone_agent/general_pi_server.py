@@ -48,6 +48,22 @@ def _frame_gateway_guidance(text: str) -> str:
     return f'BEGIN REGISTERED GATEWAY GUIDANCE {marker}\n{text}\nEND REGISTERED GATEWAY GUIDANCE {marker}'
 
 
+def _post_gateway_observation(origin: str, token: str, payload: dict[str, Any]) -> None:
+    url = origin.rstrip('/') + '/api/v1/internal/gateway-observations'
+    headers = {'Authorization': 'Bearer ' + token}
+    try:
+        with httpx.Client(timeout=5.0, follow_redirects=False, trust_env=False) as client:
+            response = client.post(url, json=payload, headers=headers)
+        if not response.is_success:
+            logging.getLogger(__name__).warning(
+                'Gateway observation API rejected payload; status=%s', response.status_code
+            )
+    except (httpx.HTTPError, OSError, ValueError) as error:
+        logging.getLogger(__name__).warning(
+            'Gateway observation API post failed; exception_type=%s', type(error).__name__
+        )
+
+
 def _progressive_discovery_content(task_catalog: dict[str, Any]) -> str:
     progressive_content = (
         'This task has a current authorized capability index negotiated with the gateway. '
@@ -2007,15 +2023,48 @@ class NativeTaskRunner:
                     registered_dispatch = None
                     if frozen_gateway and request.managed_workspace and request.business_context is not None:
                         from functools import partial
-                        from .gateway_discovery_map import GatewayMapStore
-                        store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
-                        map_observer = partial(
-                            store.observe,
-                            request.managed_workspace,
-                            frozen_gateway,
-                            thread_id=document['business_context']['workspace_id'],
-                            attempt_id=request.parent_attempt_id,
-                        )
+                        api_origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
+                        api_token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
+                        if api_origin and api_token:
+                            def _api_map_observer(
+                                content,
+                                receipt,
+                                *,
+                                _ws=request.managed_workspace,
+                                _binding=dict(frozen_gateway),
+                                _tid=document['business_context']['workspace_id'],
+                                _aid=request.parent_attempt_id,
+                                _origin=api_origin,
+                                _token=api_token,
+                            ):
+                                _post_gateway_observation(
+                                    _origin,
+                                    _token,
+                                    {
+                                        'schema': 'capstone-gateway-observation/1',
+                                        'workspace': _ws,
+                                        'binding': {
+                                            'connection_id': _binding.get('connection_id'),
+                                            'instance_id': _binding.get('instance_id'),
+                                        },
+                                        'content': content,
+                                        'receipt': receipt,
+                                        'thread_id': _tid,
+                                        'attempt_id': _aid,
+                                    },
+                                )
+
+                            map_observer = _api_map_observer
+                        else:
+                            from .gateway_discovery_map import GatewayMapStore
+                            store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
+                            map_observer = partial(
+                                store.observe,
+                                request.managed_workspace,
+                                frozen_gateway,
+                                thread_id=document['business_context']['workspace_id'],
+                                attempt_id=request.parent_attempt_id,
+                            )
                         from .debug_commands import debug_commands_enabled
                         from .gateway_investigation import SessionCallJournal, registered_session_call
                         if debug_commands_enabled(os.environ):

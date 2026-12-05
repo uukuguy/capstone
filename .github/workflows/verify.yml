@@ -383,6 +383,9 @@ jobs:
           elif [ "${{ steps.scope.outputs.gate }}" = "shared-workspace-lanes" ]; then
             PYTHONPATH=. uv run --project packages/capstone-agent pytest -q \
               packages/capstone-agent/tests/test_execution_lane_isolation.py \
+              packages/capstone-agent/tests/test_gateway_map_pg.py \
+              packages/capstone-agent/tests/test_gateway_discovery_map.py \
+              packages/capstone-agent/tests/test_grid_source_http.py \
               packages/capstone-agent/tests/test_hosting.py \
               packages/capstone-agent/tests/test_thread_attempts.py \
               packages/capstone-agent/tests/test_thread_recovery_reaper.py \

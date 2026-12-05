@@ -177,18 +177,10 @@ def _merge_catalog_schema(catalog_schema):
     return table_to_type, relations_by_type_field, existing_objects, default_instance
 
 
-def _load_catalog_schema(db, scope):
-    rows = db.execute(
-        'SELECT category, document FROM map_item WHERE workspace=? AND connection=? AND instance=?',
-        scope,
-    ).fetchall()
+def build_catalog_schema(items):
     nodes_by_id = {}
     edge_docs = []
-    for cat, doc_s in rows:
-        try:
-            doc = json.loads(doc_s)
-        except ValueError:
-            continue
+    for cat, doc in items:
         if not isinstance(doc, dict) or not doc.get('id'):
             continue
         if cat == 'nodes':
@@ -254,6 +246,21 @@ def _load_catalog_schema(db, scope):
         'existing_objects': existing_objects,
         'default_source_instance': default_instance,
     }
+
+
+def _load_catalog_schema(db, scope):
+    rows = db.execute(
+        'SELECT category, document FROM map_item WHERE workspace=? AND connection=? AND instance=?',
+        scope,
+    ).fetchall()
+    parsed = []
+    for cat, doc_s in rows:
+        try:
+            doc = json.loads(doc_s)
+        except ValueError:
+            continue
+        parsed.append((cat, doc))
+    return build_catalog_schema(parsed)
 
 
 def directory_facts(content, *, catalog_schema=None):
@@ -550,6 +557,60 @@ def directory_facts(content, *, catalog_schema=None):
     return None
 
 
+def build_provenance(receipt, *, thread_id=None, attempt_id=None):
+    provenance = {
+        key: receipt[key]
+        for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')
+        if key in receipt
+    }
+    resolved_thread_id = _text(thread_id or receipt.get('thread_id'), 128)
+    resolved_attempt_id = _text(attempt_id or receipt.get('attempt_id') or receipt.get('parent_attempt_id'), 128)
+    if resolved_thread_id:
+        provenance['thread_id'] = resolved_thread_id
+    if resolved_attempt_id:
+        provenance['attempt_id'] = resolved_attempt_id
+    return provenance
+
+
+def merge_observed_document(existing_doc, existing_observed_at, item, provenance, observed_at):
+    """Compute next (document, observed_at) or None when no update is required."""
+    if existing_doc is not None:
+        merged_receipts = _merge_receipts(existing_doc, provenance)
+        upgrade_confirmed = bool(existing_doc.get('candidate')) and not item.get('candidate')
+        if observed_at <= existing_observed_at:
+            if upgrade_confirmed:
+                upgraded = _merge_document(existing_doc, item)
+                upgraded['source_receipt'] = merged_receipts[0]
+                upgraded['source_receipts'] = merged_receipts
+                return upgraded, existing_observed_at
+            if existing_doc.get('source_receipts') != merged_receipts:
+                updated = dict(existing_doc)
+                updated['source_receipts'] = merged_receipts
+                return updated, existing_observed_at
+            return None
+        incoming = {**item, 'source_receipt': merged_receipts[0], 'source_receipts': merged_receipts}
+        incoming = _merge_document(existing_doc, incoming)
+        incoming['source_receipt'] = merged_receipts[0]
+        incoming['source_receipts'] = merged_receipts
+        return incoming, observed_at
+    receipts = _merge_receipts({}, provenance)
+    return {**item, 'source_receipt': receipts[0], 'source_receipts': receipts}, observed_at
+
+
+def project_map_page(rows, *, limit):
+    result = {'nodes': [], 'edges': [], 'next_after': rows[limit - 1][0] if len(rows) > limit else None}
+    for _, category, doc in rows[:limit]:
+        cleaned_doc = dict(doc)
+        if category == 'nodes' and 'attributes' in cleaned_doc:
+            cleaned = _clean_stored_attributes(cleaned_doc.get('attributes'))
+            if cleaned:
+                cleaned_doc['attributes'] = cleaned
+            else:
+                cleaned_doc.pop('attributes', None)
+        result[category].append(cleaned_doc)
+    return result
+
+
 class GatewayMapStore:
     """Idempotent materialized directory, scoped to the workspace and bound gateway."""
 
@@ -569,17 +630,7 @@ class GatewayMapStore:
     def observe(self, workspace, binding, content, receipt, *, thread_id=None, attempt_id=None):
         from contextlib import closing
         scope = (workspace, binding['connection_id'], binding['instance_id'])
-        provenance = {
-            key: receipt[key]
-            for key in ('tool', 'tool_call_id', 'observed_at', 'output_sha256')
-            if key in receipt
-        }
-        resolved_thread_id = _text(thread_id or receipt.get('thread_id'), 128)
-        resolved_attempt_id = _text(attempt_id or receipt.get('attempt_id') or receipt.get('parent_attempt_id'), 128)
-        if resolved_thread_id:
-            provenance['thread_id'] = resolved_thread_id
-        if resolved_attempt_id:
-            provenance['attempt_id'] = resolved_attempt_id
+        provenance = build_provenance(receipt, thread_id=thread_id, attempt_id=attempt_id)
 
         with closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
@@ -592,36 +643,19 @@ class GatewayMapStore:
                     existing = db.execute("""SELECT document, observed_at FROM map_item
                         WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
                         (*scope, category, item['id'])).fetchone()
-                    if existing:
-                        existing_doc = json.loads(existing[0])
-                        merged_receipts = _merge_receipts(existing_doc, provenance)
-                        upgrade_confirmed = bool(existing_doc.get('candidate')) and not item.get('candidate')
-                        if receipt['observed_at'] <= existing[1]:
-                            if upgrade_confirmed:
-                                upgraded = _merge_document(existing_doc, item)
-                                upgraded['source_receipt'] = merged_receipts[0]
-                                upgraded['source_receipts'] = merged_receipts
-                                db.execute("""UPDATE map_item SET document=?
-                                    WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
-                                    (json.dumps(upgraded, ensure_ascii=False), *scope, category, item['id']))
-                            elif existing_doc.get('source_receipts') != merged_receipts:
-                                existing_doc['source_receipts'] = merged_receipts
-                                db.execute("""UPDATE map_item SET document=?
-                                    WHERE workspace=? AND connection=? AND instance=? AND category=? AND identity=?""",
-                                    (json.dumps(existing_doc, ensure_ascii=False), *scope, category, item['id']))
-                            continue
-                        incoming = {**item, 'source_receipt': merged_receipts[0], 'source_receipts': merged_receipts}
-                        incoming = _merge_document(existing_doc, incoming)
-                        incoming['source_receipt'] = merged_receipts[0]
-                        incoming['source_receipts'] = merged_receipts
-                    else:
-                        receipts = _merge_receipts({}, provenance)
-                        incoming = {**item, 'source_receipt': receipts[0], 'source_receipts': receipts}
+                    existing_doc = json.loads(existing[0]) if existing else None
+                    existing_obs = existing[1] if existing else ''
+                    merged = merge_observed_document(
+                        existing_doc, existing_obs, item, provenance, receipt['observed_at']
+                    )
+                    if merged is None:
+                        continue
+                    next_doc, next_obs = merged
                     db.execute("""INSERT INTO map_item
                         (workspace,connection,instance,category,identity,document,observed_at)
                         VALUES (?,?,?,?,?,?,?) ON CONFLICT(workspace,connection,instance,category,identity)
                         DO UPDATE SET document=excluded.document, observed_at=excluded.observed_at""",
-                        (*scope, category, item['id'], json.dumps(incoming, ensure_ascii=False), receipt['observed_at']))
+                        (*scope, category, item['id'], json.dumps(next_doc, ensure_ascii=False), next_obs))
 
     def page(self, workspace, binding, after=0, limit=100):
         from contextlib import closing
@@ -631,14 +665,4 @@ class GatewayMapStore:
             rows = db.execute("""SELECT seq, category, document FROM map_item
                 WHERE workspace=? AND connection=? AND instance=? AND seq>? ORDER BY seq LIMIT ?""",
                 (workspace, binding['connection_id'], binding['instance_id'], after, limit+1)).fetchall()
-        result = {'nodes': [], 'edges': [], 'next_after': rows[limit-1][0] if len(rows)>limit else None}
-        for _, category, document in rows[:limit]:
-            doc = json.loads(document)
-            if category == 'nodes' and 'attributes' in doc:
-                cleaned = _clean_stored_attributes(doc.get('attributes'))
-                if cleaned:
-                    doc['attributes'] = cleaned
-                else:
-                    doc.pop('attributes', None)
-            result[category].append(doc)
-        return result
+        return project_map_page([(seq, category, json.loads(document)) for seq, category, document in rows], limit=limit)
