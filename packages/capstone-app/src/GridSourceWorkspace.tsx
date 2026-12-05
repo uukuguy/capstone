@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Layers, RefreshCw } from 'lucide-react'
 import type { HttpThreadTransport } from './threadHttpTransport'
 import { loadGridSourceView, type GridSourceLevel, type GridSourceObject, type GridSourceScope, type GridSourceView } from './gridSource'
 import { LargeNetworkView } from './LargeNetworkView'
@@ -6,7 +7,10 @@ import { electricalSourceScene, sourceLabelVisible } from './electricalSourceSce
 import type { NetworkScene } from './networkScene'
 import { useSessionViewRef, useSessionViewState } from './workspaceSessionCache'
 import type { ThreadSourceViewRequest } from './threadViewRouting'
+import WorkbenchShell from './WorkbenchShell'
+import GridInspectorDrawer from './GridInspectorDrawer'
 import './gridSource.css'
+import './wave4Workbench.css'
 
 type Selection = { level: GridSourceLevel; selected_object_id?: string | null; label: string; sourceSnapshot?: string; sourceInstance?: string; sourceRule?: string; viewRef?:string; voltageMin?:number|null }
 const root: Selection = { level:null, label:'全网元件' }
@@ -23,7 +27,7 @@ function restorePath(value: unknown,fallback:Selection=root): Selection[] {
 
 type SourceWorkspaceProps = {
   transport: HttpThreadTransport; onQuestion: (view: GridSourceView, question: string) => Promise<void>
-  requestedView?:ThreadSourceViewRequest;requestNonce?:number;onManualNavigate?:()=>void
+  requestedView?:ThreadSourceViewRequest;requestNonce?:number;onManualNavigate?:()=>void;onDraftQuestion?:(prompt:string)=>void
 }
 export default function GridSourceWorkspace(props:SourceWorkspaceProps) {
   if(props.requestedView)return <ScopedSourceWorkspace key={props.requestedView.scope_id} {...props}
@@ -52,7 +56,7 @@ function DiscoveredSourceWorkspace(props:SourceWorkspaceProps) {
     {scope&&<ScopedSourceWorkspace key={scope.scope_id} {...props} scope={scope}/>}
   </>
 }
-function ScopedSourceWorkspace({ transport, onQuestion, requestedView, requestNonce, onManualNavigate,scope }: SourceWorkspaceProps&{scope:GridSourceScope}) {
+function ScopedSourceWorkspace({ transport, onQuestion, requestedView, requestNonce, onManualNavigate, onDraftQuestion, scope }: SourceWorkspaceProps&{scope:GridSourceScope}) {
   const scopeId=scope.scope_id,scopeName=scope.name
   const scopedRoot=useMemo<Selection>(()=>({...root,label:`${scopeName}全网元件`,voltageMin:requestedView?.voltage_min_kv}),[scopeName,requestedView?.voltage_min_kv])
   const scopedRegion=useMemo<Selection>(()=>({...region,label:`${scopeName}站点总览`,voltageMin:requestedView?.voltage_min_kv}),[scopeName,requestedView?.voltage_min_kv])
@@ -83,6 +87,8 @@ function ScopedSourceWorkspace({ transport, onQuestion, requestedView, requestNo
   const [revision,setRevision] = useState(0)
   const [question,setQuestion] = useState('当前源拓扑视图有多少节点和连接，各是什么对象类型？请说明选择规则、边界策略、来源快照及质量缺口。')
   const [asking,setAsking] = useState(false)
+  const [inspectorOpen,setInspectorOpen] = useState(false)
+  const inspectorButtonRef = useRef<HTMLButtonElement>(null)
   const generation = useRef(0)
   const selection = path[path.length-1]
   useEffect(()=>{
@@ -135,30 +141,81 @@ function ScopedSourceWorkspace({ transport, onQuestion, requestedView, requestNo
     catch(cause){setError(cause instanceof Error?cause.message:'问题资料准备失败。')}
     finally{setAsking(false)}
   }
-  return <section className="grid-source-workspace" aria-label="源电网拓扑">
-    <header><strong>{selection.level===null?`${scopeName} · 全网源元件`:selection.level==='region'?`${scopeName} · 区域站点总览`:selection.level==='station'?`${selection.label} · 站内元件`:`${selection.label} · 元件连接`}</strong><button type="button" disabled={loading} onClick={()=>{onManualNavigate?.();setPath(previous=>previous.map(item=>({...item,viewRef:undefined,sourceSnapshot:undefined,sourceInstance:undefined,sourceRule:undefined})));setRevision(value=>value+1)}}>重新加载</button></header>
-    <nav aria-label={`${scopeName}拓扑视图`}><button type="button" aria-pressed={path[0].level===null} onClick={()=>{onManualNavigate?.();setPath([scopedRoot])}}>全网元件</button><button type="button" aria-pressed={path[0].level==='region'} onClick={()=>{onManualNavigate?.();setPath([scopedRegion])}}>站点总览</button></nav>
-    <nav aria-label="拓扑层级">{path.map((item,index)=><button key={`${index}:${item.selected_object_id||scopeId}`} type="button"
-      aria-current={index===path.length-1?'location':undefined} onClick={()=>{onManualNavigate?.();setPath(previous=>previous.slice(0,index+1))}}>{item.label}</button>)}</nav>
-    <p className="grid-source-note">{selection.level==='region'?'站点总览用于导航；潮流与优化使用经校核的母线、线路、变压器等电气模型。':'按来源展示母线、变压器、开关等元件及连接；未做电气母线归并，状态和参数缺口保留。'} 双击对象可下钻；交叉线不表示电气相连。</p>
-    {loading&&<p role="status">{`正在读取源拓扑 · ${counts[0].toLocaleString()} 个节点 / ${counts[1].toLocaleString()} 条连接`}</p>}
-    {error&&<p role="alert">{error}</p>}
-    {scene&&view&&<>
-      {connectionExpansion&&<button type="button" onClick={()=>activate(connectionExpansion)}>查看站内接线图</button>}
-      {view.page.level==='equipment'&&<p className="grid-source-note">源接线单线图 · 实线表示源连接，虚线表示设备归属；开关状态未核验，缺失连接不补线。</p>}
-      <p className="grid-source-note">视图口径：{typeof view.page.selection.min_ac_kv==='number'?`交流电压下限 ${view.page.selection.min_ac_kv} kV`:'以来源筛选规则为准'}；目录范围和运行状态不作额外推断。</p>
-      <LargeNetworkView scene={scene} title={selection.label} storageKey={`capstone-source-${scopeId}`} viewKey={`${selection.level}:${selection.selected_object_id||''}:${view.page.view_ref}:source-layout-v3`} onActivate={activate} canActivate={item=>!!objects.get(item.id)?.expand}/>
-      <p>{view.nodes.length.toLocaleString()} 个源节点 · {view.edges.length.toLocaleString()} 条源连接 · 未定位端点 {view.unresolvedEndpoints.length}</p>
-      <details><summary>来源与质量缺口</summary>
-        <dl><dt>视图版本</dt><dd>{view.page.view_ref}</dd><dt>选择规则</dt><dd><pre>{JSON.stringify(view.page.selection,null,2)}</pre></dd>
-          <dt>来源快照</dt><dd><pre>{JSON.stringify(view.page.source_snapshot,null,2)}</pre></dd></dl>
-        <p>共 {view.page.source_gaps.length+view.page.gaps.length} 项源质量记录，当前显示前 50 项；完整记录保留在本视图的提问资料中。</p>
-        <ul>{[...view.page.source_gaps,...view.page.gaps].slice(0,50).map((gap,index)=><li key={index}>{typeof gap==='string'?gap:JSON.stringify(gap)}</li>)}</ul>
-        {!!view.unresolvedEndpoints.length&&<p>部分连接的端点未包含在本视图中；这些连接保留来源身份，不推断电气连通性。</p>}
-      </details>
-      <label>基于此源视图提问<textarea value={question} onChange={event=>setQuestion(event.target.value)} rows={3}/></label>
-      <button type="button" disabled={asking||!question.trim()} onClick={()=>void ask()}>{asking?'正在准备资料…':'在独立源拓扑会话中提问'}</button>
-      <p className="grid-source-note">保存当前来源摘要并打开问题草稿，由你确认发送。现有会话的计算模型保持原选择。</p>
+  const gapCount = (view?.page.source_gaps.length ?? 0) + (view?.page.gaps.length ?? 0)
+  const scopeTitle = selection.level===null?`${scopeName} · 全网源元件`:selection.level==='region'?`${scopeName} · 区域站点总览`:selection.level==='station'?`${selection.label} · 站内元件`:`${selection.label} · 元件连接`
+  const scopeRuleLabel = typeof view?.page.selection.min_ac_kv==='number'?`交流 ≥ ${view.page.selection.min_ac_kv} kV`:'按来源筛选规则'
+
+  return <WorkbenchShell
+    className="grid-source-workspace"
+    ariaLabel="源电网拓扑"
+    topbar={<>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+        <strong style={{ fontSize: 12.5 }}>{scopeTitle}</strong>
+        <nav aria-label={`${scopeName}拓扑视图`} style={{ display: 'inline-flex', gap: 4 }}>
+          <button type="button" className="wb-btn" aria-pressed={path[0].level===null} onClick={()=>{onManualNavigate?.();setPath([scopedRoot])}}>全网元件</button>
+          <button type="button" className="wb-btn" aria-pressed={path[0].level==='region'} onClick={()=>{onManualNavigate?.();setPath([scopedRegion])}}>站点总览</button>
+        </nav>
+        <nav className="grid-wb-breadcrumbs" aria-label="拓扑层级">
+          {path.map((item,index)=><button key={`${index}:${item.selected_object_id||scopeId}`} type="button" className="wb-btn"
+            aria-current={index===path.length-1?'location':undefined} onClick={()=>{onManualNavigate?.();setPath(previous=>previous.slice(0,index+1))}}>{item.label}</button>)}
+        </nav>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        {view && <span className="wb-badge is-slate">{scopeRuleLabel}</span>}
+        {connectionExpansion&&<button type="button" className="wb-btn" onClick={()=>activate(connectionExpansion)}>查看站内接线图</button>}
+        <button type="button" className="wb-btn" disabled={loading} onClick={()=>{onManualNavigate?.();setPath(previous=>previous.map(item=>({...item,viewRef:undefined,sourceSnapshot:undefined,sourceInstance:undefined,sourceRule:undefined})));setRevision(value=>value+1)}}>
+          <RefreshCw size={12} aria-hidden="true" />
+          重新加载
+        </button>
+        <button ref={inspectorButtonRef} type="button" className="wb-btn" aria-expanded={inspectorOpen} aria-pressed={inspectorOpen} onClick={()=>setInspectorOpen(open=>!open)}>
+          <Layers size={12} aria-hidden="true" />
+          检视与提问
+          {gapCount > 0 && <span className="wb-badge is-slate">{gapCount}</span>}
+        </button>
+      </div>
     </>}
-  </section>
+    inspectorOpen={inspectorOpen}
+    inspector={<GridInspectorDrawer
+      open={inspectorOpen}
+      title="检视与提问"
+      onClose={() => setInspectorOpen(false)}
+      returnFocusTo={inspectorButtonRef}
+      elementContent={
+        <div className="wb-card">
+          <div className="wb-card-title"><span>当前拓扑视域</span></div>
+          <p className="grid-source-note">{selection.level==='region'?'站点总览用于导航；潮流与优化使用经校核的母线、线路、变压器等电气模型。':'按来源展示母线、变压器、开关等元件及连接；未做电气母线归并，状态和参数缺口保留。'} 双击对象可下钻；交叉线不表示电气相连。</p>
+          {view?.page.level==='equipment'&&<p className="grid-source-note">源接线单线图 · 实线表示源连接，虚线表示设备归属；开关状态未核验，缺失连接不补线。</p>}
+          <p className="grid-source-note">视图口径：{typeof view?.page.selection.min_ac_kv==='number'?`交流电压下限 ${view.page.selection.min_ac_kv} kV`:'以来源筛选规则为准'}；目录范围和运行状态不作额外推断。</p>
+        </div>
+      }
+      sourceContent={view ? (
+        <div className="wb-card">
+          <div className="wb-card-title"><span>来源与质量缺口</span><span className="wb-badge is-slate">{gapCount}</span></div>
+          <dl><dt>视图版本</dt><dd>{view.page.view_ref}</dd><dt>选择规则</dt><dd><pre>{JSON.stringify(view.page.selection,null,2)}</pre></dd>
+            <dt>来源快照</dt><dd><pre>{JSON.stringify(view.page.source_snapshot,null,2)}</pre></dd></dl>
+          <p>共 {gapCount} 项源质量记录，当前显示前 50 项；完整记录保留在本视图的提问资料中。</p>
+          <ul>{[...view.page.source_gaps,...view.page.gaps].slice(0,50).map((gap,index)=><li key={index}>{typeof gap==='string'?gap:JSON.stringify(gap)}</li>)}</ul>
+          {!!view.unresolvedEndpoints.length&&<p>部分连接的端点未包含在本视图中；这些连接保留来源身份，不推断电气连通性。</p>}
+        </div>
+      ) : <p role="status">请先加载拓扑视图。</p>}
+      gapCount={gapCount}
+      question={question}
+      onQuestionChange={setQuestion}
+      onDraftQuestion={onDraftQuestion ? text => onDraftQuestion(`${scopeName}（${selection.label} · ${view?.page.view_ref ?? ''}）：${text}`) : undefined}
+      onSubmitQuestion={view ? () => void ask() : undefined}
+      asking={asking}
+    />}
+    footer={view ? (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', width: '100%' }}>
+        <span>{`${view.nodes.length.toLocaleString()} 个源节点 · ${view.edges.length.toLocaleString()} 条源连接 · 未定位端点 ${view.unresolvedEndpoints.length}`}</span>
+        {view.page.level==='equipment'&&<span style={{ color: 'var(--wb-muted)' }}>源接线单线图 · 实线表示源连接，虚线表示设备归属；开关状态未核验，缺失连接不补线。</span>}
+      </div>
+    ) : undefined}
+  >
+    <div className="grid-wb-stage-wrap">
+      {loading&&<p role="status">{`正在读取源拓扑 · ${counts[0].toLocaleString()} 个节点 / ${counts[1].toLocaleString()} 条连接`}</p>}
+      {error&&<p role="alert">{error}</p>}
+      {scene&&view&&<LargeNetworkView scene={scene} title={selection.label} storageKey={`capstone-source-${scopeId}`} viewKey={`${selection.level}:${selection.selected_object_id||''}:${view.page.view_ref}:source-layout-v3`} onActivate={activate} canActivate={item=>!!objects.get(item.id)?.expand}/>}
+    </div>
+  </WorkbenchShell>
 }

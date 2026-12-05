@@ -13,6 +13,7 @@ import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
 import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
+import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
@@ -33,7 +34,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const dragging=useRef(false),shell=useRef<HTMLDivElement>(null)
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [sessions,setSessions]=useSessionCatalog(namespace)
-  const [revision,setRevision]=useState(0),[error,setError]=useState(false)
+  const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false)
   const refreshCatalog=useCallback(()=>setRevision(value=>value+1),[])
   const origin=import.meta.env.VITE_API_ORIGIN||'',workspace=currentWorkspaceName()
   useEffect(()=>{
@@ -64,6 +65,16 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     return()=>controller.abort()
     // Selection is deliberately not a catalog invalidation.
   },[transport,revision])
+  useEffect(()=>{
+    const onShortcut=(event:KeyboardEvent)=>{
+      if((event.metaKey||event.ctrlKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==='k'){
+        event.preventDefault()
+        setPaletteOpen(previous=>!previous)
+      }
+    }
+    window.addEventListener('keydown',onShortcut)
+    return()=>window.removeEventListener('keydown',onShortcut)
+  },[])
   const actions=useMemo(()=>transport?sessionManagement(transport,()=>setRevision(value=>value+1)):undefined,[transport])
   const changeOpen=(value:boolean)=>{setOpen(value);try{localStorage.setItem(`${layoutStorage}.navigation-open`,String(value))}catch{/* Keep live state. */}}
   const resize=(value:number)=>{const next=Math.round(Math.max(180,Math.min(360,value)));setWidth(next);try{localStorage.setItem(`${layoutStorage}.navigation-width`,String(next))}catch{/* Keep live width. */}}
@@ -78,10 +89,11 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <nav className="thread-session-navigation" aria-label="任务会话">
           <SessionNewPopover onCreated={navigateSession}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
-          <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions}/>
+          <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
         </nav>
-        <footer className="workspace-navfoot"><div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></footer>
+        <footer className="workspace-navfoot"><div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div><div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></div></footer>
       </aside>
+      <WorkspaceQuickPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} sessions={sessions?.threads??[]} currentId={currentId}/>
       {open&&<div className="workspace-navigation-separator" role="separator" aria-label="调整会话栏宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={180} aria-valuemax={360} aria-valuenow={width}
         onDoubleClick={()=>resize(224)} onKeyDown={event=>{const delta=event.key==='ArrowLeft'?-8:event.key==='ArrowRight'?8:0;if(delta||event.key==='Home'||event.key==='End'){event.preventDefault();resize(event.key==='Home'?180:event.key==='End'?360:width+delta)}}}
         onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();dragging.current=true;event.currentTarget.setPointerCapture?.(event.pointerId)}}

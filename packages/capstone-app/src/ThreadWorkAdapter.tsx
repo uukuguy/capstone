@@ -28,6 +28,7 @@ import ThreadWorkspace from './ThreadWorkspace'
 import type { WorkspaceProductView } from './WorkspaceProducts'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
 import {WorkspaceGatewayStatus,SessionConnectionStatus} from './WorkspaceConnectionStatus'
+import WorkspaceStatusBanner from './WorkspaceStatusBanner'
 import {resultProjectionHistoryText} from './threadSystemNotices'
 import CapstoneAssistantThread, { projectAssistantActivity } from './CapstoneAssistantThread'
 import { commandKey } from './commandKey'
@@ -228,8 +229,16 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [catalogReload,setCatalogReload]=useState(0)
   useEffect(()=>{
     const changed=()=>setCatalogReload(value=>value+1)
+    const jump=(event:Event)=>{
+      const detail=(event as CustomEvent<{view?:string}>).detail
+      if(detail?.view)selectResourceView(detail.view)
+    }
     window.addEventListener('capstone-gateway-changed',changed)
-    return()=>window.removeEventListener('capstone-gateway-changed',changed)
+    window.addEventListener('capstone-workbench-jump',jump)
+    return()=>{
+      window.removeEventListener('capstone-gateway-changed',changed)
+      window.removeEventListener('capstone-workbench-jump',jump)
+    }
   },[])
   const [uploadBusy,setUploadBusy]=useState(false)
   const [attachments,setAttachments]=useState<StoredResource[]>([])
@@ -1347,7 +1356,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       processPanel,
       nativeChat,
       supportsProcessProducts: client.supportsProcessProducts,
-      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
+      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
       debugView,
@@ -1378,34 +1387,38 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     </div>}
   >
     <div className="thread-work-status">
-      {takeover&&<div role="status">
-        <strong>接管的指令</strong> · {statusCopy[takeover.phase]||takeover.phase}
-        {takeover.answer&&<p>{takeover.answer}{takeover.answerTruncated?'…':''}</p>}
-        <button type="button" className="thread-control-button" onClick={()=>navigateSession(takeover.source.thread_id)}>查看原执行</button>
-      </div>}
+      {takeover&&<WorkspaceStatusBanner
+        tone="info"
+        summary={<><strong>接管的指令</strong> · {statusCopy[takeover.phase]||takeover.phase}</>}
+        detail={takeover.answer?<p style={{margin:0}}>{takeover.answer}{takeover.answerTruncated?'…':''}</p>:undefined}
+        actions={<button type="button" className="thread-control-button" onClick={()=>navigateSession(takeover.source.thread_id)}>查看原执行</button>}
+      />}
       {inspectedProductAttempt&&<AnswerDetailSheet title="执行详情" answerLabel="所选成果的来源指令" onClose={()=>setInspectedProductAttempt(undefined)}><AttemptRecordPanel attemptId={inspectedProductAttempt} read={(id,after)=>client.attemptRecords(currentId,id,after)}/></AnswerDetailSheet>}
-      {recovery && <p role="status">此会话使用旧版任务协议，可查看历史、保留草稿、确认原请求及停止已有执行；当前入口尚不能继续发送。可新建会话继续工作。{canResumeProfessional&&<button type="button" disabled={busy||!!pending} onClick={()=>{const target=snapshot!.works.filter(work=>!work.conversationMode).find(work=>work.contextProductRefs?.length)??snapshot!.works.filter(work=>!work.conversationMode).at(-1);if(target){selectWork(target.workId);setProfessionalEdit(true)}}}>继续编辑此专业任务</button>}</p>}
-      {nativeChat&&!conversationExecutionAvailable&&<p role="status">当前会话的执行能力暂不可用，可保留草稿并稍后重试。</p>}
-      {pending?.kind==='withdraw_instruction'&&<button type="button" disabled={busy||projection.connection!=='live'} onClick={()=>void dispatch(pending).catch(()=>{})}>重试撤回请求</button>}
-      {pending?.target.kind==='model_workspace'&&<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'} onClick={()=>void dispatch(pending).catch(()=>{})}>重试模型选择请求</button>}
-      {nativeOutcome==='completed'&&<p role="status">执行器已保存结果，当前会话仍待核对交付。已发布的制品仍可查看。</p>}
-      {nativeOutcome==='admitted'&&<p role="status">执行器已接纳原请求，尚未确认执行状态。已保存的记录仍可查看。</p>}
-      {nativeOutcome==='queued'&&<p role="status">执行器已接纳原请求，正在排队。</p>}
-      {nativeOutcome==='running'&&<p role="status">执行器确认原请求仍在运行。</p>}
-      {(nativeOutcome==='unknown'||nativeOutcome==='admitted')&&<>
-        {nativeOutcome==='unknown'&&<p role="status">无法确认执行器是否接纳，原请求保留。</p>}
-        {liveConversation&&<div className="thread-controls">
-          <button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'}
-            onClick={()=>void openIndependentConversation()}>在新会话继续</button>
-          <span>可在独立会话发送新指令。当前文字草稿可带入，资料留在原会话。</span>
-        </div>}
-      </>}
-      {(nativeOutcome==='failed'||nativeOutcome==='cancelled')&&<p role="status">执行器已记录{nativeOutcome==='failed'?'失败':'取消'}，当前会话仍待核对。已发布的制品仍可查看。</p>}
-      {contactDelayed&&!nativeOutcome&&<p role="status">曾暂时失去执行进程的联系。任务仍保留，已保存的记录和制品仍可查看。</p>}
-      {error && <p role="alert">{error}</p>}
-      {!nativeChat&&selectedWork && !selectedWork.startAvailable && <p id="work-start-reason" role="status">{startReason ? reasonCopy[startReason] || '当前任务暂不可启动，请刷新后查看最新状态。仍可保存目标和资料。' : '当前任务暂不可启动，仍可保存资料。'}</p>}
-      {!nativeChat&&selectedWork?.contextProductRefs?.length?<section aria-label="已保存的任务输入范围"><p>已保存的任务输入范围 · {selectedWork.contextProductRefs.length} 项引用 · {['queued','running'].includes(selectedWork.status)?'已纳入本次任务':'开始任务时使用'}</p><ProductReferenceChips selections={selectedWork.contextProductRefs} read={(ref,signal)=>client.readProductMetadata(ref,signal)} readOnly onRemove={()=>{}} onOpen={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}}/></section>:null}
-      {conversation.hasUnattributedHistory && <p role="status">部分历史执行记录尚未确认任务归属。可加载更早的记录后查看。</p>}
+      {recovery && <WorkspaceStatusBanner
+        tone="warning"
+        summary="此会话使用旧版任务协议，可查看历史、保留草稿、确认原请求及停止已有执行；当前入口尚不能继续发送。可新建会话继续工作。"
+        actions={canResumeProfessional?<button type="button" className="thread-control-button" disabled={busy||!!pending} onClick={()=>{const target=snapshot!.works.filter(work=>!work.conversationMode).find(work=>work.contextProductRefs?.length)??snapshot!.works.filter(work=>!work.conversationMode).at(-1);if(target){selectWork(target.workId);setProfessionalEdit(true)}}}>继续编辑此专业任务</button>:undefined}
+      />}
+      {nativeChat&&!conversationExecutionAvailable&&<WorkspaceStatusBanner tone="warning" summary="当前会话的执行能力暂不可用，可保留草稿并稍后重试。" />}
+      {pending?.kind==='withdraw_instruction'&&<WorkspaceStatusBanner tone="warning" summary="正在等待撤回指令确认。" actions={<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'} onClick={()=>void dispatch(pending).catch(()=>{})}>重试撤回请求</button>} />}
+      {pending?.target.kind==='model_workspace'&&<WorkspaceStatusBanner tone="warning" summary="正在等待模型选择确认。" actions={<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'} onClick={()=>void dispatch(pending).catch(()=>{})}>重试模型选择请求</button>} />}
+      {nativeOutcome==='completed'&&<WorkspaceStatusBanner tone="info" summary="执行器已保存结果，当前会话仍待核对交付。已发布的制品仍可查看。" />}
+      {nativeOutcome==='admitted'&&<WorkspaceStatusBanner tone="info" summary="执行器已接纳原请求，尚未确认执行状态。已保存的记录仍可查看。" />}
+      {nativeOutcome==='queued'&&<WorkspaceStatusBanner tone="info" summary="执行器已接纳原请求，正在排队。" />}
+      {nativeOutcome==='running'&&<WorkspaceStatusBanner tone="info" summary="执行器确认原请求仍在运行。" />}
+      {(nativeOutcome==='unknown'||nativeOutcome==='admitted')&&<WorkspaceStatusBanner
+        tone={nativeOutcome==='unknown'?'warning':'info'}
+        summary={nativeOutcome==='unknown'?'无法确认执行器是否接纳，原请求保留。':'可切换至独立新会话继续当前工作。'}
+        detail={liveConversation?<span>可在独立会话发送新指令。当前文字草稿可带入，资料留在原会话。</span>:undefined}
+        actions={liveConversation?<button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'}
+          onClick={()=>void openIndependentConversation()}>在新会话继续</button>:undefined}
+      />}
+      {(nativeOutcome==='failed'||nativeOutcome==='cancelled')&&<WorkspaceStatusBanner tone="warning" summary={`执行器已记录${nativeOutcome==='failed'?'失败':'取消'}，当前会话仍待核对。已发布的制品仍可查看。`} />}
+      {contactDelayed&&!nativeOutcome&&<WorkspaceStatusBanner tone="warning" summary="曾暂时失去执行进程的联系。任务仍保留，已保存的记录和制品仍可查看。" />}
+      {error && <WorkspaceStatusBanner tone="error" summary={error} />}
+      {!nativeChat&&selectedWork && !selectedWork.startAvailable && <WorkspaceStatusBanner id="work-start-reason" tone="warning" summary={startReason ? reasonCopy[startReason] || '当前任务暂不可启动，请刷新后查看最新状态。仍可保存目标和资料。' : '当前任务暂不可启动，仍可保存资料。'} />}
+      {!nativeChat&&selectedWork?.contextProductRefs?.length?<section className="ws-banner" aria-label="已保存的任务输入范围"><p style={{margin:0}}>已保存的任务输入范围 · {selectedWork.contextProductRefs.length} 项引用 · {['queued','running'].includes(selectedWork.status)?'已纳入本次任务':'开始任务时使用'}</p><ProductReferenceChips selections={selectedWork.contextProductRefs} read={(ref,signal)=>client.readProductMetadata(ref,signal)} readOnly onRemove={()=>{}} onOpen={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}}/></section>:null}
+      {conversation.hasUnattributedHistory && <WorkspaceStatusBanner tone="info" summary="部分历史执行记录尚未确认任务归属。可加载更早的记录后查看。" />}
     </div>
     {restoredKey === key && (snapshot || professional || currentId === 'new') && <CapstoneAssistantThread inlineExecution={nativeChat} nativeArtifactProjections={indexedArtifacts} resultHistoryNotice={resultProjectionHistoryText(professional)} key={liveConversation?`${key}.conversation`:`${key}.${selected}`} events={conversation.events}
       productReferenceReader={(ref,signal)=>client.readProductMetadata(ref,signal)} requestedProductReference={requestedReference?.selection.ref.thread_id===currentId?requestedReference:undefined}

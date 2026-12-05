@@ -1,6 +1,7 @@
 import {memo,useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createPortal} from 'react-dom'
-import {Archive,ChevronLeft,ChevronRight,History,Pin,Pencil,Trash2,X} from 'lucide-react'
+import {Archive,ChevronLeft,ChevronRight,History,Pin,Pencil,Search,Trash2,X} from 'lucide-react'
+import './wave4Workbench.css'
 import SessionRow from './SessionRow'
 import SessionCleanup from './SessionCleanup'
 import {navigateSession,sessionName,orderSessions,useSessionPins,type SessionNavItem} from './sessionNavigationState'
@@ -21,8 +22,9 @@ export function SessionAdjacentControls({items,currentId,storageKey}: {items:rea
 
 /** Workspace preferences and mutations use the host management ports. */
 export default memo(SessionNavigation)
-function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean}) {
+function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>}) {
   const list=useRef<HTMLDivElement>(null),menuElement=useRef<HTMLDivElement>(null)
+  const [searchQuery,setSearchQuery]=useState(''),[navFilter,setNavFilter]=useState<'all'|'pinned'|'active'>('all')
   const {pins,toggle,error:pinError,ready:pinsReady,retry:retryPins}=useSessionPins(storageKey)
   const [menu,setMenu]=useState<{item:SessionNavItem;x:number;y:number}>(),[editing,setEditing]=useState<string>()
   const [archiveView,setArchiveView]=useState(false),[archived,setArchived]=useState<ThreadListPage>(),[loading,setLoading]=useState(false)
@@ -57,7 +59,20 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
   },[missingPins,storageKey,Boolean(actions?.history),resolved.revision])
   useEffect(()=>{if(reopened.some(item=>items.some(existing=>existing.threadId===item.threadId)))setReopened(previous=>previous.filter(item=>!items.some(existing=>existing.threadId===item.threadId)))},[items,reopened])
   const recent=[...olderPins.filter(item=>pins.includes(item.threadId)&&!items.some(existing=>existing.threadId===item.threadId)&&!reopened.some(existing=>existing.threadId===item.threadId)),...reopened.filter(item=>!items.some(existing=>existing.threadId===item.threadId)),...items]
-  const displayed=(archiveView?archived?.threads??[]:orderSessions(recent,pins)).filter(item=>!removed.includes(item.threadId)).map(item=>names[item.threadId]?{...item,sessionTitle:{text:names[item.threadId],source:'user' as const,revision:item.sessionTitle?.revision??0,source_ref:null}}:item)
+  const normalizedQuery=searchQuery.trim().toLowerCase()
+  const displayed=(archiveView?archived?.threads??[]:orderSessions(recent,pins))
+    .filter(item=>!removed.includes(item.threadId))
+    .map(item=>names[item.threadId]?{...item,sessionTitle:{text:names[item.threadId],source:'user' as const,revision:item.sessionTitle?.revision??0,source_ref:null}}:item)
+    .filter(item=>{
+      if(!normalizedQuery)return true
+      return `${sessionName(item)} ${item.threadId} ${item.modelId??''}`.toLowerCase().includes(normalizedQuery)
+    })
+    .filter(item=>{
+      if(archiveView)return true
+      if(navFilter==='pinned')return pins.includes(item.threadId)
+      if(navFilter==='active')return Boolean(activeThreadIds?.has(item.threadId))
+      return true
+    })
   const scrollKey=`capstone.session-navigation.scroll:${storageKey}:${archiveView?'archived':'active'}`
   useLayoutEffect(()=>{
     const container=list.current;if(!container)return
@@ -141,12 +156,26 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     finally{setBusy(false)}
   }
   async function archive(item:SessionNavItem,value:boolean){if(!actions||busy)return;setBusy(true);setMenu(undefined);setError('');try{await actions.archive(item.threadId,value);if(!mayUpdate())return;setRemoved(previous=>[...previous,item.threadId]);if(item.threadId===currentId&&value)navigateSession(displayed.find(other=>other.threadId!==item.threadId)?.threadId??'new')}catch{setError('操作未完成；运行中的会话需先停止。')}finally{setBusy(false)}}
-  const rows=(values:SessionNavItem[])=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
+  const rows=(values:SessionNavItem[])=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
     onDelete={actions&&archiveView?(x,y)=>{setDeleteAnchor({left:x,top:y});setDeleting(item);setError('')}:undefined}
     onActivate={()=>void openSession(item)}
     onRename={actions?async text=>{await actions.rename(item.threadId,text);setNames(previous=>({...previous,[item.threadId]:text}));setEditing(undefined)}:undefined}
     onMenu={(x,y)=>{setMenu({item,x:Math.max(8,Math.min(x,window.innerWidth-190)),y:Math.max(8,Math.min(y,window.innerHeight-200))});setError('')}} onClose={actions&&!archiveView?()=>void archive(item,true):undefined}/>)
   return <div className="session-navigation">
+    <div className="nav-search-shell">
+      <div className="nav-search-row">
+        <div className="nav-search-wrap">
+          <Search size={12} aria-hidden="true" />
+          <input type="search" className="nav-search-input" aria-label="搜索会话" placeholder="筛选会话…" value={searchQuery} onChange={event=>setSearchQuery(event.target.value)} />
+        </div>
+        {onOpenQuickPalette && <button type="button" className="nav-palette-trigger" aria-label="快捷面板" title="打开工作空间快捷面板 (⌘K)" onClick={onOpenQuickPalette}>⌘K</button>}
+      </div>
+      {!archiveView && <div className="nav-filter-pills" role="group" aria-label="筛选会话状态">
+        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='all'} onClick={()=>setNavFilter('all')}>全部</button>
+        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='pinned'} onClick={()=>setNavFilter('pinned')}>置顶</button>
+        {Boolean(activeThreadIds?.size) && <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='active'} onClick={()=>setNavFilter('active')}>运行中 ({activeThreadIds!.size})</button>}
+      </div>}
+    </div>
     <div className="session-navigation-scroll" ref={list}>
       {archiveView?<><h2 className="session-section-heading"><Archive size={12} aria-hidden="true"/><span>已归档会话</span></h2>{rows(displayed)}{!loading&&!displayed.length&&<p>暂无归档会话</p>}</>:
         <><h2 className="session-section-heading"><Pin size={12} aria-hidden="true"/><span>置顶会话</span></h2>{rows(displayed.filter(item=>pins.includes(item.threadId)))}<h2 className="session-section-heading"><History size={12} aria-hidden="true"/><span>最近会话</span></h2>{rows(displayed.filter(item=>!pins.includes(item.threadId)))}</>}

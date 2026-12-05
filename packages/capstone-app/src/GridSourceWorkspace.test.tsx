@@ -109,6 +109,8 @@ describe('source workspace',()=>{
     render(<GridSourceWorkspace requestedView={requested} transport={{gridSourceTopology:read} as unknown as HttpThreadTransport} onQuestion={ask}/>)
     expect(await screen.findByText('展开节点（0条可定位连接）')).toBeTruthy()
     expect(screen.getByText(/1 个源节点 · 1 条源连接 · 未定位端点 1/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/检视与提问/}))
+    fireEvent.click(screen.getByRole('tab',{name:/视图提问/}))
     fireEvent.click(screen.getByRole('button',{name:'在独立源拓扑会话中提问'}))
     await waitFor(()=>expect(ask).toHaveBeenCalledTimes(1))
     expect(ask.mock.calls[0][0]).toMatchObject({page:{view_ref:'north-view'},unresolvedEndpoints:['missing']})
