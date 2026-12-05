@@ -674,8 +674,9 @@ export function buildMindMapIndex(
   link("root:gateway", "hub:objects");
   link("root:gateway", "hub:metrics");
 
-  // 1. Register catalog object_type nodes unified by canonical typeCode across source_instance
+  // 1. Register catalog object_type nodes unified by canonical typeCode or source_table across source_instance
   const objectTypeGroupByCode = new Map<string, string>();
+  const objectTypeGroupByTable = new Map<string, string>();
   const rawIdToResolvedGroup = new Map<string, string>();
   const rawObjects: RawMapNode[] = [];
   const rawMetrics: RawMapNode[] = [];
@@ -684,13 +685,22 @@ export function buildMindMapIndex(
   for (const raw of graph.nodes) {
     if (raw.kind === "object_type") {
       const typeCode = raw.identity?.[1] || raw.label || raw.id;
-      const existingId = objectTypeGroupByCode.get(typeCode);
+      const tableKey = typeof raw.source_table === "string" && raw.source_table
+        ? raw.source_table.split(".").pop()!.toUpperCase()
+        : undefined;
+      const existingId =
+        objectTypeGroupByCode.get(typeCode) ??
+        (tableKey ? objectTypeGroupByTable.get(tableKey) : undefined);
       if (existingId) {
         rawIdToResolvedGroup.set(raw.id, existingId);
+        objectTypeGroupByCode.set(typeCode, existingId);
+        if (tableKey) objectTypeGroupByTable.set(tableKey, existingId);
         const existing = nodes.get(existingId)!;
         if (!existing.source_table && raw.source_table) existing.source_table = raw.source_table;
         if (!existing.description && raw.description) existing.description = raw.description;
-        if (existing.label === typeCode && raw.label && raw.label !== typeCode) existing.label = raw.label;
+        if ((existing.label === existing.typeCode || existing.label === existing.source_table) && raw.label && raw.label !== typeCode && raw.label !== raw.source_table) {
+          existing.label = raw.label;
+        }
         const mergedReceipts = collectNodeReceipts({
           source_receipt: existing.source_receipt ?? raw.source_receipt,
           source_receipts: [
@@ -706,6 +716,7 @@ export function buildMindMapIndex(
         }
       } else {
         objectTypeGroupByCode.set(typeCode, raw.id);
+        if (tableKey) objectTypeGroupByTable.set(tableKey, raw.id);
         rawIdToResolvedGroup.set(raw.id, raw.id);
         add({
           ...raw,
@@ -776,7 +787,7 @@ export function buildMindMapIndex(
   }
 
   const objectTypeByTable = new Map<string, MindMapNode>();
-  for (const groupId of objectTypeGroupByCode.values()) {
+  for (const groupId of new Set(objectTypeGroupByCode.values())) {
     const groupNode = nodes.get(groupId)!;
     const confirmed = groupNode.confirmedCount ?? 0;
     const candidates = groupNode.candidateCount ?? 0;

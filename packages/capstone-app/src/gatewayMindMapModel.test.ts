@@ -601,4 +601,47 @@ describe('deterministic presentation', () => {
     expect(basketPrompt).toContain("张河湾电厂");
     expect(basketPrompt).toContain("1#机组");
   });
+
+  it("unifies table-keyed and code-keyed national-bus object_types and attaches objects and metrics", () => {
+    const graph: RawMapGraph = {
+      nodes: [
+        {
+          id: "ot-table",
+          kind: "object_type",
+          label: "电网",
+          identity: ["catalog", "SG_CON_PWRGRID_B"],
+          source_table: "SG_CON_PWRGRID_B",
+        },
+        {
+          id: "ot-code",
+          kind: "object_type",
+          label: "0101",
+          identity: ["catalog", "0101"],
+          source_table: "SG_CON_PWRGRID_B",
+        },
+        {
+          id: "obj-bj",
+          kind: "object",
+          label: "北京电网",
+          type_label: "电网",
+          identity: ["catalog", "0101", "0101110000"],
+        },
+        {
+          id: "met-p",
+          kind: "metric",
+          label: "电网总负荷",
+          identity: ["catalog", "0101", "00002001"],
+          source_table: "SG_CON_PWRGRID_B",
+        },
+      ],
+      edges: [],
+    };
+
+    const base = buildMindMapIndex(graph);
+    expect(base.childrenMap.get("hub:objects")).toEqual(["ot-table"]);
+    expect(base.nodes.get("ot-table")?.label).toBe("电网");
+    expect(base.nodes.get("ot-table")?.exploredCount).toBe(1);
+    expect(base.childrenMap.get("ot-table")).toEqual(["obj-bj"]);
+    expect(base.metricGroupToObjectType.get("group:metric:0101")).toBe("ot-table");
+  });
 })
