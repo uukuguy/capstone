@@ -75,6 +75,12 @@ export function isThreadVersionError(error: unknown): error is ThreadTransportEr
   return error instanceof ThreadTransportError && versionError(error.body)
 }
 
+export function isProtocolUpgradeRequired(error: unknown): boolean {
+  return error instanceof ThreadTransportError
+    && !!error.body && typeof error.body === 'object' && 'error' in error.body
+    && error.body.error === 'protocol_upgrade_required'
+}
+
 function responseError(status: number, body?: unknown): ThreadTransportError|CapacityError {
   const capacity=parseCapacityFailure(body&&typeof body==='object'&&'detail' in body?body.detail:undefined)
   if(capacity)return new CapacityError('服务端容量限制已触发。',capacity.dimension as CapacityKey,capacity.limit,capacity.actual,capacity.location||capacity.phase||'transport.response',{mode:capacity.mode||'normal',source:capacity.source||'application_capacity'})
@@ -236,8 +242,8 @@ export class HttpThreadTransport implements ThreadTransport {
     const signal=AbortSignal.timeout(applicationCapacity('ui_network_status_timeout_ms')*(action?2:1))
     return this.gatewayOperation('/api/v1/workspace/gateways'+(action?'/'+action:''),action?{method:'POST',body:JSON.stringify(body??{}),signal}:{signal})
   }
-  private async gatewayOperation(path:string,init:RequestInit={}){
-    try{return await this.request(path,init)}
+  private async gatewayOperation(path:string,init:RequestInit={},threadVersion=true){
+    try{return await this.request(path,init,applicationCapacity('event_page_bytes'),'event_page_bytes',threadVersion)}
     catch(error){
       if(error instanceof ThreadTransportError&&error.body&&typeof error.body==='object'&&'detail' in error.body){
         const detail=error.body.detail
@@ -258,22 +264,22 @@ export class HttpThreadTransport implements ThreadTransport {
   async addGatewayConnection(input:GatewayConnectionInput){return parseGatewayConnections(await this.gatewayRequest('add',input))}
   async listWorkspaces(includeArchived=false,signal?:AbortSignal):Promise<WorkspaceListResponse>{
     const query=includeArchived?'?include_archived=true':''
-    const value=await this.gatewayOperation('/api/v1/workspaces'+query,signal?{signal}:{}) as WorkspaceListResponse
+    const value=await this.gatewayOperation('/api/v1/workspaces'+query,signal?{signal}:{},false) as WorkspaceListResponse
     if(!value||value.schema!=='capstone-workspaces/1'||!Array.isArray(value.workspaces))throw new Error('工作空间列表无效')
     return value
   }
   async createWorkspace(input:{name:string;display_name?:string;description?:string}):Promise<WorkspaceRecord>{
-    const value=await this.gatewayOperation('/api/v1/workspaces',{method:'POST',body:JSON.stringify(input)}) as {schema?:string;workspace?:WorkspaceRecord}
+    const value=await this.gatewayOperation('/api/v1/workspaces',{method:'POST',body:JSON.stringify(input)},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('创建工作空间返回无效')
     return value.workspace
   }
   async updateWorkspace(name:string,patch:{display_name?:string;description?:string;archived?:boolean}):Promise<WorkspaceRecord>{
-    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}`,{method:'PATCH',body:JSON.stringify(patch)}) as {schema?:string;workspace?:WorkspaceRecord}
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}`,{method:'PATCH',body:JSON.stringify(patch)},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('更新工作空间返回无效')
     return value.workspace
   }
   async setDefaultWorkspace(name:string):Promise<WorkspaceRecord>{
-    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/set-default`,{method:'POST',body:'{}'}) as {schema?:string;workspace?:WorkspaceRecord}
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/set-default`,{method:'POST',body:'{}'},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('设置默认工作空间返回无效')
     return value.workspace
   }

@@ -183,7 +183,14 @@ def create_host_app(
         thread_resource = (request.url.path == '/api/v1/threads'
                            or request.url.path.startswith('/api/v1/threads/'))
         control_resource = request.url.path.startswith(('/api/v1/control/', '/api/v1/agent/delegations'))
-        versioned_resource = (thread_resource or control_resource or request.url.path == '/api/v1/workspace/connections'
+        workspace_registry_resource = (request.url.path == '/api/v1/workspaces'
+                                       or request.url.path.startswith('/api/v1/workspaces/'))
+        grid_source_resource = (request.url.path == '/api/v1/grid-sources'
+                                or request.url.path.startswith('/api/v1/grid-sources/'))
+        versioned_resource = (thread_resource or control_resource
+                              or workspace_registry_resource or grid_source_resource
+                              or request.url.path == '/api/v1/thread-catalog'
+                              or request.url.path == '/api/v1/workspace/connections'
                               or request.url.path.startswith('/api/v1/workspace/session-pins')
                               or request.url.path.startswith('/api/v1/workspace/gateways')
                               or request.url.path.startswith('/api/v1/managed-resources'))
@@ -263,11 +270,11 @@ def create_host_app(
         if origin is not None:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers.append("Vary", "Origin")
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = (
                 "Authorization, Content-Type, Idempotency-Key, Capstone-Thread-Version, Capstone-Workspace"
             )
-            if thread_resource or control_resource or request.url.path.startswith('/api/v1/workspace/session-pins'):
+            if versioned_resource:
                 response.headers['Access-Control-Expose-Headers'] = 'Capstone-Thread-Version, Capstone-Workspace'
         return response
 

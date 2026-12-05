@@ -3,7 +3,7 @@ import { Activity, FormEvent, useCallback, useEffect, useMemo, useRef, useState 
 import ThreadFixtureApp from './LazyThreadFixtureApp'
 import { CapstoneThreadClient } from './threadClient'
 import { CapstoneClient } from './api'
-import { HttpThreadTransport, isThreadVersionError,ThreadTransportError } from './threadHttpTransport'
+import { HttpThreadTransport, isProtocolUpgradeRequired, isThreadVersionError, ThreadTransportError } from './threadHttpTransport'
 import ThreadWorkspace from './ThreadWorkspace'
 import {ThreadProjectionStore} from './threadProjectionStore'
 import {rememberWorkspaceThread,forgetWorkspaceThread} from './workspaceEntry'
@@ -286,6 +286,16 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
     }
   }
 
+  const upgradeToWorkspaceRoute = useCallback(() => {
+    if (workspace || !createdThreadId) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('workspace', currentWorkspaceName())
+    url.searchParams.set('thread', createdThreadId)
+    url.searchParams.delete('thread-fixture')
+    window.history.replaceState(window.history.state, '', url)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }, [workspace, createdThreadId])
+
   async function newThread() {
     if (!client || newInFlight.current) return
     newInFlight.current = true; setCreating(true); setError(null)
@@ -313,9 +323,14 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
       if (!abort.signal.aborted) {
         setArchived(metadata.archived)
       }
-    }).catch(() => { /* Older hosts still enforce command admission themselves. */ })
+    }).catch((cause) => {
+      if (!abort.signal.aborted && !workspace && isProtocolUpgradeRequired(cause)) {
+        upgradeToWorkspaceRoute()
+      }
+      /* Older hosts still enforce command admission themselves. */
+    })
     return () => abort.abort()
-  }, [transport, createdThreadId])
+  }, [transport, createdThreadId, workspace, upgradeToWorkspaceRoute])
 
   useEffect(() => {
     if (!client || threadId !== 'new' || createdThreadId) return
@@ -365,6 +380,7 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
       {sessionError && <p role="status">会话列表暂不可用，当前对话仍可使用。</p>}
     </nav>}
     prepareConnection={prepareConnection}
+    onProtocolUpgradeRequired={!workspace ? upgradeToWorkspaceRoute : undefined}
     disabledToolIds={disabledToolIds} onDisabledToolIdsChange={setDisabledToolIds}
     storageKey={`${namespace}.${createdThreadId}`} readOnly={archived} previewDiagram={previewDiagram}
     workspaceActions={<SessionAdjacentControls items={sessions?.threads||[]} currentId={createdThreadId} storageKey={namespace} />}

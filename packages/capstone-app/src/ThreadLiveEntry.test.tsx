@@ -343,4 +343,80 @@ describe('ThreadLiveEntry', () => {
     expect(await screen.findByRole('region', { name: '电网模型区' })).toBeTruthy()
     expect(fetcher.mock.calls.filter(([url, init]) => url === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)
   })
+
+  it('upgrades bare ?thread=<v2_id> links into workspace mode on protocol_upgrade_required instead of showing a mismatch error', async () => {
+    window.history.replaceState({}, '', '/?thread=thr_v2_only')
+    const v2Snapshot = {
+      schema: 'capstone-thread-snapshot/2',
+      runtime_mode: 'capstone',
+      thread_id: 'thr_v2_only',
+      run: { run_id: 'run_v2_only', state: 'open' },
+      active_model_context: null,
+      active_grid_page_id: null,
+      current_attempt: null,
+      last_event_seq: 0,
+      base_event_seq: 0,
+      session_title: { text: 'v2 会话', source: 'default', revision: 0, source_ref: null },
+      session_type: 'enterprise-research',
+      minimum_protocol_version: 2,
+      selected_model_context_id: null,
+      task_context: null,
+      works: [],
+    }
+    const fetcher = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      const href = String(url)
+      const version = new Headers(init?.headers).get('Capstone-Thread-Version') || '1'
+      if (href.endsWith('/workbench-preparation')) return new Response('', { status: 404 })
+      if (href.endsWith('/thread-access')) return new Response(JSON.stringify({ schema: 'capstone-thread-access/1', mode: 'open' }))
+      if (href.startsWith('/api/v1/workspaces')) {
+        return new Response(JSON.stringify({ schema: 'capstone-workspaces/1', default_workspace: 'enterprise', workspaces: [] }), { status: 200 })
+      }
+      if (href === '/api/v1/threads/thr_v2_only' && version !== '2') {
+        return new Response(JSON.stringify({ error: 'protocol_upgrade_required', minimum_protocol_version: 2 }), {
+          status: 409,
+          headers: { 'Capstone-Thread-Version': '1' },
+        })
+      }
+      if (href === '/api/v1/threads/thr_v2_only' && version === '2') {
+        return new Response(JSON.stringify(v2Snapshot), { status: 200, headers: { 'Capstone-Thread-Version': '2' } })
+      }
+      if (href.includes('/api/v1/threads/thr_v2_only/metadata') && version !== '2') {
+        return new Response(JSON.stringify({ error: 'protocol_upgrade_required', minimum_protocol_version: 2 }), {
+          status: 409,
+          headers: { 'Capstone-Thread-Version': '1' },
+        })
+      }
+      if (href.includes('/history?')) {
+        return new Response(JSON.stringify({ schema: 'capstone-thread-history/1', thread_id: 'thr_v2_only', before_event_seq: 1, next_before_event_seq: 1, has_more: false, events: [] }), {
+          headers: { 'Capstone-Thread-Version': '2' },
+        })
+      }
+      if (href.includes('/products?')) {
+        return new Response(JSON.stringify({ schema: 'capstone-process-products/1', thread_id: 'thr_v2_only', products: [], has_more: false }), {
+          headers: { 'Capstone-Thread-Version': '2' },
+        })
+      }
+      if (href.includes('/events/stream')) return new Response('', { status: 200, headers: { 'Capstone-Thread-Version': '2' } })
+      if (href.includes('/events?after=')) {
+        return new Response(JSON.stringify({ schema: 'capstone-thread-events/1', thread_id: 'thr_v2_only', after_event_seq: 0, next_event_seq: 0, has_more: false, events: [] }), {
+          headers: { 'Capstone-Thread-Version': '2' },
+        })
+      }
+      if (href.startsWith('/api/v1/threads?')) {
+        return new Response(JSON.stringify({ schema: 'capstone-thread-list/1', threads: [], has_more: false, next_before_thread_id: null }), {
+          headers: { 'Capstone-Thread-Version': '2' },
+        })
+      }
+      if (href === '/api/v1/workspace/connections') {
+        return new Response(JSON.stringify({ schema: 'capstone-workspace-connections/1' }), { headers: { 'Capstone-Thread-Version': '2' } })
+      }
+      return new Response('{}', { status: 200, headers: { 'Capstone-Thread-Version': '2' } })
+    })
+    vi.stubGlobal('fetch', fetcher)
+
+    render(<App />)
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('enterprise'))
+    expect(new URLSearchParams(window.location.search).get('thread')).toBe('thr_v2_only')
+    await waitFor(() => expect(screen.queryByText('应用与会话协议版本不兼容，请更新应用后重新打开会话。')).toBeNull())
+  })
 })
