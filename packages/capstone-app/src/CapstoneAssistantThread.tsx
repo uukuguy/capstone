@@ -55,7 +55,7 @@ import {
   useAuiState,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
-import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, ListTree, Network, RotateCcw, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp } from 'lucide-react'
+import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
 import type { CaseActionSnapshot, CaseExecutionSnapshot } from './threadProtocol'
@@ -1315,7 +1315,7 @@ function InstructionTime({ value, completion = false }: { value: string; complet
 
 type AcceptedDraft = { text: string; commandId: string; submission?: InputSubmission }
 
-function ComposerSurface({ initialRestoreError, productReferenceReader, disabled, isRunning, acceptedDraft, controls, contextTriggerRef, onRemoveMaterial, storageKey, inputDraft, onInputChange, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, textOnly = false, recovery = false, placeholder, label = 'Thread 指令', sendLabel = '发送指令', initialText, injectedDraft, onDraftChange, lockDraft = false, canCancel = true, cancelLabel = '停止生成', cancelDisabled = false }: { initialRestoreError?:string; productReferenceReader?:ProductReferenceReader;contextTriggerRef?:RefObject<HTMLButtonElement|null>;onRemoveMaterial?:(id:string)=>Promise<void>;canCancel?: boolean; cancelLabel?: string; cancelDisabled?: boolean; textOnly?: boolean; recovery?: boolean; placeholder?: string; label?: string; sendLabel?: string; initialText?: string; injectedDraft?: { text: string; nonce: number }; onDraftChange?: (text: string) => void; lockDraft?: boolean; disabled: boolean; isRunning: boolean; acceptedDraft?: AcceptedDraft; controls?: ReactNode; storageKey?: string; inputDraft: InputDraft; onInputChange: (value: InputDraft) => void; inputCatalog?: InputCatalog; inputCatalogLoading?: boolean; onRefreshInputCatalog?: () => void; inputControlsDisabled?: boolean; onBeforeInputChange?: () => boolean; onBeforeSend?: () => boolean }) {
+function ComposerSurface({ initialRestoreError, productReferenceReader, disabled, isRunning, acceptedDraft, controls, contextTriggerRef, onRemoveMaterial, onManageContext, storageKey, inputDraft, onInputChange, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, textOnly = false, recovery = false, placeholder, label = 'Thread 指令', sendLabel = '发送指令', initialText, injectedDraft, onDraftChange, lockDraft = false, canCancel = true, cancelLabel = '停止生成', cancelDisabled = false }: { initialRestoreError?:string; productReferenceReader?:ProductReferenceReader;contextTriggerRef?:RefObject<HTMLButtonElement|null>;onRemoveMaterial?:(id:string)=>Promise<void>;onManageContext?:()=>void;canCancel?: boolean; cancelLabel?: string; cancelDisabled?: boolean; textOnly?: boolean; recovery?: boolean; placeholder?: string; label?: string; sendLabel?: string; initialText?: string; injectedDraft?: { text: string; nonce: number }; onDraftChange?: (text: string) => void; lockDraft?: boolean; disabled: boolean; isRunning: boolean; acceptedDraft?: AcceptedDraft; controls?: ReactNode; storageKey?: string; inputDraft: InputDraft; onInputChange: (value: InputDraft) => void; inputCatalog?: InputCatalog; inputCatalogLoading?: boolean; onRefreshInputCatalog?: () => void; inputControlsDisabled?: boolean; onBeforeInputChange?: () => boolean; onBeforeSend?: () => boolean }) {
   const aui = useAui()
   const isEmpty = useAuiState((state) => state.composer.isEmpty)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -1357,17 +1357,67 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
     if (input && !input.disabled) input.focus()
   }, [disabled, isRunning])
   const reserveSend = () => !observeCapacity(text.length,'input_text_chars','composer.submit') && !disabled && !isEmpty && text.length<=applicationCapacity('input_text_chars') && (textOnly || recovery || !inputDraftError(inputDraft, inputCatalog)) && onBeforeSend?.() !== false
-  const surface = (inputTools?: ReactNode) => <ComposerPrimitive.Root className="capstone-composer-root" data-running={isRunning ? 'true' : 'false'} data-empty={isEmpty ? 'true' : 'false'}
-    onClickCapture={event => { if (event.target instanceof Element && event.target.closest('.capstone-chat-send') && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}
-    onKeyDownCapture={event => { if (event.target instanceof HTMLTextAreaElement && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}>
-    <ProductReferenceChips selections={inputDraft.context_product_refs||[]} read={productReferenceReader} disabled={lockDraft} onRemove={key=>onInputChange({...inputDraft,context_product_refs:(inputDraft.context_product_refs||[]).filter(item=>productSelectionKey(item)!==key)})}/>
-    {storageError&&<p role="alert">{storageError}</p>}
-    <ComposerPrimitive.Input ref={inputRef} autoFocus aria-label={label} placeholder={recovery ? '可暂存草稿。返回当前对话后可发送新指令。' : textOnly ? '描述目标、已有资料与期望交付…' : isRunning ? '可先写下一条任务，完成后发送…' : disabled ? '可继续编辑草稿，当前操作完成后发送…' : placeholder ?? '描述你的任务，或输入 / 查看操作…'} disabled={lockDraft} submitMode="enter" />
-    <div className="capstone-composer-footer"><div className="capstone-composer-toolbar" aria-label="输入工具栏">{inputTools}{controls}</div><div className="capstone-composer-actions">
-      {isRunning && canCancel ? <ComposerPrimitive.Cancel className="capstone-chat-stop" aria-label={cancelLabel} title={cancelLabel} disabled={cancelDisabled} onMouseDown={(event) => event.preventDefault()}><Square aria-hidden="true" /></ComposerPrimitive.Cancel> : <ComposerPrimitive.Send className="capstone-chat-send" aria-label={sendLabel} title={sendLabel} disabled={disabled || isEmpty || (!textOnly && !recovery && Boolean(inputDraftError(inputDraft, inputCatalog)))} onMouseDown={(event) => event.preventDefault()}><ArrowUp aria-hidden="true" /></ComposerPrimitive.Send>}
-    </div></div>
-  </ComposerPrimitive.Root>
-  return <ThreadCommandMenu passthrough={textOnly || recovery} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} catalog={inputCatalog} loading={inputCatalogLoading} onRefresh={onRefreshInputCatalog} draft={inputDraft} onChange={onInputChange} disabled={textOnly || inputControlsDisabled} onBeforeChange={onBeforeInputChange}>{surface}</ThreadCommandMenu>
+  const selectedMaterials = (inputDraft.material_refs ?? []).map(id => {
+    const matched = inputCatalog?.materials.find(item => item.material_id === id)
+    return { material_id: id, display_name: matched?.display_name || id.slice(0, 14) }
+  })
+  const productRefs = inputDraft.context_product_refs || []
+  const hasObjectOverrides = (inputDraft.context.include_refs.length + inputDraft.context.exclude_refs.length) > 0
+  const hasActiveContext = selectedMaterials.length > 0 || productRefs.length > 0 || hasObjectOverrides
+  const surface = (inputTools?: ReactNode, openContextManager?: () => void) => <>
+    {hasActiveContext && (
+      <section className="composer-active-strip" aria-label="当前活跃上下文">
+        <div className="composer-active-chips">
+          {selectedMaterials.map(item => (
+            <span className="composer-material-chip" key={item.material_id} title={item.display_name}>
+              <FileText size={12} aria-hidden="true" />
+              <span>{item.display_name}</span>
+              {!lockDraft && (
+                <button
+                  type="button"
+                  aria-label={`取消挂载资料 ${item.display_name}`}
+                  onClick={() => onInputChange({
+                    ...inputDraft,
+                    material_refs: (inputDraft.material_refs || []).filter(id => id !== item.material_id),
+                  })}
+                >
+                  <X size={11} aria-hidden="true" />
+                </button>
+              )}
+            </span>
+          ))}
+          {hasObjectOverrides && (
+            <span className="composer-material-chip">
+              <span>对象范围 · +{inputDraft.context.include_refs.length}/-{inputDraft.context.exclude_refs.length}</span>
+            </span>
+          )}
+          <ProductReferenceChips selections={productRefs} read={productReferenceReader} disabled={lockDraft} onRemove={key=>onInputChange({...inputDraft,context_product_refs:productRefs.filter(item=>productSelectionKey(item)!==key)})}/>
+        </div>
+        <button
+          type="button"
+          className="composer-manage-context"
+          aria-label="管理上下文"
+          onClick={() => {
+            if (onManageContext && (typeof window === 'undefined' || window.innerWidth >= 768)) onManageContext()
+            else openContextManager?.()
+          }}
+        >
+          <SlidersHorizontal size={12} aria-hidden="true" />
+          <span>管理上下文</span>
+        </button>
+      </section>
+    )}
+    <ComposerPrimitive.Root className="capstone-composer-root" data-running={isRunning ? 'true' : 'false'} data-empty={isEmpty ? 'true' : 'false'}
+      onClickCapture={event => { if (event.target instanceof Element && event.target.closest('.capstone-chat-send') && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}
+      onKeyDownCapture={event => { if (event.target instanceof HTMLTextAreaElement && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}>
+      {storageError&&<p role="alert">{storageError}</p>}
+      <ComposerPrimitive.Input ref={inputRef} autoFocus aria-label={label} placeholder={recovery ? '可暂存草稿。返回当前对话后可发送新指令。' : textOnly ? '描述目标、已有资料与期望交付…' : isRunning ? '可先写下一条任务，完成后发送…' : disabled ? '可继续编辑草稿，当前操作完成后发送…' : placeholder ?? '描述你的任务，或输入 / 查看操作…'} disabled={lockDraft} submitMode="enter" />
+      <div className="capstone-composer-footer"><div className="capstone-composer-toolbar" aria-label="输入工具栏">{inputTools}{controls}</div><div className="capstone-composer-actions">
+        {isRunning && canCancel ? <ComposerPrimitive.Cancel className="capstone-chat-stop" aria-label={cancelLabel} title={cancelLabel} disabled={cancelDisabled} onMouseDown={(event) => event.preventDefault()}><Square aria-hidden="true" /></ComposerPrimitive.Cancel> : <ComposerPrimitive.Send className="capstone-chat-send" aria-label={sendLabel} title={sendLabel} disabled={disabled || isEmpty || (!textOnly && !recovery && Boolean(inputDraftError(inputDraft, inputCatalog)))} onMouseDown={(event) => event.preventDefault()}><ArrowUp aria-hidden="true" /></ComposerPrimitive.Send>}
+      </div></div>
+    </ComposerPrimitive.Root>
+  </>
+  return <ThreadCommandMenu passthrough={textOnly || recovery} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} onManageContext={onManageContext} catalog={inputCatalog} loading={inputCatalogLoading} onRefresh={onRefreshInputCatalog} draft={inputDraft} onChange={onInputChange} disabled={textOnly || inputControlsDisabled} onBeforeChange={onBeforeInputChange}>{surface}</ThreadCommandMenu>
 }
 
 function EmptyThreadState({ disabled }: { disabled: boolean }) {
@@ -1431,6 +1481,7 @@ export type CapstoneAssistantThreadProps = {
   onBeforeSend?: () => boolean
   onInputDraftObserved?: (draft: InputDraft) => void
   externalDraftPatch?: { draft: InputDraft; nonce: number }
+  onManageContext?: () => void
   onCancel: () => Promise<void>
   onRegenerate?: (attemptId: string, instruction?: string) => Promise<void>
   onOpenInstructionContext?: (attemptId:string,contextId?:string)=>void
@@ -1481,7 +1532,7 @@ export function restoreVisibleConversation(viewport:HTMLElement){
 }
 const SystemActionContext = createContext<CapstoneAssistantThreadProps['onSystemAction']>(undefined)
 
-export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch }: CapstoneAssistantThreadProps) {
+export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
   const [answerDetail, setAnswerDetail] = useState<AnswerDetailSelection>()
   const nativeArtifacts=useMemo(()=>[...new Map([...projectNativeArtifacts(events),...(nativeArtifactProjections||[])].map(file=>[`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`,file])).values()],[events,nativeArtifactProjections])
   const [restoredInput]=useState(()=>{try{return {draft:readInputDraft(storageKey)||emptyInputDraft(runtimeMode),error:''}}catch(error){return {draft:emptyInputDraft(runtimeMode),error:error instanceof Error?error.message:'输入草稿无法恢复。'}}})
@@ -1961,7 +2012,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         {!readOnly && <div className="capstone-chat-composer">
           {(productReferenceError||restoredText.error)&&<p role="alert">{productReferenceError||restoredText.error}</p>}
           {composerStatus}
-          <ComposerSurface initialRestoreError={restoredText.error} productReferenceReader={productReferenceReader} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} cancelLabel={cancelLabel} cancelDisabled={cancelDisabled} canCancel={canCancel} textOnly={composerMode === 'text'} recovery={composerMode === 'recovery'} label={composerLabel} placeholder={composerPlaceholder} sendLabel={sendLabel} initialText={initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange} lockDraft={lockDraft} disabled={disabled} isRunning={isRunning && !allowConcurrentSend} acceptedDraft={acceptedDraft} controls={composerControls ? composerControls(<HistoryAnswerActions disabled={completedAnswers.length === 0} onFold={() => organizeHistory(true)} onUnfold={() => organizeHistory(false)} />,{addMaterial:id=>setInputDraft(current=>current.material_refs===undefined?current:{...current,material_refs:[...new Set([...current.material_refs,id])]})}) : <ThreadSettingsMenu><HistoryAnswerActions disabled={completedAnswers.length === 0} onFold={() => organizeHistory(true)} onUnfold={() => organizeHistory(false)} /></ThreadSettingsMenu>} storageKey={storageKey} inputDraft={activeInput} onInputChange={setInputDraft} inputCatalog={inputCatalog} inputCatalogLoading={inputCatalogLoading} onRefreshInputCatalog={onRefreshInputCatalog} inputControlsDisabled={inputControlsDisabled} onBeforeInputChange={onBeforeInputChange} onBeforeSend={onBeforeSend} />
+          <ComposerSurface initialRestoreError={restoredText.error} productReferenceReader={productReferenceReader} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} onManageContext={onManageContext} cancelLabel={cancelLabel} cancelDisabled={cancelDisabled} canCancel={canCancel} textOnly={composerMode === 'text'} recovery={composerMode === 'recovery'} label={composerLabel} placeholder={composerPlaceholder} sendLabel={sendLabel} initialText={initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange} lockDraft={lockDraft} disabled={disabled} isRunning={isRunning && !allowConcurrentSend} acceptedDraft={acceptedDraft} controls={composerControls ? composerControls(<HistoryAnswerActions disabled={completedAnswers.length === 0} onFold={() => organizeHistory(true)} onUnfold={() => organizeHistory(false)} />,{addMaterial:id=>setInputDraft(current=>current.material_refs===undefined?current:{...current,material_refs:[...new Set([...current.material_refs,id])]})}) : <ThreadSettingsMenu><HistoryAnswerActions disabled={completedAnswers.length === 0} onFold={() => organizeHistory(true)} onUnfold={() => organizeHistory(false)} /></ThreadSettingsMenu>} storageKey={storageKey} inputDraft={activeInput} onInputChange={setInputDraft} inputCatalog={inputCatalog} inputCatalogLoading={inputCatalogLoading} onRefreshInputCatalog={onRefreshInputCatalog} inputControlsDisabled={inputControlsDisabled} onBeforeInputChange={onBeforeInputChange} onBeforeSend={onBeforeSend} />
         </div>}
       </ThreadPrimitive.Root>
     </div>

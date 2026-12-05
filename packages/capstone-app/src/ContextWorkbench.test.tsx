@@ -173,7 +173,7 @@ it('renders Task Context inputs, read-only environment, embedded TaskContextPane
   expect(screen.getByRole('tab', { name: /模型请求/ }).getAttribute('aria-selected')).toBe('false')
 
   // Uploaded materials: check and remove
-  const matCheckbox = screen.getByRole('checkbox', { name: '包含资料 load_profile.csv' }) as HTMLInputElement
+  const matCheckbox = screen.getByRole('checkbox', { name: '读取资料 load_profile.csv' }) as HTMLInputElement
   expect(matCheckbox.checked).toBe(false)
   fireEvent.click(matCheckbox)
   expect(matCheckbox.checked).toBe(true)

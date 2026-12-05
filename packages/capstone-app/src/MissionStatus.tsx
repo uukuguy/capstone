@@ -4,13 +4,13 @@ import {missionStateLabel,type Mission} from './missions'
 import type {NativeArtifact} from './nativeArtifacts'
 import ObjectiveDeliveryDownload from './ObjectiveDeliveryDownload'
 import './missionStatus.css'
-const taskLabels:Record<string,string> = {
+export const missionTaskLabels:Record<string,string> = {
   pending:'待执行', delegated:'已安排', running:'执行中', paused:'已暂停', awaiting_verification:'待核对',
   dispatching:'正在派发', verified:'已核对', delivered:'已交付，待核对', blocked:'暂时受阻', failed:'执行失败', cancelled:'已停止',
 }
-const executionLabels={direct:'主会话直办',single:'子会话 Instruction',goal:'子会话 Goal','origin-goal':'主会话 Goal'}
-const criterionLabels={met:'已满足',not_met:'未满足',unknown:'待核实'}
-const reasonLabels:Record<string,string>={
+export const missionExecutionLabels={direct:'主会话直办',single:'子会话 Instruction',goal:'子会话 Goal','origin-goal':'主会话 Goal'}
+export const missionCriterionLabels={met:'已满足',not_met:'未满足',unknown:'待核实'} as const
+export const missionReasonLabels:Record<string,string>={
   child_goal_partial_delivery:'子目标仅交付了部分成果',
   required_product_missing:'缺少所需产物',
   task_admission_unavailable:'任务执行能力暂不可用，系统会重新检查',
@@ -18,6 +18,10 @@ const reasonLabels:Record<string,string>={
   equipment_excluded_during_planning:'任务选择的技能超出本轮规划范围，需要调整任务',
   delivery_verification_unavailable:'已保存交付，核验暂不可用',
 }
+const taskLabels=missionTaskLabels
+const executionLabels=missionExecutionLabels
+const criterionLabels=missionCriterionLabels
+const reasonLabels=missionReasonLabels
 
 export function useMissionProgress(transport:HttpThreadTransport,threadId:string,missionId?:string) {
   const key=missionId&&`${threadId}:${missionId}`
@@ -38,16 +42,17 @@ export function useMissionProgress(transport:HttpThreadTransport,threadId:string
     apply:(mission:Mission)=>{if(key)setState(previous=>previous?.key===key&&(previous.mission?.revision||0)>mission.revision?previous:{key,mission})}}
 }
 
-export default function MissionStatus({transport,missionId,progress,onCopyHandoff}:{
-  transport:HttpThreadTransport;missionId:string;progress:ReturnType<typeof useMissionProgress>;
-  onCopyHandoff?:(id:string,revision:number)=>void
-}){
-  const {mission,label}=progress
+export function useMissionResume(
+  transport:HttpThreadTransport,
+  missionId:string|undefined,
+  progress:ReturnType<typeof useMissionProgress>,
+){
+  const {mission}=progress
   const [download,setDownload]=useState<string>(),[downloadError,setDownloadError]=useState('')
   const [resuming,setResuming]=useState(false),[resumeError,setResumeError]=useState('')
   const resumeRequest=useRef<{revision:number;operationId:string}|undefined>(undefined)
   async function resume() {
-    if(!mission||resuming)return
+    if(!mission||!missionId||resuming)return
     if(resumeRequest.current?.revision!==mission.revision)
       resumeRequest.current={revision:mission.revision,operationId:'op_'+crypto.randomUUID().replaceAll('-','')}
     setResuming(true)
@@ -97,6 +102,15 @@ export default function MissionStatus({transport,missionId,progress,onCopyHandof
       setDownload(undefined)
     }
   }
+  return {resume,resuming,resumeError,saveProduct,download,downloadError}
+}
+
+export default function MissionStatus({transport,missionId,progress,onCopyHandoff}:{
+  transport:HttpThreadTransport;missionId:string;progress:ReturnType<typeof useMissionProgress>;
+  onCopyHandoff?:(id:string,revision:number)=>void
+}){
+  const {mission,label}=progress
+  const {resume,resuming,resumeError,saveProduct,download,downloadError}=useMissionResume(transport,missionId,progress)
   const tasks=mission?.tasks||[]
   const handoff=mission?.state==='paused'&&(mission.reason==='agent_paused'||mission.reason==='organizer_waiting_user')
   const taskPositions=new Map(tasks.map((task,index)=>[task.id,index+1]))
