@@ -28,6 +28,15 @@ _ROLES = {
 }
 
 
+def estimate_tokens(text: str) -> int:
+    """Lightweight deterministic token estimate on already-redacted snapshot text."""
+    if not text:
+        return 0
+    cjk = sum(1 for ch in text if ord(ch) > 0x7F)
+    ascii_chars = len(text) - cjk
+    return max(1, (ascii_chars + 3) // 4 + cjk)
+
+
 def diagnostics_enabled() -> bool:
     return environ.get('CAPSTONE_CONTEXT_DIAGNOSTICS') == '1'
 
@@ -95,7 +104,8 @@ def checked_snapshot(event: dict) -> dict | None:
             redacted = redacted.replace(credential, '[REDACTED]')
         row = {'index': index, 'carrier': carrier, 'role': role, 'text': redacted,
                'truncated': truncated, 'redacted': redacted != text or item.get('redacted') is True,
-               'digest': sha256(redacted.encode()).hexdigest(), 'projected_bytes': len(redacted.encode())}
+               'digest': sha256(redacted.encode()).hexdigest(), 'projected_bytes': len(redacted.encode()),
+               'estimated_tokens': estimate_tokens(redacted)}
         if carrier in {'messages', 'tool_results'}:
             message_index, block_index = item.get('message_index'), item.get('block_index')
             if all(type(value) is int and 1 <= value <= 2**31 - 1 for value in (message_index, block_index)):
