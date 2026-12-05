@@ -2684,6 +2684,30 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     raise GatewayError('gateway_connection_input_invalid')
                 return GatewayMapStore(host.root / 'receipts' / 'gateway-map.sqlite3').page(
                     args['workspace'], binding, args['after'], args['limit'])
+            if document['operation'] == 'directory_facts':
+                if document['arguments'] is not None:
+                    raise GatewayError('gateway_connection_input_invalid')
+                from .gateway_discovery_map import DIRECTORY_FACTS_RESOURCE, DIRECTORY_FACTS_SCHEMA
+
+                async def _read_directory_facts():
+                    from pydantic import AnyUrl
+                    try:
+                        async with asyncio.timeout(5):
+                            async with access.client.connect() as conn:
+                                session = getattr(conn, 'session', conn)
+                                res = await session.read_resource(AnyUrl(DIRECTORY_FACTS_RESOURCE))
+                                contents = getattr(res, 'contents', ()) or ()
+                                raw_text = getattr(contents[0], 'text', None) if contents else None
+                                if not isinstance(raw_text, str):
+                                    return {}
+                                parsed = json.loads(raw_text)
+                                if isinstance(parsed, dict) and parsed.get('schema') == DIRECTORY_FACTS_SCHEMA:
+                                    return parsed
+                    except Exception:
+                        return {}
+                    return {}
+
+                return run_http(_read_directory_facts())
             with host._lock:
                 providers = session_source_providers.setdefault(access, (GridSourceProvider(access), ElectricalViewProvider(access)))
             operations = {'catalog': providers[0].catalog, 'scopes': providers[0].scopes,

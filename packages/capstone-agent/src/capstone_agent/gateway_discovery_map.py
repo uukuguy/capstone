@@ -3,6 +3,10 @@
 import hashlib
 import json
 import math
+from datetime import datetime, timezone
+
+DIRECTORY_FACTS_SCHEMA = 'gateway-directory-facts/1'
+DIRECTORY_FACTS_RESOURCE = 'gateway://directory-facts/v1'
 
 
 MAX_CANDIDATE_LIST_OBSERVE = 25
@@ -448,7 +452,7 @@ def directory_facts(content, *, catalog_schema=None):
                          type_label=item.get('TABLE_NAME_CHN'), source_table=item.get('TABLE_NAME_ENG'))
 
     # Standardized gateway-directory-facts/1 contract emitted in provenance
-    if isinstance(contract_facts, dict) and contract_facts.get('schema') == 'gateway-directory-facts/1':
+    if isinstance(contract_facts, dict) and contract_facts.get('schema') == DIRECTORY_FACTS_SCHEMA:
         df_instance = _text(contract_facts.get('source_instance')) or default_instance
         df_catalog = {}
         raw_df_types = contract_facts.get('object_types')
@@ -821,3 +825,21 @@ class GatewayMapStore:
                 WHERE workspace=? AND connection=? AND instance=? AND seq>? ORDER BY seq LIMIT ?""",
                 (workspace, binding['connection_id'], binding['instance_id'], after, limit+1)).fetchall()
         return project_map_page([(seq, category, json.loads(document)) for seq, category, document in rows], limit=limit)
+
+
+def bootstrap_directory_observation(facts, *, observed_at=None):
+    """Build a (content, receipt) observation pair from a gateway://directory-facts/v1 document."""
+    if not isinstance(facts, dict) or facts.get('schema') != DIRECTORY_FACTS_SCHEMA:
+        return None
+    if not any(isinstance(facts.get(k), list) and facts[k] for k in ('object_types', 'objects', 'metrics')):
+        return None
+    digest = _identifier(facts)
+    stamp = _text(observed_at, 128) or datetime.now(timezone.utc).isoformat()
+    content = {'status': 'ok', 'data': {}, 'provenance': {'directory_facts': facts}}
+    receipt = {
+        'tool': DIRECTORY_FACTS_RESOURCE,
+        'tool_call_id': f'bootstrap:{digest[:16]}',
+        'observed_at': stamp,
+        'output_sha256': digest,
+    }
+    return content, receipt

@@ -648,6 +648,88 @@ def test_gateway_map_consumes_standard_directory_facts_contract_and_rejects_raw_
     assert metric_nodes[0]['label'] == '电网发受有功'
 
 
+def test_bootstrap_directory_observation_and_on_open_gateway_map_route(tmp_path):
+    from fastapi.testclient import TestClient
+    from capstone_agent.gateway_discovery_map import GatewayMapStore, bootstrap_directory_observation
+    from capstone_agent.host_api import create_host_app
+    from capstone_agent.session import WorkerRegistry
+    from test_thread_gateway import empty_service
+    from test_thread_http_api import _Ledger
+
+    assert bootstrap_directory_observation(None) is None
+    assert bootstrap_directory_observation({'schema': 'wrong/1', 'object_types': [{'object_type': '0101'}]}) is None
+    assert bootstrap_directory_observation({'schema': 'gateway-directory-facts/1', 'object_types': []}) is None
+
+    store = GatewayMapStore(tmp_path / 'map.sqlite3')
+    binding = {'connection_id': 'dky3-trial', 'instance_id': 'inst-nat'}
+    # Seed legacy metric-only row (0 object_types) to mirror existing workspaces
+    store.observe('enterprise', binding, {
+        'status': 'ok',
+        'data': {
+            'metrics': [{'measurement_id': '20102', 'measurement_object_type': '0101', 'name': '电网发受有功'}],
+        },
+    }, {'tool': 'search', 'tool_call_id': 'm1', 'observed_at': '2026-12-05T08:00:00Z', 'output_sha256': 'a' * 64})
+
+    service, thread = empty_service()
+    calls = []
+    sample_facts = {
+        'schema': 'gateway-directory-facts/1',
+        'source_instance': 'nat-bus-fp',
+        'object_types': [
+            {
+                'object_type': '0101',
+                'label': '电网',
+                'source_table': 'SG_CON_PWRGRID_B',
+                'relations': [{'relation': 'parent_grid', 'source_field': 'PARENT_ID', 'target_object_types': ['0101']}],
+            },
+            {
+                'object_type': '0111',
+                'label': '电厂',
+                'source_table': 'SG_CON_PLANT_B',
+                'relations': [{'relation': 'grid', 'source_field': 'CONNECTIVE_PG_ID', 'target_object_types': ['0101']}],
+            },
+        ],
+    }
+
+    class Executor:
+        def thread_gateway_publication(self, saved):
+            return {'connection_id': 'dky3-trial', 'identity': {'instance_id': 'inst-nat'}}
+
+        def session_grid_source(self, req_binding, operation, document):
+            calls.append((req_binding['connection_id'], operation, document))
+            return sample_facts
+
+    class ScopedMapStore(GatewayMapStore):
+        def page(self, workspace, b, after=0, limit=100):
+            return super().page('enterprise', binding, after, limit)
+
+        def observe(self, workspace, b, content, receipt, **kw):
+            return super().observe('enterprise', binding, content, receipt, **kw)
+
+    app = create_host_app(
+        _Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
+        allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'},
+        thread_open_access=True, thread_service=service,
+        native_artifact_executor=Executor(),
+        gateway_map_store=ScopedMapStore(tmp_path / 'map.sqlite3'),
+    )
+    with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version': '2'}) as client:
+        r1 = client.get(f'/api/v1/threads/{thread}/gateway-map?after=0&limit=100')
+        assert r1.status_code == 200
+        body1 = r1.json()
+        kinds = {n['kind'] for n in body1['nodes']}
+        assert {'metric', 'object_type'} <= kinds
+        assert len([n for n in body1['nodes'] if n['kind'] == 'object_type']) == 2
+        assert any(e.get('kind') == 'type_relation' for e in body1['edges'])
+        assert calls == [('dky3-trial', 'directory_facts', None)]
+
+        # Second open uses persisted types + TTL cache without re-querying gateway
+        r2 = client.get(f'/api/v1/threads/{thread}/gateway-map?after=0&limit=100')
+        assert r2.status_code == 200
+        assert calls == [('dky3-trial', 'directory_facts', None)]
+
+
+
 
 
 
