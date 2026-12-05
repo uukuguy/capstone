@@ -75,6 +75,8 @@ def create_host_app(
     native_artifact_executor=None,
     product_index_service=None,
     capacity_profile=None,
+    execution_lane: str = "default",
+    companion_lanes: tuple[dict[str, str], ...] = (),
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
@@ -267,7 +269,7 @@ def create_host_app(
     def health_ready():
         try:
             if ledger.ping():
-                return {"status": "ready"}
+                return {"status": "ready", "execution_lane": execution_lane}
         except Exception:
             pass
         raise HTTPException(503, "database unavailable")
@@ -281,6 +283,8 @@ def create_host_app(
         health_ready()
         return {"schema": "capstone-thread-access/1",
                 "mode": "open" if thread_open_access else "operator",
+                "execution_lane": execution_lane,
+                "companion_lanes": [dict(entry) for entry in companion_lanes],
                 "capacity": current_capacity().to_document()}
 
     @app.post("/api/v1/workbench-preparation")

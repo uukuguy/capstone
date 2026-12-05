@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS capstone_product_index_jobs (
 );
 CREATE INDEX IF NOT EXISTS capstone_product_index_jobs_queue
  ON capstone_product_index_jobs(state,created_at);
+ALTER TABLE capstone_product_index_jobs
+ ADD COLUMN IF NOT EXISTS execution_lane text NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS capstone_product_index_jobs_lane_queue
+ ON capstone_product_index_jobs(execution_lane,state,created_at);
 """
 
 
@@ -31,8 +35,9 @@ def _positive(value):
 
 
 class ProductIndexJobs:
-    def __init__(self, dsn):
+    def __init__(self, dsn, *, execution_lane='default'):
         self.dsn = dsn
+        self.execution_lane = execution_lane
 
     def _connect(self):
         return psycopg.Connection[DictRow].connect(self.dsn, row_factory=dict_row)
@@ -51,9 +56,9 @@ class ProductIndexJobs:
         job_id = sha256(identity).hexdigest()
         with self._connect() as connection:
             connection.execute('''INSERT INTO capstone_product_index_jobs
-                (job_id,thread_id,parent_ref,parser_id,state,max_attempts)
-                VALUES (%s,%s,%s,%s,'queued',%s) ON CONFLICT (job_id) DO NOTHING''',
-                (job_id, parent['thread_id'], Jsonb(parent), parser_id, max_attempts))
+                (job_id,thread_id,parent_ref,parser_id,state,max_attempts,execution_lane)
+                VALUES (%s,%s,%s,%s,'queued',%s,%s) ON CONFLICT (job_id) DO NOTHING''',
+                (job_id, parent['thread_id'], Jsonb(parent), parser_id, max_attempts, self.execution_lane))
         return job_id
 
     def claim(self, worker_id, *, lease_seconds):
@@ -63,18 +68,19 @@ class ProductIndexJobs:
         with self._connect() as connection:
             connection.execute('''UPDATE capstone_product_index_jobs
                 SET state='failed',error='lease_exhausted',worker_id=NULL,lease_until=NULL
-                WHERE state='running' AND lease_until<=clock_timestamp()
-                  AND generation>=max_attempts''')
+                WHERE execution_lane=%s AND state='running' AND lease_until<=clock_timestamp()
+                  AND generation>=max_attempts''', (self.execution_lane,))
             return connection.execute('''WITH candidate AS (
                 SELECT job_id FROM capstone_product_index_jobs
-                WHERE (state='queued' OR (state='running' AND lease_until<=clock_timestamp()))
+                WHERE execution_lane=%s
+                  AND (state='queued' OR (state='running' AND lease_until<=clock_timestamp()))
                   AND generation<max_attempts
                 ORDER BY created_at,job_id FOR UPDATE SKIP LOCKED LIMIT 1
                 ) UPDATE capstone_product_index_jobs j SET state='running',
                   generation=j.generation+1,worker_id=%s,
                   lease_until=clock_timestamp()+(%s * interval '1 second')
                 FROM candidate WHERE j.job_id=candidate.job_id RETURNING j.*''',
-                (worker_id, lease_seconds)).fetchone()
+                (self.execution_lane, worker_id, lease_seconds)).fetchone()
 
     def renew(self, job_id, generation, worker_id, *, lease_seconds):
         _positive(lease_seconds)

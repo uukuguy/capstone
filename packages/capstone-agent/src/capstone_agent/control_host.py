@@ -14,9 +14,10 @@ from .mission_origin import ActiveMissionConflict
 
 
 class ControlHost:
-    def __init__(self, service, agent, *, verify_product, verify_answer=None):
+    def __init__(self, service, agent, *, verify_product, verify_answer=None, execution_lane='default'):
         self.service, self.agent, self.verify_product = service, agent, verify_product
         self.verify_answer = verify_answer
+        self.execution_lane = execution_lane
         self.cursor = None
         self._admission_retry_at = {}
 
@@ -194,7 +195,8 @@ class ControlHost:
 
     def tick(self, limit=32):
         """One bounded maintenance pass; no model calls or browser dependency."""
-        goals = self.service.store.list(limit=limit, after=self.cursor, active_only=True)
+        goals = self.service.store.list(limit=limit, after=self.cursor, active_only=True,
+                                        execution_lane=self.execution_lane)
         if not goals:
             self.cursor = None
             return
@@ -296,13 +298,14 @@ def configure_control(threads, *, wake=None):
     if existing is not None:
         return existing
     dsn = getattr(threads, 'dsn', None)
+    lane = getattr(threads, 'execution_lane', 'default')
     if dsn:
-        store = PostgresStore(dsn)
+        store = PostgresStore(dsn, execution_lane=lane)
         registry = PostgresDelegations(dsn)
         store.initialize()
         registry.initialize()
     else:
-        store = MemoryStore()
+        store = MemoryStore(execution_lane=lane)
         registry = MemoryDelegations()
     def verify(workspace, product):
         from .native_artifact_projection import read_native_artifact
@@ -341,7 +344,8 @@ def configure_control(threads, *, wake=None):
     service = ControlService(store, mission_execution_adapter=True,
         admit_mission_task=admit_task,
         admit_mission_reference=lambda workspace, origin, ref: admitted(threads, workspace, origin, ref))
-    host = ControlHost(service, AgentDelegations(threads, registry, wake=wake), verify_product=verify,verify_answer=verify_answer)
+    host = ControlHost(service, AgentDelegations(threads, registry, wake=wake),
+                       verify_product=verify, verify_answer=verify_answer, execution_lane=lane)
     threads.control_host = host
     return host
 

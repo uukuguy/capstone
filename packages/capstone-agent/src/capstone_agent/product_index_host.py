@@ -30,7 +30,7 @@ def configured_product_indexes(environ, threads, objects):
         raise ValueError('invalid product index configuration') from None
     if threads is None or objects is None:
         raise ValueError('product index storage is required')
-    jobs = ProductIndexJobs(threads.dsn)
+    jobs = ProductIndexJobs(threads.dsn, execution_lane=getattr(threads, 'execution_lane', 'default'))
     jobs.initialize()
     service = ProductIndexService(threads, objects, jobs, budgets=budgets)
     threads.set_product_index_service(service)

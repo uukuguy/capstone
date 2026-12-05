@@ -3,6 +3,87 @@ import { fetchWithReadRetry } from './httpRetry'
 
 export type ThreadAccessMode = 'open' | 'operator'
 
+export interface CompanionLane {
+  lane: string
+  label: string
+  origin: string
+}
+
+export interface ThreadLaneInfo {
+  executionLane: string
+  companionLanes: readonly CompanionLane[]
+}
+
+const defaultLaneInfo: ThreadLaneInfo = { executionLane: 'default', companionLanes: [] }
+let currentLaneInfo: ThreadLaneInfo = defaultLaneInfo
+const laneListeners = new Set<() => void>()
+
+function validCompanionOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || url.search || url.hash) {
+      return null
+    }
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+function parseCompanionLanes(raw: unknown): CompanionLane[] {
+  if (!Array.isArray(raw)) return []
+  const lanes: CompanionLane[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const origin = validCompanionOrigin(record.origin)
+    if (typeof record.lane !== 'string' || !record.lane || seen.has(record.lane)
+        || typeof record.label !== 'string' || !record.label.trim() || !origin) {
+      continue
+    }
+    seen.add(record.lane)
+    lanes.push({ lane: record.lane, label: record.label.trim(), origin })
+  }
+  return lanes
+}
+
+function updateLaneInfo(next: ThreadLaneInfo) {
+  if (currentLaneInfo.executionLane === next.executionLane
+      && currentLaneInfo.companionLanes.length === next.companionLanes.length
+      && currentLaneInfo.companionLanes.every((item, idx) =>
+        item.lane === next.companionLanes[idx].lane
+        && item.label === next.companionLanes[idx].label
+        && item.origin === next.companionLanes[idx].origin)) {
+    return
+  }
+  currentLaneInfo = next
+  for (const listener of laneListeners) listener()
+}
+
+export function getThreadLaneInfo(): ThreadLaneInfo {
+  return currentLaneInfo
+}
+
+export function subscribeThreadLaneInfo(listener: () => void): () => void {
+  laneListeners.add(listener)
+  return () => { laneListeners.delete(listener) }
+}
+
+export function resetThreadLaneInfo() {
+  updateLaneInfo(defaultLaneInfo)
+}
+
+export function buildCompanionLaneUrl(origin: string, workspace: string, threadId?: string): string {
+  const url = new URL(window.location.pathname, origin)
+  url.searchParams.set('workspace', workspace)
+  if (threadId && threadId !== 'new') {
+    url.searchParams.set('thread', threadId)
+  }
+  return url.toString()
+}
+
 export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): Promise<ThreadAccessMode> {
   const response = await fetchWithReadRetry(`${apiOrigin.replace(/\/$/, '')}/api/v1/thread-access`, {
     signal, credentials: 'omit', cache: 'no-store',
@@ -17,6 +98,12 @@ export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): 
     throw new Error('工作台连接配置无效，请重试。')
   }
   signal.throwIfAborted()
-  if ('capacity' in body) initializeApplicationCapacity(body.capacity)
+  const record = body as Record<string, unknown>
+  if ('capacity' in record) initializeApplicationCapacity(record.capacity)
+  const executionLane = typeof record.execution_lane === 'string' && record.execution_lane
+    ? record.execution_lane
+    : 'default'
+  const companionLanes = parseCompanionLanes(record.companion_lanes)
+  updateLaneInfo({ executionLane, companionLanes })
   return body.mode
 }

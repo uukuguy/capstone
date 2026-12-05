@@ -44,6 +44,32 @@ same-origin API, Compose project `capstone-dky3-dev`, and root
 runtime volumes are separate from other installations. Configure its gateway
 through the page; do not copy another installation's connection credentials.
 
+### Isolated iteration and shared-workspace canary transition (`192.168.72.66`)
+
+While users actively use `capstone-dky3-dev` on port `5173`, keep that stack
+untouched and run development tests in an isolated Compose project on port
+`5176` (transition project `capstone-dky3-dev-next`, root
+`/data/capstone-dky3-dev-next`). After the shared-storage and execution-lane
+cutover completes, port `5173` moves to `dky3-stable` (`capstone-dky3-stable`),
+port `5175` hosts `dky3-canary` (`capstone-dky3-canary`) against the shared
+storage stack `capstone-dky3-store`, and the isolated port `5176` test stack
+assumes the `dky3-dev` role.
+
+To seed an isolated test stack from the live user installation without
+stopping the source stack, run the one-way online snapshot helper:
+
+```sh
+deploy/intranet/clone_snapshot.sh \
+  --source-project capstone-dky3-dev \
+  --target-project capstone-dky3-dev-next \
+  --target-env /data/capstone-dky3-dev-next/runtime.env
+```
+
+The helper blocks writes to `capstone-dky3-stable`, `capstone-dky3-store`,
+`capstone-demo-local`, `capstone-intranet`, `capstone`, and any target bound
+to port `5173` or running in the `stable`/`canary` lanes. Passing `--dry-run`
+validates guards and prints the plan without modifying containers or data.
+
 Start or update with the saved project name and private environment file. Never
 use `down -v`. Retain the previous image/source receipt for rollback. Scope any
 build-cache cleanup to Capstone-owned images; preserve images referenced by any

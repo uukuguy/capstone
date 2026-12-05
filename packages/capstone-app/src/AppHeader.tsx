@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { isAppBuildIdentity } from './appBuild'
 import type { AppBuildIdentity } from './appBuild'
+import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } from './threadAccess'
 
 function Mark() {
   return <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
@@ -44,6 +45,20 @@ function useAppBuild() {
 export function WorkspaceBuildStatus() {
   const build=useAppBuild()
   return <AppVersion build={build} />
+}
+
+export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: string; threadId?: string }) {
+  const laneInfo = useSyncExternalStore(subscribeThreadLaneInfo, getThreadLaneInfo)
+  if (laneInfo.companionLanes.length === 0) return null
+  return <nav className="companion-lane-links" aria-label="切换版本通道">
+    {laneInfo.companionLanes.map(companion => (
+      <a key={companion.lane} className="companion-lane-link"
+        href={buildCompanionLaneUrl(companion.origin, workspace, threadId)}
+        title={`在${companion.label}中打开当前工作空间`}>
+        {companion.label}
+      </a>
+    ))}
+  </nav>
 }
 
 export function PageHeader({ className = '', showThreadEntry = true, actions, subtitle = '电网分析工作台' }: { className?: string; showThreadEntry?: boolean; actions?: ReactNode; subtitle?: string }) {

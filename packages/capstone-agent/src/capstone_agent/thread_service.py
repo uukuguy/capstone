@@ -1163,7 +1163,15 @@ class AttemptClaim:
 class ThreadExecutionService(ThreadService, Protocol):
     """Durable Attempt operations used by the Harness worker."""
 
-    def claim_attempt(self, worker_id: str, lease_seconds: int, implementation_family: str | None = None) -> AttemptClaim | None: ...
+    def claim_attempt(
+        self,
+        worker_id: str,
+        lease_seconds: int,
+        implementation_family: str | None = None,
+        *,
+        execution_lane: str | None = None,
+        owner_node_id: str | None = None,
+    ) -> AttemptClaim | None: ...
 
     def release_attempt_for_domain(self, claim: AttemptClaim, implementation_family: str,
                                    execution: Mapping[str, object] | None = None) -> None: ...
@@ -1202,9 +1210,28 @@ class ThreadExecutionService(ThreadService, Protocol):
     ) -> ThreadSnapshot: ...
 
 
+_EXECUTION_LANE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_EXECUTOR_NODE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
 def _identifier(value: Any, *, name: str) -> str:
     if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
         raise ThreadProtocolError(f"{name} is invalid")
+    return value
+
+
+def _checked_execution_lane(value: str | None) -> str:
+    lane = "default" if value is None else value
+    if not isinstance(lane, str) or not _EXECUTION_LANE.fullmatch(lane):
+        raise ValueError("execution lane is invalid")
+    return lane
+
+
+def _checked_executor_node(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _EXECUTOR_NODE.fullmatch(value):
+        raise ValueError("executor node is invalid")
     return value
 
 
@@ -1762,9 +1789,13 @@ class InMemoryThreadService(NativeExecutionOwner):
         capability_catalog: ThreadCapabilityCatalog | None = None,
         model_catalog: ThreadModelCatalog | None = None,
         workspace_name: str = DEFAULT_WORKSPACE,
+        execution_lane: str = "default",
+        executor_node_id: str | None = None,
     ) -> None:
         self._snapshot = snapshot
         self._workspace_name = normalize_workspace_name(workspace_name)
+        self.execution_lane = _checked_execution_lane(execution_lane)
+        self.executor_node_id = _checked_executor_node(executor_node_id)
         self._capability_catalog = capability_catalog
         self._model_catalog = model_catalog
         self._catalog_context: Mapping[str, object] | None = None
@@ -1792,12 +1823,16 @@ class InMemoryThreadService(NativeExecutionOwner):
         capability_catalog: ThreadCapabilityCatalog | None = None,
         model_catalog: ThreadModelCatalog | None = None,
         workspace_name: str = DEFAULT_WORKSPACE,
+        execution_lane: str = "default",
+        executor_node_id: str | None = None,
     ) -> InMemoryThreadService:
         return cls(
             ThreadSnapshot.from_document(dict(document)),
             capability_catalog=capability_catalog,
             model_catalog=model_catalog,
             workspace_name=workspace_name,
+            execution_lane=execution_lane,
+            executor_node_id=executor_node_id,
         )
 
     def create_thread(self, snapshot: ThreadSnapshot, *, workspace_name: str = DEFAULT_WORKSPACE) -> ThreadSnapshot:
@@ -2178,7 +2213,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                     'lease_token': None, 'lease_deadline': None, 'model_context': updated.active_model_context,
                     'command_id': parsed['command_id'], 'conversation_context': conversation,
                     'submission': stored_submission,
-                    'source_attempt_id': previous_id, 'task_context': task_context}
+                    'source_attempt_id': previous_id, 'task_context': task_context,
+                    'execution_lane': self.execution_lane, 'owner_node_id': None}
                 accepted = self._append_event(event_type='command_accepted', attempt=attempt, payload={
                     'command_id': parsed['command_id'], 'kind': 'send_auto',
                     'attachment_refs': (submission or {}).get('attachment_refs', []),
@@ -2492,6 +2528,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                             "intent_decision_snapshot": prior.get("intent_decision_snapshot"),
                             "submission": prior.get("submission"),
                             "source_attempt_id": prior.get("source_attempt_id"),
+                            "execution_lane": self.execution_lane,
+                            "owner_node_id": None,
                         }
                         receipt = self._receipt(
                             parsed, status="accepted", accepted_event_seq=event.event_seq,
@@ -2549,6 +2587,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                 "command_id": parsed["command_id"],
                 "conversation_context": _conversation_from_events(self._events, self._attempts, self._snapshot.thread_id, event_seq - 1),
                 "source_attempt_id": parsed["payload"].get("source_attempt_id"),
+                "execution_lane": self.execution_lane,
+                "owner_node_id": None,
             }
             receipt = self._receipt(
                 parsed, status="accepted", accepted_event_seq=event_seq,
@@ -2657,23 +2697,37 @@ class InMemoryThreadService(NativeExecutionOwner):
             self._command_ids.add(parsed["command_id"])
             return receipt
 
-    def has_pending_attempts(self, implementation_family: str | None = None) -> bool:
+    def has_pending_attempts(self, implementation_family: str | None = None, *, execution_lane: str | None = None) -> bool:
         """Read admission state without taking a claim or a thread-row lock."""
         if implementation_family is not None and not _IDENTIFIER.fullmatch(implementation_family):
             raise ValueError('implementation family is invalid')
+        lane = self.execution_lane if execution_lane is None else _checked_execution_lane(execution_lane)
         with self._lock:
             return any(record['attempt'].phase == 'accepted' and record['lease_token'] is None
+                and record.get('execution_lane', 'default') == lane
                 and _family_owns_attempt(implementation_family, record.get('model_context'), record.get('submission'))
                 for record in self._attempts.values())
 
-    def claim_attempt(self, worker_id: str, lease_seconds: int, implementation_family: str | None = None) -> AttemptClaim | None:
+    def claim_attempt(
+        self,
+        worker_id: str,
+        lease_seconds: int,
+        implementation_family: str | None = None,
+        *,
+        execution_lane: str | None = None,
+        owner_node_id: str | None = None,
+    ) -> AttemptClaim | None:
         if not worker_id or lease_seconds < 1:
             raise ValueError("attempt worker lease is invalid")
         if implementation_family is not None and not _IDENTIFIER.fullmatch(implementation_family):
             raise ValueError("implementation family is invalid")
+        lane = self.execution_lane if execution_lane is None else _checked_execution_lane(execution_lane)
+        node = self.executor_node_id if owner_node_id is None else _checked_executor_node(owner_node_id)
         with self._lock:
             for attempt_id, record in self._attempts.items():
                 if record["attempt"].phase != "accepted" or record["lease_token"] is not None:
+                    continue
+                if record.get("execution_lane", "default") != lane:
                     continue
                 context = record.get("model_context")
                 if not _family_owns_attempt(implementation_family, context, record.get('submission')):
@@ -2706,6 +2760,7 @@ class InMemoryThreadService(NativeExecutionOwner):
                 record["attempt"] = running
                 record["lease_token"] = token
                 record["lease_deadline"] = time.monotonic() + lease_seconds
+                record["owner_node_id"] = node
                 event = self._append_event(
                     event_type="attempt_started", attempt=running,
                     payload={"attempt_id": running.attempt_id, "task_step": preparation_step(), **work_payload},
@@ -2944,6 +2999,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                 token = record.get("lease_token")
                 if record["attempt"].phase != "running" or not token:
                     continue
+                if record.get("execution_lane", "default") != self.execution_lane:
+                    continue
                 attempt = record["attempt"]
                 events = [item for item in self._events if item.attempt_id == attempt.attempt_id]
                 owner = _owner_fingerprint(token)
@@ -3097,6 +3154,7 @@ class InMemoryThreadService(NativeExecutionOwner):
             'lease_token': None, 'lease_deadline': None, 'model_context': snapshot.active_model_context,
             'command_id': accepted['command_id'], 'conversation_context': conversation,
             'submission': submission, 'source_attempt_id': terminal.attempt_id, 'task_context': task_context,
+            'execution_lane': self.execution_lane, 'owner_node_id': None,
         }
         event = self._append_event(event_type='command_accepted', attempt=attempt, payload=accepted,
                                    context=snapshot.active_model_context)
@@ -3660,14 +3718,21 @@ ALTER TABLE capstone_thread_attempts ADD COLUMN IF NOT EXISTS terminal_write_id 
 ALTER TABLE capstone_thread_attempts ADD COLUMN IF NOT EXISTS takeover_target_thread_id text;
 ALTER TABLE capstone_threads ADD COLUMN IF NOT EXISTS session_skills jsonb;
 ALTER TABLE capstone_thread_attempts ADD COLUMN IF NOT EXISTS runtime_mode text NOT NULL DEFAULT 'capstone' CHECK (runtime_mode IN ('capstone', 'pi_reference'));
+ALTER TABLE capstone_thread_attempts ADD COLUMN IF NOT EXISTS execution_lane text NOT NULL DEFAULT 'default';
+ALTER TABLE capstone_thread_attempts ADD COLUMN IF NOT EXISTS owner_node_id text;
 ALTER TABLE capstone_thread_attempts DROP CONSTRAINT IF EXISTS capstone_thread_attempts_thread_id_turn_id_key;
 CREATE INDEX IF NOT EXISTS capstone_thread_attempts_pending_idx
     ON capstone_thread_attempts(created_at, attempt_id)
+    WHERE phase = 'accepted' AND lease_token IS NULL;
+CREATE INDEX IF NOT EXISTS capstone_thread_attempts_lane_pending_idx
+    ON capstone_thread_attempts(execution_lane, created_at, attempt_id)
     WHERE phase = 'accepted' AND lease_token IS NULL;
 CREATE INDEX IF NOT EXISTS capstone_thread_events_attempt_seq_idx
     ON capstone_thread_events (thread_id, attempt_id, event_seq);
 CREATE INDEX IF NOT EXISTS capstone_thread_attempts_phase_lease_idx
     ON capstone_thread_attempts (phase, lease_deadline);
+CREATE INDEX IF NOT EXISTS capstone_thread_attempts_lane_phase_lease_idx
+    ON capstone_thread_attempts (execution_lane, phase, lease_deadline);
 CREATE INDEX IF NOT EXISTS capstone_thread_attempts_thread_id_idx
     ON capstone_thread_attempts (thread_id);
 """
@@ -3990,15 +4055,15 @@ class PostgresThreadService(NativeExecutionOwner):
                 connection.execute("""INSERT INTO capstone_thread_attempts
                     (attempt_id,thread_id,run_id,turn_id,command_id,kind,instruction,model_context_id,
                      selection_revision,model_context_snapshot,conversation_context_snapshot,
-                     task_context_snapshot,runtime_mode,submission_snapshot,phase)
-                    VALUES (%s,%s,%s,%s,%s,'send_auto',%s,%s,%s,%s,%s,%s,%s,%s,'accepted')""",
+                     task_context_snapshot,runtime_mode,submission_snapshot,execution_lane,phase)
+                    VALUES (%s,%s,%s,%s,%s,'send_auto',%s,%s,%s,%s,%s,%s,%s,%s,%s,'accepted')""",
                     (attempt.attempt_id, snapshot.thread_id, snapshot.run.run_id, attempt.turn_id,
                      parsed['command_id'], instruction, None if context is None else context.id,
                      None if context is None else context.selection_revision,
                      None if context is None else Jsonb(context.to_document()), Jsonb(_conversation_from_postgres(connection,
                          snapshot.thread_id, event_seq - 1, work_id=work['work_id'], investigation=investigation_admission.get()).to_document()),
                      Jsonb(task_context.to_document()), attempt.runtime_mode,
-                     None if submission is None else Jsonb(submission)))
+                     None if submission is None else Jsonb(submission), self.execution_lane))
                 last_event_seq = accepted.event_seq
                 target.update(turn_id=attempt.turn_id, attempt_id=attempt.attempt_id)
             if parsed['kind'] == 'cancel_work' or (work is not None and work.get('pending_goal_control') is not None):
@@ -4065,10 +4130,14 @@ class PostgresThreadService(NativeExecutionOwner):
         *,
         capability_catalog: ThreadCapabilityCatalog | None = None,
         model_catalog: ThreadModelCatalog | None = None,
+        execution_lane: str = "default",
+        executor_node_id: str | None = None,
     ) -> None:
         if not dsn:
             raise ValueError("database URL is required")
         self.dsn = dsn
+        self.execution_lane = _checked_execution_lane(execution_lane)
+        self.executor_node_id = _checked_executor_node(executor_node_id)
         self._input_catalog_provider = None
         self._capability_catalog = capability_catalog
         self._model_catalog = model_catalog
@@ -4886,8 +4955,8 @@ class PostgresThreadService(NativeExecutionOwner):
                                    (attempt_id, thread_id, run_id, turn_id, command_id, kind,
                                     instruction, model_context_id, selection_revision,
                                     model_context_snapshot, conversation_context_snapshot, intent_input_snapshot,
-                                    intent_decision_snapshot, runtime_mode, submission_snapshot, phase)
-                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted')""",
+                                    intent_decision_snapshot, runtime_mode, submission_snapshot, execution_lane, phase)
+                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted')""",
                                 (attempt_id, snapshot.thread_id, snapshot.run.run_id, turn_id,
                                  parsed["command_id"], prior["kind"], prior["instruction"],
                                  snapshot.professional_context.id,
@@ -4896,7 +4965,8 @@ class PostgresThreadService(NativeExecutionOwner):
                                  Jsonb(_attempt_conversation_document(connection, prior)),
                                  None if prior["intent_input_snapshot"] is None else Jsonb(prior["intent_input_snapshot"]),
                                  None if prior['intent_decision_snapshot'] is None else Jsonb(prior['intent_decision_snapshot']),
-                                 attempt.runtime_mode, None if prior['submission_snapshot'] is None else Jsonb(prior['submission_snapshot'])),
+                                 attempt.runtime_mode, None if prior['submission_snapshot'] is None else Jsonb(prior['submission_snapshot']),
+                                 self.execution_lane),
                             )
                             connection.execute(
                                 """UPDATE capstone_threads
@@ -4983,15 +5053,15 @@ class PostgresThreadService(NativeExecutionOwner):
                 connection.execute(
                     """INSERT INTO capstone_thread_attempts
                        (attempt_id, thread_id, run_id, turn_id, command_id, kind,
-                        instruction, model_context_id, selection_revision, model_context_snapshot, conversation_context_snapshot, runtime_mode, submission_snapshot, phase)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted')""",
+                        instruction, model_context_id, selection_revision, model_context_snapshot, conversation_context_snapshot, runtime_mode, submission_snapshot, execution_lane, phase)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted')""",
                     (attempt_id, snapshot.thread_id, snapshot.run.run_id, turn_id,
                      parsed["command_id"], parsed["kind"], parsed["payload"]["text"],
                      snapshot.professional_context.id,
                      snapshot.professional_context.selection_revision,
                      Jsonb(snapshot.professional_context.to_document()),
                      Jsonb(_conversation_from_postgres(connection, snapshot.thread_id, event_seq - 1).to_document()), attempt.runtime_mode,
-                     None if submission is None else Jsonb(submission)),
+                     None if submission is None else Jsonb(submission), self.execution_lane),
                 )
                 connection.execute(
                     "UPDATE capstone_threads SET current_attempt = %s, last_event_seq = %s WHERE thread_id = %s",
@@ -5197,16 +5267,17 @@ class PostgresThreadService(NativeExecutionOwner):
             )
             return receipt
 
-    def has_pending_attempts(self, implementation_family: str | None = None) -> bool:
+    def has_pending_attempts(self, implementation_family: str | None = None, *, execution_lane: str | None = None) -> bool:
         """A skipped busy thread is still pending; an empty queue stays idle."""
         if implementation_family is not None and not _IDENTIFIER.fullmatch(implementation_family):
             raise ValueError('implementation family is invalid')
+        lane = self.execution_lane if execution_lane is None else _checked_execution_lane(execution_lane)
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT EXISTS(SELECT 1 FROM capstone_thread_attempts "
-                "WHERE phase = 'accepted' AND lease_token IS NULL AND "
+                "WHERE execution_lane = %s AND phase = 'accepted' AND lease_token IS NULL AND "
                 + _attempt_family_predicate() + ") AS pending",
-                (implementation_family,) * 5,
+                (lane, *((implementation_family,) * 5)),
             ).fetchone()
         assert row is not None
         return bool(row['pending'])
@@ -5238,20 +5309,30 @@ class PostgresThreadService(NativeExecutionOwner):
         connection.execute('UPDATE capstone_threads SET current_attempt=NULL, works=%s, last_event_seq=%s WHERE thread_id=%s',
             (Jsonb(list(updated.works)), event.event_seq, thread_id))
 
-    def claim_attempt(self, worker_id: str, lease_seconds: int, implementation_family: str | None = None) -> AttemptClaim | None:
+    def claim_attempt(
+        self,
+        worker_id: str,
+        lease_seconds: int,
+        implementation_family: str | None = None,
+        *,
+        execution_lane: str | None = None,
+        owner_node_id: str | None = None,
+    ) -> AttemptClaim | None:
         if not worker_id or lease_seconds < 1:
             raise ValueError("attempt worker lease is invalid")
         if implementation_family is not None and not _IDENTIFIER.fullmatch(implementation_family):
             raise ValueError("implementation family is invalid")
+        lane = self.execution_lane if execution_lane is None else _checked_execution_lane(execution_lane)
+        node = self.executor_node_id if owner_node_id is None else _checked_executor_node(owner_node_id)
         token = secrets.token_hex(16)
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT a.attempt_id FROM capstone_thread_attempts a "
                 "JOIN capstone_threads t ON t.thread_id = a.thread_id "
-                "WHERE a.phase = 'accepted' AND a.lease_token IS NULL AND "
+                "WHERE a.execution_lane = %s AND a.phase = 'accepted' AND a.lease_token IS NULL AND "
                 + _attempt_family_predicate('a.')
                 + " ORDER BY a.created_at, a.attempt_id LIMIT 1 FOR UPDATE OF t SKIP LOCKED",
-                (implementation_family,) * 5,
+                (lane, *((implementation_family,) * 5)),
             ).fetchone()
             if row is None:
                 return None
@@ -5412,10 +5493,12 @@ class PostgresThreadService(NativeExecutionOwner):
             updated = connection.execute(
                 """UPDATE capstone_thread_attempts
                    SET phase = 'running', lease_token = %s,
-                       lease_deadline = clock_timestamp() + (%s * interval '1 second')
+                       lease_deadline = clock_timestamp() + (%s * interval '1 second'),
+                       owner_node_id = %s
                    WHERE attempt_id = %s AND phase = 'accepted' AND lease_token IS NULL
+                     AND execution_lane = %s
                    RETURNING attempt_id""",
-                (token, lease_seconds, attempt_row["attempt_id"]),
+                (token, lease_seconds, node, attempt_row["attempt_id"], lane),
             ).fetchone()
             if updated is None:
                 raise ThreadExecutionError("attempt acceptance changed during claim preparation")
@@ -5696,8 +5779,7 @@ class PostgresThreadService(NativeExecutionOwner):
     ) -> bool:
         return self.rollback_context_if_preparation_failed(claim, error_code=error_code)
 
-    @staticmethod
-    def _native_delivery_recovery_rows(connection, attempt_id=None, limit=2):
+    def _native_delivery_recovery_rows(self, connection, attempt_id=None, limit=2):
         return connection.execute(
             """SELECT a.*, b.payload AS binding, i.payload->'work' AS interrupted_work
                FROM capstone_thread_attempts a
@@ -5716,7 +5798,8 @@ class PostgresThreadService(NativeExecutionOwner):
                      AND e.payload->>'goal_id'='conversation'
                    ORDER BY e.event_seq DESC LIMIT 1
                ) b ON true
-               WHERE a.phase IN ('interrupted','failed') AND (%s::text IS NULL OR a.attempt_id=%s)
+               WHERE a.execution_lane=%s AND (%s::text IS NULL OR a.owner_node_id IS NULL OR a.owner_node_id=%s)
+                 AND a.phase IN ('interrupted','failed') AND (%s::text IS NULL OR a.attempt_id=%s)
                  AND b.payload->>'delivery_recovery_format' IN ('plain', 'formal-and-core/1')
                  AND EXISTS (
                    SELECT 1 FROM capstone_thread_events d
@@ -5738,7 +5821,7 @@ class PostgresThreadService(NativeExecutionOwner):
                      AND d.event_type='attempt_native_delivery_checked'
                    ORDER BY d.event_seq DESC LIMIT 1
                ) NULLS FIRST, i.occurred_at, a.attempt_id LIMIT %s""",
-            (attempt_id, attempt_id, limit)).fetchall()
+            (self.execution_lane, self.executor_node_id, self.executor_node_id, attempt_id, attempt_id, limit)).fetchall()
 
     def native_delivery_recovery_candidates(self) -> list[dict]:
         with self._connect() as connection:
@@ -5835,10 +5918,12 @@ class PostgresThreadService(NativeExecutionOwner):
                          AND d.payload->>'owner_fingerprint'=e.payload->>'owner_fingerprint'
                        ORDER BY d.event_seq DESC LIMIT 1
                    ) probe ON true
-                   WHERE a.phase='running' AND a.lease_deadline <= clock_timestamp()
+                   WHERE a.execution_lane=%s AND (%s::text IS NULL OR a.owner_node_id IS NULL OR a.owner_node_id=%s)
+                     AND a.phase='running' AND a.lease_deadline <= clock_timestamp()
                      AND (probe.occurred_at IS NULL OR (probe.status IN ('admitted','queued','running','unknown')
                           AND probe.occurred_at < clock_timestamp() - interval '60 seconds'))
-                   ORDER BY probe.occurred_at NULLS FIRST, a.lease_deadline, a.attempt_id LIMIT %s""", (limit,)).fetchall()
+                   ORDER BY probe.occurred_at NULLS FIRST, a.lease_deadline, a.attempt_id LIMIT %s""",
+                (self.execution_lane, self.executor_node_id, self.executor_node_id, limit)).fetchall()
 
     def record_native_recovery_observation(self, candidate: dict, status: str) -> bool:
         if status not in {'admitted', 'queued', 'running', 'completed', 'failed', 'cancelled', 'unknown'}:
@@ -5897,12 +5982,13 @@ class PostgresThreadService(NativeExecutionOwner):
 
     def _interrupt_expired_attempts(self, thread_id: str | None = None) -> int:
         interrupted = 0
+        params: tuple[Any, ...] = (self.execution_lane, thread_id) if thread_id is not None else (self.execution_lane,)
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT a.attempt_id, a.thread_id, (a.lease_deadline <= clock_timestamp()) AS contact_delayed
                    FROM capstone_thread_attempts a
                    JOIN capstone_threads t ON t.thread_id = a.thread_id
-                   WHERE a.phase = 'running' AND a.lease_token IS NOT NULL AND (
+                   WHERE a.execution_lane = %s AND a.phase = 'running' AND a.lease_token IS NOT NULL AND (
                       EXISTS (SELECT 1 FROM capstone_thread_events e
                           WHERE e.thread_id=a.thread_id AND e.attempt_id=a.attempt_id
                             AND e.visibility='diagnostic' AND e.event_type='attempt_worker_diagnostic'
@@ -5918,7 +6004,7 @@ class PostgresThreadService(NativeExecutionOwner):
                             AND e.payload->>'owner_fingerprint'=encode(sha256(convert_to(a.lease_token,'UTF8')),'hex'))))
                 """ + (" AND a.thread_id = %s" if thread_id is not None else "") +
                 " ORDER BY a.lease_deadline, a.attempt_id FOR UPDATE OF t SKIP LOCKED",
-                (thread_id,) if thread_id is not None else (),
+                params,
             ).fetchall()
             for item in rows:
                 thread = connection.execute(
@@ -6166,11 +6252,11 @@ class PostgresThreadService(NativeExecutionOwner):
                                                   work_id=task_context.binding.work_id)
         connection.execute("""INSERT INTO capstone_thread_attempts
             (attempt_id,thread_id,run_id,turn_id,command_id,kind,instruction,conversation_context_snapshot,
-             task_context_snapshot,runtime_mode,submission_snapshot,phase)
-            VALUES (%s,%s,%s,%s,%s,'send_auto',%s,%s,%s,%s,%s,'accepted')""",
+             task_context_snapshot,runtime_mode,submission_snapshot,execution_lane,phase)
+            VALUES (%s,%s,%s,%s,%s,'send_auto',%s,%s,%s,%s,%s,%s,'accepted')""",
             (attempt.attempt_id, snapshot.thread_id, snapshot.run.run_id, attempt.turn_id,
              accepted['command_id'], submission['input']['text'], Jsonb(conversation.to_document()),
-             Jsonb(task_context.to_document()), attempt.runtime_mode, Jsonb(submission)))
+             Jsonb(task_context.to_document()), attempt.runtime_mode, Jsonb(submission), self.execution_lane))
         self._insert_event(connection, event)
         connection.execute("""UPDATE capstone_threads SET current_attempt=%s, works=%s, last_event_seq=%s
                               WHERE thread_id=%s""",

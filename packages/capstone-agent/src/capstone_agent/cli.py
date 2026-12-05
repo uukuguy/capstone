@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
+import socket
 import sys
 import time
 from pathlib import Path
@@ -250,10 +252,17 @@ def main(
 
             settings = load_host_settings(os.environ)
             runtime_mode = validation_mode(os.environ)
+            executor_node_id = settings.executor_node_id or re.sub(
+                r"[^A-Za-z0-9._-]", "-", f"{settings.execution_lane}-{socket.gethostname()}"
+            )[:64]
             ledger = Ledger(settings.database_url)
             ledger.initialize()
             artifacts = build_artifacts(settings, ledger)
-            thread_service = PostgresThreadService(settings.database_url)
+            thread_service = PostgresThreadService(
+                settings.database_url,
+                execution_lane=settings.execution_lane,
+                executor_node_id=executor_node_id,
+            )
             thread_service.initialize()
             thread_service.set_material_store(artifacts.store)
             from .product_index_host import configured_product_indexes, serve_product_indexes
@@ -300,6 +309,8 @@ def main(
                     thread_service=thread_service,
                     native_artifact_executor=native_executor,
                     product_index_service=product_indexes,
+                    execution_lane=settings.execution_lane,
+                    companion_lanes=settings.companion_lanes,
                     thread_creator=(
                         thread_application.thread_creator(thread_service)
                         if thread_application is not None
