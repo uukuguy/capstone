@@ -476,111 +476,177 @@ def test_single_exact_match_confirmed_and_slice_view_source_refs_ingest(tmp_path
     assert [r['tool_call_id'] for r in upgraded['source_receipts']] == ['find-cand-new', 'slice-older']
 
 
-def test_gateway_map_projects_national_bus_directory_models_and_records(tmp_path):
+def test_gateway_map_consumes_standard_directory_facts_contract_and_rejects_raw_dialect(tmp_path):
     store = GatewayMapStore(tmp_path / 'national-map.sqlite3')
     binding = {'connection_id': 'dky3-trial', 'instance_id': 'inst-national'}
 
-    # 1. search_national_directory(kind='types') emits object_type nodes without Dameng epri-catalog
-    store.observe('ws', binding, {
-        'status': 'ok',
-        'data': {
-            'rows': [
-                {'CODE': '0010', 'NAME_ENG': 'GRIDCOM', 'CATEGORY': 'ORG', 'NAME_CHN': '电网公司'},
-                {'CODE': '0112', 'NAME_ENG': 'SUBSTATION', 'CATEGORY': 'CON', 'NAME_CHN': '变电站'},
-            ],
-        },
-    }, {'tool': 'search_national_directory', 'tool_call_id': 'nat-types', 'observed_at': '2026-12-05T10:00:00Z', 'output_sha256': '1' * 64})
-
-    # 2. search_national_directory(kind='tables') registers base _B table -> OBJECT_CODE and skips non-_B card noise
-    store.observe('ws', binding, {
-        'status': 'ok',
-        'data': {
-            'rows': [
-                {'TABLE_NAME_ENG': 'SG_CON_PWRGRID_B', 'OBJECT_CODE': '0101', 'TABLE_NAME_CHN': '电网基本信息表'},
-                {'TABLE_NAME_ENG': 'SG_CON_SUBSTATION_B', 'OBJECT_CODE': '0112', 'TABLE_NAME_CHN': '变电站基本信息'},
-                {'TABLE_NAME_ENG': 'SG_CON_SUBSTATION_R_PLANT', 'OBJECT_CODE': '0112', 'TABLE_NAME_CHN': '站厂关联表'},
-            ],
-        },
-    }, {'tool': 'search_national_directory', 'tool_call_id': 'nat-tables', 'observed_at': '2026-12-05T10:00:10Z', 'output_sha256': '2' * 64})
-
-    # 3. discover_national_measurements() populates object_models (reusing 0101 for known table, adding generator)
-    store.observe('ws', binding, {
-        'status': 'ok',
-        'data': {
-            'source_fingerprint': 'national-sg-via-test',
-            'object_models': {
-                '电网': {'domain': 'container', 'table': 'SG_CON_PWRGRID_B', 'columns': ['ID', 'NAME']},
-                '发电机': {'domain': 'generation', 'table': 'SG_DEV_GENERATOR_B', 'columns': ['ID', 'NAME', 'ST_ID']},
-            },
-        },
-    }, {'tool': 'discover_national_measurements', 'tool_call_id': 'nat-meas', 'observed_at': '2026-12-05T10:00:20Z', 'output_sha256': '3' * 64})
-
-    # 4. query_national_model_records() projects multi-row as candidate and single-row as confirmed object
+    # Raw provider dialect rows without provenance.directory_facts must NOT be guessed by Capstone
     store.observe('ws', binding, {
         'status': 'ok',
         'data': {
             'table': 'SG_CON_PWRGRID_B',
-            'rows': [
-                {'ID': '0101110000', 'NAME': '北京电网'},
-                {'ID': '0101110101', 'NAME': '北京城区电网'},
-            ],
-            'codes': [{'ID': '0101110000', 'NAME': '北京电网'}, {'ID': '0101110101', 'NAME': '北京城区电网'}],
-            'next_page': 2,
+            'rows': [{'ID': 'raw-id-1', 'NAME': '未声明方言电网'}],
+            'object_models': {'电网': {'table': 'SG_CON_PWRGRID_B'}},
         },
-    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-grid-cand', 'observed_at': '2026-12-05T10:00:30Z', 'output_sha256': '4' * 64})
+    }, {'tool': 'raw_dialect_call', 'tool_call_id': 'raw-1', 'observed_at': '2026-12-05T09:59:00Z', 'output_sha256': '0' * 64})
+    assert store.page('ws', binding, limit=100)['nodes'] == []
+
+    # Unsupported directory_facts schema versions are also ignored
+    store.observe('ws', binding, {
+        'status': 'ok',
+        'data': {'ok': True},
+        'provenance': {
+            'directory_facts': {
+                'schema': 'gateway-directory-facts/999',
+                'object_types': [{'object_type': '0101', 'label': '电网'}],
+            },
+        },
+    }, {'tool': 'future_call', 'tool_call_id': 'fut-1', 'observed_at': '2026-12-05T09:59:30Z', 'output_sha256': 'f' * 64})
+    assert store.page('ws', binding, limit=100)['nodes'] == []
+
+    # 1. Provider emits canonical object_types + type_relation edges via gateway-directory-facts/1
+    store.observe('ws', binding, {
+        'status': 'ok',
+        'data': {'provider_id': 'epri-national-dispatch-bus'},
+        'provenance': {
+            'directory_facts': {
+                'schema': 'gateway-directory-facts/1',
+                'source_instance': 'nat-bus-fp',
+                'object_types': [
+                    {
+                        'object_type': '0101',
+                        'label': '电网',
+                        'source_table': 'SG_CON_PWRGRID_B',
+                        'description': '电网基本信息',
+                        'relations': [{'relation': 'parent_grid', 'source_field': 'PARENT_ID', 'target_object_types': ['0101']}],
+                    },
+                    {
+                        'object_type': '0111',
+                        'label': '电厂',
+                        'source_table': 'SG_CON_PLANT_B',
+                        'description': '发电厂基本信息',
+                        'relations': [{'relation': 'grid', 'source_field': 'CONNECTIVE_PG_ID', 'target_object_types': ['0101']}],
+                    },
+                    {
+                        'object_type': '1101',
+                        'label': '发电机',
+                        'source_table': 'SG_DEV_GENERATOR_B',
+                        'description': '发电机基本信息',
+                        'relations': [{'relation': 'station', 'source_field': 'ST_ID', 'target_object_types': ['0111']}],
+                    },
+                ],
+            },
+        },
+    }, {'tool': 'discover_national_bus', 'tool_call_id': 'nat-disc', 'observed_at': '2026-12-05T10:00:00Z', 'output_sha256': '1' * 64})
+
+    # 2. Candidate and confirmed objects + cross-call instance relation edges + metrics
+    store.observe('ws', binding, {
+        'status': 'ok',
+        'data': {'rows': [{'ID': '010100', 'NAME': '国家电网'}]},
+        'provenance': {
+            'directory_facts': {
+                'schema': 'gateway-directory-facts/1',
+                'source_instance': 'nat-bus-fp',
+                'objects': [
+                    {
+                        'object_ref': {'source_instance': 'nat-bus-fp', 'object_type': '0101', 'object_id': '010100'},
+                        'name': '国家电网',
+                        'object_type_label': '电网',
+                        'source_table': 'SG_CON_PWRGRID_B',
+                        'candidate': False,
+                    },
+                ],
+            },
+        },
+    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-root', 'observed_at': '2026-12-05T10:00:10Z', 'output_sha256': '2' * 64})
 
     store.observe('ws', binding, {
         'status': 'ok',
-        'data': {
-            'table': 'SG_CON_SUBSTATION_B',
-            'rows': [{'ID': '01121100000001', 'NAME': '朝阳变电站', 'KV': 500}],
-            'codes': [{'ID': '01121100000001', 'NAME': '朝阳变电站'}],
+        'data': {'rows': []},
+        'provenance': {
+            'directory_facts': {
+                'schema': 'gateway-directory-facts/1',
+                'source_instance': 'nat-bus-fp',
+                'objects': [
+                    {
+                        'object_ref': {'source_instance': 'nat-bus-fp', 'object_type': '0101', 'object_id': '010111'},
+                        'name': '华北电网',
+                        'object_type_label': '电网',
+                        'source_table': 'SG_CON_PWRGRID_B',
+                        'candidate': False,
+                        'attributes': {'KV_MAX': 1000},
+                        'relations': [
+                            {
+                                'relation': 'parent_grid',
+                                'field': 'PARENT_ID',
+                                'target_object_types': ['0101'],
+                                'target_object_id': '010100',
+                                'table': 'SG_CON_PWRGRID_B',
+                            },
+                        ],
+                    },
+                    {
+                        'object_ref': {'source_instance': 'nat-bus-fp', 'object_type': '0111', 'object_id': 'p-cand'},
+                        'name': '测试电厂候选',
+                        'object_type_label': '电厂',
+                        'source_table': 'SG_CON_PLANT_B',
+                        'candidate': True,
+                    },
+                ],
+                'metrics': [
+                    {
+                        'measurement_id': '20102',
+                        'measurement_object_type': '0101',
+                        'measurement_object_type_label': '电网',
+                        'name': '电网发受有功',
+                        'description': '调度口径',
+                        'source_table': 'SG_CON_PWRGRID_B',
+                    },
+                ],
+            },
         },
-    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-sub-exact', 'observed_at': '2026-12-05T10:00:40Z', 'output_sha256': '5' * 64})
+    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-hb', 'observed_at': '2026-12-05T10:00:20Z', 'output_sha256': '3' * 64})
 
-    # Paginated page_index=2 and oversized (>25 rows) scans must not pollute the map
-    store.observe('ws', binding, {
-        'status': 'ok',
-        'data': {
-            'table': 'SG_CON_SUBSTATION_B',
-            'page_index': 2,
-            'rows': [{'ID': '9999', 'NAME': '翻页站'}],
-        },
-    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-page2', 'observed_at': '2026-12-05T10:00:50Z', 'output_sha256': '6' * 64})
-    store.observe('ws', binding, {
-        'status': 'ok',
-        'data': {
-            'table': 'SG_CON_SUBSTATION_B',
-            'rows': [{'ID': f'id-{i}', 'NAME': f'站-{i}'} for i in range(26)],
-        },
-    }, {'tool': 'query_national_model_records', 'tool_call_id': 'nat-many', 'observed_at': '2026-12-05T10:00:55Z', 'output_sha256': '7' * 64})
-
-    # 5. run_slice_view source_refs is unlocked using national-bus table_to_type without epri-catalog
+    # 3. run_slice_view source_refs is unlocked using contract-projected object_types
     store.observe('ws', binding, {
         'status': 'ok',
         'data': {
             'status': 'ok',
-            'items': [{'ID': '01121100000002', 'NAME': '城北变电站'}],
-            'source_refs': [{'table': 'SG_CON_SUBSTATION_B', 'primary_key': {'ID': '01121100000002'}}],
+            'items': [{'ID': '011199', 'NAME': '京能电厂', 'CONNECTIVE_PG_ID': '010111'}],
+            'source_refs': [{'table': 'SG_CON_PLANT_B', 'primary_key': {'ID': '011199'}}],
         },
-    }, {'tool': 'run_slice_view', 'tool_call_id': 'nat-slice', 'observed_at': '2026-12-05T10:01:00Z', 'output_sha256': '8' * 64})
+        'provenance': {'source_instance': 'nat-bus-fp'},
+    }, {'tool': 'run_slice_view', 'tool_call_id': 'nat-slice', 'observed_at': '2026-12-05T10:00:30Z', 'output_sha256': '4' * 64})
 
-    nodes = store.page('ws', binding, limit=100)['nodes']
+    page = store.page('ws', binding, limit=100)
+    nodes = page['nodes']
     type_nodes = {n['identity'][1]: n for n in nodes if n['kind'] == 'object_type'}
-    assert '0010' in type_nodes and type_nodes['0010']['label'] == '电网公司'
-    assert '0101' in type_nodes and type_nodes['0101']['label'] == '电网'
-    assert '0112' in type_nodes and type_nodes['0112']['label'] == '变电站'
-    assert 'SG_DEV_GENERATOR_B' in type_nodes and type_nodes['SG_DEV_GENERATOR_B']['label'] == '发电机'
-    assert all(n.get('source_table') != 'SG_CON_SUBSTATION_R_PLANT' for n in nodes if n['kind'] == 'object_type')
+    assert set(type_nodes) == {'0101', '0111', '1101'}
+    assert type_nodes['0101']['label'] == '电网'
+    assert type_nodes['1101']['source_table'] == 'SG_DEV_GENERATOR_B'
+
+    type_edges = {(e['source'], e['relation'], e['target'], e.get('field')) for e in page['edges'] if e.get('kind') == 'type_relation'}
+    assert (type_nodes['0101']['id'], 'parent_grid', type_nodes['0101']['id'], 'PARENT_ID') in type_edges
+    assert (type_nodes['0111']['id'], 'grid', type_nodes['0101']['id'], 'CONNECTIVE_PG_ID') in type_edges
+    assert (type_nodes['1101']['id'], 'station', type_nodes['0111']['id'], 'ST_ID') in type_edges
 
     obj_nodes = {n['label']: n for n in nodes if n['kind'] == 'object'}
-    assert set(obj_nodes) == {'北京电网', '北京城区电网', '朝阳变电站', '城北变电站'}
-    assert obj_nodes['北京电网']['identity'] == ['catalog', '0101', '0101110000']
-    assert obj_nodes['北京电网'].get('candidate') is True
-    assert obj_nodes['朝阳变电站']['identity'] == ['catalog', '0112', '01121100000001']
-    assert not obj_nodes['朝阳变电站'].get('candidate')
-    assert obj_nodes['朝阳变电站']['attributes'] == {'KV': 500}
-    assert obj_nodes['城北变电站']['identity'][1:] == ['0112', '01121100000002']
+    assert set(obj_nodes) == {'国家电网', '华北电网', '测试电厂候选', '京能电厂'}
+    assert obj_nodes['华北电网']['identity'] == ['nat-bus-fp', '0101', '010111']
+    assert not obj_nodes['华北电网'].get('candidate')
+    assert obj_nodes['华北电网']['attributes'] == {'KV_MAX': 1000}
+    assert obj_nodes['测试电厂候选'].get('candidate') is True
+    assert obj_nodes['京能电厂']['identity'] == ['nat-bus-fp', '0111', '011199']
+
+    inst_edges = {(e['source'], e['relation'], e['target'], e.get('field')) for e in page['edges'] if not e.get('kind')}
+    assert (obj_nodes['华北电网']['id'], 'parent_grid', obj_nodes['国家电网']['id'], 'PARENT_ID') in inst_edges
+    assert (obj_nodes['京能电厂']['id'], 'grid', obj_nodes['华北电网']['id'], 'CONNECTIVE_PG_ID') in inst_edges
+
+    metric_nodes = [n for n in nodes if n['kind'] == 'metric']
+    assert len(metric_nodes) == 1
+    assert metric_nodes[0]['identity'] == ['nat-bus-fp', '0101', '20102']
+    assert metric_nodes[0]['label'] == '电网发受有功'
+
 
 
 
