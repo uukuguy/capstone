@@ -19,10 +19,11 @@ import ManagedResourcesPanel from './ManagedResourcesPanel'
 import {instructionProductScopesFromEvents,type InstructionProductScope} from './instructionProducts'
 import {isWorkspaceActive} from './workspaceName'
 import {applicationCapacity,rethrowDebugCapacity} from './applicationCapacity'
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { MessageNotSentError } from '@assistant-ui/react'
 import { Bug, ChevronDown, Clock3, Layers, Plus, RefreshCw } from 'lucide-react'
 import ThreadWorkspace from './ThreadWorkspace'
+import type { WorkspaceProductView } from './WorkspaceProducts'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
 import {WorkspaceGatewayStatus,SessionConnectionStatus} from './WorkspaceConnectionStatus'
 import {resultProjectionHistoryText} from './threadSystemNotices'
@@ -73,6 +74,59 @@ const statusCopy: Record<string, string> = { ready: '已保存，待执行', que
 class CommandRejectedError extends Error {}
 type InstructionViewState={attemptId:string|null;manual:boolean;appliedSeq:number;automatic:'source'|'model'|'task-diagram'|'products'|null;requestedSource?:ThreadDisplayRequest;requestNonce:number}
 const reasonCopy: Record<string, string> = { execution_unavailable: '当前任务的执行能力尚未接通，仍可保存目标和资料。', model_context_required: '当前任务没有专业模型，仍可保存资料。', capability_required: '当前任务尚未启用执行所需的业务能力，仍可保存目标和资料。', attempt_in_progress: '当前会话已有任务正在执行。', case_execution_active: '当前会话已有案例正在执行。', case_context_locked: '当前案例正在使用任务上下文，请等待其完成。', context_change_pending: '任务上下文正在更新，请稍后重试。', thread_archived: '此会话已归档。', run_not_open: '当前运行已关闭。' }
+
+export function orderResourceViews({
+  supportsProductIndex,
+  taskViews,
+  contextViews,
+  taskDiagramViews,
+  formalModelPanel,
+  productsPanel,
+  processPanel,
+  nativeChat,
+  supportsProcessProducts = false,
+  nativeFilesView = null,
+  deliveriesView = null,
+  sourceTopologyView,
+  debugView,
+}: {
+  supportsProductIndex: boolean
+  taskViews: WorkspaceProductView[]
+  contextViews: WorkspaceProductView[]
+  taskDiagramViews: WorkspaceProductView[]
+  formalModelPanel: ReactNode
+  productsPanel: ReactNode
+  processPanel: ReactNode
+  nativeChat: boolean
+  supportsProcessProducts?: boolean
+  nativeFilesView?: WorkspaceProductView | null
+  deliveriesView?: WorkspaceProductView | null
+  sourceTopologyView: WorkspaceProductView | null
+  debugView: WorkspaceProductView | null
+}): WorkspaceProductView[] {
+  if (supportsProductIndex) {
+    return [
+      ...taskViews,
+      ...contextViews,
+      ...taskDiagramViews,
+      ...(formalModelPanel ? [{ id: 'model', label: '电气拓扑', content: formalModelPanel, description: '注册计算模型的母线与支路；来源和修订保持实际绑定。' }] : []),
+      { id: 'products', label: '成果', content: productsPanel, description: '任务交付与指令产物。' },
+      ...(sourceTopologyView ? [sourceTopologyView] : []),
+      ...(debugView ? [debugView] : []),
+    ]
+  }
+  if (nativeChat) {
+    return [
+      ...taskViews,
+      ...contextViews,
+      ...(supportsProcessProducts ? [{ id: 'process-products', label: '过程制品', content: processPanel, description: '指令执行结果与未完成记录，保留原始归属。' }] : [{ id: 'process-products', label: '过程制品', content: processPanel, description: '指令执行结果与未完成记录，保留原始归属。' }]),
+      ...(nativeFilesView ? [nativeFilesView] : []),
+      ...(deliveriesView ? [deliveriesView] : []),
+      ...(debugView ? [debugView] : []),
+    ]
+  }
+  return [...taskViews, ...contextViews, ...(debugView ? [debugView] : [])]
+}
 
 /** Data adapter for the existing workspace and assistant-ui presentation. */
 export default function ThreadWorkAdapter({ transport, threadId, namespace, recoveryOnly = false,preparedStore }: {
@@ -191,7 +245,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [requestedContext,setRequestedContext]=useState<{id:string;nonce:number}>()
   const [contextAttempt,setContextAttempt]=useSessionViewState<string|undefined>('context.attempt',undefined)
   const [storedResourceView,setResourceView]=useSessionViewState('resource.view',client.supportsProductIndex?'products':'process-products')
-  const resourceView = storedResourceView === 'task-context' ? 'instruction-context' : storedResourceView
+  const resourceView = storedResourceView === 'task-context'
+    ? 'instruction-context'
+    : (client.supportsProductIndex && (storedResourceView === 'process-products' || storedResourceView === 'deliveries') ? 'products' : storedResourceView)
   const [debugThread,setDebugThread]=useState('')
   const [allowDebugExport,setAllowDebugExport]=useState(false)
   const [allowDebugSessionExport,setAllowDebugSessionExport]=useState(false)
@@ -1128,7 +1184,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   debugOperatorUrl.searchParams.set('thread', currentId)
   debugOperatorUrl.searchParams.set('operator', '1')
   const taskViews=taskPlan?[{id:'task-plan',label:'任务计划',content:taskPlan,description:'目标、执行步骤、完成条件与核验结果。'}]:[]
-  if(debugThread===currentId)taskViews.push({id:'debug',label:'Debug',description:'查看和下载本会话的调试记录。',
+  const debugView=debugThread===currentId?{id:'debug',label:'Debug',description:'查看和下载本会话的调试记录。',
     content:<DebugWorkspace key={currentId} threadId={currentId} attempts={[...new Set([...(latestInstructionAttempt?[latestInstructionAttempt]:[]),...nativeAttemptIds])]}
       attemptLabel={id=>{
         const entry=sessionEvents.find(e=>e.attemptId===id&&e.eventType==='command_accepted')
@@ -1150,7 +1206,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       }}
       readSnapshots={id=>transport.debugSnapshots(currentId,id)}
       readSnapshotFinding={(id,snapshot)=>transport.debugSnapshotFinding(currentId,id,snapshot)}
-      reviewExport={canReviewDebugExport ? (id,snapshotId,review)=>transport.reviewDebugExport(currentId,id,snapshotId,review) : undefined}/>})
+      reviewExport={canReviewDebugExport ? (id,snapshotId,review)=>transport.reviewDebugExport(currentId,id,snapshotId,review) : undefined}/>}:null
   function contextOrigin(attempt:string) {
     const instruction=contexts.find(row=>row.attemptId===attempt)?.instructionId
     if(!instruction)return attempt
@@ -1254,9 +1310,21 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     headerActions={<SessionConnectionStatus state={projection.connection} error={connectionError||projection.synchronizationError} recovering={connectionRecovering} pending={!!pending}/>}
     navigationFooter={<WorkspaceGatewayStatus transport={transport} threadId={currentId} onConnection={setWelcomeGateway}/>}
     resourcePanel={client.supportsProductIndex?productsPanel:nativeChat&&client.supportsProcessProducts?processPanel:taskPlan??contextPanel}
-    resourceViews={client.supportsProductIndex?[...taskViews,...contextViews,...taskDiagramViews,...(formalModelPanel?[{id:'model',label:'电气拓扑',content:formalModelPanel,description:'注册计算模型的母线与支路；来源和修订保持实际绑定。'}]:[]),{id:'products',label:'成果',content:productsPanel,description:'任务交付与指令产物。'},...(nativeChat&&client.supportsProcessProducts?[{id:'process-products',label:'过程记录',content:processPanel,description:'按指令查看保存的执行记录。'}]:[]),...(resourceView==='source-topology'?[{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}]:[]),...(selectedDeliveryFile?[{id:'deliveries',label:'采用为任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('products');notifyWorkspace('capstone-session-renamed')}}/>}]:[])]:nativeChat?[...taskViews,...contextViews,{id:'process-products',label:'过程制品',content:processPanel,description:'指令执行结果与未完成记录，保留原始归属。'},
-      {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
-      {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'}]:[...taskViews,...contextViews]}
+    resourceViews={orderResourceViews({
+      supportsProductIndex: client.supportsProductIndex,
+      taskViews,
+      contextViews,
+      taskDiagramViews,
+      formalModelPanel,
+      productsPanel,
+      processPanel,
+      nativeChat,
+      supportsProcessProducts: client.supportsProcessProducts,
+      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
+      nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
+      deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
+      debugView,
+    })}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}
     resourceLabel={resourceView==='gateway-map'?'数据导图':resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
     sidebar={<nav className="thread-session-navigation" aria-label="任务与会话">
