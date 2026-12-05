@@ -42,6 +42,33 @@ def _url(value):
         raise GatewayError('gateway_connection_input_invalid') from None
 
 
+def validate_registry_document(document):
+    """Validate and return a normalized copy of a gateway registry document."""
+    if (not isinstance(document, dict) or document.get('schema') != 'capstone-gateway-registry/1'
+            or type(document.get('revision')) is not int or document['revision'] < 0
+            or not isinstance(document.get('entries'), list) or len(document['entries']) > 128
+            or set(document) - {'schema', 'revision', 'entries', 'selected_id'}):
+        raise ValueError('invalid gateway registry document')
+    ids, urls = set(), set()
+    for item in document['entries']:
+        GatewayConnectionRegistry._check_entry(item)
+        if item['id'] in ids or item['connection']['url'] in urls:
+            raise ValueError('duplicate gateway registry entry')
+        ids.add(item['id'])
+        urls.add(item['connection']['url'])
+    selected_id = document.get('selected_id')
+    if selected_id is not None and (not isinstance(selected_id, str) or selected_id not in ids):
+        raise ValueError('invalid gateway registry selection')
+    result = {
+        'schema': 'capstone-gateway-registry/1',
+        'revision': document['revision'],
+        'entries': deepcopy(document['entries']),
+    }
+    if selected_id is not None:
+        result['selected_id'] = selected_id
+    return result
+
+
 class GatewayConnectionRegistry:
     """Synchronous admission API; health refresh runs outside request execution.
 
@@ -78,21 +105,9 @@ class GatewayConnectionRegistry:
             if path.exists():
                 if path.is_symlink() or path.stat().st_mode & 0o077 or path.stat().st_size > 1024 * 1024:
                     raise ValueError()
-                document = json.loads(path.read_text())
-                if (not isinstance(document, dict) or document.get('schema') != self._document['schema']
-                        or type(document.get('revision')) is not int or document['revision'] < 0
-                        or not isinstance(document.get('entries'), list) or len(document['entries']) > 128):
-                    raise ValueError()
-                self._document = document
-            ids, urls = set(), set()
-            for item in self._document['entries']:
-                self._check_entry(item)
-                if item['id'] in ids or item['connection']['url'] in urls:
-                    raise ValueError()
-                ids.add(item['id'])
-                urls.add(item['connection']['url'])
-            if self._document.get('selected_id') is not None and self._document['selected_id'] not in ids:
-                raise ValueError()
+                self._document = validate_registry_document(json.loads(path.read_text()))
+            ids = {item['id'] for item in self._document['entries']}
+            urls = {item['connection']['url'] for item in self._document['entries']}
             for seed in seeds or []:
                 item = deepcopy(seed)
                 item['connection']['url'] = _url(item['connection']['url'])
@@ -451,6 +466,54 @@ class GatewayConnectionRegistry:
             self._batch = Thread(target=batch, name='gateway-refresh', daemon=True)
             self._batch.start()
             return self.snapshot()
+
+    def export_document(self):
+        """Return a defensive copy of the raw persisted registry document."""
+        with self._lock:
+            self._ensure_open()
+            return deepcopy(self._document)
+
+    def sync_document(self, document):
+        """Adopt an authoritative registry snapshot without failing on active tasks."""
+        try:
+            adopted = validate_registry_document(document)
+        except ValueError:
+            raise GatewayError('gateway_connection_input_invalid') from None
+        added_ids = set()
+        with self._mutation:
+            with self._lock:
+                self._ensure_open()
+                if adopted['revision'] < self._document['revision']:
+                    return self.snapshot()
+                if (adopted['revision'] == self._document['revision']
+                        and adopted['entries'] == self._document['entries']
+                        and adopted.get('selected_id') == self._document.get('selected_id')):
+                    return self.snapshot()
+                self._persist(adopted)
+                old_map = {item['id']: item for item in self._document['entries']}
+                new_map = {item['id']: item for item in adopted['entries']}
+                changed_or_removed = (set(old_map) - set(new_map)) | {
+                    entry_id for entry_id, entry in old_map.items()
+                    if entry_id in new_map and new_map[entry_id] != entry
+                }
+                for entry_id in changed_or_removed:
+                    self._accesses.pop(entry_id, None)
+                    self._health.pop(entry_id, None)
+                old_selected = self._document.get('selected_id')
+                new_selected = adopted.get('selected_id')
+                self._document = adopted
+                if new_selected != old_selected or new_selected in changed_or_removed:
+                    self._access = self._accesses.get(new_selected) if new_selected is not None else None
+                added_ids = set(new_map) - set(old_map)
+                result = self.snapshot()
+        if added_ids:
+            try:
+                self.refresh()
+                with self._lock:
+                    result = self.snapshot()
+            except GatewayError:
+                pass
+        return result
 
     def start(self):
         with self._lock:

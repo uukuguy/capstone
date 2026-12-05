@@ -1256,22 +1256,27 @@ class GeneralPiHost:
                     payload = {'type': 'assistant_thinking_delta', 'text': change['delta']}
             if (payload is not None and (kind == 'tool_execution_end'
                     or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end')
-                    and isinstance(payload.get('tool_name'), str)
-                    and admitted_gateway_tool(payload['tool_name'])
-                    and payload.get('is_error') is not True):
-                # Verification is mandatory even when the observation capture
-                # budget is full. Only the optional display projection can fail
-                # open; a forged gateway receipt must still stop execution.
-                result = event.get('result', {})
-                arguments = self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result,
-                    include_arguments=True)
-                source_view = _electrical_view_from_verified_result(result, arguments)
-                if source_view is None:
-                    from .grid_source_topology import source_view_from_gateway_result
-                    source_view = source_view_from_gateway_result(result, arguments)
-                if source_view is not None:
-                    payload = {**payload, 'source_view': source_view,
-                               'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
+                    and isinstance(payload.get('tool_name'), str)):
+                details = event.get('result', {}).get('details', {})
+                is_external_gateway = isinstance(details, dict) and details.get('kind') == 'external_gateway_observation'
+                if is_external_gateway:
+                    payload = {**payload, 'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
+                elif admitted_gateway_tool(payload['tool_name']) and payload.get('is_error') is not True:
+                    # Verification is mandatory even when the observation capture
+                    # budget is full. Only the optional display projection can fail
+                    # open; a forged gateway receipt must still stop execution.
+                    result = event.get('result', {})
+                    arguments = self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result,
+                        include_arguments=True)
+                    source_view = _electrical_view_from_verified_result(result, arguments)
+                    if source_view is None:
+                        from .grid_source_topology import source_view_from_gateway_result
+                        source_view = source_view_from_gateway_result(result, arguments)
+                    payload = {
+                        **payload,
+                        **({'source_view': source_view} if source_view is not None else {}),
+                        'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
+                    }
             if payload is not None:
                 if payload.get('type') == 'assistant_delta':
                     thinking_buffer.flush()
@@ -2812,6 +2817,25 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         with host._lock:
                             apply_gateway_access(target, access)
             return result
+        if action == 'export':
+            return registry.export_document()
+        if action == 'sync':
+            if not isinstance(document, dict):
+                raise GatewayError('gateway_connection_input_invalid')
+            result = registry.sync_document(document)
+            with host._lock:
+                access = registry.current_access
+                if not any(_execution_reserved(item) for item in host._tasks.values()):
+                    if access is not None and access is not getattr(target, 'gateway', None):
+                        apply_gateway_access(target, access)
+                    elif access is None and getattr(target, 'gateway', None) is not None:
+                        empty_pub = {'available': False, 'reason': 'not_configured'}
+                        setattr(target, 'gateway', None)
+                        setattr(target, 'gateway_publication', empty_pub)
+                        host.capability['data_gateway'] = empty_pub
+                        source_provider = GridSourceProvider(None)
+                        electrical_provider = ElectricalViewProvider(None)
+            return result
         if action in {'probe', 'add'}:
             return getattr(registry, action)(document)
         raise GatewayError('gateway_connection_input_invalid')
@@ -2860,6 +2884,8 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             try:
                 if self.path == '/gateway-connections':
                     return self.send_json(200, gateway_control())
+                if self.path == '/gateway-connections/document':
+                    return self.send_json(200, gateway_control('export'))
                 if self.path == '/gateway-publication':
                     gateway_control()
                     return self.send_json(200, host.capability['data_gateway'])
@@ -3051,7 +3077,8 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                                  else source_provider.resolve_scope)
                     return self.send_json(200, run_http(operation(document)))
                 if self.path.startswith('/gateway-connections/'):
-                    if not 0 < length <= 16384:
+                    max_gateway_bytes = limits.control_document_bytes if self.path == '/gateway-connections/sync' else 16384
+                    if not 0 < length <= max_gateway_bytes:
                         raise GatewayError('gateway_connection_input_invalid')
                     try:
                         document = json.loads(self.rfile.read(length))

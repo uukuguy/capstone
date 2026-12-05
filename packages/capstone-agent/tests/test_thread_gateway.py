@@ -10,10 +10,13 @@ def publication(connection='one', instance='instance-one', revision='new'):
 def test_lock_and_refresh_same_instance_without_rewriting_prior_binding():
     original = {'capability': {'data_gateway': publication(revision='old')}}
     bound, state, error = prepare_admission(original, None, publication())
-    assert error is None and state['locked']
+    assert error is None and state['locked'] is False
     assert bound['capability']['data_gateway']['catalog']['revision'] == 'new'
     assert original['capability']['data_gateway']['catalog']['revision'] == 'old'
     assert prepare_admission(bound, state, publication(revision='next'))[2] is None
+    locked_bound, locked_state, locked_error = prepare_admission(bound, {**state, 'locked': True}, publication(revision='later'))
+    assert locked_error is None and locked_state['locked'] is True
+    assert locked_bound['capability']['data_gateway']['catalog']['revision'] == 'later'
 
 
 def test_locked_thread_rejects_replaced_instance_and_another_connection():
@@ -40,32 +43,53 @@ def test_public_display_address_stays_in_ledger_not_native_execution_context():
 
 def empty_service():
     from capstone_agent.thread_service import InMemoryThreadService, ThreadCreator
+    from test_enterprise_normal_chat import native_executor
     class Store:
         def create_thread(self, snapshot):
             return snapshot
     snapshot = ThreadCreator(Store(), None).create(model_free=True)
-    return InMemoryThreadService(snapshot), snapshot.thread_id
+    service = InMemoryThreadService(snapshot)
+    service.set_native_executor(native_executor())
+    return service, snapshot.thread_id
 
 
-def message(thread_id, name='one', expected=0):
+def message(thread_id, name='one', expected=0, work_id='new'):
     return {'schema': 'capstone-command/2', 'command_id': 'cmd_'+name, 'idempotency_key': 'key_'+name,
-            'thread_id': thread_id, 'kind': 'work_message',
-            'target': {'kind': 'work', 'id': 'new', 'expected_revision': expected}, 'payload': {'text': 'Inspect materials'}}
+            'thread_id': thread_id, 'kind': 'send_message',
+            'target': {'kind': 'work', 'id': work_id, 'expected_revision': expected}, 'payload': {'text': 'Inspect materials'}}
 
 
-def test_selection_can_change_after_first_accepted_instruction():
+def test_selection_stays_unlocked_after_ordinary_instruction_and_locks_on_gateway_access():
     import pytest
+    from capstone_agent.pi_delegation import HOST_VERIFIED_GATEWAY_EVENT
     from capstone_agent.thread_gateway import publication_binding
     from capstone_agent.thread_protocol import ThreadProtocolError
     service, thread = empty_service()
     service.select_thread_gateway(thread, publication_binding(publication()))
     assert not service.read_thread_gateway(thread)['locked']
-    assert service.submit_gateway_command(message(thread), publication()).status == 'accepted'
-    assert service.read_thread_gateway(thread)['locked']
+    receipt = service.submit_gateway_command(message(thread), publication())
+    assert receipt.status == 'accepted'
+    assert service.read_thread_gateway(thread)['locked'] is False
+    claim = service.claim_attempt('worker-ordinary', lease_seconds=30)
+    assert claim is not None
+    service.append_runtime_event(claim, event_type='runtime_event', payload={'text': 'ordinary turn'})
+    service.finish_attempt(claim, phase='completed', payload={'answer': 'ordinary done'})
+    assert service.read_thread_gateway(thread)['locked'] is False
     service.select_thread_gateway(thread, publication_binding(publication('two', 'instance-two')))
     assert service.read_thread_gateway(thread)['connection_id'] == 'two'
-    assert service.submit_gateway_command(message(thread), publication('two', 'instance-two')).status == 'accepted'  # idempotent receipt
-    assert service.read_thread_gateway(thread)['locked'] is False
+    work_id = receipt.target['id']
+    expected_rev = service.snapshot(thread).works[0]['revision']
+    assert service.submit_gateway_command(message(thread, 'two', expected=expected_rev, work_id=work_id), publication('two', 'instance-two')).status == 'accepted'
+    gateway_claim = service.claim_attempt('worker-gateway', lease_seconds=30)
+    assert gateway_claim is not None
+    service.append_runtime_event(
+        gateway_claim,
+        event_type='runtime_event',
+        payload={'type': 'tool_execution_end', 'tool_name': 'station_query', 'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT},
+    )
+    assert service.read_thread_gateway(thread)['locked'] is True
+    with pytest.raises(ThreadProtocolError):
+        service.select_thread_gateway(thread, publication_binding(publication()))
 
 
 def test_rejected_instruction_and_selection_race_do_not_lock_an_empty_session():
@@ -88,15 +112,24 @@ def test_postgres_selection_survives_restart_and_can_switch(postgres_thread_serv
     service, thread = postgres_thread_service
     empty, generated = empty_service()
     service.create_thread(replace(empty.snapshot(generated), thread_id=thread))
+    from test_enterprise_normal_chat import native_executor
+    service.set_native_executor(native_executor())
     service.select_thread_gateway(thread, publication_binding(publication()))
     assert service.submit_gateway_command(message(thread), publication()).status == 'accepted'
+    claim = service.claim_attempt('worker-pg', lease_seconds=30)
+    assert claim is not None
+    service.finish_attempt(claim, phase='completed', payload={'answer': 'ordinary done'})
     with service._connect() as connection:
         frozen_before = connection.execute('SELECT submission_snapshot FROM capstone_thread_attempts WHERE thread_id=%s', (thread,)).fetchall()
     restarted = PostgresThreadService(service.dsn)
     assert restarted.read_thread_gateway(thread)['instance_id'] == 'instance-one'
-    assert restarted.read_thread_gateway(thread)['locked']
+    assert restarted.read_thread_gateway(thread)['locked'] is False
     restarted.select_thread_gateway(thread, publication_binding(publication('two', 'instance-two')))
     assert restarted.read_thread_gateway(thread)['connection_id'] == 'two'
+    restarted.lock_thread_gateway(thread)
+    assert restarted.read_thread_gateway(thread)['locked'] is True
+    with pytest.raises(ThreadProtocolError):
+        restarted.select_thread_gateway(thread, publication_binding(publication()))
     with service._connect() as connection:
         assert connection.execute('SELECT submission_snapshot FROM capstone_thread_attempts WHERE thread_id=%s', (thread,)).fetchall() == frozen_before
 
@@ -110,6 +143,8 @@ def test_postgres_switch_and_first_instruction_are_serialized(postgres_thread_se
     service, thread = postgres_thread_service
     empty, generated = empty_service()
     service.create_thread(replace(empty.snapshot(generated), thread_id=thread))
+    from test_enterprise_normal_chat import native_executor
+    service.set_native_executor(native_executor())
     service.select_thread_gateway(thread, publication_binding(publication()))
     barrier = threading.Barrier(2)
     def submit():
@@ -126,10 +161,9 @@ def test_postgres_switch_and_first_instruction_are_serialized(postgres_thread_se
         sent, switched = pool.submit(submit), pool.submit(select)
         receipt, changed = sent.result(), switched.result()
     saved = service.read_thread_gateway(thread)
-    assert changed is True
-    assert receipt.status in {'accepted', 'rejected'}
+    assert changed != (receipt.status == 'accepted')
     assert saved['instance_id'] == ('instance-two' if changed else 'instance-one')
-    assert saved['locked'] is not changed
+    assert saved['locked'] is False
 
 
 def test_changing_gateway_preserves_already_accepted_task_snapshot():
@@ -139,7 +173,11 @@ def test_changing_gateway_preserves_already_accepted_task_snapshot():
     service.select_thread_gateway(thread, publication_binding(publication()))
     assert service.submit_gateway_command(message(thread), publication()).status == 'accepted'
     before = deepcopy(service._attempts)
+    claim = service.claim_attempt('worker-snap', lease_seconds=30)
+    assert claim is not None
+    service.finish_attempt(claim, phase='completed', payload={'answer': 'done'})
     service.select_thread_gateway(thread, publication_binding(publication('two', 'instance-two')))
     assert service.read_thread_gateway(thread)['connection_id'] == 'two'
     assert service.read_thread_gateway(thread)['locked'] is False
-    assert service._attempts == before
+    with service._lock:
+        assert service._attempts[claim.attempt.attempt_id]['submission'] == before[claim.attempt.attempt_id]['submission']

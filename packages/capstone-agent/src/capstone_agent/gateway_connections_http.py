@@ -107,17 +107,51 @@ def _snapshot(value):
         if not isinstance(value['selected_id'], str) or value['selected_id'] not in ids:
             raise ValueError()
         result['selected_id'] = value['selected_id']
+        result['default_id'] = value['selected_id']
     return result
 
 
+def sync_executor_gateway_registry(executor, registry_store, *, force: bool = False):
+    """Synchronize shared PG gateway registry to one general-pi executor over HTTP."""
+    if registry_store is None or executor is None:
+        return None
+    export_doc = getattr(executor, 'export_gateway_registry', None)
+    sync_doc = getattr(executor, 'sync_gateway_registry', None)
+    if not callable(export_doc) or not callable(sync_doc):
+        return None
+    pg_doc = registry_store.read_document()
+    if pg_doc is None:
+        local_doc = export_doc()
+        if isinstance(local_doc, dict) and (local_doc.get('entries') or local_doc.get('selected_id') is not None):
+            registry_store.seed_if_empty(local_doc)
+        return None
+    if force:
+        return sync_doc(pg_doc)
+    snap = executor.gateway_connections()
+    if (not isinstance(snap, dict)
+            or snap.get('revision') != pg_doc['revision']
+            or snap.get('selected_id') != pg_doc.get('selected_id')
+            or len(snap.get('entries', ())) != len(pg_doc.get('entries', ()))):
+        return sync_doc(pg_doc)
+    return snap
+
+
 def register_gateway_connection_routes(app, *, executor_provider, authorize, can_manage_registry,
-                                       thread_service=None):
+                                       thread_service=None, registry_store=None):
     async def invoke(action=None, document=None):
         try:
             def native():
                 executor = executor_provider()
-                return (executor.gateway_connections() if action is None else
-                        executor.control_gateway_connections(action, document))
+                sync_executor_gateway_registry(executor, registry_store, force=action in {'add', 'select'})
+                result = (executor.gateway_connections() if action is None else
+                          executor.control_gateway_connections(action, document))
+                if (action in {'add', 'select'} and registry_store is not None
+                        and callable(getattr(executor, 'export_gateway_registry', None))):
+                    local_doc = executor.export_gateway_registry()
+                    saved_doc = registry_store.save_document(local_doc)
+                    if saved_doc['revision'] != local_doc['revision'] and callable(getattr(executor, 'sync_gateway_registry', None)):
+                        result = executor.sync_gateway_registry(saved_doc)
+                return result
             value = await run_in_threadpool(native)
             if action == 'probe':
                 if not isinstance(value, dict):
@@ -173,7 +207,11 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
     def session_snapshot(thread_id, *, refresh=False):
         saved = thread_service.read_thread_gateway(thread_id)
         executor = executor_provider()
+        sync_executor_gateway_registry(executor, registry_store)
         value = _snapshot(executor.gateway_connections())
+        global_default_id = value.get('selected_id')
+        if global_default_id is not None:
+            value['default_id'] = global_default_id
         # A plain read of a new session uses the registered selection. A live
         # contract reload belongs to an explicit refresh, so one unreachable
         # selected gateway cannot hide the known label and address.
@@ -181,11 +219,25 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
         if saved is not None or refresh:
             try:
                 publication = executor.thread_gateway_publication(saved, refresh=refresh)
-            except PiHTTPFailure:
-                if refresh or not saved:
+            except PiHTTPFailure as error:
+                if error.diagnostic.get('protocol_code') == 'gateway_connection_not_found' and registry_store is not None:
+                    sync_executor_gateway_registry(executor, registry_store, force=True)
+                    value = _snapshot(executor.gateway_connections())
+                    global_default_id = value.get('selected_id')
+                    if global_default_id is not None:
+                        value['default_id'] = global_default_id
+                    try:
+                        publication = executor.thread_gateway_publication(saved, refresh=refresh)
+                    except PiHTTPFailure:
+                        if refresh or not saved:
+                            raise
+                        publication = {'available': False, 'connection_id': saved.get('connection_id'),
+                                       'identity': saved.get('identity', {'instance_id': saved.get('instance_id')})}
+                elif refresh or not saved:
                     raise
-                publication = {'available': False, 'connection_id': saved.get('connection_id'),
-                               'identity': saved.get('identity', {'instance_id': saved.get('instance_id')})}
+                else:
+                    publication = {'available': False, 'connection_id': saved.get('connection_id'),
+                                   'identity': saved.get('identity', {'instance_id': saved.get('instance_id')})}
         if publication is not None:
             selected = publication.get('connection_id')
             value.pop('selected_id', None)
@@ -196,7 +248,7 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
                         item['identity'] = _identity({**publication['identity'], 'available': publication.get('available') is True})
                         if not publication.get('available'):
                             item.update(status='disconnected', error='gateway_bound_instance_unavailable')
-        value['locked'] = False
+        value['locked'] = bool(saved and saved.get('locked') is True)
         if saved and saved.get('identity'):
             value['bound_instance'] = _identity(saved['identity'])
         return value
@@ -212,20 +264,28 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
     @app.post('/api/v1/threads/{thread_id}/gateways/select')
     async def select_thread_gateway(thread_id: str, request: Request):
         authorize(request)
-        update_default = can_manage_registry(request)
         document = await body(request, 'select')
         def select():
             from .thread_gateway import publication_binding
             from .thread_protocol import ThreadProtocolError
             executor = executor_provider()
-            publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
-            if update_default:
-                # Preserve the shared default for callers who manage it.
-                executor.control_gateway_connections('select', {'id': document['id']})
+            sync_executor_gateway_registry(executor, registry_store)
+            saved = thread_service.read_thread_gateway(thread_id)
+            if saved is not None and saved.get('locked') is True:
+                raise _failure('gateway_session_locked')
+            try:
+                publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
+            except PiHTTPFailure as error:
+                if error.diagnostic.get('protocol_code') == 'gateway_connection_not_found' and registry_store is not None:
+                    sync_executor_gateway_registry(executor, registry_store, force=True)
+                    publication = executor.thread_gateway_publication({'connection_id': document['id'], 'locked': False}, refresh=True)
+                else:
+                    raise
             try:
                 thread_service.select_thread_gateway(thread_id, publication_binding(publication))
-            except ThreadProtocolError:
-                raise _failure('gateway_session_locked') from None
+            except ThreadProtocolError as error:
+                code = 'gateway_connection_busy' if str(error) == 'gateway_connection_busy' else 'gateway_session_locked'
+                raise _failure(code) from None
             return session_snapshot(thread_id)
         try:
             return await run_in_threadpool(select)

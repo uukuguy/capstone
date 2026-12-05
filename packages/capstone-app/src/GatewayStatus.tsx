@@ -1,14 +1,14 @@
 import {useEffect,useRef,useState} from 'react'
-import {Check,ChevronUp,Database,Plus,RefreshCw} from 'lucide-react'
+import {Check,ChevronUp,Database,Lock,Plus,RefreshCw} from 'lucide-react'
 import type {GatewayConnectionStatus} from './threadInput'
 import type {GatewayConnectionInput,GatewayConnections,GatewayProbe} from './gatewayConnectionTypes'
 import './GatewayStatus.css'
 
-type Props={gateway?:GatewayConnectionStatus;notice?:string;onRefresh?:()=>void;connections?:GatewayConnections;onSelect?:(id:string)=>Promise<void>;onRefreshAll?:()=>Promise<void>;onProbe?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;onAdd?:(input:GatewayConnectionInput)=>Promise<void>}
+type Props={gateway?:GatewayConnectionStatus;notice?:string;onRefresh?:()=>void;connections?:GatewayConnections;onSelect?:(id:string)=>Promise<void>;onSetDefault?:(id:string)=>Promise<void>;onRefreshAll?:()=>Promise<void>;onProbe?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;onAdd?:(input:GatewayConnectionInput)=>Promise<void>}
 const statusLabels={unknown:'未检测',checking:'检测中',connected:'可连接',disconnected:'未连通'}
 function address(url:string){try{return new URL(url).host}catch{return '地址未知'}}
 function checkedTime(value?:string){if(!value)return undefined;const date=new Date(value);return Number.isNaN(date.getTime())?undefined:date.toLocaleString('zh-CN',{hour12:false})}
-export default function GatewayStatus({gateway,notice,onRefresh,connections,onSelect,onRefreshAll,onProbe,onAdd}:Props) {
+export default function GatewayStatus({gateway,notice,onRefresh,connections,onSelect,onSetDefault,onRefreshAll,onProbe,onAdd}:Props) {
   const root=useRef<HTMLDetailsElement>(null)
   const inspection=useRef<HTMLDetailsElement>(null)
   const [adding,setAdding]=useState(false)
@@ -18,6 +18,7 @@ export default function GatewayStatus({gateway,notice,onRefresh,connections,onSe
   const [saving,setSaving]=useState(false)
   const [refreshing,setRefreshing]=useState(false)
   const [selecting,setSelecting]=useState<string>()
+  const [settingDefault,setSettingDefault]=useState<string>()
   const [inspectedId,setInspectedId]=useState<string>()
   const [error,setError]=useState('')
   const generation=useRef(0)
@@ -32,6 +33,7 @@ export default function GatewayStatus({gateway,notice,onRefresh,connections,onSe
   const inspected=connections?.entries.find(entry=>entry.id===inspectedId)??selected
   gateway=connections?(selected?.identity??connections.bound_instance??{available:selected?.status==='connected',...(selected?{endpoint:address(selected.url)}:{})}):gateway!
   const unavailable=connections?selected?.status==='disconnected':!gateway.available
+  const locked=Boolean(connections?.locked)
   const label=selected?.label||selected?.identity?.instance_name||gateway.instance_name||gateway.endpoint||gateway.server_name||(gateway.connection_name&&gateway.connection_name.length<=20?gateway.connection_name:undefined)||'数据网关'
   const failure=(cause:unknown,fallback:string)=>{
     const message=cause instanceof Error?cause.message:''
@@ -48,7 +50,8 @@ export default function GatewayStatus({gateway,notice,onRefresh,connections,onSe
   }
   const save=async()=>{if(!probe||!onAdd||saving)return;setSaving(true);setError('');try{await onAdd(input);clearForm()}catch(cause){setError(failure(cause,'保存失败，请重试'))}finally{setSaving(false)}}
   const refresh=async()=>{if(!onRefreshAll||refreshing)return;setRefreshing(true);setError('');try{await onRefreshAll()}catch(cause){setError(failure(cause,'刷新失败，请重试'))}finally{setRefreshing(false)}}
-  const select=async(id:string)=>{if(!onSelect||selecting)return;setSelecting(id);setError('');try{await onSelect(id)}catch(cause){setError(failure(cause,'切换失败'))}finally{setSelecting(undefined)}}
+  const select=async(id:string)=>{if(!onSelect||selecting||locked)return;setSelecting(id);setError('');try{await onSelect(id)}catch(cause){setError(failure(cause,'切换失败'))}finally{setSelecting(undefined)}}
+  const makeDefault=async(id:string)=>{if(!onSetDefault||settingDefault)return;setSettingDefault(id);setError('');try{await onSetDefault(id)}catch(cause){setError(failure(cause,'设置全局默认失败'))}finally{setSettingDefault(undefined)}}
   const detailIdentity=connections?(inspected?.identity??{available:false,endpoint:inspected?address(inspected.url):undefined}):gateway
   const fields=[['实例名称',detailIdentity.instance_name],['配置连接',detailIdentity.connection_name],['环境',detailIdentity.environment_label],['数据源',detailIdentity.data_source_label],['离线模式',typeof detailIdentity.offline==='boolean'?(detailIdentity.offline?'是':'否'):undefined],['MCP 服务',detailIdentity.server_name],['MCP 版本',detailIdentity.server_version],['地址',detailIdentity.endpoint],['检测时间',inspected?.checked_at],['实例标识',detailIdentity.instance_id]]
   const primaryFields=connections?[['环境',detailIdentity.environment_label],['数据源',detailIdentity.data_source_label],['地址',inspected?.url],['检测时间',checkedTime(inspected?.checked_at)]]:fields
@@ -59,10 +62,11 @@ export default function GatewayStatus({gateway,notice,onRefresh,connections,onSe
   return <details ref={root} className={`gateway-status${unavailable?' is-unavailable':''}`} onKeyDown={event=>{
     if(event.key==='Escape'&&root.current?.open){event.preventDefault();event.stopPropagation();root.current.open=false;clearForm();root.current.querySelector('summary')?.focus()}
   }} onToggle={()=>{if(root.current&&!root.current.open)clearForm()}}>
-    <summary role="button" aria-label={`数据网关：${label}${unavailable?'（当前不可用）':''}`}><Database size={14} aria-hidden="true"/><span>{label==='数据网关'?label:`数据网关 · ${label}`}</span>{unavailable&&<em>当前不可用</em>}<ChevronUp aria-hidden="true"/></summary>
+    <summary role="button" aria-label={`数据网关：${label}${unavailable?'（当前不可用）':locked?'（已锁定）':''}`}><Database size={14} aria-hidden="true"/><span>{label==='数据网关'?label:`数据网关 · ${label}`}</span>{unavailable&&<em>当前不可用</em>}{locked&&<em className="gateway-lock-badge"><Lock size={11} aria-hidden="true"/>已锁定</em>}<ChevronUp aria-hidden="true"/></summary>
     <div className="gateway-status-panel" aria-label="数据网关连接详情"><header><strong>数据网关</strong>{connections&&onRefreshAll&&<button className="gateway-icon-button" type="button" title="刷新所有网关连接" aria-label="刷新所有网关连接" disabled={refreshing||connections.checking} onClick={()=>void refresh()}><RefreshCw size={15} className={refreshing||connections.checking?'is-spinning':''}/></button>}</header>
+    {locked&&<p className="gateway-lock-hint" role="status">本会话已调用数据网关，网关已锁定；如需切换请新建会话。</p>}
     {connections&&<><div className="gateway-connection-list">{connections.entries.map(entry=><button type="button" key={entry.id} className={`gateway-connection${entry.id===inspectedId?' is-inspected':''}`} aria-pressed={entry.id===connections.selected_id} onClick={()=>{setInspectedId(entry.id);if(inspection.current)inspection.current.open=true}}>
-      <span className="gateway-connection-copy"><strong>{entry.label||entry.identity?.instance_name}</strong><small>{address(entry.url)}</small></span><span className={`gateway-connection-state is-${entry.status}`}><i aria-hidden="true"/>{selecting===entry.id?'切换中':statusLabels[entry.status]}</span>{entry.id===connections.selected_id&&<Check size={14} aria-label="当前连接"/>}
+      <span className="gateway-connection-copy"><strong>{entry.label||entry.identity?.instance_name}{connections.default_id===entry.id&&<em className="gateway-default-tag">默认</em>}</strong><small>{address(entry.url)}</small></span><span className={`gateway-connection-state is-${entry.status}`}><i aria-hidden="true"/>{selecting===entry.id?'切换中':statusLabels[entry.status]}</span>{entry.id===connections.selected_id&&<Check size={14} aria-label="当前连接"/>}
     </button>)}</div>{!connections.entries.length&&<p>尚未添加网关</p>}
     {onProbe&&onAdd&&!adding&&<button type="button" className="gateway-add-button" disabled={saving} onClick={()=>{setAdding(true);setError('')}}><Plus size={14}/>添加网关</button>}
     {adding&&<form className="gateway-add-form" onSubmit={event=>{event.preventDefault();void testConnection()}}>
@@ -74,7 +78,7 @@ export default function GatewayStatus({gateway,notice,onRefresh,connections,onSe
     </form>}</>}
     {error&&<p role="alert">{error}</p>}
     {connections?<details ref={inspection} className="gateway-instance-details" key={inspectedId??'initial'} open={inspectedId!==undefined}><summary>实例详情</summary>
-      {inspected&&<div className="gateway-inspector-heading"><strong>{inspected.label||inspected.identity?.instance_name}</strong><button className="gateway-use-button" type="button" disabled={!onSelect||Boolean(selecting)||inspected.id===connections.selected_id} onClick={()=>void select(inspected.id)}>{inspected.id===connections.selected_id?'当前使用':selecting===inspected.id?'切换中…':'使用此网关'}</button></div>}
+      {inspected&&<div className="gateway-inspector-heading"><strong>{inspected.label||inspected.identity?.instance_name}</strong><div className="gateway-inspector-actions"><button className="gateway-use-button" type="button" disabled={locked||!onSelect||Boolean(selecting)||inspected.id===connections.selected_id} onClick={()=>void select(inspected.id)}>{inspected.id===connections.selected_id?'当前使用':locked?'会话已锁定':selecting===inspected.id?'切换中…':'使用此网关'}</button>{onSetDefault&&inspected.id!==connections.default_id&&<button className="gateway-default-button" type="button" disabled={Boolean(settingDefault)} onClick={()=>void makeDefault(inspected.id)}>{settingDefault===inspected.id?'设置中…':'设为全局默认'}</button>}</div></div>}
       {details}
       {technicalFields.length>0&&<details className="gateway-technical-details"><summary>更多连接信息</summary><dl>{technicalFields.map(([name,value])=><div className="gateway-status-row" key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></details>}
     </details>:details}

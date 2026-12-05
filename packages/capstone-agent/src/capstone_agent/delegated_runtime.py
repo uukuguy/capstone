@@ -11,7 +11,8 @@ from typing import Any, cast
 from .application_capacity import CapacityExceeded, limits, observe_capacity
 
 from .harness import AdmittedAttemptAnswer, HarnessRuntime, terminal_payload_for_admission, HarnessRuntimeConfigurationError
-from .pi_delegation import GeneralPiExecutor, PiTaskRequest, PiTaskResult, PiHTTPFailure, PiTransportTimeout, is_gateway_event
+from .pi_delegation import (GeneralPiExecutor, PiTaskRequest, PiTaskResult, PiHTTPFailure, PiTransportTimeout,
+    HOST_VERIFIED_GATEWAY_EVENT, is_gateway_event)
 from .business_context import BusinessContext, unversioned_object_refs
 from .request_intent import IntentDecision, IntentRequest, NodeControl
 from .thread_service import AttemptClaim
@@ -447,9 +448,17 @@ class DelegatedRuntime:
                             source_view = checked_source_view_request(event.get('source_view'))
                     except (GridSourceError, ValueError):
                         pass  # Optional presentation metadata cannot block the task.
+            gateway_accessed = (
+                ((kind == 'tool_execution_end' or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end')
+                 and is_gateway_event(event))
+                or gateway_response_loss is not None
+                or service_bus_calls is not None
+                or child_service_bus_calls is not None
+            )
             self._emit(on_event, {'task_id': task_id, 'goal_id': goal['goal_id'],
                 'native_type': 'investigation_checkpoint' if investigation_checkpoint is not None else 'model_request_pool' if model_progress else 'llm_pool_call' if pool_progress else kind if isinstance(kind, str) else 'unknown',
                 **({'investigation_checkpoint': investigation_checkpoint} if investigation_checkpoint is not None else {}),
+                **({'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT} if gateway_accessed else {}),
                 **({'model_request_pool':dict(model_request_pool)} if model_progress else {}),
                 **({'model_context_usage':dict(cast(Mapping, context_usage))} if context_progress else {}),
                 **({'runtime_phase': {key: cast(Mapping, runtime_phase)[key] for key in

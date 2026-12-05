@@ -157,12 +157,27 @@ it('projects only public gateway metadata and rejects credential-bearing address
   expect(()=>parseInputCatalog({...base,data_gateway:{available:true,offline:'false'}})).toThrow()
 })
 
-it('allows a different gateway in an existing session without exposing contract operations',async()=>{
+it('allows switching unlocked sessions and locks after gateway access while allowing default selection',async()=>{
  const select=vi.fn().mockResolvedValue(undefined)
- render(<GatewayStatus connections={{...connections,locked:true}} onSelect={select}/>);
+ const setDefault=vi.fn().mockResolvedValue(undefined)
+ render(<GatewayStatus connections={{...connections,default_id:'a',locked:false}} onSelect={select} onSetDefault={setDefault}/>);
  fireEvent.click(screen.getByRole('button',{name:/数据网关：/}));
  expect(screen.queryByRole('button',{name:'更新当前网关契约'})).toBeNull();
+ expect(screen.getByText('默认')).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:/另一个实例/}));
  fireEvent.click(screen.getByRole('button',{name:'使用此网关'}));
  await waitFor(()=>expect(select).toHaveBeenCalledWith('b'));
+ fireEvent.click(screen.getByRole('button',{name:'设为全局默认'}));
+ await waitFor(()=>expect(setDefault).toHaveBeenCalledWith('b'));
+})
+
+it('disables session gateway switching when locked after gateway access',()=>{
+ const select=vi.fn().mockResolvedValue(undefined)
+ render(<GatewayStatus connections={{...connections,default_id:'a',locked:true}} onSelect={select}/>);
+ fireEvent.click(screen.getByRole('button',{name:/数据网关：当前实例（已锁定）/}));
+ expect(screen.getByText('本会话已调用数据网关，网关已锁定；如需切换请新建会话。')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:/另一个实例/}));
+ const useBtn=screen.getByRole('button',{name:'会话已锁定'});
+ expect(useBtn).toBeDisabled();
+ expect(select).not.toHaveBeenCalled();
 })
