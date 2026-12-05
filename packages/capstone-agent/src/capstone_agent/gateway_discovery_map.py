@@ -126,6 +126,13 @@ def _merge_receipts(existing_doc, incoming_receipt):
 
 def _merge_document(existing, incoming):
     merged = {**existing, **incoming}
+    existing_ident = existing.get('identity')
+    if (
+        isinstance(existing_ident, list) and len(existing_ident) >= 2
+        and _text(existing.get('label')) and existing.get('label') != existing_ident[-1]
+        and incoming.get('label') in (existing_ident[-1], incoming.get('source_table'))
+    ):
+        merged['label'] = existing['label']
     for field in ('type_label', 'unit', 'description', 'source_table'):
         if not incoming.get(field) and existing.get(field):
             merged[field] = existing[field]
@@ -191,6 +198,7 @@ def build_catalog_schema(items):
     table_to_type = {}
     existing_objects = {}
     instance_counts = {}
+    metric_table_fallbacks = []
     for nid, doc in nodes_by_id.items():
         kind = doc.get('kind')
         ident = doc.get('identity')
@@ -206,6 +214,18 @@ def build_catalog_schema(items):
                 table_to_type[src_table.upper()] = info
                 short_table = src_table.split('.')[-1].upper()
                 table_to_type.setdefault(short_table, info)
+        elif kind == 'metric' and isinstance(ident, list) and len(ident) >= 2:
+            otype = _text(ident[1])
+            src_table = _text(doc.get('source_table'))
+            if otype and src_table and otype not in {'table', 'metric', 'catalog'}:
+                metric_table_fallbacks.append((
+                    src_table,
+                    {
+                        'object_type': otype,
+                        'type_label': _text(doc.get('type_label')) or otype,
+                        'source_table': src_table,
+                    },
+                ))
         elif kind == 'object' and isinstance(ident, list) and len(ident) >= 3:
             inst = _text(ident[0])
             otype = _text(ident[1])
@@ -213,6 +233,9 @@ def build_catalog_schema(items):
             if inst and otype and oid:
                 existing_objects[(otype, oid)] = nid
                 instance_counts[inst] = instance_counts.get(inst, 0) + 1
+    for src_table, info in metric_table_fallbacks:
+        table_to_type.setdefault(src_table.upper(), info)
+        table_to_type.setdefault(src_table.split('.')[-1].upper(), info)
 
     relations_by_type_field = {}
     for edoc in edge_docs:
@@ -345,7 +368,17 @@ def directory_facts(content, *, catalog_schema=None):
     for confirmed_key in confirmed_ids:
         nodes[confirmed_key].pop('candidate', None)
 
+    raw_prov = content.get('provenance')
+    prov = raw_prov if isinstance(raw_prov, dict) else {}
     default_instance = _text(data.get('source_instance')) or (nodes[origin]['identity'][0] if origin else None) or 'catalog'
+    record_instance = (
+        _text(data.get('source_instance'))
+        or _text(data.get('source_fingerprint'))
+        or _text(prov.get('source_instance'))
+        or (nodes[origin]['identity'][0] if origin else None)
+        or schema_default_instance
+        or 'catalog'
+    )
 
     for metric in rows('metrics'):
         if not isinstance(metric, dict) or metric.get('obsolete') is True:
@@ -394,9 +427,34 @@ def directory_facts(content, *, catalog_schema=None):
         node('metric_type', [default_instance, mtype], _text(series.get('label')) or mtype,
              source_table=series.get('object_table'), description=series.get('table_pattern'))
 
+    def register_table_type(src_table, obj_type, type_label, *, overwrite=False):
+        tbl = _text(src_table)
+        otype = _text(obj_type)
+        if not tbl or not otype:
+            return
+        info = {'object_type': otype, 'type_label': _text(type_label) or otype, 'source_table': tbl}
+        short = tbl.split('.')[-1].upper()
+        if overwrite:
+            table_to_type[tbl.upper()] = info
+            table_to_type[short] = info
+        else:
+            table_to_type.setdefault(tbl.upper(), info)
+            table_to_type.setdefault(short, info)
+
+    def _clean_table_type_label(raw_label):
+        cleaned = _text(raw_label)
+        if not cleaned:
+            return None
+        for suffix in ('基本信息表', '基本信息', '信息表'):
+            if cleaned.endswith(suffix) and len(cleaned) > len(suffix):
+                return cleaned[:-len(suffix)]
+        return cleaned
+
+    table_field = _text(data.get('table'))
+    page_index = data.get('page_index')
     for key_name in ('rows', 'records'):
         rec_rows = rows(key_name)
-        if not rec_rows or len(rec_rows) > 200 or has_offset:
+        if not rec_rows or len(rec_rows) > 200:
             continue
         for item in rec_rows:
             if not isinstance(item, dict):
@@ -404,10 +462,100 @@ def directory_facts(content, *, catalog_schema=None):
             obj_id = _text(item.get('OBJ_ID'))
             meas_id = _text(item.get('MEAS_ID'))
             name_chn = _text(item.get('NAME_CHN'))
-            if obj_id and meas_id and name_chn:
+            tbl_eng = _text(item.get('TABLE_NAME_ENG'))
+            tbl_chn = _text(item.get('TABLE_NAME_CHN'))
+            if obj_id and meas_id and name_chn and not has_offset:
                 node('metric', [default_instance, obj_id, meas_id], name_chn,
                      unit=item.get('UNIT'), description=item.get('DESCR'),
-                     type_label=item.get('TABLE_NAME_CHN'), source_table=item.get('TABLE_NAME_ENG'))
+                     type_label=tbl_chn, source_table=tbl_eng)
+                if tbl_eng and tbl_eng.upper().endswith('_B'):
+                    register_table_type(tbl_eng, obj_id, _clean_table_type_label(tbl_chn) or obj_id)
+                continue
+            if not table_field and not meas_id:
+                dir_code = _scalar_id_text(item.get('CODE'))
+                dir_eng = _text(item.get('NAME_ENG'))
+                if dir_code and dir_eng and name_chn:
+                    cat = _text(item.get('CATEGORY'))
+                    desc = f'{cat} · {dir_eng}' if cat else dir_eng
+                    node('object_type', [default_instance, dir_code], name_chn, description=desc)
+                    continue
+                obj_code = _scalar_id_text(item.get('OBJECT_CODE'))
+                if obj_code and tbl_eng:
+                    label = _clean_table_type_label(tbl_chn) or obj_code
+                    is_base_table = tbl_eng.upper().endswith('_B')
+                    if is_base_table:
+                        node('object_type', [default_instance, obj_code], label, source_table=tbl_eng)
+                    register_table_type(tbl_eng, obj_code, label, overwrite=is_base_table)
+
+    raw_object_models = data.get('object_models')
+    if isinstance(raw_object_models, dict):
+        for model_label, spec in raw_object_models.items():
+            if not isinstance(spec, dict):
+                continue
+            tbl = _text(spec.get('table'))
+            if not tbl:
+                continue
+            known = table_to_type.get(tbl.upper()) or table_to_type.get(tbl.split('.')[-1].upper())
+            otype = known['object_type'] if known else tbl
+            lbl = _text(model_label) or (known['type_label'] if known else tbl)
+            node('object_type', [default_instance, otype], lbl, source_table=tbl)
+            register_table_type(tbl, otype, lbl, overwrite=True)
+
+    if table_field and not has_offset and (page_index is None or page_index == 1):
+        model_rows = rows('rows') or rows('records') or rows('codes')
+        if 0 < len(model_rows) <= MAX_CANDIDATE_LIST_OBSERVE:
+            type_info = table_to_type.get(table_field.upper()) or table_to_type.get(table_field.split('.')[-1].upper())
+            otype = type_info['object_type'] if type_info else table_field
+            type_label = type_info['type_label'] if type_info else table_field
+            single_confirmed = (
+                len(model_rows) == 1
+                and data.get('next_page') is None
+                and data.get('next_offset') is None
+            )
+            emitted_models = []
+            emitted_model_ids = {}
+            for item in model_rows:
+                if not isinstance(item, dict):
+                    continue
+                if any(k in item for k in ('MEAS_ID', 'OBJECT_CODE', 'PROPERTY_NAME_ENG')):
+                    continue
+                if 'CODE' in item and 'NAME_ENG' in item:
+                    continue
+                raw_id = item['ID'] if 'ID' in item else item.get('id')
+                rec_id = _scalar_id_text(raw_id)
+                rec_name = None
+                for lbl_key in ('NAME', 'name', 'NAME_CHN', 'LABEL', 'label'):
+                    rec_name = _text(item.get(lbl_key))
+                    if rec_name:
+                        break
+                if not rec_id or not rec_name:
+                    continue
+                node('object_type', [default_instance, otype], type_label, source_table=table_field)
+                nid = node(
+                    'object',
+                    [record_instance, otype, rec_id],
+                    rec_name,
+                    type_label=type_label,
+                    attributes=_extract_record_attributes(item, 'ID' if 'ID' in item else 'id'),
+                    candidate=not single_confirmed,
+                )
+                if nid:
+                    emitted_model_ids[(otype, rec_id)] = nid
+                    emitted_models.append((nid, item))
+            for src_nid, rec in emitted_models:
+                for rk, rv in rec.items():
+                    if not isinstance(rk, str):
+                        continue
+                    fk_val = _scalar_id_text(rv)
+                    if not fk_val:
+                        continue
+                    for rel_def in relations_by_type_field.get((otype, rk.upper()), ()):
+                        tgt_nid = (
+                            emitted_model_ids.get((rel_def['target_type'], fk_val))
+                            or existing_objects.get((rel_def['target_type'], fk_val))
+                        )
+                        if tgt_nid and tgt_nid != src_nid:
+                            edge(src_nid, tgt_nid, rel_def['relation'], field=rel_def['field'], table=table_field)
 
     instance = default_instance
     catalog = {}
