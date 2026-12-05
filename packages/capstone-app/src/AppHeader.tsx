@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type { AppBuildIdentity } from './appBuild'
+import { isAppBuildIdentity, type AppBuildIdentity } from './appBuild'
 import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } from './threadAccess'
 
 function Mark() {
@@ -40,16 +40,23 @@ export function AppVersion({ build, deployment }: { build: AppBuildIdentity; dep
 }
 
 export function WorkspaceBuildStatus() {
+  const [build, setBuild] = useState<AppBuildIdentity>(__CAPSTONE_BUILD__)
   const [deployment, setDeployment] = useState<DeploymentVersion>()
   useEffect(() => {
     const controller = new AbortController()
+    if (import.meta.env.DEV && import.meta.env.MODE !== 'test') {
+      void fetch('/__capstone-build', { signal: controller.signal, cache: 'no-store' })
+        .then(response => response.ok ? response.json() : null)
+        .then(value => { if (isAppBuildIdentity(value)) setBuild(value) })
+        .catch(() => {})
+    }
     void fetch(`${import.meta.env.VITE_API_ORIGIN || ''}/api/v1/deployment-version`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(value => { if (isDeploymentVersion(value)) setDeployment(value) })
       .catch(() => {})
     return () => controller.abort()
   }, [])
-  return <AppVersion build={__CAPSTONE_BUILD__} deployment={deployment} />
+  return <AppVersion build={build} deployment={deployment} />
 }
 
 export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: string; threadId?: string }) {

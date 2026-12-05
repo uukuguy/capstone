@@ -71,3 +71,22 @@ it('renders companion lane switcher links preserving workspace and thread', asyn
   expect(params.get('workspace')).toBe('华北研究')
   expect(params.get('thread')).toBe('thr_123')
 })
+
+it('refreshes live local-dev build identity in development mode', async () => {
+  vi.stubEnv('DEV', true)
+  vi.stubEnv('MODE', 'development')
+  const liveBuild = {
+    version: '1.1.0',
+    revision: 'f'.repeat(40),
+    repositoryRevision: 'f'.repeat(40),
+    dirty: false,
+    environment: 'local-dev' as const,
+  }
+  const fetcher = vi.fn().mockImplementation((input: string) => {
+    if (input === '/__capstone-build') return Promise.resolve(new Response(JSON.stringify(liveBuild)))
+    return Promise.resolve(new Response(JSON.stringify({ revision: null, backend: null, executor: null })))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  render(<PageHeader />)
+  await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · v1.1.0 · ffffffff'))
+})
