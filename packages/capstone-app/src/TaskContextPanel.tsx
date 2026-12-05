@@ -53,34 +53,44 @@ export default function TaskContextPanel({events,work,workId,labels,onLocate}:{
   const changes=before&&after?Object.entries(fields).filter(([field])=>
     JSON.stringify(before[field])!==JSON.stringify(after[field])):[]
   const report=record(after?.business_report)
-  return <section className="context-inspector task-context-panel" aria-label="任务上下文">
-    <header className="context-inspector-heading"><div className="context-scope">任务上下文</div>
-      {id&&<button type="button" onClick={()=>onLocate(id)}>定位指令</button>}
+  return <section className="context-inspector task-context-panel wb-card" aria-label="任务上下文">
+    <header className="wb-card-title">
+      <div className="context-scope">任务状态修订</div>
+      {id&&<button type="button" className="wb-btn" onClick={()=>onLocate(id)}>定位指令</button>}
     </header>
-    {!id?<p>当前会话暂无已保存的任务修订。</p>:<>
+    {!id?<p className="wb-muted-note">当前会话暂无已保存的任务修订。</p>:<>
       <label className="context-instruction-filter"><span>指令</span>
-        <select aria-label="按指令查看任务上下文" value={instruction} onChange={event=>setSelection(event.target.value)}>
+        <select className="context-explorer-sort" aria-label="按指令查看任务上下文" value={instruction} onChange={event=>setSelection(event.target.value)}>
           {instructions.map((key,index)=><option key={key} value={key}>{instructionLabels.get(key)||`指令 ${instructions.length-index}`}</option>)}
         </select>
       </label>
-      <h4>执行前</h4>
-      {before?<ContextRevision label="继承的任务修订" value={before}/>:<p>{predecessor?'此会话记录未包含继承修订的正文。':'没有已记录的前序任务修订。'}</p>}
-      {id===active&&<><h4>执行中</h4><ContextRevision label="当前执行检查点" value={checkpoint}/></>}
-      <h4>执行后</h4>
-      {after?<>
-        {Object.entries(reportFields).map(([field,label])=>{
-          const items=report[field]
-          return Array.isArray(items)&&items.length>0?<div key={field}><strong>{label}</strong>
-            <ul>{items.filter((item):item is string=>typeof item==='string').map((item,index)=><li key={index}>{item}</li>)}</ul>
-          </div>:null
-        })}
-        <ContextRevision label="本次保存的任务修订" value={after}/>
-        {before&&<><h4>本条指令的变化</h4>{changes.length?changes.map(([field,label])=><details className="context-input-group" key={field}>
-          <summary>{label} · {before[field]===undefined?'新增':after[field]===undefined?'移除':'变更'}</summary>
-          {before[field]!==undefined&&<ContextRevision label="执行前" value={before[field]}/>}
-          {after[field]!==undefined&&<ContextRevision label="执行后" value={after[field]}/>}
-        </details>):<p>已记录的任务字段没有变化。</p>}</>}
-      </>:<p>本条指令尚无已保存的结果修订。</p>}
+      <div className="task-state-card-grid">
+        <div className="wb-card">
+          <div className="wb-card-title"><h4>执行前</h4><span className="wb-badge is-slate">{before?'已继承':'无前序'}</span></div>
+          {before?<ContextRevision label="继承的任务修订" value={before}/>:<p>{predecessor?'此会话记录未包含继承修订的正文。':'没有已记录的前序任务修订。'}</p>}
+        </div>
+        {id===active&&<div className="wb-card">
+          <div className="wb-card-title"><h4>执行中</h4><span className="wb-badge is-brass">运行检查点</span></div>
+          <ContextRevision label="当前执行检查点" value={checkpoint}/>
+        </div>}
+      </div>
+      <div className="wb-card">
+        <div className="wb-card-title"><h4>执行后</h4><span className="wb-badge">{after?'已保存修订':'待保存'}</span></div>
+        {after?<>
+          {Object.entries(reportFields).map(([field,label])=>{
+            const items=report[field]
+            return Array.isArray(items)&&items.length>0?<div key={field}><strong>{label}</strong>
+              <ul>{items.filter((item):item is string=>typeof item==='string').map((item,index)=><li key={index}>{item}</li>)}</ul>
+            </div>:null
+          })}
+          <ContextRevision label="本次保存的任务修订" value={after}/>
+          {before&&<><h4>本条指令的变化</h4>{changes.length?changes.map(([field,label])=><details className="context-input-group task-state-change-item" key={field}>
+            <summary>{label} · {before[field]===undefined?'新增':after[field]===undefined?'移除':'变更'}</summary>
+            {before[field]!==undefined&&<ContextRevision label="执行前" value={before[field]}/>}
+            {after[field]!==undefined&&<ContextRevision label="执行后" value={after[field]}/>}
+          </details>):<p>已记录的任务字段没有变化。</p>}</>}
+        </>:<p>本条指令尚无已保存的结果修订。</p>}
+      </div>
     </>}
   </section>
 }
