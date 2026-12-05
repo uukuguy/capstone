@@ -187,7 +187,7 @@ export default function ThreadProductsWorkspace({
   }, [resourceFullscreen])
 
   const [narrowOpen, setNarrowOpen] = useState(false)
-  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorOpenKey, setInspectorOpenKey] = useState('')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<ProductCategoryFilter>('all')
   const [multiSelect, setMultiSelect] = useState(false)
@@ -275,10 +275,7 @@ export default function ThreadProductsWorkspace({
     ? resolved
     : undefined
   const viewKey = view ? productRefKey(view.entry.ref) : ''
-
-  useEffect(() => {
-    setInspectorOpen(false)
-  }, [viewKey])
+  const inspectorOpen = Boolean(viewKey && inspectorOpenKey === viewKey)
 
   useLayoutEffect(() => {
     if (previewElement.current) {
@@ -577,7 +574,7 @@ export default function ThreadProductsWorkspace({
           railOpen={railOpen}
           onToggleRail={() => setDirectoryOpen(!railOpen)}
           inspectorOpen={inspectorOpen}
-          onToggleInspector={() => setInspectorOpen(open => !open)}
+          onToggleInspector={() => setInspectorOpenKey(openKey => openKey === viewKey ? '' : viewKey)}
           inspectorCount={inspectorCount}
           drawerButtonRef={drawerToggleRef}
           url={url}
@@ -590,7 +587,7 @@ export default function ThreadProductsWorkspace({
         <ProductInspectorDrawer
           key={viewKey}
           open={inspectorOpen}
-          onClose={() => setInspectorOpen(false)}
+          onClose={() => setInspectorOpenKey('')}
           returnFocusTo={drawerToggleRef}
           client={client}
           entry={view.entry}
