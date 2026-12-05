@@ -715,6 +715,46 @@ export class HttpThreadTransport implements ThreadTransport {
     return parseProductResolution(body,ref)
   }
 
+  async downloadProductsBundle(
+    threadId: string,
+    refs: readonly ProductRef[],
+    bundleName?: string,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; fileName: string }> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/bundle`
+    const response = await this.fetcher(this.base + path, {
+      signal,
+      method: 'POST',
+      credentials: 'omit',
+      cache: 'no-store',
+      headers: {
+        ...this.workspaceHeaders,
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        [THREAD_VERSION_HEADER]: this.protocolVersion,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        schema: 'capstone-product-bundle-request/1',
+        refs,
+        ...(bundleName ? { bundle_name: bundleName } : {}),
+      }),
+    })
+    await this.checkWorkspace(response)
+    await checkResponseVersion(response, this.protocolVersion)
+    if (!response.ok) {
+      const text = await response.text()
+      let body: unknown
+      try { body = JSON.parse(text) as unknown } catch { body = undefined }
+      throw responseError(response.status, body)
+    }
+    const disposition = response.headers.get('content-disposition') || ''
+    const match = disposition.match(/filename="([^"]+)"/)
+    return {
+      blob: await response.blob(),
+      fileName: match?.[1] || 'capstone-products.zip',
+    }
+  }
+
   async uploadThreadMaterial(threadId:string,file:File,signal?:AbortSignal):Promise<unknown> {
     const page=await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/materials`,{signal}) as {limits?:{max_file_bytes?:number;supported_extensions?:string[]}}
     const limit=page.limits?.max_file_bytes,extensions=page.limits?.supported_extensions
