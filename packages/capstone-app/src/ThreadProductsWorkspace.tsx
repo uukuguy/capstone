@@ -501,7 +501,7 @@ export default function ThreadProductsWorkspace({
       className="thread-products-workspace"
       ariaLabel="成果目录"
       topbar={instructionScope ? (
-        <div className="wb-prod-scope-bar">
+        <div className="wb-prod-scope-bar thread-products-scope">
           <div title={instructionScope.text}>
             <strong>{instructionProductLabel(instructionScope)}</strong>
             <span>{instructionScope.text}</span>
@@ -519,19 +519,22 @@ export default function ThreadProductsWorkspace({
       onNarrowOpenChange={setNarrowOpen}
       railOpen={railOpen}
       railHeader={
-        <ProductDirectoryControls
-          totalCount={scopedItems.length}
-          search={search}
-          onSearchChange={setSearch}
-          filter={filter}
-          onFilterChange={setFilter}
-          multiSelect={multiSelect}
-          onMultiSelectChange={next => {
-            setMultiSelect(next)
-            if (!next) setCheckedKeys(new Set())
-          }}
-          bundleSupported={Boolean(client.supportsProductBundle && client.downloadProductsBundle)}
-        />
+        <>
+          {!instructionScope && <div className="thread-products-scope" style={{ fontSize: 11, fontWeight: 600, color: 'var(--wb-muted)' }}>全部制品</div>}
+          <ProductDirectoryControls
+            totalCount={scopedItems.length}
+            search={search}
+            onSearchChange={setSearch}
+            filter={filter}
+            onFilterChange={setFilter}
+            multiSelect={multiSelect}
+            onMultiSelectChange={next => {
+              setMultiSelect(next)
+              if (!next) setCheckedKeys(new Set())
+            }}
+            bundleSupported={Boolean(client.supportsProductBundle && client.downloadProductsBundle)}
+          />
+        </>
       }
       railContent={
         <>
