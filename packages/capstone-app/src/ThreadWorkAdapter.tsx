@@ -9,7 +9,8 @@ import MarkdownContent from './MarkdownContent'
 import InstructionContextPanel, {contextIndicator} from './InstructionContextPanel'
 import {contextToolExcerpt,projectInstructionContexts} from './instructionContext'
 import GoalControls from './GoalControls'
-import MissionStatus, {useMissionProgress} from './MissionStatus'
+import {useMissionProgress} from './MissionStatus'
+import TaskPlanWorkbench from './TaskPlanWorkbench'
 import {missionObjectiveFromInput,type MissionCreate} from './missions'
 import InstructionStatus from './InstructionStatus'
 import {NetworkView} from './NetworkView'
@@ -1189,11 +1190,22 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     void submitGoalControl(kind,payload).catch(cause=>setError(cause instanceof Error?cause.message:'目标未提交'))
   }
   const goalControlsDisabled=busy||!!pending||projection.connection!=='live'
-  const taskPlan=goal||missionRef ? <>
-    {goal&&<GoalControls placement="details" key={`${currentId}:${selectedWork?.workId}`} goal={goal} plan={selectedWork?.goalPlan} planning={selectedWork?.goalPlanPending} objective={goal.objective} disabled={goalControlsDisabled} executing={!!currentAttempt} onControl={handleGoalControl}/>}
-    {missionRef&&<MissionStatus key={missionRef.missionId} transport={transport} missionId={missionRef.missionId}
-      progress={missionProgress} onCopyHandoff={handoffAvailable ? (id,revision) => void copyHandoff(id,revision) : undefined}/>}
-  </> : undefined
+  const taskPlan=goal||missionRef ? <TaskPlanWorkbench
+    key={`${currentId}:${selectedWork?.workId??''}:${missionRef?.missionId??''}`}
+    transport={transport}
+    goal={goal}
+    goalPlan={selectedWork?.goalPlan}
+    goalPlanning={selectedWork?.goalPlanPending}
+    goalObjective={goal?.objective}
+    goalDisabled={goalControlsDisabled}
+    goalExecuting={!!currentAttempt}
+    onGoalControl={handleGoalControl}
+    missionId={missionRef?.missionId}
+    missionProgress={missionRef?missionProgress:undefined}
+    onCopyHandoff={handoffAvailable ? (id,revision) => void copyHandoff(id,revision) : undefined}
+    onOpenChildSession={threadId => navigateSession(threadId)}
+    onOpenArtifact={file => { if(file.thread_id===currentId) openArtifact(file,true); else navigateSession(file.thread_id) }}
+  /> : undefined
   const readDebugHistory=useCallback(()=>transport.debugHistory(currentId), [transport,currentId])
   const debugOperatorUrl = new URL(window.location.href)
   debugOperatorUrl.searchParams.set('thread', currentId)
