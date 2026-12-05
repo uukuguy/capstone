@@ -38,9 +38,9 @@ export default function ProductComparison({client,entry,items,onOpen}:{client:Se
   const page=await client.seriesMembers(entry.ref.thread_id,result.series_id)
   setMembers(page.members);setCursor(page.next_cursor)
  }
- return <section className="product-comparison" aria-label="成果对照与采用">
+ return <section className="product-comparison wb-card" aria-label="成果对照与采用">
   <h4>成果对照与采用</h4>
-  <p>{series===undefined?'正在读取系列…':series?`系列 ${series.series_id} · 修订 ${series.revision}`:'尚未登记系列'}</p>
+  {series===undefined?<p>正在读取系列…</p>:series?<details className="wb-tech-details"><summary>已绑定系列 · 修订 {series.revision}</summary><p>系列 {series.series_id} · 修订 {series.revision}</p></details>:<p>尚未登记系列</p>}
   {series&&<p role="status">{series.adopted_ref?`当前采用：${label(series.adopted_ref)}`:'尚未采用任何版本'}</p>}
   <div className="product-comparison-actions">
    {series===null&&<button disabled={busy} type="button" onClick={()=>void action(()=>command('register'))}>以当前稿建立系列</button>}
