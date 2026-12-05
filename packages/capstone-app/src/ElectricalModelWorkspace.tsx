@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
+import {Layers} from 'lucide-react'
 import type {HttpThreadTransport} from './threadHttpTransport'
 import {parseThreadDisplayRequest,type ThreadElectricalViewRequest} from './threadViewRouting'
 import {loadElectricalModelView,parseElectricalViewOpen,parseElectricalViewPage,parseElectricalViewFailure,
@@ -7,7 +8,10 @@ import {electricalModelScene} from './electricalModelScene'
 import {LargeNetworkView} from './LargeNetworkView'
 import type {SceneSelection,SceneSearchResult} from './networkScene'
 import {createElectricalViewDownload,type ElectricalViewDownload,type ElectricalDownloadProgress} from './electricalViewDownload'
+import WorkbenchShell from './WorkbenchShell'
+import GridInspectorDrawer from './GridInspectorDrawer'
 import './gridSource.css'
+import './wave4Workbench.css'
 
 type Model={model_ref:string;name:string;publishedName:boolean;query:Record<string,unknown>}
 type Target={query:Record<string,unknown>;label:string;expected?:ThreadElectricalViewRequest;mode?:'overview'|'closure'}
@@ -131,6 +135,8 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
   const [groups,setGroups]=useState<ElectricalGroup[]>([]),[cursor,setCursor]=useState<string|null>(null)
   const [query,setQuery]=useState(''),[error,setError]=useState(''),[progress,setProgress]=useState(''),[busy,setBusy]=useState(false)
   const [preparing,setPreparing]=useState<string>(),generation=useRef(0),controller=useRef<AbortController|null>(null)
+  const [inspectorOpen,setInspectorOpen]=useState(false)
+  const inspectorButtonRef=useRef<HTMLButtonElement>(null)
   const [background,setBackground]=useState<ElectricalDownloadProgress>(),[userPaused,setUserPaused]=useState(false)
   const backgroundRef=useRef<{download:ElectricalViewDownload;viewRef:string;transport:HttpThreadTransport}|undefined>(undefined)
   const backgroundGeneration=useRef(0),paused=useRef(false),resolved=useRef(new Map<Target,ThreadElectricalViewRequest>())
@@ -340,58 +346,105 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
       else setProgress('网关仍在准备模型结构。')
     }catch(cause){if(!stop.signal.aborted)setError(failure(cause))}finally{if(!stop.signal.aborted)setBusy(false)}
   }
-  return <section className="grid-source-workspace" aria-label="电气模型">
-    {!requestedView&&<label>电网模型<select aria-label="电网模型" value={String(path[0]?.query.model_ref||'')} onChange={event=>{
-      const model=catalog.find(item=>item.model_ref===event.target.value);onManualNavigate?.();clearBackground();resetTiming();setPath(model?[{label:model.name,query:model.query}]:[])
-    }}><option value="">请选择电网模型</option>{catalog.map(item=><option key={item.model_ref} value={item.model_ref}>{item.name}</option>)}</select></label>}
-    <nav aria-label="电气模型层级">{path.map((item,index)=><button type="button" key={index} aria-current={index===path.length-1?'location':undefined} onClick={()=>{
-      onManualNavigate?.();setPath(previous=>previous.slice(0,index+1).map((entry,position)=>{const saved=resolved.current.get(entry)??entry.expected;return saved?requestTarget(saved,targetName(entry,position),entry.mode):entry}))
-    }}>{targetName(item,index)}</button>)}</nav>
-    {error&&<><p role="alert">{error}</p>{target&&<button type="button" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
-    {preparing&&<button type="button" disabled={busy} onClick={()=>void checkPreparation()}>检查准备进度</button>}
-    {timing&&manifest?.schema==='gateway-electrical-view/2'&&manifest.representation==='source_node_breaker'&&<details aria-label="电气视图加载耗时" data-model-open-start-ms={timing.started}
-      data-overview-ready-ms={timing.overviewMs} data-detail-complete-ms={timing.detailMs}>
-      <summary>加载耗时</summary>
-      <p>概览可交互：{timing.overviewMs===undefined?'尚未就绪':`${(timing.overviewMs/1000).toFixed(2)} 秒`}</p>
-      <p>全部明细下载：{timing.detailMs===undefined?'尚未完成':`${(timing.detailMs/1000).toFixed(2)} 秒`}</p>
-      <small>均从开始打开模型计时，包含暂停与导航等待；缓存命中会影响耗时。</small>
-    </details>}
-    {!backgroundRef.current&&path.length>1&&path[0].expected?.view_schema==='gateway-electrical-view/2'&&
-      <p role="status">后台明细尚未恢复；返回根概览后继续下载。</p>}
-    {backgroundRef.current&&<aside aria-label="后台明细下载" className="large-network-toolbar">
-      <details><summary>后台明细 {background?.loaded??0} / {background?.total??0}{background?.state==='complete'?' · 已完成':background?.state==='error'?' · 下载失败':background?.state==='paused'?' · 已暂停':''}</summary>
+  const gapCount = (view?.records.issues.length ?? 0) + (view?.records.boundaries.length ?? 0)
+  return <WorkbenchShell
+    className="grid-source-workspace"
+    ariaLabel="电气模型"
+    topbar={<>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+        {!requestedView&&<label>电网模型<select aria-label="电网模型" value={String(path[0]?.query.model_ref||'')} onChange={event=>{
+          const model=catalog.find(item=>item.model_ref===event.target.value);onManualNavigate?.();clearBackground();resetTiming();setPath(model?[{label:model.name,query:model.query}]:[])
+        }}><option value="">请选择电网模型</option>{catalog.map(item=><option key={item.model_ref} value={item.model_ref}>{item.name}</option>)}</select></label>}
+        <nav className="grid-wb-breadcrumbs" aria-label="电气模型层级">{path.map((item,index)=><button type="button" className="wb-btn" key={index} aria-current={index===path.length-1?'location':undefined} onClick={()=>{
+          onManualNavigate?.();setPath(previous=>previous.slice(0,index+1).map((entry,position)=>{const saved=resolved.current.get(entry)??entry.expected;return saved?requestTarget(saved,targetName(entry,position),entry.mode):entry}))
+        }}>{targetName(item,index)}</button>)}</nav>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        {manifest?.representation==='source_node_breaker'&&<span className="wb-badge is-slate" aria-label="当前数据范围">{selectionScope(manifest)}</span>}
+        {preparing&&<button type="button" className="wb-btn" disabled={busy} onClick={()=>void checkPreparation()}>检查准备进度</button>}
+        {backgroundRef.current&&<button type="button" className="wb-btn" disabled={busy||background?.state==='complete'} onClick={()=>{
+          if(userPaused||background?.state==='error'){paused.current=false;setUserPaused(false);backgroundRef.current?.download.start()}
+          else {paused.current=true;setUserPaused(true);backgroundRef.current?.download.pause()}
+        }}>{background?.state==='complete'?'明细已缓存':userPaused||background?.state==='error'?'继续后台下载':'暂停后台下载'}</button>}
+        <button ref={inspectorButtonRef} type="button" className="wb-btn" aria-expanded={inspectorOpen} aria-pressed={inspectorOpen} onClick={()=>setInspectorOpen(open=>!open)}>
+          <Layers size={12} aria-hidden="true" />
+          检视与来源
+          {gapCount > 0 && <span className="wb-badge is-slate">{gapCount}</span>}
+        </button>
+      </div>
+    </>}
+    inspectorOpen={inspectorOpen}
+    inspector={<GridInspectorDrawer
+      open={inspectorOpen}
+      title="检视与来源"
+      onClose={()=>setInspectorOpen(false)}
+      returnFocusTo={inspectorButtonRef}
+      gapCount={gapCount}
+      elementContent={view?.records.groups.length ? (
+        <div className="wb-card">
+          <div className="wb-card-title"><span>关联站点</span><span className="wb-badge is-slate">{view.records.groups.length}</span></div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {view.records.groups.map(group=><button type="button" className="wb-btn" key={group.id} onClick={()=>expand(group)}>{group.name||'站点'}</button>)}
+          </div>
+        </div>
+      ) : undefined}
+      sourceContent={
+        <div className="wb-inspector-stack">
+          {view && (
+            <div className="wb-card">
+              <div className="wb-card-title"><span>边界与数据缺口</span><span className="wb-badge is-slate">{view.records.boundaries.length} / {view.records.issues.length}</span></div>
+              {view.records.issues.slice(0,50).map(issue=><p key={issue.id}>{issue.code}</p>)}
+            </div>
+          )}
+          {manifest && (
+            <div className="wb-card">
+              <div className="wb-card-title"><span>来源与版本</span></div>
+              <p>本次捕获内容固定；数据库跨表事务一致性未验证。</p>
+              <dl><dt>模型</dt><dd>{manifest.model_ref}</dd><dt>模型版本</dt><dd>{manifest.model_revision}</dd><dt>读取时间</dt><dd>{JSON.stringify(manifest.capture)}</dd></dl>
+            </div>
+          )}
+        </div>
+      }
+    />}
+    footer={manifest ? (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', width: '100%' }}>
+        <span style={{ fontSize: 11.5 }}>
+          {view ? (view.loadedStreams.includes('summary_nodes') ? `${view.records.summary_nodes.length} 个概览分组 · ${view.records.summary_edges.length} 条来源线路分组 · 当前层概览完整` : `${view.records.devices.length} 个设备 · ${view.records.ports.length} 个端口 · ${view.records.connections.length} 条源连接`) : '请选择厂站视图'}
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--wb-muted)' }}>
+          {view?.loadedStreams.includes('summary_nodes') ? <span>单击厂站后选择“进入电气接线”，也可双击厂站。缩放仅调整视野。</span> : manifest.representation==='source_node_breaker' ? '源设备接线 · 开关状态以来源记录为准；缺失接线不补线。' : '计算模型拓扑'}
+        </span>
+      </div>
+    ) : undefined}
+  >
+    <div className="grid-wb-stage-wrap">
+      {error&&<><p role="alert">{error}</p>{target&&<button type="button" className="wb-btn" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
+      {timing&&manifest?.schema==='gateway-electrical-view/2'&&manifest.representation==='source_node_breaker'&&<details aria-label="电气视图加载耗时" data-model-open-start-ms={timing.started}
+        data-overview-ready-ms={timing.overviewMs} data-detail-complete-ms={timing.detailMs}>
+        <summary>加载耗时</summary>
+        <p>概览可交互：{timing.overviewMs===undefined?'尚未就绪':`${(timing.overviewMs/1000).toFixed(2)} 秒`}</p>
+        <p>全部明细下载：{timing.detailMs===undefined?'尚未完成':`${(timing.detailMs/1000).toFixed(2)} 秒`}</p>
+        <small>均从开始打开模型计时，包含暂停与导航等待；缓存命中会影响耗时。</small>
+      </details>}
+      {!backgroundRef.current&&path.length>1&&path[0].expected?.view_schema==='gateway-electrical-view/2'&&
+        <p role="status">后台明细尚未恢复；返回根概览后继续下载。</p>}
+      {backgroundRef.current&&<details aria-label="后台明细下载" className="large-network-toolbar">
+        <summary>后台明细 {background?.loaded??0} / {background?.total??0}{background?.state==='complete'?' · 已完成':background?.state==='error'?' · 下载失败':background?.state==='paused'?' · 已暂停':''}</summary>
         {background?.error&&<p role="status">后台缓存：{background.error}。概览仍可使用。</p>}
         {background&&Object.entries(background.streams).map(([stream,value])=><p key={stream}>{stream} · {value.loaded} / {value.total}</p>)}
-      </details>
-      {background?.state!=='complete'&&<button type="button" disabled={busy} onClick={()=>{
-        if(userPaused||background?.state==='error'){paused.current=false;setUserPaused(false);backgroundRef.current?.download.start()}
-        else {paused.current=true;setUserPaused(true);backgroundRef.current?.download.pause()}
-      }}>{userPaused||background?.state==='error'?'继续后台下载':'暂停后台下载'}</button>}
-    </aside>}
-    {manifest&&<>
-      <p className="grid-source-note">{view?.loadedStreams.includes('summary_nodes')?<><span>单击厂站后选择“进入电气接线”，也可双击厂站。缩放仅调整视野。</span> 来源概览非电气等值。</>:
-        manifest.representation==='source_node_breaker'?'源设备接线 · 开关状态以来源记录为准；缺失接线不补线。结构可读不代表潮流可算。':'计算模型拓扑 · 元件对应当前模型包；计算状态和结果以计算服务记录为准。'}
-        {manifest.representation==='source_node_breaker'&&<span aria-label="当前数据范围"> {selectionScope(manifest)}</span>}
-      </p>
-      {record(manifest.derivation)&&manifest.derivation.demo_only===true&&<p className="grid-source-note">演示补全模型 · 不代表电网真实运行工况。</p>}
-      {!view&&manifest.schema==='gateway-electrical-view/1'&&manifest.representation==='source_node_breaker'&&!manifest.target&&<>
+      </details>}
+      {manifest&&record(manifest.derivation)&&manifest.derivation.demo_only===true&&<p className="grid-source-note">演示补全模型 · 不代表电网真实运行工况。</p>}
+      {manifest&&!view&&manifest.schema==='gateway-electrical-view/1'&&manifest.representation==='source_node_breaker'&&!manifest.target&&<>
         <label>查找已加载站点<input value={query} onChange={event=>setQuery(event.target.value)} placeholder="站点名称"/></label>
         <p>{groups.length} / {manifest.streams.groups.total_count} 个站点 · 仅显示已加载目录</p>
         <ul className="large-network-results">{groups.filter(group=>!query||String(group.name||'').includes(query)).map(group=><li key={group.id}>
           <button type="button" onClick={()=>expand(group)}>{group.name||'未命名站点'} · {group.member_count} 个设备</button></li>)}</ul>
         {cursor&&<button type="button" disabled={busy} onClick={()=>void more()}>加载更多站点</button>}
       </>}
-      {scene&&view&&<>
-        <LargeNetworkView scene={scene} title={view.loadedStreams.includes('summary_nodes')?`${target?targetName(target,path.length-1):'电网'} · 厂站概览`:target?targetName(target,path.length-1):'电气接线'} storageKey={storageKey?`${storageKey}.camera`:'capstone-electrical-model'} viewKey={manifest.view_ref}
+      {manifest&&scene&&view&&<LargeNetworkView scene={scene} title={view.loadedStreams.includes('summary_nodes')?`${target?targetName(target,path.length-1):'电网'} · 厂站概览`:target?targetName(target,path.length-1):'电气接线'} storageKey={storageKey?`${storageKey}.camera`:'capstone-electrical-model'} viewKey={manifest.view_ref}
         onFirstFrame={overviewFirstFrame}
         activationLabel={item=>!busy?activation(item)?.actionLabel:undefined}
-        canActivate={item=>!busy&&!!activation(item)} onActivate={item=>{const next=activation(item);if(next)expandTarget(next.target,next.label,next.mode)}}/>
-        {view.loadedStreams.includes('summary_nodes')?<p>{view.records.summary_nodes.length} 个概览分组 · {view.records.summary_edges.length} 条来源线路分组 · 当前层概览完整</p>:<p>{view.records.devices.length} 个设备 · {view.records.ports.length} 个端口 · {view.records.connections.length} 条源连接</p>}
-        {!!view.records.groups.length&&<details><summary>关联站点</summary>{view.records.groups.map(group=><button type="button" key={group.id} onClick={()=>expand(group)}>{group.name||'站点'}</button>)}</details>}
-        <details><summary>边界与数据缺口 · {view.records.boundaries.length} / {view.records.issues.length}</summary>
-          {view.records.issues.slice(0,50).map(issue=><p key={issue.id}>{issue.code}</p>)}</details></>}
-      <details><summary>来源与版本</summary><p>本次捕获内容固定；数据库跨表事务一致性未验证。</p>
-        <dl><dt>模型</dt><dd>{manifest.model_ref}</dd><dt>模型版本</dt><dd>{manifest.model_revision}</dd><dt>读取时间</dt><dd>{JSON.stringify(manifest.capture)}</dd></dl></details>
-    </>}
-  </section>
+        canActivate={item=>!busy&&!!activation(item)} onActivate={item=>{const next=activation(item);if(next)expandTarget(next.target,next.label,next.mode)}}/>}
+    </div>
+  </WorkbenchShell>
 }
