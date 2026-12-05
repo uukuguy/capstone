@@ -254,6 +254,43 @@ def test_uid_cleanup_pins_process_and_rechecks_owner(tmp_path, monkeypatch, owne
         os.fstat(descriptor)
 
 
+@pytest.mark.parametrize('owner_matches', [False, True])
+def test_uid_cleanup_falls_back_on_pidfd_enosys(monkeypatch, owner_matches):
+    import errno
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_executor as module
+
+    killed = []
+
+    def _enosys(_pid):
+        raise OSError(errno.ENOSYS, 'Function not implemented')
+
+    monkeypatch.setattr(module.os, 'pidfd_open', _enosys, raising=False)
+    monkeypatch.setattr(module.signal, 'pidfd_send_signal', lambda fd, sig: None, raising=False)
+    monkeypatch.setattr(module.os, 'kill', lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(module, 'Path', lambda _: SimpleNamespace(stat=lambda: SimpleNamespace(st_uid=10000 if owner_matches else 10001)))
+    module._kill_task_process(10000, 12345)
+    assert killed == ([(12345, module.signal.SIGKILL)] if owner_matches else [])
+
+
+def test_uid_cleanup_propagates_non_enosys_pidfd_error(monkeypatch):
+    import errno
+    from capstone_agent import general_pi_executor as module
+
+    killed = []
+
+    def _eacces(_pid):
+        raise OSError(errno.EACCES, 'Permission denied')
+
+    monkeypatch.setattr(module.os, 'pidfd_open', _eacces, raising=False)
+    monkeypatch.setattr(module.signal, 'pidfd_send_signal', lambda fd, sig: None, raising=False)
+    monkeypatch.setattr(module.os, 'kill', lambda pid, sig: killed.append((pid, sig)))
+    with pytest.raises(OSError) as exc_info:
+        module._kill_task_process(10000, 12345)
+    assert exc_info.value.errno == errno.EACCES
+    assert killed == []
+
+
 @pytest.mark.parametrize('mode', ['normal', 'debug'])
 @pytest.mark.parametrize('outcome', ['complete', 'cancelled', 'deadline'])
 def test_native_frame_backpressure_keeps_the_queue_bounded_without_aborting_research(tmp_path, monkeypatch, single_child_cleanup, mode, outcome):
