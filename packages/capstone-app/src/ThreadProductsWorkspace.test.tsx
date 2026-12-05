@@ -6,26 +6,21 @@ import {ResourceFullscreenContext} from './resourceFullscreen'
 import {parseProductRef,type ProductEntry} from './threadProducts'
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
-it('keeps separate resource and product source counts before the report body',async()=>{
+it('keeps resource and product metadata inside the inspector drawer until requested',async()=>{
  vi.stubGlobal('URL',class extends URL{static createObjectURL(){return 'blob:report'}static revokeObjectURL(){}})
  const file:ProductEntry={...entry,ref:{...ref,origin:'native_file',producer_attempt_id:'attempt_producer'},title:'report.md',media_type:'text/markdown',source:{file_name:'report.md'}}
  const reads=[0,1,2].map(index=>({read_id:`read_${index}`,resource:{file_name:'large.txt',version:1,size_bytes:100,sha256:'b'.repeat(64)},offset:index*4,length:4,sha256:'c'.repeat(64)}))
  const client={supportsProductSeries:true,productIndex:vi.fn().mockResolvedValue({products:[file],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:file,bytes:new TextEncoder().encode('# Range report\n\nLimited sample.'),projection:null,record:null}),discoverProductSeries:vi.fn().mockResolvedValue(null),productSources:vi.fn().mockResolvedValue([]),commandProductSeries:vi.fn(),compareProducts:vi.fn(),seriesMembers:vi.fn(),listResourceReads:vi.fn().mockResolvedValue({schema:'capstone-resource-read-page/1',items:reads,next_cursor:null})}
  render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/> )
- const body=await screen.findByRole('heading',{name:'Range report'})
+ await screen.findByRole('heading',{name:'Range report'})
+ expect(screen.queryByRole('complementary',{name:'产物检视与治理'})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:/版本与来源/}))
+ expect(await screen.findByText('成果引用来源 · 0')).toBeTruthy()
+ fireEvent.click(screen.getByRole('tab',{name:/来源与依据/}))
  const resources=await screen.findByText('资源读取来源 · 3')
- const products=await screen.findByText('成果引用来源 · 0')
- const disclosure=screen.getByText("成果版本与来源").closest("details")
- expect(disclosure?.open).toBe(false)
- expect(disclosure?.contains(resources)).toBe(true)
- expect(disclosure?.contains(products)).toBe(true)
- fireEvent.click(disclosure!.querySelector("summary")!)
- expect(disclosure?.open).toBe(true)
- expect(resources.compareDocumentPosition(body)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
- expect(products.compareDocumentPosition(resources)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
  expect(resources.closest('details')?.open).toBe(false)
  expect(screen.queryByText(/实际输入来源/)).toBeNull()
- expect(client.listResourceReads).toHaveBeenCalledWith('thr_one','attempt_producer',undefined,expect.any(AbortSignal))
+ await waitFor(()=>expect(client.listResourceReads).toHaveBeenCalledWith('thr_one','attempt_producer',undefined,expect.any(AbortSignal)))
 })
 it('keeps one comparison and paragraph picker when switching real Markdown previews',async()=>{
  vi.stubGlobal('URL',class extends URL{static createObjectURL(){return 'blob:preview'}static revokeObjectURL(){}})
@@ -41,10 +36,9 @@ it('keeps one comparison and paragraph picker when switching real Markdown previ
   const current=i%2?first:second
   view.rerender(<ThreadProductsWorkspace {...props} requested={{ref:current.ref,nonce:i}}/>)
   await screen.findByRole('heading',{name:current.ref.product_id})
-  const summary=screen.getByText('成果版本与来源')
-  expect(summary.closest('details')?.open).toBe(false)
-  fireEvent.click(summary)
+  fireEvent.click(screen.getByRole('button',{name:/版本与来源/}))
   expect(screen.getAllByRole('region',{name:'成果对照与采用'})).toHaveLength(1)
+  fireEvent.click(screen.getByRole('tab',{name:/局部引用/}))
   expect(screen.getAllByText('选择段落引用')).toHaveLength(1)
  }
  expect(error.mock.calls.filter(call=>String(call[0]).includes('same key'))).toHaveLength(0)
@@ -54,7 +48,7 @@ it('opens comparison in the existing preview and keeps explicit references avail
  const file:ProductEntry={...entry,ref:{...ref,origin:'native_file'},title:'draft.md',media_type:'text/markdown',source_status:'completed',source:{file_name:'draft.md'},capabilities:{read:true,select:true}}
  const reference=vi.fn(),client={supportsProductSeries:true,productIndex:vi.fn().mockResolvedValue({products:[file],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:file,bytes:null,projection:null,record:null}),discoverProductSeries:vi.fn().mockResolvedValue(null),productSources:vi.fn().mockResolvedValue([]),commandProductSeries:vi.fn(),compareProducts:vi.fn(),seriesMembers:vi.fn()}
  const view=render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1} onReference={reference}/>)
- fireEvent.click(await screen.findByText('成果版本与来源'))
+ fireEvent.click(await screen.findByRole('button',{name:/版本与来源/}))
  expect(screen.getByRole('region',{name:'成果对照与采用'})).toBeTruthy()
  view.rerender(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={2} onReference={reference}/>)
  await waitFor(()=>expect(client.productIndex).toHaveBeenCalledTimes(2))
@@ -64,10 +58,12 @@ it('opens comparison in the existing preview and keeps explicit references avail
  expect(reference).toHaveBeenCalledWith(file)
  expect(client.commandProductSeries).not.toHaveBeenCalled()
 })
-it('closes the product list when the display is fullscreen',async()=>{
- const client={productIndex:vi.fn().mockResolvedValue({products:[],hasMore:false,nextCursor:null}),resolveProduct:vi.fn()}
+it('collapses the directory rail while keeping the unified document header in fullscreen',async()=>{
+ const htmlFile:ProductEntry={...entry,ref:{...ref,origin:'native_file'},title:'report.html',media_type:'text/html',source:{file_name:'report.html'}}
+ const client={productIndex:vi.fn().mockResolvedValue({products:[htmlFile],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:htmlFile,bytes:new TextEncoder().encode('<p>ok</p>'),projection:null,record:null})}
  render(<ResourceFullscreenContext.Provider value={true}><ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/></ResourceFullscreenContext.Provider>)
- await waitFor(()=>expect(document.querySelector('.thread-products-directory')?.hasAttribute('open')).toBe(false))
+ await waitFor(()=>expect(document.querySelector('.wb-rail')).toBeNull())
+ expect(await screen.findByRole('button',{name:/版本与来源/})).toBeTruthy()
 })
 it('opens a running primary once and retains its version through incremental updates',async()=>{
  const first:ProductEntry={...entry,ref:{...ref,origin:'native_file',product_id:'report'},title:'草稿.md',media_type:'text/markdown',source_status:'running',source:{file_name:'草稿.md',presentation_role:'primary'}}
@@ -104,7 +100,7 @@ it('follows new usable running files without a manifest and ignores same-byte te
  rendered.rerender(<ThreadProductsWorkspace {...props} revision={3}/>)
  await waitFor(()=>expect(client.productIndex).toHaveBeenCalledTimes(3));expect(ready).toHaveBeenCalledTimes(2)
  expect(client.resolveProduct.mock.calls.some(([ref])=>ref.product_id==='terminal-public-id')).toBe(false)
- fireEvent.click(screen.getByText(/浏览产物/));fireEvent.click(screen.getByRole('button',{name:'查看：table.csv'}))
+ fireEvent.click(screen.getByRole('button',{name:'查看：table.csv'}))
  expect(await screen.findByRole('heading',{name:'table.csv'})).toBeTruthy()
 })
 it.each(['data.json','analysis.py','settings.yaml','run.log','notes.txt','book.xlsx','report.docx'])('does not automatically promote unsupported or non-reader file %s',async name=>{
@@ -122,7 +118,7 @@ it('preserves an explicit history selection until the next running instruction r
  const props={client,threadId:'thr_one',workId:'work_current',onPrimaryReady:ready}
  const rendered=render(<ThreadProductsWorkspace {...props} primaryAttemptId="attempt_one" runningAttemptId="attempt_one" revision={1}/>)
  await screen.findByRole('heading',{name:'table.csv'})
- fireEvent.click(screen.getByText(/浏览产物/));fireEvent.click(screen.getByRole('button',{name:'查看：history.csv'}))
+ fireEvent.click(screen.getByRole('button',{name:'查看：history.csv'}))
  await screen.findByRole('heading',{name:'history.csv'})
  client.productIndex.mockResolvedValue({products:[report,file],hasMore:false,nextCursor:null})
  rendered.rerender(<ThreadProductsWorkspace {...props} primaryAttemptId="attempt_one" runningAttemptId="attempt_one" revision={2}/>)
@@ -139,7 +135,7 @@ it('keeps following current-instruction clicks and consumed current requests thr
  const ready=vi.fn(),client={productIndex:vi.fn().mockResolvedValue({products:[file],hasMore:false,nextCursor:null}),resolveProduct:vi.fn(async(ref)=>({entry:ref.digest===next.ref.digest?next:ref.product_id==='table'?file:report,bytes:null,projection:null,record:null}))}
  const props={client,threadId:'thr_one',workId:'work_current',primaryAttemptId:'attempt_one',runningAttemptId:'attempt_one',onPrimaryReady:ready}
  const rendered=render(<ThreadProductsWorkspace {...props} revision={1}/>)
- await screen.findByRole('heading',{name:'table.csv'});fireEvent.click(screen.getByText(/浏览产物/));fireEvent.click(screen.getByRole('button',{name:'查看：table.csv'}))
+ await screen.findByRole('heading',{name:'table.csv'});fireEvent.click(screen.getByRole('button',{name:'查看：table.csv'}))
  rendered.rerender(<ThreadProductsWorkspace {...props} requested={{ref:file.ref,nonce:1}} revision={2}/>)
  await waitFor(()=>expect(client.productIndex).toHaveBeenCalledTimes(2))
  client.productIndex.mockResolvedValue({products:[report,file],hasMore:false,nextCursor:null})
@@ -177,7 +173,6 @@ it('finds the current completed primary report beyond process pages and exposes 
   await waitFor(()=>expect(ready).toHaveBeenCalledWith(report))
   expect(client.productIndex).toHaveBeenCalledWith('thr_one',{cursor:'next'},expect.any(AbortSignal))
   expect(await screen.findByRole('heading',{name:'报告.html'})).toBeTruthy()
-  fireEvent.click(screen.getByText(/浏览产物/))
   expect(screen.getByRole('button',{name:'查看：指标.csv'})).toBeTruthy()
 })
 it('keeps the manually opened directory visible while selecting successive products',async()=>{
@@ -186,15 +181,13 @@ it('keeps the manually opened directory visible while selecting successive produ
   const client={productIndex:vi.fn().mockResolvedValue({products:[first,second],hasMore:false,nextCursor:null}),resolveProduct:vi.fn(async(ref)=>({entry:ref.product_id===second.ref.product_id?second:first,bytes:null,projection:null,record:{}}))}
   render(<ThreadProductsWorkspace client={client} threadId="thr_one" workId="work_current" revision={1}/>)
   await screen.findByRole('heading',{name:'报告一'})
-  fireEvent.click(screen.getByText(/浏览产物/))
-  const directory=document.querySelector<HTMLDetailsElement>('.thread-products-directory')!
-  expect(directory.open).toBe(true)
+  expect(document.querySelector('.wb-rail')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'查看：报告二'}))
   await screen.findByRole('heading',{name:'报告二'})
-  expect(directory.open).toBe(true)
+  expect(document.querySelector('.wb-rail')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'查看：报告一'}))
   await screen.findByRole('heading',{name:'报告一'})
-  expect(directory.open).toBe(true)
+  expect(document.querySelector('.wb-rail')).toBeTruthy()
 })
 it('does not replace a user-selected artifact when another primary completes',async()=>{
   const report={...entry,ref:{...ref,origin:'native_file' as const,attempt_id:'attempt_current',product_id:'report'},title:'报告.html',media_type:'text/html',byte_size:10,source_status:'completed',source:{file_name:'报告.html',presentation_role:'primary'}}
@@ -287,14 +280,14 @@ it('filters by instruction ownership and clears an unrelated preview when the sc
  const view=render(<ThreadProductsWorkspace {...props} instructionScope={{attemptId:'attempt_one',number:8,text:'生成报告'}}/>)
  await waitFor(()=>expect(client.productIndex).toHaveBeenCalled())
  await screen.findByText('指令 08')
- expect(view.container.querySelector('.thread-products-directory')?.textContent).toContain('原分析未完成')
- expect(view.container.querySelector('.thread-products-directory')?.textContent).not.toContain('另一指令记录')
+ expect(view.container.querySelector('.wb-rail')?.textContent).toContain('原分析未完成')
+ expect(view.container.querySelector('.wb-rail')?.textContent).not.toContain('另一指令记录')
  fireEvent.click(screen.getByRole('button',{name:'全部制品'}));expect(clear).toHaveBeenCalledOnce()
  view.rerender(<ThreadProductsWorkspace {...props} instructionScope={{attemptId:'empty',number:9,text:'无输出'}}/>)
  await screen.findByText('指令 09暂无生成制品。')
  expect(screen.queryByRole('article',{name:'产物预览'})).toBeNull()
  view.rerender(<ThreadProductsWorkspace {...props}/>)
- await waitFor(()=>expect(view.container.querySelector('.thread-products-directory')?.textContent).toContain('另一指令记录'))
+ await waitFor(()=>expect(view.container.querySelector('.wb-rail')?.textContent).toContain('另一指令记录'))
 })
 it('keeps an active empty instruction visibly scoped without showing other products',async()=>{
  const client={productIndex:vi.fn().mockResolvedValue({products:[entry],hasMore:false,nextCursor:null}),resolveProduct:vi.fn()}
@@ -348,6 +341,7 @@ it('opens an exact prior instruction row source after clearing the report presen
  const view=render(<ThreadProductsWorkspace {...base} instructionScope={scope}/>)
  await screen.findByRole('heading',{name:'局部分析报告'})
  primary.mockClear()
+ fireEvent.click(screen.getByRole('button',{name:/版本与来源/}))
  fireEvent.click(await screen.findByRole('button',{name:/查看来源 1/}))
  expect(clear).toHaveBeenCalledTimes(1)
  view.rerender(<ThreadProductsWorkspace {...base}/>)
@@ -364,7 +358,65 @@ it('loads read sources for the host producer Attempt and refreshes with revision
  const file:ProductEntry={...entry,ref:{...ref,origin:'native_file',producer_attempt_id:'attempt_producer'}}
  const client={productIndex:vi.fn().mockResolvedValue({products:[file],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:file,bytes:null,projection:null,record:null}),listResourceReads:vi.fn().mockResolvedValue({schema:'capstone-resource-read-page/1',items:[],next_cursor:null})}
  const view=render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/> )
+ await screen.findByRole('heading',{name:'原分析未完成'})
+ fireEvent.click(screen.getByRole('button',{name:/版本与来源/}))
+ fireEvent.click(screen.getByRole('tab',{name:/来源与依据/}))
  await waitFor(()=>expect(client.listResourceReads).toHaveBeenCalledWith('thr_one','attempt_producer',undefined,expect.any(AbortSignal)))
  view.rerender(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={2}/> )
  await waitFor(()=>expect(client.listResourceReads).toHaveBeenCalledTimes(2))
+})
+
+it('filters products by search and category without resetting the active preview',async()=>{
+ const doc:ProductEntry={...entry,ref:{...ref,origin:'native_file',product_id:'doc_1'},title:'summary.md',media_type:'text/markdown',source:{file_name:'summary.md',presentation_role:'primary'}}
+ const tbl:ProductEntry={...doc,ref:{...doc.ref,product_id:'tbl_1',digest:'b'.repeat(64)},title:'flows.csv',media_type:'text/csv',source:{file_name:'flows.csv',presentation_role:'support'}}
+ const client={productIndex:vi.fn().mockResolvedValue({products:[doc,tbl],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:doc,bytes:new TextEncoder().encode('# Summary'),projection:null,record:null})}
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/>)
+ await screen.findByRole('heading',{name:'Summary'})
+ fireEvent.change(screen.getByRole('searchbox',{name:'搜索产物'}),{target:{value:'flows'}})
+ expect(document.querySelector('.wb-rail')?.textContent).not.toContain('summary.md')
+ expect(document.querySelector('.wb-rail')?.textContent).toContain('flows.csv')
+ expect(screen.getByRole('heading',{name:'Summary'})).toBeTruthy()
+ fireEvent.change(screen.getByRole('searchbox',{name:'搜索产物'}),{target:{value:''}})
+ fireEvent.click(screen.getByRole('button',{name:'表格'}))
+ expect(document.querySelector('.wb-rail')?.textContent).toContain('flows.csv')
+ expect(document.querySelector('.wb-rail')?.textContent).not.toContain('summary.md')
+})
+
+it('bundles multi-selected file products into a bounded ZIP download',async()=>{
+ vi.stubGlobal('URL',class extends URL{static createObjectURL=()=>'blob:zip';static revokeObjectURL=vi.fn()})
+ const doc:ProductEntry={...entry,ref:{...ref,origin:'native_file',product_id:'doc_zip'},title:'report.md',media_type:'text/markdown',byte_size:120,source_status:'completed',source:{file_name:'report.md',presentation_role:'primary'}}
+ const bundleMock=vi.fn().mockResolvedValue({blob:new Blob([new Uint8Array([80,75,3,4])]),fileName:'products.zip'})
+ const client={supportsProductBundle:true,downloadProductsBundle:bundleMock,productIndex:vi.fn().mockResolvedValue({products:[doc],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:doc,bytes:new TextEncoder().encode('# Doc'),projection:null,record:null})}
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/>)
+ await screen.findByRole('heading',{name:'Doc'})
+ fireEvent.click(screen.getByRole('button',{name:'多选打包'}))
+ fireEvent.click(screen.getByLabelText('选择 report.md'))
+ fireEvent.click(screen.getByRole('button',{name:'打包下载 (1)'}))
+ await waitFor(()=>expect(bundleMock).toHaveBeenCalledWith('thr_one',[doc.ref],expect.any(String),expect.any(AbortSignal)))
+})
+
+it('closes the narrow picker popover automatically when a product is selected',async()=>{
+ const first:ProductEntry={...entry,ref:{...ref,origin:'native_file',product_id:'p1'},title:'first.md',media_type:'text/markdown',source:{file_name:'first.md',presentation_role:'primary'}}
+ const second:ProductEntry={...first,ref:{...first.ref,product_id:'p2',digest:'b'.repeat(64)},title:'second.md',source:{file_name:'second.md'}}
+ const client={productIndex:vi.fn().mockResolvedValue({products:[first,second],hasMore:false,nextCursor:null}),resolveProduct:vi.fn(async r=>({entry:r.product_id==='p2'?second:first,bytes:null,projection:null,record:null}))}
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/>)
+ await screen.findByRole('heading',{name:'first.md'})
+ const trigger=screen.getByRole('button',{name:/浏览产物/})
+ fireEvent.click(trigger)
+ expect(trigger.getAttribute('aria-expanded')).toBe('true')
+ const candidates=screen.getAllByRole('button',{name:'查看：second.md'})
+ fireEvent.click(candidates[0])
+ expect(trigger.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('opens inspector drawer and returns focus to toggle button on Escape',async()=>{
+ const doc:ProductEntry={...entry,ref:{...ref,origin:'native_file',product_id:'doc_esc'},title:'esc.md',media_type:'text/markdown',source:{file_name:'esc.md',presentation_role:'primary'}}
+ const client={supportsProductSeries:true,productIndex:vi.fn().mockResolvedValue({products:[doc],hasMore:false,nextCursor:null}),resolveProduct:vi.fn().mockResolvedValue({entry:doc,bytes:null,projection:null,record:null}),discoverProductSeries:vi.fn().mockResolvedValue(null),productSources:vi.fn().mockResolvedValue([]),commandProductSeries:vi.fn(),compareProducts:vi.fn(),seriesMembers:vi.fn()}
+ render(<ThreadProductsWorkspace client={client} threadId="thr_one" revision={1}/>)
+ const toggle=await screen.findByRole('button',{name:/版本与来源/})
+ fireEvent.click(toggle)
+ expect(screen.getByRole('complementary',{name:'产物检视与治理'})).toBeTruthy()
+ fireEvent.keyDown(document,{key:'Escape'})
+ expect(screen.queryByRole('complementary',{name:'产物检视与治理'})).toBeNull()
+ expect(document.activeElement).toBe(toggle)
 })

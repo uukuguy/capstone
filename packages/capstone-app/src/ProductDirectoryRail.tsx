@@ -158,6 +158,7 @@ export function ProductDirectoryList({
   checkedKeys,
   onToggleCheck,
   onSelect,
+  emptyMessage = '没有符合当前筛选条件的产物。',
 }: {
   items: readonly ProductEntry[]
   selectedKey: string
@@ -165,6 +166,7 @@ export function ProductDirectoryList({
   checkedKeys: ReadonlySet<string>
   onToggleCheck: (entry: ProductEntry) => void
   onSelect: (entry: ProductEntry) => void
+  emptyMessage?: string
 }) {
   const groups = useMemo(() => {
     const { latest } = latestProductVersions([...items])
@@ -200,7 +202,7 @@ export function ProductDirectoryList({
   }, [items])
 
   if (!items.length) {
-    return <p className="wb-prod-empty" role="status">没有符合当前筛选条件的产物。</p>
+    return <p className="wb-prod-empty" role="status">{emptyMessage}</p>
   }
 
   return (
@@ -229,7 +231,9 @@ export function ProductDirectoryList({
                   <button
                     type="button"
                     className="wb-prod-item"
+                    aria-label={`查看：${entry.title}`}
                     aria-current={key === selectedKey ? 'true' : undefined}
+                    aria-pressed={key === selectedKey}
                     onClick={() => onSelect(entry)}
                   >
                     <span className="wb-prod-item-icon"><ProductFormatIcon entry={entry} size={14} /></span>
