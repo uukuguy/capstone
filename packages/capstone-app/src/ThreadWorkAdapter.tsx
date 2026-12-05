@@ -228,8 +228,16 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [catalogReload,setCatalogReload]=useState(0)
   useEffect(()=>{
     const changed=()=>setCatalogReload(value=>value+1)
+    const jump=(event:Event)=>{
+      const detail=(event as CustomEvent<{view?:string}>).detail
+      if(detail?.view)selectResourceView(detail.view)
+    }
     window.addEventListener('capstone-gateway-changed',changed)
-    return()=>window.removeEventListener('capstone-gateway-changed',changed)
+    window.addEventListener('capstone-workbench-jump',jump)
+    return()=>{
+      window.removeEventListener('capstone-gateway-changed',changed)
+      window.removeEventListener('capstone-workbench-jump',jump)
+    }
   },[])
   const [uploadBusy,setUploadBusy]=useState(false)
   const [attachments,setAttachments]=useState<StoredResource[]>([])

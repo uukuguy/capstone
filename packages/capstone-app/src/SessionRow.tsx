@@ -5,8 +5,8 @@ import {workspaceThreadUrl} from './workspaceName'
 import {navigateSession,sessionName,type SessionNavItem} from './sessionNavigationState'
 const updatedTimeFormat=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZoneName:'shortOffset'})
 
-export default function SessionRow({item,current,editing,onEdit,onRename,onMenu,onClose,onDelete,onActivate}: {
-  item:SessionNavItem;current:boolean;editing:boolean;onEdit:()=>void;onRename?:(text:string)=>Promise<void>;
+export default function SessionRow({item,current,running=false,editing,onEdit,onRename,onMenu,onClose,onDelete,onActivate}: {
+  item:SessionNavItem;current:boolean;running?:boolean;editing:boolean;onEdit:()=>void;onRename?:(text:string)=>Promise<void>;
   onMenu:(x:number,y:number)=>void;onClose?:()=>void;onDelete?:(x:number,y:number)=>void;
   onActivate?:()=>void;
 }) {
@@ -27,7 +27,7 @@ export default function SessionRow({item,current,editing,onEdit,onRename,onMenu,
           const activate=()=>onActivate?onActivate():navigateSession(item.threadId)
           if(event.detail>0&&onRename)timer.current=setTimeout(activate,220)
           else activate()
-        }}><span>{sessionName(item)}{item.modelId&&<small> · {item.modelId}</small>}</span></a>}
+        }}><span>{running&&<span className="session-status-dot" aria-hidden="true"/>}{sessionName(item)}{item.modelId&&<small> · {item.modelId}</small>}</span></a>}
     {!editing&&<span className="session-row-actions">
       <button type="button" className="session-row-menu" aria-label={`会话操作：${sessionName(item)}`} title="会话操作" onClick={event=>{const r=event.currentTarget.getBoundingClientRect();onMenu(r.left,r.bottom)}}><MoreHorizontal size={14}/></button>
       {onClose&&<button type="button" aria-label={`关闭会话：${sessionName(item)}`} title="关闭并归档" onClick={onClose}><X size={13}/></button>}
