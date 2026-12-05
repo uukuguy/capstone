@@ -24,13 +24,18 @@ export function AppVersion({ build, deployment }: { build: AppBuildIdentity; dep
   const environment = build.environment === 'local-dev' && import.meta.env.PROD
     ? 'user-local'
     : build.environment ?? '环境未配置'
+  const sourceRevision = build.repositoryRevision || build.revision
+  const localDevFallback = environment === 'local-dev' && sourceRevision
+    ? `${sourceRevision.slice(0, 8)}${build.dirty ? ' *' : ''}`
+    : null
+  const deployedSummary = deployment?.revision?.slice(0, 8) ?? localDevFallback ?? '部署版本未登记'
   const details = [
-    `环境：${environment}`, `部署版本：${deployment?.revision ?? '未登记'}`,
-    `App 源代码版本：${build.repositoryRevision || build.revision || '未知'}${build.dirty ? '（含未提交修改）' : ''}`,
+    `环境：${environment}`, `部署版本：${deployment?.revision ?? (localDevFallback ? '未登记（本地开发工作区）' : '未登记')}`,
+    `App 源代码版本：${sourceRevision || '未知'}${build.dirty ? '（含未提交修改）' : ''}`,
     `API / Worker：${deployment?.backend ?? '未知'}`, `执行器：${deployment?.executor ?? '未知'}`,
   ]
   return <span className="app-version" aria-label="App 版本" title={details.join('\n')}>
-    {environment} · v{build.version} · {deployment?.revision?.slice(0, 8) ?? '部署版本未登记'}
+    {environment} · v{build.version} · {deployedSummary}
   </span>
 }
 

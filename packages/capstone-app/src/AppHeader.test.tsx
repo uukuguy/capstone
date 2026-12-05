@@ -23,6 +23,23 @@ it('identifies the static local trial environment', () => {
   expect(screen.getByLabelText('App 版本').textContent).toContain('user-local')
 })
 
+it('shows local-dev dirty workspace fallback when deployment receipt is unregistered', () => {
+  const nullDeployment = { revision: null, backend: null, executor: null }
+  render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={nullDeployment} />)
+  const localBadge = screen.getByLabelText('App 版本')
+  expect(localBadge.textContent).toBe('local-dev · v1.1.0 · eeeeeeee *')
+  expect(localBadge.title).toContain('未登记（本地开发工作区）')
+  cleanup()
+
+  render(<AppVersion build={{ ...build, environment: 'dky3-stable' }} deployment={nullDeployment} />)
+  expect(screen.getByLabelText('App 版本').textContent).toBe('dky3-stable · v1.1.0 · 部署版本未登记')
+  cleanup()
+
+  vi.stubEnv('PROD', true)
+  render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={nullDeployment} />)
+  expect(screen.getByLabelText('App 版本').textContent).toBe('user-local · v1.1.0 · 部署版本未登记')
+})
+
 it.each([deployment, { ...deployment, revision: 'latest' }, null])('loads only valid deployment receipts', async value => {
   const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify(value)))
   vi.stubGlobal('fetch', fetcher)
