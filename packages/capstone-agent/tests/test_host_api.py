@@ -167,6 +167,21 @@ def test_pending_session_retries_worker_wake_after_transient_failure(
         assert calls == 2
 
 
+def test_public_deployment_version(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    ledger = Mock(spec=Ledger)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy/image-source.txt").write_text("b" * 40)
+    monkeypatch.setenv("CAPSTONE_DEPLOYMENT_REVISION", "a" * 40)
+    monkeypatch.setenv("CAPSTONE_EXECUTOR_REVISION", "invalid")
+    registry = WorkerRegistry((WorkerSpec("fixture-app", _worker(tmp_path)),))
+    with TestClient(_app(ledger, registry), base_url="http://localhost") as client:
+        response = client.get("/api/v1/deployment-version")
+        assert response.json() == {"revision": "a" * 40, "backend": "b" * 40, "executor": None}
+        assert response.headers["cache-control"] == "no-store"
+
+
 def test_host_api_requires_token_and_explicit_origin(ledger: Ledger, tmp_path: Path) -> None:
     registry = WorkerRegistry((WorkerSpec("fixture-app", _worker(tmp_path)),))
     with TestClient(_app(ledger, registry), base_url="http://localhost") as client:

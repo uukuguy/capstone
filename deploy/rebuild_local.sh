@@ -29,6 +29,8 @@ if backend_head="$(git -C "$repo_root" rev-parse --verify HEAD)" &&
   CAPSTONE_SOURCE_REVISION="$backend_head"
 fi
 export CAPSTONE_SOURCE_REVISION
+export CAPSTONE_DEPLOYMENT_REVISION="$CAPSTONE_SOURCE_REVISION"
+export CAPSTONE_EXECUTOR_REVISION="$CAPSTONE_SOURCE_REVISION"
 if [ "$app_environment" = local-dev ]; then
   source_options=()
   if [ -n "${CAPSTONE_DEBUG_GATEWAY_RELEASE:-}" ]; then

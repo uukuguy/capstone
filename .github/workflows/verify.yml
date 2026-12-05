@@ -322,6 +322,7 @@ jobs:
         env:
           CAPSTONE_LOCAL_CACHE_CLEANUP: '0'
         run: |
+          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_host_api.py -k public_deployment_version
           bash tools/test_local_rebuild.sh
           bash tools/test_demo_local_rebuild.sh
           PYTHONPATH=. uv run --project packages/capstone-agent pytest tools/tests/test_demo_local_state.py -q
@@ -329,7 +330,7 @@ jobs:
           uv run --project packages/capstone-agent pytest packages/capstone-agent/tests/{test_thread_http_api,test_thread_open_access}.py -q
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
-          npm test --prefix packages/capstone-app -- --run src/buildEnvironment.test.ts src/dev/localContextAccess.test.ts src/LlmProfileMenu.test.tsx src/threadInput.test.ts src/workbenchPreparation.test.ts src/App.threadRoute.test.tsx src/WorkspaceSessionEntry.test.tsx
+          npm test --prefix packages/capstone-app -- --run src/AppHeader.test.tsx src/buildEnvironment.test.ts src/dev/localContextAccess.test.ts src/LlmProfileMenu.test.tsx src/threadInput.test.ts src/workbenchPreparation.test.ts src/App.threadRoute.test.tsx src/WorkspaceSessionEntry.test.tsx
       - name: Verify product references with disposable PostgreSQL
         if: steps.scope.outputs.gate == 'research-bridge' || steps.scope.outputs.gate == 'database-lifecycle' || steps.scope.outputs.gate == 'grid-artifact-admission' || steps.scope.outputs.gate == 'research-mode-retirement' || steps.scope.outputs.gate == 'mission-conversation' || steps.scope.outputs.gate == 'harness-references' || steps.scope.outputs.gate == 'instruction-admission' || steps.scope.outputs.gate == 'product-references' || steps.scope.outputs.gate == 'product-adoption' || steps.scope.outputs.gate == 'result-rows' || steps.scope.outputs.gate == 'resource-ranges' || steps.scope.outputs.gate == 'historical-inputs' || steps.scope.outputs.gate == 'worker-interruption' || steps.scope.outputs.gate == 'recoverable-tasks' || steps.scope.outputs.gate == 'session-pins' || steps.scope.outputs.gate == 'agent-goal' || steps.scope.outputs.gate == 'control-delegation' || steps.scope.outputs.gate == 'control-events' || steps.scope.outputs.gate == 'native-execution-review' || steps.scope.outputs.gate == 'execution-continuity' || steps.scope.outputs.gate == 'shared-workspace-lanes'
         timeout-minutes: 10
