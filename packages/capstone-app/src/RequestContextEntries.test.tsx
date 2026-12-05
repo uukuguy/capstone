@@ -137,3 +137,59 @@ it('keeps request groups separate and uses recorded message boundaries',async()=
   expect([...container.querySelectorAll('.context-input-message')].map(group=>group.querySelectorAll('ol > li').length)).toEqual([2,1])
   expect(read).toHaveBeenCalledTimes(1)
 })
+
+it('shows per-entry estimated_tokens with projected_bytes fallback, supports search/sort/truncated filter, and expands multiple entries simultaneously',async()=>{
+  const entries=[
+    {index:1,carrier:'system',role:'system',estimated_tokens:120,projected_bytes:480,truncated:false,redacted:false,preview:'system instructions'},
+    {index:2,carrier:'messages',role:'user',message_index:1,block_index:1,projected_bytes:800,truncated:true,redacted:false,preview:'alpha fault data'},
+    {index:3,carrier:'messages',role:'assistant',message_index:2,block_index:1,estimated_tokens:50,projected_bytes:120,truncated:false,redacted:true,preview:'beta summary'},
+  ]
+  const read=vi.fn(async (_attempt:string,_ref:string,index?:number)=>index===undefined
+    ? {schema:'capstone-model-context-snapshot/1',total_entries:3,entries}
+    : {entry:{index,text:`body-${index}`}})
+  render(<RequestContextEntries attempt="a" snapshot="now" read={read}/>)
+
+  // Displays explicit estimated_tokens badge and byte-based fallback badge
+  expect(await screen.findByText(/120\s*tok/)).toBeTruthy()
+  expect(screen.getByText(/200\s*tok\s*·\s*按字节估算/)).toBeTruthy()
+
+  // Multi-entry simultaneous expand keeps both bodies mounted
+  fireEvent.click(screen.getByRole('button',{name:'2 用户消息'}))
+  expect(await screen.findByText('body-2')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'3 模型消息'}))
+  expect(await screen.findByText('body-3')).toBeTruthy()
+  expect(screen.getByText('body-2')).toBeTruthy()
+
+  // Keyword search filters visible items
+  const search=screen.getByRole('searchbox',{name:'搜索请求条目'})
+  fireEvent.change(search,{target:{value:'alpha'}})
+  expect(screen.getByRole('button',{name:'2 用户消息'})).toBeTruthy()
+  expect(screen.queryByRole('button',{name:'3 模型消息'})).toBeNull()
+  fireEvent.change(search,{target:{value:''}})
+
+  // Sort toggle switches to token descending order (200 -> 50 within messages)
+  const sort=screen.getByLabelText('排序方式')
+  fireEvent.change(sort,{target:{value:'tokens-desc'}})
+  const messageButtons=screen.getAllByRole('button').filter(b=>b.getAttribute('aria-label')?.endsWith('消息'))
+  expect(messageButtons.map(b=>b.getAttribute('aria-label'))).toEqual(['2 用户消息','3 模型消息'])
+
+  // Truncated/redacted filter isolates matching rows cleanly
+  fireEvent.click(screen.getByRole('checkbox',{name:'仅看截断/遮蔽'}))
+  expect(screen.getByRole('button',{name:'2 用户消息'})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'3 模型消息'})).toBeTruthy()
+})
+
+it('supports comparing against any candidate request via selector',async()=>{
+  const rows={
+    r1:[{index:1,carrier:'system',role:'system',digest:'a'.repeat(64)}],
+    r2:[{index:1,carrier:'system',role:'system',digest:'b'.repeat(64)},{index:2,carrier:'messages',role:'user',digest:'c'.repeat(64)}],
+  }
+  const read=vi.fn(async (_attempt:string,ref:string,index?:number)=>index===undefined
+    ? {schema:'capstone-model-context-snapshot/1',total_entries:rows[ref as keyof typeof rows].length,entries:rows[ref as keyof typeof rows]}
+    : {entry:{index,text:`${ref}-${index}`}})
+  render(<RequestContextEntries attempt="a" snapshot="r2" previous="r1" compareCandidates={[{ref:'r1',attempt:'a',label:'请求 #1'}]} read={read}/>)
+  await screen.findByRole('button',{name:'2 用户消息'})
+  fireEvent.change(screen.getByLabelText('选择对比请求'),{target:{value:'a:r1'}})
+  fireEvent.click(screen.getByRole('button',{name:'对比上一请求'}))
+  expect(await screen.findByRole('button',{name:'新增 · 用户消息'})).toBeTruthy()
+})
