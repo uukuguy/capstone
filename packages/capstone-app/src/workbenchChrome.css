@@ -6,6 +6,9 @@
   border: 0;
   box-shadow: none;
 }
+.thread-resource-panel:has(.workspace-product-paper:not([hidden]) > .wb-root) .workspace-product-footer {
+  display: none;
+}
 
 .wb-root {
   --wb-ink: #1f332b;
