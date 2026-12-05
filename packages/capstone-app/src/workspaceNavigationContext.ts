@@ -5,6 +5,7 @@ import type {ThreadListPage} from './threadManagement'
 export type WorkspaceNavigationState={
   enterprise?:boolean
   open:boolean
+  setOpen?:(open:boolean)=>void
   toggle:()=>void
   panelId:string
   toggleRef:RefObject<HTMLButtonElement|null>

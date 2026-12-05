@@ -27,7 +27,7 @@ export default function ProductParagraphPicker({source,bytes,read,onSelect}:{sou
     }catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:'段落暂不可用')}
     finally{if(!controller.signal.aborted)setBusy(false)}
   }
-  return <details><summary>选择段落引用</summary>
+  return <details className="wb-paragraph-picker"><summary>选择段落引用</summary>
     <p>引用固定版本中的段落；代码块、表格和列表暂不支持。</p>
     {!page&&<button type="button" disabled={busy||job?.state==='failed'} onClick={()=>void load(offset)}>{busy?'正在准备…':job?'刷新段落状态':'准备段落'}</button>}
     {job&&(job.state==='queued'||job.state==='running')&&<p role="status">段落正在准备，可稍后刷新状态。</p>}

@@ -68,7 +68,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const changeOpen=(value:boolean)=>{setOpen(value);try{localStorage.setItem(`${layoutStorage}.navigation-open`,String(value))}catch{/* Keep live state. */}}
   const resize=(value:number)=>{const next=Math.round(Math.max(180,Math.min(360,value)));setWidth(next);try{localStorage.setItem(`${layoutStorage}.navigation-width`,String(next))}catch{/* Keep live width. */}}
   const close=()=>{changeOpen(false);toggleRef.current?.focus({preventScroll:true})}
-  const context=useMemo(()=>({enterprise,open,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open)}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open)}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog])
   return <WorkspaceNavigationContext.Provider value={context}>
     <div ref={shell} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`} as CSSProperties}>
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}

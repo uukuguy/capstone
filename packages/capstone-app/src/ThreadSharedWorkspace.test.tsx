@@ -74,14 +74,14 @@ it('restores conversation when the heading closes an expanded result view', asyn
   render(<ThreadFixtureApp fixtureId="idle-ieee39" presentation="workspace" />)
   await screen.findByRole('textbox', {name:'Thread 指令'})
   fireEvent.click(screen.getByRole('button', {name:'打开电气拓扑'}))
-  fireEvent.click(screen.getByRole('button', {name:'全屏'}))
+  fireEvent.click(screen.getByRole('button', {name:'右栏全屏'}))
   expect(document.querySelector('.is-resource-expanded')).toBeTruthy()
   expect(screen.queryByRole('button', {name:/业务能力与资源/})).toBeNull()
   fireEvent.click(screen.getByRole('button', {name:'收起电气拓扑'}))
   expect(document.querySelector('.is-resource-expanded')).toBeNull()
   expect(screen.getByRole('textbox', {name:'Thread 指令'})).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name:'打开电气拓扑'}))
-  expect(screen.getByRole('button', {name:'全屏'})).toBeTruthy()
+  expect(screen.getByRole('button', {name:'右栏全屏'})).toBeTruthy()
 })
 
 it('presents the full conversation in the workspace with an optional real model region', async () => {

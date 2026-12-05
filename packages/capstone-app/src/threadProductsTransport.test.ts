@@ -55,3 +55,28 @@ it('checks prepared Unicode row identities in host code point order',async()=>{
  const transport=new HttpThreadTransport('https://host.example','private-token',fetcher)
  expect((await transport.prepareResultRows(parent,'lines',[...row_ids].reverse(),['mw'])).row_ids).toEqual(row_ids)
 })
+
+it('posts bounded bundle request, extracts filename, and propagates HTTP errors', async () => {
+ const sampleRef = parseProductRef({schema:'capstone-product-ref/1',thread_id:'thr_one',product_id:'file_one',origin:'native_file',scope:'instruction',event_seq:1,revision:null,digest:'a'.repeat(64),work_id:null,attempt_id:'att_one',producer_attempt_id:null})
+ const fetcher = vi.fn<typeof fetch>()
+   .mockResolvedValueOnce(new Response(new Uint8Array([80, 75, 3, 4]), {
+     status: 200,
+     headers: {
+       'content-type': 'application/zip',
+       'content-disposition': 'attachment; filename="report-bundle.zip"',
+     },
+   }))
+   .mockResolvedValueOnce(Response.json({ detail: { code: 'bundle_size_exceeded' } }, { status: 422 }))
+ const transport = new HttpThreadTransport('https://host.example', 'private-token', fetcher)
+ const res = await transport.downloadProductsBundle('thr_one', [sampleRef], 'report-bundle')
+ expect(fetcher).toHaveBeenCalledWith(
+   'https://host.example/api/v1/threads/thr_one/products/bundle',
+   expect.objectContaining({
+     method: 'POST',
+     body: JSON.stringify({ schema: 'capstone-product-bundle-request/1', refs: [sampleRef], bundle_name: 'report-bundle' }),
+   }),
+ )
+ expect(res.fileName).toBe('report-bundle.zip')
+ expect(res.blob.size).toBe(4)
+ await expect(transport.downloadProductsBundle('thr_one', [sampleRef])).rejects.toThrow(/422/)
+})

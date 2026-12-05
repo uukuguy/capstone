@@ -25,6 +25,8 @@ ORIGINS = {'native_file', 'task_delivery', 'domain_result', 'process_record'}
 MAX_CONTEXT_BYTES = 512 * 1024
 MAX_CONTEXT_PRODUCTS = 4
 MAX_PROFESSIONAL_CONTEXT_BYTES = 24 * 1024
+MAX_BUNDLE_FILES = 50
+MAX_BUNDLE_BYTES = 100 * 1024 * 1024
 REF_FIELDS = {'schema', 'thread_id', 'product_id', 'origin', 'scope', 'event_seq',
               'revision', 'digest', 'work_id', 'attempt_id', 'producer_attempt_id'}
 
@@ -420,6 +422,79 @@ def resolve_product(service, objects, thread_id, ref, *, executor=None, snapshot
             'content_base64': None if content is None else base64.b64encode(content).decode()}
 
 
+def _safe_zip_member_name(raw_name: str, used: set[str]) -> str:
+    from pathlib import PurePosixPath
+    base = PurePosixPath((raw_name or 'artifact').replace('\\', '/')).name
+    base = re.sub(r'[\x00-\x1f\x7f/\\]+', '_', base).strip('. ') or 'artifact'
+    candidate = base
+    if candidate in used:
+        stem, dot, ext = base.rpartition('.')
+        if not dot:
+            stem, ext = base, ''
+        counter = 2
+        while True:
+            suffix = f'.{ext}' if ext else ''
+            candidate = f'{stem} ({counter}){suffix}'
+            if candidate not in used:
+                break
+            counter += 1
+    used.add(candidate)
+    return candidate
+
+
+def _safe_bundle_filename(bundle_name: str | None) -> str:
+    from pathlib import PurePosixPath
+    if not isinstance(bundle_name, str) or not bundle_name.strip():
+        return 'capstone-products.zip'
+    stem = PurePosixPath(bundle_name.replace('\\', '/')).name
+    stem = re.sub(r'[^A-Za-z0-9._-]+', '-', stem).strip('.-')[:64] or 'capstone-products'
+    return stem if stem.lower().endswith('.zip') else f'{stem}.zip'
+
+
+def bundle_products(service, objects, thread_id: str, value: dict, *, executor=None) -> tuple[bytes, str]:
+    import io
+    import zipfile
+    if (not isinstance(value, dict) or value.get('schema') != 'capstone-product-bundle-request/1'
+            or not isinstance(value.get('refs'), list) or set(value) - {'schema', 'refs', 'bundle_name'}):
+        raise ValueError('invalid_bundle_request')
+    raw_refs = value['refs']
+    if not 1 <= len(raw_refs) <= MAX_BUNDLE_FILES:
+        raise ValueError('bundle_file_count_exceeded')
+    seen_ids: set[str] = set()
+    refs: list[dict] = []
+    for item in raw_refs:
+        ref = checked_ref(item)
+        if ref['thread_id'] != thread_id:
+            raise ValueError('cross_thread_product_reference')
+        if ref['origin'] not in {'native_file', 'task_delivery'}:
+            raise ValueError('unsupported_bundle_origin')
+        if ref['product_id'] in seen_ids:
+            continue
+        seen_ids.add(ref['product_id'])
+        refs.append(ref)
+    if not 1 <= len(refs) <= MAX_BUNDLE_FILES:
+        raise ValueError('bundle_file_count_exceeded')
+
+    snapshot = _snapshot(service, thread_id)
+    total_bytes = 0
+    used_names: set[str] = set()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, mode='w', compression=zipfile.ZIP_DEFLATED) as zf:
+        for ref in refs:
+            result = _read_product(service, objects, thread_id, ref, executor=executor, snapshot=snapshot)
+            content = result.get('content')
+            if content is None:
+                raise ValueError('bundle_content_unavailable')
+            total_bytes += len(content)
+            if total_bytes > MAX_BUNDLE_BYTES:
+                raise ValueError('bundle_size_exceeded')
+            entry = result['entry']
+            raw_name = entry['source'].get('file_name') if isinstance(entry['source'].get('file_name'), str) else entry['title']
+            member = _safe_zip_member_name(raw_name, used_names)
+            zf.writestr(member, content)
+    return buf.getvalue(), _safe_bundle_filename(value.get('bundle_name'))
+
+
 def freeze_product_selection(service, snapshot, payload, submission, *, connection=None):
     """Resolve only explicit selections before the existing Attempt transaction."""
     if 'context_product_refs' not in payload:
@@ -676,6 +751,37 @@ def register_product_routes(app, *, service, objects, executor_provider, authori
             raise HTTPException(422, 'product reference or content is unavailable') from None
         except OSError:
             raise HTTPException(410, 'product content is unavailable') from None
+
+    @app.post('/api/v1/threads/{thread_id}/products/bundle')
+    async def download_bundle(thread_id: str, request: Request):
+        authorize(request)
+        try:
+            body = await request.body()
+            require_capacity('control_document_bytes', len(body), phase='product.bundle.request')
+            if len(body) > limits.control_document_bytes:
+                raise ValueError('bundle_request_too_large')
+            payload = json.loads(body)
+            from starlette.concurrency import run_in_threadpool
+            archive_bytes, file_name = await run_in_threadpool(
+                bundle_products, service, objects, thread_id, payload, executor=executor_provider()
+            )
+            return Response(
+                archive_bytes,
+                media_type='application/zip',
+                headers={
+                    'Content-Disposition': f'attachment; filename="{file_name}"',
+                    'Cache-Control': 'private, no-store',
+                    'X-Content-Type-Options': 'nosniff',
+                },
+            )
+        except ThreadNotFound:
+            raise HTTPException(404, 'thread not found') from None
+        except CapacityExceeded:
+            raise
+        except (ValueError, TypeError, KeyError, ThreadProtocolError) as error:
+            raise HTTPException(422, {'code': str(error) or 'invalid_bundle_request'}) from None
+        except OSError:
+            raise HTTPException(410, {'code': 'bundle_content_unavailable'}) from None
 
 
 def resolve_row_request(service, objects, thread_id, value, *, page=False):

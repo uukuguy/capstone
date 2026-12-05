@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { AppBrand, PageHeader, WorkspaceBuildStatus } from './AppHeader'
-import { Maximize2, Minimize2, RotateCcw, X, Menu, PanelRight } from 'lucide-react'
+import { Menu, PanelRight, X } from 'lucide-react'
 import WorkspaceProducts, { type WorkspaceProductView } from './WorkspaceProducts'
+import WorkspaceLayoutPresets, { detectActiveLayoutPreset, LAYOUT_PRESETS, type LayoutPresetId } from './WorkspaceLayoutPresets'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import {readWorkspacePanels,saveWorkspacePanels} from './workspaceEntry'
 import {useSessionViewState,useSessionReadingPositions} from './workspaceSessionCache'
@@ -74,6 +75,20 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
   },[ready,loading,resourcePanelOpen])
   const resourceToggle = useRef<HTMLButtonElement>(null)
   const closeResource = () => { setExpanded(false); onResourcePanelOpenChange?.(false); (resourceToggleRef?.current || resourceToggle.current)?.focus() }
+  const currentNavOpen = sharedNavigation ? sharedNavigation.open : navigationOpen
+  const setNavOpen = sharedNavigation?.setOpen ?? setNavigationOpen
+  const activePreset = detectActiveLayoutPreset({ expanded, share, navigationOpen: currentNavOpen })
+  const applyLayoutPreset = (presetId: LayoutPresetId) => {
+    const preset = LAYOUT_PRESETS.find(item => item.id === presetId)
+    if (!preset) return
+    if (preset.id === 'fullscreen') {
+      setExpanded(value => !value)
+      return
+    }
+    setExpanded(false)
+    if (preset.share !== undefined) resize(preset.share)
+    if (preset.navOpen !== undefined) setNavOpen(preset.navOpen)
+  }
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
     {!expanded && workspaceActions}
@@ -100,8 +115,7 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closeResource() } }}>
         <ResourceFullscreenContext.Provider value={expanded}><WorkspaceProducts views={resourceViews || [{id:'resource',label:resourceLabel,content:resourcePanel}]} selectedId={selectedResourceView} onSelect={onResourceViewChange}
           actions={<>
-            <button type="button" className="workspace-product-icon thread-resource-expand" aria-label="恢复默认比例" title="恢复默认比例" onClick={()=>resize(defaultShare)}><RotateCcw aria-hidden="true" /></button>
-            <button type="button" className="workspace-product-icon thread-resource-expand" aria-label={expanded ? '恢复左右布局' : '全屏'} title={expanded ? '恢复左右布局' : '全屏'} onClick={()=>setExpanded(value=>!value)}>{expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}</button>
+            <WorkspaceLayoutPresets activePreset={activePreset} onSelectPreset={applyLayoutPreset} />
             <button type="button" className="workspace-product-icon" aria-label={`关闭${resourceLabel}`} title={`关闭${resourceLabel}`} onClick={closeResource}><X aria-hidden="true" /></button>
           </>} /></ResourceFullscreenContext.Provider>
       </aside>}

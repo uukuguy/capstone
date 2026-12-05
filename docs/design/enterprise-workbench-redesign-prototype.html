@@ -1,0 +1,2028 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Capstone · 企业工作台全界面统一设计原型（Wave 1–4）</title>
+<style>
+:root {
+  --nav-bg: #1e2d26;
+  --nav-surface: #273a31;
+  --nav-hover: #30473c;
+  --nav-active: #365245;
+  --nav-line: #344a3f;
+  --nav-ink: #e5ece6;
+  --nav-muted: #a7b8ae;
+
+  --wb-ink: #1f332b;
+  --wb-ink-strong: #15251e;
+  --wb-muted: #55645c;
+  --wb-paper: #f4f3ed;
+  --wb-canvas: #f6f5ef;
+  --wb-surface: #fffef9;
+  --wb-line: #d6dcd0;
+  --wb-line-soft: #e4e8de;
+  --wb-emerald: #245b47;
+  --wb-emerald-deep: #1d392d;
+  --wb-emerald-soft: #eaf1ec;
+  --wb-slate: #345678;
+  --wb-slate-soft: #eaf0f7;
+  --wb-brass: #8a6220;
+  --wb-brass-soft: #f5efe2;
+  --wb-danger: #9e3628;
+  --wb-danger-soft: #fbeee9;
+  --wb-focus: #9a712e;
+  --wb-font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --wb-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--wb-paper);
+  color: var(--wb-ink);
+  font-family: var(--wb-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--wb-focus);
+  outline-offset: 2px;
+}
+
+/* Prototype Control Bar */
+.proto-shell { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.proto-bar {
+  flex: none;
+  min-height: 46px;
+  padding: 6px 14px;
+  background: #15201b;
+  color: #e6ece4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #2b3c34;
+  font-size: 12px;
+}
+.proto-brand { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.proto-brand strong { font-weight: 600; color: #fffef9; letter-spacing: 0.4px; }
+.proto-pill {
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255,254,249,0.1);
+  border: 1px solid rgba(255,254,249,0.18);
+  color: #d6e2d8;
+}
+.proto-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.proto-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.proto-sep { width: 1px; height: 16px; background: rgba(255,254,249,0.16); margin: 0 3px; }
+.proto-btn {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255,254,249,0.18);
+  background: rgba(255,254,249,0.06);
+  color: #e6ece4;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.proto-btn:hover { background: rgba(255,254,249,0.14); }
+.proto-btn[aria-pressed="true"] { background: #fffef9; color: #15201b; border-color: #fffef9; font-weight: 600; }
+.proto-btn.is-accent { border-color: rgba(165,212,184,0.4); background: rgba(46,108,82,0.42); }
+
+/* Global 3-Pane Application Grid */
+.app-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) 460px;
+  background: var(--wb-paper);
+  overflow: hidden;
+}
+.app-grid.is-nav-collapsed { grid-template-columns: minmax(0, 1fr) 460px; }
+.app-grid.is-nav-collapsed .left-nav { display: none; }
+.app-grid.mode-medium { grid-template-columns: 224px minmax(0, 1fr) 720px; }
+.app-grid.mode-medium.is-nav-collapsed { grid-template-columns: minmax(0, 1fr) 720px; }
+.app-grid.mode-split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.app-grid.mode-split .left-nav { display: none; }
+.app-grid.mode-wide-right { grid-template-columns: minmax(0, 40fr) minmax(0, 60fr); }
+.app-grid.mode-wide-right .left-nav { display: none; }
+.app-grid.mode-fullscreen { grid-template-columns: minmax(0, 1fr); }
+.app-grid.mode-fullscreen .left-nav,
+.app-grid.mode-fullscreen .center-pane { display: none; }
+.app-grid.mode-mobile {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  background: #e3e5dd;
+}
+.app-grid.mode-mobile .left-nav,
+.app-grid.mode-mobile .center-pane { display: none; }
+.app-grid.mode-mobile .layout-preset-split-btn { display: none; }
+.app-grid.mode-mobile .right-panel {
+  width: 390px;
+  max-width: 100%;
+  border-left: 1px solid var(--wb-line);
+  border-right: 1px solid var(--wb-line);
+  box-shadow: 0 12px 32px rgba(20, 36, 28, 0.14);
+}
+
+/* Region 1: Left Deep Pine Sidebar */
+.left-nav {
+  background: var(--nav-bg);
+  color: var(--nav-ink);
+  border-right: 1px solid var(--nav-line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.nav-brand-bar {
+  flex: none;
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid var(--nav-line);
+  display: grid;
+  gap: 8px;
+}
+.nav-brand-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.nav-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: #b8dac4;
+}
+.nav-lamp i { width: 7px; height: 7px; border-radius: 50%; background: #52c48c; display: inline-block; }
+.ws-switcher { position: relative; }
+.ws-switch-btn {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--nav-line);
+  background: var(--nav-surface);
+  color: var(--nav-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  font-size: 12px;
+}
+.ws-switch-btn:hover { background: var(--nav-hover); }
+.ws-switch-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #fffef9;
+  color: var(--wb-ink);
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  box-shadow: 0 12px 28px rgba(15, 28, 22, 0.25);
+  padding: 6px;
+  display: grid;
+  gap: 3px;
+}
+.ws-opt {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: 5px;
+  text-align: left;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.ws-opt:hover { background: var(--wb-emerald-soft); }
+.ws-opt[aria-selected="true"] { background: var(--wb-emerald-soft); color: var(--wb-emerald-deep); font-weight: 600; }
+
+.nav-controls {
+  flex: none;
+  padding: 8px 10px;
+  display: grid;
+  gap: 7px;
+  border-bottom: 1px solid var(--nav-line);
+}
+.nav-search-row { display: flex; gap: 5px; align-items: center; }
+.nav-search-wrap { position: relative; flex: 1; min-width: 0; }
+.nav-search-wrap svg { position: absolute; left: 8px; top: 8px; color: var(--nav-muted); pointer-events: none; }
+.nav-search {
+  width: 100%;
+  height: 29px;
+  padding: 0 8px 0 26px;
+  border-radius: 6px;
+  border: 1px solid var(--nav-line);
+  background: var(--nav-surface);
+  color: var(--nav-ink);
+  font-size: 11.5px;
+}
+.nav-search::placeholder { color: var(--nav-muted); }
+.nav-k-btn {
+  height: 29px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--nav-line);
+  background: var(--nav-surface);
+  color: var(--nav-muted);
+  font-size: 10.5px;
+  font-family: var(--wb-font-mono);
+  white-space: nowrap;
+}
+.nav-k-btn:hover { background: var(--nav-hover); color: #fff; }
+.nav-filter-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+.nav-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nav-muted);
+  font-size: 11px;
+}
+.nav-pill:hover { background: var(--nav-hover); color: var(--nav-ink); }
+.nav-pill[aria-pressed="true"] { background: var(--nav-active); border-color: #4f7361; color: #fff; font-weight: 600; }
+
+.nav-sessions {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: grid;
+  align-content: start;
+  gap: 3px;
+}
+.nav-sec-label {
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--nav-muted);
+  padding: 6px 6px 2px;
+  text-transform: uppercase;
+}
+.nav-session-btn {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--nav-ink);
+  text-align: left;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+.nav-session-btn:hover { background: var(--nav-hover); }
+.nav-session-btn[aria-current="page"] { background: var(--nav-active); border-color: #517663; color: #fff; }
+.nav-session-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nav-session-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.nav-session-sub { display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--nav-muted); }
+.dot-run { width: 7px; height: 7px; border-radius: 50%; background: #52c48c; flex: none; box-shadow: 0 0 0 2px rgba(82,196,140,0.24); }
+.dot-wait { width: 7px; height: 7px; border-radius: 50%; background: #dfb059; flex: none; }
+.nav-tag {
+  font-size: 9.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255,254,249,0.1);
+  color: #d6e4da;
+}
+.nav-footer {
+  flex: none;
+  padding: 8px 10px;
+  border-top: 1px solid var(--nav-line);
+  background: #192620;
+  display: grid;
+  gap: 6px;
+  font-size: 11px;
+}
+.nav-foot-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.nav-icon-sm {
+  border: 1px solid var(--nav-line);
+  background: var(--nav-surface);
+  color: var(--nav-muted);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nav-icon-sm:hover { color: #fff; background: var(--nav-hover); }
+
+/* Region 2: Center Conversation Pane + Decluttered 3-Layer Composer */
+.center-pane {
+  background: #fbfaf5;
+  border-right: 1px solid var(--wb-line);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.center-topbar {
+  flex: none;
+  min-height: 46px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--wb-line-soft);
+  background: #fdfdf9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.center-title-wrap { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.center-title-wrap h1 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--wb-ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Unified Warm Paper Status Banner */
+.ws-status-banner {
+  flex: none;
+  margin: 10px 18px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #dfd3b4;
+  background: #fcf8ee;
+  color: #5c4314;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.chat-msg {
+  max-width: 660px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.chat-msg.is-user { background: #ecece3; border-left: 3px solid #7f9a83; }
+.chat-msg.is-assistant {
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line-soft);
+  box-shadow: 0 2px 8px rgba(24, 38, 30, 0.04);
+}
+.inline-trace-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: #f3f6f1;
+  border: 1px solid var(--wb-line-soft);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.chat-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+/* 3-Layer Decluttered Composer */
+.composer-3layer {
+  flex: none;
+  padding: 8px 18px 14px;
+  border-top: 1px solid var(--wb-line-soft);
+  background: var(--wb-paper);
+  display: grid;
+  gap: 6px;
+}
+.composer-layer-chips {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.composer-chip-list { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
+.composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edf6f1;
+  color: #315648;
+  border: 1px solid #cbded5;
+  max-width: 100%;
+}
+.composer-chip.is-file { background: #f2f6fa; color: #395572; border-color: #c9d8e7; }
+.composer-chip button { border: 0; background: transparent; padding: 0 2px; font-weight: 700; color: inherit; cursor: pointer; }
+.composer-ghost-link {
+  border: 0;
+  background: transparent;
+  color: #5b7870;
+  padding: 2px 6px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer-ghost-link:hover, .composer-ghost-link:focus-visible { color: #245b47; background: #eef4f0; }
+
+/* Unified white card mirroring .capstone-composer-root in styles-light.css */
+.composer-card {
+  position: relative;
+  border: 1px solid #dde1d9;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 9px rgba(49, 86, 72, 0.045);
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.composer-card:focus-within {
+  border-color: #63aa98;
+  box-shadow: 0 0 0 3px rgba(76, 168, 143, 0.1);
+}
+.composer-card textarea {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  padding: 9px 12px 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-height: 40px;
+  max-height: 120px;
+  color: #22352e;
+  outline: none;
+}
+.composer-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 8px 6px;
+  min-height: 32px;
+  flex-wrap: wrap;
+}
+.composer-tools-left { display: inline-flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: wrap; }
+.composer-tools-right { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.composer-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #78938b;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer-ghost-btn svg { width: 14px; height: 14px; flex: none; }
+.composer-ghost-btn:hover, .composer-ghost-btn:focus-visible { color: #245b47; background: #f2f6f3; }
+.composer-ghost-select-wrap { padding-right: 2px; }
+.composer-ghost-select {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  padding: 0 2px;
+  cursor: pointer;
+  outline: none;
+  font-family: inherit;
+}
+.composer-model-label {
+  font-family: var(--wb-font-mono);
+  font-size: 10.5px;
+}
+.composer-plan-ghost {
+  border: 0;
+  background: transparent;
+  color: #5d7870;
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.composer-plan-ghost:hover, .composer-plan-ghost:focus-visible { color: #245b47; background: #f2f6f3; }
+.composer-plan-dot { width: 6px; height: 6px; border-radius: 50%; background: #2d8a64; flex: none; }
+.composer-token-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 0 7px;
+  border: 1px solid #dce9e3;
+  border-radius: 999px;
+  background: #fbfdfc;
+  color: #5b7870;
+  font-family: var(--wb-font-mono);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.composer-token-pill:hover, .composer-token-pill:focus-visible {
+  border-color: #9dc5b7;
+  color: #245b47;
+  background: #eff7f3;
+}
+.composer-send-circle {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #245b47;
+  color: #fff;
+  cursor: pointer;
+  flex: none;
+}
+.composer-send-circle:hover { filter: brightness(0.93); }
+
+/* Region 3: Right Workbench Panel */
+.right-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--wb-paper);
+  overflow: hidden;
+  position: relative;
+}
+.panel-tabbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 46px;
+  padding: 0 10px;
+  background: #fdfdf9;
+  border-bottom: 1px solid var(--wb-line);
+}
+.panel-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.panel-tabs::-webkit-scrollbar { display: none; }
+.panel-tab {
+  min-height: 44px;
+  padding: 0 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--wb-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.panel-tab:hover { color: var(--wb-ink-strong); }
+.panel-tab[aria-selected="true"] { color: var(--wb-emerald); border-bottom-color: var(--wb-emerald); font-weight: 600; }
+.panel-tab[data-tab="debug"][aria-selected="true"] { color: var(--wb-brass); border-bottom-color: var(--wb-brass); }
+.panel-tab-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--wb-emerald-soft);
+  color: var(--wb-emerald-deep);
+  font-variant-numeric: tabular-nums;
+}
+.layout-preset-group {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: #eef1ea;
+  border: 1px solid var(--wb-line);
+}
+.layout-preset-btn {
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--wb-muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.layout-preset-btn:hover { color: var(--wb-ink-strong); }
+.layout-preset-btn[aria-pressed="true"] {
+  background: var(--wb-surface);
+  color: var(--wb-emerald-deep);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(21,37,30,0.08);
+}
+
+/* Shared Workbench Shell (@container responsive) */
+.wb-root {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-canvas);
+  container-type: inline-size;
+  container-name: workbench-pane;
+  position: relative;
+  overflow: hidden;
+}
+.wb-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: rgba(255, 254, 249, 0.96);
+  border-bottom: 1px solid var(--wb-line-soft);
+  z-index: 10;
+}
+.wb-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+.wb-rail {
+  flex: none;
+  width: 248px;
+  background: var(--wb-surface);
+  border-right: 1px solid var(--wb-line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.wb-rail-head { flex: none; padding: 10px 10px 8px; border-bottom: 1px solid var(--wb-line-soft); display: grid; gap: 7px; }
+.wb-rail-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
+.wb-rail-foot {
+  flex: none;
+  padding: 8px 10px;
+  border-top: 1px solid var(--wb-line-soft);
+  background: #f9faf5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.narrow-picker-wrap { display: none; position: relative; flex: none; }
+.narrow-picker-trigger {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--wb-line);
+  background: #f3f6f1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-size: 12px;
+}
+.narrow-picker-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  max-height: min(62dvh, 420px);
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-line);
+  box-shadow: 0 14px 28px rgba(21, 37, 30, 0.16);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@container workbench-pane (max-width: 639px) {
+  .wb-rail { display: none; }
+  .rail-toggle-btn { display: none !important; }
+  .narrow-picker-wrap { display: block; }
+  .wb-body { flex-direction: column; }
+  .wb-doc-btn span.btn-label { display: none; }
+  .wb-doc-btn { padding: 5px 8px !important; }
+  .wb-inspector {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto !important;
+    max-height: 58%;
+    border: 1px solid var(--wb-line) !important;
+    border-radius: 12px;
+    background: rgba(255, 254, 249, 0.96) !important;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 32px rgba(21, 37, 30, 0.18);
+    z-index: 25;
+  }
+  .wb-stage.has-drawer-open { scroll-padding-bottom: 240px; padding-bottom: 220px; }
+}
+@container workbench-pane (min-width: 640px) and (max-width: 959px) {
+  .wb-rail { width: 224px; }
+  .wb-inspector {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 320px;
+    box-shadow: -8px 0 24px rgba(21, 37, 30, 0.12);
+    z-index: 25;
+  }
+}
+@container workbench-pane (min-width: 960px) {
+  .wb-inspector { position: static; width: 320px; flex: none; }
+}
+
+.wb-stage-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.wb-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px;
+}
+.wb-stage > * { min-width: 0; max-width: 100%; }
+.wb-stage > * > * { min-width: 0; }
+
+.wb-inspector {
+  background: var(--wb-surface);
+  border-left: 1px solid var(--wb-line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.wb-inspector-head {
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--wb-line-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wb-inspector-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--wb-line-soft);
+  background: #fafaf4;
+}
+.wb-inspector-tab {
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--wb-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.wb-inspector-tab[aria-selected="true"] { color: var(--wb-emerald); border-bottom-color: var(--wb-emerald); font-weight: 600; }
+.wb-inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  font-size: 12px;
+  line-height: 1.58;
+}
+
+/* Shared Controls */
+.wb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--wb-line);
+  background: var(--wb-surface);
+  color: var(--wb-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.wb-btn:hover { background: var(--wb-emerald-soft); border-color: #b7cbbd; }
+.wb-btn.is-primary { background: var(--wb-emerald); border-color: var(--wb-emerald); color: #fffef9; }
+.wb-btn.is-primary:hover { background: var(--wb-emerald-deep); }
+.wb-btn[aria-pressed="true"]:not(.is-primary) { background: var(--wb-emerald-soft); border-color: var(--wb-emerald); color: var(--wb-emerald-deep); }
+.wb-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+.icon-btn {
+  width: 29px;
+  height: 29px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.icon-btn:hover { background: var(--wb-emerald-soft); color: var(--wb-ink-strong); }
+.wb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--wb-emerald-soft);
+  color: var(--wb-emerald-deep);
+}
+.wb-badge.is-slate { background: var(--wb-slate-soft); color: var(--wb-slate); }
+.wb-badge.is-brass { background: var(--wb-brass-soft); color: var(--wb-brass); }
+.wb-badge.is-danger { background: var(--wb-danger-soft); color: var(--wb-danger); }
+.wb-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+.wb-pill-btn {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--wb-line);
+  background: var(--wb-surface);
+  color: var(--wb-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.wb-pill-btn[aria-pressed="true"] { background: var(--wb-emerald); border-color: var(--wb-emerald); color: #fffef9; font-weight: 600; }
+.wb-search-wrap { position: relative; display: flex; align-items: center; }
+.wb-search-icon { position: absolute; left: 8px; color: var(--wb-muted); pointer-events: none; }
+.wb-search {
+  width: 100%;
+  height: 29px;
+  padding: 0 8px 0 26px;
+  border: 1px solid var(--wb-line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 11.5px;
+}
+.card {
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 7px;
+}
+.card-title { font-size: 12px; font-weight: 600; color: var(--wb-ink-strong); display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+
+/* Products Styles */
+.prod-group { margin-bottom: 10px; }
+.prod-group-title { display: flex; justify-content: space-between; padding: 4px 6px; font-size: 11px; font-weight: 600; color: var(--wb-muted); border-bottom: 1px solid var(--wb-line-soft); margin-bottom: 4px; }
+.prod-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  margin-bottom: 2px;
+}
+.prod-item:hover { background: #eef3ee; }
+.prod-item[aria-selected="true"] { background: var(--wb-emerald-soft); border-color: #b9d0c2; box-shadow: inset 3px 0 0 var(--wb-emerald); }
+.prod-item-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.prod-item-title { font-size: 12px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prod-item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 10.5px; color: var(--wb-muted); font-variant-numeric: tabular-nums; }
+.doc-head {
+  flex: none;
+  padding: 8px 12px;
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.doc-head-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 180px; }
+.doc-head-title { margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-head-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.paper-prose {
+  max-width: 72ch;
+  margin: 0 auto;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line-soft);
+  border-radius: 8px;
+  padding: 18px 22px;
+  font-size: 13px;
+  line-height: 1.72;
+}
+.paper-prose h1 { margin-top: 0; font-size: 17px; }
+.paper-prose h2 { font-size: 14.5px; margin-top: 16px; border-bottom: 1px solid var(--wb-line-soft); padding-bottom: 4px; }
+.toc-box { background: #f5f7f2; border: 1px solid var(--wb-line-soft); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; }
+.toc-links { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 5px; }
+.toc-links button { border: 0; background: transparent; padding: 0; color: var(--wb-emerald); text-decoration: underline; font-size: 11.5px; }
+.html-table-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-surface); }
+.html-table-scroll table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.html-table-scroll th, .html-table-scroll td { padding: 8px 11px; border-bottom: 1px solid var(--wb-line-soft); text-align: left; white-space: nowrap; }
+.html-table-scroll th { background: #f2f5ef; font-weight: 600; }
+.diff-line { font-family: var(--wb-font-mono); font-size: 11.5px; padding: 3px 8px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-line.is-add { background: #e6f4ea; color: #164b2a; }
+.diff-line.is-del { background: #fbeee9; color: #8c281c; text-decoration: line-through; }
+.diff-line.is-ctx { color: var(--wb-muted); }
+.coverage-track { height: 6px; border-radius: 999px; background: #e3e8df; overflow: hidden; }
+.coverage-fill { height: 100%; background: var(--wb-emerald); }
+
+/* Context Styles */
+.seg-switch { display: inline-flex; padding: 2px; border-radius: 7px; background: #eaece4; border: 1px solid var(--wb-line); }
+.seg-btn { padding: 4px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted); font-size: 12px; font-weight: 500; }
+.seg-btn[aria-selected="true"] { background: var(--wb-surface); color: var(--wb-emerald-deep); font-weight: 600; box-shadow: 0 1px 3px rgba(21,37,30,0.08); }
+.kpi-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.kpi-card { background: var(--wb-surface); border: 1px solid var(--wb-line); border-radius: 8px; padding: 9px 11px; display: grid; gap: 3px; }
+.kpi-card small { font-size: 11px; color: var(--wb-muted); }
+.kpi-card strong { font-size: 17px; font-variant-numeric: tabular-nums; color: var(--wb-ink-strong); }
+.timeline-scroll { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; padding: 8px 6px 4px; background: var(--wb-surface); border: 1px solid var(--wb-line); border-radius: 8px; }
+.timeline-bars { display: flex; align-items: flex-end; gap: 6px; min-width: max-content; height: 84px; padding: 4px 4px 0; }
+.tl-bar-btn { width: 25px; height: 100%; border: 1px solid transparent; border-radius: 5px; background: transparent; padding: 3px 3px 2px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; }
+.tl-bar-btn[aria-pressed="true"] { background: var(--wb-emerald-soft); border-color: var(--wb-emerald); }
+.tl-bar-fill { width: 100%; border-radius: 3px 3px 1px 1px; background: var(--wb-emerald); }
+.tl-bar-fill.is-estimate { background: repeating-linear-gradient(45deg, #345678, #345678 3px, #6889aa 3px, #6889aa 6px); }
+.tl-bar-fill.is-failed { background: var(--wb-danger); border: 1px dashed #691b10; }
+.tl-bar-num { font-size: 9.5px; color: var(--wb-muted); }
+.tl-compaction-pin { align-self: stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0 5px; border: 1px dashed var(--wb-brass); border-radius: 6px; background: var(--wb-brass-soft); color: var(--wb-brass); font-size: 10px; }
+.tl-compaction-pin[aria-pressed="true"] { border-style: solid; background: #eddcb9; font-weight: 600; }
+.comp-bar { display: flex; height: 14px; border-radius: 6px; overflow: hidden; gap: 2px; margin: 4px 0; }
+.comp-seg { border: 0; padding: 0; min-width: 6px; }
+.entry-row { background: var(--wb-surface); border: 1px solid var(--wb-line-soft); border-radius: 7px; overflow: hidden; }
+.entry-row-btn { width: 100%; border: 0; background: transparent; padding: 8px 10px; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 7px; text-align: left; }
+.entry-body-pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--wb-line-soft); background: #f9faf6; font-family: var(--wb-font-mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Wave 3 Task Plan Styles */
+.plan-step-card {
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+.plan-step-card.is-current { border-color: var(--wb-emerald); box-shadow: inset 3px 0 0 var(--wb-emerald); background: #f9fcfa; }
+.plan-step-card.is-blocked { border-color: #d6b685; background: #fdfaf2; }
+
+/* Wave 4 Grid Diagram Shell */
+.grid-canvas-box {
+  flex: 1;
+  min-height: 280px;
+  background-color: var(--wb-canvas);
+  background-image: radial-gradient(rgba(36, 91, 71, 0.14) 1px, transparent 1px);
+  background-size: 20px 20px;
+  border: 1px solid var(--wb-line);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+}
+.grid-breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 11.5px; }
+.grid-crumb { border: 0; background: transparent; padding: 2px 6px; border-radius: 4px; color: var(--wb-emerald); font-weight: 500; }
+.grid-crumb[aria-current="location"] { background: var(--wb-emerald-soft); color: var(--wb-ink-strong); font-weight: 600; }
+
+/* Wave 4 Quick Palette Modal */
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(18, 30, 24, 0.44);
+  backdrop-filter: blur(2px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 16px;
+}
+.palette-dialog {
+  width: min(560px, 100%);
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-line);
+  border-radius: 12px;
+  box-shadow: 0 24px 48px rgba(15, 28, 22, 0.28);
+  overflow: hidden;
+  display: grid;
+}
+.palette-input-row {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--wb-line-soft);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.palette-input-row input { flex: 1; border: 0; background: transparent; font-size: 13.5px; outline: none; }
+.palette-list { max-height: 320px; overflow-y: auto; padding: 8px; display: grid; gap: 3px; }
+.palette-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  font-size: 12.5px;
+}
+.palette-item:hover { background: var(--wb-emerald-soft); }
+
+.history-banner { flex: none; padding: 6px 12px; font-size: 11px; color: var(--wb-muted); border-top: 1px solid var(--wb-line-soft); background: #fafaf4; }
+.toast-msg { position: fixed; bottom: 18px; right: 18px; z-index: 90; padding: 9px 14px; border-radius: 8px; background: #1c2923; color: #fffef9; font-size: 12px; box-shadow: 0 8px 24px rgba(15,28,22,0.25); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="proto-shell">
+  <header class="proto-bar" aria-label="原型控制栏">
+    <div class="proto-brand">
+      <strong>CAPSTONE</strong>
+      <span class="proto-pill">企业工作台全界面统一设计原型 · Wave 1–4</span>
+    </div>
+    <div class="proto-controls">
+      <div class="proto-group" role="group" aria-label="视口布局">
+        <button type="button" class="proto-btn" data-mode="desktop" aria-pressed="true">完整三栏 (1440px)</button>
+        <button type="button" class="proto-btn" data-mode="split" aria-pressed="false">对半两栏 (50/50)</button>
+        <button type="button" class="proto-btn" data-mode="wide-right" aria-pressed="false">中宽右栏 (60%)</button>
+        <button type="button" class="proto-btn" data-mode="medium" aria-pressed="false">固定720px</button>
+        <button type="button" class="proto-btn" data-mode="fullscreen" aria-pressed="false">右栏全屏</button>
+        <button type="button" class="proto-btn" data-mode="mobile" aria-pressed="false">手机窄屏 (390px)</button>
+      </div>
+      <span class="proto-sep" aria-hidden="true"></span>
+      <div class="proto-group" role="group" aria-label="快速演示波次">
+        <button type="button" class="proto-btn is-accent" data-preset="w1-products">Wave1·成果</button>
+        <button type="button" class="proto-btn is-accent" data-preset="w2-context">Wave2·上下文</button>
+        <button type="button" class="proto-btn is-accent" data-preset="w3-plan">Wave3·任务计划</button>
+        <button type="button" class="proto-btn is-accent" data-preset="w4-grid">Wave4·电网图</button>
+        <button type="button" class="proto-btn" id="open-palette-btn">⌘K 快捷面板</button>
+        <button type="button" class="proto-btn" id="toggle-debug-btn" aria-pressed="false">激活 Debug</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-grid" id="app-grid">
+    <!-- Region 1: Left Deep Pine Sidebar (Wave 4) -->
+    <aside class="left-nav" aria-label="工作空间导航">
+      <div class="nav-brand-bar">
+        <div class="nav-brand-top">
+          <strong style="letter-spacing:0.6px;">CAPSTONE</strong>
+          <span class="nav-lamp"><i></i>外网可访问</span>
+        </div>
+        <div class="ws-switcher">
+          <button type="button" class="ws-switch-btn" id="ws-switch-trigger" aria-expanded="false">
+            <span style="min-width:0;display:grid;">
+              <span style="font-size:9.5px;color:var(--nav-muted);letter-spacing:0.8px;">WORKSPACE</span>
+              <strong id="ws-current-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">空间-f5643e66</strong>
+            </span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="ws-switch-popover" id="ws-switch-popover" hidden>
+            <button type="button" class="ws-opt" data-ws="空间-f5643e66" aria-selected="true"><span>空间-f5643e66</span><small>18 会话</small></button>
+            <button type="button" class="ws-opt" data-ws="enterprise" aria-selected="false"><span>enterprise · 默认</span><small>42 会话</small></button>
+            <button type="button" class="ws-opt" data-ws="三区调度分析" aria-selected="false"><span>三区调度分析</span><small>9 会话</small></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="nav-controls">
+        <div class="nav-search-row">
+          <div class="nav-search-wrap">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" class="nav-search" id="nav-session-search" placeholder="检索会话…" aria-label="检索会话">
+          </div>
+          <button type="button" class="nav-k-btn" id="nav-k-trigger" title="打开工作空间快捷面板 (⌘K)">⌘K</button>
+        </div>
+        <div class="nav-filter-pills" role="group" aria-label="会话筛选">
+          <button type="button" class="nav-pill" data-sfilter="all" aria-pressed="true">全部</button>
+          <button type="button" class="nav-pill" data-sfilter="running" aria-pressed="false">运行中 (2)</button>
+          <button type="button" class="nav-pill" data-sfilter="pinned" aria-pressed="false">置顶 (2)</button>
+        </div>
+      </div>
+
+      <div class="nav-sessions" id="nav-sessions-list" aria-label="会话列表"></div>
+
+      <!-- Compact 2-Tier Footer -->
+      <footer class="nav-footer">
+        <div class="nav-foot-row">
+          <span style="display:inline-flex;align-items:center;gap:5px;color:#cde4d5;">
+            <span class="dot-run"></span>三区试用 · 18007
+          </span>
+          <div style="display:flex;gap:4px;">
+            <button type="button" class="nav-icon-sm" onclick="showToast('已切换查看归档会话')">归档</button>
+            <button type="button" class="nav-icon-sm" onclick="showToast('打开会话清理抽屉')">清理</button>
+          </div>
+        </div>
+        <div class="nav-foot-row" style="color:var(--nav-muted);font-family:var(--wb-font-mono);font-size:10px;">
+          <span>local-dev · 27c92fca</span>
+          <span>5174</span>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- Region 2: Center Conversation + Decluttered 3-Layer Composer (Wave 3 & 4) -->
+    <main class="center-pane" aria-label="对话区">
+      <header class="center-topbar">
+        <div class="center-title-wrap">
+          <button type="button" class="icon-btn" id="nav-collapse-btn" title="折叠或展开左栏" aria-label="切换导航栏">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <h1 id="active-session-title">华北500kV主网断面N-1越限核对</h1>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="wb-badge">Goal · 执行中</span>
+          <button type="button" class="icon-btn" id="toggle-banner-btn" title="切换顶部统一状态横幅示例" aria-label="切换状态横幅">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Unified Status Banner (Wave 4) -->
+      <div class="ws-status-banner" id="ws-status-banner">
+        <span><strong>接管的持续目标</strong> · 目标第 3/5 步已保存部分制品，可随时暂停或查看计划进度。</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="wb-btn" id="banner-open-plan-btn">查看计划</button>
+          <button type="button" class="wb-btn" onclick="qs('#ws-status-banner').hidden=true">收起</button>
+        </div>
+      </div>
+
+      <div class="chat-scroll">
+        <div class="chat-msg is-user">
+          请核对三区试用网关最新断面目录与潮流计算结果，确认「青山500kV」及关联断面越限，输出分析报告与宽表附件，并对照初稿。
+        </div>
+        <div class="chat-msg is-assistant">
+          <div>已完成青山500kV变电站归属蒙东电网识别、25 条断面切片核对及报告 v2 发布。</div>
+          <div class="inline-trace-row">
+            <span>执行过程 · <strong>模型调用 #12</strong> · <code>42.3k / 128k</code> token（已触发压缩 1 次）</span>
+            <button type="button" class="wb-btn" id="chat-open-model-ctx">查看此请求上下文</button>
+          </div>
+          <div class="chat-chips">
+            <button type="button" class="wb-btn" onclick="state.prodSelectedId='p-md';switchTab('products')">华北断面越限分析报告.md (v2)</button>
+            <button type="button" class="wb-btn" onclick="state.prodSelectedId='p-html';switchTab('products')">断面越限全量明细表.html</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Decluttered 3-Layer Composer (Wave 3: Preserving Unified White Card + Ghost Small-Icon Toolbar) -->
+      <section class="composer-3layer" aria-label="输入区">
+        <!-- Layer 1: Conditional Active Context Chip Strip -->
+        <div class="composer-layer-chips" id="composer-chip-strip">
+          <div class="composer-chip-list">
+            <span class="composer-chip is-file">资料：断面台账_202612.csv <button type="button" aria-label="移除资料" onclick="this.parentElement.remove()">×</button></span>
+            <span class="composer-chip">引用：越限分析报告.md · v2 <button type="button" aria-label="移除引用" onclick="this.parentElement.remove()">×</button></span>
+          </div>
+          <button type="button" class="composer-ghost-link" id="composer-manage-ctx-btn" title="在右栏打开任务上下文管理资料与引用">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>管理上下文</span>
+          </button>
+        </div>
+
+        <!-- Layers 2 + 3: Unified White Card with Inside Ghost Icon Footer -->
+        <div class="composer-card">
+          <textarea id="composer-textarea" rows="2" placeholder="描述任务要求，或使用 /goal、/mission、/context…"></textarea>
+          <div class="composer-card-footer">
+            <div class="composer-tools-left">
+              <button type="button" class="composer-ghost-btn" aria-label="上传资料" title="上传资料" onclick="showToast('打开资料上传选择器')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <span class="composer-ghost-btn composer-ghost-select-wrap" title="选择执行模式">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>
+                <select class="composer-ghost-select" id="composer-mode-select" aria-label="执行模式">
+                  <option value="normal">普通</option>
+                  <option value="goal" selected>Goal</option>
+                  <option value="mission">Mission</option>
+                </select>
+              </span>
+              <button type="button" class="composer-ghost-btn" title="切换模型预设：Qwen3.6-35B" onclick="showToast('切换模型预设：Qwen3.6-35B')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
+                <span class="composer-model-label">Qwen3.6-35B</span>
+              </button>
+              <button type="button" class="composer-ghost-btn" aria-label="技能目录" title="已安装技能目录" onclick="showToast('打开已安装技能目录')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+              </button>
+              <button type="button" class="composer-ghost-btn" aria-label="设置与受管资源" title="设置与受管资源" onclick="showToast('打开设置与受管资源')">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+              </button>
+            </div>
+            <div class="composer-tools-right">
+              <button type="button" class="composer-plan-ghost" id="composer-plan-pill" title="查看 Goal / Mission 任务计划">
+                <i class="composer-plan-dot" aria-hidden="true"></i>
+                <span>3/5步</span>
+              </button>
+              <button type="button" class="composer-token-pill" id="composer-token-pill" title="直达模型请求 Token 与压缩观察">42.3k/128k · 33%</button>
+              <button type="button" class="composer-send-circle" aria-label="发送指令" title="发送指令" onclick="showToast('指令已提交至当前工作流')">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Region 3: Right Workbench Panel (Canonical 6-Tab Order) -->
+    <aside class="right-panel" aria-label="展示区">
+      <header class="panel-tabbar">
+        <div class="panel-tabs" role="tablist" aria-label="展示区页签" id="panel-tablist">
+          <button type="button" class="panel-tab" role="tab" data-tab="task-plan" aria-selected="false">任务计划</button>
+          <button type="button" class="panel-tab" role="tab" data-tab="gateway-map" aria-selected="false">数据导图</button>
+          <button type="button" class="panel-tab" role="tab" data-tab="context" aria-selected="false">上下文</button>
+          <button type="button" class="panel-tab" role="tab" data-tab="products" aria-selected="true">成果 <span class="panel-tab-badge">7</span></button>
+          <button type="button" class="panel-tab" role="tab" data-tab="grid-source" aria-selected="false">电网图</button>
+          <button type="button" class="panel-tab" role="tab" data-tab="debug" aria-selected="false" hidden>Debug</button>
+        </div>
+        <div class="layout-preset-group" role="group" aria-label="一键布局预设">
+          <button type="button" class="layout-preset-btn layout-preset-split-btn" data-layout-preset="desktop" aria-pressed="true" title="完整三栏（左栏+对话+右栏）">三栏</button>
+          <button type="button" class="layout-preset-btn layout-preset-split-btn" data-layout-preset="split" aria-pressed="false" title="对半两栏（50/50 平分）">对半</button>
+          <button type="button" class="layout-preset-btn layout-preset-split-btn" data-layout-preset="wide-right" aria-pressed="false" title="中宽右栏（40/60 宽表图谱）">宽右</button>
+          <button type="button" class="layout-preset-btn" data-layout-preset="fullscreen" aria-pressed="false" title="右栏全屏">全屏</button>
+        </div>
+        <button type="button" class="icon-btn" id="btn-fullscreen-toggle" title="切换全屏/侧栏" aria-label="切换全屏" hidden>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+      </header>
+
+      <!-- Tab: Wave 3 Task Plan Workbench -->
+      <div class="wb-root" id="tab-task-plan" role="tabpanel" hidden>
+        <header class="wb-topbar">
+          <div class="seg-switch" role="tablist" aria-label="计划视图切换">
+            <button type="button" class="seg-btn" role="tab" data-plan-kind="goal" aria-selected="true">Goal 持续目标</button>
+            <button type="button" class="seg-btn" role="tab" data-plan-kind="mission" aria-selected="false">Mission 多任务协同</button>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="wb-btn" onclick="showToast('已请求暂停当前计划')">暂停</button>
+            <button type="button" class="wb-btn is-primary" onclick="showToast('已触发恢复/复盘检查')">继续执行</button>
+          </div>
+        </header>
+        <div class="wb-body">
+          <div class="wb-stage-col">
+            <main class="wb-stage" id="plan-stage" aria-label="任务计划详情"></main>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Gateway Map Anchor -->
+      <div class="wb-root" id="tab-gateway-map" role="tabpanel" hidden>
+        <div class="wb-stage">
+          <div class="paper-prose">
+            <h1>数据导图（已有标杆页签）</h1>
+            <p>保留现有 <code>GatewayMap.tsx</code> 双维聚焦脑图与 <code>gateway-directory-facts/1</code> 契约。</p>
+            <p><a href="gateway-mindmap-prototype.html" target="_blank" style="color:var(--wb-emerald);font-weight:600;">打开独立数据导图交互原型 ↗</a></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: Wave 2 Context Dual-Lens Workbench -->
+      <div class="wb-root" id="tab-context" role="tabpanel" hidden>
+        <header class="wb-topbar">
+          <div class="seg-switch" role="tablist" aria-label="上下文视角">
+            <button type="button" class="seg-btn" role="tab" data-clens="task" aria-selected="true">任务上下文</button>
+            <button type="button" class="seg-btn" role="tab" data-clens="model" aria-selected="false">模型请求</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <select aria-label="按指令筛选" style="height:28px;border:1px solid var(--wb-line);border-radius:6px;background:#fff;padding:0 7px;font-size:11.5px;max-width:170px;">
+              <option>全部指令 (3 轮)</option>
+              <option>本轮：华北500kV断面分析</option>
+            </select>
+            <button type="button" class="wb-btn" onclick="showToast('已定位对话区对应指令')">定位指令</button>
+          </div>
+        </header>
+        <div class="wb-body">
+          <div class="wb-stage-col"><main class="wb-stage" id="ctx-stage" aria-label="上下文工作区"></main></div>
+        </div>
+      </div>
+
+      <!-- Tab: Wave 1 Products Workbench -->
+      <div class="wb-root" id="tab-products" role="tabpanel">
+        <div class="narrow-picker-wrap">
+          <button type="button" class="narrow-picker-trigger" id="prod-narrow-trigger" aria-expanded="false">
+            <span id="prod-narrow-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">选择产物 · 华北断面越限分析报告.md</span>
+            <span class="wb-badge" id="prod-narrow-count">7 项</span>
+          </button>
+          <div class="narrow-picker-popover" id="prod-narrow-popover" hidden>
+            <div class="wb-rail-head" style="font-size:11px;color:var(--wb-muted);">点击任意条目后自动收起列表</div>
+            <div class="wb-rail-scroll" id="prod-narrow-list"></div>
+          </div>
+        </div>
+        <header class="doc-head">
+          <div class="doc-head-left">
+            <button type="button" class="icon-btn rail-toggle-btn" id="prod-rail-toggle" title="折叠或展开左侧目录栏" aria-pressed="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            </button>
+            <h2 class="doc-head-title" id="prod-doc-title">华北断面越限分析报告.md</h2>
+            <span class="wb-badge" id="prod-doc-meta">MD · 48 KB · v2 · 已采用</span>
+          </div>
+          <div class="doc-head-actions">
+            <button type="button" class="wb-btn wb-doc-btn" id="prod-ref-btn" title="引用到下一轮" aria-label="引用到下一轮">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+              <span class="btn-label">引用</span>
+            </button>
+            <button type="button" class="wb-btn wb-doc-btn" id="prod-dl-btn" title="流式下载" aria-label="流式下载">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span class="btn-label">下载</span>
+            </button>
+            <button type="button" class="wb-btn wb-doc-btn" id="prod-drawer-toggle" aria-expanded="false" aria-controls="prod-inspector" title="版本与来源" aria-label="版本与来源">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              <span class="btn-label">版本与来源</span>
+              <span class="wb-badge is-slate" id="prod-drawer-count">4</span>
+            </button>
+          </div>
+        </header>
+        <div class="wb-body">
+          <aside class="wb-rail" id="prod-rail" aria-label="产物目录栏">
+            <div class="wb-rail-head">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;">
+                <strong>全部产物 (7)</strong>
+                <button type="button" class="wb-pill-btn" id="prod-multiselect-btn" aria-pressed="false">多选打包</button>
+              </div>
+              <div class="wb-search-wrap">
+                <svg class="wb-search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input type="search" class="wb-search" id="prod-search-input" placeholder="搜索文件名或标题…">
+              </div>
+              <div class="wb-pills" id="prod-type-pills">
+                <button type="button" class="wb-pill-btn" data-filter="all" aria-pressed="true">全部</button>
+                <button type="button" class="wb-pill-btn" data-filter="delivery" aria-pressed="false">交付</button>
+                <button type="button" class="wb-pill-btn" data-filter="doc" aria-pressed="false">报告</button>
+                <button type="button" class="wb-pill-btn" data-filter="table" aria-pressed="false">表格</button>
+              </div>
+            </div>
+            <div class="wb-rail-scroll" id="prod-rail-list"></div>
+            <footer class="wb-rail-foot" id="prod-bundle-bar" hidden>
+              <span style="font-size:11px;color:var(--wb-muted);" id="prod-bundle-summary">已选 2 项</span>
+              <button type="button" class="wb-btn is-primary" id="prod-bundle-btn">打包下载 (2)</button>
+            </footer>
+          </aside>
+          <div class="wb-stage-col">
+            <main class="wb-stage" id="prod-stage" aria-label="产物预览画布"></main>
+            <div class="history-banner">来自已保存历史；引用不会自动成为当前运行的 Authority 证据。</div>
+          </div>
+          <aside class="wb-inspector" id="prod-inspector" aria-label="产物检视抽屉" hidden>
+            <header class="wb-inspector-head">
+              <strong style="font-size:12.5px;">产物检视与治理</strong>
+              <button type="button" class="icon-btn" id="prod-drawer-close" aria-label="关闭检视抽屉">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </header>
+            <div class="wb-inspector-tabs" role="tablist">
+              <button type="button" class="wb-inspector-tab" role="tab" data-ptab="versions" aria-selected="true">版本与采用</button>
+              <button type="button" class="wb-inspector-tab" role="tab" data-ptab="sources" aria-selected="false">来源与依据</button>
+              <button type="button" class="wb-inspector-tab" role="tab" data-ptab="local" aria-selected="false">局部引用</button>
+            </div>
+            <div class="wb-inspector-body" id="prod-inspector-body"></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Tab: Wave 4 Grid Diagram Shell (LargeNetworkView Preserved) -->
+      <div class="wb-root" id="tab-grid-source" role="tabpanel" hidden>
+        <header class="wb-topbar">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="seg-switch" role="group" aria-label="源拓扑视图">
+              <button type="button" class="seg-btn" aria-selected="false" onclick="state.gridCrumbs=['全网元件'];renderGrid()">全网元件</button>
+              <button type="button" class="seg-btn" aria-selected="true" onclick="state.gridCrumbs=['站点总览','蒙东500kV','青山500kV变电站'];renderGrid()">站点总览</button>
+            </div>
+            <span class="wb-badge is-slate">交流 &gt;= 220 kV</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;">
+            <button type="button" class="wb-btn" onclick="showToast('已按当前来源快照重新加载视图')">重载</button>
+            <button type="button" class="wb-btn" id="grid-drawer-toggle" aria-expanded="true" aria-controls="grid-inspector">检视与提问</button>
+          </div>
+        </header>
+        <div class="wb-body">
+          <div class="wb-stage-col">
+            <main class="wb-stage" id="grid-stage" style="display:flex;flex-direction:column;gap:8px;">
+              <nav class="grid-breadcrumbs" id="grid-breadcrumbs" aria-label="拓扑层级"></nav>
+              <div class="grid-canvas-box">
+                <div style="padding:7px 10px;border-bottom:1px solid var(--wb-line-soft);background:rgba(255,254,249,0.9);font-size:11px;color:var(--wb-muted);display:flex;justify-content:space-between;gap:8px;">
+                  <span>LargeNetworkView WebGL 渲染引擎保持零改动 · 全高释放画布</span>
+                  <span>148 源节点 · 214 源连接</span>
+                </div>
+                <svg viewBox="0 0 420 230" style="width:100%;flex:1;min-height:210px;" aria-label="青山500kV站内接线示意">
+                  <path d="M90 60 C160 60, 180 115, 250 115" fill="none" stroke="#245b47" stroke-width="2.2"/>
+                  <path d="M90 165 C160 165, 180 115, 250 115" fill="none" stroke="#345678" stroke-width="2"/>
+                  <path d="M250 115 L345 115" fill="none" stroke="#9e3628" stroke-width="2.5"/>
+                  <rect x="34" y="42" width="110" height="36" rx="8" fill="#fffef9" stroke="#245b47" stroke-width="1.6"/>
+                  <text x="89" y="64" font-size="11" text-anchor="middle" fill="#15251e">500kV I母线</text>
+                  <rect x="34" y="147" width="110" height="36" rx="8" fill="#fffef9" stroke="#345678" stroke-width="1.5"/>
+                  <text x="89" y="169" font-size="11" text-anchor="middle" fill="#15251e">500kV II母线</text>
+                  <rect x="210" y="96" width="94" height="38" rx="9" fill="#eaf1ec" stroke="#245b47" stroke-width="2"/>
+                  <text x="257" y="119" font-size="11.5" font-weight="600" text-anchor="middle" fill="#1d392d">#1 主变</text>
+                  <rect x="328" y="96" width="76" height="38" rx="8" fill="#fbeee9" stroke="#9e3628" stroke-width="1.8"/>
+                  <text x="366" y="119" font-size="11" text-anchor="middle" fill="#9e3628">送出断面</text>
+                </svg>
+              </div>
+            </main>
+          </div>
+          <aside class="wb-inspector" id="grid-inspector" aria-label="电网图检视与提问抽屉">
+            <header class="wb-inspector-head">
+              <strong style="font-size:12.5px;">来源缺口与视图提问</strong>
+              <button type="button" class="icon-btn" id="grid-drawer-close" aria-label="关闭电网图抽屉">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </header>
+            <div class="wb-inspector-tabs" role="tablist">
+              <button type="button" class="wb-inspector-tab" role="tab" data-gtab="ask" aria-selected="true">视图提问</button>
+              <button type="button" class="wb-inspector-tab" role="tab" data-gtab="gaps" aria-selected="false">来源与缺口</button>
+              <button type="button" class="wb-inspector-tab" role="tab" data-gtab="node" aria-selected="false">选中元件</button>
+            </div>
+            <div class="wb-inspector-body" id="grid-inspector-body"></div>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Tab: Debug (Strictly Last When Activated) -->
+      <div class="wb-root" id="tab-debug" role="tabpanel" hidden>
+        <div class="wb-stage">
+          <div class="paper-prose">
+            <h1>调试调查（始终位于右栏最末页签）</h1>
+            <p>仅在启用调试模式时显示，保留下载调试包、首条异常定位、只读历史源码对照与探针复验能力。</p>
+            <button type="button" class="wb-btn is-primary" onclick="showToast('模拟生成调试包：debug-bundle.zip')">下载调试包</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Region 4: Global ⌘K Quick Palette Modal (Wave 4) -->
+<div class="palette-backdrop" id="palette-modal" hidden>
+  <div class="palette-dialog" role="dialog" aria-modal="true" aria-label="工作空间快捷面板">
+    <div class="palette-input-row">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="search" id="palette-search" placeholder="输入会话名称、工作空间、技能或页签跳转…">
+      <button type="button" class="wb-btn" id="palette-close-btn">Esc</button>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+  </div>
+</div>
+
+<div class="toast-msg" id="toast" role="status" hidden></div>
+
+<script>
+const SESSIONS = [
+  { id: 's1', title: '华北500kV主网断面N-1越限核对', state: 'running', pinned: true, tag: 'Goal 3/5', time: '21:18' },
+  { id: 's2', title: '全国抽蓄电站装机结构报告', state: 'running', pinned: true, tag: 'Mission', time: '20:42' },
+  { id: 's3', title: '青山500kV变电站台账与量测核查', state: 'paused', pinned: false, tag: '待核对', time: '18:10' },
+  { id: 's4', title: '鲁固直流与高岭直流联合灵敏度', state: 'done', pinned: false, tag: '', time: '昨天' }
+];
+
+const PRODUCTS = [
+  { id: 'p-md', group: 'delivery', title: '华北断面越限分析报告.md', ext: 'MD', size: '48 KB', bytes: 49152, time: '21:18', status: '已完成', version: 'v2', adopted: true, kind: 'doc', selectable: true, headings: ['1. 结论摘要', '2. 青山500kV断面越限', '3. 跨区通道N-1', '4. 调控建议'] },
+  { id: 'p-html', group: 'primary', title: '断面越限全量明细表.html', ext: 'HTML', size: '184 KB', bytes: 188416, time: '21:16', status: '已完成', version: 'v1', adopted: false, kind: 'table', selectable: true },
+  { id: 'p-svg', group: 'support', title: '青山500kV断面负载率对比图.svg', ext: 'SVG', size: '24 KB', bytes: 24576, time: '21:15', status: '已完成', version: 'v1', adopted: false, kind: 'doc', selectable: true },
+  { id: 'p-xlsx', group: 'support', title: '直流通道潮流量测汇总.xlsx', ext: 'XLSX', size: '312 KB', bytes: 319488, time: '21:14', status: '已完成', version: 'v1', adopted: false, kind: 'table', selectable: true },
+  { id: 'p-md-v1', group: 'history', title: '华北断面越限分析报告.md', ext: 'MD', size: '31 KB', bytes: 31744, time: '20:54', status: '历史版本', version: 'v1', adopted: false, kind: 'doc', selectable: true }
+];
+
+const MODEL_CALLS = Array.from({ length: 14 }, (_, i) => {
+  const seq = i + 1;
+  const toks = [12400, 18600, 26400, 35200, 49800, 64100, 78500, 91200, 108400, 29400, 34900, 42300, 46800, 51200][i];
+  return { id: 'c' + seq, seq, label: '调用 #' + seq, tokens: toks, basis: seq === 4 || seq === 14 ? 'estimate' : 'provider', state: seq === 7 ? 'failed' : 'completed', compactAfter: seq === 9 };
+});
+
+const ENTRIES = [
+  { idx: 1, carrier: 'system', role: '系统提示', name: 'enterprise-policy', tokens: 4200, changed: false, preview: '证据引用边界与工具规范…', body: '{"policy":"evidence-first"}' },
+  { idx: 2, carrier: 'tools', role: '工具定义', name: 'discover_national_bus', tokens: 5100, changed: false, preview: 'Discover national dispatch bus catalog…', body: '{"name":"discover_national_bus"}' },
+  { idx: 3, carrier: 'messages', role: '压缩摘要', name: 'compaction-summary-r1', tokens: 8900, changed: true, preview: '已核对高岭直流与蒙东电网基础拓扑…', body: '{"origin":{"kind":"compaction"}}' },
+  { idx: 4, carrier: 'tool_results', role: '工具返回', name: 'run_slice_view (call #4)', tokens: 12400, changed: true, redacted: true, truncated: true, preview: '返回 25 条断面越限实测切片（已裁剪 7.8k）…', body: '{"view":"section_limit_top25","rows":25}' },
+  { idx: 5, carrier: 'tool_results', role: '工具返回', name: 'query_national_model_records', tokens: 4200, changed: true, preview: '青山500kV变电站 → 蒙东电网…', body: '{"object_id":"ST_0105_QINGSHAN"}' }
+];
+
+const state = {
+  mode: 'desktop',
+  navCollapsed: false,
+  sessionFilter: 'all',
+  sessionSearch: '',
+  activeSessionId: 's1',
+  tab: 'products',
+  debugActive: false,
+  planKind: 'goal',
+  prodRailOpen: true,
+  prodFilter: 'all',
+  prodSearch: '',
+  prodSelectedId: 'p-md',
+  prodDrawerOpen: false,
+  prodInspectorTab: 'versions',
+  prodMultiSelect: false,
+  prodChecked: new Set(['p-md', 'p-html']),
+  ctxLens: 'task',
+  ctxCallId: 'c12',
+  ctxCompactionSelected: false,
+  ctxCat: null,
+  ctxSort: 'sdk',
+  ctxOnlyChanged: false,
+  ctxSearch: '',
+  ctxDiffOpen: false,
+  ctxCompareBaseId: 'c11',
+  ctxExpanded: new Set([4]),
+  gridDrawerOpen: true,
+  gridTab: 'ask',
+  gridCrumbs: ['站点总览', '蒙东500kV', '青山500kV变电站'],
+  paletteReturnFocus: null
+};
+
+const qs = (s, r = document) => r.querySelector(s);
+const qsa = (s, r = document) => Array.from(r.querySelectorAll(s));
+let toastTimer;
+function showToast(msg) {
+  const el = qs('#toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  if (mode === 'desktop') state.navCollapsed = false;
+  const grid = qs('#app-grid');
+  grid.className = 'app-grid' + (state.navCollapsed ? ' is-nav-collapsed' : '') + (mode !== 'desktop' ? ' mode-' + mode : '');
+  qsa('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
+  qsa('[data-layout-preset]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.layoutPreset === mode)));
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  qsa('#panel-tablist .panel-tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  ['task-plan', 'gateway-map', 'context', 'products', 'grid-source', 'debug'].forEach(id => { qs('#tab-' + id).hidden = id !== tab; });
+  if (tab === 'task-plan') renderPlan();
+  if (tab === 'context') renderContext();
+  if (tab === 'products') renderProducts();
+  if (tab === 'grid-source') renderGrid();
+}
+
+function renderSidebar() {
+  const q = state.sessionSearch.trim().toLowerCase();
+  const list = SESSIONS.filter(s => {
+    if (state.sessionFilter === 'running' && s.state !== 'running') return false;
+    if (state.sessionFilter === 'pinned' && !s.pinned) return false;
+    if (q && !s.title.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const el = qs('#nav-sessions-list');
+  el.innerHTML = '';
+  const pinned = list.filter(s => s.pinned);
+  const recent = list.filter(s => !s.pinned);
+  const addSec = (title, items) => {
+    if (!items.length) return;
+    const h = document.createElement('div');
+    h.className = 'nav-sec-label';
+    h.textContent = title;
+    el.appendChild(h);
+    for (const s of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nav-session-btn';
+      if (s.id === state.activeSessionId) btn.setAttribute('aria-current', 'page');
+      btn.innerHTML = `
+        <span class="nav-session-top">
+          ${s.state === 'running' ? '<span class="dot-run" title="运行中"></span>' : s.state === 'paused' ? '<span class="dot-wait" title="暂停待核对"></span>' : ''}
+          <span class="nav-session-title">${s.title}</span>
+        </span>
+        <span class="nav-session-sub">
+          ${s.tag ? `<span class="nav-tag">${s.tag}</span>` : ''}
+          <span>${s.time}</span>
+        </span>
+      `;
+      btn.onclick = () => {
+        state.activeSessionId = s.id;
+        qs('#active-session-title').textContent = s.title;
+        renderSidebar();
+      };
+      el.appendChild(btn);
+    }
+  };
+  addSec('置顶会话', pinned);
+  addSec('最近会话', recent);
+  if (!list.length) el.innerHTML = '<p style="font-size:11.5px;color:var(--nav-muted);padding:10px;">无匹配会话。</p>';
+}
+
+function renderPlan() {
+  qsa('[data-plan-kind]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.planKind === state.planKind)));
+  const stage = qs('#plan-stage');
+  if (state.planKind === 'goal') {
+    stage.innerHTML = `
+      <div style="display:grid;gap:12px;">
+        <div class="card">
+          <div class="card-title"><span>分析华北500kV主网断面N-1越限并生成汇报</span><span class="wb-badge">Goal · 执行中 · v2</span></div>
+          <div style="font-size:12px;color:var(--wb-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+            <span>步骤进度：第 3 / 5 步 · 预算：4 / 8 次</span>
+            <span>截止：2026-12-06 18:00 UTC</span>
+          </div>
+          <div class="coverage-track"><div class="coverage-fill" style="width:60%"></div></div>
+        </div>
+        <div class="plan-step-card">
+          <div class="card-title"><span>1. 识别青山500kV电网归属与关联断面</span><span class="wb-badge">已完成</span></div>
+          <div style="font-size:12px;color:var(--wb-muted);">预期成果：确认蒙东电网隶属关系及断面边界</div>
+        </div>
+        <div class="plan-step-card is-current">
+          <div class="card-title"><span>3. 生成越限分析报告 v2 与明细宽表</span><span class="wb-badge is-brass">当前步骤</span></div>
+          <div style="font-size:12px;color:var(--wb-muted);">预期成果：可引用 Markdown 报告与 HTML 宽表附件</div>
+          <div><button type="button" class="wb-btn" onclick="state.prodSelectedId='p-md';switchTab('products')">查看关联成果</button></div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>完成条件核对清单</span><span>2 / 3 已满足</span></div>
+          <div style="display:grid;gap:6px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;gap:8px;"><span>1. 断面实测序列绑定运行回执</span><span class="wb-badge">已满足</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px;"><span>2. 交付正式分析报告与宽表附件</span><span class="wb-badge">已满足</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px;"><span>3. 补充双回直流同时闭锁 N-1 校核</span><span class="wb-badge is-slate">待核实</span></div>
+          </div>
+        </div>
+        <details style="font-size:12px;color:var(--wb-muted);">
+          <summary style="cursor:pointer;">目标设置与修改（最大次数 / 截止时间 / 修订目标）</summary>
+          <div class="card" style="margin-top:8px;">
+            <label>最大执行次数 <input type="number" value="8" style="width:64px;border:1px solid var(--wb-line);border-radius:4px;padding:3px 6px;"></label>
+            <button type="button" class="wb-btn" onclick="showToast('已保存 Goal 目标修订')">保存修改</button>
+          </div>
+        </details>
+      </div>
+    `;
+  } else {
+    stage.innerHTML = `
+      <div style="display:grid;gap:12px;">
+        <div class="card">
+          <div class="card-title"><span>Mission：华北夏季高峰断面联合校核</span><span class="wb-badge is-brass">部分交付 · 可恢复</span></div>
+          <div style="font-size:12px;color:var(--wb-muted);">2 项子任务已核对，1 项子任务待补足依赖数据。</div>
+          <div style="display:flex;gap:6px;"><button type="button" class="wb-btn is-primary" onclick="showToast('已发送 Mission 恢复指令')">继续 Mission</button><button type="button" class="wb-btn" onclick="showToast('已复制续作引用')">复制续作引用</button></div>
+        </div>
+        <div class="plan-step-card">
+          <div class="card-title"><span>任务 #1 · 蒙东外送通道目录与断面切片</span><span class="wb-badge">已核对</span></div>
+          <div style="font-size:11.5px;color:var(--wb-muted);">模式：子会话 Goal · 修订 v1</div>
+          <div style="display:flex;gap:6px;"><button type="button" class="wb-btn" onclick="showToast('跳转到子会话')">打开子会话</button><button type="button" class="wb-btn" onclick="state.prodSelectedId='p-html';switchTab('products')">查看关联成果</button></div>
+        </div>
+        <div class="plan-step-card is-blocked">
+          <div class="card-title"><span>任务 #2 · 极限方式双回闭锁潮流校核</span><span class="wb-badge is-danger">暂时受阻</span></div>
+          <div style="font-size:11.5px;color:var(--wb-muted);">模式：子会话 Instruction · 依赖第 1 项 · 原因：等待用户确认是否采用夏季大方式基线</div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+function renderProducts() {
+  const q = state.prodSearch.trim().toLowerCase();
+  const items = PRODUCTS.filter(p => (state.prodFilter === 'all' || p.group === state.prodFilter || p.kind === state.prodFilter) && (!q || p.title.toLowerCase().includes(q)));
+  const item = PRODUCTS.find(p => p.id === state.prodSelectedId) || PRODUCTS[0];
+  qs('#prod-doc-title').textContent = item.title;
+  qs('#prod-doc-meta').textContent = `${item.ext} · ${item.size} · ${item.version}${item.adopted ? ' · 已采用' : ''}`;
+  qs('#prod-narrow-label').textContent = `选择产物 · ${item.title}`;
+  qs('#prod-narrow-count').textContent = `${items.length} 项`;
+  qs('#prod-rail').hidden = !state.prodRailOpen;
+
+  const drawList = (container, closePopover) => {
+    container.innerHTML = '';
+    for (const p of items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'prod-item';
+      btn.setAttribute('aria-selected', String(p.id === state.prodSelectedId));
+      btn.innerHTML = `
+        ${state.prodMultiSelect ? `<input type="checkbox" ${state.prodChecked.has(p.id) ? 'checked' : ''} style="margin-top:2px;">` : ''}
+        <span class="prod-item-main">
+          <span class="prod-item-title">${p.title}</span>
+          <span class="prod-item-meta"><span class="wb-badge">${p.ext}</span><span>${p.size}</span><span>${p.time}</span><span>${p.status}</span></span>
+        </span>
+      `;
+      btn.onclick = (e) => {
+        if (state.prodMultiSelect) {
+          if (state.prodChecked.has(p.id)) state.prodChecked.delete(p.id);
+          else state.prodChecked.add(p.id);
+          renderProducts();
+          return;
+        }
+        state.prodSelectedId = p.id;
+        if (closePopover) { qs('#prod-narrow-popover').hidden = true; qs('#prod-narrow-trigger').setAttribute('aria-expanded', 'false'); }
+        renderProducts();
+      };
+      container.appendChild(btn);
+    }
+  };
+  drawList(qs('#prod-rail-list'), false);
+  drawList(qs('#prod-narrow-list'), true);
+
+  qs('#prod-bundle-bar').hidden = !state.prodMultiSelect;
+  qs('#prod-bundle-summary').textContent = `已选 ${state.prodChecked.size} 项`;
+  qs('#prod-bundle-btn').textContent = `打包下载 (${state.prodChecked.size})`;
+
+  const stage = qs('#prod-stage');
+  stage.classList.toggle('has-drawer-open', state.prodDrawerOpen);
+  if (item.ext === 'HTML') {
+    stage.innerHTML = `<div class="html-table-scroll"><table><thead><tr><th>断面编码</th><th>断面名称</th><th>所属电网</th><th>稳态极限</th><th>实测有功</th><th>负载率</th></tr></thead><tbody><tr><td>SEC_MD_01</td><td>蒙东外送华北一通道</td><td>蒙东电网</td><td>1,580 MW</td><td>1,685 MW</td><td>106.8%</td></tr><tr><td>SEC_DC_02</td><td>高岭直流送出断面</td><td>东北电网</td><td>3,000 MW</td><td>2,640 MW</td><td>88.0%</td></tr></tbody></table></div>`;
+  } else {
+    const toc = item.headings ? `<div class="toc-box"><strong>文档大纲（TOC）</strong><div class="toc-links">${item.headings.map(h => `<button type="button">${h}</button>`).join('')}</div></div>` : '';
+    stage.innerHTML = `<article class="paper-prose">${toc}<h1>${item.title} (${item.version})</h1><h2>1. 结论摘要</h2><p>青山500kV变电站归属蒙东电网，高峰断面有功 1,685 MW（越限 +6.8%）。</p></article>`;
+  }
+
+  const drawer = qs('#prod-inspector');
+  drawer.hidden = !state.prodDrawerOpen;
+  qs('#prod-drawer-toggle').setAttribute('aria-expanded', String(state.prodDrawerOpen));
+  qsa('[data-ptab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.ptab === state.prodInspectorTab)));
+  if (state.prodDrawerOpen) {
+    qs('#prod-inspector-body').innerHTML = `
+      <div class="card">
+        <div class="card-title"><span>交付采用治理</span>${item.adopted ? '<span class="wb-badge">当前采用</span>' : ''}</div>
+        <button type="button" class="wb-btn is-primary" onclick="showToast('已更新交付采用状态')">采用为任务交付</button>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>相对 v1 差异高亮</span></div>
+        <div class="diff-line is-del">- 青山主变断面高峰 1,420 MW</div>
+        <div class="diff-line is-add">+ 青山500kV归属蒙东电网，主送断面 1,685 MW (+6.8%)</div>
+      </div>
+    `;
+  }
+}
+
+function renderContext() {
+  qsa('#tab-context .seg-btn').forEach(b => b.setAttribute('aria-selected', String(b.dataset.clens === state.ctxLens)));
+  const stage = qs('#ctx-stage');
+  if (state.ctxLens === 'task') {
+    stage.innerHTML = `
+      <div style="display:grid;gap:12px;max-width:740px;margin:0 auto;">
+        <div class="card">
+          <div class="card-title"><span>生效输入与资料管理（已统一 /context）</span><span class="wb-badge">3 项生效</span></div>
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:6px;background:#f7f9f5;border-radius:6px;">
+            <span><input type="checkbox" checked> <strong>上传资料：</strong>华北与蒙东断面台账_202612.csv · 403 KB</span>
+            <button type="button" class="wb-btn" onclick="showToast('已移除资料')">移除</button>
+          </label>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;padding:6px;background:#f7f9f5;border-radius:6px;">
+            <span><strong>引用历史成果：</strong>华北断面越限分析报告.md · v2</span>
+            <button type="button" class="wb-btn" id="ctx-jump-prod">在成果中打开</button>
+          </div>
+          <div style="font-size:12px;padding:6px;background:#f7f9f5;border-radius:6px;"><strong>运行环境：</strong>三区试用 (18007) · Qwen3.6-35B · 电网数据能力组</div>
+        </div>
+        <div class="card">
+          <div class="card-title"><span>结构化任务状态与本轮变化</span><span class="wb-badge">已核对</span></div>
+          <div style="font-size:12px;"><strong>已完成：</strong>完成青山500kV归属识别与报告 v2 发布。</div>
+          <div style="font-size:12px;"><strong>本轮变化：</strong><span class="wb-badge">变更</span> 补充蒙东外送越限 +6.8% · <span class="wb-badge is-slate">新增</span> 注册交付 v2</div>
+        </div>
+      </div>
+    `;
+    qs('#ctx-jump-prod').onclick = () => { state.prodSelectedId = 'p-md'; switchTab('products'); };
+    return;
+  }
+
+  const call = MODEL_CALLS.find(c => c.id === state.ctxCallId) || MODEL_CALLS[11];
+  const maxTok = Math.max(...MODEL_CALLS.map(c => c.tokens));
+  const bars = MODEL_CALLS.map(c => {
+    const h = Math.max(12, Math.round(c.tokens / maxTok * 52));
+    const cls = c.state === 'failed' ? 'is-failed' : c.basis === 'estimate' ? 'is-estimate' : '';
+    return `<button type="button" class="tl-bar-btn" data-call="${c.id}" aria-pressed="${c.id === call.id && !state.ctxCompactionSelected}"><span class="tl-bar-fill ${cls}" style="height:${h}px"></span><span class="tl-bar-num">${c.seq}</span></button>` +
+      (c.compactAfter ? `<button type="button" class="tl-compaction-pin" id="tl-compaction-btn" aria-pressed="${state.ctxCompactionSelected}"><span>压缩</span></button>` : '');
+  }).join('');
+
+  let entries = ENTRIES.filter(e => (!state.ctxCat || e.carrier === state.ctxCat) && (!state.ctxOnlyChanged || e.changed) && (!state.ctxSearch || e.name.toLowerCase().includes(state.ctxSearch.toLowerCase())));
+  if (state.ctxSort === 'tokens') entries = [...entries].sort((a, b) => b.tokens - a.tokens);
+
+  stage.innerHTML = `
+    <div style="display:grid;gap:12px;">
+      <div class="kpi-strip">
+        <div class="kpi-card"><small>当前选中 (${call.label})</small><strong>${(call.tokens/1000).toFixed(1)}k <small>/ 128k</small></strong></div>
+        <div class="kpi-card"><small>范围累计消耗（独立口径）</small><strong>721.3k <small>14 次调用</small></strong></div>
+      </div>
+      <div class="timeline-scroll" id="ctx-timeline-scroll" tabindex="0"><div class="timeline-bars">${bars}</div></div>
+      ${state.ctxCompactionSelected ? `<div class="card" style="border-color:var(--wb-brass);background:#fcf9f1;"><div class="card-title"><span>上下文压缩拐点 (#9 → #10)</span><span class="wb-badge is-brass">108.4k → 29.4k</span></div></div>` : ''}
+      <div class="card">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <input type="search" class="wb-search" id="ctx-entry-search" value="${state.ctxSearch}" placeholder="搜索条目…" style="flex:1 1 140px;">
+          <button type="button" class="wb-pill-btn" id="ctx-sort-btn" aria-pressed="${state.ctxSort==='tokens'}">${state.ctxSort==='tokens'?'按 Token 降序':'SDK 输入顺序'}</button>
+          <button type="button" class="wb-pill-btn" id="ctx-diff-btn" aria-pressed="${state.ctxDiffOpen}">对比 ${state.ctxCompareBaseId.toUpperCase()}</button>
+        </div>
+        ${state.ctxDiffOpen ? `<div style="padding:8px;border:1px solid var(--wb-line);border-radius:6px;background:#fafbf7;display:grid;gap:5px;">
+          <select id="ctx-compare-select" style="height:26px;border:1px solid var(--wb-line);border-radius:5px;">${MODEL_CALLS.filter(x=>x.id!==call.id).map(x=>`<option value="${x.id}" ${x.id===state.ctxCompareBaseId?'selected':''}>基线：${x.label}</option>`).join('')}</select>
+          <div class="diff-line is-del">- 旧断面静态扫描 (9,200 t)</div>
+          <div class="diff-line is-add">+ run_slice_view 实测切片 (12,400 t)</div>
+        </div>` : ''}
+        <div style="display:grid;gap:5px;">
+          ${entries.map(e => `<div class="entry-row"><button type="button" class="entry-row-btn" data-entry="${e.idx}"><span>#${e.idx}</span><span class="wb-badge">${e.role}</span><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><strong>${e.name}</strong></span><strong style="font-size:11px;">~${e.tokens.toLocaleString()} t</strong></button>${state.ctxExpanded.has(e.idx) ? `<pre class="entry-body-pre">${e.body}</pre>` : ''}</div>`).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+  qsa('.tl-bar-btn').forEach(b => b.onclick = () => { state.ctxCompactionSelected = false; state.ctxCallId = b.dataset.call; renderContext(); });
+  const cmpBtn = qs('#tl-compaction-btn');
+  if (cmpBtn) cmpBtn.onclick = () => { state.ctxCompactionSelected = !state.ctxCompactionSelected; renderContext(); };
+  qs('#ctx-sort-btn').onclick = () => { state.ctxSort = state.ctxSort === 'sdk' ? 'tokens' : 'sdk'; renderContext(); };
+  qs('#ctx-diff-btn').onclick = () => { state.ctxDiffOpen = !state.ctxDiffOpen; renderContext(); };
+  const cmpSel = qs('#ctx-compare-select');
+  if (cmpSel) cmpSel.onchange = (e) => { state.ctxCompareBaseId = e.target.value; renderContext(); };
+  qs('#ctx-entry-search').oninput = (e) => { state.ctxSearch = e.target.value; renderContext(); qs('#ctx-entry-search').focus(); };
+  qsa('[data-entry]').forEach(b => b.onclick = () => { const id = Number(b.dataset.entry); state.ctxExpanded.has(id) ? state.ctxExpanded.delete(id) : state.ctxExpanded.add(id); renderContext(); });
+}
+
+function renderGrid() {
+  const crumbs = qs('#grid-breadcrumbs');
+  crumbs.innerHTML = state.gridCrumbs.map((label, idx) => `<button type="button" class="grid-crumb" ${idx === state.gridCrumbs.length - 1 ? 'aria-current="location"' : ''} onclick="state.gridCrumbs=state.gridCrumbs.slice(0,${idx+1});renderGrid()">${label}</button>${idx < state.gridCrumbs.length - 1 ? '<span style="color:var(--wb-muted);">›</span>' : ''}`).join('');
+  const drawer = qs('#grid-inspector');
+  drawer.hidden = !state.gridDrawerOpen;
+  qs('#grid-drawer-toggle').setAttribute('aria-expanded', String(state.gridDrawerOpen));
+  qsa('[data-gtab]').forEach(t => t.setAttribute('aria-selected', String(t.dataset.gtab === state.gridTab)));
+  if (!state.gridDrawerOpen) return;
+  const body = qs('#grid-inspector-body');
+  if (state.gridTab === 'ask') {
+    body.innerHTML = `
+      <div class="card">
+        <div class="card-title"><span>基于当前源视图提问</span><span class="wb-badge">${state.gridCrumbs.at(-1)}</span></div>
+        <textarea id="grid-question-text" rows="4" style="width:100%;border:1px solid var(--wb-line);border-radius:6px;padding:7px;font-size:12px;">请结合「${state.gridCrumbs.at(-1)}」源视图，核对 #1 主变送出断面与 500kV I/II 母线连接及质量缺口。</textarea>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="wb-btn is-primary" id="grid-inject-draft-btn">带入对话输入框</button>
+          <button type="button" class="wb-btn" onclick="showToast('已创建独立源拓扑提问会话')">独立会话提问</button>
+        </div>
+      </div>
+    `;
+    qs('#grid-inject-draft-btn').onclick = () => {
+      const txt = qs('#grid-question-text').value.trim();
+      qs('#composer-textarea').value = txt;
+      showToast('已将视图提问草稿带入左侧对话输入框');
+    };
+  } else if (state.gridTab === 'gaps') {
+    body.innerHTML = `
+      <div class="card">
+        <div class="card-title"><span>来源与质量缺口摘要</span><span class="wb-badge is-brass">2 项缺口</span></div>
+        <div style="font-size:12px;">1. 旁路开关实时遥信未核验（保留未知状态，不推断连通）。</div>
+        <div style="font-size:12px;">2. 220kV 以下馈线按当前范围规则已过滤。</div>
+        <details style="font-size:11px;color:var(--wb-muted);"><summary style="cursor:pointer;">来源快照与筛选规则 JSON</summary><pre class="entry-body-pre" style="margin-top:6px;">{"min_ac_kv":220,"snapshot":"snap_20261205"}</pre></details>
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div class="card">
+        <div class="card-title"><span>#1 主变</span><span class="wb-badge">500kV · 站内元件</span></div>
+        <div style="font-size:12px;">所属站点：青山500kV变电站</div>
+        <div style="font-size:12px;">源编码：<code>TX_QINGSHAN_01</code></div>
+      </div>
+    `;
+  }
+}
+
+function openPalette() {
+  state.paletteReturnFocus = document.activeElement;
+  qs('#palette-modal').hidden = false;
+  renderPalette('');
+  qs('#palette-search').value = '';
+  qs('#palette-search').focus();
+}
+function closePalette() {
+  qs('#palette-modal').hidden = true;
+  state.paletteReturnFocus?.focus?.();
+}
+function renderPalette(q) {
+  const items = [
+    ...SESSIONS.map(s => ({ label: `会话 · ${s.title}`, hint: s.tag || '会话', run: () => { state.activeSessionId = s.id; qs('#active-session-title').textContent = s.title; renderSidebar(); } })),
+    { label: '右栏 · 切换到「成果」工作台', hint: 'Wave 1', run: () => switchTab('products') },
+    { label: '右栏 · 切换到「上下文 → 模型请求」', hint: 'Wave 2', run: () => { state.ctxLens = 'model'; switchTab('context'); } },
+    { label: '右栏 · 切换到「任务计划」工作台', hint: 'Wave 3', run: () => switchTab('task-plan') },
+    { label: '右栏 · 切换到「电网图」视图', hint: 'Wave 4', run: () => switchTab('grid-source') }
+  ].filter(x => !q || x.label.toLowerCase().includes(q.toLowerCase()));
+  const el = qs('#palette-list');
+  el.innerHTML = '';
+  for (const it of items) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'palette-item';
+    b.innerHTML = `<span>${it.label}</span><span class="wb-badge is-slate">${it.hint}</span>`;
+    b.onclick = () => { closePalette(); it.run(); };
+    el.appendChild(b);
+  }
+}
+
+/* Wire Events */
+qsa('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+qsa('[data-layout-preset]').forEach(b => b.onclick = () => setMode(b.dataset.layoutPreset));
+qsa('#panel-tablist .panel-tab').forEach(b => b.onclick = () => { if (b.dataset.tab === 'context') state.ctxLens = 'task'; switchTab(b.dataset.tab); });
+qs('#btn-fullscreen-toggle').onclick = () => setMode(state.mode === 'fullscreen' ? 'desktop' : 'fullscreen');
+qs('#nav-collapse-btn').onclick = () => { state.navCollapsed = !state.navCollapsed; setMode(state.mode); };
+
+qs('#ws-switch-trigger').onclick = () => {
+  const pop = qs('#ws-switch-popover');
+  const open = pop.hidden;
+  pop.hidden = !open;
+  qs('#ws-switch-trigger').setAttribute('aria-expanded', String(open));
+};
+qsa('.ws-opt').forEach(o => o.onclick = () => {
+  qs('#ws-current-label').textContent = o.dataset.ws;
+  qsa('.ws-opt').forEach(x => x.setAttribute('aria-selected', String(x === o)));
+  qs('#ws-switch-popover').hidden = true;
+  showToast(`已切换工作空间：${o.dataset.ws}`);
+});
+qs('#nav-session-search').oninput = (e) => { state.sessionSearch = e.target.value; renderSidebar(); };
+qsa('[data-sfilter]').forEach(p => p.onclick = () => {
+  state.sessionFilter = p.dataset.sfilter;
+  qsa('[data-sfilter]').forEach(x => x.setAttribute('aria-pressed', String(x === p)));
+  renderSidebar();
+});
+
+qs('#composer-token-pill').onclick = () => { state.ctxLens = 'model'; switchTab('context'); };
+qs('#chat-open-model-ctx').onclick = () => { state.ctxLens = 'model'; switchTab('context'); };
+qs('#composer-manage-ctx-btn').onclick = () => { state.ctxLens = 'task'; switchTab('context'); };
+qs('#composer-plan-pill').onclick = () => switchTab('task-plan');
+qs('#banner-open-plan-btn').onclick = () => switchTab('task-plan');
+qs('#toggle-banner-btn').onclick = () => { qs('#ws-status-banner').hidden = !qs('#ws-status-banner').hidden; };
+
+qsa('[data-plan-kind]').forEach(b => b.onclick = () => { state.planKind = b.dataset.planKind; renderPlan(); });
+qsa('#tab-context .seg-btn').forEach(b => b.onclick = () => { state.ctxLens = b.dataset.clens; renderContext(); });
+
+qs('#prod-rail-toggle').onclick = () => { state.prodRailOpen = !state.prodRailOpen; renderProducts(); };
+qs('#prod-narrow-trigger').onclick = () => { const p = qs('#prod-narrow-popover'); p.hidden = !p.hidden; qs('#prod-narrow-trigger').setAttribute('aria-expanded', String(!p.hidden)); };
+qs('#prod-search-input').oninput = (e) => { state.prodSearch = e.target.value; renderProducts(); };
+qsa('#prod-type-pills .wb-pill-btn').forEach(b => b.onclick = () => { state.prodFilter = b.dataset.filter; qsa('#prod-type-pills .wb-pill-btn').forEach(x => x.setAttribute('aria-pressed', String(x === b))); renderProducts(); });
+qs('#prod-multiselect-btn').onclick = (e) => { state.prodMultiSelect = !state.prodMultiSelect; e.currentTarget.setAttribute('aria-pressed', String(state.prodMultiSelect)); renderProducts(); };
+qs('#prod-bundle-btn').onclick = () => showToast(`流式打包下载 ZIP：${state.prodChecked.size} 个产物`);
+qs('#prod-ref-btn').onclick = () => showToast('已加入输入区引用筹码');
+qs('#prod-dl-btn').onclick = () => showToast('已直连 download_url 下载');
+qs('#prod-drawer-toggle').onclick = () => { state.prodDrawerOpen = !state.prodDrawerOpen; renderProducts(); };
+qs('#prod-drawer-close').onclick = () => { state.prodDrawerOpen = false; renderProducts(); qs('#prod-drawer-toggle').focus(); };
+qsa('[data-ptab]').forEach(t => t.onclick = () => { state.prodInspectorTab = t.dataset.ptab; renderProducts(); });
+
+qs('#grid-drawer-toggle').onclick = () => { state.gridDrawerOpen = !state.gridDrawerOpen; renderGrid(); };
+qs('#grid-drawer-close').onclick = () => { state.gridDrawerOpen = false; renderGrid(); qs('#grid-drawer-toggle').focus(); };
+qsa('[data-gtab]').forEach(t => t.onclick = () => { state.gridTab = t.dataset.gtab; renderGrid(); });
+
+qs('#toggle-debug-btn').onclick = (e) => {
+  state.debugActive = !state.debugActive;
+  e.currentTarget.setAttribute('aria-pressed', String(state.debugActive));
+  qs('[data-tab="debug"]').hidden = !state.debugActive;
+  if (state.debugActive) switchTab('debug');
+  else if (state.tab === 'debug') switchTab('products');
+};
+
+qs('#open-palette-btn').onclick = openPalette;
+qs('#nav-k-trigger').onclick = openPalette;
+qs('#palette-close-btn').onclick = closePalette;
+qs('#palette-search').oninput = (e) => renderPalette(e.target.value);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); qs('#palette-modal').hidden ? openPalette() : closePalette(); return; }
+  if (e.key === 'Escape') {
+    if (!qs('#palette-modal').hidden) { closePalette(); return; }
+    if (state.tab === 'products' && state.prodDrawerOpen) { state.prodDrawerOpen = false; renderProducts(); qs('#prod-drawer-toggle').focus(); }
+  }
+});
+
+qsa('[data-preset]').forEach(b => b.onclick = () => {
+  const p = b.dataset.preset;
+  if (p === 'w1-products') { state.prodDrawerOpen = true; setMode('fullscreen'); switchTab('products'); }
+  if (p === 'w2-context') { state.ctxLens = 'model'; state.ctxCompactionSelected = true; setMode('desktop'); switchTab('context'); }
+  if (p === 'w3-plan') { state.planKind = 'goal'; setMode('desktop'); switchTab('task-plan'); }
+  if (p === 'w4-grid') { state.gridDrawerOpen = true; setMode('desktop'); switchTab('grid-source'); }
+});
+
+renderSidebar();
+renderProducts();
+</script>
+</body>
+</html>

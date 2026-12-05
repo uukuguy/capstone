@@ -38,6 +38,7 @@ export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClien
   readProductBlocks?:BlockReader
   readProductMetadata?(ref:ProductRef,signal?:AbortSignal):Promise<Pick<ProductResolution,'entry'>>
   resolveProduct?(ref:ProductRef,signal?:AbortSignal):Promise<ProductResolution>
+  downloadProductsBundle?(threadId:string,refs:readonly ProductRef[],bundleName?:string,signal?:AbortSignal):Promise<{blob:Blob;fileName:string}>
   uploadThreadMaterial?(threadId:string,file:File,signal?:AbortSignal):Promise<unknown>
   removeThreadMaterial?(threadId:string,materialId:string,signal?:AbortSignal):Promise<unknown>
   readNativeArtifacts?(threadId:string,attemptId:string,after?:number,signal?:AbortSignal):Promise<NativeArtifactPage>
@@ -101,6 +102,7 @@ export class CapstoneThreadClient {
   readResultRows:RowClient['readResultRows']=(...args)=>{if(!this.transport.readResultRows)throw new Error('当前服务不支持行引用');return this.transport.readResultRows(...args)}
   prepareResultRows:RowClient['prepareResultRows']=(...args)=>{if(!this.transport.prepareResultRows)throw new Error('当前服务不支持行引用');return this.transport.prepareResultRows(...args)}
   get supportsProductIndex():boolean{return Boolean(this.transport.readProductIndex&&this.transport.resolveProduct)}
+  get supportsProductBundle():boolean{return Boolean(this.transport.downloadProductsBundle)}
   get supportsProductBlocks():boolean{return Boolean(this.transport.readProductBlocks)}
   get supportsProductSeries():boolean{return Boolean(this.transport.discoverProductSeries&&this.transport.commandProductSeries&&this.transport.compareProducts&&this.transport.productSources&&this.transport.seriesMembers)}
   discoverProductSeries:SeriesClient['discoverProductSeries']=(...args)=>{if(!this.transport.discoverProductSeries)throw new Error('当前服务不支持成果系列');return this.transport.discoverProductSeries(...args)}
@@ -123,6 +125,10 @@ export class CapstoneThreadClient {
   async resolveProduct(ref:ProductRef,signal?:AbortSignal):Promise<ProductResolution>{
     if(!this.transport.resolveProduct)throw new Error('当前服务未提供成果读取')
     return this.transport.resolveProduct(ref,signal)
+  }
+  async downloadProductsBundle(threadId:string,refs:readonly ProductRef[],bundleName?:string,signal?:AbortSignal):Promise<{blob:Blob;fileName:string}>{
+    if(!this.transport.downloadProductsBundle)throw new Error('当前服务暂不支持打包下载')
+    return this.transport.downloadProductsBundle(threadId,refs,bundleName,signal)
   }
 
   async uploadThreadMaterial(threadId:string,file:File,signal?:AbortSignal) {

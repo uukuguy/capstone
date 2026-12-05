@@ -68,7 +68,7 @@ describe('ThreadLiveEntry', () => {
     const initialStream=streams.find(stream=>stream.id==='thr_demo_39')!
     expect(initialStream.signal?.aborted).toBe(false)
     fireEvent.click(screen.getByRole('button',{name:'打开电气拓扑'}))
-    fireEvent.click(screen.getByRole('button',{name:'全屏'}))
+    fireEvent.click(screen.getByRole('button',{name:'右栏全屏'}))
     const viewport=document.querySelector('.capstone-chat-viewport') as HTMLElement
     const resource=screen.getByRole('complementary',{name:'电气拓扑'})
     const initialCatalogReads=catalogReads()
@@ -96,7 +96,7 @@ describe('ThreadLiveEntry', () => {
     expect(viewport.scrollTop).toBe(123)
     expect(screen.getByRole('complementary',{name:'电气拓扑'})).toBe(resource)
     expect(resource.querySelector('.workspace-product-paper')!.scrollTop).toBe(67)
-    expect(screen.getByRole('button',{name:'恢复左右布局'})).toBeTruthy()
+    expect(screen.getByRole('button',{name:'右栏全屏'}).getAttribute('aria-pressed')).toBe('true')
     await act(async()=>navigateSession('new'))
     await screen.findByRole('heading',{name:'新建任务会话'})
     expect(screen.getByRole('complementary',{name:'工作空间导航'})).toBe(navigation)
@@ -116,7 +116,7 @@ describe('ThreadLiveEntry', () => {
     await act(async()=>navigateSession('thr_demo_39'))
     const restored=await screen.findByRole('textbox',{name:'Thread 指令'})
     expect(restored).not.toBe(composer)
-    await waitFor(()=>expect(screen.getByRole('button',{name:'恢复左右布局'})).toBeTruthy())
+    await waitFor(()=>expect(screen.getByRole('button',{name:'右栏全屏'}).getAttribute('aria-pressed')).toBe('true'))
     expect((restored.closest('.capstone-assistant-thread')!.querySelector('.capstone-chat-viewport') as HTMLElement).scrollTop).toBe(123)
     expect(screen.getByRole('complementary',{name:'电气拓扑'}).querySelector('.workspace-product-paper')!.scrollTop).toBe(67)
     expect(fetcher.mock.calls.filter(([url, init]) => String(url) === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)

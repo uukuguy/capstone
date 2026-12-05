@@ -101,7 +101,7 @@ it('clamps a narrow window without replacing the preferred split and can reset i
   expect(localStorage.getItem('capstone.workspace.conversation-share')).toBe('70')
   width=1600;fireEvent.resize(window)
   expect(separator.getAttribute('aria-valuenow')).toBe('70')
-  fireEvent.click(screen.getByRole('button',{name:'恢复默认比例'}))
+  fireEvent.click(screen.getByRole('button',{name:'完整三栏'}))
   expect(separator.getAttribute('aria-valuenow')).toBe('60')
   rect.mockRestore();localStorage.clear()
 })
@@ -116,7 +116,7 @@ it('uses the same default split in the enterprise workspace', () => {
   expect(separator.getAttribute('aria-valuenow')).toBe('60')
   fireEvent.keyDown(separator,{key:'ArrowLeft'})
   expect(separator.getAttribute('aria-valuenow')).toBe('58')
-  fireEvent.click(screen.getByRole('button',{name:'恢复默认比例'}))
+  fireEvent.click(screen.getByRole('button',{name:'完整三栏'}))
   expect(separator.getAttribute('aria-valuenow')).toBe('60')
 })
 
@@ -132,9 +132,10 @@ it('bounds pointer resizing and keeps the split when the product workspace is ex
   expect(separator.getAttribute('aria-valuenow')).toBe('63')
   expect(parentMove).not.toHaveBeenCalled()
   fireEvent.pointerUp(separator)
-  fireEvent.click(screen.getByRole('button',{name:'全屏'}))
+  fireEvent.click(screen.getByRole('button',{name:'右栏全屏'}))
   expect(document.querySelector('.is-resource-expanded')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'恢复左右布局'}))
+  fireEvent.click(screen.getByRole('button',{name:'右栏全屏'}))
+  expect(document.querySelector('.is-resource-expanded')).toBeNull()
   expect(separator.getAttribute('aria-valuenow')).toBe('63')
   rect.mockRestore();vi.unstubAllGlobals();localStorage.clear()
 })
@@ -165,4 +166,54 @@ it('uses the existing chat and composer for persisted Work messages without exec
   fireEvent.click(screen.getByRole('button', { name: '保存任务' }))
   await waitFor(() => expect(send).toHaveBeenCalledWith('automatic', '补充资料'))
   expect(screen.queryByText('正在生成回答…')).toBeNull()
+})
+
+it('switches between one-click default layout presets and clears highlight when dragged away', () => {
+  localStorage.setItem('capstone.workspace.navigation-open', 'true')
+  const setOpen = vi.fn()
+  render(
+    <WorkspaceNavigationContext.Provider value={{
+      open: true,
+      setOpen,
+      toggle: vi.fn(),
+      panelId: 'nav-panel',
+      toggleRef: { current: null },
+      gateway: undefined,
+      catalog: null,
+      refreshCatalog: vi.fn(),
+    }}>
+      <ThreadWorkspace conversationOnly resourcePanel={<p>成果区</p>} resourcePanelOpen>
+        <p>对话区</p>
+      </ThreadWorkspace>
+    </WorkspaceNavigationContext.Provider>
+  )
+
+  const threeCol = screen.getByRole('button', { name: '完整三栏' })
+  const splitHalf = screen.getByRole('button', { name: '对半两栏' })
+  const wideRight = screen.getByRole('button', { name: '中宽右栏' })
+  const fullscreen = screen.getByRole('button', { name: '右栏全屏' })
+
+  fireEvent.click(splitHalf)
+  expect(setOpen).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('50')
+
+  fireEvent.click(wideRight)
+  expect(setOpen).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('40')
+
+  fireEvent.click(threeCol)
+  expect(setOpen).toHaveBeenLastCalledWith(true)
+  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('60')
+  expect(threeCol.getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(fullscreen)
+  expect(fullscreen.getAttribute('aria-pressed')).toBe('true')
+  expect(document.querySelector('.is-resource-expanded')).toBeTruthy()
+
+  fireEvent.click(fullscreen)
+  expect(document.querySelector('.is-resource-expanded')).toBeNull()
+  fireEvent.click(splitHalf)
+  fireEvent.keyDown(screen.getByRole('separator', { name: '调整对话与成果宽度' }), { key: 'ArrowRight' })
+  fireEvent.keyDown(screen.getByRole('separator', { name: '调整对话与成果宽度' }), { key: 'ArrowRight' })
+  expect(splitHalf.getAttribute('aria-pressed')).toBe('false')
 })
