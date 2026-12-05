@@ -29,6 +29,21 @@ import {parseControlGoal,parseControlGoals,type ControlCommand,type ControlGoalC
 import {parseMission,type MissionCreate} from './missions'
 import {parseControlEvents} from './controlEvents'
 
+export type WorkspaceRecord = {
+  name: string
+  display_name: string
+  description: string
+  is_default: boolean
+  archived: boolean
+  thread_count: number
+  created_at: string
+  updated_at: string
+}
+export type WorkspaceListResponse = {
+  schema: 'capstone-workspaces/1'
+  default_workspace: string
+  workspaces: WorkspaceRecord[]
+}
 const THREAD_VERSION_HEADER = 'Capstone-Thread-Version'
 const THREAD_VERSION = '1'
 const VERSION_ERRORS = new Set(['unsupported_thread_version', 'protocol_upgrade_required', 'thread_version_mismatch'])
@@ -241,6 +256,27 @@ export class HttpThreadTransport implements ThreadTransport {
   async refreshThreadGatewayContract(threadId:string){return parseGatewayConnections(await this.gatewayOperation(`${this.resourcePath}/${encodeURIComponent(threadId)}/gateways/reload`,{method:'POST',body:'{}'}))}
   async probeGatewayConnection(input:GatewayConnectionInput){return parseGatewayProbe(await this.gatewayRequest('probe',input))}
   async addGatewayConnection(input:GatewayConnectionInput){return parseGatewayConnections(await this.gatewayRequest('add',input))}
+  async listWorkspaces(includeArchived=false,signal?:AbortSignal):Promise<WorkspaceListResponse>{
+    const query=includeArchived?'?include_archived=true':''
+    const value=await this.gatewayOperation('/api/v1/workspaces'+query,signal?{signal}:{}) as WorkspaceListResponse
+    if(!value||value.schema!=='capstone-workspaces/1'||!Array.isArray(value.workspaces))throw new Error('工作空间列表无效')
+    return value
+  }
+  async createWorkspace(input:{name:string;display_name?:string;description?:string}):Promise<WorkspaceRecord>{
+    const value=await this.gatewayOperation('/api/v1/workspaces',{method:'POST',body:JSON.stringify(input)}) as {schema?:string;workspace?:WorkspaceRecord}
+    if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('创建工作空间返回无效')
+    return value.workspace
+  }
+  async updateWorkspace(name:string,patch:{display_name?:string;description?:string;archived?:boolean}):Promise<WorkspaceRecord>{
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}`,{method:'PATCH',body:JSON.stringify(patch)}) as {schema?:string;workspace?:WorkspaceRecord}
+    if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('更新工作空间返回无效')
+    return value.workspace
+  }
+  async setDefaultWorkspace(name:string):Promise<WorkspaceRecord>{
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/set-default`,{method:'POST',body:'{}'}) as {schema?:string;workspace?:WorkspaceRecord}
+    if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('设置默认工作空间返回无效')
+    return value.workspace
+  }
 
   constructor(
     baseUrl: string,

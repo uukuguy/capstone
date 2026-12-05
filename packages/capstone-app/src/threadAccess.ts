@@ -1,5 +1,6 @@
 import {applicationCapacity,initializeApplicationCapacity} from './applicationCapacity'
 import { fetchWithReadRetry } from './httpRetry'
+import { normalizeWorkspaceName } from './workspaceName'
 
 export type ThreadAccessMode = 'open' | 'operator'
 
@@ -12,6 +13,7 @@ export interface CompanionLane {
 export interface ThreadLaneInfo {
   executionLane: string
   companionLanes: readonly CompanionLane[]
+  defaultWorkspace?: string
 }
 
 const defaultLaneInfo: ThreadLaneInfo = { executionLane: 'default', companionLanes: [] }
@@ -51,6 +53,7 @@ function parseCompanionLanes(raw: unknown): CompanionLane[] {
 
 function updateLaneInfo(next: ThreadLaneInfo) {
   if (currentLaneInfo.executionLane === next.executionLane
+      && currentLaneInfo.defaultWorkspace === next.defaultWorkspace
       && currentLaneInfo.companionLanes.length === next.companionLanes.length
       && currentLaneInfo.companionLanes.every((item, idx) =>
         item.lane === next.companionLanes[idx].lane
@@ -104,6 +107,14 @@ export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): 
     ? record.execution_lane
     : 'default'
   const companionLanes = parseCompanionLanes(record.companion_lanes)
-  updateLaneInfo({ executionLane, companionLanes })
+  let defaultWorkspace: string | undefined
+  if (typeof record.default_workspace === 'string' && record.default_workspace.trim()) {
+    try {
+      defaultWorkspace = normalizeWorkspaceName(record.default_workspace)
+    } catch {
+      defaultWorkspace = undefined
+    }
+  }
+  updateLaneInfo({ executionLane, companionLanes, ...(defaultWorkspace ? { defaultWorkspace } : {}) })
   return body.mode
 }
