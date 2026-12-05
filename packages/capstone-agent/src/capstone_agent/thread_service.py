@@ -1668,7 +1668,35 @@ def _work_send_input(snapshot, parsed, provider, capability_catalog):
     return _with_message_selection(snapshot, message, selection), submission, rejection
 
 
-from .thread_gateway import ThreadGatewayOwner, historical_binding
+from .pi_delegation import HOST_VERIFIED_GATEWAY_EVENT
+from .thread_gateway import ThreadGatewayOwner, historical_binding, publication_binding
+
+
+def _event_indicates_gateway_access(event_type: str, payload: Mapping[str, Any]) -> bool:
+    if event_type != 'runtime_event':
+        return False
+    if payload.get('gateway_event_provenance') == HOST_VERIFIED_GATEWAY_EVENT:
+        return True
+    if 'gateway_operations' in payload or 'gateway_response_loss' in payload:
+        return True
+    if (payload.get('external_reference_kind') == 'sources'
+            and isinstance(payload.get('reference'), Mapping)
+            and payload['reference'].get('kind') == 'external_gateway_observation'):
+        return True
+    activity = payload.get('activity')
+    if isinstance(activity, Mapping) and isinstance(activity.get('service_bus_calls'), Mapping):
+        return True
+    graph_event = payload.get('research_graph_event')
+    if isinstance(graph_event, Mapping) and isinstance(graph_event.get('service_bus_calls'), Mapping):
+        return True
+    return False
+
+
+def _binding_from_submission(submission: Mapping[str, Any] | None) -> dict | None:
+    publication = (submission or {}).get('_native_execution', {}).get('capability', {}).get('data_gateway', {})
+    if isinstance(publication, Mapping) and (publication.get('connection_id') or (publication.get('identity') or {}).get('instance_id')):
+        return publication_binding(publication, locked=True)
+    return None
 
 
 class NativeExecutionOwner(ThreadGatewayOwner):
@@ -2060,8 +2088,40 @@ class InMemoryThreadService(NativeExecutionOwner):
     def select_thread_gateway(self, thread_id, binding):
         from copy import deepcopy
         with self._lock:
+            self._check_thread(thread_id)
+            existing = self.read_thread_gateway(thread_id)
+            if existing is not None and existing.get('locked') is True:
+                raise ThreadProtocolError('gateway_session_locked')
+            current = self._snapshot.current_attempt
+            if current is not None and current.phase in {'accepted', 'running'}:
+                raise ThreadProtocolError('gateway_connection_busy')
             self._gateway_binding = {**deepcopy(binding), 'locked': False}
             return deepcopy(self._gateway_binding)
+
+    def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
+        from copy import deepcopy
+        with self._lock:
+            self._check_thread(thread_id)
+            existing = self.read_thread_gateway(thread_id)
+            if existing is not None:
+                if existing.get('locked') is True:
+                    return deepcopy(existing)
+                updated = {**deepcopy(existing), 'locked': True}
+                if not updated.get('connection_id') and connection_id:
+                    updated['connection_id'] = connection_id
+                if not updated.get('instance_id') and instance_id:
+                    updated['instance_id'] = instance_id
+            elif connection_id or instance_id:
+                updated = {
+                    'connection_id': connection_id,
+                    'instance_id': instance_id,
+                    'locked': True,
+                    'identity': {'instance_id': instance_id} if instance_id else {},
+                }
+            else:
+                return None
+            self._gateway_binding = updated
+            return deepcopy(updated)
 
     def _submit_work_command(self, parsed, request_hash):
         if self._archived and parsed['kind'] in _GOAL_MAINTENANCE_COMMANDS:
@@ -3066,6 +3126,14 @@ class InMemoryThreadService(NativeExecutionOwner):
                 payload=_owned_runtime_payload(event_type, payload, visibility, claim), visibility=visibility,
                 context=record["model_context"],
             )
+            if _event_indicates_gateway_access(event_type, payload):
+                locked = self._gateway_binding
+                if locked is None:
+                    locked = _binding_from_submission(record.get('submission'))
+                else:
+                    locked = {**locked, 'locked': True}
+                if locked is not None:
+                    self._gateway_binding = locked
             self._snapshot = replace(self._snapshot, last_event_seq=event.event_seq)
             return event
 
@@ -4110,9 +4178,42 @@ class PostgresThreadService(NativeExecutionOwner):
             row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE', (thread_id,)).fetchone()
             if row is None:
                 raise ThreadNotFound(thread_id)
+            existing = self._thread_gateway_row(connection, row)
+            if existing is not None and existing.get('locked') is True:
+                raise ThreadProtocolError('gateway_session_locked')
+            current = row.get('current_attempt')
+            if isinstance(current, dict) and current.get('phase') in {'accepted', 'running'}:
+                raise ThreadProtocolError('gateway_connection_busy')
             value = {**binding, 'locked': False}
             connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s', (Jsonb(value), thread_id))
             return value
+
+    def lock_thread_gateway(self, thread_id, *, connection_id: str | None = None, instance_id: str | None = None):
+        from psycopg.types.json import Jsonb
+        with self._connect() as connection:
+            row = connection.execute('SELECT * FROM capstone_threads WHERE thread_id=%s FOR UPDATE', (thread_id,)).fetchone()
+            if row is None:
+                raise ThreadNotFound(thread_id)
+            existing = self._thread_gateway_row(connection, row)
+            if existing is not None:
+                if existing.get('locked') is True:
+                    return dict(existing)
+                updated = {**existing, 'locked': True}
+                if not updated.get('connection_id') and connection_id:
+                    updated['connection_id'] = connection_id
+                if not updated.get('instance_id') and instance_id:
+                    updated['instance_id'] = instance_id
+            elif connection_id or instance_id:
+                updated = {
+                    'connection_id': connection_id,
+                    'instance_id': instance_id,
+                    'locked': True,
+                    'identity': {'instance_id': instance_id} if instance_id else {},
+                }
+            else:
+                return None
+            connection.execute('UPDATE capstone_threads SET gateway_binding=%s WHERE thread_id=%s', (Jsonb(updated), thread_id))
+            return updated
 
     def set_input_catalog_provider(self, provider) -> None:
         self._input_catalog_provider = provider
@@ -6132,6 +6233,18 @@ class PostgresThreadService(NativeExecutionOwner):
                 context=claim.model_context,
             )
             self._insert_event(connection, event)
+            if _event_indicates_gateway_access(event_type, payload):
+                locked = self._thread_gateway_row(connection, thread)
+                if locked is None:
+                    locked = _binding_from_submission(attempt.get('submission_snapshot'))
+                else:
+                    locked = {**locked, 'locked': True}
+                if locked is not None and thread.get('gateway_binding') != locked:
+                    connection.execute(
+                        "UPDATE capstone_threads SET last_event_seq = %s, gateway_binding = %s WHERE thread_id = %s",
+                        (event.event_seq, Jsonb(locked), claim.thread_id),
+                    )
+                    return event
             connection.execute(
                 "UPDATE capstone_threads SET last_event_seq = %s WHERE thread_id = %s",
                 (event.event_seq, claim.thread_id),

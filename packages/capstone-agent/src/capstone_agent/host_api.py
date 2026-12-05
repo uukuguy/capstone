@@ -33,6 +33,7 @@ from capstone_agent.session import WorkerRegistry, WorkerSession, WorkerSpec
 from capstone_agent.thread_application import ThreadApplicationAssembly
 from capstone_agent.thread_streams import ThreadStreamBudget
 from capstone_agent.thread_protocol import ThreadProtocolError
+from capstone_agent.pi_delegation import PiHTTPFailure
 from capstone_agent.workspace_scope import DEFAULT_WORKSPACE, WORKSPACE_HEADER, workspace_header, workspace_name
 from capstone_agent.thread_service import (
     ThreadCreator,
@@ -78,6 +79,7 @@ def create_host_app(
     execution_lane: str = "default",
     companion_lanes: tuple[dict[str, str], ...] = (),
     gateway_map_store=None,
+    gateway_registry_store=None,
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
@@ -848,15 +850,22 @@ def create_host_app(
         from .managed_resource_http import register_managed_resource_routes
         register_managed_resource_routes(app, executor_provider=lambda: native_artifact_executor,
                                          authorize=require_private_thread)
-        from .gateway_connections_http import register_gateway_connection_routes
+        thread_dsn = getattr(thread_service, 'dsn', None)
+        resolved_gateway_registry_store = gateway_registry_store
+        if resolved_gateway_registry_store is None and isinstance(thread_dsn, str) and thread_dsn:
+            from .gateway_registry_pg import PostgresGatewayRegistryStore
+            resolved_gateway_registry_store = PostgresGatewayRegistryStore(thread_dsn)
+            resolved_gateway_registry_store.initialize()
+
+        from .gateway_connections_http import register_gateway_connection_routes, sync_executor_gateway_registry
         register_gateway_connection_routes(app, executor_provider=lambda: native_artifact_executor,
                                            authorize=require_private_thread, thread_service=thread_service,
-                                           can_manage_registry=can_manage_deployment_settings)
+                                           can_manage_registry=can_manage_deployment_settings,
+                                           registry_store=resolved_gateway_registry_store)
 
         from .grid_source_http import register_grid_source_routes
 
         resolved_gateway_map_store = gateway_map_store
-        thread_dsn = getattr(thread_service, 'dsn', None)
         if resolved_gateway_map_store is None and isinstance(thread_dsn, str) and thread_dsn:
             from .gateway_map_pg import PostgresGatewayMapStore
             resolved_gateway_map_store = PostgresGatewayMapStore(thread_dsn)
@@ -922,6 +931,16 @@ def create_host_app(
                         client_call_id=str(session_call['client_call_id']),
                     ):
                         written += 1
+                target_thread_id = body.get('thread_id') or (session_call.get('thread_id') if isinstance(session_call, dict) else None)
+                if isinstance(target_thread_id, str) and target_thread_id and hasattr(thread_service, 'lock_thread_gateway'):
+                    try:
+                        getattr(thread_service, 'lock_thread_gateway')(
+                            target_thread_id,
+                            connection_id=str(binding.get('connection_id')) if binding.get('connection_id') else None,
+                            instance_id=str(binding.get('instance_id')) if binding.get('instance_id') else None,
+                        )
+                    except ThreadNotFound:
+                        pass
                 return written
 
             try:
@@ -1334,11 +1353,29 @@ def create_host_app(
                 )
                 scoped_gateway = None
                 if isinstance(kind, str) and kind in {'start_work', 'send_message', 'work_message', 'send_auto', 'send_ordinary', 'send_professional', 'start_goal', 'resume_goal', 'continue_goal'}:
+                    await run_in_threadpool(sync_executor_gateway_registry, native_artifact_executor, resolved_gateway_registry_store)
                     scoped_reader = getattr(native_artifact_executor, 'thread_gateway_publication', None)
                     if callable(scoped_reader) and hasattr(service, 'read_thread_gateway'):
                         saved = await run_in_threadpool(getattr(service, 'read_thread_gateway'), thread_id)
                         try:
                             scoped_gateway = await run_in_threadpool(scoped_reader, saved, refresh=True)
+                        except PiHTTPFailure as error:
+                            if (error.diagnostic.get('protocol_code') == 'gateway_connection_not_found'
+                                    and resolved_gateway_registry_store is not None):
+                                await run_in_threadpool(
+                                    sync_executor_gateway_registry,
+                                    native_artifact_executor,
+                                    resolved_gateway_registry_store,
+                                    force=True,
+                                )
+                                try:
+                                    scoped_gateway = await run_in_threadpool(scoped_reader, saved, refresh=True)
+                                except Exception:
+                                    raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
+                                        'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None
+                            else:
+                                raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
+                                    'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None
                         except Exception:
                             raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
                                 'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None

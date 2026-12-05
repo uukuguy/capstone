@@ -384,6 +384,11 @@ jobs:
             PYTHONPATH=. uv run --project packages/capstone-agent pytest -q \
               packages/capstone-agent/tests/test_execution_lane_isolation.py \
               packages/capstone-agent/tests/test_gateway_map_pg.py \
+              packages/capstone-agent/tests/test_gateway_registry_pg.py \
+              packages/capstone-agent/tests/test_gateway_connections.py \
+              packages/capstone-agent/tests/test_gateway_connections_http.py \
+              packages/capstone-agent/tests/test_thread_gateway.py \
+              packages/capstone-agent/tests/test_thread_gateway_http.py \
               packages/capstone-agent/tests/test_gateway_discovery_map.py \
               packages/capstone-agent/tests/test_grid_source_http.py \
               packages/capstone-agent/tests/test_hosting.py \
@@ -401,6 +406,7 @@ jobs:
             uv run --project packages/pandapower-application pyright packages/capstone-agent/src packages/capstone-control/src
             npm run check --prefix packages/capstone-app
             npm test --prefix packages/capstone-app -- --run \
+              src/GatewayStatus.test.tsx src/gatewayConnectionProtocol.test.ts \
               src/AppHeader.test.tsx src/buildEnvironment.test.ts src/workspaceName.test.ts \
               src/ThreadLiveEntry.test.tsx src/WorkspaceSessionEntry.test.tsx
           else

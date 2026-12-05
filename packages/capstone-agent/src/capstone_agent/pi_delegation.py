@@ -535,9 +535,16 @@ class HttpGeneralPiExecutor:
         return self._call('GET', '/gateway-connections', timeout=3, total_timeout=5)
 
     def control_gateway_connections(self, action, document):
-        if action not in {'refresh', 'reload', 'probe', 'add', 'select', 'publication'}:
+        if action not in {'refresh', 'reload', 'probe', 'add', 'select', 'publication', 'sync'}:
             raise ValueError('invalid gateway control')
         return self._call('POST', '/gateway-connections/' + action, document=document,
+                          timeout=18, total_timeout=20)
+
+    def export_gateway_registry(self):
+        return self._call('GET', '/gateway-connections/document', timeout=3, total_timeout=5)
+
+    def sync_gateway_registry(self, document):
+        return self._call('POST', '/gateway-connections/sync', document=document,
                           timeout=18, total_timeout=20)
 
     def refresh_gateway_contract(self):

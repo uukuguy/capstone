@@ -21,15 +21,17 @@ def historical_binding(submission):
 
 
 def prepare_admission(binding, saved, publication):
-    """Keep a locked identity; update only its future tool publication."""
+    """Keep a locked identity or an already selected unlocked binding; update tool publication."""
     publication = deepcopy(publication or {})
-    selected = publication_binding(publication, locked=True)
-    if saved and saved.get('locked'):
+    already_locked = bool(saved and saved.get('locked') is True)
+    selected = publication_binding(publication, locked=already_locked)
+    if already_locked:
+        assert saved is not None
         if saved.get('instance_id') != selected['instance_id']:
             return None, saved, 'gateway_instance_changed'
         if saved.get('connection_id') and saved['connection_id'] != selected['connection_id']:
             return None, saved, 'gateway_instance_changed'
-        selected = {**saved, 'connection_id': saved.get('connection_id') or selected['connection_id']}
+        selected = {**saved, 'connection_id': saved.get('connection_id') or selected['connection_id'], 'locked': True}
     elif saved and saved.get('connection_id') != selected['connection_id']:
         return None, saved, 'gateway_instance_changed'
     value = deepcopy(binding)
