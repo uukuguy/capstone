@@ -1,17 +1,27 @@
 """Authenticated App routes for source displays; never agent calculation tools."""
 import json
+import threading
+import time
 
 import httpx
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
+from .gateway_discovery_map import bootstrap_directory_observation
 from .grid_source_topology import GridSourceError, REQUEST_BYTES, PAGE_BYTES, checked_topology_request
 from .pi_delegation import PiHTTPFailure
 from .grid_electrical_view import ElectricalViewError, checked_electrical_request
 
 
+_BOOTSTRAP_POPULATED_TTL = 3600.0
+_BOOTSTRAP_EMPTY_TTL = 300.0
+_BOOTSTRAP_CACHE_LIMIT = 512
+
+
 def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None,
                                gateway_map_store=None):
+    bootstrap_lock = threading.Lock()
+    bootstrap_checked: dict[tuple[str, str, str], float] = {}
     def session_binding(request):
         thread_id = request.path_params.get('thread_id') if request is not None else None
         if thread_id is None:
@@ -146,7 +156,36 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                     binding = {'connection_id': saved['connection_id'], 'instance_id': saved['instance_id']}
                 else:
                     binding = session_binding(request)
-                return map_store.page(request.state.workspace_name, binding, after, limit)
+                ws = request.state.workspace_name
+                page = map_store.page(ws, binding, after, limit)
+                if after == 0 and binding and binding.get('connection_id') and binding.get('instance_id'):
+                    has_types = any(n.get('kind') == 'object_type' for n in page.get('nodes', ()))
+                    if not has_types:
+                        cache_key = (ws, str(binding['connection_id']), str(binding['instance_id']))
+                        now = time.monotonic()
+                        with bootstrap_lock:
+                            until = bootstrap_checked.get(cache_key, 0.0)
+                        if now >= until:
+                            populated = False
+                            try:
+                                executor = executor_provider()
+                                if hasattr(executor, 'session_grid_source'):
+                                    facts = executor.session_grid_source(binding, 'directory_facts', None)
+                                    obs = bootstrap_directory_observation(facts)
+                                    if obs is not None:
+                                        content, receipt = obs
+                                        map_store.observe(ws, binding, content, receipt)
+                                        populated = True
+                            except Exception:
+                                populated = False
+                            ttl = _BOOTSTRAP_POPULATED_TTL if populated else _BOOTSTRAP_EMPTY_TTL
+                            with bootstrap_lock:
+                                if len(bootstrap_checked) >= _BOOTSTRAP_CACHE_LIMIT:
+                                    bootstrap_checked.clear()
+                                bootstrap_checked[cache_key] = now + ttl
+                            if populated:
+                                page = map_store.page(ws, binding, after, limit)
+                return page
             try:
                 return await run_in_threadpool(read_pg)
             except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
