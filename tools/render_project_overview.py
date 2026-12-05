@@ -147,8 +147,12 @@ def snapshot(probe_local: bool, probe_cloud: bool = False) -> dict:
                             and build.get("environment") == name):
                         stage.update(app_revision=build["revision"], version=build.get("version"),
                                      observed=True, dirty=build.get("dirty"))
-                        if coherent:
-                            stage["revision"] = build["revision"]
+                        # The Vite identity describes the App worktree. Only the
+                        # deployment receipt can replace the recorded stage commit.
+                        with urlopen(stage["origin"] + "api/v1/deployment-version", timeout=3) as response:
+                            deployed = json.loads(response.read(8192)).get("revision")
+                        if coherent and isinstance(deployed, str) and re.fullmatch(r"[a-f0-9]{40}", deployed):
+                            stage["revision"] = deployed
                 except (OSError, ValueError):
                     pass  # A stopped local service leaves a clearly labelled recorded version.
         environments.append(stage)
