@@ -1,3 +1,5 @@
+2026-12-05 [PR #602](https://github.com/uukuguy/capstone/pull/602) 将页头版本绑定到部署提交。local-dev 从 `ff52a8bb` 重建，API 与三个 Worker 共用镜像 `4a17d842045d`，5174 实页和部署回执均返回该提交。本次验收范围为 local-dev。 见[版本台账](VERSION-CONTROL.md)。
+
 2026-12-04 数据导图切片视图 `source_refs` 结构化入图与唯一精确命中升级经 PR #591 合入 dev `b3f351a6`（受检 `df4fc2ca`，macOS verify 门禁 3分08秒通过），干净 `local-dev`（镜像 `5e7c6c202f3f`）重建、回填 22 个真实会话保留 24 条确认实例与 `青山500kV变电站` 5174 实页验收通过。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-04 数据导图多视角聚合（目录/拓扑/会话/透视）、量测单位分组、协同提问草稿、`←/→` 历史轨迹、4 跳最短路径寻路及窄屏浮层防遮挡经 PR #588/#589 合入 dev `e1d51cd3`（macOS verify 门禁 6分28秒 / 1分41秒通过），干净 `local-dev`（镜像 `139f00b43614`，清理 13 条合成样本保留 12 条真实会话实例）与 5174 实页 Playwright 验收全通。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。

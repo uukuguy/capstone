@@ -1,3 +1,5 @@
+2026-12-05 [PR #602](https://github.com/uukuguy/capstone/pull/602) 将页头版本绑定到部署提交。local-dev 从 `ff52a8bb` 重建，API 与三个 Worker 共用镜像 `4a17d842045d`，5174 实页和部署回执均返回该提交。本次验收范围为 local-dev。
+
 2026-12-04 数据导图切片视图 `source_refs` 结构化入图与唯一精确命中升级经 [PR #591](https://github.com/uukuguy/capstone/pull/591) 合入 dev `b3f351a6`（受检 `df4fc2ca`，[macOS verify](https://github.com/uukuguy/capstone/actions/runs/47356981511) 3分08秒通过，20 项单测与 Pyright 零错误）。`gateway_discovery_map` 基于目录已注册 `object_type` 与 `type_relation` 契约解析 `data.source_refs`（不硬编码业务表名或字段名），自动跳过字典表、确认单条精确 `find_business_objects` 命中并将切片视图实体及关联边合并为确认态；`local-dev` 已从 `b3f351a6` 规范重建（API 与三 Worker 同镜像 `5e7c6c202f3f`），对 22 个近期活跃真实会话回放真实历史观测（保留 24 条确认会话实例、18 类、33 条声明关系、5 类量测、126 项指标与 19 条实例边），5174 Playwright 实页确认 `青山500kV变电站` 及其 `蒙东电网` 关系与 `run_slice_view` 回执可定位显示，截图见 `runs/gateway-map-slice-ingest-20261204/`。
 
 2026-12-04 数据导图演进（跨会话保持面板、指标单位分组与协同钻探、`←/→` 历史轨迹与分析篮、四视角聚合、`<=4` 跳最短路径寻路及窄屏浮层堆叠修正）经 [PR #588](https://github.com/uukuguy/capstone/pull/588)（合入 dev `13a382f9`，受检 `15fc779f`，[macOS verify](https://github.com/uukuguy/capstone/actions/runs/47318581240) 6分28秒）与 [PR #589](https://github.com/uukuguy/capstone/pull/589)（合入 dev `e1d51cd3`，受检 `64404b9b`，[macOS verify](https://github.com/uukuguy/capstone/actions/runs/47349052698) 1分41秒）合入 dev。`ThreadWorkAdapter`/`CapstoneAssistantThread` 在“打开来源会话”后保持右栏停留在“数据导图”并支持“对象+指标 / 路径 / 分析篮”草稿回填输入框而不自动发送；非会话回执显式标注 `非会话观测 / 公共目录（无所属会话）`；超过 10 项的多单位量测集合自动聚合为 `metric_unit_group`；画布新增叠加展开+`只留当前路径`、`←/→` 历史与钉选/最近轨迹、分析篮、`目录`/`拓扑`/`会话`/`透视` 四视角及最短路径寻路，且顶左浮层与底栏互不遮挡。`local-dev` 后端从干净 `13a382f9` 重建（API 与三 Worker 同镜像 `139f00b43614`，后端包在 `e1d51cd3` 无变化），5174 Vite App 运行 `e1d51cd3`，`gateway-map.sqlite3` 清理 13 条合成 `live_refresh_*` 样本（保留 12 条真实会话实例、18 类对象、33 条声明关系、5 类量测映射、126 项真实指标），Playwright 实页通过全部四场景验收与截图复查，截图见 `runs/gateway-map-evolve-20261204/`。
@@ -1821,6 +1823,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | slice-view-v2-merge-20261204 | 24c06fff | main | 网关切片视图 V2 与轻量工具发现 | PR #577 macOS 门禁与 local-dev 五组盲测通过 | 渐进目录自动重连并消费运行时视图覆盖，BM25F 无长度稀释且无关任务保持零网关调用。[盲测](../reports/2026-12-04-slice-view-exploitation-ab-validation.md) | shared-agent |
 | gateway-mindmap-candidate | d1e0cc92 | feature | 数据导图层级与 Inspector 候选 | 历史候选，后续 PR #579 已合入 | 对象和指标目录分层展示并提供关联与来源详情。[计划](../superpowers/plans/2026-12-04-gateway-mindmap-implementation.md) | gateway-mindmap |
 | gateway-mindmap-rebuild | 0c9ceaba | main | 数据导图按原型标准重做合入 | PR #582 macOS gateway-map 门禁 47270069425 通过（3分06秒），干净 local-dev 重建与实页几何/截图对照原型通过 | 还原暖纸视觉与四段式 Inspector，修复底部 Jump 侧翼、邻域相机、18 类目录统一合并、真实目录源表/关系提取与批量候选边界。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
+| deployment-version | ff52a8bb | main | 页头显示部署提交 | 定向 macOS 检查及 local-dev 实页通过 | 登记完整部署提交并显示组件来源。[PR #602](https://github.com/uukuguy/capstone/pull/602) | local-dev |
 | gateway-mindmap-slice-ingest | b3f351a6 | main | 数据导图切片视图 `source_refs` 与精确命中入图合入 | PR #591 (`df4fc2ca`) macOS verify 门禁 47356981511 通过，干净 local-dev（镜像 `5e7c6c202f3f`）重建与 22 个真实会话回填实页通过 | `directory_facts` 基于目录 `source_table`/`type_relation` 契约解析 `data.source_refs` 并确认唯一精确命中，无硬编码表名；`青山500kV变电站` 及其 `蒙东电网` 关系实页验收通过。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
 | gateway-mindmap-slice-ingest-source | df4fc2ca | feature | 数据导图切片视图 `source_refs` 与精确命中入图产品来源 | PR #591 受检源码，20 项单测与 Pyright 零错误及 macOS verify 门禁 47356981511 通过 | `directory_facts` 解析 `source_refs`、`single_exact` 确认逻辑与 `GatewayMapStore._load_catalog_schema` 实页回填验证通过。[原型](../design/gateway-mindmap-prototype.html) | gateway-mindmap |
 | gateway-mindmap-evolve | e1d51cd3 | main | 数据导图多视角聚合、协同钻探、最短路经寻路与浮层修正合入 | PR #588/#589 macOS verify 门禁 47318581240/47349052698 通过，干净 local-dev 后端（`13a382f9`）与 5174 App（`e1d51cd3`）在清理 13 条合成样本后实页验收通过 | 新增四视角（目录/拓扑/会话/透视）、`metric_unit_group` 单位聚合、`<-/->` 历史轨迹、分析篮与协同草稿注入、`<=4` 跳路径寻路及浮层防遮挡；跨会话跳转保留导图打开并显式标注非会话归属。[设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) | gateway-mindmap |
@@ -2172,6 +2175,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | slice-view-v2-merge-20261204 | 开发主线合并及本机部署来源 | dev | 渐进目录透传切片视图覆盖并自动刷新；分字段 BM25F 与工具集地图消除误探 | PR #577 macOS 门禁（47236831142）与五组盲测通过。 |
 | gateway-mindmap-candidate | 数据导图历史候选 | feat/gateway-mindmap-20261204 | 对象与指标目录采用层级布局；Inspector 展示属性与来源 | 历史候选，后续 PR #579 已合入。 |
 | gateway-mindmap-rebuild | 数据导图原型级重构 | dev | 还原暖纸双维脑图、底部 Jump 侧翼与邻域相机；修复目录统一合并、真实源表关系与批量候选边界 | PR #582 macOS 门禁 47270069425、干净 local-dev 重建与实页零重叠/零泄露通过。 |
+| deployment-version | 页头版本与部署回执 | dev | 部署时固定 Git 提交；详情展示各组件来源 | PR #602 和 5174 实页验证通过。 |
 | gateway-mindmap-slice-ingest | 切片视图 `source_refs` 与精确命中入图 | dev | 按目录契约从切片视图提取实体与关联边；确认唯一精确命中并升级候选节点 | PR #591 合入 dev `b3f351a6`；`local-dev`（镜像 `5e7c6c202f3f`）与 5174 `青山500kV变电站` 验收通过。 |
 | gateway-mindmap-slice-ingest-source | 切片视图入图产品来源 | dev | `directory_facts` 契约解析 `source_refs`；唯一精确命中升级与历史回填验收 | PR #591 受检 `df4fc2ca`；20 项单测、Pyright 零错误与 5174 实页验收通过。 |
 | gateway-mindmap-evolve | 数据导图导航聚合演进与浮层修正 | dev | 新增四视角聚合、单位分组与协同草稿及最短路径寻路；清理合成样本并保留跨会话面板与无遮挡验收 | PR #588/#589 合入 dev `e1d51cd3`；`local-dev`（镜像 `139f00b43614`）与 5174 实页 Playwright 通过。 |
@@ -2184,7 +2188,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | gateway-mindmap-repair | 数据导图画布修复 | dev | 修复画布显示并保留焦点；验证折叠、搜索、来源和关联 | PR #580 macOS 门禁 47258009858 与浏览器专项通过。 |
 | local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
 | gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
-| dev-head | 当前研发位置 | dev | 切片视图 `source_refs` 与唯一精确命中入图；历史真实会话回填保留 24 条确认实例 | PR #591 合入 b3f351a6；`local-dev` 镜像 `5e7c6c202f3f` 与 5174 `青山500kV变电站` 实页通过。 |
+| dev-head | 当前研发位置 | dev | 页头绑定部署提交；内网支持分泳道执行 | PR #602 合入 ff52a8bb，local-dev 已验证。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |
@@ -2254,6 +2258,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 602 | 页头部署版本 | fix/deployment-version-identity | dev | MERGED | 受检 03917eb6，macOS 1分30秒通过，合入 ff52a8bb。 |
 | 591 | 数据导图切片视图 `source_refs` 与精确命中入图 | feat/gateway-map-slice-view-ingest | dev | MERGED | 合入 b3f351a6；受检 df4fc2ca，macOS verify 门禁 47356981511 通过（3分08秒），20 项单测与 Pyright 零错误及 `local-dev` `青山500kV变电站` 实页验收通过。 |
 | 590 | 数据导图演进控制文档与全景图收口 | docs/control-gateway-map-evolve | dev | MERGED | 合入 ee92fe19；macOS docs 门禁通过（59秒）。 |
 | 589 | 数据导图顶左浮层堆叠与分析篮底栏停靠 | fix/gateway-map-overlay-layout | dev | MERGED | 合入 e1d51cd3；受检 64404b9b，macOS verify 门禁 47349052698 通过（1分41秒），5174 窄屏实页透视与路径浮层无遮挡通过。 |
@@ -2804,7 +2809,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 干净合并提交 `b3f351a6`（隔离工作树重建） | API 与三 Worker 同镜像 `5e7c6c202f3f`；8 容器 Healthy，ready 200 | App http://127.0.0.1:5174/（仓库修订 `b3f351a6`）；从 22 个近期活跃真实会话回填后保留 24 条确认实例（含 `青山500kV变电站`→`蒙东电网`）、18 类/33 关系/5 量测/126 指标，Playwright 实页定位与回执检查通过，截图见 `runs/gateway-map-slice-ingest-20261204/`。 |
+| local-dev | 部署提交 `ff52a8bb` | API 与三个 Worker 同镜像 `4a17d842045d`，ready 200 | App http://127.0.0.1:5174/ 显示 ff52a8bb，版本详情包含各组件来源。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `c051a832` | API/worker同镜像6f661c9a8ba6，native450f0fb93108，App9879cfa50ba4；四角色healthy，488/275源码摘要一致 | App http://192.168.72.66:5173/；真实普通入口34.85秒、实际国网封面和文件摘要通过；原任务结束后更新；[回执](../reports/2026-11-10-default-state-grid-template.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
