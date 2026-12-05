@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import pytest
+
 
 def test_model_usage_survives_kernel_and_public_harness_projection():
     from capability_agent.runtime.step_events import project_runtime_action
@@ -25,6 +28,16 @@ def test_retry_lifecycle_survives_kernel_and_public_harness_projection():
     assert payload['retry_delay_ms'] == 1500
     ended = project_runtime_action({'type': 'auto_retry_end', 'attempt': 1, 'success': True})
     assert normalize_runtime_event(ended, runtime_mode='capstone')['payload']['retry_success'] is True
+
+
+@pytest.mark.parametrize('code', ['model_read_timeout', 'model_connection_failed', 'model_transport'])
+def test_runtime_action_admits_granular_transport_failure_codes(code):
+    from capstone_agent.harness import normalize_runtime_event
+    event = normalize_runtime_event({
+        'type': 'runtime_action', 'phase': 'response_completed',
+        'response_kind': 'error', 'error_code': code,
+    }, runtime_mode='capstone')
+    assert event['payload']['error_code'] == code
 
 
 def test_public_model_metrics_discard_untrusted_and_invalid_fields():
@@ -61,9 +74,6 @@ def test_historical_record_receipt_is_visible_without_admitting_nested_evidence(
     assert event["payload"]["ok"] is True
     assert event["payload"]["request_parameters"] == {"after": 0}
     assert not event["payload"].get("evidence_refs")
-
-import pytest
-import json
 
 
 def test_public_thinking_normalization_has_no_answer_or_authority_metadata():

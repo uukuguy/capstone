@@ -1,8 +1,8 @@
 {
   "retry": {
     "enabled": true,
-    "maxRetries": 2,
-    "baseDelayMs": 1000
+    "maxRetries": 3,
+    "baseDelayMs": 3000
   },
   "researchRuntime": {
     "enabled": true,

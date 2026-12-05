@@ -152,16 +152,23 @@ describe('operator workflow', () => {
   })
 
   it('offers retry without asking for a credential when the demo service is unavailable', async () => {
-    const fetch = vi.fn().mockRejectedValueOnce(new Error('暂时不可用')).mockResolvedValue(
-      new Response(JSON.stringify({ token: 'public-demo-token-with-enough-length' })),
-    )
+    let demoCalls = 0
+    const fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes('/api/v1/demo-credential')) {
+        demoCalls += 1
+        if (demoCalls === 1) return Promise.reject(new Error('暂时不可用'))
+        return Promise.resolve(new Response(JSON.stringify({ token: 'public-demo-token-with-enough-length' })))
+      }
+      return Promise.resolve(new Response(JSON.stringify(null), { status: 404 }))
+    })
     vi.stubGlobal('fetch', fetch)
     const { client } = mockClient()
     render(<App clientFactory={() => client} />)
     expect(screen.queryByLabelText('访问凭证')).toBeNull()
     fireEvent.click(await screen.findByRole('button', { name: '重试连接' }))
     await screen.findByRole('heading', { name: '区域负荷增长情景', level: 1 })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(demoCalls).toBe(2)
   })
 
   it('retries an unavailable case diagram only after reopening that case', async () => {

@@ -2264,3 +2264,45 @@ def test_restricted_task_grant_withholding_slice_ops_strips_slice_summary_and_gu
     assert 'SLICE_VIEW_RULE_SENTINEL' not in progressive
     assert '行政省份与调度省网归属' not in progressive
     assert 'weather: find_weather_stations' in progressive
+
+
+@pytest.mark.parametrize('relay_reason,raw_code,expected_code', [
+    ('model_read_timeout', 'model_transport', 'model_read_timeout'),
+    ('model_connection_failed', 'model_turn_incomplete', 'model_connection_failed'),
+    (None, 'model_transport', 'model_transport'),
+])
+def test_host_execute_enriches_message_end_error_from_relay_failure_reason(
+    tmp_path, relay_reason, raw_code, expected_code,
+):
+    from types import SimpleNamespace
+    import threading
+    from capstone_agent.general_pi_server import GeneralPiHost
+    from capstone_agent.pi_delegation import BusinessContext, PiTaskRequest
+
+    events: list[dict] = []
+
+    def fake_run(req, cancelled, emit, **_kwargs):
+        emit({
+            'type': 'message_end',
+            'message': {
+                'role': 'assistant',
+                'content': [],
+                'stopReason': 'error',
+                'errorCode': raw_code,
+            },
+        })
+        return 'done', {}
+
+    fake_run.relay = SimpleNamespace(failure_reason=lambda task_id: relay_reason)
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=fake_run)
+    record = {
+        'cancel': threading.Event(), 'events': events, 'research_sources': [],
+        'research_call_hashes': {}, 'authority_references': {},
+    }
+    req = PiTaskRequest(
+        'pi-' + 'a' * 64, 'attempt_retry_enrich', 'direct', 'hello', (), (), {'engine': 'pi'}, 60,
+    )
+    (tmp_path / 'storage').mkdir(parents=True, exist_ok=True)
+    host._execute(req, record)
+    response_events = [item for item in events if item.get('type') == 'runtime_action' and item.get('phase') == 'response_completed']
+    assert response_events and response_events[-1]['error_code'] == expected_code

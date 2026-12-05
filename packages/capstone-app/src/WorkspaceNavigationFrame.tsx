@@ -1,9 +1,7 @@
-import {publishWorkspaceDetail} from './workspaceEvents'
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {X} from 'lucide-react'
 import {AppBrand,CompanionLaneSwitcher,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
-import ControlGoalPanel from './ControlGoalPanel'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
 import {HttpThreadTransport} from './threadHttpTransport'
@@ -78,11 +76,6 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
         <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
-          {transport&&<ControlGoalPanel transport={transport} onOpenThread={(threadId,workId)=>{
-            try{const key=`${namespace}.${threadId}.work-draft`,saved=JSON.parse(sessionStorage.getItem(key)||'{}');sessionStorage.setItem(key,JSON.stringify({...saved,selected:workId}))}catch{/* Keep existing drafts. */}
-            publishWorkspaceDetail('capstone-work-selected',{threadId,workId})
-            navigateSession(threadId)
-          }}/>}
           <SessionNewPopover onCreated={navigateSession}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
           <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions}/>

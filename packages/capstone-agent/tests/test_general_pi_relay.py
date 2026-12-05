@@ -475,11 +475,19 @@ def test_stream_failure_classifies_protocol_state_without_a_time_heuristic():
     assert trace.failure_code() == 'stream_network_error'
 
 
-def test_model_transport_policy_bounds_network_idle_not_total_generation():
+def test_model_transport_policy_bounds_network_idle_not_total_generation(monkeypatch):
     from capstone_agent.general_pi_relay import model_transport_timeout
+    monkeypatch.delenv('CAPSTONE_MODEL_READ_IDLE_SECONDS', raising=False)
     timeout = model_transport_timeout()
-    assert timeout.connect == 15 and timeout.read == 90
+    assert timeout.connect == 15 and timeout.read == 180
     assert timeout.write == 30 and timeout.pool == 15
+    monkeypatch.setenv('CAPSTONE_MODEL_READ_IDLE_SECONDS', '240')
+    assert model_transport_timeout().read == 240
+    for bad in ('0', '-5', 'nan', 'inf', '3601', 'abc'):
+        monkeypatch.setenv('CAPSTONE_MODEL_READ_IDLE_SECONDS', bad)
+        with pytest.raises(ValueError):
+            model_transport_timeout()
+    monkeypatch.delenv('CAPSTONE_MODEL_READ_IDLE_SECONDS', raising=False)
     policy = {'schema':'capstone-model-transport/1','connect_seconds':.1,
               'read_idle_seconds':.2,'write_seconds':.3,'pool_seconds':.4}
     assert model_transport_timeout(policy).read == .2

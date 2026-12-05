@@ -889,6 +889,14 @@ class GeneralPiHost:
             except ModuleNotFoundError:
                 from capability_agent.runtime.step_events import project_runtime_action
             payload = project_runtime_action(event)
+            if (kind == 'message_end' and isinstance(payload, dict)
+                    and payload.get('phase') == 'response_completed'
+                    and payload.get('response_kind') == 'error'
+                    and payload.get('error_code') in {None, 'model_transport', 'model_turn_incomplete'}):
+                relay = getattr(getattr(self, '_run', None), 'relay', None)
+                provider_failure = relay.failure_reason(request.task_id) if relay is not None else None
+                if provider_failure in {'model_read_timeout', 'model_connection_failed'}:
+                    payload['error_code'] = provider_failure
             if kind == 'general_pi_instruction_consumed':
                 instruction_id = event.get('instruction_id')
                 with self._lock:

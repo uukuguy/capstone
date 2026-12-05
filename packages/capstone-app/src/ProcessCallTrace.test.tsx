@@ -368,6 +368,19 @@ it('shows continuation after an error without claiming a retry or erasing the fa
  expect(screen.getByText('300.0s')).toBeVisible()
 })
 
+it('distinguishes timeout, connection failure, aborted retries, and suppresses duplicate retry continuation copy',()=>{
+ render(<ProcessCallTrace compact models={[
+  {id:'timeout',number:1,ms:180000,settled:true,stopReason:'error',errorCode:'model_read_timeout',retry:{attempt:1,maximum:3,delayMs:3000,success:false,finished:true}},
+  {id:'conn',number:2,ms:500,settled:true,stopReason:'error',errorCode:'model_connection_failed',retry:{attempt:2,maximum:3,delayMs:6000,aborted:true,finished:true}},
+  {id:'next',number:3,ms:1000,settled:true,startedAt:'2026-12-05T08:00:00Z'},
+ ]} tools={[]} />)
+ expect(screen.getByText('模型重试 1/3 · 未成功')).toBeVisible()
+ expect(screen.getByText('模型响应超时')).toBeVisible()
+ expect(screen.getByText('模型重试 2/3 · 已中止')).toBeVisible()
+ expect(screen.getByText('模型连接失败')).toBeVisible()
+ expect(screen.queryByText(/后续模型调用已开始/)).toBeNull()
+})
+
 it('does not flag announced or running tools after the model response finishes',()=>{
  const model={id:'m1',number:1,ms:1000,settled:true,toolCallIds:['tool']};
  expect(callTraceIssues([model],[],true)).toEqual([]);

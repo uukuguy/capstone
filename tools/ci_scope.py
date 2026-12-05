@@ -70,13 +70,16 @@ FOUNDATION_FILES = {
 
 CONVERSATION_RUNTIME_FILES = {
     'deploy/general-pi.Dockerfile',
+    'configs/runtime/general-pi/model-transport.json',
+    'configs/runtime/general-pi/settings.json',
+    'configs/runtime/workbench-llm-profiles.json',
     'packages/pi-capability-tools/src/research-tools.mjs',
     'packages/pi-capability-tools/src/research-context-window.mjs',
 }
 # These modules and their direct consumers are named in the conversation gate.
 # Other backend edits must not inherit its smaller test set just because a
 # resource file changed in the same PR.
-CONVERSATION_BACKEND_MODULES = {'delegated_runtime', 'harness', 'thread_work', 'native_diagnosis'}
+CONVERSATION_BACKEND_MODULES = {'delegated_runtime', 'harness', 'thread_work', 'native_diagnosis', 'workbench_llm_profiles'}
 CONVERSATION_BACKEND_TESTS = {'test_' + name for name in CONVERSATION_BACKEND_MODULES} | {
     'test_thread_http_api', 'test_enterprise_normal_chat', 'test_thread_work_execution',
     'test_thread_worker', 'test_attempt_research',

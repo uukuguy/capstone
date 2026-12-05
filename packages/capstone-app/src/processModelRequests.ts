@@ -33,11 +33,15 @@ export function projectProcessModelRequests(events: readonly EventEnvelope[], at
     }
     if(event.visibility!=='public')continue
     if (['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType)) {
+      const aborted=['attempt_cancelled','attempt_interrupted'].includes(event.eventType)
       if(pending){
-        if(['attempt_cancelled','attempt_interrupted'].includes(event.eventType))pending.stopReason = 'aborted'
+        if(aborted)pending.stopReason = 'aborted'
         pending.settled = true
       }
-      if(retryOwner?.retry)retryOwner.retry.finished=true
+      if(retryOwner?.retry){
+        if(aborted&&!retryOwner.retry.finished)retryOwner.retry.aborted=true
+        retryOwner.retry.finished=true
+      }
       retryOwner=undefined
       pending = undefined
       turn = undefined

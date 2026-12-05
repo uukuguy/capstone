@@ -293,7 +293,8 @@ def normalize_runtime_event(
                 if type(event.get('retry_success')) is bool:
                     payload['retry_success'] = event['retry_success']
         if event.get('error_code') in {'model_context_limit', 'model_rate_limit', 'model_authentication',
-                                      'model_transport', 'model_output_invalid', 'model_output_rejected', 'model_turn_incomplete'}:
+                                      'model_transport', 'model_read_timeout', 'model_connection_failed',
+                                      'model_output_invalid', 'model_output_rejected', 'model_turn_incomplete'}:
             payload['error_code'] = event['error_code']
         error_status = event.get('error_status')
         if isinstance(error_status, int) and 400 <= error_status <= 599:

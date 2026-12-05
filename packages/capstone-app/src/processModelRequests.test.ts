@@ -120,3 +120,10 @@ it.each([true,false])('settles both retry rows when a second retry finishes (%s)
  expect(calls[0].retry).toMatchObject({attempt:1,success:false,finished:true})
  expect(calls[1].retry).toMatchObject({attempt:2,success,finished:true})
 })
+
+it('marks an open retry as aborted when the attempt is cancelled or interrupted',()=>{
+ const retry={...boundary(3,'retry_started'),payload:{phase:'retry_started',retry_attempt:2,retry_maximum:3,retry_delay_ms:3000}}
+ const cancelled={...boundary(5,'attempt_cancelled'),eventType:'attempt_cancelled',payload:{reason:'cancelled'}}
+ const calls=projectProcessModelRequests([boundary(1,'started'),boundary(2,'response_completed','error'),retry,boundary(4,'started'),cancelled],'attempt')
+ expect(calls[0].retry).toMatchObject({attempt:2,maximum:3,aborted:true,finished:true})
+})

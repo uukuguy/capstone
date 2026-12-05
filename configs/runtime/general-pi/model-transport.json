@@ -1,7 +1,7 @@
 {
   "schema": "capstone-model-transport/1",
   "connect_seconds": 15,
-  "read_idle_seconds": 90,
+  "read_idle_seconds": 180,
   "write_seconds": 30,
   "pool_seconds": 15
 }

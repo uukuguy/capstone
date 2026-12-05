@@ -682,7 +682,8 @@ class GeneralPiProcess:
                     if not assistants or assistants[-1].get('stopReason') in {'error', 'aborted'}:
                         code = assistants[-1].get('errorCode') if assistants else None
                         if code in {'model_context_limit', 'model_rate_limit', 'model_authentication',
-                                    'model_transport', 'model_output_invalid', 'model_output_rejected'}:
+                                    'model_transport', 'model_read_timeout', 'model_connection_failed',
+                                    'model_output_invalid', 'model_output_rejected'}:
                             raise RuntimeError(code)
                         raise RuntimeError('General Pi did not complete')
                     self.usage['native_tools'] = self.tools
