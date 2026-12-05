@@ -18,6 +18,7 @@ _LOG = logging.getLogger(__name__)
 
 def model_transport_timeout(policy=None):
     """Network silence budget; progressing streams retain the task deadline."""
+    import os
     if policy is None:
         from pathlib import Path
         candidates = [Path('/opt/general/config/model-transport.json')]
@@ -27,6 +28,13 @@ def model_transport_timeout(policy=None):
         if path is None:
             raise ValueError('Model transport policy is not installed')
         policy = json.loads(path.read_text())
+        override = os.environ.get('CAPSTONE_MODEL_READ_IDLE_SECONDS')
+        if override is not None and override.strip():
+            try:
+                value = float(override)
+            except ValueError:
+                raise ValueError('Invalid model transport policy') from None
+            policy = {**policy, 'read_idle_seconds': value}
     fields = {'connect_seconds', 'read_idle_seconds', 'write_seconds', 'pool_seconds'}
     if (not isinstance(policy, dict) or set(policy) != fields | {'schema'}
             or policy['schema'] != 'capstone-model-transport/1'

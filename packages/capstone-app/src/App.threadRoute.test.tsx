@@ -29,6 +29,7 @@ describe('Thread fixture entry point', () => {
     expect(await screen.findByRole('heading', { name: '新建任务会话' })).toBeTruthy()
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('enterprise')
     expect(screen.queryByText('案例库')).toBeNull()
+    expect(screen.queryByRole('button', { name: '任务执行' })).toBeNull()
     expect(document.querySelector('.enterprise-workspace')).toBeNull()
   })
   it('adopts server default_workspace from thread-access when visiting root without saved choice', async () => {

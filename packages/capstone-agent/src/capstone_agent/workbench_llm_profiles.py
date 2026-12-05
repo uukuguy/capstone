@@ -95,6 +95,13 @@ class ProfileRegistry:
                     if k not in {'label', 'icon', 'title_request_options', 'request_policy'}}
                 legacy.add(hashlib.sha256(json.dumps({'profile': previous_execution, 'model': resolved['model'],
                     'base_url': resolved['base_url']}, sort_keys=True).encode()).hexdigest())
+            if p['id'] == 'intranet-dsv4-16804' and isinstance(p.get('context_policy'), dict):
+                prior_policy = {'context_window_tokens': 1048576, 'max_output_tokens': 32768,
+                    'compaction_reserve_tokens': 65536, 'compaction_keep_recent_tokens': 20000}
+                prior_profile = {**{k: v for k, v in p.items() if k not in {'label', 'icon', 'title_request_options'}},
+                                 'context_policy': prior_policy}
+                legacy.add(hashlib.sha256(json.dumps({'profile': prior_profile, 'model': resolved['model'],
+                    'base_url': resolved['base_url']}, sort_keys=True).encode()).hexdigest())
             if ({**selection, 'profile_revision': expected['profile_revision']} != expected
                     or selection.get('profile_revision') not in legacy):
                 raise ValueError('Frozen workbench LLM profile changed; resubmit the instruction')

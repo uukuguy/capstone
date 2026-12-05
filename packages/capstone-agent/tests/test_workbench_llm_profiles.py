@@ -250,3 +250,37 @@ def test_thin_context_can_enable_one_profile_with_a_disabled_default():
 def test_thin_context_rejects_invalid_profile_overrides(overrides):
     with pytest.raises(ValueError, match='thin context profile overrides'):
         ProfileRegistry(environment={'CAPSTONE_THIN_CONTEXT_PROFILES': overrides})
+
+
+def test_intranet_dsv4_8012_and_16804_align_to_256k_with_legacy_revision_support():
+    import hashlib
+    import json
+
+    registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    p8012 = registry.resolve(registry.freeze('intranet-dsv4-8012'))
+    assert p8012['base_url'] == 'http://192.168.72.69:8012/v1'
+    assert p8012['model'] == 'dsv4'
+    assert p8012['context_policy']['context_window_tokens'] == 262144
+
+    p16804 = registry.resolve(registry.freeze('intranet-dsv4-16804'))
+    assert p16804['context_policy']['context_window_tokens'] == 262144
+
+    prior_profile = {
+        **{k: v for k, v in registry.profiles['intranet-dsv4-16804'].items() if k not in {'label', 'icon', 'title_request_options'}},
+        'context_policy': {
+            'context_window_tokens': 1048576,
+            'max_output_tokens': 32768,
+            'compaction_reserve_tokens': 65536,
+            'compaction_keep_recent_tokens': 20000,
+        },
+    }
+    legacy_revision = hashlib.sha256(
+        json.dumps({'profile': prior_profile, 'model': 'dsv4', 'base_url': 'http://192.168.72.69:16804/v1'}, sort_keys=True).encode()
+    ).hexdigest()
+    resolved_legacy = registry.resolve({
+        'profile_id': 'intranet-dsv4-16804',
+        'provider': 'openai-compatible',
+        'model': 'dsv4',
+        'profile_revision': legacy_revision,
+    })
+    assert resolved_legacy['context_policy']['context_window_tokens'] == 262144
