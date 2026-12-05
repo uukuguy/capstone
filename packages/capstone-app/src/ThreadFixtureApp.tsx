@@ -38,7 +38,7 @@ import { parseThreadModelCommand, resolveThreadModelCommandReference, resolveThr
 import { parseModelControl } from './threadModelWorkspace'
 import { commandKey } from './commandKey'
 import { canReconnect, reconnectDelay } from './threadSessionState'
-import { isThreadVersionError } from './threadHttpTransport'
+import { isProtocolUpgradeRequired, isThreadVersionError } from './threadHttpTransport'
 import type { ReactNode } from 'react'
 import { enabledTools, effectiveTools, updateToolPreferences } from './threadToolPreferences'
 import { useWorkbenchActivity, type PrepareConnection } from './useWorkbenchActivity'
@@ -68,9 +68,10 @@ export type ThreadWorkspaceProps = {
   disabledToolIds?: string[]
   onDisabledToolIdsChange?: (ids: string[]) => void
   prepareConnection?: PrepareConnection
+  onProtocolUpgradeRequired?: () => void
 }
 
-export default function ThreadFixtureApp({ fixtureId, client, threadId: requestedThreadId, previewDiagram, storageKey, readOnly = false, headerActions, sessionNotice, disabledToolIds: sharedDisabledToolIds, onDisabledToolIdsChange, prepareConnection, presentation, navigation,workspaceActions,preparedStore }: ThreadWorkspaceProps) {
+export default function ThreadFixtureApp({ fixtureId, client, threadId: requestedThreadId, previewDiagram, storageKey, readOnly = false, headerActions, sessionNotice, disabledToolIds: sharedDisabledToolIds, onDisabledToolIdsChange, prepareConnection, presentation, navigation,workspaceActions,preparedStore, onProtocolUpgradeRequired }: ThreadWorkspaceProps) {
   const workspace = presentation === 'workspace'
   const [resourcePanelOpen, setResourcePanelOpen] = useSessionViewState('resource.open',()=>readWorkspacePanels(requestedThreadId).resource??false)
   const [selectedProduct, setSelectedProduct] = useSessionViewState<string|undefined>('grid.product',undefined)
@@ -226,6 +227,10 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
           void store.consumeEvents(abort.signal).catch((cause) => {
             if (stableTimer) clearTimeout(stableTimer)
             if (active && !(cause instanceof DOMException && cause.name === 'AbortError')) {
+              if (isProtocolUpgradeRequired(cause) && onProtocolUpgradeRequired) {
+                onProtocolUpgradeRequired()
+                return
+              }
               setError(isThreadVersionError(cause) ? cause.message : '实时连接暂不可用。')
               setVersionFailure(isThreadVersionError(cause))
               recover(cause)
@@ -233,6 +238,10 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
           })
         }
       } catch (cause) {
+        if (isProtocolUpgradeRequired(cause) && onProtocolUpgradeRequired) {
+          if (active) onProtocolUpgradeRequired()
+          return
+        }
         if (active) setError(isThreadVersionError(cause) ? cause.message : '工作台状态暂不可用，请重新连接。')
         if (active) setVersionFailure(isThreadVersionError(cause))
         recover(cause)

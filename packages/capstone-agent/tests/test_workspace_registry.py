@@ -192,3 +192,23 @@ def test_workspace_http_routes_access_thread_creation_and_default_promotion() ->
         assert 'ad-hoc-url' in names and 'enterprise' not in names
         all_names = {item['name'] for item in client.get('/api/v1/workspaces?include_archived=true', headers=op).json()['workspaces']}
         assert 'enterprise' in all_names
+
+        # Cross-origin versioned workspace/catalog/connection routes must echo
+        # Capstone-Thread-Version and expose it via CORS along with PATCH.
+        cors_headers = {**op, 'Origin': 'http://localhost:5173'}
+        ws_cors = client.get('/api/v1/workspaces', headers=cors_headers)
+        assert ws_cors.status_code == 200
+        assert ws_cors.headers.get('Capstone-Thread-Version') == '2'
+        assert 'Capstone-Thread-Version' in ws_cors.headers.get('Vary', '')
+        assert 'Capstone-Thread-Version' in ws_cors.headers.get('Access-Control-Expose-Headers', '')
+        assert 'PATCH' in ws_cors.headers.get('Access-Control-Allow-Methods', '')
+
+        catalog_cors = client.get('/api/v1/thread-catalog', headers=cors_headers)
+        assert catalog_cors.status_code == 200
+        assert catalog_cors.headers.get('Capstone-Thread-Version') == '2'
+        assert 'Capstone-Thread-Version' in catalog_cors.headers.get('Access-Control-Expose-Headers', '')
+
+        conn_cors = client.get('/api/v1/workspace/connections', headers=cors_headers)
+        assert conn_cors.status_code == 200
+        assert conn_cors.headers.get('Capstone-Thread-Version') == '2'
+        assert 'Capstone-Thread-Version' in conn_cors.headers.get('Access-Control-Expose-Headers', '')

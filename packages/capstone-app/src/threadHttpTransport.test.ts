@@ -333,3 +333,26 @@ it('reads authenticated bounded resource pages and checks detail identity',async
  fetcher.mockResolvedValue(new Response(JSON.stringify({schema:'capstone-resource-read-page/1',items:[],next_cursor:42}),{headers:{'Capstone-Thread-Version':'2'}}))
  await expect(transport.listResourceReads('thr_one','att_one')).rejects.toThrow('资源读取游标无效')
 })
+
+it('reads workspace registry without failing on legacy backends that omit Capstone-Thread-Version', async () => {
+ const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+  schema: 'capstone-workspaces/1',
+  default_workspace: 'enterprise',
+  workspaces: [{
+   name: 'enterprise',
+   display_name: '默认工作空间',
+   description: '',
+   is_default: true,
+   archived: false,
+   thread_count: 1,
+   created_at: '2026-12-05T00:00:00Z',
+   updated_at: '2026-12-05T00:00:00Z',
+  }],
+ })))
+ const transport = new HttpThreadTransport('', '', fetcher, '/api/v1/threads', '2', 'enterprise')
+ const page = await transport.listWorkspaces()
+ expect(page.default_workspace).toBe('enterprise')
+ expect(page.workspaces).toHaveLength(1)
+ expect(fetcher.mock.calls[0][0]).toBe('/api/v1/workspaces')
+ expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Capstone-Thread-Version')).toBeNull()
+})
