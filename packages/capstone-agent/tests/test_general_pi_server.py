@@ -1490,7 +1490,7 @@ def test_gateway_source_hint_requires_host_receipt_even_after_capture_budget(tmp
     hints=[event['source_view'] for event in saved['events'] if 'source_view' in event]
     assert len(hints)==(1 if mode=='valid' else 0)
     assert len([event for event in saved['events']
-                if event.get('gateway_event_provenance') == 'host_verified']) == len(hints)
+                if event.get('gateway_event_provenance') == 'host_verified']) == (0 if mode == 'forged' else 1)
     if hints:
         assert hints[0]['schema']==('capstone-electrical-view-request/1' if electrical else 'capstone-grid-source-view-request/1')
         if electrical:assert hints[0]['model_revision']=='revision-one'

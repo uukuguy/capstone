@@ -1257,15 +1257,12 @@ class GeneralPiHost:
             if (payload is not None and (kind == 'tool_execution_end'
                     or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end')
                     and isinstance(payload.get('tool_name'), str)):
-                details = event.get('result', {}).get('details', {})
-                is_external_gateway = isinstance(details, dict) and details.get('kind') == 'external_gateway_observation'
-                if is_external_gateway:
-                    payload = {**payload, 'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
-                elif admitted_gateway_tool(payload['tool_name']) and payload.get('is_error') is not True:
+                result = event.get('result', {})
+                details = result.get('details', {}) if isinstance(result, dict) else {}
+                if admitted_gateway_tool(payload['tool_name']) and payload.get('is_error') is not True:
                     # Verification is mandatory even when the observation capture
                     # budget is full. Only the optional display projection can fail
                     # open; a forged gateway receipt must still stop execution.
-                    result = event.get('result', {})
                     arguments = self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result,
                         include_arguments=True)
                     source_view = _electrical_view_from_verified_result(result, arguments)
@@ -1277,6 +1274,9 @@ class GeneralPiHost:
                         **({'source_view': source_view} if source_view is not None else {}),
                         'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
                     }
+                elif isinstance(details, dict) and details.get('kind') == 'external_gateway_observation':
+                    self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result)
+                    payload = {**payload, 'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
             if payload is not None:
                 if payload.get('type') == 'assistant_delta':
                     thinking_buffer.flush()
