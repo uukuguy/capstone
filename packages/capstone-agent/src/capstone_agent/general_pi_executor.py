@@ -1,6 +1,7 @@
 """Native general Pi process. The host selects configuration and isolation."""
 from __future__ import annotations
 
+import errno
 import json
 import logging
 from .answer_presentation import AnswerPresentationError, public_answer
@@ -420,19 +421,35 @@ def _live_task_processes(uid: int, *, proc_root=Path('/proc')) -> list[int]:
 def _kill_task_process(uid: int, pid: int) -> None:
     # Pin the process before checking its UID. A recycled numeric PID must not
     # turn cleanup of one task into a signal to another task's process.
-    try:
-        descriptor = getattr(os, 'pidfd_open')(pid)
-    except ProcessLookupError:
-        return
-    try:
+    pidfd_open = getattr(os, 'pidfd_open', None)
+    pidfd_send_signal = getattr(signal, 'pidfd_send_signal', None)
+    if pidfd_open is not None and pidfd_send_signal is not None:
         try:
-            if Path(f'/proc/{pid}').stat().st_uid != uid:
-                return
-            getattr(signal, 'pidfd_send_signal')(descriptor, signal.SIGKILL)
-        except (ProcessLookupError, FileNotFoundError):
-            pass
-    finally:
-        os.close(descriptor)
+            descriptor = pidfd_open(pid)
+        except ProcessLookupError:
+            return
+        except OSError as error:
+            if error.errno != errno.ENOSYS:
+                raise
+        else:
+            try:
+                try:
+                    if Path(f'/proc/{pid}').stat().st_uid != uid:
+                        return
+                    pidfd_send_signal(descriptor, signal.SIGKILL)
+                except (ProcessLookupError, FileNotFoundError):
+                    pass
+            finally:
+                os.close(descriptor)
+            return
+
+    # Kernels older than Linux 5.3 (e.g. CentOS 7) lack pidfd_open (ENOSYS).
+    try:
+        if Path(f'/proc/{pid}').stat().st_uid != uid:
+            return
+        os.kill(pid, signal.SIGKILL)
+    except (ProcessLookupError, FileNotFoundError):
+        pass
 
 
 class NativeProcessCleanupUnconfirmed(RuntimeError):
