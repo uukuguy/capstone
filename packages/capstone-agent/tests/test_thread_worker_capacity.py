@@ -172,3 +172,59 @@ def test_empty_queue_skips_claims_on_wake():
     serve_attempt_slots(claim, capacity=8, stop=stop, wake=wake,
                         poll_seconds=.01, pending=pending)
     assert calls == ['pending']
+
+
+def test_native_hosted_worker_passes_execution_lane_and_node_id(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import uvicorn
+    from capstone_agent import native_hosted_worker as module
+
+    monkeypatch.setenv('DATABASE_URL', 'postgresql://capstone:secret@postgres:5432/capstone')
+    monkeypatch.setenv('CAPSTONE_OPERATOR_TOKEN', 'op-token')
+    monkeypatch.setenv('CAPSTONE_ALLOWED_HOSTS', 'localhost,127.0.0.1')
+    monkeypatch.setenv('CAPSTONE_ALLOWED_ORIGINS', 'http://127.0.0.1:5174')
+    monkeypatch.setenv('CAPSTONE_ARTIFACT_BACKEND', 's3')
+    monkeypatch.setenv('CAPSTONE_ARTIFACT_BUCKET', 'test-bucket')
+    monkeypatch.setenv('CAPSTONE_GENERAL_CONTROL_TOKEN', 'ctrl-token')
+    monkeypatch.setenv('CAPSTONE_PUBLIC_PROVIDER', 'deepseek')
+    monkeypatch.setenv('CAPSTONE_PUBLIC_MODEL', 'deepseek-flash')
+    monkeypatch.setenv('CAPSTONE_EXECUTION_LANE', 'dky3-stable')
+    monkeypatch.setenv('CAPSTONE_EXECUTOR_NODE_ID', 'dky3-stable-1')
+    monkeypatch.setenv('CAPSTONE_RUNS_ROOT', str(tmp_path))
+
+    seen = {}
+
+    class FakeService:
+        input_catalog = None
+
+        def __init__(self, dsn, **kwargs):
+            seen['service_dsn'] = dsn
+            seen['service_kwargs'] = kwargs
+
+        def initialize(self):
+            seen['initialized'] = True
+
+        def set_material_store(self, store):
+            seen['store'] = store
+
+        def set_native_executor(self, executor):
+            seen['executor'] = executor
+
+    monkeypatch.setattr(module, 'PostgresThreadService', FakeService)
+    monkeypatch.setattr(module, 'configured_general_executor', lambda _env: object())
+    monkeypatch.setattr(module, 'lazy_native_unscoped_recognizer', lambda _root: lambda: None)
+    monkeypatch.setattr('capstone_agent.ledger.Ledger', lambda dsn: SimpleNamespace(dsn=dsn))
+    monkeypatch.setattr('capstone_agent.hosting.build_artifacts', lambda _s, _l: SimpleNamespace(store=object()))
+    monkeypatch.setattr('capstone_agent.control_host.configure_control', lambda service, wake=None: seen.setdefault('control', True))
+    monkeypatch.setattr(module, 'serve_thread_attempts', lambda **kwargs: seen.setdefault('worker_kwargs', kwargs))
+    monkeypatch.setattr(module, 'serve_debug_investigations', lambda *_args: None)
+    monkeypatch.setattr('capstone_agent.resource_verification_worker.serve_resource_verifications', lambda *_args: None)
+    monkeypatch.setattr(module, 'create_wake_app', lambda *args, **kwargs: 'wake-app')
+    monkeypatch.setattr(uvicorn, 'run', lambda app, **kwargs: seen.setdefault('uvicorn', app))
+
+    assert module.main() == 0
+    assert seen['service_kwargs'] == {
+        'execution_lane': 'dky3-stable',
+        'executor_node_id': 'dky3-stable-1',
+    }
+    assert seen['worker_kwargs']['worker_id'] == 'capstone-native-worker-dky3-stable-1'

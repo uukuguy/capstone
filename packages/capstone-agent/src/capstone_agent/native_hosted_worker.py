@@ -5,6 +5,7 @@ host retains its existing private control and Provider transport boundaries.
 """
 import hashlib
 import os
+import socket
 import tempfile
 import threading
 import re
@@ -159,7 +160,14 @@ def main() -> int:
     executor = configured_general_executor(os.environ)
     if executor is None:
         raise RuntimeError('native conversation executor is not configured')
-    service = PostgresThreadService(settings.database_url)
+    executor_node_id = settings.executor_node_id or re.sub(
+        r'[^A-Za-z0-9._-]', '-', f'{settings.execution_lane}-{socket.gethostname()}'
+    )[:64]
+    service = PostgresThreadService(
+        settings.database_url,
+        execution_lane=settings.execution_lane,
+        executor_node_id=executor_node_id,
+    )
     service.initialize()
     from .session_title_summary import TitleSummaryScheduler
     title_scheduler = TitleSummaryScheduler()
@@ -175,7 +183,8 @@ def main() -> int:
     configure_control(service, wake=lambda _: wake.set())
     scheduler = threading.Thread(target=serve_thread_attempts, kwargs={
         'service': service, 'runtime_factory': factory,
-        'worker_id': 'capstone-native-worker', 'implementation_family': 'native',
+        'worker_id': f'capstone-native-worker-{executor_node_id}',
+        'implementation_family': 'native',
         'max_concurrent_attempts': capacity,
         'wake_event': wake, 'stop_event': stop}, daemon=True, name='capstone-native-worker')
     scheduler.start()
