@@ -80,6 +80,7 @@ def create_host_app(
     companion_lanes: tuple[dict[str, str], ...] = (),
     gateway_map_store=None,
     gateway_registry_store=None,
+    workspace_store=None,
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
@@ -157,6 +158,17 @@ def create_host_app(
 
     app = FastAPI(title="capstone-agent", docs_url=None, redoc_url=None,
                   openapi_url=None, lifespan=lifespan)
+
+    resolved_workspace_store = workspace_store
+    if resolved_workspace_store is None and thread_service is not None:
+        thread_dsn_early = getattr(thread_service, 'dsn', None)
+        if isinstance(thread_dsn_early, str) and thread_dsn_early:
+            from .workspace_registry import PostgresWorkspaceStore
+            resolved_workspace_store = PostgresWorkspaceStore(thread_dsn_early)
+            resolved_workspace_store.initialize()
+        else:
+            from .workspace_registry import InMemoryWorkspaceStore
+            resolved_workspace_store = InMemoryWorkspaceStore()
     @app.exception_handler(CapacityExceeded)
     async def capacity_error(_request, error):
         return JSONResponse(status_code=413, content={'detail': error.to_document()})
@@ -292,6 +304,8 @@ def create_host_app(
                 "mode": "open" if thread_open_access else "operator",
                 "execution_lane": execution_lane,
                 "companion_lanes": [dict(entry) for entry in companion_lanes],
+                "default_workspace": (resolved_workspace_store.default_workspace_name()
+                                      if resolved_workspace_store is not None else DEFAULT_WORKSPACE),
                 "capacity": current_capacity().to_document()}
 
     @app.post("/api/v1/workbench-preparation")
@@ -850,6 +864,9 @@ def create_host_app(
         from .managed_resource_http import register_managed_resource_routes
         register_managed_resource_routes(app, executor_provider=lambda: native_artifact_executor,
                                          authorize=require_private_thread)
+        if resolved_workspace_store is not None:
+            from .workspace_http import register_workspace_routes
+            register_workspace_routes(app, workspace_store=resolved_workspace_store, authorize=require_private_thread)
         thread_dsn = getattr(thread_service, 'dsn', None)
         resolved_gateway_registry_store = gateway_registry_store
         if resolved_gateway_registry_store is None and isinstance(thread_dsn, str) and thread_dsn:
@@ -1106,6 +1123,8 @@ def create_host_app(
                         snapshot = (await run_in_threadpool(thread_creator.create, model_free=True, **workspace) if model_free
                                     else await run_in_threadpool(thread_creator.create, model_id, **workspace))
                     duration = record_thread_startup(snapshot.thread_id, 'thread_create', started)
+                    if resolved_workspace_store is not None:
+                        await run_in_threadpool(resolved_workspace_store.ensure_workspace, request.state.workspace_name)
                     response.headers['Server-Timing'] = f'thread_create;dur={duration:.3f}'
                     # Start the existing preparation as the response is sent. Task
                     # acquisition still prepares or reuses the same locked context.

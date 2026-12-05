@@ -1,9 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest'
-import {currentWorkspaceName,normalizeWorkspaceName,workspaceThreadUrl,ensureWorkspaceLocation} from './workspaceName'
+import {currentWorkspaceName,normalizeWorkspaceName,workspaceThreadUrl,ensureWorkspaceLocation,rememberWorkspaceName,savedWorkspaceName,switchWorkspaceLocation,LAST_WORKSPACE_KEY} from './workspaceName'
 import {storageNamespace} from './threadSessionState'
 import {HttpThreadTransport} from './threadHttpTransport'
 import {sessionManagement} from './sessionManagement'
-afterEach(()=>window.history.replaceState({},'','/'))
+afterEach(()=>{localStorage.removeItem(LAST_WORKSPACE_KEY);window.history.replaceState({},'','/')})
 it('binds model display transport to a session without changing the parent transport',async()=>{
   const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>Response.json({}))
   const base=new HttpThreadTransport('','',fetcher,'/api/v1/threads','2','enterprise')
@@ -15,14 +15,21 @@ it('binds model display transport to a session without changing the parent trans
     '/api/v1/threads/thr_b/grid-sources/data-gateway/electrical/models',
     '/api/v1/grid-sources/data-gateway/electrical/models'])
 })
-it('assigns a short workspace once and keeps it stable on refresh',()=>{
+it('resolves deterministic default or remembered workspace instead of random UUIDs',()=>{
   window.history.replaceState({},'','/')
-  const first=ensureWorkspaceLocation()
-  expect(first).toMatch(/^空间-[a-f0-9]{8}$/)
-  expect(ensureWorkspaceLocation()).toBe(first)
-  expect(currentWorkspaceName()).toBe(first)
+  expect(ensureWorkspaceLocation()).toBe('enterprise')
+  expect(new URLSearchParams(window.location.search).get('workspace')).toBe('enterprise')
+
   window.history.replaceState({},'','/')
-  expect(ensureWorkspaceLocation()).not.toBe(first)
+  expect(ensureWorkspaceLocation('调度三区')).toBe('调度三区')
+  expect(currentWorkspaceName()).toBe('调度三区')
+
+  rememberWorkspaceName('saved-team')
+  expect(savedWorkspaceName()).toBe('saved-team')
+  window.history.replaceState({},'','/?workspace=other&thread=thr_1')
+  switchWorkspaceLocation('team-next')
+  expect(new URLSearchParams(window.location.search).get('workspace')).toBe('team-next')
+  expect(new URLSearchParams(window.location.search).get('thread')).toBeNull()
 })
 it('preserves an explicitly named workspace',()=>{
   window.history.replaceState({},'','/?workspace=A')

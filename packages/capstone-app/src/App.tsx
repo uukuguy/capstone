@@ -2,7 +2,8 @@ import {lazy, Suspense, useEffect, useState} from 'react'
 import type {CapstoneClient} from './api'
 import ThreadFixtureApp from './LazyThreadFixtureApp'
 import ThreadLiveEntry from './ThreadLiveEntry'
-import {currentWorkspaceName, defaultWorkspaceName, ensureWorkspaceLocation} from './workspaceName'
+import {currentWorkspaceName, defaultWorkspaceName, ensureWorkspaceLocation, rememberWorkspaceName, savedWorkspaceName} from './workspaceName'
+import {getThreadLaneInfo, readThreadAccess} from './threadAccess'
 import type {ThreadUiFixtureId} from './threadUiFixtures'
 
 export {readerAnswerText} from './readerAnswerText'
@@ -29,10 +30,21 @@ export default function App({ clientFactory }: Props) {
       window.history.replaceState(window.history.state,'',url)
       refreshLocation(value=>value+1)
     }else if(defaultWorkspace){
-      ensureWorkspaceLocation()
-      refreshLocation(value=>value+1)
+      const saved=savedWorkspaceName()
+      if(saved){
+        ensureWorkspaceLocation(saved)
+        refreshLocation(value=>value+1)
+        return
+      }
+      const controller=new AbortController()
+      const origin=import.meta.env.VITE_API_ORIGIN||''
+      void readThreadAccess(origin,controller.signal)
+        .then(()=>{if(!controller.signal.aborted){ensureWorkspaceLocation(getThreadLaneInfo().defaultWorkspace);refreshLocation(value=>value+1)}})
+        .catch(()=>{if(!controller.signal.aborted){ensureWorkspaceLocation();refreshLocation(value=>value+1)}})
+      return()=>controller.abort()
     }
   },[legacyEnterpriseEntry,defaultWorkspace])
+  useEffect(()=>{if(enterpriseWorkspace&&!workspaceError&&!defaultWorkspace)rememberWorkspaceName(workspaceName)},[enterpriseWorkspace,workspaceError,defaultWorkspace,workspaceName])
   useEffect(()=>{document.title=enterpriseWorkspace ? 'Capstone · 企业工作台' : 'Capstone · 电网分析工作台'},[enterpriseWorkspace])
   const fixtureRoute = params?.get('thread-fixture')
   if(workspaceError)return <main role="alert">{workspaceError}</main>

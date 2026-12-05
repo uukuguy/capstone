@@ -15,6 +15,7 @@ import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
 import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
+import WorkspaceSwitcher from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
 /** The navigation lifetime is the workspace lifetime, never a retained Thread. */
@@ -75,7 +76,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
-        <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><span className="workspace-identity"><small>WORKSPACE</small><strong title={workspace}>{workspace}</strong></span></div>
+        <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
           {transport&&<ControlGoalPanel transport={transport} onOpenThread={(threadId,workId)=>{
             try{const key=`${namespace}.${threadId}.work-draft`,saved=JSON.parse(sessionStorage.getItem(key)||'{}');sessionStorage.setItem(key,JSON.stringify({...saved,selected:workId}))}catch{/* Keep existing drafts. */}
