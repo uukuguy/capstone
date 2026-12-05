@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { isAppBuildIdentity } from './appBuild'
 import type { AppBuildIdentity } from './appBuild'
 import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } from './threadAccess'
 
@@ -12,39 +11,40 @@ export function AppBrand() {
   return <><Mark /><span className="brand-name">CAPSTONE</span></>
 }
 
-export function AppVersion({ build }: { build: AppBuildIdentity }) {
+type DeploymentVersion = { revision: string | null; backend: string | null; executor: string | null }
+
+function isDeploymentVersion(value: unknown): value is DeploymentVersion {
+  if (!value || typeof value !== 'object') return false
+  const fields = value as Record<string, unknown>
+  return ['revision', 'backend', 'executor'].every(key =>
+    fields[key] === null || (typeof fields[key] === 'string' && /^[a-f0-9]{40}$/.test(fields[key])))
+}
+
+export function AppVersion({ build, deployment }: { build: AppBuildIdentity; deployment?: DeploymentVersion }) {
   const environment = build.environment === 'local-dev' && import.meta.env.PROD
     ? 'user-local'
     : build.environment ?? '环境未配置'
-  const source = build.repositoryRevision || build.revision
-  return <span className="app-version" aria-label="App 版本"
-    title={`环境：${environment}；源代码版本：${source || '本地开发'}${build.dirty ? '（含未提交修改）' : ''}`}>
-    {environment} · v{build.version} · {source.slice(0, 8) || '开发版'}{build.dirty ? ' *' : ''}
+  const details = [
+    `环境：${environment}`, `部署版本：${deployment?.revision ?? '未登记'}`,
+    `App 源代码版本：${build.repositoryRevision || build.revision || '未知'}${build.dirty ? '（含未提交修改）' : ''}`,
+    `API / Worker：${deployment?.backend ?? '未知'}`, `执行器：${deployment?.executor ?? '未知'}`,
+  ]
+  return <span className="app-version" aria-label="App 版本" title={details.join('\n')}>
+    {environment} · v{build.version} · {deployment?.revision?.slice(0, 8) ?? '部署版本未登记'}
   </span>
 }
 
-function useAppBuild() {
-  const [build, setBuild] = useState(__CAPSTONE_BUILD__)
-  useEffect(() => {
-    if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return
-    let active = true
-    const refresh = () => {
-      if (document.visibilityState === 'hidden') return
-      void fetch('/__capstone-build').then(response => response.ok ? response.json() : null).then(value => {
-        if (active && isAppBuildIdentity(value)) setBuild(value)
-      }).catch(() => {})
-    }
-    refresh()
-    const timer = window.setInterval(refresh, 30_000)
-    window.addEventListener('focus', refresh)
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', refresh) }
-  }, [])
-  return build
-}
-
 export function WorkspaceBuildStatus() {
-  const build=useAppBuild()
-  return <AppVersion build={build} />
+  const [deployment, setDeployment] = useState<DeploymentVersion>()
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetch(`${import.meta.env.VITE_API_ORIGIN || ''}/api/v1/deployment-version`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(value => { if (isDeploymentVersion(value)) setDeployment(value) })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+  return <AppVersion build={__CAPSTONE_BUILD__} deployment={deployment} />
 }
 
 export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: string; threadId?: string }) {
@@ -62,7 +62,6 @@ export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: stri
 }
 
 export function PageHeader({ className = '', showThreadEntry = true, actions, subtitle = '电网分析工作台' }: { className?: string; showThreadEntry?: boolean; actions?: ReactNode; subtitle?: string }) {
-  const build=useAppBuild()
   const projectLink = <a className="project-link" href="https://github.com/uukuguy/capstone"
       target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看 CAPSTONE 项目源代码" title="在 GitHub 查看 CAPSTONE 项目源代码">
       <svg className="project-link-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -71,7 +70,7 @@ export function PageHeader({ className = '', showThreadEntry = true, actions, su
     </a>
   return <header className={`topbar ${className}`.trim()}>
     <div className="brand"><AppBrand />
-      <AppVersion build={build} /><span className="brand-divider" />
+      <WorkspaceBuildStatus /><span className="brand-divider" />
       <span className="brand-subtitle">{subtitle}</span></div>
     {actions ? <div className="topbar-right">{actions}{projectLink}</div> : <>
       {showThreadEntry && <a className="thread-entry-link" href="/?thread=new">打开 Thread</a>}

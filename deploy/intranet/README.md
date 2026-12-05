@@ -33,6 +33,14 @@ save the backend, native executor, App, PostgreSQL and object-store images, and
 transfer them with checksums. Prepare the App from that exact source using
 `deploy/prepare_app_source.py` (same-origin `intranet-dev` identity), build its static
 files, then use `App.Dockerfile` here with the shared dev-trial `Caddyfile`.
+Record the full Git commit selected for the complete lane deployment in
+`CAPSTONE_DEPLOYMENT_REVISION`. Set `CAPSTONE_EXECUTOR_REVISION` from the
+source receipt of the selected General Pi image. Set these values again when
+promoting or rolling back a component. The App reads the deployment commit
+from `/api/v1/deployment-version`. Its version details show the App build,
+backend image source, and registered executor source. Missing commits appear
+as unknown.
+
 Keep the deployment receipt's host/stage separate from the App's development-lane
 label. Verify image identities, readiness, the default model and gateway, one real
 short task and downloaded product hashes before claiming deployment acceptance.

@@ -1190,6 +1190,15 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'tools/test_demo_local_rebuild.sh', 'packages/capstone-app/src/buildEnvironment.test.ts',
         '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
     }
+    deployment_version = {
+        'deploy/intranet/lane-compose.yaml', 'deploy/intranet/README.md',
+        'packages/capstone-agent/src/capstone_agent/host_api.py',
+        'packages/capstone-agent/tests/test_host_api.py',
+        'packages/capstone-app/src/AppHeader.tsx', 'packages/capstone-app/src/AppHeader.test.tsx',
+    }
+    if deployment_version.issubset(paths) and all(
+            path in deployment_version | local_dev_files or _control_path(path) for path in paths):
+        return 'local-dev'
     demo_local_entry = {'deploy/rebuild_demo_local.sh', 'deploy/demo_local_state.py'}
     if demo_local_entry & set(paths) and all(
             path in demo_local_entry | local_dev_files | {

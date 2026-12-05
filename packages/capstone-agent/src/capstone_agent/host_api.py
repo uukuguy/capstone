@@ -8,6 +8,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -194,7 +195,7 @@ def create_host_app(
             return JSONResponse({"error": "invalid_origin"}, status_code=403)
         if request.method == "OPTIONS" and origin is not None:
             response = Response(status_code=204)
-        elif request.url.path in {"/health/ready", "/api/v1/runtime-capacity", "/api/v1/thread-access", "/api/v1/workbench-preparation"} or (
+        elif request.url.path in {"/api/v1/deployment-version", "/health/ready", "/api/v1/runtime-capacity", "/api/v1/thread-access", "/api/v1/workbench-preparation"} or (
             public_demo and request.url.path == "/api/v1/demo-credential"
         ):
             response = await call_next(request)
@@ -292,6 +293,21 @@ def create_host_app(
         except Exception:
             pass
         raise HTTPException(503, "database unavailable")
+
+    @app.get("/api/v1/deployment-version")
+    def deployment_version():
+        def commit(value: str) -> str | None:
+            return value if re.fullmatch(r"[0-9a-f]{40}", value) else None
+
+        try:
+            backend = Path("deploy/image-source.txt").read_text().strip()
+        except OSError:
+            backend = ""
+        return JSONResponse({
+            "revision": commit(os.getenv("CAPSTONE_DEPLOYMENT_REVISION", "")),
+            "backend": commit(backend),
+            "executor": commit(os.getenv("CAPSTONE_EXECUTOR_REVISION", "")),
+        }, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/runtime-capacity")
     def get_runtime_capacity():

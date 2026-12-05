@@ -107,23 +107,6 @@ export default defineConfig(({ mode }) => {
     define: { __CAPSTONE_BUILD__: JSON.stringify(buildIdentity(env, mode === 'development')) },
     plugins: [react(), {
       name: 'capstone-local-build-identity',
-      transformIndexHtml() {
-        if (mode !== 'development') return
-        return [{ tag: 'script', attrs: { type: 'module' }, injectTo: 'body', children: `
-          document.addEventListener('mouseover', async event => {
-            const label = event.target.closest?.('.app-version');
-            if (!label) return;
-            try {
-              const response = await fetch('/__capstone-build');
-              if (!response.ok) return;
-              const build = await response.json();
-              label.title = (build.environment ? '环境：' + build.environment + '\\n' : '')
-                + '产品版本：' + build.revision + (build.dirty ? '（含未提交修改）' : '')
-                + '\\n仓库提交：' + build.repositoryRevision;
-            } catch {}
-          });
-        ` }]
-      },
       configureServer(server) {
         server.middlewares.use('/__capstone-build', (_request, response) => {
           response.setHeader('Content-Type', 'application/json')
