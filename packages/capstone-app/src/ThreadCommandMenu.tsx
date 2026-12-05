@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode,type RefObject } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { Sparkles, CircleCheck, CircleAlert } from 'lucide-react'
+import { Sparkles, CircleCheck, CircleAlert, MessageSquare, Target, Workflow } from 'lucide-react'
 import { parseInputCommand, skillCompatible, inputDraftError, type InputCatalog, type InputDraft, type SkillChoice, type SkillRole } from './threadInput'
 import ThreadContextPanel from './ThreadContextPanel'
 import LlmProfileMenu from './LlmProfileMenu'
 import {missionObjectiveFromInput} from './missions'
 import {goalObjectiveFromInput} from './goalMode'
 import {isHandoffInstruction,isTakeoverInstruction} from './threadWorkProtocol'
+import './taskPlanWorkbench.css'
 
 export const DebugCommandAvailable=createContext(false)
 const debugCommand={text:"/debug",label:"让 Pi 排查当前会话的问题"}
@@ -21,13 +22,14 @@ const skillLabels: Record<string, {name: string; description: string}> = {
   'anthropic-explore-data': {name: '数据体检', description: '检查数据结构、缺失、重复和分布，提出后续分析建议。'},
   'powerskills-pandapower': {name: '电网分析', description: '辅助检查电网模型、潮流结果与运行约束。'},
 }
-export default function ThreadCommandMenu({ children, catalog, loading, passthrough=false, onRefresh, draft, onChange, disabled, onBeforeChange,contextTriggerRef,onRemoveMaterial }: {
-  children: ReactNode | ((tools: ReactNode) => ReactNode); catalog?: InputCatalog; loading?: boolean; onRefresh?: () => void; draft: InputDraft; onChange: (value: InputDraft) => void; disabled?: boolean; passthrough?:boolean; onBeforeChange?: () => boolean
-  contextTriggerRef?:RefObject<HTMLButtonElement|null>;onRemoveMaterial?:(id:string)=>Promise<void>
+export default function ThreadCommandMenu({ children, catalog, loading, passthrough=false, onRefresh, draft, onChange, disabled, onBeforeChange,contextTriggerRef,onRemoveMaterial,onManageContext }: {
+  children: ReactNode | ((tools: ReactNode, openContextManager: () => void) => ReactNode); catalog?: InputCatalog; loading?: boolean; onRefresh?: () => void; draft: InputDraft; onChange: (value: InputDraft) => void; disabled?: boolean; passthrough?:boolean; onBeforeChange?: () => boolean
+  contextTriggerRef?:RefObject<HTMLButtonElement|null>;onRemoveMaterial?:(id:string)=>Promise<void>;onManageContext?:()=>void
 }) {
   const aui = useAui()
   const text = useAuiState(state => state.composer.text)
   const [panel, setPanel] = useState<'skills' | 'context' | 'unknown' | null>(null)
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [index, setIndex] = useState(0)
@@ -66,8 +68,31 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     }
   }, [panelVisible])
   const focus = () => root.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true })
-  function close() { setPanel(null); setDismissed(text); focus() }
-  function open(value: 'skills' | 'context') { setPanel(value); setSearch(''); onRefresh?.() }
+  const taskMode: 'normal' | 'goal' | 'mission' = /^\/goal(?:\s|$)/.test(text) ? 'goal' : /^\/mission(?:\s|$)/.test(text) ? 'mission' : 'normal'
+  function close() { setPanel(null); setModeMenuOpen(false); setDismissed(text); focus() }
+  function open(value: 'skills' | 'context') {
+    if (value === 'context' && onManageContext && (typeof window === 'undefined' || window.innerWidth >= 768)) {
+      setPanel(null)
+      setModeMenuOpen(false)
+      setDismissed(text)
+      onRefresh?.()
+      onManageContext()
+      return
+    }
+    setModeMenuOpen(false)
+    setPanel(value)
+    setSearch('')
+    onRefresh?.()
+  }
+  function applyTaskMode(next: 'normal' | 'goal' | 'mission') {
+    if (disabled || passthrough) return
+    const currentText = aui.composer.getState().text
+    const body = currentText.replace(/^(?:\/goal|\/mission)(?:\s+|$)/, '')
+    const updated = next === 'normal' ? body : `/${next} ${body}`
+    aui.composer.setText(updated)
+    setModeMenuOpen(false)
+    focus()
+  }
   function select(skill: typeof allSkills[number], rest?: string) {
     if (disabled || onBeforeChange?.() === false) return
     onChange({ ...draft, literal: false, skill: { id: skill.id, version: skill.version, role: skill.role, revision: skill.revision } })
@@ -91,13 +116,51 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     setPanel('unknown'); return true
   }
   useEffect(() => {
-    if (!panel && !candidates.length) return
-    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) { setPanel(null); setDismissed(text) } }
+    if (!panel && !candidates.length && !modeMenuOpen) return
+    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) { setPanel(null); setModeMenuOpen(false); setDismissed(text) } }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
-  }, [panel, candidates.length, text])
+  }, [panel, candidates.length, modeMenuOpen, text])
   const draftError = inputDraftError(draft, catalog)
+  const modeOptions: { id: 'normal' | 'goal' | 'mission'; label: string; hint: string }[] = [
+    { id: 'normal', label: '普通对话', hint: '单轮问答' },
+    { id: 'goal', label: 'Goal 持续目标', hint: '/goal' },
+    { id: 'mission', label: 'Mission 多任务协同', hint: '/mission' },
+  ]
+  const modeButtonLabel = taskMode === 'goal' ? 'Goal' : taskMode === 'mission' ? 'Mission' : '普通'
   const inputTools = <div className="thread-input-tools">
+      <div className="composer-mode-picker">
+        <button
+          type="button"
+          className="thread-settings-trigger"
+          aria-label="任务模式"
+          aria-haspopup="menu"
+          aria-expanded={modeMenuOpen}
+          title="切换普通对话 / Goal / Mission 模式"
+          disabled={disabled || passthrough}
+          onClick={() => { setPanel(null); setModeMenuOpen(openNow => !openNow) }}
+        >
+          {taskMode === 'goal' ? <Target aria-hidden="true" size={15} /> : taskMode === 'mission' ? <Workflow aria-hidden="true" size={15} /> : <MessageSquare aria-hidden="true" size={15} />}
+          <span>{modeButtonLabel}</span>
+        </button>
+        {modeMenuOpen && (
+          <div role="menu" aria-label="选择任务模式" className="composer-mode-popover">
+            {modeOptions.map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={taskMode === opt.id}
+                className="composer-mode-option"
+                onClick={() => applyTaskMode(opt.id)}
+              >
+                <span>{opt.label}</span>
+                <small style={{ color: 'var(--wb-muted, #55645c)' }}>{opt.hint}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <LlmProfileMenu catalog={catalog?.llm_profiles} value={draft.llm_profile_id} disabled={disabled||loading} onChange={id=>{if(onBeforeChange?.()!==false)onChange({...draft,llm_profile_id:id})}}/>
 
       <button type="button" className="thread-settings-trigger" aria-label="技能目录" title="查看已安装技能" aria-expanded={panel==='skills'} disabled={disabled} onClick={()=>panel==='skills'?close():open('skills')}><Sparkles aria-hidden="true" size={16}/><span>技能目录</span></button>
@@ -143,6 +206,6 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     </section>}
     {panel === 'context' && <ThreadContextPanel disabled={disabled} catalog={catalog} value={draft.context} materialRefs={draft.material_refs} onMaterialRefsChange={material_refs=>{if(onBeforeChange?.()!==false)onChange({...draft,material_refs})}} onRemoveMaterial={onRemoveMaterial} onChange={context => { if (onBeforeChange?.() !== false) onChange({ ...draft, context }) }} onClose={close} />}
     {panel === 'unknown' && <section role="dialog" aria-label="未知命令" className="thread-settings-popover thread-input-panel"><p>未识别此命令。可使用 /skills 或 /context，或按普通文本发送。</p><button disabled={disabled} type="button" onClick={() => { if (onBeforeChange?.() === false) return; onChange({ ...draft, literal: true, skill: undefined }); close() }}>按普通文本发送</button></section>}
-    {typeof children === 'function' ? children(inputTools) : children}
+    {typeof children === 'function' ? children(inputTools, () => open('context')) : children}
   </div>
 }

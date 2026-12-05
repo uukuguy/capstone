@@ -341,3 +341,22 @@
   color: #1d392d;
   font-weight: 600;
 }
+
+.thread-conversation-workspace .thread-task-strip {
+  gap: 4px 6px;
+  padding: 2px 0 6px;
+}
+
+.thread-conversation-workspace .capstone-composer-toolbar .thread-input-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+
+.thread-conversation-workspace .capstone-composer-toolbar .thread-settings-trigger {
+  font-size: 11px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+

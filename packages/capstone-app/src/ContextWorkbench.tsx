@@ -85,11 +85,12 @@ export default function ContextWorkbench({
   topbarExtra?: ReactNode
 }) {
   const canEditDraft = Boolean(draft && onDraftChange && !composerDisabled)
-  const selectedMaterials = new Set(draft?.material_refs ?? [])
+  const materials = catalog?.materials ?? []
+  const effectiveMaterialRefs = draft?.material_refs ?? materials.map(item => item.material_id)
+  const selectedMaterials = new Set(effectiveMaterialRefs)
   const includedObjects = new Set(draft?.context.include_refs ?? [])
   const excludedObjects = new Set(draft?.context.exclude_refs ?? [])
   const productRefs = draft?.context_product_refs ?? []
-  const materials = catalog?.materials ?? []
   const objects = catalog?.objects ?? []
   const gateway = catalog?.data_gateway
   const activeProfileId = draft?.llm_profile_id ?? catalog?.llm_profiles?.default_profile_id
@@ -98,8 +99,8 @@ export default function ContextWorkbench({
   const toggleMaterial = (materialId: string, checked: boolean) => {
     if (!draft || !onDraftChange || composerDisabled) return
     const nextRefs = checked
-      ? [...new Set([...(draft.material_refs ?? []), materialId])]
-      : (draft.material_refs ?? []).filter(id => id !== materialId)
+      ? [...new Set([...effectiveMaterialRefs, materialId])]
+      : effectiveMaterialRefs.filter(id => id !== materialId)
     onDraftChange({ ...draft, material_refs: nextRefs })
   }
 
@@ -188,7 +189,7 @@ export default function ContextWorkbench({
                                 type="checkbox"
                                 checked={checked}
                                 disabled={!canEditDraft}
-                                aria-label={`包含资料 ${item.display_name}`}
+                                aria-label={`读取资料 ${item.display_name}`}
                                 onChange={event => toggleMaterial(item.material_id, event.target.checked)}
                               />
                               <span style={{ overflowWrap: 'anywhere' }}>{item.display_name}</span>
