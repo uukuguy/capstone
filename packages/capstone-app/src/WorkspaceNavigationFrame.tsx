@@ -1,7 +1,7 @@
 import {publishWorkspaceDetail} from './workspaceEvents'
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {X} from 'lucide-react'
-import {AppBrand,WorkspaceBuildStatus} from './AppHeader'
+import {AppBrand,CompanionLaneSwitcher,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import ControlGoalPanel from './ControlGoalPanel'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
@@ -86,7 +86,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
           <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions}/>
         </nav>
-        <footer className="workspace-navfoot"><div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div><WorkspaceBuildStatus/></footer>
+        <footer className="workspace-navfoot"><div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></footer>
       </aside>
       {open&&<div className="workspace-navigation-separator" role="separator" aria-label="调整会话栏宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={180} aria-valuemax={360} aria-valuenow={width}
         onDoubleClick={()=>resize(224)} onKeyDown={event=>{const delta=event.key==='ArrowLeft'?-8:event.key==='ArrowRight'?8:0;if(delta||event.key==='Home'||event.key==='End'){event.preventDefault();resize(event.key==='Home'?180:event.key==='End'?360:width+delta)}}}

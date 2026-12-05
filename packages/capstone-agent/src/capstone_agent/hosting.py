@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +14,8 @@ from capstone_agent.ledger import Ledger
 
 
 _HOST = re.compile(r"^[A-Za-z0-9.-]+$")
+_EXECUTION_LANE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_EXECUTOR_NODE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +38,9 @@ class HostSettings:
     public_provider: str | None
     public_model: str | None
     thread_open_access: bool = False
+    execution_lane: str = "default"
+    executor_node_id: str | None = None
+    companion_lanes: tuple[dict[str, str], ...] = ()
 
 
 def _origin(value: str) -> bool:
@@ -111,6 +117,44 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
         not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", thread_family)
     ):
         raise ValueError("CAPSTONE_THREAD_FAMILY is invalid")
+    execution_lane = environment.get("CAPSTONE_EXECUTION_LANE") or "default"
+    if not _EXECUTION_LANE.fullmatch(execution_lane):
+        raise ValueError("CAPSTONE_EXECUTION_LANE is invalid")
+    executor_node_id = environment.get("CAPSTONE_EXECUTOR_NODE_ID") or None
+    if executor_node_id is not None and not _EXECUTOR_NODE.fullmatch(executor_node_id):
+        raise ValueError("CAPSTONE_EXECUTOR_NODE_ID is invalid")
+    companion_lanes: tuple[dict[str, str], ...] = ()
+    raw_companions = environment.get("CAPSTONE_COMPANION_LANES_JSON") or ""
+    if raw_companions:
+        if len(raw_companions) > 4096:
+            raise ValueError("CAPSTONE_COMPANION_LANES_JSON is invalid")
+        try:
+            parsed_companions = json.loads(raw_companions)
+        except ValueError:
+            raise ValueError("CAPSTONE_COMPANION_LANES_JSON is invalid") from None
+        if not isinstance(parsed_companions, list) or len(parsed_companions) > 8:
+            raise ValueError("CAPSTONE_COMPANION_LANES_JSON is invalid")
+        validated_companions: list[dict[str, str]] = []
+        seen_lanes: set[str] = set()
+        for entry in parsed_companions:
+            if not isinstance(entry, dict) or set(entry) != {"lane", "label", "origin"}:
+                raise ValueError("CAPSTONE_COMPANION_LANES_JSON is invalid")
+            lane_value = entry["lane"]
+            label_value = entry["label"]
+            origin_value = entry["origin"]
+            if (not isinstance(lane_value, str) or not _EXECUTION_LANE.fullmatch(lane_value)
+                    or lane_value in seen_lanes
+                    or not isinstance(label_value, str) or not 1 <= len(label_value.strip()) <= 40
+                    or any(ord(c) < 32 or ord(c) == 127 for c in label_value)
+                    or not isinstance(origin_value, str) or not _origin(origin_value)):
+                raise ValueError("CAPSTONE_COMPANION_LANES_JSON is invalid")
+            seen_lanes.add(lane_value)
+            validated_companions.append({
+                "lane": lane_value,
+                "label": label_value.strip(),
+                "origin": origin_value,
+            })
+        companion_lanes = tuple(validated_companions)
     if port < 1 or port > 65535 or bind_host not in {"0.0.0.0", "127.0.0.1", "::"}:
         raise ValueError("server bind is invalid")
     default_runs = Path(__file__).resolve().parents[4] / "runs" / "capstone-agent"
@@ -119,7 +163,8 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
                         endpoint, port, bind_host, runs_root, demo_setting == "true",
                         session_idle_seconds, worker_max_sessions, worker_wake_url,
                         thread_family, public_provider, public_model,
-                        thread_access_setting == "true")
+                        thread_access_setting == "true",
+                        execution_lane, executor_node_id, companion_lanes)
 
 
 def build_artifacts(settings: HostSettings, ledger: Ledger) -> ArtifactService:

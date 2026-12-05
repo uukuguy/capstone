@@ -827,3 +827,25 @@ def test_gateway_map_ui_owner_selects_scoped_gate_without_claiming_shared_files(
     assert classify_changes(['packages/capstone-app/src/gatewayMap.css', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py']) == 'gateway-map'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'gateway-map'
     assert classify_changes(['packages/capstone-app/src/ThreadWorkAdapter.tsx']) != 'gateway-map'
+
+
+def test_shared_workspace_lanes_selects_scoped_gate_without_claiming_shared_files():
+    from tools.ci_scope import classify as classify_changes
+    paths = [
+        'compose.yaml',
+        'deploy/intranet/clone_snapshot.sh',
+        'deploy/intranet/README.md',
+        'deploy/prepare_app_source.py',
+        'packages/capstone-agent/src/capstone_agent/thread_service.py',
+        'packages/capstone-agent/tests/test_execution_lane_isolation.py',
+        'packages/capstone-app/src/threadAccess.ts',
+        'packages/capstone-control/src/capstone_control/store.py',
+        'tools/ci_scope.py',
+        'tools/tests/test_ci_scope.py',
+        'tools/tests/test_clone_snapshot.py',
+        '.github/workflows/verify.yml',
+    ]
+    assert classify_changes(paths) == 'shared-workspace-lanes'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'shared-workspace-lanes'
+    assert classify_changes([*paths, 'packages/grid-simulator/pyproject.toml']) != 'shared-workspace-lanes'

@@ -1223,6 +1223,9 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .workspace-navigation .thread-session-navigation { flex: 1; padding: 0; }
 .workspace-navfoot { display: grid; gap: 8px; padding: 16px 8px 0; border-top: 1px solid #405046; font-size: 10px; color: #a7b7ab; }
 .workspace-navfoot .app-version { margin: 0; max-width: 100%; color: inherit; }
+.companion-lane-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.companion-lane-link { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 4px; border: 1px solid #566b5d; color: #eef2e8; font-size: 11px; text-decoration: none; }
+.companion-lane-link:hover { background: rgba(255, 255, 255, 0.08); }
 .workspace-shell { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .workspace-topbar { display: flex; flex-shrink: 0; align-items: center; gap: 12px; min-height: 64px; padding: 8px 32px; border-bottom: 1px solid #dde1d9; background: #fdfdf9; }
 .workspace-breadcrumb, .workspace-top-actions { display: flex; align-items: center; gap: 14px; min-width: 0; }

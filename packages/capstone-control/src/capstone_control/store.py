@@ -7,10 +7,12 @@ from .events import build_event, event_page, page_bounds
 
 
 class MemoryStore:
-    def __init__(self):
+    def __init__(self, *, execution_lane='default'):
         self._lock = RLock()
         self._values = {}
         self._events = {}
+        self._lanes = {}
+        self.execution_lane = execution_lane
 
     def transact(self, workspace, goal_id, change, *, event=None):
         with self._lock:
@@ -24,6 +26,7 @@ class MemoryStore:
                 records = [*records, recorded]
             self._values[key] = saved
             self._events[key] = records
+            self._lanes.setdefault(key, self.execution_lane)
             return receipt
 
     def read_events(self, workspace, goal_id, *, after=0, limit=50, through=None):
@@ -46,12 +49,13 @@ class MemoryStore:
                 and goal['state'] not in {'accepted', 'cancelled'}
                 and not (goal['state'] == 'delivered' and goal.get('reason') == 'partial_delivery'))[:2]
 
-    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False):
+    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False, execution_lane=None):
         with self._lock:
             return deepcopy([value for (owner, goal_id), value in sorted(self._values.items(),
                 key=lambda item: (item[0][1], item[0][0]))
                 if (workspace is None or workspace == owner)
                 and (after is None or goal_id > after)
+                and (execution_lane is None or self._lanes.get((owner, goal_id), 'default') == execution_lane)
                 and (include_missions or '_mission' not in value)
                 and (not missions_only or '_mission' in value)
                 and (not active_only or value['state'] in ACTIVE_STATES)][:limit])
@@ -59,8 +63,9 @@ class MemoryStore:
 
 class PostgresStore:
     """Control owns its table and connection, never Agent ledger rows."""
-    def __init__(self, dsn):
+    def __init__(self, dsn, *, execution_lane='default'):
         self.dsn = dsn
+        self.execution_lane = execution_lane
         import psycopg
         from psycopg import sql
         from psycopg.rows import DictRow, dict_row
@@ -84,8 +89,12 @@ class PostgresStore:
             connection.execute('''CREATE TABLE IF NOT EXISTS capstone_control_goals (
                 workspace text NOT NULL, goal_id text NOT NULL,
                 document jsonb NOT NULL, PRIMARY KEY(workspace, goal_id))''')
+            connection.execute('''ALTER TABLE capstone_control_goals
+                ADD COLUMN IF NOT EXISTS execution_lane text NOT NULL DEFAULT 'default' ''')
             connection.execute(sql.SQL('''CREATE INDEX IF NOT EXISTS capstone_control_active_goal_idx
                 ON capstone_control_goals (goal_id, workspace) WHERE {}''').format(self._active_predicate))
+            connection.execute(sql.SQL('''CREATE INDEX IF NOT EXISTS capstone_control_active_lane_goal_idx
+                ON capstone_control_goals (execution_lane, goal_id, workspace) WHERE {}''').format(self._active_predicate))
             connection.execute("""CREATE INDEX IF NOT EXISTS capstone_control_mission_origin_idx
                 ON capstone_control_goals (workspace, (document#>>'{_mission,origin,thread_id}'), goal_id)
                 WHERE document#>>'{_mission,origin,thread_id}' IS NOT NULL""")
@@ -104,8 +113,8 @@ class PostgresStore:
         from psycopg.types.json import Jsonb
         with self.connect() as connection:
             connection.execute('''INSERT INTO capstone_control_goals
-                (workspace,goal_id,document) VALUES (%s,%s,'{}'::jsonb)
-                ON CONFLICT DO NOTHING''', (workspace, goal_id))
+                (workspace,goal_id,document,execution_lane) VALUES (%s,%s,'{}'::jsonb,%s)
+                ON CONFLICT DO NOTHING''', (workspace, goal_id, self.execution_lane))
             row = connection.execute('''SELECT document FROM capstone_control_goals
                 WHERE workspace=%s AND goal_id=%s FOR UPDATE''', (workspace, goal_id)).fetchone()
             current = row['document'] or None
@@ -174,20 +183,24 @@ class PostgresStore:
                 raise KeyError(goal_id)
             return row['document']
 
-    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False):
+    def list(self, workspace=None, limit=128, *, after=None, active_only=False, include_missions=True, missions_only=False, execution_lane=None):
         from psycopg import sql
 
         state_filter = sql.SQL('AND {}').format(self._active_predicate) if active_only else sql.SQL('')
+        lane_filter = sql.SQL('AND execution_lane=%s') if execution_lane is not None else sql.SQL('')
         query = sql.SQL('''SELECT document - '_operations' AS document FROM capstone_control_goals
             WHERE (%s::text IS NULL OR workspace=%s)
             AND (%s::text IS NULL OR goal_id>%s)
             {}
+            {}
             AND (%s OR NOT (document ? '_mission'))
             AND (NOT %s OR (document ? '_mission'))
-            ORDER BY goal_id,workspace LIMIT %s''').format(state_filter)
+            ORDER BY goal_id,workspace LIMIT %s''').format(state_filter, lane_filter)
+        params = (workspace, workspace, after, after,
+                  *((execution_lane,) if execution_lane is not None else ()),
+                  include_missions, missions_only, limit)
         with self.connect() as connection:
-            rows = connection.execute(query, (workspace, workspace, after, after,
-                                               include_missions, missions_only, limit)).fetchall()
+            rows = connection.execute(query, params).fetchall()
             return [row['document'] for row in rows]
 
     def active_missions_for_thread(self, workspace, thread_id):

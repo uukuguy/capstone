@@ -990,6 +990,28 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
          'gatewayMindMapModel.test.ts', 'GatewayMapInspector.tsx'))}
     if map_owners.intersection(paths) and all(path in map_scope or path.startswith('docs/') for path in paths):
         return 'gateway-map'
+    lane_owners = {
+        'deploy/intranet/clone_snapshot.sh',
+        'packages/capstone-agent/tests/test_execution_lane_isolation.py',
+        'tools/tests/test_clone_snapshot.py',
+    }
+    lane_scope = lane_owners | {
+        'compose.yaml', 'deploy/intranet/README.md', 'deploy/prepare_app_source.py',
+        'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+        'tools/tests/test_prepare_app_source.py',
+        'packages/capstone-control/src/capstone_control/store.py',
+        'packages/capstone-app/vite.config.ts',
+        *(f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in (
+            'cli', 'control_host', 'host_api', 'hosting',
+            'product_index_host', 'product_index_jobs', 'thread_service',
+        )),
+        *(f'packages/capstone-app/src/{name}' for name in (
+            'AppHeader.tsx', 'AppHeader.test.tsx', 'WorkspaceNavigationFrame.tsx',
+            'appBuild.ts', 'buildEnvironment.test.ts', 'styles-light.css', 'threadAccess.ts',
+        )),
+    }
+    if lane_owners.intersection(paths) and all(path in lane_scope or path.startswith('docs/') for path in paths):
+        return 'shared-workspace-lanes'
     thread_validation = {
         'validation/thread/m11_matrix.py', 'validation/thread/m11_session.py',
         'validation/thread/provider_free_host.py',
