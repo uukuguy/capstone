@@ -1018,13 +1018,15 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         *(f'packages/capstone-agent/src/capstone_agent/{name}.py' for name in (
             'cli', 'control_host', 'delegated_runtime', 'gateway_connections',
             'gateway_connections_http', 'gateway_discovery_map', 'general_pi_server',
-            'grid_source_http', 'host_api', 'hosting', 'pi_delegation',
-            'product_index_host', 'product_index_jobs', 'thread_gateway', 'thread_service',
+            'grid_source_http', 'host_api', 'hosting', 'native_hosted_worker',
+            'pi_delegation', 'product_index_host', 'product_index_jobs',
+            'thread_gateway', 'thread_service',
         )),
         *(f'packages/capstone-agent/tests/{name}.py' for name in (
             'test_gateway_connections', 'test_gateway_connections_http',
             'test_gateway_discovery_map', 'test_grid_source_http',
             'test_thread_gateway', 'test_thread_gateway_http',
+            'test_thread_worker_capacity',
         )),
         *(f'packages/capstone-app/src/{name}' for name in (
             'App.tsx', 'App.threadRoute.test.tsx',

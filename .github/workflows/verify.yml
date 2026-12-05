@@ -400,6 +400,7 @@ jobs:
               packages/capstone-agent/tests/test_control_host.py \
               packages/capstone-agent/tests/test_product_index_jobs.py \
               packages/capstone-agent/tests/test_product_index_host.py \
+              packages/capstone-agent/tests/test_thread_worker_capacity.py \
               packages/capstone-control/tests \
               tools/tests/test_canary_compatibility_guard.py \
               tools/tests/test_clone_snapshot.py \
