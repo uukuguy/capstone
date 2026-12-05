@@ -89,7 +89,11 @@ Target intranet layout on `192.168.72.66`:
 Each lane sets companion navigation through `CAPSTONE_COMPANION_LANES_JSON` so
 users switch directly between `dky3-stable:5173` and `dky3-canary:5175` while
 keeping `?workspace=` and `?thread=`. Every lane keeps `general-pi` on
-`lane-internal` only, without `DATABASE_URL` or object-store keys.
+`lane-internal` only, without `DATABASE_URL` or object-store keys. Services
+attached to both `shared-store` and `lane-internal` publish `*-${CAPSTONE_EXECUTION_LANE}`
+DNS aliases on `lane-internal` only; `CAPSTONE_WORKER_WAKE_URL`,
+`CAPSTONE_FAMILY_HEALTH_URLS`, and `CAPSTONE_THINKING_PREVIEW_ORIGIN` must use
+those lane-scoped hostnames so `capstone-dky3-shared` DNS cannot route across lanes.
 
 ### Canary Compatibility Gate
 
