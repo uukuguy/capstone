@@ -100,3 +100,47 @@ def test_sql_diff_scanner_admits_additive_changes_and_blocks_destructive_ddl() -
 +The guard rejects `DROP TABLE` and `DROP COLUMN`.
 """
     assert scan_sql_diff(markdown_doc) == []
+
+
+def test_compose_guard_rejects_shared_network_bare_dns_urls(tmp_path: Path) -> None:
+    store = tmp_path / 'store.yaml'
+    store.write_text(
+        """
+services:
+  postgres:
+    image: postgres:17-alpine
+volumes:
+  postgres-data:
+    external: true
+  object-data:
+    external: true
+""",
+        encoding='utf-8',
+    )
+    bad_lane = tmp_path / 'lane.yaml'
+    bad_lane.write_text(
+        """
+services:
+  general-pi:
+    image: capstone-general:a
+    networks: [lane-internal]
+  api:
+    image: capstone-backend:a
+    networks: [shared-store, lane-internal]
+    environment:
+      CAPSTONE_EXECUTION_LANE: ${CAPSTONE_EXECUTION_LANE}
+      CAPSTONE_WORKER_WAKE_URL: http://worker-native:8766
+      CAPSTONE_FAMILY_HEALTH_URLS: native=http://worker-native:8766
+  worker-native:
+    image: capstone-backend:a
+    networks: [shared-store, lane-internal]
+    environment:
+      CAPSTONE_EXECUTION_LANE: ${CAPSTONE_EXECUTION_LANE}
+      CAPSTONE_THINKING_PREVIEW_ORIGIN: http://api:8766
+""",
+        encoding='utf-8',
+    )
+
+    rules = {item.rule for item in check_compose_files(store, bad_lane)}
+    assert 'lane_missing_scoped_dns_alias' in rules
+    assert 'lane_shared_dns_collision' in rules

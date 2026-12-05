@@ -29,14 +29,14 @@ x-lane-host-environment: &lane-host-environment
   CAPSTONE_NATIVE_MAX_CONCURRENT_ATTEMPTS: ${CAPSTONE_NATIVE_MAX_CONCURRENT_ATTEMPTS:-1}
   CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS: ${CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS:-1800}
   CAPSTONE_SESSION_IDLE_SECONDS: ${CAPSTONE_SESSION_IDLE_SECONDS:-60}
-  CAPSTONE_WORKER_WAKE_URL: http://worker-native:8766
-  CAPSTONE_FAMILY_HEALTH_URLS: ${CAPSTONE_FAMILY_HEALTH_URLS:-native=http://worker-native:8766}
+  CAPSTONE_WORKER_WAKE_URL: http://worker-native-${CAPSTONE_EXECUTION_LANE}:8766
+  CAPSTONE_FAMILY_HEALTH_URLS: ${CAPSTONE_FAMILY_HEALTH_URLS:-native=http://worker-native-${CAPSTONE_EXECUTION_LANE}:8766}
   CAPSTONE_DOMAIN_TOOL_ORIGINS: ${CAPSTONE_DOMAIN_TOOL_ORIGINS:-}
   CAPSTONE_EXECUTION_LANE: ${CAPSTONE_EXECUTION_LANE:?Set the exact execution lane name}
   CAPSTONE_EXECUTOR_NODE_ID: ${CAPSTONE_EXECUTOR_NODE_ID:-}
   CAPSTONE_COMPANION_LANES_JSON: ${CAPSTONE_COMPANION_LANES_JSON:-}
   CAPSTONE_FEDERATED_CATALOG_CONTEXT: ${CAPSTONE_FEDERATED_CATALOG_CONTEXT:-true}
-  CAPSTONE_ALLOWED_HOSTS: ${CAPSTONE_ALLOWED_HOSTS:-localhost,127.0.0.1,api}
+  CAPSTONE_ALLOWED_HOSTS: ${CAPSTONE_ALLOWED_HOSTS:-localhost,127.0.0.1,api,api-${CAPSTONE_EXECUTION_LANE}}
   CAPSTONE_ALLOWED_ORIGINS: ${CAPSTONE_APP_ORIGIN:?Set the browser origin}
   CAPSTONE_ARTIFACT_BACKEND: s3
   CAPSTONE_ARTIFACT_BUCKET: ${CAPSTONE_ARTIFACT_BUCKET:-capstone-private}
@@ -57,7 +57,11 @@ x-lane-host-service: &lane-host-service
 services:
   api:
     <<: *lane-host-service
-    networks: [shared-store, lane-internal]
+    networks:
+      shared-store: {}
+      lane-internal:
+        aliases:
+          - api-${CAPSTONE_EXECUTION_LANE}
     volumes:
       - api-runs:/app/runs
       - ${CAPSTONE_DEBUG_SOURCE_LIBRARY_DIR:-./.capstone-agent/debug-source-library}:/opt/capstone-debug-library:ro
@@ -82,9 +86,13 @@ services:
       <<: *lane-host-environment
       CAPSTONE_HOSTED_APPLICATION: native
       CAPSTONE_THREAD_FAMILY: native
-      CAPSTONE_WORKER_WAKE_URL: http://worker-native:8766
+      CAPSTONE_WORKER_WAKE_URL: http://worker-native-${CAPSTONE_EXECUTION_LANE}:8766
     command: [worker]
-    networks: [shared-store, lane-internal]
+    networks:
+      shared-store: {}
+      lane-internal:
+        aliases:
+          - worker-native-${CAPSTONE_EXECUTION_LANE}
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
       interval: 10s
@@ -100,10 +108,14 @@ services:
       <<: *lane-host-environment
       CAPSTONE_HOSTED_APPLICATION: pandapower
       CAPSTONE_THREAD_FAMILY: pandapower
-      CAPSTONE_WORKER_WAKE_URL: http://worker:8766
+      CAPSTONE_WORKER_WAKE_URL: http://worker-${CAPSTONE_EXECUTION_LANE}:8766
       CAPSTONE_DOMAIN_EXECUTION_RECEIPTS_ROOT: /app/runs/domain-control
     command: [worker]
-    networks: [shared-store, lane-internal]
+    networks:
+      shared-store: {}
+      lane-internal:
+        aliases:
+          - worker-${CAPSTONE_EXECUTION_LANE}
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
       interval: 10s
@@ -119,9 +131,13 @@ services:
       <<: *lane-host-environment
       CAPSTONE_HOSTED_APPLICATION: pypsa
       CAPSTONE_THREAD_FAMILY: pypsa
-      CAPSTONE_WORKER_WAKE_URL: http://worker-pypsa:8766
+      CAPSTONE_WORKER_WAKE_URL: http://worker-pypsa-${CAPSTONE_EXECUTION_LANE}:8766
     command: [worker]
-    networks: [shared-store, lane-internal]
+    networks:
+      shared-store: {}
+      lane-internal:
+        aliases:
+          - worker-pypsa-${CAPSTONE_EXECUTION_LANE}
     healthcheck:
       test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
       interval: 10s

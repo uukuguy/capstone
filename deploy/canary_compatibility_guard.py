@@ -267,16 +267,21 @@ def parse_compose_yaml(text: str) -> dict[str, Any]:
     return parsed
 
 
-def _env_keys(environment: Any) -> set[str]:
+def _env_map(environment: Any) -> dict[str, str]:
     if isinstance(environment, dict):
-        return {str(key) for key in environment}
+        return {str(key): '' if value is None else str(value) for key, value in environment.items()}
     if isinstance(environment, list):
-        keys: set[str] = set()
+        mapping: dict[str, str] = {}
         for item in environment:
             if isinstance(item, str):
-                keys.add(item.partition('=')[0].strip())
-        return keys
-    return set()
+                key, _, value = item.partition('=')
+                mapping[key.strip()] = value.strip()
+        return mapping
+    return {}
+
+
+def _env_keys(environment: Any) -> set[str]:
+    return set(_env_map(environment))
 
 
 def _network_names(networks: Any) -> list[str]:
@@ -285,6 +290,16 @@ def _network_names(networks: Any) -> list[str]:
     if isinstance(networks, dict):
         return [str(key) for key in networks]
     return []
+
+
+_BARE_SHARED_SERVICE_URL = re.compile(
+    r'https?://(?:worker-native|worker|worker-pypsa|api):[0-9]+'
+)
+_LANE_INTERNAL_DNS_ENV_KEYS = (
+    'CAPSTONE_WORKER_WAKE_URL',
+    'CAPSTONE_FAMILY_HEALTH_URLS',
+    'CAPSTONE_THINKING_PREVIEW_ORIGIN',
+)
 
 
 def check_compose_files(
@@ -363,6 +378,39 @@ def check_compose_files(
                     f'{lane_compose_path}:services.{svc_name}.environment',
                     f'{svc_name} must configure CAPSTONE_EXECUTION_LANE.',
                 ))
+
+    shared_services = {
+        svc_name: cfg for svc_name, cfg in lane_services.items()
+        if svc_name != 'general-pi' and isinstance(cfg, dict) and 'shared-store' in _network_names(cfg.get('networks'))
+    }
+    if shared_services:
+        for svc_name, cfg in shared_services.items():
+            nets = cfg.get('networks')
+            internal_cfg = nets.get('lane-internal') if isinstance(nets, dict) else None
+            aliases = internal_cfg.get('aliases') if isinstance(internal_cfg, dict) else None
+            if not isinstance(aliases, list) or not any(
+                isinstance(alias, str) and '${CAPSTONE_EXECUTION_LANE}' in alias
+                for alias in aliases
+            ):
+                violations.append(GuardViolation(
+                    'compose', 'lane_missing_scoped_dns_alias',
+                    f'{lane_compose_path}:services.{svc_name}.networks.lane-internal.aliases',
+                    f'{svc_name} attaches to shared-store and must define a ${{CAPSTONE_EXECUTION_LANE}} alias on lane-internal.',
+                ))
+        for svc_name, cfg in lane_services.items():
+            if not isinstance(cfg, dict):
+                continue
+            env_values = _env_map(cfg.get('environment'))
+            for key in _LANE_INTERNAL_DNS_ENV_KEYS:
+                raw_val = env_values.get(key, '')
+                if not raw_val:
+                    continue
+                if _BARE_SHARED_SERVICE_URL.search(raw_val):
+                    violations.append(GuardViolation(
+                        'compose', 'lane_shared_dns_collision',
+                        f'{lane_compose_path}:services.{svc_name}.environment.{key}',
+                        f'{key} uses a bare shared-network service hostname; scope it with ${{CAPSTONE_EXECUTION_LANE}}.',
+                    ))
     return violations
 
 
