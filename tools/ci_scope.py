@@ -991,7 +991,10 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if map_owners.intersection(paths) and all(path in map_scope or path.startswith('docs/') for path in paths):
         return 'gateway-map'
     lane_owners = {
+        'deploy/canary_compatibility_guard.py',
         'deploy/intranet/clone_snapshot.sh',
+        'deploy/intranet/lane-compose.yaml',
+        'deploy/intranet/store-compose.yaml',
         'packages/capstone-agent/src/capstone_agent/gateway_map_pg.py',
         'packages/capstone-agent/src/capstone_agent/gateway_registry_pg.py',
         'packages/capstone-agent/src/capstone_agent/workspace_http.py',
@@ -1003,6 +1006,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-app/src/WorkspaceSwitcher.tsx',
         'packages/capstone-app/src/WorkspaceSwitcher.test.tsx',
         'tools/migrate_gateway_sqlite_to_pg.py',
+        'tools/tests/test_canary_compatibility_guard.py',
         'tools/tests/test_clone_snapshot.py',
     }
     lane_scope = lane_owners | {

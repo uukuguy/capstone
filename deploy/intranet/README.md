@@ -75,6 +75,56 @@ use `down -v`. Retain the previous image/source receipt for rollback. Scope any
 build-cache cleanup to Capstone-owned images; preserve images referenced by any
 container and all gateway/Kubernetes resources on the host.
 
+## Shared-Store Dual-Lane Canary Topology (`192.168.72.66`)
+
+Target intranet layout on `192.168.72.66`:
+
+| Compose Project | Compose File(s) | App Port | `CAPSTONE_EXECUTION_LANE` | Role |
+| --- | --- | --- | --- | --- |
+| `capstone-dky3-store` | `deploy/intranet/store-compose.yaml` | none | none | Shared PostgreSQL (`capstone-dky3-dev_postgres-data`) and RustFS (`capstone-dky3-dev_object-data`) |
+| `capstone-dky3-stable` | `deploy/intranet/lane-compose.yaml` | `5173` | `dky3-stable` | Default user lane bound to port `5173` |
+| `capstone-dky3-canary` | `deploy/intranet/lane-compose.yaml` | `5175` | `dky3-canary` | Canary lane sharing user workspaces, threads, artifacts, and gateway maps/registry |
+| `capstone-dky3-dev` | `compose.yaml` + `deploy/intranet/compose.yaml` | `5176` | `default` | Isolated development stack seeded via `clone_snapshot.sh` |
+
+Each lane sets companion navigation through `CAPSTONE_COMPANION_LANES_JSON` so
+users switch directly between `dky3-stable:5173` and `dky3-canary:5175` while
+keeping `?workspace=` and `?thread=`. Every lane keeps `general-pi` on
+`lane-internal` only, without `DATABASE_URL` or object-store keys.
+
+### Canary Compatibility Gate
+
+Before deploying or upgrading `dky3-canary` against an active `dky3-stable`
+instance, run:
+
+```sh
+python3 deploy/canary_compatibility_guard.py \
+  --check-compose \
+  --base <stable-commit> \
+  --head <canary-commit>
+```
+
+The guard rejects `DROP TABLE`, `DROP COLUMN`, `RENAME COLUMN`, table renames,
+type changes, direct `SET NOT NULL`, and any compose change that leaks DB/S3
+access to `general-pi` or uses non-external store volumes.
+
+### Cutover Procedure (`dky3-dev:5173` -> `dky3-stable:5173` + `dky3-canary:5175`)
+
+1. Seed the isolated `:5176` stack with `deploy/intranet/clone_snapshot.sh` and verify on `:5176`.
+2. Stop the single-stack `capstone-dky3-dev` (`5173`) service cleanly without deleting volumes:
+   `docker compose -p capstone-dky3-dev stop`
+3. Start `capstone-dky3-store` pointing `CAPSTONE_POSTGRES_VOLUME` and
+   `CAPSTONE_OBJECT_VOLUME` to `capstone-dky3-dev_postgres-data` and
+   `capstone-dky3-dev_object-data`:
+   `docker compose --env-file /data/capstone-dky3-store/runtime.env -p capstone-dky3-store -f deploy/intranet/store-compose.yaml up -d --no-build --pull never`
+4. Run the idempotent SQLite-to-PostgreSQL gateway migration for historical map/call data:
+   `DATABASE_URL=... python3 tools/migrate_gateway_sqlite_to_pg.py --workspace enterprise --receipts-dir /var/lib/docker/volumes/capstone-dky3-dev_general-pi-receipts/_data`
+5. Start `capstone-dky3-stable` on port `5173`:
+   `docker compose --env-file /data/capstone-dky3-stable/runtime.env -p capstone-dky3-stable -f deploy/intranet/lane-compose.yaml up -d --no-build --pull never`
+6. Verify `:5173` readiness (`/health/ready`), existing workspaces/threads, and gateway access, then start `capstone-dky3-canary` on port `5175`:
+   `docker compose --env-file /data/capstone-dky3-canary/runtime.env -p capstone-dky3-canary -f deploy/intranet/lane-compose.yaml up -d --no-build --pull never`
+
+Rollback: stop `capstone-dky3-canary` and `capstone-dky3-stable` (`docker compose -p ... stop`), stop `capstone-dky3-store`, and restart `capstone-dky3-dev` (`docker compose -p capstone-dky3-dev start`) against the same preserved volumes (only additive schema columns exist if the compatibility guard passed).
+
 ## Persistent Skills and MCP
 
 Installed packages and receipts use the separate `managed-resources` volume.

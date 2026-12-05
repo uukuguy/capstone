@@ -1,0 +1,229 @@
+# Stateless execution-lane stack connecting to capstone-dky3-store over CAPSTONE_SHARED_NETWORK.
+# Run one Compose project per lane (e.g., capstone-dky3-stable on :5173, capstone-dky3-canary on :5175).
+
+x-lane-host-environment: &lane-host-environment
+  CAPSTONE_RUNTIME_PROFILE: ${CAPSTONE_RUNTIME_PROFILE:-capstone-workbench-v1}
+  CAPSTONE_WORKBENCH_PRESET: ${CAPSTONE_WORKBENCH_PRESET:-intranet}
+  CAPSTONE_RESOURCE_MANAGEMENT_ENABLED: ${CAPSTONE_INTRANET_RESOURCE_MANAGEMENT_ENABLED:-0}
+  CAPSTONE_DEPLOYMENT_STAGE: ${CAPSTONE_DEPLOYMENT_STAGE:-intranet}
+  CAPSTONE_HOSTED_APPLICATION: ${CAPSTONE_HOSTED_APPLICATION:-capstone}
+  CAPSTONE_PUBLIC_DEMO: ${CAPSTONE_PUBLIC_DEMO:-true}
+  CAPSTONE_THREAD_OPEN_ACCESS: ${CAPSTONE_THREAD_OPEN_ACCESS:-true}
+  CAPSTONE_DEBUG_COMMANDS: ${CAPSTONE_DEBUG_COMMANDS:-0}
+  CAPSTONE_DEBUG_TIMELINE_EXPORT: ${CAPSTONE_DEBUG_TIMELINE_EXPORT:-0}
+  CAPSTONE_DEBUG_SESSION_EXPORT: ${CAPSTONE_DEBUG_SESSION_EXPORT:-0}
+  DATABASE_URL: postgresql://capstone:${POSTGRES_PASSWORD:?Set lane runtime env}@${CAPSTONE_POSTGRES_HOST:-postgres}:5432/capstone
+  CAPSTONE_OPERATOR_TOKEN: ${CAPSTONE_OPERATOR_TOKEN:?Set lane runtime env}
+  CAPSTONE_GENERAL_CONTROL_TOKEN: ${CAPSTONE_GENERAL_CONTROL_TOKEN:?Set lane runtime env}
+  CAPSTONE_GENERAL_EXECUTOR_ORIGIN: http://general-pi:8790
+  CAPSTONE_PUBLIC_PROVIDER: ${CAPSTONE_PUBLIC_PROVIDER:?Set lane runtime env}
+  CAPSTONE_PUBLIC_MODEL: ${CAPSTONE_PUBLIC_MODEL:?Set lane runtime env}
+  OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+  CAPSTONE_LOCAL_QWEN_BASE_URL: ${CAPSTONE_LOCAL_QWEN_BASE_URL:-}
+  CAPSTONE_LOCAL_QWEN_27B_BASE_URL: ${CAPSTONE_LOCAL_QWEN_27B_BASE_URL:-}
+  CAPSTONE_LOCAL_QWEN_PI_BASE_URL: ${CAPSTONE_LOCAL_QWEN_PI_BASE_URL:-}
+  OPENAI_MODEL: ${OPENAI_MODEL:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  CAPSTONE_WORKER_MAX_SESSIONS: ${CAPSTONE_WORKER_MAX_SESSIONS:-8}
+  CAPSTONE_NATIVE_MAX_CONCURRENT_ATTEMPTS: ${CAPSTONE_NATIVE_MAX_CONCURRENT_ATTEMPTS:-1}
+  CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS: ${CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS:-1800}
+  CAPSTONE_SESSION_IDLE_SECONDS: ${CAPSTONE_SESSION_IDLE_SECONDS:-60}
+  CAPSTONE_WORKER_WAKE_URL: http://worker-native:8766
+  CAPSTONE_FAMILY_HEALTH_URLS: ${CAPSTONE_FAMILY_HEALTH_URLS:-native=http://worker-native:8766}
+  CAPSTONE_DOMAIN_TOOL_ORIGINS: ${CAPSTONE_DOMAIN_TOOL_ORIGINS:-}
+  CAPSTONE_EXECUTION_LANE: ${CAPSTONE_EXECUTION_LANE:?Set the exact execution lane name}
+  CAPSTONE_EXECUTOR_NODE_ID: ${CAPSTONE_EXECUTOR_NODE_ID:-}
+  CAPSTONE_COMPANION_LANES_JSON: ${CAPSTONE_COMPANION_LANES_JSON:-}
+  CAPSTONE_FEDERATED_CATALOG_CONTEXT: ${CAPSTONE_FEDERATED_CATALOG_CONTEXT:-true}
+  CAPSTONE_ALLOWED_HOSTS: ${CAPSTONE_ALLOWED_HOSTS:-localhost,127.0.0.1,api}
+  CAPSTONE_ALLOWED_ORIGINS: ${CAPSTONE_APP_ORIGIN:?Set the browser origin}
+  CAPSTONE_ARTIFACT_BACKEND: s3
+  CAPSTONE_ARTIFACT_BUCKET: ${CAPSTONE_ARTIFACT_BUCKET:-capstone-private}
+  CAPSTONE_S3_ENDPOINT: http://${CAPSTONE_OBJECTS_HOST:-objects}:9000
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set lane runtime env}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set lane runtime env}
+  AWS_DEFAULT_REGION: us-east-1
+  PORT: "8766"
+
+x-lane-host-service: &lane-host-service
+  image: ${CAPSTONE_BACKEND_IMAGE:?Set exact backend image}
+  restart: unless-stopped
+  environment: *lane-host-environment
+  depends_on:
+    general-pi:
+      condition: service_healthy
+
+services:
+  api:
+    <<: *lane-host-service
+    networks: [shared-store, lane-internal]
+    volumes:
+      - api-runs:/app/runs
+      - ${CAPSTONE_DEBUG_SOURCE_LIBRARY_DIR:-./.capstone-agent/debug-source-library}:/opt/capstone-debug-library:ro
+    command: [api]
+    depends_on:
+      worker-native:
+        condition: service_healthy
+    ports:
+      - 127.0.0.1:${CAPSTONE_API_PORT:?Set a distinct loopback API port}:8766
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker-native:
+    <<: *lane-host-service
+    volumes:
+      - worker-native-runs:/app/runs
+      - ${CAPSTONE_DEBUG_SOURCE_LIBRARY_DIR:-./.capstone-agent/debug-source-library}:/opt/capstone-debug-library:ro
+    environment:
+      <<: *lane-host-environment
+      CAPSTONE_HOSTED_APPLICATION: native
+      CAPSTONE_THREAD_FAMILY: native
+      CAPSTONE_WORKER_WAKE_URL: http://worker-native:8766
+    command: [worker]
+    networks: [shared-store, lane-internal]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *lane-host-service
+    profiles: [professional]
+    volumes:
+      - worker-runs:/app/runs
+    environment:
+      <<: *lane-host-environment
+      CAPSTONE_HOSTED_APPLICATION: pandapower
+      CAPSTONE_THREAD_FAMILY: pandapower
+      CAPSTONE_WORKER_WAKE_URL: http://worker:8766
+      CAPSTONE_DOMAIN_EXECUTION_RECEIPTS_ROOT: /app/runs/domain-control
+    command: [worker]
+    networks: [shared-store, lane-internal]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker-pypsa:
+    <<: *lane-host-service
+    profiles: [professional]
+    volumes:
+      - worker-pypsa-runs:/app/runs
+    environment:
+      <<: *lane-host-environment
+      CAPSTONE_HOSTED_APPLICATION: pypsa
+      CAPSTONE_THREAD_FAMILY: pypsa
+      CAPSTONE_WORKER_WAKE_URL: http://worker-pypsa:8766
+    command: [worker]
+    networks: [shared-store, lane-internal]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8766/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  general-pi:
+    image: ${CAPSTONE_GENERAL_IMAGE:?Set exact native executor image}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE, KILL, NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    mem_limit: ${CAPSTONE_NATIVE_MEMORY_LIMIT:-2g}
+    pids_limit: ${CAPSTONE_NATIVE_PIDS_LIMIT:-512}
+    # Deliberately isolated from shared-store: no DB or S3 network path or credentials.
+    networks: [lane-internal]
+    environment:
+      CAPSTONE_DEPLOYMENT_STAGE: ${CAPSTONE_DEPLOYMENT_STAGE:-intranet}
+      CAPSTONE_WORKBENCH_PRESET: ${CAPSTONE_WORKBENCH_PRESET:-intranet}
+      CAPSTONE_RESOURCE_PERMISSION_PROFILE: ${CAPSTONE_INTRANET_RESOURCE_PERMISSION_PROFILE:-intranet}
+      CAPSTONE_RESOURCE_MANAGEMENT_ENABLED: ${CAPSTONE_INTRANET_RESOURCE_MANAGEMENT_ENABLED:-0}
+      CAPSTONE_RESOURCE_POLICY_FILE: ${CAPSTONE_RESOURCE_POLICY_FILE:-/run/capstone-private/resource-policy/resource-permissions.json}
+      CAPSTONE_RESOURCE_SECRET_BINDINGS_FILE: ${CAPSTONE_RESOURCE_SECRET_BINDINGS_FILE:-}
+      CAPSTONE_DOMAIN_TOOL_ORIGINS: ${CAPSTONE_DOMAIN_TOOL_ORIGINS:-}
+      CAPSTONE_PUBLIC_PROVIDER: ${CAPSTONE_PUBLIC_PROVIDER:?Set lane runtime env}
+      CAPSTONE_PUBLIC_MODEL: ${CAPSTONE_PUBLIC_MODEL:?Set lane runtime env}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      CAPSTONE_LOCAL_QWEN_BASE_URL: ${CAPSTONE_LOCAL_QWEN_BASE_URL:-}
+      CAPSTONE_LOCAL_QWEN_27B_BASE_URL: ${CAPSTONE_LOCAL_QWEN_27B_BASE_URL:-}
+      CAPSTONE_LOCAL_QWEN_PI_BASE_URL: ${CAPSTONE_LOCAL_QWEN_PI_BASE_URL:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      CAPSTONE_GENERAL_CONTROL_TOKEN: ${CAPSTONE_GENERAL_CONTROL_TOKEN:?Set lane runtime env}
+      CAPSTONE_OPERATOR_TOKEN: ${CAPSTONE_OPERATOR_TOKEN:?Set lane runtime env}
+      CAPSTONE_PRESENTATION_API_ORIGIN: http://api:8766
+      CAPSTONE_DATA_GATEWAY_CONNECTION_FILE: ${CAPSTONE_DATA_GATEWAY_CONNECTION_FILE:-}
+      CAPSTONE_GATEWAY_LOOPBACK_HOST: ${CAPSTONE_GATEWAY_LOOPBACK_HOST:-host.docker.internal}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    command: [/bin/sh, -ec, "nft add table inet capstone_tasks; exec python -m capstone_agent.general_pi_resource_seed"]
+    volumes:
+      - type: bind
+        source: ${CAPSTONE_RESOURCE_POLICY_DIR:-./.capstone-agent/resource-policy}
+        target: /run/capstone-private/resource-policy
+        read_only: true
+      - ${CAPSTONE_DEBUG_SOURCE_LIBRARY_DIR:-./.capstone-agent/debug-source-library}:/opt/capstone-debug-library
+      - managed-resources:/var/lib/general-pi/managed-resources
+      - general-pi-receipts:/var/lib/general-pi/receipts
+      - general-pi-inputs:/var/lib/general-pi/inputs
+      - general-pi-profiles:/var/lib/general-pi/profiles
+      - type: bind
+        source: ${CAPSTONE_DATA_GATEWAY_CONFIG_DIR:-./.capstone-agent/data-gateway}
+        target: /run/capstone-private/data-gateway
+        read_only: true
+      - type: volume
+        source: general-pi-resources
+        target: /opt/general/.grid-agent/runtime
+        volume:
+          nocopy: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=${CAPSTONE_NATIVE_TMP_SIZE:-512m}
+      - /var/lib/general-pi/tasks:rw,nosuid,size=${CAPSTONE_NATIVE_WORKSPACE_SIZE:-4g},mode=0711
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8790/health/ready', timeout=3).close()"]
+      start_period: 5m
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  app:
+    image: ${CAPSTONE_APP_IMAGE:?Set the exact App image}
+    restart: unless-stopped
+    networks: [lane-internal]
+    ports: ["${CAPSTONE_APP_BIND:-0.0.0.0}:${CAPSTONE_APP_PORT:?Set the lane App port}:3000"]
+    environment:
+      CAPSTONE_APP_ORIGIN: ${CAPSTONE_APP_ORIGIN:?Set the browser origin}
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/health]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+networks:
+  shared-store:
+    external: true
+    name: ${CAPSTONE_SHARED_NETWORK:-capstone-dky3-shared}
+  lane-internal:
+    driver: bridge
+
+volumes:
+  managed-resources:
+  general-pi-receipts:
+  general-pi-inputs:
+  general-pi-profiles:
+  general-pi-resources:
+  api-runs:
+  worker-native-runs:
+  worker-runs:
+  worker-pypsa-runs:
