@@ -33,7 +33,7 @@ from capstone_agent.session import WorkerRegistry, WorkerSession, WorkerSpec
 from capstone_agent.thread_application import ThreadApplicationAssembly
 from capstone_agent.thread_streams import ThreadStreamBudget
 from capstone_agent.thread_protocol import ThreadProtocolError
-from capstone_agent.workspace_scope import DEFAULT_WORKSPACE, WORKSPACE_HEADER, workspace_header
+from capstone_agent.workspace_scope import DEFAULT_WORKSPACE, WORKSPACE_HEADER, workspace_header, workspace_name
 from capstone_agent.thread_service import (
     ThreadCreator,
     ThreadExecutionError,
@@ -77,6 +77,7 @@ def create_host_app(
     capacity_profile=None,
     execution_lane: str = "default",
     companion_lanes: tuple[dict[str, str], ...] = (),
+    gateway_map_store=None,
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
@@ -193,7 +194,11 @@ def create_host_app(
             path = request.url.path
             case_session = path == '/api/v1/sessions' or path.startswith('/api/v1/sessions/')
             demo_resource = case_session or path == '/api/v1/catalog' or path.startswith('/api/v1/cases/')
-            open_workspace = thread_open_access and not supplied and not case_session and path != '/api/v1/validation/m11'
+            open_workspace = (
+                thread_open_access and not supplied and not case_session
+                and path != '/api/v1/validation/m11'
+                and not path.startswith('/api/v1/internal/')
+            )
             if demo_authorized and not demo_resource:
                 response = JSONResponse({"detail": "not found"}, status_code=404)
             elif not authorized and not demo_authorized and not open_workspace:
@@ -850,13 +855,80 @@ def create_host_app(
 
         from .grid_source_http import register_grid_source_routes
 
+        resolved_gateway_map_store = gateway_map_store
+        thread_dsn = getattr(thread_service, 'dsn', None)
+        if resolved_gateway_map_store is None and isinstance(thread_dsn, str) and thread_dsn:
+            from .gateway_map_pg import PostgresGatewayMapStore
+            resolved_gateway_map_store = PostgresGatewayMapStore(thread_dsn)
+            resolved_gateway_map_store.initialize()
+
         def authorize_grid_source(request: Request) -> None:
             require_private_thread(request)
             if 'thread_id' not in request.path_params and not can_manage_deployment_settings(request):
                 raise HTTPException(403, '部署级电网数据需要操作员权限。')
 
         register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
-                                    authorize=authorize_grid_source, thread_service=thread_service)
+                                    authorize=authorize_grid_source, thread_service=thread_service,
+                                    gateway_map_store=resolved_gateway_map_store)
+
+        @app.post("/api/v1/internal/gateway-observations")
+        async def post_gateway_observation(request: Request):
+            if request.state.public_demo or getattr(request.state, 'product_actor', None) != 'operator:authenticated':
+                raise HTTPException(403, 'operator access required')
+            if resolved_gateway_map_store is None:
+                raise HTTPException(503, 'gateway_map_store_unavailable')
+            data = bytearray()
+            async for part in request.stream():
+                if len(data) + len(part) > 2 * 1024 * 1024:
+                    raise HTTPException(413, 'gateway_observation_too_large')
+                data.extend(part)
+            try:
+                body = json.loads(data)
+                if not isinstance(body, dict) or body.get('schema') != 'capstone-gateway-observation/1':
+                    raise ValueError('invalid schema')
+                ws = workspace_name(body.get('workspace', ''))
+                binding = body.get('binding')
+                if not isinstance(binding, dict) or not binding.get('connection_id') or not binding.get('instance_id'):
+                    raise ValueError('invalid binding')
+                receipt = body.get('receipt')
+                content = body.get('content')
+                session_call = body.get('session_call')
+                if content is not None and (not isinstance(content, dict) or not isinstance(receipt, dict) or not receipt.get('observed_at')):
+                    raise ValueError('invalid map observation')
+                if session_call is not None and not isinstance(session_call, dict):
+                    raise ValueError('invalid session call')
+            except (ValueError, UnicodeError) as error:
+                raise HTTPException(400, str(error) or 'invalid gateway observation') from None
+
+            store = resolved_gateway_map_store
+            def persist() -> int:
+                assert store is not None
+                written = 0
+                if content is not None:
+                    assert isinstance(receipt, dict)
+                    written += int(store.observe(
+                        ws, binding, content, receipt,
+                        thread_id=body.get('thread_id'),
+                        attempt_id=body.get('attempt_id'),
+                    ) or 0)
+                if session_call is not None:
+                    if store.record_session_call(
+                        workspace=ws,
+                        thread_id=str(session_call['thread_id']),
+                        attempt_id=str(session_call['attempt_id']),
+                        operation=str(session_call['operation']),
+                        binding=dict(session_call['binding']),
+                        digest=str(session_call['digest']),
+                        client_call_id=str(session_call['client_call_id']),
+                    ):
+                        written += 1
+                return written
+
+            try:
+                items = await run_in_threadpool(persist)
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(400, str(error) or 'invalid gateway observation') from None
+            return {'status': 'recorded', 'items': items}
 
         from .native_artifact_projection import register_native_artifact_routes
         register_native_artifact_routes(app, service=thread_service,
