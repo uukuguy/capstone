@@ -1,0 +1,102 @@
+"""Unit tests for deploy/canary_compatibility_guard.py and intranet split Compose files."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT / 'deploy'))
+
+from canary_compatibility_guard import check_compose_files, scan_sql_diff  # noqa: E402
+
+
+def test_real_intranet_store_and_lane_compose_pass_guard() -> None:
+    violations = check_compose_files(
+        REPO_ROOT / 'deploy' / 'intranet' / 'store-compose.yaml',
+        REPO_ROOT / 'deploy' / 'intranet' / 'lane-compose.yaml',
+    )
+    assert violations == []
+
+
+def test_compose_guard_rejects_pi_store_access_and_non_external_volumes(tmp_path: Path) -> None:
+    bad_store = tmp_path / 'store.yaml'
+    bad_store.write_text(
+        """
+services:
+  postgres:
+    image: postgres:17-alpine
+volumes:
+  postgres-data: {}
+  object-data:
+    external: true
+""",
+        encoding='utf-8',
+    )
+    bad_lane = tmp_path / 'lane.yaml'
+    bad_lane.write_text(
+        """
+services:
+  api:
+    image: capstone-backend:a
+    environment:
+      CAPSTONE_EXECUTION_LANE: canary
+  worker-native:
+    image: capstone-backend:b
+    environment:
+      CAPSTONE_EXECUTION_LANE: canary
+  general-pi:
+    image: capstone-general:a
+    networks: [lane-internal, shared-store]
+    environment:
+      DATABASE_URL: postgresql://forbidden
+""",
+        encoding='utf-8',
+    )
+
+    rules = {item.rule for item in check_compose_files(bad_store, bad_lane)}
+    assert rules == {
+        'store_volume_must_be_external',
+        'general_pi_network_not_isolated',
+        'general_pi_forbidden_credentials',
+        'lane_api_worker_image_mismatch',
+    }
+
+
+def test_sql_diff_scanner_admits_additive_changes_and_blocks_destructive_ddl() -> None:
+    additive = """diff --git a/packages/capstone-agent/src/capstone_agent/workspace_registry.py b/packages/capstone-agent/src/capstone_agent/workspace_registry.py
+--- a/packages/capstone-agent/src/capstone_agent/workspace_registry.py
++++ b/packages/capstone-agent/src/capstone_agent/workspace_registry.py
+@@ -10,0 +11,3 @@
++CREATE TABLE IF NOT EXISTS capstone_feature_flags (name text PRIMARY KEY);
++ALTER TABLE capstone_workspaces ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
++# DROP TABLE comment should be ignored
+"""
+    assert scan_sql_diff(additive) == []
+
+    destructive = """diff --git a/packages/capstone-agent/src/capstone_agent/thread_service.py b/packages/capstone-agent/src/capstone_agent/thread_service.py
+--- a/packages/capstone-agent/src/capstone_agent/thread_service.py
++++ b/packages/capstone-agent/src/capstone_agent/thread_service.py
+@@ -100,0 +101,5 @@
++ALTER TABLE capstone_threads DROP COLUMN workspace_name;
++DROP TABLE capstone_gateway_map_items;
++ALTER TABLE capstone_workspaces RENAME COLUMN display_name TO title;
++ALTER TABLE capstone_workspaces ALTER COLUMN display_name TYPE varchar(64);
++ALTER TABLE capstone_workspaces ALTER COLUMN description SET NOT NULL;
+"""
+    rules = {item.rule for item in scan_sql_diff(destructive)}
+    assert rules == {
+        'sql_drop_column',
+        'sql_drop_table',
+        'sql_rename_column',
+        'sql_alter_column_type',
+        'sql_set_not_null',
+    }
+
+    markdown_doc = """diff --git a/deploy/intranet/README.md b/deploy/intranet/README.md
+--- a/deploy/intranet/README.md
++++ b/deploy/intranet/README.md
+@@ -10,0 +11,1 @@
++The guard rejects `DROP TABLE` and `DROP COLUMN`.
+"""
+    assert scan_sql_diff(markdown_doc) == []

@@ -833,7 +833,10 @@ def test_shared_workspace_lanes_selects_scoped_gate_without_claiming_shared_file
     from tools.ci_scope import classify as classify_changes
     paths = [
         'compose.yaml',
+        'deploy/canary_compatibility_guard.py',
         'deploy/intranet/clone_snapshot.sh',
+        'deploy/intranet/lane-compose.yaml',
+        'deploy/intranet/store-compose.yaml',
         'deploy/intranet/README.md',
         'deploy/prepare_app_source.py',
         'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py',
@@ -856,6 +859,7 @@ def test_shared_workspace_lanes_selects_scoped_gate_without_claiming_shared_file
         'packages/capstone-control/src/capstone_control/store.py',
         'tools/ci_scope.py',
         'tools/migrate_gateway_sqlite_to_pg.py',
+        'tools/tests/test_canary_compatibility_guard.py',
         'tools/tests/test_ci_scope.py',
         'tools/tests/test_clone_snapshot.py',
         '.github/workflows/verify.yml',

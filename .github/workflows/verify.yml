@@ -401,9 +401,11 @@ jobs:
               packages/capstone-agent/tests/test_product_index_jobs.py \
               packages/capstone-agent/tests/test_product_index_host.py \
               packages/capstone-control/tests \
+              tools/tests/test_canary_compatibility_guard.py \
               tools/tests/test_clone_snapshot.py \
               tools/tests/test_prepare_app_source.py \
               tools/tests/test_host_runtime_contract.py
+            python3 deploy/canary_compatibility_guard.py --check-compose --base "$BASE_SHA" --head "$HEAD_SHA"
             uv run --project packages/pandapower-application pyright packages/capstone-agent/src packages/capstone-control/src
             npm run check --prefix packages/capstone-app
             npm test --prefix packages/capstone-app -- --run \
