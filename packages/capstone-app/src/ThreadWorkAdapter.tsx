@@ -2,6 +2,7 @@ import GatewayMap from './GatewayMap'
 import {notifyWorkspace} from './workspaceEvents'
 import type { DebugProgressReport } from './threadHttpTransport'
 import TaskContextPanel from './TaskContextPanel'
+import ContextWorkbench, { resolveContextEntryLens, type ContextLens } from './ContextWorkbench'
 import {DebugCommandAvailable} from './ThreadCommandMenu'
 import DebugWorkspace from './DebugWorkspace'
 import MarkdownContent from './MarkdownContent'
@@ -46,7 +47,7 @@ import type {ContextProductRef} from './threadProducts'
 import AnswerDetailSheet from './AnswerDetailSheet'
 import AttemptRecordPanel from './AttemptRecordPanel'
 import SessionNewPopover from './SessionNewPopover'
-import type {InputCatalog,InputSubmission,GatewayConnectionStatus} from './threadInput'
+import type {InputCatalog,InputDraft,InputSubmission,GatewayConnectionStatus} from './threadInput'
 import {composerSubmission} from './threadInput'
 import {sessionTypeNames} from './SessionEntry'
 import ProcessProductWorkspace from './ProcessProductWorkspace'
@@ -244,6 +245,14 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [linkedContext,setLinkedContext]=useState<{attemptId:string;label:string;dispatchId?:string}>()
   const [requestedContext,setRequestedContext]=useState<{id:string;nonce:number}>()
   const [contextAttempt,setContextAttempt]=useSessionViewState<string|undefined>('context.attempt',undefined)
+  const [contextLens,setContextLens]=useSessionViewState<ContextLens>('context.lens','task')
+  const [observedInputDraft,setObservedInputDraft]=useState<InputDraft>()
+  const [externalDraftPatch,setExternalDraftPatch]=useState<{draft:InputDraft;nonce:number}>()
+  const draftPatchNonceRef=useRef(0)
+  const applyContextDraftChange=useCallback((next:InputDraft)=>{
+    setObservedInputDraft(next)
+    setExternalDraftPatch({draft:next,nonce:++draftPatchNonceRef.current})
+  },[])
   const [storedResourceView,setResourceView]=useSessionViewState('resource.view',client.supportsProductIndex?'products':'process-products')
   const resourceView = storedResourceView === 'task-context'
     ? 'instruction-context'
@@ -972,7 +981,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     saveInstructionView({...instructionViewRef.current,attemptId:latestInstructionAttempt??null,manual:true,automatic:null})
     artifactOpened.current=true
   }
-  function selectResourceView(id:string){markManualView();setResourceView(id);setProductsOpen(true)}
+  function selectResourceView(id:string){
+    if(id==='instruction-context')setContextLens(resolveContextEntryLens('tab'))
+    markManualView();setResourceView(id);setProductsOpen(true)
+  }
   function browseElectricalModels(){
     markManualView()
     saveInstructionView({...instructionViewRef.current,requestedSource:undefined,requestNonce:instructionViewRef.current.requestNonce+1})
@@ -1031,7 +1043,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   function openContext(attempt?:string,id?:string) {
     setRequestedContext(id?{id,nonce:Date.now()}:undefined)
     setContextAttempt(attempt)
-    selectResourceView('instruction-context')
+    setContextLens(resolveContextEntryLens(attempt||id?'trace_icon':'composer_indicator'))
+    markManualView()
+    setResourceView('instruction-context')
+    setProductsOpen(true)
   }
   const nativeFiles=projectNativeArtifacts(conversation.events)
   const attemptLabels=Object.fromEntries(sessionEvents.filter(event=>event.eventType==='command_accepted'&&event.attemptId).flatMap(event=>{
@@ -1234,8 +1249,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     if(window.matchMedia?.('(max-width: 760px)')?.matches)setProductsOpen(false)
     setRequestLocation({attemptId,dispatchId,nonce:++locationGeneration.current})
   }
-  const contextPanel=snapshot ? <InstructionContextPanel rows={contexts} attempt={contextAttempt} requested={requestedContext} labels={attemptLabels} onShowSession={()=>openContext()} onLocate={locateContextInstruction} onLocateRequest={locateContextRequest} readSnapshot={productsOpen&&resourceView==='instruction-context'?((attempt,ref,index,signal)=>transport.readModelContextSnapshot(currentId,attempt,ref,index,signal)):undefined} onScope={openContext} onSelection={setLinkedContext} readToolExcerpt={(source,attempt)=>contextToolExcerpt(sessionEvents,source,attempt)}/> : undefined
-  const taskContextPanel=snapshot&&productsOpen&&resourceView==='instruction-context'
+  const contextPanel=snapshot ? <InstructionContextPanel rows={contexts} attempt={contextAttempt} requested={requestedContext} labels={attemptLabels} onShowSession={()=>openContext()} onLocate={locateContextInstruction} onLocateRequest={locateContextRequest} readSnapshot={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?((attempt,ref,index,signal)=>transport.readModelContextSnapshot(currentId,attempt,ref,index,signal)):undefined} onScope={openContext} onSelection={setLinkedContext} readToolExcerpt={(source,attempt)=>contextToolExcerpt(sessionEvents,source,attempt)}/> : undefined
+  const taskContextPanel=snapshot&&productsOpen&&resourceView==='instruction-context'&&contextLens==='task'
     ? <TaskContextPanel key={selectedWork?.workId??currentId} events={sessionEvents}
       work={((snapshot.toDocument().works??[]) as Record<string,unknown>[]).find(work=>work.work_id===selectedWork?.workId)}
       workId={selectedWork?.workId} labels={attemptLabels} onLocate={locateContextInstruction}/>
@@ -1298,7 +1313,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   },[])
   const contextViews=contextPanel?[
     {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession} onDraftPrompt={draftFromGatewayMap}/>:null},
-    {id:'instruction-context',label:'上下文',content:<>{contextPanel}<details className="context-input-group"><summary>任务上下文</summary>{taskContextPanel}</details></>,description:'查看模型请求的输入和任务状态。'},
+    {id:'instruction-context',label:'上下文',content:<ContextWorkbench lens={contextLens} onLensChange={setContextLens} catalog={inputCatalog} draft={observedInputDraft} onDraftChange={nativeChat?applyContextDraftChange:undefined} onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined} onOpenProductRef={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}} composerDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} taskContext={taskContextPanel} modelContext={contextPanel}/>,description:'查看任务组装输入与模型请求上下文。'},
   ]:[]
   return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"
     navigationExtras={(!nativeChat||!!legacyWorks?.length)&&<>
@@ -1384,10 +1399,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       productReferenceReader={(ref,signal)=>client.readProductMetadata(ref,signal)} requestedProductReference={requestedReference?.selection.ref.thread_id===currentId?requestedReference:undefined}
       onOpenInstructionContext={openContext} contextAttempts={contextAttempts}
       resolveRequestContext={requestContext}
-      linkedContextAttempt={productsOpen&&resourceView==='instruction-context'?linkedContext?.attemptId:undefined}
-      linkedContextOrigin={productsOpen&&resourceView==='instruction-context'&&linkedContext?contextOrigin(linkedContext.attemptId):undefined}
+      linkedContextAttempt={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?linkedContext?.attemptId:undefined}
+      linkedContextOrigin={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'&&linkedContext?contextOrigin(linkedContext.attemptId):undefined}
       linkedContextLabel={linkedContext?.label}
-      linkedContextDispatch={productsOpen&&resourceView==='instruction-context'?linkedContext?.dispatchId:undefined}
+      linkedContextDispatch={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?linkedContext?.dispatchId:undefined}
       projectedMessages={conversation.messages} composerMode={viewingLegacy?'recovery':nativeChat?undefined:'text'} composerLabel={viewingLegacy?'历史记录草稿':nativeChat?undefined:selected === 'new' ? '任务目标' : '补充任务资料'}
       thinkingPreviews={store.thinkingPreviews} instructionProductScopes={store.conversationHistoryReady?instructionProductScopesFromEvents(store.conversationEvents):new Map()}
       onOpenInstructionProducts={scope=>{markManualView();setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined);setResourceView(client.supportsProductIndex?'products':'native-files');setProductsOpen(true)}}
@@ -1405,7 +1420,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
           setAttachments(files=>files.filter(file=>file.resource_id!==id))
         }}/>{processReference&&<span className="process-reference" title={processReference.instruction}>引用：{processReference.instruction.slice(0,36)}<button type="button" aria-label="移除指令引用" onClick={()=>setProcessReference(undefined)}>×</button></span>}<ThreadSettingsMenu>{historyActions}<ManagedResourcesPanel transport={transport} enabled={nativeChat&&!viewingLegacy&&Boolean(inputCatalog)&&inputCatalog?.resource_management?.enabled!==false}/></ThreadSettingsMenu></>}
       onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined}
-      inputCatalog={inputCatalog} inputCatalogLoading={catalogLoading} onRefreshInputCatalog={()=>setCatalogReload(value=>value+1)} inputControlsDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy}
+      inputCatalog={inputCatalog} inputCatalogLoading={catalogLoading} onRefreshInputCatalog={()=>setCatalogReload(value=>value+1)} inputControlsDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} onInputDraftObserved={setObservedInputDraft} externalDraftPatch={externalDraftPatch}
       welcomeGateway={sharedNavigation?sharedNavigation.gateway:welcomeGateway}
       sendLabel={viewingLegacy?'确认原保存请求':nativeChat?(pendingMessage||missionPending)?'重试发送':'发送':pendingMessage ? '重试保存' : '保存任务'} initialText={missionPending?.text??initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange}
       storageKey={liveConversation?`${key}.conversation`:`${key}.${selected}`} disabled={((recovery||viewingLegacy) && !pendingMessage) || (nativeChat&&!conversationExecutionAvailable&&!pendingMessage) || busy || uploadBusy || (!snapshot && !professional) || ((!nativeChat||!pendingMessage)&&!concurrentSend&&(!!currentAttempt||active)) || (!!pendingCommand && !pendingMessage) || projection.connection !== 'live'} lockDraft={!!pendingMessage||!!missionPending}

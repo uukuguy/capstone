@@ -234,6 +234,7 @@ export default function InstructionContextPanel({
                     </div>
                   )}
                   <div className="ctx-kpi-sub">
+                    <span>已用上下文</span>
                     {cachePercent !== undefined && <span>缓存命中 {cachePercent.toFixed(1)}% ({tokens(current?.usage?.cacheRead ?? 0)})</span>}
                     {current?.estimatedProjectionSavings !== undefined && <span>裁剪省 {tokens(current.estimatedProjectionSavings)}</span>}
                     {current?.estimatedAboveCeiling !== undefined && current.estimatedAboveCeiling > 0 && (
