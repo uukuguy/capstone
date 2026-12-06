@@ -493,4 +493,73 @@ describe('ThreadLiveEntry', () => {
     fireEvent.click(screen.getByRole('button', { name: '进入我的默认空间' }))
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('personal-bob')
   })
+
+  it('auto-authenticates via /api/v1/auth/seamless when workspace matches pre-provisioned link', async () => {
+    const sanqu = {
+      user_id: 'acct_sanqu',
+      username: 'sanqu_user',
+      display_name: '三区试用用户',
+      role: 'member' as const,
+      auth_provider: 'local',
+      personal_workspace: 'personal-sanqu_user',
+      default_workspace: '空间-f5643e66',
+    }
+    let authed = false
+    const fetcher = vi.fn(async (url: string | URL) => {
+      const path = String(url)
+      if (path.endsWith('/thread-access')) {
+        return new Response(JSON.stringify({
+          schema: 'capstone-thread-access/1',
+          mode: 'account',
+          authenticated: authed,
+          bootstrap_required: false,
+          auth_providers: ['local'],
+          seamless_login_available: true,
+          user: authed ? sanqu : null,
+        }))
+      }
+      if (path.endsWith('/auth/seamless')) {
+        authed = true
+        return new Response(JSON.stringify({
+          schema: 'capstone-auth-me/1',
+          mode: 'account',
+          authenticated: true,
+          bootstrap_required: false,
+          user: sanqu,
+        }))
+      }
+      if (path.startsWith('/api/v1/workspaces')) {
+        return new Response(JSON.stringify({
+          schema: 'capstone-workspaces/1',
+          default_workspace: 'enterprise',
+          workspaces: [{
+            name: '空间-f5643e66',
+            display_name: '空间-f5643e66',
+            description: '',
+            is_default: false,
+            archived: false,
+            is_personal: false,
+            visibility: 'shared',
+            my_role: 'owner',
+            thread_count: 1,
+            created_at: '2026-12-06T00:00:00Z',
+            updated_at: '2026-12-06T00:00:00Z',
+          }],
+        }))
+      }
+      if (path.includes('/threads?')) {
+        return new Response(JSON.stringify({ schema: 'capstone-thread-list/1', threads: [], has_more: false, next_before_thread_id: null }), {
+          headers: { 'Capstone-Thread-Version': '2' },
+        })
+      }
+      return new Response('{}', { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    window.history.replaceState({}, '', '/?workspace=%E7%A9%BA%E9%97%B4-f5643e66&thread=new')
+
+    render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
+
+    expect(await screen.findByRole('button', { name: '当前账号：三区试用用户' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '登录工作台' })).toBeNull()
+  })
 })

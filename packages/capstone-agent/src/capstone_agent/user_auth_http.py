@@ -7,7 +7,8 @@ import hmac
 import json
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -187,12 +188,18 @@ def register_user_auth_routes(
     cookie_secure: bool = False,
     resolve_principal: Callable[[Request], AuthenticatedPrincipal | None],
     auth_providers: list[str] | None = None,
+    seamless_workspace_users: Mapping[str, str] | None = None,
 ) -> None:
     """Register account login, bootstrap, session, preferences, and user-admin HTTP routes."""
 
     limiter = _LoginLimiter()
     ttl = int(getattr(auth_store, "session_ttl_seconds", DEFAULT_SESSION_TTL_SECONDS))
     providers = list(auth_providers or ["local"])
+    seamless_map = {
+        str(k).strip(): str(v).strip().lower()
+        for k, v in (seamless_workspace_users or {}).items()
+        if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
+    }
 
     def _require_account_mode() -> None:
         if auth_mode != "account":
@@ -328,6 +335,59 @@ def register_user_auth_routes(
             raise _error(401, "invalid_credentials", "用户名或密码不正确，或账号已停用。")
 
         limiter.clear(limit_key)
+        token, principal = result
+        response = JSONResponse(
+            {
+                "schema": "capstone-auth-me/1",
+                "mode": auth_mode,
+                "authenticated": True,
+                "bootstrap_required": False,
+                "auth_providers": providers,
+                "user": principal.to_user_document(),
+            },
+            status_code=200,
+        )
+        _set_session_cookie(response, request, token, max_age=ttl, configured_secure=cookie_secure)
+        return response
+
+    @app.post("/api/v1/auth/seamless")
+    async def auth_seamless(request: Request):
+        _require_account_mode()
+        if request.headers.get("x-capstone-csrf") != "1":
+            raise _error(403, "csrf_check_failed", "缺少安全请求头。")
+        body = await _read_json_body(request)
+        if set(body) != {"workspace"} or not isinstance(body.get("workspace"), str):
+            raise _error(400, "auth_input_invalid", "工作空间名称无效。")
+        workspace_name = body["workspace"].strip()
+        target_username = seamless_map.get(workspace_name)
+        if not target_username:
+            raise _error(404, "seamless_unavailable", "该工作空间未配置无感接入。")
+
+        def issue_seamless() -> tuple[str, AuthenticatedPrincipal] | None:
+            account = auth_store.get_account_by_username(target_username)
+            if account is None or bool(account.get("disabled")):
+                return None
+            role = workspace_store.resolve_user_role(
+                workspace_name,
+                account["user_id"],
+                is_admin=(account["role"] == "admin"),
+            )
+            if role is None:
+                return None
+            principal = build_principal_from_account(
+                account,
+                workspace_store=workspace_store,
+                fallback_default_workspace=workspace_store.default_workspace_name(),
+            )
+            token, _ = auth_store.create_session(
+                account["user_id"],
+                user_agent=request.headers.get("user-agent", ""),
+            )
+            return token, principal
+
+        result = await run_in_threadpool(issue_seamless)
+        if result is None:
+            raise _error(404, "seamless_unavailable", "该工作空间未配置无感接入。")
         token, principal = result
         response = JSONResponse(
             {

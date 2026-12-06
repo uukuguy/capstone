@@ -34,6 +34,7 @@ def _make_account_app(
     bootstrap_secret: str | None = None,
     sso_trusted_proxy: bool = False,
     sso_proxy_secret: str | None = None,
+    auth_seamless_workspace_users: dict[str, str] | None = None,
 ):
     thread_service = InMemoryThreadService(_snapshot("thr_auth_seed"))
     workspace_store = InMemoryWorkspaceStore()
@@ -52,6 +53,7 @@ def _make_account_app(
         auth_bootstrap_secret=bootstrap_secret,
         sso_trusted_proxy=sso_trusted_proxy,
         sso_proxy_secret=sso_proxy_secret,
+        auth_seamless_workspace_users=auth_seamless_workspace_users,
     )
     return app, thread_service, workspace_store, auth_store
 
@@ -186,3 +188,104 @@ def test_proxy_header_sso_provider_boundary() -> None:
     assert data["user"]["username"] == "sso_user"
     assert data["user"]["auth_provider"] == "proxy_header"
     assert data["user"]["personal_workspace"] == "personal-sso_user"
+
+
+def test_seamless_workspace_login_boundary():
+    app, _, workspace_store, _ = _make_account_app(
+        bootstrap_secret="boot-secret",
+        auth_seamless_workspace_users={"空间-f5643e66": "sanqu_user"},
+    )
+    client = TestClient(app)
+
+    access_unauthed = client.get("/api/v1/thread-access")
+    assert access_unauthed.status_code == 200
+    assert access_unauthed.json()["seamless_login_available"] is True
+
+    # Account or membership does not exist yet
+    missing = client.post(
+        "/api/v1/auth/seamless",
+        json={"workspace": "空间-f5643e66"},
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert missing.status_code == 404
+
+    # Bootstrap admin and create pre-provisioned workspace user without membership yet
+    boot = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "username": "admin",
+            "display_name": "Admin",
+            "password": "AdminPassword123!",
+            "bootstrap_secret": "boot-secret",
+        },
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert boot.status_code == 201
+    admin_id = boot.json()["user"]["user_id"]
+    created = client.post(
+        "/api/v1/admin/users",
+        json={
+            "username": "sanqu_user",
+            "display_name": "Sanqu User",
+            "password": "SanquPassword123!",
+            "role": "member",
+        },
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert created.status_code == 201
+    sanqu_id = created.json()["user"]["user_id"]
+    workspace_store.create_workspace(
+        name="空间-f5643e66",
+        owner_user_id=admin_id,
+    )
+
+    op_headers = {"Authorization": "Bearer op-secret-token", "X-Capstone-CSRF": "1"}
+    grant_admin = client.put(
+        f"/api/v1/workspaces/%E7%A9%BA%E9%97%B4-f5643e66/members/{admin_id}",
+        json={"role": "owner"},
+        headers=op_headers,
+    )
+    assert grant_admin.status_code == 200
+
+    # Clear admin session cookie before testing unauthenticated seamless flow
+    client.cookies.clear()
+    no_role = client.post(
+        "/api/v1/auth/seamless",
+        json={"workspace": "空间-f5643e66"},
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert no_role.status_code == 404
+
+    # Grant explicit workspace role and retry seamless login
+    grant = client.put(
+        f"/api/v1/workspaces/%E7%A9%BA%E9%97%B4-f5643e66/members/{sanqu_id}",
+        json={"role": "owner"},
+        headers=op_headers,
+    )
+    assert grant.status_code == 200
+
+    # Non-configured workspace must fail
+    wrong_ws = client.post(
+        "/api/v1/auth/seamless",
+        json={"workspace": "enterprise"},
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert wrong_ws.status_code == 404
+
+    # Missing CSRF must fail
+    no_csrf = client.post("/api/v1/auth/seamless", json={"workspace": "空间-f5643e66"})
+    assert no_csrf.status_code == 403
+
+    # Valid seamless login sets cookie and authenticates sanqu_user
+    ok = client.post(
+        "/api/v1/auth/seamless",
+        json={"workspace": "空间-f5643e66"},
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["authenticated"] is True
+    assert ok.json()["user"]["username"] == "sanqu_user"
+
+    me = client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["user"]["username"] == "sanqu_user"

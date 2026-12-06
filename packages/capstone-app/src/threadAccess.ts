@@ -163,6 +163,50 @@ export function buildCompanionLaneUrl(origin: string, workspace: string, threadI
   return url.toString()
 }
 
+const inFlightSeamless = new Map<string, Promise<AuthUser | null>>()
+
+async function trySeamlessWorkspaceLogin(
+  apiOrigin: string,
+  workspace: string,
+  signal: AbortSignal,
+): Promise<{ user: AuthUser; authProviders?: string[] } | null> {
+  const base = apiOrigin.replace(/\/$/, '')
+  const key = `${base}::${workspace}`
+  let pending = inFlightSeamless.get(key)
+  let providers: string[] | undefined
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const res = await fetch(`${base}/api/v1/auth/seamless`, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Capstone-CSRF': '1',
+          },
+          body: JSON.stringify({ workspace }),
+          signal,
+        })
+        if (!res.ok) return null
+        const data = (await res.json()) as Record<string, unknown>
+        if (Array.isArray(data?.auth_providers)) {
+          providers = data.auth_providers.filter((item): item is string => typeof item === 'string')
+        }
+        return parseAuthUser(data?.user)
+      } catch (err) {
+        if (signal.aborted) throw err
+        return null
+      } finally {
+        inFlightSeamless.delete(key)
+      }
+    })()
+    inFlightSeamless.set(key, pending)
+  }
+  const user = await pending
+  return user ? { user, ...(providers ? { authProviders: providers } : {}) } : null
+}
+
 export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): Promise<ThreadAccessMode> {
   const response = await fetchWithReadRetry(`${apiOrigin.replace(/\/$/, '')}/api/v1/thread-access`, {
     signal, credentials: 'include', cache: 'no-store',
@@ -194,14 +238,29 @@ export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): 
       defaultWorkspace = undefined
     }
   }
-  const user = parseAuthUser(record.user)
-  const authProviders = Array.isArray(record.auth_providers)
+  let user = parseAuthUser(record.user)
+  let authenticated = body.mode === 'account' ? Boolean(record.authenticated) && user !== null : false
+  let bootstrapRequired = body.mode === 'account' ? Boolean(record.bootstrap_required) : false
+  let authProviders = Array.isArray(record.auth_providers)
     ? record.auth_providers.filter((item): item is string => typeof item === 'string')
     : []
+  if (body.mode === 'account' && !authenticated && record.seamless_login_available === true && typeof window !== 'undefined') {
+    const requestedWorkspace = new URLSearchParams(window.location.search).get('workspace')?.trim() || ''
+    if (requestedWorkspace) {
+      const seamless = await trySeamlessWorkspaceLogin(apiOrigin, requestedWorkspace, signal)
+      signal.throwIfAborted()
+      if (seamless) {
+        user = seamless.user
+        authenticated = true
+        bootstrapRequired = false
+        if (seamless.authProviders) authProviders = seamless.authProviders
+      }
+    }
+  }
   setAuthSession({
     mode: body.mode,
-    authenticated: body.mode === 'account' ? Boolean(record.authenticated) && user !== null : false,
-    bootstrapRequired: body.mode === 'account' ? Boolean(record.bootstrap_required) : false,
+    authenticated,
+    bootstrapRequired,
     authProviders,
     user,
   })

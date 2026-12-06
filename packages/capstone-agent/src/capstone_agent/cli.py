@@ -319,6 +319,7 @@ def main(
                     sso_user_header=settings.sso_user_header,
                     sso_display_name_header=settings.sso_display_name_header,
                     sso_proxy_secret=settings.sso_proxy_secret,
+                    auth_seamless_workspace_users=dict(settings.auth_seamless_workspace_users),
                     thread_creator=(
                         thread_application.thread_creator(thread_service)
                         if thread_application is not None

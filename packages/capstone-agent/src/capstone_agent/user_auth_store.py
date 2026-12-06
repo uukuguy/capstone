@@ -308,6 +308,18 @@ class PostgresUserAuthStore:
             raise AccountNotFound(user_id)
         return _project_account(row)
 
+    def get_account_by_username(self, username: str) -> dict[str, Any] | None:
+        try:
+            clean_user = normalize_username(username)
+        except AuthStoreError:
+            return None
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM capstone_accounts WHERE username = %s",
+                (clean_user,),
+            ).fetchone()
+        return _project_account(row) if row is not None else None
+
     def get_by_external_subject(self, auth_provider: str, subject: str) -> dict[str, Any] | None:
         with self._connect() as connection:
             row = connection.execute(
@@ -628,6 +640,15 @@ class InMemoryUserAuthStore:
             if record is None:
                 raise AccountNotFound(user_id)
             return _project_account(record)
+
+    def get_account_by_username(self, username: str) -> dict[str, Any] | None:
+        try:
+            clean_user = normalize_username(username)
+        except AuthStoreError:
+            return None
+        with self._lock:
+            record = next((item for item in self._accounts.values() if item["username"] == clean_user), None)
+            return _project_account(record) if record is not None else None
 
     def get_by_external_subject(self, auth_provider: str, subject: str) -> dict[str, Any] | None:
         with self._lock:
