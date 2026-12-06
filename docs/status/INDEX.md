@@ -1,3 +1,5 @@
+2026-12-06 工作空间归属与用户登录架构经 [PR #616](https://github.com/uukuguy/capstone/pull/616) 合入 dev `83194d2b`；`local-dev` 已规范重建（同镜像 `3a924c8dc65f`，默认 `open` 模式），并完成隔离真实 PostgreSQL `CAPSTONE_AUTH_MODE=account` 浏览器端到端验收。见[设计规范](../superpowers/specs/2026-12-06-workspace-user-auth-design.md)、[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
+
 2026-12-06 企业工作台全界面 Waves 1–4 与协议头对齐经 [PR #610](https://github.com/uukuguy/capstone/pull/610)–[PR #614](https://github.com/uukuguy/capstone/pull/614) 合入 dev `0e6bda4f`；`local-dev` 已规范重建（同镜像 `bb441e20b968`）并通过 1440/1280/390 实页与 ZIP 打包验收。`data-gateway` 由其自身仓库独立维护。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-05 [PR #602](https://github.com/uukuguy/capstone/pull/602) 将页头版本绑定到部署提交。local-dev 从 `ff52a8bb` 重建，API 与三个 Worker 共用镜像 `4a17d842045d`，5174 实页和部署回执均返回该提交。本次验收范围为 local-dev。 见[版本台账](VERSION-CONTROL.md)。

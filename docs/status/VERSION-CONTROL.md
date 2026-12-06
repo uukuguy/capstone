@@ -1,3 +1,5 @@
+2026-12-06 工作空间归属与用户登录架构经 [PR #616](https://github.com/uukuguy/capstone/pull/616) 合入 dev `83194d2b`（受检提交 `fb5909de`，macOS `shared-workspace-lanes` 门禁 2m14s 通过；[PR #615](https://github.com/uukuguy/capstone/pull/615) 已先同步 Waves 1–4 控制基线 `4c138644`）。引入特性开关 `CAPSTONE_AUTH_MODE=open|operator|account`、`IdentityProvider` 抽象（`LocalPasswordProvider` + 预留 `ProxyHeaderIdentityProvider`）、增量 PostgreSQL 表（`capstone_accounts`/`capstone_account_sessions`/`capstone_workspace_members` 与 `capstone_workspaces` 可见性列，金丝雀兼容守卫 OK）、RBAC 权限前置校验及前端 `AuthGate`/`AccountMenu`/`AdminUsersModal`/分组 `WorkspaceSwitcher`。隔离真实 PostgreSQL + Vite + 无头 Chrome `account` 模式全链路端到端验收通过（`E2E_ACCOUNT_MODE_ACCEPTANCE_OK`，0 错误）；`local-dev` 已规范重建至 `83194d2b`（API 与三 Worker 同镜像 `3a924c8dc65f`，保持默认 `open` 模式无回归）。`dky3-*` 与 `local-demo` 维持原基线未动；`data-gateway` 由其独立仓库自管。
+
 2026-12-06 企业工作台全界面四波次重构（Waves 1–4）与工作空间协议对齐经 [PR #610](https://github.com/uukuguy/capstone/pull/610)–[PR #614](https://github.com/uukuguy/capstone/pull/614) 合入 dev `0e6bda4f`。`local-dev` 已从 `0e6bda4f` 规范重建，API 与三个 Worker 共用镜像 `bb441e20b968`，`:8767` 就绪，`:5174` 实页通过 1440/1280/390 零溢出、一键布局预设、有界 ZIP 打包下载（4,512,252 字节）、双视角上下文、TaskPlan、三层减噪输入区、`⌘K` 快捷面板与工作空间切换验收。`dky3-dev` / `dky3-canary` / `dky3-stable` 仍运行 `27c92fca`。`data-gateway` 由其自身仓库独立维护。
 
 2026-12-05 [PR #602](https://github.com/uukuguy/capstone/pull/602) 将页头版本绑定到部署提交。local-dev 从 `ff52a8bb` 重建，API 与三个 Worker 共用镜像 `4a17d842045d`，5174 实页和部署回执均返回该提交。本次验收范围为 local-dev。
@@ -1410,7 +1412,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 功能包 | 阶段 | 状态 | 交付内容 | 来源 | 下一步 | 对比起点 | 新增或更新 | 交付记录 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| enterprise-workbench-ui | 企业工作台全界面统一重构（Waves 1–4） | 1 | 已合入 dev，local-dev 重建与实页验收通过 | 暖纸共享工作台壳、一键布局预设、成果工作台与有界 ZIP 打包、双视角上下文与单条 Token 估算、TaskPlan 与三层减噪输入区、左栏检索/⌘K 与电网图套壳、协议头对齐 | 0e6bda4f | 推进工作空间归属与用户登录；内网 dky3 升级待单独确认 | dev 27c92fca | PR #610–#614 合入并完成 local-dev 1440/1280/390 实页验收 | [设计](../superpowers/specs/2026-12-05-enterprise-workbench-ui-design.md) · [Wave 1 计划](../superpowers/plans/2026-12-05-enterprise-workbench-wave1-products.md) |
+| workspace-user-auth | 工作空间归属与用户登录 | 1 | 已合入 dev，隔离真实 PostgreSQL account 模式 E2E 与 local-dev open 重建通过 | `CAPSTONE_AUTH_MODE` (`open` / `operator` / `account`)、`LocalPasswordProvider` + 预留 `ProxyHeaderIdentityProvider`、增量表 `capstone_accounts` / `capstone_account_sessions` / `capstone_workspace_members`、`owner` / `editor` / `viewer` RBAC、`AuthGate` / `AccountMenu` / `AdminUsersModal` 及成员管理分组切换 | 83194d2b | 可在受控环境启用 `account` 试运行；按需接入内网 SSO 代理 | dev 4c138644 | PR #616 合入并完成真实 PostgreSQL + 浏览器 Steps A–I 验收 | [设计](../superpowers/specs/2026-12-06-workspace-user-auth-design.md) |
+| enterprise-workbench-ui | 企业工作台全界面统一重构（Waves 1–4） | 1 | 已合入 dev，local-dev 重建与实页验收通过 | 暖纸共享工作台壳、一键布局预设、成果工作台与有界 ZIP 打包、双视角上下文与单条 Token 估算、TaskPlan 与三层减噪输入区、左栏检索/⌘K 与电网图套壳、协议头对齐 | 0e6bda4f | 已演进为 `83194d2b`；内网 dky3 升级待单独确认 | dev 27c92fca | PR #610–#614 合入并完成 local-dev 1440/1280/390 实页验收 | [设计](../superpowers/specs/2026-12-05-enterprise-workbench-ui-design.md) · [Wave 1 计划](../superpowers/plans/2026-12-05-enterprise-workbench-wave1-products.md) |
 | shared-workspace-lanes | 共享工作空间与双泳道灰度隔离 | 1 | 已合入 dev，local-dev 与三区共享存储双泳道就绪 | `execution_lane` 隔离、PG 数据导图/网关注册表与首调锁定、受管工作空间切换、内网双泳道 Compose 与 SQL 兼容守卫 | 94ae0415 | 叠加用户账号与工作空间权限边界 | dev 4b47e2ef | PR #594–#601 合入并上线 `192.168.72.66` | [台账](#pr-交付关联) |
 | gateway-mindmap | 数据导图（TheBrain Plex 与目录治理） | 1 | 已合入 dev，干净本机重建及切片视图入图/历史回填实页验收通过 | 跨会话保留面板、单位聚合、协同草稿、四视角、4 跳寻路，以及按目录契约解析切片视图 `source_refs` 与唯一精确命中入图 | b3f351a6 | 按实际使用反馈维护 | dev e1d51cd3 | PR #591 补齐切片视图入图与近期真实会话回填 | [设计](../superpowers/specs/2026-12-04-gateway-mindmap-design.md) · [原型](../design/gateway-mindmap-prototype.html) |
 | continuous-task-context | 持续任务上下文 | 1 | 已合入 dev。工作台控件通过 local-dev 验证 | 持久上下文、压缩恢复、Goal 自主归档、Mission 直办与混合委派、主会话呈现 | bf677373 | 修复复杂 Goal 步骤的原始证据缺失与复盘提前结算 | dev bf677373 | PR190–193、PR195–197、PR199、PR200、PR203、PR207、PR209、PR211 合入 | [工作台实施与验收缺口](../superpowers/plans/2026-11-22-enterprise-workspace-controls.md)。实际 local-dev 双行锁接管及续作已通过。 |
@@ -1512,6 +1515,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| workspace-user-auth-merge-20261206 | PR #616 合入用户账号、Cookie 会话与工作空间 RBAC，隔离 account E2E 与 local-dev `3a924c8dc65f` 验收通过 |
 | enterprise-workbench-merge-20261206 | PR #610–#614 合入企业工作台 Waves 1–4、协议对齐及 local-dev `bb441e20b968` 验收 |
 | gateway-directory-facts-20261205 | PR #607–#609 合入无特定提供方依赖的 `gateway-directory-facts/1` 契约并部署 dky3 三泳道 |
 | shared-workspace-lanes-20261205 | PR #594–#600 合入共享工作空间管理、PG 数据导图/网关注册表与双泳道灰度隔离 |
@@ -1597,6 +1601,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| workspace-user-auth-merge-20261206 | 83194d2b | main | 工作空间归属与用户登录（RBAC + Cookie 会话） | PR #616 macOS CI（2m14s）、真实 PG account E2E 与 local-dev `3a924c8dc65f` 重建通过 | `CAPSTONE_AUTH_MODE` 三模式、个人/共享工作空间隔离、`owner`/`editor`/`viewer` 成员管理、`AuthGate`/`AccountMenu`/`AdminUsersModal` 及只读守卫。[设计规范](../superpowers/specs/2026-12-06-workspace-user-auth-design.md) | workspace-user-auth |
 | enterprise-workbench-merge-20261206 | 0e6bda4f | main | 企业工作台 Waves 1–4 与协议头对齐 | local-dev 同镜像 `bb441e20b968` 重建、1440/1280/390 实页与 ZIP 打包通过 | 暖纸工作台壳、布局预设、有界 ZIP 打包、双视角上下文、TaskPlan、三层输入区、⌘K 快捷面板与协议头对齐。[设计规范](../superpowers/specs/2026-12-05-enterprise-workbench-ui-design.md) | enterprise-workbench-ui |
 | gateway-directory-facts-20261205 | 27c92fca | main | `gateway-directory-facts/1` 与 dky3 三泳道基线 | PR #604–#609 合入 dev，`dky3-stable/canary/dev` 运行该提交 | 中立数据导图契约与按需引导、本地 Vite 实时版本号及内网 8012 模型调优。 | gateway-mindmap |
 | shared-workspace-lanes-20261205 | 94ae0415 | main | 共享工作空间与双泳道隔离 | macOS `shared-workspace-lanes` 门禁通过，`dky3` 共享存储双泳道切流就绪 | `execution_lane` 隔离、PG 数据导图/网关注册表、受管工作空间切换与双泳道兼容守卫。 | shared-workspace-lanes |
@@ -1952,7 +1957,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| enterprise-workbench-merge-20261206 | 当前 dev 与 local-dev 来源 | dev | 交付企业工作台 Waves 1–4 与有界 ZIP 打包；对齐版本化协议头并消除误报工作空间冲突 | local-dev 同镜像 `bb441e20b968`、1440/1280/390 实页与 ZIP 打包验收通过。 |
+| workspace-user-auth-merge-20261206 | 当前 dev 与 local-dev 来源 | dev | 交付 `CAPSTONE_AUTH_MODE` 账号认证与个人/共享工作空间 RBAC；上线 `AuthGate`/`AccountMenu`/成员管理与只读守卫 | PR #616 合入 `83194d2b`；隔离真实 PG account E2E 与 `local-dev` 同镜像 `3a924c8dc65f`（`open`）通过。 |
+| enterprise-workbench-merge-20261206 | 已验收研发里程碑 | dev | 交付企业工作台 Waves 1–4 与有界 ZIP 打包；对齐版本化协议头并消除误报工作空间冲突 | local-dev 同镜像 `bb441e20b968`、1440/1280/390 实页与 ZIP 打包验收通过。 |
 | gateway-directory-facts-20261205 | 当前 dky3 三泳道来源 | dev | 数据导图消费中立 `gateway-directory-facts/1` 契约；Vite 开发头实时读取 `/__capstone-build` | PR #604–#609 已合入，`dky3-stable/canary/dev` 运行 `27c92fca`。 |
 | shared-workspace-lanes-20261205 | 已验收研发里程碑 | dev | PostgreSQL 共享受管工作空间、网关注册表与数据导图；按 `execution_lane` 隔离双泳道执行 | PR #594–#600 通过 macOS 门禁并上线内网共享存储双泳道。 |
 | hosted-network-policy | 已验收研发里程碑 | dev | 托管修改使用操作员凭证；App 显示实际策略及权限 | macOS 门禁与安装镜像权限矩阵通过。 |
@@ -2271,6 +2277,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 616 | 工作空间归属与用户登录（账号认证与 RBAC） | feat/workspace-user-auth-20261206 | dev | MERGED | 合入 `83194d2b`（受检 `fb5909de`，macOS `shared-workspace-lanes` 2m14s 通过；150 项后端/范围单测、Pyright 0 错误、88 项前端单测、金丝雀守卫 OK 及真实 PG account E2E 全通）。 |
+| 615 | 控制状态与全景对齐企业工作台 Waves 1–4 | docs/align-workbench-20261206 | dev | MERGED | 合入 `4c138644`；同步 `0e6bda4f` 与 `bb441e20b968` 验收状态。 |
 | 614 | 版本化 CORS 响应头与工作空间协议对齐 | fix/workspace-protocol-version | dev | MERGED | 合入 `0e6bda4f`；对齐 `Access-Control-Expose-Headers` 并消除切空间时的协议版本误报。 |
 | 613 | 企业工作台 Wave 4：左栏筛选、`⌘K` 面板、电网图外壳与状态横幅 | feat/enterprise-workbench-wave4 | dev | MERGED | 合入 `320df508`；新增 `WorkspaceQuickPalette`、`GridInspectorDrawer`、`WorkspaceStatusBanner`，保持 `LargeNetworkView` 引擎不变。 |
 | 612 | 企业工作台 Wave 3：`任务计划`工作台与三层输入区减噪 | feat/enterprise-workbench-wave3 | dev | MERGED | 合入 `466493a1`；交付 `TaskPlanWorkbench`、`TaskPlanCriteriaList` 与卡片内普通/Goal/Mission 轻量模式切换。 |
@@ -2842,7 +2850,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 部署提交 `0e6bda4f` | API 与三个 Worker 同镜像 `bb441e20b968`，ready 200 | App http://127.0.0.1:5174/ 显示 `0e6bda4f`，Waves 1–4 实页与 ZIP 打包验收通过。 |
+| local-dev | 部署提交 `83194d2b` | API 与三个 Worker 同镜像 `3a924c8dc65f`，ready 200（`open` 模式） | App http://127.0.0.1:5174/ 显示 `83194d2b`，API `:8767/api/v1/thread-access` 返回 `mode=open`；account 模式已通过隔离真实 PG E2E 验收。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色精确源码 `27c92fca` | `dky3-dev`(:5176)、`dky3-canary`(:5175)、`dky3-stable`(:5173) 共享存储双泳道运行 `27c92fca` | Waves 1–4 升级待本地验收完备后按批准推进；保持 `data-gateway` 独立管理。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
