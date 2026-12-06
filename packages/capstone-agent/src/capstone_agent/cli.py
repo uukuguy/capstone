@@ -315,6 +315,7 @@ def main(
                     auth_bootstrap_secret=settings.auth_bootstrap_secret,
                     auth_cookie_secure=settings.auth_cookie_secure,
                     auth_session_ttl_seconds=settings.auth_session_ttl_seconds,
+                    auth_session_cookie_name=settings.auth_session_cookie_name,
                     sso_trusted_proxy=settings.sso_trusted_proxy,
                     sso_user_header=settings.sso_user_header,
                     sso_display_name_header=settings.sso_display_name_header,

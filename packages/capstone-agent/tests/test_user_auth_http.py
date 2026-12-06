@@ -35,6 +35,7 @@ def _make_account_app(
     sso_trusted_proxy: bool = False,
     sso_proxy_secret: str | None = None,
     auth_seamless_workspace_users: dict[str, str] | None = None,
+    auth_session_cookie_name: str = "capstone_session",
 ):
     thread_service = InMemoryThreadService(_snapshot("thr_auth_seed"))
     workspace_store = InMemoryWorkspaceStore()
@@ -51,6 +52,7 @@ def _make_account_app(
         auth_mode="account",
         user_auth_store=auth_store,
         auth_bootstrap_secret=bootstrap_secret,
+        auth_session_cookie_name=auth_session_cookie_name,
         sso_trusted_proxy=sso_trusted_proxy,
         sso_proxy_secret=sso_proxy_secret,
         auth_seamless_workspace_users=auth_seamless_workspace_users,
@@ -289,3 +291,38 @@ def test_seamless_workspace_login_boundary():
     me = client.get("/api/v1/auth/me")
     assert me.status_code == 200
     assert me.json()["user"]["username"] == "sanqu_user"
+
+
+def test_custom_session_cookie_name_isolation():
+    app, _, _, _ = _make_account_app(
+        bootstrap_secret="boot-secret",
+        auth_session_cookie_name="capstone_session_dky3_dev",
+    )
+    client = TestClient(app)
+    boot = client.post(
+        "/api/v1/auth/bootstrap",
+        json={
+            "username": "admin",
+            "display_name": "Admin",
+            "password": "AdminPassword123!",
+            "bootstrap_secret": "boot-secret",
+        },
+        headers={"X-Capstone-CSRF": "1"},
+    )
+    assert boot.status_code == 201
+    set_cookie = boot.headers.get("set-cookie", "")
+    assert "capstone_session_dky3_dev=" in set_cookie
+    assert "capstone_session=" not in set_cookie
+    assert client.get("/api/v1/auth/me").json()["authenticated"] is True
+
+    # A stale default cookie must not authenticate this custom-cookie lane.
+    custom_token = client.cookies.get("capstone_session_dky3_dev")
+    client.cookies.clear()
+    client.cookies.set("capstone_session", str(custom_token))
+    assert client.get("/api/v1/auth/me").json()["authenticated"] is False
+
+    # Restoring custom cookie and logging out clears the custom cookie name.
+    client.cookies.set("capstone_session_dky3_dev", str(custom_token))
+    out = client.post("/api/v1/auth/logout", headers={"X-Capstone-CSRF": "1"})
+    assert out.status_code == 200
+    assert "capstone_session_dky3_dev=" in out.headers.get("set-cookie", "")

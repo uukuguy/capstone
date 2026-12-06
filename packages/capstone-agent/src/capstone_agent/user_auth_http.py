@@ -94,9 +94,10 @@ def _set_session_cookie(
     *,
     max_age: int,
     configured_secure: bool,
+    cookie_name: str = SESSION_COOKIE_NAME,
 ) -> None:
     response.set_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=cookie_name,
         value=token,
         max_age=max_age,
         path="/",
@@ -106,9 +107,15 @@ def _set_session_cookie(
     )
 
 
-def _clear_session_cookie(response: JSONResponse, request: Request, *, configured_secure: bool) -> None:
+def _clear_session_cookie(
+    response: JSONResponse,
+    request: Request,
+    *,
+    configured_secure: bool,
+    cookie_name: str = SESSION_COOKIE_NAME,
+) -> None:
     response.delete_cookie(
-        key=SESSION_COOKIE_NAME,
+        key=cookie_name,
         path="/",
         httponly=True,
         samesite="lax",
@@ -186,6 +193,7 @@ def register_user_auth_routes(
     operator_token: str,
     bootstrap_secret: str | None = None,
     cookie_secure: bool = False,
+    session_cookie_name: str = SESSION_COOKIE_NAME,
     resolve_principal: Callable[[Request], AuthenticatedPrincipal | None],
     auth_providers: list[str] | None = None,
     seamless_workspace_users: Mapping[str, str] | None = None,
@@ -295,7 +303,14 @@ def register_user_auth_routes(
             },
             status_code=201,
         )
-        _set_session_cookie(response, request, token, max_age=ttl, configured_secure=cookie_secure)
+        _set_session_cookie(
+            response,
+            request,
+            token,
+            max_age=ttl,
+            configured_secure=cookie_secure,
+            cookie_name=session_cookie_name,
+        )
         return response
 
     @app.post("/api/v1/auth/login")
@@ -347,7 +362,14 @@ def register_user_auth_routes(
             },
             status_code=200,
         )
-        _set_session_cookie(response, request, token, max_age=ttl, configured_secure=cookie_secure)
+        _set_session_cookie(
+            response,
+            request,
+            token,
+            max_age=ttl,
+            configured_secure=cookie_secure,
+            cookie_name=session_cookie_name,
+        )
         return response
 
     @app.post("/api/v1/auth/seamless")
@@ -400,16 +422,28 @@ def register_user_auth_routes(
             },
             status_code=200,
         )
-        _set_session_cookie(response, request, token, max_age=ttl, configured_secure=cookie_secure)
+        _set_session_cookie(
+            response,
+            request,
+            token,
+            max_age=ttl,
+            configured_secure=cookie_secure,
+            cookie_name=session_cookie_name,
+        )
         return response
 
     @app.post("/api/v1/auth/logout")
     async def auth_logout(request: Request):
-        raw_token = request.cookies.get(SESSION_COOKIE_NAME, "")
+        raw_token = request.cookies.get(session_cookie_name, "")
         if raw_token:
             await run_in_threadpool(auth_store.revoke_session, raw_token)
         response = JSONResponse({"schema": "capstone-auth-logout/1", "ok": True})
-        _clear_session_cookie(response, request, configured_secure=cookie_secure)
+        _clear_session_cookie(
+            response,
+            request,
+            configured_secure=cookie_secure,
+            cookie_name=session_cookie_name,
+        )
         return response
 
     @app.post("/api/v1/auth/password")
@@ -423,7 +457,7 @@ def register_user_auth_routes(
             raise _error(400, "auth_input_invalid", "请提供当前密码与新密码。")
         if not isinstance(body.get("current_password"), str) or not isinstance(body.get("new_password"), str):
             raise _error(400, "auth_input_invalid", "密码格式无效。")
-        current_cookie = request.cookies.get(SESSION_COOKIE_NAME, "")
+        current_cookie = request.cookies.get(session_cookie_name, "")
 
         def update_pw() -> None:
             auth_store.change_own_password(

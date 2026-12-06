@@ -171,6 +171,19 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
     }
   }, [availableCandidates, selectedCandidate])
 
+  const persistDefaultWorkspace = useCallback((name: string) => {
+    if (!authUser) return
+    const resolvedOrigin = apiOrigin || import.meta.env.VITE_API_ORIGIN || ''
+    void authUpdatePreferences(resolvedOrigin, {default_workspace: name}).then((updatedUser) => {
+      const session = getAuthSession()
+      if (session.user?.user_id === updatedUser.user_id) {
+        setAuthSession({...session, user: updatedUser})
+      }
+    }).catch(() => {
+      // Keep workspace navigation responsive even if preference sync fails.
+    })
+  }, [authUser, apiOrigin])
+
   if (!transport?.listWorkspaces || !supported) {
     return (
       <span className="workspace-identity">
@@ -188,6 +201,10 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
   const selectWorkspace = (name: string) => {
     closePanel()
     if (name !== currentWorkspace) {
+      const targetItem = workspaces.find((item) => item.name === name)
+      if (!targetItem?.archived) {
+        persistDefaultWorkspace(name)
+      }
       switchWorkspaceLocation(name)
     }
   }
@@ -206,6 +223,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
       })
       clearForms()
       if (root.current) root.current.open = false
+      persistDefaultWorkspace(created.name)
       switchWorkspaceLocation(created.name)
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : '创建工作空间失败。')

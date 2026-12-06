@@ -91,6 +91,17 @@ def test_host_settings_parse_seamless_workspace_users() -> None:
             load_host_settings(env)
 
 
+def test_host_settings_parse_session_cookie_name() -> None:
+    env = _env()
+    assert load_host_settings(env).auth_session_cookie_name == "capstone_session"
+    env["CAPSTONE_AUTH_SESSION_COOKIE_NAME"] = "capstone_session_dky3_store"
+    assert load_host_settings(env).auth_session_cookie_name == "capstone_session_dky3_store"
+    for bad in ("bad cookie", "a;b", "x" * 65):
+        env["CAPSTONE_AUTH_SESSION_COOKIE_NAME"] = bad
+        with pytest.raises(ValueError, match="CAPSTONE_AUTH_SESSION_COOKIE_NAME"):
+            load_host_settings(env)
+
+
 def test_host_settings_select_thread_open_access_explicitly() -> None:
     env = _env()
     assert load_host_settings(env).thread_open_access is False

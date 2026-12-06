@@ -3,7 +3,7 @@ import type {CapstoneClient} from './api'
 import ThreadFixtureApp from './LazyThreadFixtureApp'
 import ThreadLiveEntry from './ThreadLiveEntry'
 import {currentWorkspaceName, defaultWorkspaceName, ensureWorkspaceLocation, rememberWorkspaceName, savedWorkspaceName} from './workspaceName'
-import {getThreadLaneInfo, readThreadAccess} from './threadAccess'
+import {getAuthSession, getThreadLaneInfo, readThreadAccess} from './threadAccess'
 import type {ThreadUiFixtureId} from './threadUiFixtures'
 
 export {readerAnswerText} from './readerAnswerText'
@@ -39,7 +39,13 @@ export default function App({ clientFactory }: Props) {
       const controller=new AbortController()
       const origin=import.meta.env.VITE_API_ORIGIN||''
       void readThreadAccess(origin,controller.signal)
-        .then(()=>{if(!controller.signal.aborted){ensureWorkspaceLocation(getThreadLaneInfo().defaultWorkspace);refreshLocation(value=>value+1)}})
+        .then(()=>{
+          if(!controller.signal.aborted){
+            const authUser=getAuthSession().user
+            ensureWorkspaceLocation(authUser?.default_workspace||authUser?.personal_workspace||getThreadLaneInfo().defaultWorkspace)
+            refreshLocation(value=>value+1)
+          }
+        })
         .catch(()=>{if(!controller.signal.aborted){ensureWorkspaceLocation();refreshLocation(value=>value+1)}})
       return()=>controller.abort()
     }

@@ -98,6 +98,8 @@
 }
 .workspace-forbidden-recovery h2 { margin: 0; font-size: 18px; }
 .workspace-forbidden-recovery p { margin: 0; font-size: 13.5px; color: #55645c; }
+.workspace-forbidden-identity { font-size: 13px; color: #36473f; }
+.workspace-forbidden-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .workspace-forbidden-recovery button {
   justify-self: start;
   padding: 8px 16px;
@@ -109,6 +111,12 @@
   font-size: 13.5px;
   cursor: pointer;
 }
+.workspace-forbidden-recovery button.workspace-forbidden-switch-account {
+  background: #f5f2ea;
+  color: #1f332b;
+  border: 1px solid #cfd6cc;
+}
+.workspace-forbidden-recovery button:disabled { opacity: 0.6; cursor: default; }
 @media (pointer: coarse) { .workspace-navigation-gateway { height: 44px; } }
 @media (max-width: 760px) {
   .workspace-route-frame.is-navigation-open > .workspace-route-content { grid-column: 1; }
