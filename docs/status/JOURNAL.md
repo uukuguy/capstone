@@ -9061,3 +9061,7 @@ check passed. No CI, integration or remote deployment performed.
 
 - 12:56 根目录 `dev` 快进同步至 `origin/dev` [0e6bda4f]（PR #610–#614：企业工作台 Waves 1–4 与工作空间协议头对齐），保留调度监管 WIP 并清理已合入工作树；明确 `data-gateway` 独立管理，不跨仓修改。
 - 13:12 `local-dev` 从 `0e6bda4f` 规范重建（API 与三 Worker 同镜像 `bb441e20b968`，`:8767` 就绪，`:5174` 实时显示 `0e6bda4f`），Playwright 实页通过 1440/1280/390 零溢出、一键布局预设、ZIP 打包下载（4,512,252 字节）、双视角上下文、TaskPlan、三层输入区、`⌘K` 快捷面板与 `Grid-Research` 工作空间切换验收；同时发现既有 `capstone_users` 外键表（358 行），确认新登录表采用 `capstone_accounts` / `capstone_account_sessions`。
+- 13:25 控制状态与项目全景同步经 [PR #615](https://github.com/uukuguy/capstone/pull/615) 合入 dev（macOS docs 门禁 35s 通过）[4c138644]。
+- 13:55 完成工作空间归属与用户登录（`CAPSTONE_AUTH_MODE=open|operator|account`、`LocalPasswordProvider` + 预留 `ProxyHeaderIdentityProvider`、PostgreSQL `capstone_accounts`/`capstone_account_sessions`/`capstone_workspace_members`、`owner`/`editor`/`viewer` RBAC、`AuthGate`/`AccountMenu`/`AdminUsersModal` 及成员管理、403 恢复、只读拦截与 `roleReady` 竞态收敛）；Pyright 0 错误、金丝雀守卫 OK、150 项后端与 CI 范围测试、88 项前端单测及隔离真实 PostgreSQL + headless Chrome `account` 模式全流程 Steps A–I 验收通过（`E2E_ACCOUNT_MODE_ACCEPTANCE_OK`）。
+- 13:58 [PR #616](https://github.com/uukuguy/capstone/pull/616)（受检 `fb5909de`，macOS `shared-workspace-lanes` 2m14s 通过）合入 dev [83194d2b]。
+- 14:01 `local-dev` 从 `83194d2b` 规范重建（API 与三 Worker 同镜像 `3a924c8dc65f`，`:8767/health/ready` 200，`:8767/api/v1/thread-access` 返回 `mode=open`，`:5174/__capstone-build` 显示 `83194d2b`）；清理工作树并保留根目录调度监管 WIP。

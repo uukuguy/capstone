@@ -1,22 +1,23 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-06 13:15 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-06 14:05 CST.
 
 ## TL;DR
 
-- Synced root `dev` to `origin/dev` (`0e6bda4f`, PRs `#610`–`#614` Enterprise Workbench Waves 1–4 + protocol header alignment), rebuilt `local-dev` (`sha256:bb441e20b968`), and passed headless Chrome acceptance (`1440px`/`1280px`/`390px` zero overflow, ZIP bundle `4,512,252` bytes, `⌘K` palette, TaskPlan, workspace switching).
-- Confirmed repository boundary (`data-gateway` is self-managed) and DB schema baseline (legacy `capstone_users` has 358 rows + FK from `capstone_threads.user_id`, so new auth uses `capstone_accounts` + `capstone_account_sessions`).
-- Immediate next action: publish the control-state alignment PR into `dev`, then design and implement Workspace Ownership & User Login (`CAPSTONE_AUTH_MODE=open|operator|account`, `LocalPasswordProvider` + reserved `ProxyHeaderIdentityProvider`, private/shared workspaces + `owner`/`editor`/`viewer` RBAC).
+- Completed and merged Workspace Ownership & User Login ([PR #616](https://github.com/uukuguy/capstone/pull/616) -> `dev` `83194d2b`, macOS `shared-workspace-lanes` CI passed in 2m14s): `CAPSTONE_AUTH_MODE=open|operator|account`, `LocalPasswordProvider` + reserved `ProxyHeaderIdentityProvider`, additive PostgreSQL schema (`capstone_accounts`, `capstone_account_sessions`, `capstone_workspace_members`, workspace visibility/owner columns), pre-thread RBAC (`owner`/`editor`/`viewer`), and frontend `AuthGate` / `AccountMenu` / `AdminUsersModal` / upgraded `WorkspaceSwitcher` / 403 recovery / viewer read-only mode.
+- Verified isolated real-PostgreSQL + Vite + headless Chrome `CAPSTONE_AUTH_MODE=account` E2E acceptance (`E2E_ACCOUNT_MODE_ACCEPTANCE_OK`, Steps A–I, 0 page/unexpected console errors) and rebuilt `local-dev` from `83194d2b` (`sha256:3a924c8dc65f9dc24771c16adc2a8ae484417a08c312d511cbd5f2807dbd63d7`, `:8767/health/ready` 200, default `open` mode regression-free).
+- Preserved repository boundaries (`data-gateway` self-managed; `local-demo` and `192.168.72.66` `dky3-*` untouched at `27c92fca`) and root supervision WIP untouched.
 
 ## Where things stand
 
-- **Capstone Git (`dev` = `origin/dev` = `0e6bda4f`)**:
-  - Preserved local supervision WIP untouched (`docs/superpowers/specs/2026-12-02-dispatch-supervision-design.md`, `docs/调度监管智能体/`, `packages/capstone-agent/src/capstone_agent/supervision/`, `packages/capstone-agent/tests/test_supervision_corpus_ingest.py`, plus `AGENTS.md` and `2026-10-07-capstone-core-evolution-discussion.md` local edits).
+- **Capstone Git (`dev` = `origin/dev` = `83194d2b` + control alignment PR)**
+  - Preserved local supervision WIP in `/Users/sujiangwen/sandbox/SGAI/capstone` (`docs/superpowers/specs/2026-12-02-dispatch-supervision-design.md`, `docs/调度监管智能体/`, `packages/capstone-agent/src/capstone_agent/supervision/`, `packages/capstone-agent/tests/test_supervision_corpus_ingest.py`, plus `AGENTS.md` and `2026-10-07-capstone-core-evolution-discussion.md` edits).
 - **Live Local (`local-dev`)**:
-  - API (`:8767`) and all 3 workers share image `sha256:bb441e20b96860f0f7868838ce052131e5f2b3ea62e3bf10baec57f7c9ad7f8f` (`0e6bda4f`), `:5174` serves `0e6bda4f`.
-  - `local-demo` and `192.168.72.66` (`dky3-stable :5173`, `dky3-canary :5175`, `dky3-dev :5176` at `27c92fca`) are untouched.
+  - API (`:8767`) and all 3 workers share image `sha256:3a924c8dc65f9dc24771c16adc2a8ae484417a08c312d511cbd5f2807dbd63d7` (`83194d2b`), `:5174/__capstone-build` returns `83194d2b`.
+  - Default runtime remains `open` mode (`CAPSTONE_AUTH_MODE` unset + `CAPSTONE_THREAD_OPEN_ACCESS=true`).
 
-## Next steps (immediate, action-level)
+## Next steps
 
-1. Merge the control-state alignment PR (`VERSION-CONTROL.md`, `INDEX.md`, `CURRENT-STATE.md`, `DECISIONS.md`, `JOURNAL.md`, `RESUME-NEXT-SESSION.md`, `PROJECT-OVERVIEW.html`) into `dev`.
-2. Implement Phase 3 (Workspace Ownership & User Login) on `feat/workspace-user-auth-20261206`: design spec -> backend auth (`capstone_accounts`) -> workspace RBAC -> frontend (`AuthGate`, `AccountMenu`, `AdminUsersModal`, upgraded `WorkspaceSwitcher`) -> `canary_compatibility_guard.py` + tests + local `account`-mode acceptance -> PR into `dev`.
+1. To trial multi-user login on a development or staging lane, configure `CAPSTONE_AUTH_MODE=account` (with `CAPSTONE_AUTH_BOOTSTRAP_SECRET` for non-loopback deployments and `CAPSTONE_ALLOWED_ORIGINS` set cleanly) and complete first-run admin bootstrap.
+2. When ready to connect enterprise SSO/reverse-proxy authentication, wire `ProxyHeaderIdentityProvider` env configuration (`CAPSTONE_SSO_TRUSTED_PROXY=true`, header names, shared proxy secret).
+3. Otherwise select the next delivery package from the canonical worklist (`docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`) or continue dispatch supervision work in the root checkout.
