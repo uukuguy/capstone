@@ -23,6 +23,30 @@ def test_completed_pi_work_survives_ambiguous_answer_presentation(tmp_path):
     assert all(text not in answer for text in ('PRIVATE', 'Candidate A', 'Candidate B'))
 
 
+def test_completed_pi_work_recovers_missing_close_tag_with_task_state_report(tmp_path):
+    from capstone_agent.general_pi_executor import GeneralPiProcess
+
+    payload = {
+        'answer': '**核心结论**\n河北电网新能源渗透率最大值为 58.4378%。',
+        'summary': '**结论**：最大值 58.4378%（12:06）。',
+        'task_state_report': {
+            'completed': ['核对 1440 分钟序列'],
+            'open': ['调度口径风电无记录'],
+            'defects': [],
+            'blockers': [],
+        },
+    }
+    terminal = {'type': 'agent_end', 'messages': [{'role': 'assistant', 'stopReason': 'stop',
+        'content': [{'type': 'text', 'text': '// 整理结果<capstone-answer>' + json.dumps(payload, ensure_ascii=False)}]}]}
+    script = tmp_path / 'task_state_report_answer.py'
+    script.write_text('import sys\nsys.stdin.readline()\n'
+                      + 'print(' + repr(json.dumps(terminal)) + ', flush=True)\n')
+    process = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    answer = process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None,
+                         answer_format='formal-and-core/1')
+    assert json.loads(answer) == payload
+
+
 @pytest.mark.parametrize('invalid_poll', [False, True])
 def test_process_delivers_supplement_while_tool_is_active(tmp_path, single_child_cleanup, invalid_poll):
     from capstone_agent.general_pi_executor import GeneralPiProcess
