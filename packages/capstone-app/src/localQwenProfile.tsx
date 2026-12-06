@@ -1,5 +1,5 @@
 export function isLocalQwenProfile(profile?: {id:string;icon?:string}) {
-  return profile?.icon === 'qwen' || profile?.id === 'local-qwen-35b'
+  return profile?.icon === 'qwen' || profile?.id === 'local-qwen4-35b-a3b'
 }
 
 export function LocalQwenIcon() {

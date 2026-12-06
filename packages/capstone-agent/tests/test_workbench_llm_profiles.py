@@ -3,30 +3,26 @@ from capstone_agent.workbench_llm_profiles import ProfileRegistry
 
 
 def test_local_qwen_preset_is_opt_in_and_keeps_its_endpoint_private():
-    profile_id = 'local-qwen-35b'
+    profile_id = 'local-qwen4-35b-a3b'
+    registry_unconfigured = ProfileRegistry(environment={})
+    for legacy_id in ('local-qwen-35b', 'local-qwen-27b', 'local-qwen-38-pi'):
+        assert legacy_id not in registry_unconfigured.profiles
     with pytest.raises(ValueError, match='unavailable'):
-        ProfileRegistry(environment={}).freeze(profile_id)
+        registry_unconfigured.freeze(profile_id)
     endpoint = 'http://host.docker.internal:19090/v1'
     registry = ProfileRegistry(environment={'CAPSTONE_LOCAL_QWEN_BASE_URL': endpoint})
     profile = registry.resolve(registry.freeze(profile_id))
     assert profile['base_url'] == endpoint
-    assert profile['context_policy']['context_window_tokens'] == 131072
-    assert profile['context_policy']['max_output_tokens'] == 4096
+    assert profile['model'] == 'qwen4-35b-a3b'
+    assert profile['icon'] == 'qwen'
+    assert profile['context_policy']['context_window_tokens'] == 262144
+    assert profile['context_policy']['max_output_tokens'] == 32768
     assert registry.catalog()['default_profile_id'] == 'commercial-deepseek-flash'
     assert endpoint not in str(registry.catalog())
 
-    registry = ProfileRegistry(environment={'CAPSTONE_LOCAL_QWEN_27B_BASE_URL': endpoint})
-    with pytest.raises(ValueError, match='unavailable'):
-        registry.freeze(profile_id)
-    qwen_27b = registry.resolve(registry.freeze('local-qwen-27b'))
-    assert qwen_27b['base_url'] == endpoint
-    assert qwen_27b['model'] == 'Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_M.gguf'
-    assert qwen_27b['context_policy']['context_window_tokens'] == 131072
-    assert qwen_27b['icon'] == 'qwen'
-
 
 def test_local_llama_profile_preserves_existing_local_selection():
-    profile_id = 'local-qwen-35b'
+    profile_id = 'local-qwen4-35b-a3b'
     env_name = 'CAPSTONE_LOCAL_QWEN_BASE_URL'
     registry = ProfileRegistry(environment={env_name: 'http://127.0.0.1:19090/v1'})
     policy = registry.profiles[profile_id].pop('request_policy')
@@ -39,14 +35,11 @@ def test_local_llama_profile_preserves_existing_local_selection():
 
 
 @pytest.mark.parametrize('host', ['127.0.0.1', 'host.docker.internal'])
-def test_local_llama_profiles_can_use_independent_endpoints(host):
-    env = {'CAPSTONE_LOCAL_QWEN_BASE_URL': f'http://{host}:19090/v1',
-           'CAPSTONE_LOCAL_QWEN_27B_BASE_URL': f'http://{host}:19091/v1'}
-    registry = ProfileRegistry(environment=env)
-    original = registry.resolve(registry.freeze('local-qwen-35b'))
-    secondary = registry.resolve(registry.freeze('local-qwen-27b'))
-    assert original['base_url'] == env['CAPSTONE_LOCAL_QWEN_BASE_URL']
-    assert secondary['base_url'] == env['CAPSTONE_LOCAL_QWEN_27B_BASE_URL']
+def test_local_llama_profile_accepts_loopback_and_host_gateway(host):
+    endpoint = f'http://{host}:19090/v1'
+    registry = ProfileRegistry(environment={'CAPSTONE_LOCAL_QWEN_BASE_URL': endpoint})
+    resolved = registry.resolve(registry.freeze('local-qwen4-35b-a3b'))
+    assert resolved['base_url'] == endpoint
 
 
 def test_model_context_is_selected_per_profile_and_frozen_by_revision():
