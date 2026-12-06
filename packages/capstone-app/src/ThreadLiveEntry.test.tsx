@@ -449,6 +449,10 @@ describe('ThreadLiveEntry', () => {
         authed = true
         return new Response(JSON.stringify({ schema: 'capstone-auth-session/1', authenticated: true, user: bob }), { status: 200 })
       }
+      if (path.endsWith('/auth/logout')) {
+        authed = false
+        return new Response(JSON.stringify({ schema: 'capstone-auth-logout/1', ok: true }), { status: 200 })
+      }
       if (path.startsWith('/api/v1/workspaces')) {
         return new Response(JSON.stringify({
           schema: 'capstone-workspaces/1',
@@ -490,8 +494,18 @@ describe('ThreadLiveEntry', () => {
     window.history.replaceState({}, '', '/?workspace=team-secret&thread=new')
     render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
     expect(await screen.findByRole('heading', { name: '无法访问当前工作空间' })).toBeTruthy()
+    expect(screen.getByText('当前登录：Bob（bob）')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '切换账号' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '进入我的默认空间' }))
     expect(new URLSearchParams(window.location.search).get('workspace')).toBe('personal-bob')
+
+    // Verify clicking 切换账号 logs out and returns to AuthGate
+    cleanup()
+    window.history.replaceState({}, '', '/?workspace=team-secret&thread=new')
+    render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
+    fireEvent.click(await screen.findByRole('button', { name: '切换账号' }))
+    expect(await screen.findByRole('heading', { name: '登录工作台' })).toBeTruthy()
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/logout'), expect.objectContaining({ method: 'POST' }))
   })
 
   it('auto-authenticates via /api/v1/auth/seamless when workspace matches pre-provisioned link', async () => {

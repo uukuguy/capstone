@@ -49,14 +49,15 @@ class LocalPasswordProvider:
 
     provider_id = "local"
 
-    def __init__(self, auth_store: Any) -> None:
+    def __init__(self, auth_store: Any, *, cookie_name: str = SESSION_COOKIE_NAME) -> None:
         self._store = auth_store
+        self._cookie_name = cookie_name
 
     def authenticate_credentials(self, username: str, password: str) -> dict[str, Any] | None:
         return self._store.authenticate_local(username, password)
 
     def authenticate_request(self, request: Request) -> tuple[dict[str, Any] | None, bool]:
-        token = request.cookies.get(SESSION_COOKIE_NAME, "")
+        token = request.cookies.get(self._cookie_name, "")
         if not token:
             return None, False
         account = self._store.resolve_session(token)

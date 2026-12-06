@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {X} from 'lucide-react'
+import {authLogout} from './authClient'
 import AccountMenu from './AccountMenu'
 import AuthGate from './AuthGate'
 import {AppBrand,CompanionLaneSwitcher,WorkspaceBuildStatus} from './AppHeader'
@@ -41,7 +42,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const [workspaceRoleLoaded,setWorkspaceRoleLoaded]=useState(false)
   const [forbidden,setForbidden]=useState(false)
   const [sessions,setSessions]=useSessionCatalog(namespace)
-  const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false)
+  const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[switchingAccount,setSwitchingAccount]=useState(false)
   const refreshCatalog=useCallback(()=>setRevision(value=>value+1),[])
   const origin=import.meta.env.VITE_API_ORIGIN||'',workspace=currentWorkspaceName()
   useEffect(()=>{
@@ -127,6 +128,15 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
       window.dispatchEvent(new PopStateEvent('popstate'))
     }
   },[])
+  const handleSwitchAccount=useCallback(async ()=>{
+    if(switchingAccount)return
+    setSwitchingAccount(true)
+    try{await authLogout(origin)}catch{/* Keep logout non-fatal. */}
+    finally{
+      setSwitchingAccount(false)
+      handleLoggedOut()
+    }
+  },[origin,handleLoggedOut,switchingAccount])
   const handleActiveWorkspaceChange=useCallback((item:WorkspaceRecord|undefined)=>{
     setActiveWorkspace(item)
     setWorkspaceRoleLoaded(true)
@@ -169,7 +179,17 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
           <section className="workspace-forbidden-recovery" role="alert">
             <h2>无法访问当前工作空间</h2>
             <p>您没有权限访问工作空间「{workspace}」。</p>
-            <button type="button" onClick={()=>switchWorkspaceLocation(recoveryTarget)}>进入我的默认空间</button>
+            {auth.mode==='account'&&auth.authenticated&&auth.user&&(
+              <p className="workspace-forbidden-identity">当前登录：{auth.user.display_name}（{auth.user.username}）</p>
+            )}
+            <div className="workspace-forbidden-actions">
+              <button type="button" onClick={()=>switchWorkspaceLocation(recoveryTarget)}>进入我的默认空间</button>
+              {auth.mode==='account'&&auth.authenticated&&(
+                <button type="button" className="workspace-forbidden-switch-account" disabled={switchingAccount} onClick={()=>void handleSwitchAccount()}>
+                  {switchingAccount?'正在退出…':'切换账号'}
+                </button>
+              )}
+            </div>
           </section>
         ) : children}
       </div>

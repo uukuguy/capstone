@@ -223,3 +223,43 @@ it('shows read-only indicator and hides rename/archive when user is viewer',asyn
   expect(screen.queryByRole('button',{name:'保存名称'})).toBeNull()
   expect(screen.queryByRole('button',{name:'归档此空间'})).toBeNull()
 })
+
+it('persists default_workspace to server preferences when switching workspaces in account mode',async()=>{
+  const admin={
+    user_id:'usr_admin',
+    username:'admin',
+    display_name:'管理员',
+    role:'admin' as const,
+    auth_provider:'local',
+    personal_workspace:'personal-admin',
+    default_workspace:'personal-admin',
+  }
+  setAuthSession({mode:'account',authenticated:true,bootstrapRequired:false,authProviders:['local'],user:admin})
+  const fetcher=vi.fn(async(url:string|URL)=>new Response(JSON.stringify({
+    schema:'capstone-auth-me/1',
+    mode:'account',
+    authenticated:true,
+    bootstrap_required:false,
+    user:{...admin,default_workspace:'enterprise'},
+  })))
+  vi.stubGlobal('fetch',fetcher)
+  const listWorkspaces=vi.fn(async()=>({
+    schema:'capstone-workspaces/1' as const,
+    default_workspace:'enterprise',
+    workspaces:[
+      makeRecord('personal-admin','管理员 的空间',{is_personal:true,owner_user_id:'usr_admin',visibility:'private',my_role:'owner'}),
+      makeRecord('enterprise','enterprise',{is_default:true,visibility:'shared',my_role:'owner'}),
+    ],
+  }))
+  render(<WorkspaceSwitcher transport={{listWorkspaces}} currentWorkspace="personal-admin" authUser={admin}/>)
+  const trigger=await screen.findByRole('button',{name:'切换工作空间：管理员 的空间'})
+  fireEvent.click(trigger)
+  fireEvent.click(await screen.findByRole('button',{name:/enterprise/}))
+  await waitFor(()=>expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining('/api/v1/auth/preferences'),
+    expect.objectContaining({
+      method:'PATCH',
+      body:JSON.stringify({default_workspace:'enterprise'}),
+    }),
+  ))
+})

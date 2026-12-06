@@ -45,6 +45,7 @@ class HostSettings:
     auth_bootstrap_secret: str | None = None
     auth_cookie_secure: bool = False
     auth_session_ttl_seconds: int = 7 * 24 * 3600
+    auth_session_cookie_name: str = "capstone_session"
     sso_trusted_proxy: bool = False
     sso_user_header: str = "X-Forwarded-User"
     sso_display_name_header: str = "X-Forwarded-Display-Name"
@@ -180,6 +181,9 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
         raise ValueError("CAPSTONE_AUTH_SESSION_TTL_SECONDS is invalid") from None
     if not 300 <= auth_session_ttl_seconds <= 30 * 86400:
         raise ValueError("CAPSTONE_AUTH_SESSION_TTL_SECONDS is invalid")
+    auth_session_cookie_name = (environment.get("CAPSTONE_AUTH_SESSION_COOKIE_NAME") or "capstone_session").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", auth_session_cookie_name):
+        raise ValueError("CAPSTONE_AUTH_SESSION_COOKIE_NAME is invalid")
     sso_trusted_raw = environment.get("CAPSTONE_SSO_TRUSTED_PROXY", "false").lower()
     if sso_trusted_raw not in {"true", "false"}:
         raise ValueError("CAPSTONE_SSO_TRUSTED_PROXY is invalid")
@@ -220,6 +224,7 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
                         execution_lane, executor_node_id, companion_lanes,
                         auth_mode, auth_bootstrap_secret,
                         auth_cookie_secure_raw == "true", auth_session_ttl_seconds,
+                        auth_session_cookie_name,
                         sso_trusted_raw == "true", sso_user_header,
                         sso_display_name_header, sso_proxy_secret,
                         tuple(seamless_pairs))

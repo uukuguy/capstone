@@ -7,11 +7,12 @@ import { HttpThreadTransport, isProtocolUpgradeRequired, isThreadVersionError, T
 import ThreadWorkspace from './ThreadWorkspace'
 import {ThreadProjectionStore} from './threadProjectionStore'
 import {rememberWorkspaceThread,forgetWorkspaceThread} from './workspaceEntry'
-import {currentWorkspaceName,switchWorkspaceLocation,workspaceThreadUrl} from './workspaceName'
+import {currentWorkspaceName,LAST_WORKSPACE_KEY,switchWorkspaceLocation,workspaceThreadUrl} from './workspaceName'
 import { parseNetworkDiagram } from './networkValidation'
 import type { NetworkDiagram } from './types'
 import { Plus } from 'lucide-react'
 import { rotateStorageNamespace, storageNamespace } from './threadSessionState'
+import { authLogout } from './authClient'
 import AuthGate from './AuthGate'
 import { getAuthSession, readThreadAccess as readServerThreadAccess, setAuthSession, subscribeAuthSession, type AuthUser, type ThreadAccessMode } from './threadAccess'
 import WorkbenchPreparation from './WorkbenchPreparationView'
@@ -177,15 +178,34 @@ function UnavailableWorkspace({message,missing,forbidden=false,token,onRetry}:{m
   const sharedNavigation=useWorkspaceNavigation()
   const workspaceName=currentWorkspaceName()
   const origin=import.meta.env.VITE_API_ORIGIN||'',namespace=storageNamespace(origin)
-  const [sessions,setSessions]=useSessionCatalog(namespace),[revision,setRevision]=useState(0)
-  const recoveryWorkspace=getAuthSession().user?.default_workspace||getAuthSession().user?.personal_workspace||'enterprise'
+  const [sessions,setSessions]=useSessionCatalog(namespace),[revision,setRevision]=useState(0),[switchingAccount,setSwitchingAccount]=useState(false)
+  const authSession=getAuthSession()
+  const recoveryWorkspace=authSession.user?.default_workspace||authSession.user?.personal_workspace||'enterprise'
   const transport=useMemo(()=>new HttpThreadTransport(origin,token,fetch,'/api/v1/threads','2',workspaceName),[origin,token])
+  const handleSwitchAccount=useCallback(async ()=>{
+    if(switchingAccount)return
+    setSwitchingAccount(true)
+    try{await authLogout(origin)}catch{/* Keep logout non-fatal. */}
+    finally{
+      setSwitchingAccount(false)
+      try{localStorage.removeItem(LAST_WORKSPACE_KEY)}catch{/* ignore */}
+      const current=getAuthSession()
+      setAuthSession({...current,authenticated:false,user:null})
+      if(typeof window!=='undefined'){
+        window.history.replaceState({},'','/')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      }
+    }
+  },[origin,switchingAccount])
   useEffect(()=>{if(sharedNavigation)return;const abort=new AbortController();void transport.listThreads(false,undefined,abort.signal).then(page=>{if(!abort.signal.aborted)setSessions(previous=>mergeSessionPage(previous,page))}).catch(()=>{});return()=>abort.abort()},[transport,revision,!!sharedNavigation])
   return <ThreadWorkspace conversationOnly heading={<div className="thread-chat-heading"><h2>工作空间</h2></div>}
     sidebar={<nav className="thread-session-navigation" aria-label="任务会话"><SessionNewPopover onCreated={navigateSession}/><SessionNavigation items={sessions?.threads??[]} storageKey={namespace} actions={sessionManagement(transport,()=>setRevision(value=>value+1))}/></nav>}>
     <section className="session-entry" role="alert"><h2>{forbidden?'无权访问工作空间':'会话暂不可用'}</h2><p>{forbidden?'您没有权限访问当前工作空间或会话。':missing?'此会话不存在或已删除。请从左侧选择其他会话，或新建会话。':message}</p>
+      {forbidden&&authSession.mode==='account'&&authSession.authenticated&&authSession.user&&(
+        <p className="workspace-forbidden-identity">当前登录：{authSession.user.display_name}（{authSession.user.username}）</p>
+      )}
       {forbidden
-        ?<button type="button" onClick={()=>switchWorkspaceLocation(recoveryWorkspace)}>进入我的默认空间</button>
+        ?<div className="workspace-forbidden-actions"><button type="button" onClick={()=>switchWorkspaceLocation(recoveryWorkspace)}>进入我的默认空间</button>{authSession.mode==='account'&&authSession.authenticated&&<button type="button" className="workspace-forbidden-switch-account" disabled={switchingAccount} onClick={()=>void handleSwitchAccount()}>{switchingAccount?'正在退出…':'切换账号'}</button>}</div>
         :<><button type="button" onClick={()=>navigateSession('new')}>进入新建会话</button><button type="button" onClick={()=>sharedNavigation?sharedNavigation.refreshCatalog():setRevision(value=>value+1)}>刷新会话列表</button>{!missing&&<button type="button" onClick={onRetry}>重新读取会话</button>}</>}
     </section>
   </ThreadWorkspace>

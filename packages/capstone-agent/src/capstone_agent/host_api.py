@@ -87,6 +87,7 @@ def create_host_app(
     auth_bootstrap_secret: str | None = None,
     auth_cookie_secure: bool = False,
     auth_session_ttl_seconds: int = 7 * 24 * 3600,
+    auth_session_cookie_name: str = "capstone_session",
     sso_trusted_proxy: bool = False,
     sso_user_header: str = "X-Forwarded-User",
     sso_display_name_header: str = "X-Forwarded-Display-Name",
@@ -212,7 +213,7 @@ def create_host_app(
     identity_providers = []
     if resolved_user_auth_store is not None:
         from .auth_providers import LocalPasswordProvider, ProxyHeaderIdentityProvider
-        identity_providers.append(LocalPasswordProvider(resolved_user_auth_store))
+        identity_providers.append(LocalPasswordProvider(resolved_user_auth_store, cookie_name=auth_session_cookie_name))
         if sso_trusted_proxy and sso_proxy_secret:
             identity_providers.append(
                 ProxyHeaderIdentityProvider(
@@ -502,6 +503,7 @@ def create_host_app(
             operator_token=operator_token,
             bootstrap_secret=auth_bootstrap_secret,
             cookie_secure=auth_cookie_secure,
+            session_cookie_name=auth_session_cookie_name,
             resolve_principal=resolve_request_principal,
             auth_providers=advertised_auth_providers,
             seamless_workspace_users=seamless_map,
