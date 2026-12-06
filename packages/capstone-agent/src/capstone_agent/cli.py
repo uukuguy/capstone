@@ -311,6 +311,14 @@ def main(
                     product_index_service=product_indexes,
                     execution_lane=settings.execution_lane,
                     companion_lanes=settings.companion_lanes,
+                    auth_mode=settings.auth_mode,
+                    auth_bootstrap_secret=settings.auth_bootstrap_secret,
+                    auth_cookie_secure=settings.auth_cookie_secure,
+                    auth_session_ttl_seconds=settings.auth_session_ttl_seconds,
+                    sso_trusted_proxy=settings.sso_trusted_proxy,
+                    sso_user_header=settings.sso_user_header,
+                    sso_display_name_header=settings.sso_display_name_header,
+                    sso_proxy_secret=settings.sso_proxy_secret,
                     thread_creator=(
                         thread_application.thread_creator(thread_service)
                         if thread_application is not None

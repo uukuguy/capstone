@@ -2,7 +2,25 @@ import {applicationCapacity,initializeApplicationCapacity} from './applicationCa
 import { fetchWithReadRetry } from './httpRetry'
 import { normalizeWorkspaceName } from './workspaceName'
 
-export type ThreadAccessMode = 'open' | 'operator'
+export type ThreadAccessMode = 'open' | 'operator' | 'account'
+
+export interface AuthUser {
+  user_id: string
+  username: string
+  display_name: string
+  role: 'admin' | 'member'
+  auth_provider: string
+  personal_workspace: string
+  default_workspace: string
+}
+
+export interface AuthSessionInfo {
+  mode: ThreadAccessMode
+  authenticated: boolean
+  bootstrapRequired: boolean
+  authProviders: readonly string[]
+  user: AuthUser | null
+}
 
 export interface CompanionLane {
   lane: string
@@ -19,6 +37,63 @@ export interface ThreadLaneInfo {
 const defaultLaneInfo: ThreadLaneInfo = { executionLane: 'default', companionLanes: [] }
 let currentLaneInfo: ThreadLaneInfo = defaultLaneInfo
 const laneListeners = new Set<() => void>()
+
+const defaultAuthSession: AuthSessionInfo = {
+  mode: 'open',
+  authenticated: false,
+  bootstrapRequired: false,
+  authProviders: [],
+  user: null,
+}
+let currentAuthSession: AuthSessionInfo = defaultAuthSession
+const authListeners = new Set<() => void>()
+
+export function parseAuthUser(raw: unknown): AuthUser | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (
+    typeof r.user_id !== 'string' || !r.user_id
+    || typeof r.username !== 'string' || !r.username
+    || typeof r.display_name !== 'string' || !r.display_name
+    || (r.role !== 'admin' && r.role !== 'member')
+    || typeof r.personal_workspace !== 'string' || !r.personal_workspace
+  ) {
+    return null
+  }
+  return {
+    user_id: r.user_id,
+    username: r.username,
+    display_name: r.display_name,
+    role: r.role,
+    auth_provider: typeof r.auth_provider === 'string' ? r.auth_provider : 'local',
+    personal_workspace: r.personal_workspace,
+    default_workspace: typeof r.default_workspace === 'string' && r.default_workspace
+      ? r.default_workspace
+      : r.personal_workspace,
+  }
+}
+
+export function setAuthSession(next: AuthSessionInfo) {
+  currentAuthSession = next
+  for (const listener of authListeners) listener()
+}
+
+export function getAuthSession(): AuthSessionInfo {
+  return currentAuthSession
+}
+
+export function subscribeAuthSession(listener: () => void): () => void {
+  authListeners.add(listener)
+  return () => { authListeners.delete(listener) }
+}
+
+export function isAccountAuthMode(): boolean {
+  return currentAuthSession.mode === 'account'
+}
+
+export function resetAuthSession() {
+  setAuthSession(defaultAuthSession)
+}
 
 function validCompanionOrigin(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -76,6 +151,7 @@ export function subscribeThreadLaneInfo(listener: () => void): () => void {
 
 export function resetThreadLaneInfo() {
   updateLaneInfo(defaultLaneInfo)
+  resetAuthSession()
 }
 
 export function buildCompanionLaneUrl(origin: string, workspace: string, threadId?: string): string {
@@ -89,15 +165,18 @@ export function buildCompanionLaneUrl(origin: string, workspace: string, threadI
 
 export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): Promise<ThreadAccessMode> {
   const response = await fetchWithReadRetry(`${apiOrigin.replace(/\/$/, '')}/api/v1/thread-access`, {
-    signal, credentials: 'omit', cache: 'no-store',
+    signal, credentials: 'include', cache: 'no-store',
   }, fetch, applicationCapacity('ui_access_attempts'))
   // Earlier hosts expose only the operator-authenticated Thread API.
-  if (response.status === 401 || response.status === 404) return 'operator'
+  if (response.status === 401 || response.status === 404) {
+    setAuthSession({ mode: 'operator', authenticated: false, bootstrapRequired: false, authProviders: [], user: null })
+    return 'operator'
+  }
   if (!response.ok) throw new Error('工作台服务暂不可用，请重试。')
   const body: unknown = await response.json()
   if (!body || typeof body !== 'object' || !('schema' in body)
       || body.schema !== 'capstone-thread-access/1' || !('mode' in body)
-      || (body.mode !== 'open' && body.mode !== 'operator')) {
+      || (body.mode !== 'open' && body.mode !== 'operator' && body.mode !== 'account')) {
     throw new Error('工作台连接配置无效，请重试。')
   }
   signal.throwIfAborted()
@@ -115,6 +194,17 @@ export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): 
       defaultWorkspace = undefined
     }
   }
+  const user = parseAuthUser(record.user)
+  const authProviders = Array.isArray(record.auth_providers)
+    ? record.auth_providers.filter((item): item is string => typeof item === 'string')
+    : []
+  setAuthSession({
+    mode: body.mode,
+    authenticated: body.mode === 'account' ? Boolean(record.authenticated) && user !== null : false,
+    bootstrapRequired: body.mode === 'account' ? Boolean(record.bootstrap_required) : false,
+    authProviders,
+    user,
+  })
   updateLaneInfo({ executionLane, companionLanes, ...(defaultWorkspace ? { defaultWorkspace } : {}) })
   return body.mode
 }

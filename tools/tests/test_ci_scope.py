@@ -865,6 +865,18 @@ def test_shared_workspace_lanes_selects_scoped_gate_without_claiming_shared_file
         '.github/workflows/verify.yml',
     ]
     assert classify_changes(paths) == 'shared-workspace-lanes'
+    assert classify_changes([
+        'packages/capstone-agent/src/capstone_agent/user_auth_store.py',
+        'packages/capstone-agent/src/capstone_agent/auth_providers.py',
+        'packages/capstone-agent/src/capstone_agent/user_auth_http.py',
+        'packages/capstone-agent/tests/test_user_auth_store.py',
+        'packages/capstone-agent/tests/test_user_auth_http.py',
+        'packages/capstone-agent/tests/test_workspace_rbac.py',
+        'packages/capstone-app/src/AuthGate.tsx',
+        'packages/capstone-app/src/AccountMenu.tsx',
+        'packages/capstone-app/src/authClient.ts',
+        'packages/capstone-app/src/WorkspaceSwitcher.tsx',
+    ]) == 'shared-workspace-lanes'
     assert classify_changes(paths, target='main') == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'shared-workspace-lanes'
     assert classify_changes([*paths, 'packages/grid-simulator/pyproject.toml']) != 'shared-workspace-lanes'

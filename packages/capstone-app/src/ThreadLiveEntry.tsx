@@ -7,12 +7,13 @@ import { HttpThreadTransport, isProtocolUpgradeRequired, isThreadVersionError, T
 import ThreadWorkspace from './ThreadWorkspace'
 import {ThreadProjectionStore} from './threadProjectionStore'
 import {rememberWorkspaceThread,forgetWorkspaceThread} from './workspaceEntry'
-import {currentWorkspaceName,workspaceThreadUrl} from './workspaceName'
+import {currentWorkspaceName,switchWorkspaceLocation,workspaceThreadUrl} from './workspaceName'
 import { parseNetworkDiagram } from './networkValidation'
 import type { NetworkDiagram } from './types'
 import { Plus } from 'lucide-react'
 import { rotateStorageNamespace, storageNamespace } from './threadSessionState'
-import { readThreadAccess as readServerThreadAccess, type ThreadAccessMode } from './threadAccess'
+import AuthGate from './AuthGate'
+import { getAuthSession, readThreadAccess as readServerThreadAccess, setAuthSession, subscribeAuthSession, type AuthUser, type ThreadAccessMode } from './threadAccess'
 import WorkbenchPreparation from './WorkbenchPreparationView'
 import { prepareWorkbench, type PreparationUpdate } from './workbenchPreparation'
 import ThreadWorkAdapter from './ThreadWorkAdapter'
@@ -117,27 +118,34 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
   const sharedNavigation=useWorkspaceNavigation()
   const workspaceName=currentWorkspaceName()
   const [token, setToken] = useState(readToken)
+  const [authState, setAuthState] = useState(() => getAuthSession())
   const [resolved, setResolved] = useState<{threadId:string;version:1|2;access:ThreadAccessMode;store:ThreadProjectionStore}|null>(null)
   const origin=import.meta.env.VITE_API_ORIGIN||'',namespace=storageNamespace(origin)
   const [sessions,setSessions]=useSessionCatalog(namespace)
   const [needsToken, setNeedsToken] = useState(false)
   const [error, setError] = useState('')
   const [missing,setMissing]=useState(false)
+  const [forbidden,setForbidden]=useState(false)
   const [access,setAccess]=useState<ThreadAccessMode>()
   const [retry, setRetry] = useState(0)
+  useEffect(() => subscribeAuthSession(() => setAuthState(getAuthSession())), [])
   useEffect(() => {
     // React Activity resumes this effect. The existing adapter owns catch-up;
     // replacing its store would discard the retained reader and preview DOM.
     if(resolved?.threadId===threadId)return
     const controller = new AbortController()
-    setError('');setMissing(false)
+    setError('');setMissing(false);setForbidden(false)
     void readThreadAccess(origin, controller.signal).then(async access => {
       if(controller.signal.aborted)return
       setAccess(access)
+      const session = getAuthSession()
+      setAuthState(session)
       if (access === 'operator' && !token) { if (!controller.signal.aborted) setNeedsToken(true); return }
-      const transport=new HttpThreadTransport(origin,access==='open'?'':token,fetch,'/api/v1/threads','2',workspaceName)
+      if (access === 'account' && !session.authenticated) return
+      const authToken = access === 'operator' ? token : ''
+      const transport=new HttpThreadTransport(origin,authToken,fetch,'/api/v1/threads','2',workspaceName)
       if(!sharedNavigation)void transport.listThreads(false,undefined,controller.signal).then(page=>{if(!controller.signal.aborted)setSessions(previous=>mergeSessionPage(previous,page))}).catch(()=>{/* The catalog cannot block opening a Thread. */})
-      const readVersion = (version: '1' | '2') => new HttpThreadTransport(origin, access === 'open' ? '' : token, fetch, '/api/v1/threads', version,workspaceName).getSnapshot(threadId, controller.signal)
+      const readVersion = (version: '1' | '2') => new HttpThreadTransport(origin, authToken, fetch, '/api/v1/threads', version,workspaceName).getSnapshot(threadId, controller.signal)
       let representation: unknown
       try { representation = await readVersion('1') }
       catch (cause) { if (!isThreadVersionError(cause)) throw cause; representation = await readVersion('2') }
@@ -145,34 +153,40 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
       if (controller.signal.aborted) return
       const version=snapshot.schema==='capstone-thread-snapshot/1'&&(snapshot.minimum_protocol_version===undefined||snapshot.minimum_protocol_version===1)?1:snapshot.schema==='capstone-thread-snapshot/2'&&snapshot.minimum_protocol_version===2?2:null
       if(!version)throw new Error('会话协议版本暂不支持，请更新应用后重试。')
-      const preparedTransport=new HttpThreadTransport(origin,access==='open'?'':token,fetch,'/api/v1/threads',version===2?'2':'1',workspaceName)
+      const preparedTransport=new HttpThreadTransport(origin,authToken,fetch,'/api/v1/threads',version===2?'2':'1',workspaceName)
       const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1'})
       await store.load(threadId)
       if(controller.signal.aborted){store.dispose();return}
       setResolved({threadId,version,access,store})
       rememberWorkspaceThread(threadId)
-    }).catch(cause => { if (!controller.signal.aborted){const notFound=cause instanceof ThreadTransportError&&cause.status===404;setMissing(notFound);if(notFound)forgetWorkspaceThread(threadId);setError(cause instanceof Error ? cause.message : '暂时无法读取会话。')} })
+    }).catch(cause => { if (!controller.signal.aborted){const status=cause instanceof ThreadTransportError?cause.status:0;const notFound=status===404;setMissing(notFound);setForbidden(status===403);if(notFound)forgetWorkspaceThread(threadId);setError(cause instanceof Error ? cause.message : '暂时无法读取会话。')} })
     return () => controller.abort()
-  }, [threadId, token, retry])
+  }, [threadId, token, retry, authState.mode, authState.authenticated])
+  if (access === 'account' && !authState.authenticated && !sharedNavigation) {
+    return <AuthGate apiOrigin={origin} bootstrapRequired={authState.bootstrapRequired} authProviders={authState.authProviders} onAuthenticated={(user: AuthUser) => setAuthSession({ ...getAuthSession(), mode: 'account', authenticated: true, bootstrapRequired: false, user })} />
+  }
   if (needsToken && !token) return <TokenPrompt onSubmit={setToken} />
-  if (!resolved&&error) return <UnavailableWorkspace message={error} missing={missing} token={access==='open'?'':token} onRetry={()=>setRetry(value=>value+1)} />
+  if (!resolved&&error) return <UnavailableWorkspace message={error} missing={missing} forbidden={forbidden} token={access==='operator'?token:''} onRetry={()=>setRetry(value=>value+1)} />
   if (!resolved) return <ThreadWorkspace conversationOnly heading={<div className="thread-chat-heading"><h2>工作空间</h2></div>} sidebar={<nav className="thread-session-navigation" aria-label="任务会话"><SessionNewPopover onCreated={navigateSession}/><SessionNavigation items={sessions?.threads??[]} storageKey={namespace}/></nav>}><div className="workspace-preparing" role="status"><span className="spinner"/>正在准备会话…</div></ThreadWorkspace>
   return <div className="workspace-session-transition">
     {resolved.version === 1 ? <LegacyThreadLiveEntry key={resolved.threadId} threadId={resolved.threadId} workspace initialAccess={resolved.access} preparedStore={resolved.store}/> : <WorkLiveEntry threadId={resolved.threadId} recoveryOnly initialAccess={resolved.access} preparedStore={resolved.store}/>}
   </div>
 }
 
-function UnavailableWorkspace({message,missing,token,onRetry}:{message:string;missing:boolean;token:string;onRetry:()=>void}){
+function UnavailableWorkspace({message,missing,forbidden=false,token,onRetry}:{message:string;missing:boolean;forbidden?:boolean;token:string;onRetry:()=>void}){
   const sharedNavigation=useWorkspaceNavigation()
   const workspaceName=currentWorkspaceName()
   const origin=import.meta.env.VITE_API_ORIGIN||'',namespace=storageNamespace(origin)
   const [sessions,setSessions]=useSessionCatalog(namespace),[revision,setRevision]=useState(0)
+  const recoveryWorkspace=getAuthSession().user?.default_workspace||getAuthSession().user?.personal_workspace||'enterprise'
   const transport=useMemo(()=>new HttpThreadTransport(origin,token,fetch,'/api/v1/threads','2',workspaceName),[origin,token])
   useEffect(()=>{if(sharedNavigation)return;const abort=new AbortController();void transport.listThreads(false,undefined,abort.signal).then(page=>{if(!abort.signal.aborted)setSessions(previous=>mergeSessionPage(previous,page))}).catch(()=>{});return()=>abort.abort()},[transport,revision,!!sharedNavigation])
   return <ThreadWorkspace conversationOnly heading={<div className="thread-chat-heading"><h2>工作空间</h2></div>}
     sidebar={<nav className="thread-session-navigation" aria-label="任务会话"><SessionNewPopover onCreated={navigateSession}/><SessionNavigation items={sessions?.threads??[]} storageKey={namespace} actions={sessionManagement(transport,()=>setRevision(value=>value+1))}/></nav>}>
-    <section className="session-entry" role="alert"><h2>会话暂不可用</h2><p>{missing?'此会话不存在或已删除。请从左侧选择其他会话，或新建会话。':message}</p>
-      <button type="button" onClick={()=>navigateSession('new')}>进入新建会话</button><button type="button" onClick={()=>sharedNavigation?sharedNavigation.refreshCatalog():setRevision(value=>value+1)}>刷新会话列表</button>{!missing&&<button type="button" onClick={onRetry}>重新读取会话</button>}
+    <section className="session-entry" role="alert"><h2>{forbidden?'无权访问工作空间':'会话暂不可用'}</h2><p>{forbidden?'您没有权限访问当前工作空间或会话。':missing?'此会话不存在或已删除。请从左侧选择其他会话，或新建会话。':message}</p>
+      {forbidden
+        ?<button type="button" onClick={()=>switchWorkspaceLocation(recoveryWorkspace)}>进入我的默认空间</button>
+        :<><button type="button" onClick={()=>navigateSession('new')}>进入新建会话</button><button type="button" onClick={()=>sharedNavigation?sharedNavigation.refreshCatalog():setRevision(value=>value+1)}>刷新会话列表</button>{!missing&&<button type="button" onClick={onRetry}>重新读取会话</button>}</>}
     </section>
   </ThreadWorkspace>
 }
@@ -186,11 +200,13 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
     return () => { document.title = previousTitle }
   }, [recoveryOnly])
   const [token, setToken] = useState(readToken)
+  const [authState, setAuthState] = useState(() => getAuthSession())
   const [access, setAccess] = useState<ThreadAccessMode | null>(initialAccess??null)
   const preparedAccess = useRef(initialAccess)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const origin = import.meta.env.VITE_API_ORIGIN || ''
+  useEffect(() => subscribeAuthSession(() => setAuthState(getAuthSession())), [])
   useEffect(() => {
     if (preparedAccess.current !== undefined) {
       preparedAccess.current = undefined
@@ -198,15 +214,23 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
     }
     const controller = new AbortController()
     setError(null)
-    void readThreadAccess(origin, controller.signal).then(setAccess).catch(() => {
+    void readThreadAccess(origin, controller.signal).then(mode => {
+      if (!controller.signal.aborted) {
+        setAuthState(getAuthSession())
+        setAccess(mode)
+      }
+    }).catch(() => {
       if (!controller.signal.aborted) setError('暂时无法连接任务工作台。')
     })
     return () => controller.abort()
   }, [origin, retry])
-  const transport = useMemo(() => access === 'open' || (access === 'operator' && token)
-    ? new HttpThreadTransport(origin, access === 'open' ? '' : token, fetch, '/api/v1/threads', '2',workspaceName) : null,
-  [access, origin, token])
+  const transport = useMemo(() => access === 'open' || (access === 'account' && authState.authenticated) || (access === 'operator' && token)
+    ? new HttpThreadTransport(origin, access === 'operator' ? token : '', fetch, '/api/v1/threads', '2',workspaceName) : null,
+  [access, origin, token, workspaceName, authState.authenticated])
   if (error) return <main className="thread-token-shell"><section className="thread-token-card" role="alert"><p>{error}</p><button type="button" onClick={() => setRetry(value => value + 1)}>重新连接</button></section></main>
+  if (access === 'account' && !authState.authenticated && !recoveryOnly) {
+    return <AuthGate apiOrigin={origin} bootstrapRequired={authState.bootstrapRequired} authProviders={authState.authProviders} onAuthenticated={(user: AuthUser) => setAuthSession({ ...getAuthSession(), mode: 'account', authenticated: true, bootstrapRequired: false, user })} />
+  }
   if (access === 'operator' && !token) return <TokenPrompt onSubmit={setToken} />
   if (!transport) return <main className="thread-loading" role="status">正在连接任务工作台…</main>
   return <ThreadWorkAdapter transport={transport} threadId={threadId} namespace={storageNamespace(origin)} recoveryOnly={recoveryOnly} preparedStore={preparedStore}/>
@@ -216,6 +240,7 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
   const sharedNavigation=useWorkspaceNavigation()
   const workspaceName=currentWorkspaceName()
   const [token, setToken] = useState(readToken)
+  const [authState, setAuthState] = useState(() => getAuthSession())
   const [accessMode, setAccessMode] = useState<ThreadAccessMode | null>(initialAccess??null)
   const preparedAccess = useRef(initialAccess)
   const [accessError, setAccessError] = useState<string | null>(null)
@@ -231,10 +256,11 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
   const [listReload,setListReload]=useState(0)
   const newInFlight = useRef(false)
   const apiOrigin = import.meta.env.VITE_API_ORIGIN || ''
+  useEffect(() => subscribeAuthSession(() => setAuthState(getAuthSession())), [])
   const prepareConnection = useCallback((signal: AbortSignal, update: (value: PreparationUpdate) => void) =>
     prepareWorkbench(apiOrigin, signal, update), [apiOrigin])
-  const hasAccess = accessMode === 'open' || (accessMode === 'operator' && Boolean(token))
-  const effectiveToken = accessMode === 'open' ? '' : token
+  const hasAccess = accessMode === 'open' || (accessMode === 'account' && authState.authenticated) || (accessMode === 'operator' && Boolean(token))
+  const effectiveToken = accessMode === 'operator' ? token : ''
   const transport = useMemo(
     () => hasAccess ? new HttpThreadTransport(apiOrigin,effectiveToken,fetch,'/api/v1/threads','1',workspaceName) : null,
     [apiOrigin, effectiveToken, hasAccess],
@@ -271,7 +297,10 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
       if (active) setPreparation(before => before.some(item => item.component === update.component)
         ? before.map(item => item.component === update.component ? update : item) : [...before, update])
     }).then(() => accessFromParent ?? readThreadAccess(apiOrigin, abort.signal)).then((mode) => {
-      if (active) setAccessMode(mode)
+      if (active) {
+        setAuthState(getAuthSession())
+        setAccessMode(mode)
+      }
     }).catch(() => {
       if (active) setAccessError('暂时无法连接工作台，请重试。')
     }).finally(() => clearTimeout(timeout))
@@ -366,6 +395,9 @@ function LegacyThreadLiveEntry({ threadId, workspace = false,initialAccess,prepa
 
   if (accessError || accessMode === null) return <WorkbenchPreparation updates={preparation} error={accessError}
     onRetry={() => setAccessRetry(value => value + 1)} />
+  if (accessMode === 'account' && !authState.authenticated && !workspace) {
+    return <AuthGate apiOrigin={apiOrigin} bootstrapRequired={authState.bootstrapRequired} authProviders={authState.authProviders} onAuthenticated={(user: AuthUser) => setAuthSession({ ...getAuthSession(), mode: 'account', authenticated: true, bootstrapRequired: false, user })} />
+  }
   if (accessMode === 'operator' && !token) return <TokenPrompt onSubmit={setToken} />
   if (error && !createdThreadId) return <main className="thread-token-shell"><div className="thread-token-card" role="alert"><h1>对话暂不可用</h1><p>{error}</p>{accessMode === 'open'
     ? <button type="button" onClick={() => void newThread()}>重试创建</button>

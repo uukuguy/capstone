@@ -1,6 +1,11 @@
 import {applicationCapacity} from './applicationCapacity'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetAuthSession, setAuthSession } from './threadAccess'
 import { HttpThreadTransport, ThreadTransportError } from './threadHttpTransport'
+
+afterEach(() => {
+  resetAuthSession()
+})
 import { MAX_THREAD_JSON_BYTES } from './networkLimits'
 import { sampleDiagramView } from './networkFixture'
 
@@ -332,6 +337,41 @@ it('reads authenticated bounded resource pages and checks detail identity',async
  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer operator')
  fetcher.mockResolvedValue(new Response(JSON.stringify({schema:'capstone-resource-read-page/1',items:[],next_cursor:42}),{headers:{'Capstone-Thread-Version':'2'}}))
  await expect(transport.listResourceReads('thr_one','att_one')).rejects.toThrow('资源读取游标无效')
+})
+
+it('sends credentials include and CSRF header in account auth mode and emits auth-expired on 401', async () => {
+ setAuthSession({
+  mode: 'account',
+  authenticated: true,
+  bootstrapRequired: false,
+  authProviders: ['local'],
+  user: {
+   user_id: 'usr_1',
+   username: 'alice',
+   display_name: 'Alice',
+   role: 'admin',
+   auth_provider: 'local',
+   personal_workspace: 'personal-alice',
+   default_workspace: 'personal-alice',
+  },
+ })
+ const expired = vi.fn()
+ window.addEventListener('capstone-auth-expired', expired)
+ try {
+  const fetcher = vi.fn<typeof fetch>()
+   .mockResolvedValueOnce(new Response(JSON.stringify({
+    schema: 'capstone-thread-snapshot/1', thread_id: 'thr_new',
+   }), { status: 201, headers: { 'Capstone-Workspace': 'personal-alice', 'Capstone-Thread-Version': '2' } }))
+   .mockResolvedValueOnce(new Response(JSON.stringify({ detail: { message: '登录已过期' } }), { status: 401 }))
+  const transport = new HttpThreadTransport('https://api.example.com', '', fetcher, '/api/v1/threads', '2', 'personal-alice')
+  await transport.createThread?.()
+  expect(fetcher.mock.calls[0][1]).toMatchObject({ credentials: 'include', method: 'POST' })
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('X-Capstone-CSRF')).toBe('1')
+  await expect(transport.getSnapshot('thr_1')).rejects.toThrow('登录已过期')
+  expect(expired).toHaveBeenCalledTimes(1)
+ } finally {
+  window.removeEventListener('capstone-auth-expired', expired)
+ }
 })
 
 it('reads workspace registry without failing on legacy backends that omit Capstone-Thread-Version', async () => {

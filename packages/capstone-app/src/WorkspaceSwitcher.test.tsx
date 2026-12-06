@@ -2,11 +2,13 @@ import {afterEach,expect,it,vi} from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
-import type {WorkspaceListResponse,WorkspaceRecord} from './threadHttpTransport'
+import {resetAuthSession,setAuthSession} from './threadAccess'
+import type {WorkspaceListResponse,WorkspaceMemberRecord,WorkspaceRecord} from './threadHttpTransport'
 import {LAST_WORKSPACE_KEY} from './workspaceName'
 
 afterEach(()=>{
   cleanup()
+  resetAuthSession()
   localStorage.removeItem(LAST_WORKSPACE_KEY)
   window.history.replaceState({},'','/')
 })
@@ -119,4 +121,105 @@ it('renames current workspace, promotes default, archives and restores',async()=
 
   fireEvent.click(screen.getByRole('button',{name:'设为默认空间'}))
   await waitFor(()=>expect(setDefaultWorkspace).toHaveBeenCalledWith('team-a'))
+})
+
+it('groups personal vs shared workspaces, creates with visibility, and manages members in account mode',async()=>{
+  const alice={
+    user_id:'usr_alice',
+    username:'alice',
+    display_name:'Alice',
+    role:'admin' as const,
+    auth_provider:'local',
+    personal_workspace:'personal-alice',
+    default_workspace:'personal-alice',
+  }
+  setAuthSession({mode:'account',authenticated:true,bootstrapRequired:false,authProviders:['local'],user:alice})
+  const members:WorkspaceMemberRecord[]=[{
+    workspace_name:'team-grid',
+    user_id:'usr_alice',
+    username:'alice',
+    display_name:'Alice',
+    role:'owner',
+    added_by:null,
+    created_at:'2026-12-06T00:00:00Z',
+    updated_at:'2026-12-06T00:00:00Z',
+  }]
+  const listWorkspaces=vi.fn(async()=>({
+    schema:'capstone-workspaces/1' as const,
+    default_workspace:'enterprise',
+    workspaces:[
+      makeRecord('personal-alice','Alice 的个人空间',{is_default:false,is_personal:true,visibility:'private',my_role:'owner'}),
+      makeRecord('team-grid','团队电网',{is_default:false,is_personal:false,visibility:'shared',my_role:'owner'}),
+    ],
+  }))
+  const createWorkspace=vi.fn(async(input:{name:string;visibility?:string})=>makeRecord(input.name,input.name,{visibility:(input.visibility||'shared') as 'shared'|'private'}))
+  const listWorkspaceMembers=vi.fn(async()=>[...members])
+  const listMemberCandidates=vi.fn(async()=>[{user_id:'usr_bob',username:'bob',display_name:'Bob',role:'member' as const}])
+  const upsertWorkspaceMember=vi.fn(async(_ws:string,userId:string,role:'owner'|'editor'|'viewer')=>{
+    const rec:WorkspaceMemberRecord={workspace_name:'team-grid',user_id:userId,username:'bob',display_name:'Bob',role,added_by:'usr_alice',created_at:'2026-12-06T00:00:00Z',updated_at:'2026-12-06T00:00:00Z'}
+    const idx=members.findIndex(m=>m.user_id===userId)
+    if(idx>=0)members[idx]=rec
+    else members.push(rec)
+    return rec
+  })
+  const removeWorkspaceMember=vi.fn(async(_ws:string,userId:string)=>{
+    const idx=members.findIndex(m=>m.user_id===userId)
+    if(idx>=0)members.splice(idx,1)
+  })
+
+  render(<WorkspaceSwitcher transport={{listWorkspaces,createWorkspace,updateWorkspace:vi.fn(),listWorkspaceMembers,listMemberCandidates,upsertWorkspaceMember,removeWorkspaceMember}} currentWorkspace="team-grid" authUser={alice}/>)
+  const trigger=await screen.findByRole('button',{name:'切换工作空间：团队电网'})
+  fireEvent.click(trigger)
+  expect(screen.getByText('个人空间')).toBeInTheDocument()
+  expect(screen.getByText('共享空间')).toBeInTheDocument()
+
+  // Member management
+  fireEvent.click(screen.getByRole('button',{name:'管理当前空间'}))
+  expect(await screen.findByRole('region',{name:'成员管理'})).toBeInTheDocument()
+  await waitFor(()=>expect(listMemberCandidates).toHaveBeenCalled())
+  fireEvent.change(screen.getByLabelText('新增成员角色'),{target:{value:'viewer'}})
+  fireEvent.click(screen.getByRole('button',{name:'添加'}))
+  await waitFor(()=>expect(upsertWorkspaceMember).toHaveBeenCalledWith('team-grid','usr_bob','viewer'))
+  expect(await screen.findByText('@bob')).toBeInTheDocument()
+
+  // Change Bob role to editor then remove Bob
+  fireEvent.change(screen.getByLabelText('成员角色 bob'),{target:{value:'editor'}})
+  await waitFor(()=>expect(upsertWorkspaceMember).toHaveBeenCalledWith('team-grid','usr_bob','editor'))
+  fireEvent.click(screen.getByRole('button',{name:'移除成员 bob'}))
+  await waitFor(()=>expect(removeWorkspaceMember).toHaveBeenCalledWith('team-grid','usr_bob'))
+
+  // Create private workspace
+  fireEvent.click(screen.getByRole('button',{name:'新建工作空间'}))
+  fireEvent.change(screen.getByLabelText('名称（URL 标识）'),{target:{value:'alice-lab'}})
+  fireEvent.change(screen.getByLabelText('空间可见性'),{target:{value:'private'}})
+  fireEvent.click(screen.getByRole('button',{name:'创建并进入'}))
+  await waitFor(()=>expect(createWorkspace).toHaveBeenCalledWith({name:'alice-lab',visibility:'private'}))
+})
+
+it('shows read-only indicator and hides rename/archive when user is viewer',async()=>{
+  const bob={
+    user_id:'usr_bob',
+    username:'bob',
+    display_name:'Bob',
+    role:'member' as const,
+    auth_provider:'local',
+    personal_workspace:'personal-bob',
+    default_workspace:'personal-bob',
+  }
+  setAuthSession({mode:'account',authenticated:true,bootstrapRequired:false,authProviders:['local'],user:bob})
+  const listWorkspaces=vi.fn(async()=>({
+    schema:'capstone-workspaces/1' as const,
+    default_workspace:'enterprise',
+    workspaces:[
+      makeRecord('team-grid','团队电网',{is_default:false,is_personal:false,visibility:'shared',my_role:'viewer'}),
+    ],
+  }))
+  render(<WorkspaceSwitcher transport={{listWorkspaces,updateWorkspace:vi.fn()}} currentWorkspace="team-grid" authUser={bob}/>)
+  const trigger=await screen.findByRole('button',{name:'切换工作空间：团队电网'})
+  expect(trigger).toHaveTextContent('只读')
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button',{name:'管理当前空间'}))
+  expect(await screen.findByText(/当前权限为「只读」/)).toBeInTheDocument()
+  expect(screen.queryByRole('button',{name:'保存名称'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'归档此空间'})).toBeNull()
 })
