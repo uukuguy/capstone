@@ -38,8 +38,8 @@ it('uses the DeepSeek brand in the trigger and option, including a cached catalo
 })
 
 it.each([
-  {id:'local-qwen-35b',label:'Qwen3.6-35B-A3B（本机）',model:'weights/Qwen3.6-35B-A3B.gguf',available:true,icon:'server'},
-  {id:'local-qwen-27b',label:'Qwen3.8-27B（本机）',model:'weights/Qwen3.8-27B.gguf',available:true,icon:'qwen'},
+  {id:'local-qwen4-35b-a3b',label:'Qwen4-35B-A3B（本机）',model:'qwen4-35b-a3b',available:true,icon:'qwen'},
+  {id:'local-qwen4-35b-a3b',label:'Qwen4-35B-A3B（本机）',model:'qwen4-35b-a3b',available:true,icon:'server'},
 ])('shows the short $label label and brand in the menu and welcome card',qwen=>{
   const models={...catalog,profiles:[...catalog.profiles,qwen]}
   render(<><LlmProfileMenu catalog={models} value={qwen.id} onChange={vi.fn()}/>
