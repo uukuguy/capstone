@@ -1,11 +1,14 @@
 """Project explicit public text without classifying natural language."""
 import json
 import re
+from typing import Any
 
 OPEN = '<capstone-answer>'
 CLOSE = '</capstone-answer>'
 _TOOL_TRAILER = re.compile(r'</｜｜DSML｜｜ parameter>\s*</｜｜DSML｜｜ invoke>\s*</｜｜DSML｜｜ calls>\s*\Z')
 _SUMMARY_OPEN = '<capstone-answer-summary>'
+_CODE_FENCE = re.compile(r'^```(?:json)?\s*([\s\S]*?)\s*```$', re.IGNORECASE)
+_ALLOWED_KEYS = frozenset({'answer', 'summary', 'task_state_report'})
 _EXPLICIT_BODY = re.compile(re.escape(OPEN) + r'((?:(?!' + re.escape(OPEN) + r').)*?)' + re.escape(CLOSE), re.DOTALL)
 _FORMAT_NOTICE = '> 回答格式异常。已保留可确认的正式回答。'
 
@@ -14,19 +17,41 @@ class AnswerPresentationError(ValueError):
     """The public answer cannot be isolated from its presentation envelope."""
 
 
-def _json_object(text: str, *, strict: bool = True) -> dict | None:
+def _unfence(text: str) -> str:
+    stripped = text.strip()
+    fenced = _CODE_FENCE.fullmatch(stripped)
+    return fenced.group(1).strip() if fenced is not None else stripped
+
+
+def _json_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     try:
-        value = json.loads(text, strict=strict)
+        value = json.loads(_unfence(text), strict=strict)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
 
 
-def _answer_object(text: str, *, strict: bool = True) -> dict[str, str] | None:
+def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     value = _json_object(text, strict=strict)
-    if (value is not None and set(value) == {'answer', 'summary'}
-            and all(isinstance(item, str) and item.strip() for item in value.values())):
+    if (value is not None and {'answer', 'summary'} <= set(value) <= _ALLOWED_KEYS
+            and isinstance(value['answer'], str) and value['answer'].strip()
+            and isinstance(value['summary'], str) and value['summary'].strip()
+            and ('task_state_report' not in value or isinstance(value['task_state_report'], dict))):
         return value
+    return None
+
+
+def _partial_answer_object(text: str, *, strict: bool = False) -> dict[str, Any] | None:
+    value = _json_object(text, strict=strict)
+    if (value is not None and set(value) <= _ALLOWED_KEYS
+            and isinstance(value.get('answer'), str) and value['answer'].strip()):
+        summary = value.get('summary')
+        report = value.get('task_state_report')
+        return {
+            'answer': value['answer'].strip(),
+            'summary': summary if isinstance(summary, str) and summary.strip() else None,
+            **({'task_state_report': report} if isinstance(report, dict) else {}),
+        }
     return None
 
 
@@ -42,9 +67,17 @@ def public_answer(text: str, *, answer_format: str | None = None, recover_unique
             if CLOSE not in before:
                 while candidate.endswith(CLOSE):
                     candidate = candidate[:-len(CLOSE)].rstrip()
-                if _answer_object(candidate) is not None:
-                    return candidate
-        if recover_unique:
+                unwrapped = _unfence(candidate)
+                if _answer_object(unwrapped) is not None:
+                    return unwrapped
+                repaired = _answer_object(unwrapped, strict=False)
+                if repaired is not None:
+                    return json.dumps(repaired, ensure_ascii=False)
+                partial = _partial_answer_object(unwrapped, strict=False)
+                if partial is not None:
+                    partial['answer'] += '\n\n' + _FORMAT_NOTICE
+                    return json.dumps(partial, ensure_ascii=False)
+        if recover_unique and not (CLOSE in text and OPEN in text.rsplit(CLOSE, 1)[1]):
             bodies = {body.strip() for body in _EXPLICIT_BODY.findall(text) if body.strip()}
             if len(bodies) == 1:
                 candidate = bodies.pop()
@@ -59,23 +92,33 @@ def public_answer(text: str, *, answer_format: str | None = None, recover_unique
     body, after = remainder.split(CLOSE, 1)
     body, after = body.strip(), after.strip()
     if body and after and answer_format == 'formal-and-core/1':
-        bundle = _answer_object(body)
+        unwrapped = _unfence(body)
+        bundle = _answer_object(unwrapped, strict=False)
         if bundle is None and after.startswith(_SUMMARY_OPEN):
-            supplemental = _answer_object(after.removeprefix(_SUMMARY_OPEN).strip())
+            supplemental = _answer_object(after.removeprefix(_SUMMARY_OPEN).strip(), strict=False)
             if supplemental is not None:
-                return json.dumps({'answer': body, 'summary': supplemental['summary']}, ensure_ascii=False)
-        decoded = _json_object(body)
+                return json.dumps({
+                    'answer': body,
+                    'summary': supplemental['summary'],
+                    **({'task_state_report': supplemental['task_state_report']}
+                       if 'task_state_report' in supplemental else {}),
+                }, ensure_ascii=False)
+        decoded = _json_object(unwrapped, strict=False)
         answer = decoded.get('answer') if decoded is not None else (
-            body if not body.startswith(('{', '[')) else None)
+            body if not unwrapped.startswith(('{', '[')) else None)
         if isinstance(answer, str) and answer.strip():
             return json.dumps({
                 'answer': answer.strip() + '\n\n> 回答格式异常。已保留正式回答，附加内容未通过校验。',
                 'summary': bundle['summary'] if bundle is not None else None,
+                **({'task_state_report': bundle['task_state_report']}
+                   if bundle is not None and 'task_state_report' in bundle else {}),
             }, ensure_ascii=False)
     if not body or after:
         raise AnswerPresentationError('answer_presentation_invalid')
-    if answer_format == 'formal-and-core/1' and _json_object(body) is None:
-        repaired = _answer_object(body, strict=False)
-        if repaired is not None:
-            return json.dumps(repaired, ensure_ascii=False)
+    if answer_format == 'formal-and-core/1':
+        unwrapped = _unfence(body)
+        if _json_object(body) is None or unwrapped != body.strip():
+            repaired = _answer_object(unwrapped, strict=False)
+            if repaired is not None:
+                return json.dumps(repaired, ensure_ascii=False)
     return body

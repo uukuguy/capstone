@@ -71,3 +71,90 @@ def test_literal_line_breaks_keep_answer_and_summary_separate():
     text = '<capstone-answer>{"answer":"第一段\n第二段","summary":"摘要"}</capstone-answer>'
     assert json.loads(public_answer(text, answer_format='formal-and-core/1')) == {
         'answer': '第一段\n第二段', 'summary': '摘要'}
+
+
+def test_missing_close_tag_recovers_bundle_with_task_state_report():
+    import json
+
+    payload = {
+        'answer': '**核心结论**\n河北电网新能源出力渗透率最大值为 58.4378%。',
+        'summary': '**结论**：最大值 58.4378% 出现在 12:06。',
+        'task_state_report': {
+            'completed': ['核对 1440 分钟序列并生成 CSV'],
+            'open': ['调度口径风电无记录'],
+            'defects': [],
+            'blockers': [],
+        },
+    }
+    text = '// 整理最终答复<capstone-answer>' + json.dumps(payload, ensure_ascii=False)
+    recovered = json.loads(public_answer(text, answer_format='formal-and-core/1', recover_unique=True))
+    assert recovered == payload
+
+
+def test_dsml_trailer_and_fences_recover_bundle_with_task_state_report():
+    import json
+
+    payload = {
+        'answer': '已核验 1440 点序列。',
+        'summary': '已核验。',
+        'task_state_report': {'completed': ['核验完成'], 'open': [], 'defects': [], 'blockers': []},
+    }
+    dsml = (
+        '<capstone-answer>' + json.dumps(payload, ensure_ascii=False)
+        + '</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
+    )
+    assert json.loads(public_answer(dsml, answer_format='formal-and-core/1', recover_unique=True)) == payload
+
+    with pytest.raises(ValueError, match='answer_presentation_invalid'):
+        public_answer(dsml + '\n另一个答案', answer_format='formal-and-core/1', recover_unique=True)
+
+    fenced = '<capstone-answer>\n```json\n' + json.dumps(payload, ensure_ascii=False) + '\n```'
+    assert json.loads(public_answer(fenced, answer_format='formal-and-core/1', recover_unique=True)) == payload
+
+
+def test_literal_newlines_and_duplicate_tags_preserve_task_state_report():
+    import json
+
+    raw = (
+        '{"answer":"第一段\n第二段","summary":"摘要",'
+        '"task_state_report":{"completed":["ok"],"open":[],"defects":[],"blockers":[]}}'
+    )
+    assert json.loads(public_answer('<capstone-answer>' + raw, answer_format='formal-and-core/1')) == {
+        'answer': '第一段\n第二段',
+        'summary': '摘要',
+        'task_state_report': {'completed': ['ok'], 'open': [], 'defects': [], 'blockers': []},
+    }
+    assert json.loads(public_answer('<capstone-answer>' + raw + '</capstone-answer>', answer_format='formal-and-core/1')) == {
+        'answer': '第一段\n第二段',
+        'summary': '摘要',
+        'task_state_report': {'completed': ['ok'], 'open': [], 'defects': [], 'blockers': []},
+    }
+
+    dup = '<capstone-answer><capstone-answer>' + raw + '</capstone-answer></capstone-answer>'
+    assert json.loads(public_answer(dup, answer_format='formal-and-core/1', recover_unique=True)) == {
+        'answer': '第一段\n第二段',
+        'summary': '摘要',
+        'task_state_report': {'completed': ['ok'], 'open': [], 'defects': [], 'blockers': []},
+    }
+
+    trailing = '<capstone-answer>' + raw + '</capstone-answer>\n额外正文'
+    recovered_trailing = json.loads(public_answer(trailing, answer_format='formal-and-core/1', recover_unique=True))
+    assert recovered_trailing['answer'].startswith('第一段\n第二段')
+    assert '格式异常' in recovered_trailing['answer']
+    assert recovered_trailing['summary'] == '摘要'
+    assert recovered_trailing['task_state_report'] == {'completed': ['ok'], 'open': [], 'defects': [], 'blockers': []}
+
+
+def test_missing_close_tag_partial_answer_preserves_answer_without_fake_summary():
+    import json
+
+    partial = '<capstone-answer>{"answer":"计算已完成","summary":42}'
+    recovered = json.loads(public_answer(partial, answer_format='formal-and-core/1', recover_unique=True))
+    assert recovered['answer'].startswith('计算已完成')
+    assert '格式异常' in recovered['answer']
+    assert recovered['summary'] is None
+
+    with pytest.raises(ValueError, match='answer_presentation_invalid'):
+        public_answer('<capstone-answer>{"answer":"甲","summary":"一"}</capstone-answer>'
+                      '<capstone-answer>{"answer":"乙","summary":"二"}',
+                      answer_format='formal-and-core/1', recover_unique=True)

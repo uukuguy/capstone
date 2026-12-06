@@ -692,7 +692,12 @@ class GeneralPiProcess:
                     try:
                         answer = public_answer(answer, answer_format=answer_format, recover_unique=True)
                     except AnswerPresentationError:
-                        logging.getLogger(__name__).warning('answer_presentation_invalid: completed native task retained')
+                        logging.getLogger(__name__).warning(
+                            'answer_presentation_invalid: completed native task retained '
+                            '(answer_format=%s, open_count=%d, close_count=%d, text_len=%d)',
+                            answer_format, answer.count('<capstone-answer>'),
+                            answer.count('</capstone-answer>'), len(answer),
+                        )
                         answer = '答复格式异常，无法确认正式正文。如有已保存的制品，可继续查看和下载。可以在本会话继续下达指令。'
                     if not answer.strip():
                         raise ValueError('General Pi answer is invalid')

@@ -1145,6 +1145,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     formal_report_paths = {
         formal_answer, report_guidance, answer_presentation, '.github/workflows/verify.yml', 'tools/ci_scope.py',
         'packages/capstone-agent/src/capstone_agent/general_pi_executor.py',
+        'packages/capstone-agent/tests/test_answer_presentation.py',
         'packages/capstone-agent/tests/test_general_pi_executor.py',
         'packages/capability-agent-kernel/tests/application/test_answer_format.py',
         'packages/capstone-agent/tests/test_native_environment.py',
