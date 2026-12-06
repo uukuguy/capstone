@@ -1,90 +1,22 @@
 # Live Session Checkpoint
 
-Updated 2026-11-20. Active work continues on the managed enterprise execution plan.
+> Updated: 2026-12-06 13:15 CST. **Session remains active — not a final handoff.**
 
-## Goal, Mission and explicit handoff
+## TL;DR
 
-PR #186 merged into dev `f9edde5e`. Scoped macOS CI `44801937892` passed for
-`acb8bb7f`. The three items are implemented and locally verified. The
-browser restored a handoff answer and the resulting file after reload.
-The real Goal and Mission handoffs read their exact selected revisions.
-See the [worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md#goal-mission-and-cross-session-continuation) and the ignored receipt
-`runs/shared-task-continuation/verified-live.json`.
+- Synced root `dev` to `origin/dev` (`0e6bda4f`, PRs `#610`–`#614` Enterprise Workbench Waves 1–4 + protocol header alignment), rebuilt `local-dev` (`sha256:bb441e20b968`), and passed headless Chrome acceptance (`1440px`/`1280px`/`390px` zero overflow, ZIP bundle `4,512,252` bytes, `⌘K` palette, TaskPlan, workspace switching).
+- Confirmed repository boundary (`data-gateway` is self-managed) and DB schema baseline (legacy `capstone_users` has 358 rows + FK from `capstone_threads.user_id`, so new auth uses `capstone_accounts` + `capstone_account_sessions`).
+- Immediate next action: publish the control-state alignment PR into `dev`, then design and implement Workspace Ownership & User Login (`CAPSTONE_AUTH_MODE=open|operator|account`, `LocalPasswordProvider` + reserved `ProxyHeaderIdentityProvider`, private/shared workspaces + `owner`/`editor`/`viewer` RBAC).
 
-## Task status presentation
+## Where things stand
 
-PR #180 merged to dev at `8093ef56`. Scoped macOS CI `44711900479` passed.
-Reported gaps appear under the answer that recorded them. Routine approval
-actions were removed from the conversation, Goal and Mission. A real browser
-follow-up changed a draft label while signed release remained blocked.
-There was no decision receipt. See `runs/task-state-presentation/receipt.json`.
+- **Capstone Git (`dev` = `origin/dev` = `0e6bda4f`)**:
+  - Preserved local supervision WIP untouched (`docs/superpowers/specs/2026-12-02-dispatch-supervision-design.md`, `docs/调度监管智能体/`, `packages/capstone-agent/src/capstone_agent/supervision/`, `packages/capstone-agent/tests/test_supervision_corpus_ingest.py`, plus `AGENTS.md` and `2026-10-07-capstone-core-evolution-discussion.md` local edits).
+- **Live Local (`local-dev`)**:
+  - API (`:8767`) and all 3 workers share image `sha256:bb441e20b96860f0f7868838ce052131e5f2b3ea62e3bf10baec57f7c9ad7f8f` (`0e6bda4f`), `:5174` serves `0e6bda4f`.
+  - `local-demo` and `192.168.72.66` (`dky3-stable :5173`, `dky3-canary :5175`, `dky3-dev :5176` at `27c92fca`) are untouched.
 
-## Shared task-state foundation
+## Next steps (immediate, action-level)
 
-PR #178 merged to `dev` at `36380406`. Commit `848426b8` saves ordinary execution outcomes in versioned
-Work state. New instructions bind the exact prior revision at admission.
-The original messages and answers stay in the Thread ledger. User
-acceptance remains undecided. The real two-instruction check passed with
-the rebuilt local API and worker. See `runs/task-state-continuation/live.json`.
-
-Commit `1a0a87b8` records structured completed items, open items, defects
-and blockers in ordinary enterprise replies. It retains the prior report
-and source when the next reply omits it. A real two-instruction check kept
-the signed-source blocker after the user changed direction. See
-`runs/task-state-continuation/business-live.json`. Commit `3750dcc4` adds
-version-bound user decisions, a task-state section in the existing
-conversation, and state persistence after a recorded worker exit.
-PostgreSQL tests cover replay, stale revisions, restart and exact
-continuation after interruption. Scoped macOS CI `44702425603` passed.
-The browser confirmed acceptance against the original revision while
-the missing approval form remained open.
-PR #186 delivered the adapters and explicit handoff.
-
-## Mission organizer recovery
-
-PR #176 merged at `01f7a07c`; scoped macOS CI `44674377200` passed.
-A live model review recovered after a fault before the terminal write.
-Control settled it under the original binding and kept the interruption.
-See `runs/mission-organizer-recovery/live.json`. PostgreSQL cases cover
-pause, cancel and concurrent receipt processing.
-
-The task-context agreement is in the canonical worklist. Shared task
-revisions and authorized cross-session handoff remain separate delivery work.
-
-## Current baseline
-
-PR #174 merged to dev `db141b0a`. The workbench has one instruction path
-alongside Goal and Mission. The separate research rollout is closed. A real
-legacy request saved the expected file and returned the ordinary result.
-
-PR #172 merged to dev `0c6a68fc`. Mission verified the original child
-answer and file after a test fault interrupted the native terminal write.
-No replacement execution was admitted. See
-`runs/mission-child-delivery-recovery/live.json`.
-
-PR #170 merged to dev `6ca5d471`. The file delivery loop tries independent
-files before retrying unavailable transfers. A failed Attempt with saved files
-returns a partial response and keeps the files downloadable. The real model
-and isolated read fault check passed; see
-`runs/independent-artifact-delivery/live.json`.
-
-Use the `dev` checkout at `.worktrees/dev-integration-152`. PR #168 merged at
-`49444e8d`. The native briefing renderer tries alternate table layouts in
-the same template when the original layout cannot fit. It preserves the
-source rows, visible explanation, font sizes and page count. The receipt
-records the adjusted layout. An unsatisfied physical fit still returns a
-specific overflow diagnostic for that operation.
-
-The exact saved content and assets from the reported benchmark session
-reproduced the 3.27-inch table in a 3.25-inch frame. The repaired standard
-renderer exported ten slides, validated page eight visually, and returned
-a successful PDF receipt. See `runs/presentation-layout-recovery/`.
-The local verification passed 95 checks and focused macOS CI 44516985397 passed.
-
-## Next work
-
-1. The three task continuation items are delivered. Take the next user direction.
-2. Preserve the root checkout's unrelated files and other environment
-   sources. Use focused development gates.
-
-[Canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md).
+1. Merge the control-state alignment PR (`VERSION-CONTROL.md`, `INDEX.md`, `CURRENT-STATE.md`, `DECISIONS.md`, `JOURNAL.md`, `RESUME-NEXT-SESSION.md`, `PROJECT-OVERVIEW.html`) into `dev`.
+2. Implement Phase 3 (Workspace Ownership & User Login) on `feat/workspace-user-auth-20261206`: design spec -> backend auth (`capstone_accounts`) -> workspace RBAC -> frontend (`AuthGate`, `AccountMenu`, `AdminUsersModal`, upgraded `WorkspaceSwitcher`) -> `canary_compatibility_guard.py` + tests + local `account`-mode acceptance -> PR into `dev`.

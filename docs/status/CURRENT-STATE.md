@@ -24,10 +24,11 @@
 - `capstone-control` owns durable Goal/Mission coordination, PostgreSQL connection pooling, operation receipts, event watermarks, mission origin indexing, and bounded organizer review intents. `Goal.revision` is CAS state; `objective_revision` binds delegated semantics; task verification and explicit user acceptance stay separate.
 - `capstone-agent` owns originating conversations, delegated execution, version-scoped resource grants, continuous task-state revisions, instruction compaction/takeover, and cross-session continuation references.
 - Native delivery and workflow recovery use PostgreSQL worker-exit records and original executor receipts; recovered planned Goal steps and bound Mission origins resume under their original Work revision, Attempt, and Control binding.
+- Shared-store multi-instance deployments isolate execution via `execution_lane` and `owner_node_id` across API, native hosted workers (`native_hosted_worker.py`), and `capstone-control`, enabling dual-lane canary/stable topologies over one PostgreSQL and object-storage plane.
 - Thread protocol version and Work content mode are distinct: a v2 Thread can hold task-style history, continuous conversation, or both without mutating history on read.
 
 ### Workspace UI, Navigation, and Diagnostics
-- `capstone-app` keeps one shared conversation and composer, application-owned workspace route navigation, durable PostgreSQL workspace pins, lazy legacy routes, and request/context inspection drilldowns.
+- `capstone-app` keeps one shared conversation and composer, Editorial Warm Paper right-hand workbenches (`WorkbenchShell`, `WorkbenchInspectorDrawer`, `WorkspaceLayoutPresets` for 3-column/split/wide-right/fullscreen, refactored `ThreadProductsWorkspace` with multi-select ZIP bundling, dual-lens `ContextWorkbench`, `TaskPlanWorkbench` + 3-layer composer, `WorkspaceQuickPalette` `⌘K`, `GridInspectorDrawer`, and `WorkspaceStatusBanner`), application-owned workspace route navigation, managed multi-workspace switching (`WorkspaceSwitcher.tsx`), durable PostgreSQL workspace pins, deployment-revision header status (`/__capstone-build` in Vite dev, `/api/v1/deployment-version` in hosted lanes), lazy legacy routes, and request/context inspection drilldowns.
 - Independent debug investigations provide read-only evidence references and explicit source synchronization without mutating production execution state.
 - Optional thin-context execution and trusted Harness rule replay/review are available as governed backend configurations (thin context defaults off).
 
@@ -38,14 +39,16 @@
 - Native Thread workers use bounded process-local attempt slots over PostgreSQL leases; waiting unleased tasks cancel immediately while running cancellations preserve cleanup, fencing, and verified sibling files.
 
 ### Gateway Data Access, Tool Composition, and Grid Views
-- Gateway discovery uses metadata summaries, on-demand exact schemas, catalog-admitted event provenance, paginated batch exports, host-call-bound response-loss projections, workspace/instance-partitioned discovery maps with real catalog/metric-series extraction, global session-switch view continuity, zoom-preserving anchored node focus, bounded multi-receipt provenance history with owning session jump and persistent right-drawer handoff, unit-grouped navigable metrics, non-sending prompt drafts (`对象+指标`/path/basket), additive focus history/trail, multi-lens (`catalog`/`topology`/`session`/`ego`) and shortest-path discovery, schema-driven `source_refs` slice-view & single-exact-match ingestion, and bulk-candidate boundaries (`PR #575`, `PR #582`, `PR #584`, `PR #586`, `PR #588`, `PR #589`, `PR #591`), and runtime-consumed verified slice-view coverage with auto-catalog refresh and BM25F tool discovery (`PR #577`).
+- Gateway discovery uses metadata summaries, on-demand exact schemas, catalog-admitted event provenance, paginated batch exports, host-call-bound response-loss projections, and runtime-consumed verified slice-view coverage with auto-catalog refresh and BM25F tool discovery.
+- Shared gateway state lives in PostgreSQL: `gateway_registry_pg.py` manages global default connections and first-access per-thread gateway locking (`thread_gateway.py`), while `gateway_map_pg.py` stores workspace/connection/instance-partitioned discovery maps across execution lanes.
+- The Data Map (`gateway_discovery_map.py`, `GatewayMap.tsx`) consumes provider-agnostic `gateway-directory-facts/1` (`provenance.directory_facts`) and on-open `gateway://directory-facts/v1` MCP resource bootstrap (preserving `epri-catalog` and `run_slice_view` `source_refs` compatibility), with multi-lens (`catalog`/`topology`/`session`/`ego`), shortest-path discovery, unit-grouped metrics, multi-receipt provenance, and bounded candidate sampling.
 - Hosted gateway, grid-source, and network-policy routes enforce explicit workspace and backend authorization boundaries; browsers receive bounded projections and never receive provider or gateway credentials.
 - Tool composition supports independent requests and bounded dependent cursor chains (`tools.map`) with shared application leaf scheduling and separate process-local relay and source-adapter budgets. Published read-only calls may overlap; unknown or mutating calls run exclusively.
 - Grid source views retain raw equipment identity, source relationships, selection rules, snapshots, and gaps via worker indexing and WebGL; calculation views require exact registered model context and admitted layers.
 
 ### Development and Recovery
 - `dev` owns active worklists and project control; `main` holds release snapshots; `VERSION-CONTROL.md` owns branch and deployment identities.
-- `local-dev` serves development and tracks exact clean backend source revisions with cached backend resource image layers; `local-demo` follows its accepted demo source; cloud stages stay isolated.
+- `local-dev` (`:5174`) serves development and tracks exact clean backend source revisions with cached backend resource image layers; `local-demo` follows its accepted demo source; intranet deployments use shared-store plus isolated dual-lane canary/stable Compose templates (`deploy/intranet/`, `deploy/canary_compatibility_guard.py`); cloud stages stay isolated.
 - `JOURNAL.md` records append-only events; `RESUME-NEXT-SESSION.md` holds active-session intent, runtime identities, and next actions. Pre-grid-source transcripts are preserved in [the archived source](_archive/2026-10-26-pre-grid-source-state.txt).
 
 ## Open Problems (theme-level)
@@ -70,14 +73,14 @@
 - [VERSION-CONTROL.md](VERSION-CONTROL.md), [DECISIONS.md](DECISIONS.md), [KNOWN-ISSUES.md](KNOWN-ISSUES.md)
 
 ### Implementation Entry Points
-- `packages/capstone-agent/src/capstone_agent/thread_service.py`, `thread_work.py`, `thread_worker_capacity.py`: persistent Thread/Work state, claims, fencing, and slot dispatch
+- `packages/capstone-agent/src/capstone_agent/thread_service.py`, `thread_work.py`, `thread_worker_capacity.py`, `native_hosted_worker.py`, `workspace_registry.py`, `workspace_http.py`: persistent Thread/Work state, lane claims, fencing, slot dispatch, and managed workspaces
 - `packages/capstone-agent/src/capstone_agent/general_pi_server.py`, `delegated_runtime.py`, `stream_progress.py`: isolated Pi execution, source admission, and bounded progress coalescing
 - `packages/capstone-agent/src/capstone_agent/native_resource_staging.py`, `native_resource_references.py`, `resource_range_reads.py`, `thread_materials.py`: streamed staging, range reads, and immutable material/product references
-- `packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py`, `data_gateway_views.py`, `gateway_diagnostics.py`, `grid_source_topology.py`, `grid_source_http.py`: gateway adapters, returned-action bindings, diagnostics, and protected grid-source projections
+- `packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py`, `data_gateway_views.py`, `gateway_diagnostics.py`, `gateway_discovery_map.py`, `gateway_map_pg.py`, `gateway_registry_pg.py`, `thread_gateway.py`, `grid_source_topology.py`, `grid_source_http.py`: gateway adapters, returned-action bindings, diagnostics, PostgreSQL gateway registry/map stores, and protected grid-source projections
 - `packages/capstone-agent/src/capstone_agent/debug_investigations.py`, `debug_sources.py`: read-only debug investigations and source synchronization
 - `packages/capstone-control/src/capstone_control/service.py`, `store.py`, `mission.py`, `reconcile.py`: durable Goal/Mission control, PostgreSQL pool, receipts, and reconciliation
 - `packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py`, `packages/capstone-agent/src/capstone_agent/tool_execution_receipt.py`, `packages/capstone-app/src/toolExecutionReceipt.ts`: neutral rolling queues and owner-clock concurrency receipts
-- `packages/capstone-app/src/ThreadWorkAdapter.tsx`, `threadProjectionStore.ts`, `threadViewRouting.ts`, `GridSourceWorkspace.tsx`, `networkScene.worker.ts`, `networkSceneIndex.ts`: workspace conversation state, routing, and WebGL grid views
+- `packages/capstone-app/src/ThreadWorkAdapter.tsx`, `WorkbenchShell.tsx`, `WorkspaceLayoutPresets.tsx`, `ThreadProductsWorkspace.tsx`, `ContextWorkbench.tsx`, `TaskPlanWorkbench.tsx`, `WorkspaceQuickPalette.tsx`, `GatewayMap.tsx`, `WorkspaceSwitcher.tsx`, `AppHeader.tsx`, `threadProjectionStore.ts`, `threadViewRouting.ts`, `GridSourceWorkspace.tsx`, `networkScene.worker.ts`, `networkSceneIndex.ts`: workspace conversation state, unified warm-paper workbenches, quick palette, Data Map, workspace switching, build status, routing, and WebGL grid views
 - `packages/pandapower-application/`, `packages/pandapower-domain-pack/`, `packages/pypsa-*-domain-pack/`, `packages/grid-simulator/`, `packages/pypsa-model-authority/`: professional applications, Domain Packs, and registered Authorities
 
 ## Resume Instructions

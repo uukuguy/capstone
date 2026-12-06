@@ -1,5 +1,22 @@
 # Architectural Decisions
 
+## 2026-12-06 — Workspace Ownership, User Authentication, and Repository Ownership Boundary
+
+- **Decision (Auth & Provider Boundary):** Support `CAPSTONE_AUTH_MODE=open|operator|account` (defaulting to existing `open`/`operator` compatibility). In `account` mode, authenticate via local username/password (`hashlib.scrypt` + `HttpOnly; SameSite=Lax` session cookies storing SHA-256 token hashes in PostgreSQL `capstone_accounts` / `capstone_account_sessions`) behind an `IdentityProvider` abstraction (`LocalPasswordProvider` implemented, `ProxyHeaderIdentityProvider` reserved for intranet SSO). Because legacy `capstone_users(user_id, created_at)` already exists with `capstone_threads.user_id` FK references, new account auth uses `capstone_accounts` and `capstone_account_sessions` rather than altering `capstone_users`.
+- **Decision (Workspace Visibility & RBAC):** Support auto-provisioned personal private workspaces (`visibility='private'`, `is_personal=true`) plus team shared workspaces (`visibility='shared'`) with member roles (`owner`, `editor`, `viewer`) in `capstone_workspace_members`. Legacy unowned `shared` workspaces grant `editor` to authenticated members and `owner` to admins until claimed. All SQL additions are strictly additive (`deploy/canary_compatibility_guard.py` compliant).
+- **Decision (Repository Boundary):** `data-gateway` is self-managed in its own repository; Capstone tracks only Capstone code, contracts, and deployments.
+
+## 2026-12-05 — Provider-agnostic Data Map contract (`gateway-directory-facts/1`)
+
+- **Decision:** data providers emit canonical `object_types`, declared `relations`, `objects`, and `metrics` through `provenance.directory_facts` (`gateway-directory-facts/1`) and expose zero-source-call baseline directory schemas via MCP resource `gateway://directory-facts/v1`. Capstone consumes that contract neutrally (`gateway_discovery_map.py`) and bootstraps baseline types on map open (`grid_source_http.py`, `general_pi_server.py`) while keeping `epri-catalog` and `run_slice_view` `source_refs` compatibility. First-page model/result queries emit a bounded candidate sample (`<= 25` rows) while `page_index > 1` is ignored.
+- **Rejected:** provider-specific national-bus dialect parsing inside `capstone-agent` (PR `#605`, replaced by PRs `#607`–`#608`) and coupling trial gateways (`三区试用` `18007`) to Dameng DB / `epri-catalog`.
+- **Boundary:** provider-owned directory projection never mutates `Result.data`; Capstone enforces the `<= 25` candidate list cap and never reads provider credentials in the browser.
+
+## 2026-12-05 — Shared-store multi-workspace and dual-lane execution isolation
+
+- **Decision:** multi-instance deployments share PostgreSQL and private object storage while isolating execution via `execution_lane` and `owner_node_id` across API, native hosted workers (`native_hosted_worker.py`), and `capstone-control`. Managed workspaces (`workspace_registry.py`), gateway registry with global default and first-access per-thread lock (`gateway_registry_pg.py`, `thread_gateway.py`), and gateway discovery maps (`gateway_map_pg.py`) persist in PostgreSQL rather than container-local SQLite.
+- **Boundary:** every worker claiming attempts on a named lane must pass its `execution_lane` and `executor_node_id` explicitly; intranet Compose lanes use `CAPSTONE_DEPLOYMENT_STAGE=local` and guard schema compatibility via `deploy/canary_compatibility_guard.py`.
+
 ## 2026-10-21 — Model-owned graphs and immutable task-result references
 
 - **Decision:** the model declares and revises steps, branches, dependencies and joins. The orchestrator validates and executes that exact graph, preserving node identities and per-step tool/result ownership. Public process records show the committed graph and actual paths, waits, concurrency, joins, changes and recovery.
