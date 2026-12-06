@@ -7,7 +7,7 @@ import {useSessionCatalog,mergeSessionPage} from './sessionCatalog'
 import {storageNamespace,rotateStorageNamespace} from './threadSessionState'
 import ThreadWorkspace from './ThreadWorkspace'
 import {HttpThreadTransport,ThreadTransportError} from './threadHttpTransport'
-import {readThreadAccess} from './threadAccess'
+import {getAuthSession,readThreadAccess,subscribeAuthSession} from './threadAccess'
 import {currentWorkspaceName,isWorkspaceActive} from './workspaceName'
 import {readLastWorkspaceThread,forgetWorkspaceThread} from './workspaceEntry'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
@@ -18,11 +18,13 @@ export default function WorkspaceSessionEntry({onCreated,compact=false}:{onCreat
   const [retry,setRetry]=useState(0)
   const [ready,setReady]=useState(false)
   const [token,setToken]=useState(()=>sessionStorage.getItem('capstone.thread.operatorToken')||'')
+  const [authState,setAuthState]=useState(()=>getAuthSession())
   const [needsToken,setNeedsToken]=useState(false)
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [creationToken,setCreationToken]=useState('')
   const mounted=useRef(false)
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
+  useEffect(()=>subscribeAuthSession(()=>setAuthState(getAuthSession())),[])
   const origin=import.meta.env.VITE_API_ORIGIN||''
   const workspaceName=currentWorkspaceName()
   const namespace=storageNamespace(origin),[sessions,setSessions]=useSessionCatalog(namespace)
@@ -31,7 +33,10 @@ export default function WorkspaceSessionEntry({onCreated,compact=false}:{onCreat
     setReady(false);setError('')
     void readThreadAccess(origin,controller.signal).then(async access=>{
       if(access==='operator'&&!token){setNeedsToken(true);return}
-      const auth=access==='open'?'':token
+      const session=getAuthSession()
+      setAuthState(session)
+      if(access==='account'&&(!session.authenticated||(sharedNavigation&&sharedNavigation.roleReady===false)))return
+      const auth=access==='operator'?token:''
       const sessionTransport=new HttpThreadTransport(origin,auth,fetch,'/api/v1/threads','1',workspaceName)
       setTransport(sessionTransport)
       if(!compact&&!new URLSearchParams(window.location.search).has('thread')) {
@@ -61,7 +66,7 @@ export default function WorkspaceSessionEntry({onCreated,compact=false}:{onCreat
       setTransport(sessionTransport);setCreationToken(auth);setReady(true)
     }).catch(cause=>{if(!controller.signal.aborted)setError(cause instanceof Error&&cause.message?cause.message:'暂时无法连接，请重试。')})
     return()=>controller.abort()
-  },[origin,token,retry,compact])
+  },[origin,token,retry,compact,authState.mode,authState.authenticated,sharedNavigation?.roleReady])
   async function create(selection:SessionCreation) {
     if(!transport)throw new Error('请先连接会话服务。')
     const version='2'
@@ -79,6 +84,7 @@ export default function WorkspaceSessionEntry({onCreated,compact=false}:{onCreat
     if(mounted.current&&isWorkspaceActive(workspaceName)){notifyWorkspace('capstone-session-created');onCreated(body.thread_id)}
   }
   const content=needsToken&&!token?<form className="session-entry" onSubmit={event=>{event.preventDefault();const value=new FormData(event.currentTarget).get('token');if(typeof value==='string'&&value.trim()){sessionStorage.setItem('capstone.thread.operatorToken',value.trim());setToken(value.trim());rotateStorageNamespace()}}}><label>Operator token<input name="token" type="password" autoComplete="off" required /></label><button type="submit">连接</button></form>
+      :sharedNavigation?.myRole==='viewer'?<div className="session-entry" role="status"><p>当前工作空间为只读权限（viewer），无法新建会话。</p></div>
       :error?<div className="session-entry" role="alert"><p>{error}</p><button type="button" onClick={()=>setRetry(value=>value+1)}>重试连接</button></div>
       :ready?<SessionEntry compact={compact} onCreate={create} />:<p role="status">正在连接会话服务…</p>
   if(compact)return content

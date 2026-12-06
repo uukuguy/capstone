@@ -1,12 +1,14 @@
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
 import {X} from 'lucide-react'
+import AccountMenu from './AccountMenu'
+import AuthGate from './AuthGate'
 import {AppBrand,CompanionLaneSwitcher,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
-import {HttpThreadTransport} from './threadHttpTransport'
-import {readThreadAccess} from './threadAccess'
-import {currentWorkspaceName} from './workspaceName'
+import {HttpThreadTransport,ThreadTransportError,type WorkspaceRecord} from './threadHttpTransport'
+import {getAuthSession,readThreadAccess,setAuthSession,subscribeAuthSession,type AuthSessionInfo,type AuthUser} from './threadAccess'
+import {currentWorkspaceName,LAST_WORKSPACE_KEY,switchWorkspaceLocation} from './workspaceName'
 import {useSessionCatalog,mergeSessionPage} from './sessionCatalog'
 import {sessionManagement} from './sessionManagement'
 import {WorkspaceNavigationContext} from './workspaceNavigationContext'
@@ -33,20 +35,45 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const connectionChanged=useCallback((value:GatewayConnectionStatus|undefined)=>setGateway({threadId:currentId,value}),[currentId])
   const dragging=useRef(false),shell=useRef<HTMLDivElement>(null)
   const [transport,setTransport]=useState<HttpThreadTransport>()
+  const [auth,setAuth]=useState<AuthSessionInfo>(()=>getAuthSession())
+  const [accessReady,setAccessReady]=useState(false)
+  const [activeWorkspace,setActiveWorkspace]=useState<WorkspaceRecord|undefined>(undefined)
+  const [workspaceRoleLoaded,setWorkspaceRoleLoaded]=useState(false)
+  const [forbidden,setForbidden]=useState(false)
   const [sessions,setSessions]=useSessionCatalog(namespace)
   const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false)
   const refreshCatalog=useCallback(()=>setRevision(value=>value+1),[])
   const origin=import.meta.env.VITE_API_ORIGIN||'',workspace=currentWorkspaceName()
   useEffect(()=>{
+    const unsub=subscribeAuthSession(()=>setAuth(getAuthSession()))
+    const onExpired=()=>{
+      const prev=getAuthSession()
+      setAuthSession({...prev,authenticated:false,user:null})
+      setTransport(undefined)
+    }
+    window.addEventListener('capstone-auth-expired',onExpired)
+    return()=>{unsub();window.removeEventListener('capstone-auth-expired',onExpired)}
+  },[])
+  useEffect(()=>{
     const controller=new AbortController()
+    setForbidden(false)
+    setWorkspaceRoleLoaded(false)
     void readThreadAccess(origin,controller.signal).then(access=>{
       if(controller.signal.aborted)return
+      setAccessReady(true)
+      const session=getAuthSession()
+      setAuth(session)
+      if(access==='account'){
+        if(!session.authenticated){setTransport(undefined);return}
+        setTransport(new HttpThreadTransport(origin,'',fetch,'/api/v1/threads','2',workspace))
+        return
+      }
       const token=access==='open'?'':sessionStorage.getItem('capstone.thread.operatorToken')||''
       if(access==='operator'&&!token)return
       setTransport(new HttpThreadTransport(origin,token,fetch,'/api/v1/threads','2',workspace))
     }).catch(()=>{if(!controller.signal.aborted)setError(true)})
     return()=>controller.abort()
-  },[origin,namespace,workspace])
+  },[origin,namespace,workspace,auth.mode,auth.authenticated])
   useEffect(()=>{
     const refresh=()=>setRevision(value=>value+1)
     const reveal=()=>{if(document.visibilityState==='visible')refresh()}
@@ -60,8 +87,13 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     if(!transport)return
     const controller=new AbortController()
     void transport.listThreads(false,undefined,controller.signal).then(page=>{
-      if(!controller.signal.aborted){setSessions(previous=>mergeSessionPage(previous,page));setError(false)}
-    }).catch(()=>{if(!controller.signal.aborted)setError(true)})
+      if(!controller.signal.aborted){setSessions(previous=>mergeSessionPage(previous,page));setError(false);setForbidden(false)}
+    }).catch(cause=>{
+      if(!controller.signal.aborted){
+        if(cause instanceof ThreadTransportError&&cause.status===403)setForbidden(true)
+        else setError(true)
+      }
+    })
     return()=>controller.abort()
     // Selection is deliberately not a catalog invalidation.
   },[transport,revision])
@@ -75,23 +107,56 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     window.addEventListener('keydown',onShortcut)
     return()=>window.removeEventListener('keydown',onShortcut)
   },[])
+  const handleAuthenticated=useCallback((user:AuthUser)=>{
+    const current=getAuthSession()
+    setAuthSession({...current,mode:'account',authenticated:true,bootstrapRequired:false,user})
+    const preferred=user.default_workspace||user.personal_workspace
+    if(preferred&&(workspace==='enterprise'||(workspace.startsWith('personal-')&&workspace!==user.personal_workspace))){
+      switchWorkspaceLocation(preferred)
+    }else{
+      window.dispatchEvent(new Event('capstone-thread-access-changed'))
+    }
+  },[workspace])
+  const handleLoggedOut=useCallback(()=>{
+    try{localStorage.removeItem(LAST_WORKSPACE_KEY)}catch{/* Keep logout non-fatal. */}
+    const current=getAuthSession()
+    setAuthSession({...current,authenticated:false,user:null})
+    setTransport(undefined)
+    if(typeof window!=='undefined'){
+      window.history.replaceState({},'','/')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
+  },[])
+  const handleActiveWorkspaceChange=useCallback((item:WorkspaceRecord|undefined)=>{
+    setActiveWorkspace(item)
+    setWorkspaceRoleLoaded(true)
+  },[])
+  const roleReady=auth.mode!=='account'||workspaceRoleLoaded
   const actions=useMemo(()=>transport?sessionManagement(transport,()=>setRevision(value=>value+1)):undefined,[transport])
   const changeOpen=(value:boolean)=>{setOpen(value);try{localStorage.setItem(`${layoutStorage}.navigation-open`,String(value))}catch{/* Keep live state. */}}
   const resize=(value:number)=>{const next=Math.round(Math.max(180,Math.min(360,value)));setWidth(next);try{localStorage.setItem(`${layoutStorage}.navigation-width`,String(next))}catch{/* Keep live width. */}}
   const close=()=>{changeOpen(false);toggleRef.current?.focus({preventScroll:true})}
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open)}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,activeWorkspace?.my_role,roleReady,auth.user])
+  if(accessReady&&auth.mode==='account'&&!auth.authenticated){
+    return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
+  }
+  const recoveryTarget=auth.user?.default_workspace||auth.user?.personal_workspace||'enterprise'
   return <WorkspaceNavigationContext.Provider value={context}>
     <div ref={shell} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`} as CSSProperties}>
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
-        <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace}/></div>
+        <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
           <SessionNewPopover onCreated={navigateSession}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
           <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
         </nav>
-        <footer className="workspace-navfoot"><div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div><div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></div></footer>
+        <footer className="workspace-navfoot">
+          {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
+          <div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div>
+          <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></div>
+        </footer>
       </aside>
       <WorkspaceQuickPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} sessions={sessions?.threads??[]} currentId={currentId}/>
       {open&&<div className="workspace-navigation-separator" role="separator" aria-label="调整会话栏宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={180} aria-valuemax={360} aria-valuenow={width}
@@ -99,7 +164,15 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();dragging.current=true;event.currentTarget.setPointerCapture?.(event.pointerId)}}
         onPointerMove={event=>{if(dragging.current)resize(event.clientX-(shell.current?.getBoundingClientRect().left??0))}}
         onPointerUp={event=>{dragging.current=false;event.currentTarget.releasePointerCapture?.(event.pointerId)}} onPointerCancel={()=>{dragging.current=false}}/>}
-      <div className="workspace-route-content">{children}</div>
+      <div className="workspace-route-content">
+        {forbidden ? (
+          <section className="workspace-forbidden-recovery" role="alert">
+            <h2>无法访问当前工作空间</h2>
+            <p>您没有权限访问工作空间「{workspace}」。</p>
+            <button type="button" onClick={()=>switchWorkspaceLocation(recoveryTarget)}>进入我的默认空间</button>
+          </section>
+        ) : children}
+      </div>
     </div>
   </WorkspaceNavigationContext.Provider>
 }

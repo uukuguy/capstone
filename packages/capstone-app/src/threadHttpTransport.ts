@@ -28,6 +28,10 @@ import {currentWorkspaceName,normalizeWorkspaceName} from './workspaceName'
 import {parseControlGoal,parseControlGoals,type ControlCommand,type ControlGoalCreate} from './controlGoals'
 import {parseMission,type MissionCreate} from './missions'
 import {parseControlEvents} from './controlEvents'
+import {isAccountAuthMode} from './threadAccess'
+
+export type WorkspaceVisibility = 'private' | 'shared'
+export type WorkspaceMemberRole = 'owner' | 'editor' | 'viewer'
 
 export type WorkspaceRecord = {
   name: string
@@ -35,9 +39,30 @@ export type WorkspaceRecord = {
   description: string
   is_default: boolean
   archived: boolean
+  visibility?: WorkspaceVisibility
+  owner_user_id?: string | null
+  is_personal?: boolean
+  my_role?: WorkspaceMemberRole
+  member_count?: number
   thread_count: number
   created_at: string
   updated_at: string
+}
+export type WorkspaceMemberRecord = {
+  workspace_name: string
+  user_id: string
+  username: string | null
+  display_name: string | null
+  role: WorkspaceMemberRole
+  added_by: string | null
+  created_at: string
+  updated_at: string
+}
+export type WorkspaceMemberCandidate = {
+  user_id: string
+  username: string
+  display_name: string
+  role: 'admin' | 'member'
 }
 export type WorkspaceListResponse = {
   schema: 'capstone-workspaces/1'
@@ -82,11 +107,19 @@ export function isProtocolUpgradeRequired(error: unknown): boolean {
 }
 
 function responseError(status: number, body?: unknown): ThreadTransportError|CapacityError {
+  if(status===401&&isAccountAuthMode()&&typeof window!=='undefined'){
+    window.dispatchEvent(new CustomEvent('capstone-auth-expired'))
+  }
   const capacity=parseCapacityFailure(body&&typeof body==='object'&&'detail' in body?body.detail:undefined)
   if(capacity)return new CapacityError('服务端容量限制已触发。',capacity.dimension as CapacityKey,capacity.limit,capacity.actual,capacity.location||capacity.phase||'transport.response',{mode:capacity.mode||'normal',source:capacity.source||'application_capacity'})
+  const record=body&&typeof body==='object'?(body as Record<string,unknown>):null
+  const detail=record&&record.detail&&typeof record.detail==='object'?(record.detail as Record<string,unknown>):null
+  const msg=typeof record?.message==='string'&&record.message
+    ? record.message
+    : (typeof detail?.message==='string'&&detail.message ? detail.message : '')
   return new ThreadTransportError(status, versionError(body)
     ? '应用与会话协议版本不兼容，请更新应用后重新打开会话。'
-    : `Thread 服务请求失败（${status}）。`, body)
+    : (msg || `Thread 服务请求失败（${status}）。`), body)
 }
 
 async function checkResponseVersion(response: Response, requestedVersion = THREAD_VERSION): Promise<void> {
@@ -268,12 +301,12 @@ export class HttpThreadTransport implements ThreadTransport {
     if(!value||value.schema!=='capstone-workspaces/1'||!Array.isArray(value.workspaces))throw new Error('工作空间列表无效')
     return value
   }
-  async createWorkspace(input:{name:string;display_name?:string;description?:string}):Promise<WorkspaceRecord>{
+  async createWorkspace(input:{name:string;display_name?:string;description?:string;visibility?:WorkspaceVisibility}):Promise<WorkspaceRecord>{
     const value=await this.gatewayOperation('/api/v1/workspaces',{method:'POST',body:JSON.stringify(input)},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('创建工作空间返回无效')
     return value.workspace
   }
-  async updateWorkspace(name:string,patch:{display_name?:string;description?:string;archived?:boolean}):Promise<WorkspaceRecord>{
+  async updateWorkspace(name:string,patch:{display_name?:string;description?:string;archived?:boolean;visibility?:WorkspaceVisibility}):Promise<WorkspaceRecord>{
     const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}`,{method:'PATCH',body:JSON.stringify(patch)},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('更新工作空间返回无效')
     return value.workspace
@@ -282,6 +315,25 @@ export class HttpThreadTransport implements ThreadTransport {
     const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/set-default`,{method:'POST',body:'{}'},false) as {schema?:string;workspace?:WorkspaceRecord}
     if(!value||value.schema!=='capstone-workspace/1'||!value.workspace)throw new Error('设置默认工作空间返回无效')
     return value.workspace
+  }
+  async listWorkspaceMembers(name:string,signal?:AbortSignal):Promise<WorkspaceMemberRecord[]>{
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/members`,signal?{signal}:{},false) as {schema?:string;members?:WorkspaceMemberRecord[]}
+    if(!value||value.schema!=='capstone-workspace-members/1'||!Array.isArray(value.members))throw new Error('工作空间成员列表无效')
+    return value.members
+  }
+  async listMemberCandidates(name:string,query='',signal?:AbortSignal):Promise<WorkspaceMemberCandidate[]>{
+    const qs=query.trim()?`?q=${encodeURIComponent(query.trim())}`:''
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/member-candidates${qs}`,signal?{signal}:{},false) as {schema?:string;candidates?:WorkspaceMemberCandidate[]}
+    if(!value||value.schema!=='capstone-workspace-member-candidates/1'||!Array.isArray(value.candidates))throw new Error('候选成员列表无效')
+    return value.candidates
+  }
+  async upsertWorkspaceMember(name:string,userId:string,role:WorkspaceMemberRole):Promise<WorkspaceMemberRecord>{
+    const value=await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/members/${encodeURIComponent(userId)}`,{method:'PUT',body:JSON.stringify({role})},false) as {schema?:string;member?:WorkspaceMemberRecord}
+    if(!value||value.schema!=='capstone-workspace-member/1'||!value.member)throw new Error('更新成员角色返回无效')
+    return value.member
+  }
+  async removeWorkspaceMember(name:string,userId:string):Promise<void>{
+    await this.gatewayOperation(`/api/v1/workspaces/${encodeURIComponent(name)}/members/${encodeURIComponent(userId)}`,{method:'DELETE'},false)
   }
 
   constructor(
@@ -485,13 +537,21 @@ export class HttpThreadTransport implements ThreadTransport {
   async readManagedResourceOperation(requestId:string){return this.managedResourceRequest(`/api/v1/managed-resources/operations/${encodeURIComponent(requestId)}`)}
   async manageResource(operation:string,document:Record<string,unknown>){return this.managedResourceRequest(`/api/v1/managed-resources/operations/${encodeURIComponent(operation)}`,{method:'POST',body:JSON.stringify(document)})}
 
+  private get requestCredentials(): RequestCredentials {
+    return isAccountAuthMode() ? 'include' : 'omit'
+  }
+  private get csrfHeaders(): Record<string, string> {
+    return isAccountAuthMode() ? { 'X-Capstone-CSRF': '1' } : {}
+  }
+
   private async request(path: string, init: RequestInit = {}, maximumBytes=applicationCapacity('event_page_bytes'),capacityKey:CapacityKey='event_page_bytes',threadVersion=true): Promise<unknown> {
     if(typeof init.body==='string')assertCapacity(new TextEncoder().encode(init.body).byteLength,'command_bytes')
     const response = await fetchWithReadRetry(this.base + path, {
       ...init,
-      credentials: 'omit', cache: 'no-store',
+      credentials: this.requestCredentials, cache: 'no-store',
       headers: {
         ...this.workspaceHeaders,
+        ...this.csrfHeaders,
         ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         ...(init.body ? { 'Content-Type': 'application/json' } : {}),
         ...init.headers,
@@ -516,8 +576,8 @@ export class HttpThreadTransport implements ThreadTransport {
 
   private async streamRequest(path: string, signal?: AbortSignal, method?: 'GET' | 'POST'): Promise<Response> {
     const response = await fetchWithReadRetry(this.base + path, {
-      signal, method, credentials: 'omit', cache: 'no-store',
-      headers: { ...this.workspaceHeaders, ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      signal, method, credentials: this.requestCredentials, cache: 'no-store',
+      headers: { ...this.workspaceHeaders, ...this.csrfHeaders, ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         ...(this.versionAdvertised || this.protocolVersion === '2' ? { [THREAD_VERSION_HEADER]: this.protocolVersion } : {}) },
     }, this.fetcher)
     await this.checkWorkspace(response)
@@ -709,8 +769,8 @@ export class HttpThreadTransport implements ThreadTransport {
       const {entry}=await this.readProductMetadata(ref,signal)
       if(entry.byte_size===null)throw new Error('文件大小缺失')
       assertCapacity(entry.byte_size,'product_bytes','product.resolve.bytes')
-      const response=await this.fetcher(this.base+path,{signal,method:'POST',body:JSON.stringify({ref}),credentials:'omit',cache:'no-store',
-        headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),
+      const response=await this.fetcher(this.base+path,{signal,method:'POST',body:JSON.stringify({ref}),credentials:this.requestCredentials,cache:'no-store',
+        headers:{...this.workspaceHeaders,...this.csrfHeaders,...(this.token?{Authorization:`Bearer ${this.token}`}:{}),
           'Capstone-Thread-Version':this.protocolVersion,'Content-Type':'application/json',Accept:'application/octet-stream'}})
       await this.checkWorkspace(response)
       await checkResponseVersion(response,this.protocolVersion)
@@ -731,10 +791,11 @@ export class HttpThreadTransport implements ThreadTransport {
     const response = await this.fetcher(this.base + path, {
       signal,
       method: 'POST',
-      credentials: 'omit',
+      credentials: this.requestCredentials,
       cache: 'no-store',
       headers: {
         ...this.workspaceHeaders,
+        ...this.csrfHeaders,
         ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
         [THREAD_VERSION_HEADER]: this.protocolVersion,
         'Content-Type': 'application/json',
@@ -840,14 +901,14 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   async readNativeArtifact(artifact:NativeArtifact,signal?:AbortSignal):Promise<Uint8Array> {
     const item=parseNativeArtifact(artifact,artifact.thread_id,artifact.attempt_id)
-    const response=await this.fetcher(this.base+item.download_url,{signal,credentials:'omit',cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
+    const response=await this.fetcher(this.base+item.download_url,{signal,credentials:this.requestCredentials,cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
     await this.checkWorkspace(response)
     return verifiedFileBytes(response,item.size_bytes,item.sha256)
   }
 
   async readDeliveryFile(threadId:string,artifactId:string,revision:number,size:number,digest:string,signal?:AbortSignal):Promise<Uint8Array> {
     if(!/^delivery_[a-f0-9]{32}$/.test(artifactId)||!Number.isSafeInteger(revision)||revision<1)throw new Error('交付版本无效')
-    const response=await this.fetcher(`${this.base}${this.resourcePath}/${encodeURIComponent(threadId)}/deliveries/${artifactId}/revisions/${revision}/content`,{signal,credentials:'omit',cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
+    const response=await this.fetcher(`${this.base}${this.resourcePath}/${encodeURIComponent(threadId)}/deliveries/${artifactId}/revisions/${revision}/content`,{signal,credentials:this.requestCredentials,cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
     await this.checkWorkspace(response)
     return verifiedFileBytes(response,size,digest,'delivery_file_bytes')
   }
@@ -860,7 +921,7 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/deliveries`,{method:'POST',body:JSON.stringify(request),headers:{'Idempotency-Key':String(request.idempotency_key)}})
   }
   async readDeliveryContent(threadId:string,artifactId:string,revision:number,signal?:AbortSignal):Promise<string> {
-    const response=await this.fetcher(`${this.base}${this.resourcePath}/${encodeURIComponent(threadId)}/deliveries/${encodeURIComponent(artifactId)}/revisions/${revision}/content`,{signal,credentials:'omit',cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
+    const response=await this.fetcher(`${this.base}${this.resourcePath}/${encodeURIComponent(threadId)}/deliveries/${encodeURIComponent(artifactId)}/revisions/${revision}/content`,{signal,credentials:this.requestCredentials,cache:'no-store',headers:{...this.workspaceHeaders,...(this.token?{Authorization:`Bearer ${this.token}`} : {}),'Capstone-Thread-Version':this.protocolVersion}})
     if(!response.ok)throw new Error('交付文件暂时无法读取')
     await this.checkWorkspace(response)
     const content=await boundedResponseText(response,'delivery_file_bytes')

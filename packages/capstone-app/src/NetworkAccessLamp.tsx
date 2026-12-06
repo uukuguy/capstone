@@ -1,5 +1,6 @@
 import {applicationCapacity} from './applicationCapacity'
 import { useEffect, useRef, useState } from 'react'
+import {isAccountAuthMode} from './threadAccess'
 import './networkAccessLamp.css'
 
 export default function NetworkAccessLamp({fetcher=fetch}: {fetcher?:typeof fetch}) {
@@ -14,9 +15,10 @@ export default function NetworkAccessLamp({fetcher=fetch}: {fetcher?:typeof fetc
   async function request(next?:boolean) {
     let token=''
     try { token=sessionStorage.getItem('capstone.thread.operatorToken') || '' } catch { /* Open workbench. */ }
+    const accountMode=isAccountAuthMode()
     const response=await fetcher(`${import.meta.env.VITE_API_ORIGIN || ''}/api/v1/network-policy`,{
-      method:next===undefined?'GET':'POST',credentials:'omit',cache:'no-store',
-      headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(next===undefined?{}:{'Content-Type':'application/json'})},
+      method:next===undefined?'GET':'POST',credentials:accountMode?'include':'omit',cache:'no-store',
+      headers:{...(token?{Authorization:`Bearer ${token}`} : {}),...(next===undefined?{}:{'Content-Type':'application/json',...(accountMode?{'X-Capstone-CSRF':'1'}:{})})},
       ...(next===undefined?{}:{body:JSON.stringify({external_access:next})}),
       signal:AbortSignal.timeout(applicationCapacity('ui_network_status_timeout_ms')),
     })

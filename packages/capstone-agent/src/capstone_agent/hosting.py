@@ -41,6 +41,14 @@ class HostSettings:
     execution_lane: str = "default"
     executor_node_id: str | None = None
     companion_lanes: tuple[dict[str, str], ...] = ()
+    auth_mode: str | None = None
+    auth_bootstrap_secret: str | None = None
+    auth_cookie_secure: bool = False
+    auth_session_ttl_seconds: int = 7 * 24 * 3600
+    sso_trusted_proxy: bool = False
+    sso_user_header: str = "X-Forwarded-User"
+    sso_display_name_header: str = "X-Forwarded-Display-Name"
+    sso_proxy_secret: str | None = None
 
 
 def _origin(value: str) -> bool:
@@ -157,6 +165,26 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
         companion_lanes = tuple(validated_companions)
     if port < 1 or port > 65535 or bind_host not in {"0.0.0.0", "127.0.0.1", "::"}:
         raise ValueError("server bind is invalid")
+    auth_mode_raw = (environment.get("CAPSTONE_AUTH_MODE") or "").strip().lower()
+    auth_mode = auth_mode_raw or None
+    if auth_mode is not None and auth_mode not in {"open", "operator", "account"}:
+        raise ValueError("CAPSTONE_AUTH_MODE is invalid")
+    auth_bootstrap_secret = environment.get("CAPSTONE_AUTH_BOOTSTRAP_SECRET") or None
+    auth_cookie_secure_raw = environment.get("CAPSTONE_AUTH_COOKIE_SECURE", "false").lower()
+    if auth_cookie_secure_raw not in {"true", "false"}:
+        raise ValueError("CAPSTONE_AUTH_COOKIE_SECURE is invalid")
+    try:
+        auth_session_ttl_seconds = int(environment.get("CAPSTONE_AUTH_SESSION_TTL_SECONDS", str(7 * 24 * 3600)))
+    except ValueError:
+        raise ValueError("CAPSTONE_AUTH_SESSION_TTL_SECONDS is invalid") from None
+    if not 300 <= auth_session_ttl_seconds <= 30 * 86400:
+        raise ValueError("CAPSTONE_AUTH_SESSION_TTL_SECONDS is invalid")
+    sso_trusted_raw = environment.get("CAPSTONE_SSO_TRUSTED_PROXY", "false").lower()
+    if sso_trusted_raw not in {"true", "false"}:
+        raise ValueError("CAPSTONE_SSO_TRUSTED_PROXY is invalid")
+    sso_user_header = (environment.get("CAPSTONE_SSO_USER_HEADER") or "X-Forwarded-User").strip()
+    sso_display_name_header = (environment.get("CAPSTONE_SSO_DISPLAY_NAME_HEADER") or "X-Forwarded-Display-Name").strip()
+    sso_proxy_secret = environment.get("CAPSTONE_SSO_PROXY_SECRET") or None
     default_runs = Path(__file__).resolve().parents[4] / "runs" / "capstone-agent"
     runs_root = Path(environment.get("CAPSTONE_RUNS_ROOT", str(default_runs)))
     return HostSettings(database_url, token, hosts, origins, backend, bucket,
@@ -164,7 +192,11 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
                         session_idle_seconds, worker_max_sessions, worker_wake_url,
                         thread_family, public_provider, public_model,
                         thread_access_setting == "true",
-                        execution_lane, executor_node_id, companion_lanes)
+                        execution_lane, executor_node_id, companion_lanes,
+                        auth_mode, auth_bootstrap_secret,
+                        auth_cookie_secure_raw == "true", auth_session_ttl_seconds,
+                        sso_trusted_raw == "true", sso_user_header,
+                        sso_display_name_header, sso_proxy_secret)
 
 
 def build_artifacts(settings: HostSettings, ledger: Ledger) -> ArtifactService:

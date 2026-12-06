@@ -6,9 +6,11 @@ import App from './App'
 import { threadUiFixture } from './threadUiFixtures'
 import {navigateSession} from './sessionNavigationState'
 import {setMemorySessionLimit} from './workspaceSessionCache'
+import {resetAuthSession} from './threadAccess'
 
 afterEach(() => {
   cleanup()
+  resetAuthSession()
   window.history.replaceState({}, '', '/')
   sessionStorage.removeItem('capstone.thread.operatorToken')
   localStorage.clear()
@@ -418,5 +420,77 @@ describe('ThreadLiveEntry', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('enterprise'))
     expect(new URLSearchParams(window.location.search).get('thread')).toBe('thr_v2_only')
     await waitFor(() => expect(screen.queryByText('应用与会话协议版本不兼容，请更新应用后重新打开会话。')).toBeNull())
+  })
+
+  it('renders AuthGate when unauthenticated in account mode and recovers on 403', async () => {
+    const bob = {
+      user_id: 'usr_bob',
+      username: 'bob',
+      display_name: 'Bob',
+      role: 'member' as const,
+      auth_provider: 'local',
+      personal_workspace: 'personal-bob',
+      default_workspace: 'personal-bob',
+    }
+    let authed = false
+    const fetcher = vi.fn(async (url: string | URL) => {
+      const path = String(url)
+      if (path.endsWith('/thread-access')) {
+        return new Response(JSON.stringify({
+          schema: 'capstone-thread-access/1',
+          mode: 'account',
+          authenticated: authed,
+          bootstrap_required: false,
+          auth_providers: ['local'],
+          user: authed ? bob : null,
+        }))
+      }
+      if (path.endsWith('/auth/login')) {
+        authed = true
+        return new Response(JSON.stringify({ schema: 'capstone-auth-session/1', authenticated: true, user: bob }), { status: 200 })
+      }
+      if (path.startsWith('/api/v1/workspaces')) {
+        return new Response(JSON.stringify({
+          schema: 'capstone-workspaces/1',
+          default_workspace: 'enterprise',
+          workspaces: [{
+            name: 'personal-bob',
+            display_name: 'Bob 的空间',
+            description: '',
+            is_default: false,
+            archived: false,
+            is_personal: true,
+            visibility: 'private',
+            my_role: 'owner',
+            thread_count: 0,
+            created_at: '2026-12-06T00:00:00Z',
+            updated_at: '2026-12-06T00:00:00Z',
+          }],
+        }))
+      }
+      if (path.includes('/threads?')) {
+        return new Response(JSON.stringify({ detail: { error: 'workspace_forbidden', message: '无权访问' } }), { status: 403 })
+      }
+      return new Response('{}', { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    window.history.replaceState({}, '', '/?workspace=personal-alice&thread=new')
+
+    render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
+
+    expect(await screen.findByRole('heading', { name: '登录工作台' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'bob' } })
+    fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'BobPass123!' } })
+    fireEvent.click(screen.getByRole('button', { name: '登录' }))
+
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('workspace')).toBe('personal-bob'))
+
+    // Simulate landing directly on a forbidden workspace while already authenticated
+    cleanup()
+    window.history.replaceState({}, '', '/?workspace=team-secret&thread=new')
+    render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
+    expect(await screen.findByRole('heading', { name: '无法访问当前工作空间' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '进入我的默认空间' }))
+    expect(new URLSearchParams(window.location.search).get('workspace')).toBe('personal-bob')
   })
 })

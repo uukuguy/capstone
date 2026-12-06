@@ -85,6 +85,30 @@
 .thread-debug-result .capstone-chat-markdown > :first-child { margin-top: 0; }
 .thread-debug-result .capstone-chat-markdown > :last-child { margin-bottom: 0; }
 .thread-task-strip:empty { display: none; }
+.workspace-forbidden-recovery {
+  display: grid;
+  gap: 12px;
+  max-width: 440px;
+  margin: 72px auto;
+  padding: 24px 28px;
+  border: 1px solid #d6dcd0;
+  border-radius: 12px;
+  background: #fffef9;
+  color: #1f332b;
+}
+.workspace-forbidden-recovery h2 { margin: 0; font-size: 18px; }
+.workspace-forbidden-recovery p { margin: 0; font-size: 13.5px; color: #55645c; }
+.workspace-forbidden-recovery button {
+  justify-self: start;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: #245b47;
+  color: #fffef9;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
 @media (pointer: coarse) { .workspace-navigation-gateway { height: 44px; } }
 @media (max-width: 760px) {
   .workspace-route-frame.is-navigation-open > .workspace-route-content { grid-column: 1; }

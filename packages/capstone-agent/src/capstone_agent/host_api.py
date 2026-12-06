@@ -82,12 +82,28 @@ def create_host_app(
     gateway_map_store=None,
     gateway_registry_store=None,
     workspace_store=None,
+    auth_mode: str | None = None,
+    user_auth_store=None,
+    auth_bootstrap_secret: str | None = None,
+    auth_cookie_secure: bool = False,
+    auth_session_ttl_seconds: int = 7 * 24 * 3600,
+    sso_trusted_proxy: bool = False,
+    sso_user_header: str = "X-Forwarded-User",
+    sso_display_name_header: str = "X-Forwarded-Display-Name",
+    sso_proxy_secret: str | None = None,
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
         initialize_capacity(capacity_profile)
     if len(operator_token) < 8 or not allowed_hosts or not allowed_origins:
         raise ValueError("host access configuration is invalid")
+    effective_auth_mode = (
+        auth_mode.strip().lower()
+        if isinstance(auth_mode, str) and auth_mode.strip()
+        else ("open" if thread_open_access else "operator")
+    )
+    if effective_auth_mode not in {"open", "operator", "account"}:
+        raise ValueError("auth_mode must be open, operator, or account")
     if thread_application is not None:
         if thread_creator is not None:
             raise ValueError("thread_application cannot be combined with thread_creator")
@@ -161,7 +177,7 @@ def create_host_app(
                   openapi_url=None, lifespan=lifespan)
 
     resolved_workspace_store = workspace_store
-    if resolved_workspace_store is None and thread_service is not None:
+    if resolved_workspace_store is None and (thread_service is not None or effective_auth_mode == "account"):
         thread_dsn_early = getattr(thread_service, 'dsn', None)
         if isinstance(thread_dsn_early, str) and thread_dsn_early:
             from .workspace_registry import PostgresWorkspaceStore
@@ -170,6 +186,61 @@ def create_host_app(
         else:
             from .workspace_registry import InMemoryWorkspaceStore
             resolved_workspace_store = InMemoryWorkspaceStore()
+
+    resolved_user_auth_store = user_auth_store
+    if resolved_user_auth_store is None and effective_auth_mode == "account":
+        thread_dsn_early = getattr(thread_service, 'dsn', None)
+        if isinstance(thread_dsn_early, str) and thread_dsn_early:
+            from .user_auth_store import PostgresUserAuthStore
+            resolved_user_auth_store = PostgresUserAuthStore(
+                thread_dsn_early,
+                session_ttl_seconds=auth_session_ttl_seconds,
+            )
+            resolved_user_auth_store.initialize()
+        else:
+            from .user_auth_store import InMemoryUserAuthStore
+            resolved_user_auth_store = InMemoryUserAuthStore(
+                session_ttl_seconds=auth_session_ttl_seconds,
+            )
+
+    identity_providers = []
+    if resolved_user_auth_store is not None:
+        from .auth_providers import LocalPasswordProvider, ProxyHeaderIdentityProvider
+        identity_providers.append(LocalPasswordProvider(resolved_user_auth_store))
+        if sso_trusted_proxy and sso_proxy_secret:
+            identity_providers.append(
+                ProxyHeaderIdentityProvider(
+                    resolved_user_auth_store,
+                    user_header=sso_user_header,
+                    display_name_header=sso_display_name_header,
+                    proxy_secret=sso_proxy_secret,
+                )
+            )
+    advertised_auth_providers = [provider.provider_id for provider in identity_providers]
+
+    def resolve_request_principal(request: Request):
+        if effective_auth_mode != "account" or resolved_user_auth_store is None or resolved_workspace_store is None:
+            return None
+        from .user_auth_http import build_principal_from_account
+        for provider in identity_providers:
+            account, via_cookie = provider.authenticate_request(request)
+            if account is not None:
+                principal = build_principal_from_account(
+                    account,
+                    workspace_store=resolved_workspace_store,
+                    fallback_default_workspace=resolved_workspace_store.default_workspace_name(),
+                )
+                return principal if via_cookie else type(principal)(
+                    user_id=principal.user_id,
+                    username=principal.username,
+                    display_name=principal.display_name,
+                    role=principal.role,
+                    auth_provider=principal.auth_provider,
+                    personal_workspace=principal.personal_workspace,
+                    default_workspace=principal.default_workspace,
+                    via_cookie=False,
+                )
+        return None
     @app.exception_handler(CapacityExceeded)
     async def capacity_error(_request, error):
         return JSONResponse(status_code=413, content={'detail': error.to_document()})
@@ -180,6 +251,7 @@ def create_host_app(
     @app.middleware("http")
     async def access(request: Request, call_next):
         request.state.public_demo = False
+        request.state.principal = None
         thread_resource = (request.url.path == '/api/v1/threads'
                            or request.url.path.startswith('/api/v1/threads/'))
         control_resource = request.url.path.startswith(('/api/v1/control/', '/api/v1/agent/delegations'))
@@ -202,7 +274,17 @@ def create_host_app(
             return JSONResponse({"error": "invalid_origin"}, status_code=403)
         if request.method == "OPTIONS" and origin is not None:
             response = Response(status_code=204)
-        elif request.url.path in {"/api/v1/deployment-version", "/health/ready", "/api/v1/runtime-capacity", "/api/v1/thread-access", "/api/v1/workbench-preparation"} or (
+        elif request.url.path in {
+            "/api/v1/deployment-version",
+            "/health/ready",
+            "/api/v1/runtime-capacity",
+            "/api/v1/thread-access",
+            "/api/v1/workbench-preparation",
+            "/api/v1/auth/me",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/bootstrap",
+        } or (
             public_demo and request.url.path == "/api/v1/demo-credential"
         ):
             response = await call_next(request)
@@ -216,30 +298,79 @@ def create_host_app(
             path = request.url.path
             case_session = path == '/api/v1/sessions' or path.startswith('/api/v1/sessions/')
             demo_resource = case_session or path == '/api/v1/catalog' or path.startswith('/api/v1/cases/')
+            principal = None
+            if effective_auth_mode == "account" and not authorized and not demo_authorized and not case_session:
+                principal = await run_in_threadpool(resolve_request_principal, request)
             open_workspace = (
-                thread_open_access and not supplied and not case_session
+                effective_auth_mode == "open" and not supplied and not case_session
                 and path != '/api/v1/validation/m11'
                 and not path.startswith('/api/v1/internal/')
             )
             if demo_authorized and not demo_resource:
                 response = JSONResponse({"detail": "not found"}, status_code=404)
-            elif not authorized and not demo_authorized and not open_workspace:
+            elif not authorized and not demo_authorized and not open_workspace and principal is None:
                 response = JSONResponse({"error": "unauthorized"}, status_code=401)
+            elif (
+                principal is not None
+                and principal.via_cookie
+                and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and not (
+                    request.headers.get("x-capstone-csrf") == "1"
+                    or "capstone-thread-version" in request.headers
+                    or "application/json" in (request.headers.get("content-type") or "").lower()
+                )
+            ):
+                response = JSONResponse({"error": "csrf_check_failed"}, status_code=403)
             else:
                 request.state.public_demo = demo_authorized
-                request.state.product_actor = 'operator:authenticated' if authorized else 'workspace:open'
+                request.state.principal = principal
+                request.state.product_actor = (
+                    'operator:authenticated'
+                    if authorized
+                    else (f'user:{principal.user_id}' if principal is not None else 'workspace:open')
+                )
                 scope_error = None
                 try:
                     request.state.workspace_name = workspace_header(request.headers.get(WORKSPACE_HEADER))
-                    # Check every Thread child route before version probing or
-                    # parsing a body, including streaming and file endpoints.
-                    parts = request.url.path.split('/')
-                    if thread_resource and not demo_authorized and len(parts) >= 5 and parts[4] and thread_service is not None:
-                        await run_in_threadpool(thread_service.require_workspace, parts[4], request.state.workspace_name)
-                except ThreadNotFound:
-                    scope_error = JSONResponse({'detail': 'thread not found'}, status_code=404)
                 except ValueError:
                     scope_error = JSONResponse({'error': 'invalid_workspace'}, status_code=422)
+                if scope_error is None and principal is not None and resolved_workspace_store is not None:
+                    workspace_scoped = (
+                        thread_resource
+                        or control_resource
+                        or grid_source_resource
+                        or path == '/api/v1/thread-catalog'
+                        or path == '/api/v1/workspace/connections'
+                        or path.startswith('/api/v1/workspace/session-pins')
+                        or path.startswith('/api/v1/workspace/gateways')
+                        or path.startswith('/api/v1/managed-resources')
+                    )
+                    if workspace_scoped:
+                        ws_role = await run_in_threadpool(
+                            resolved_workspace_store.resolve_user_role,
+                            request.state.workspace_name,
+                            principal.user_id,
+                            is_admin=principal.role == 'admin',
+                        )
+                        if ws_role is None:
+                            scope_error = JSONResponse(
+                                {'error': 'workspace_forbidden', 'message': '您无权访问此工作空间。'},
+                                status_code=403,
+                            )
+                        elif ws_role == 'viewer' and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+                            scope_error = JSONResponse(
+                                {'error': 'workspace_read_only', 'message': '当前工作空间为只读权限，无法执行修改操作。'},
+                                status_code=403,
+                            )
+                if scope_error is None:
+                    try:
+                        # Check every Thread child route after RBAC authorization so
+                        # unauthorized callers cannot probe thread existence.
+                        parts = request.url.path.split('/')
+                        if thread_resource and not demo_authorized and len(parts) >= 5 and parts[4] and thread_service is not None:
+                            await run_in_threadpool(thread_service.require_workspace, parts[4], request.state.workspace_name)
+                    except ThreadNotFound:
+                        scope_error = JSONResponse({'detail': 'thread not found'}, status_code=404)
                 if scope_error is not None:
                     response = scope_error
                 elif versioned_resource and not demo_authorized and thread_version not in {'1', '2'}:
@@ -270,9 +401,11 @@ def create_host_app(
         if origin is not None:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers.append("Vary", "Origin")
+            if effective_auth_mode == "account" or request.url.path == "/api/v1/thread-access":
+                response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response.headers["Access-Control-Allow-Headers"] = (
-                "Authorization, Content-Type, Idempotency-Key, Capstone-Thread-Version, Capstone-Workspace"
+                "Authorization, Content-Type, Idempotency-Key, Capstone-Thread-Version, Capstone-Workspace, X-Capstone-CSRF"
             )
             if versioned_resource:
                 response.headers['Access-Control-Expose-Headers'] = 'Capstone-Thread-Version, Capstone-Workspace'
@@ -321,15 +454,49 @@ def create_host_app(
         return current_capacity().to_document()
 
     @app.get("/api/v1/thread-access")
-    def get_thread_access():
+    def get_thread_access(request: Request):
         health_ready()
-        return {"schema": "capstone-thread-access/1",
-                "mode": "open" if thread_open_access else "operator",
-                "execution_lane": execution_lane,
-                "companion_lanes": [dict(entry) for entry in companion_lanes],
-                "default_workspace": (resolved_workspace_store.default_workspace_name()
-                                      if resolved_workspace_store is not None else DEFAULT_WORKSPACE),
-                "capacity": current_capacity().to_document()}
+        principal = resolve_request_principal(request)
+        bootstrap_required = (
+            effective_auth_mode == "account"
+            and resolved_user_auth_store is not None
+            and not resolved_user_auth_store.has_any_accounts()
+        )
+        default_ws = (
+            principal.default_workspace
+            if principal is not None
+            else (
+                resolved_workspace_store.default_workspace_name()
+                if resolved_workspace_store is not None
+                else DEFAULT_WORKSPACE
+            )
+        )
+        return {
+            "schema": "capstone-thread-access/1",
+            "mode": effective_auth_mode,
+            "authenticated": principal is not None,
+            "bootstrap_required": bootstrap_required,
+            "auth_providers": advertised_auth_providers,
+            "user": principal.to_user_document() if principal is not None else None,
+            "execution_lane": execution_lane,
+            "companion_lanes": [dict(entry) for entry in companion_lanes],
+            "default_workspace": default_ws,
+            "capacity": current_capacity().to_document(),
+        }
+
+    if resolved_user_auth_store is not None and resolved_workspace_store is not None:
+        from .user_auth_http import register_user_auth_routes
+        register_user_auth_routes(
+            app,
+            auth_mode=effective_auth_mode,
+            auth_store=resolved_user_auth_store,
+            workspace_store=resolved_workspace_store,
+            operator_token=operator_token,
+            bootstrap_secret=auth_bootstrap_secret,
+            cookie_secure=auth_cookie_secure,
+            resolve_principal=resolve_request_principal,
+            auth_providers=advertised_auth_providers,
+        )
 
     @app.post("/api/v1/workbench-preparation")
     def prepare_workbench():
@@ -879,6 +1046,9 @@ def create_host_app(
 
         from .network_policy_http import register_network_policy_routes
         def can_manage_deployment_settings(request):
+            principal = getattr(request.state, 'principal', None)
+            if principal is not None:
+                return principal.role == 'admin'
             return (request.state.product_actor == 'operator:authenticated'
                     or os.environ.get('CAPSTONE_DEPLOYMENT_STAGE', 'local') == 'local')
 
@@ -889,7 +1059,12 @@ def create_host_app(
                                          authorize=require_private_thread)
         if resolved_workspace_store is not None:
             from .workspace_http import register_workspace_routes
-            register_workspace_routes(app, workspace_store=resolved_workspace_store, authorize=require_private_thread)
+            register_workspace_routes(
+                app,
+                workspace_store=resolved_workspace_store,
+                authorize=require_private_thread,
+                auth_store=resolved_user_auth_store,
+            )
         thread_dsn = getattr(thread_service, 'dsn', None)
         resolved_gateway_registry_store = gateway_registry_store
         if resolved_gateway_registry_store is None and isinstance(thread_dsn, str) and thread_dsn:

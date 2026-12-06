@@ -384,6 +384,9 @@ jobs:
           elif [ "${{ steps.scope.outputs.gate }}" = "shared-workspace-lanes" ]; then
             PYTHONPATH=. uv run --project packages/capstone-agent pytest -q \
               packages/capstone-agent/tests/test_execution_lane_isolation.py \
+              packages/capstone-agent/tests/test_user_auth_store.py \
+              packages/capstone-agent/tests/test_user_auth_http.py \
+              packages/capstone-agent/tests/test_workspace_rbac.py \
               packages/capstone-agent/tests/test_workspace_registry.py \
               packages/capstone-agent/tests/test_gateway_map_pg.py \
               packages/capstone-agent/tests/test_gateway_registry_pg.py \
@@ -411,10 +414,12 @@ jobs:
             uv run --project packages/pandapower-application pyright packages/capstone-agent/src packages/capstone-control/src
             npm run check --prefix packages/capstone-app
             npm test --prefix packages/capstone-app -- --run \
+              src/AuthGate.test.tsx src/AccountMenu.test.tsx \
               src/WorkspaceSwitcher.test.tsx src/App.threadRoute.test.tsx \
               src/GatewayStatus.test.tsx src/gatewayConnectionProtocol.test.ts \
               src/AppHeader.test.tsx src/buildEnvironment.test.ts src/workspaceName.test.ts \
-              src/ThreadLiveEntry.test.tsx src/WorkspaceSessionEntry.test.tsx
+              src/ThreadLiveEntry.test.tsx src/WorkspaceSessionEntry.test.tsx \
+              src/threadHttpTransport.test.ts src/NetworkAccessLamp.test.tsx
           else
             bash tools/test_product_references.sh
           fi
