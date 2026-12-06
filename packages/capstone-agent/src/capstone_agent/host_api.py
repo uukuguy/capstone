@@ -91,6 +91,7 @@ def create_host_app(
     sso_user_header: str = "X-Forwarded-User",
     sso_display_name_header: str = "X-Forwarded-Display-Name",
     sso_proxy_secret: str | None = None,
+    auth_seamless_workspace_users: Mapping[str, str] | None = None,
 ) -> FastAPI:
     from .application_capacity import initialize_capacity, current_capacity, limits, CapacityExceeded
     if capacity_profile is not None:
@@ -104,6 +105,11 @@ def create_host_app(
     )
     if effective_auth_mode not in {"open", "operator", "account"}:
         raise ValueError("auth_mode must be open, operator, or account")
+    seamless_map = {
+        str(k).strip(): str(v).strip().lower()
+        for k, v in (auth_seamless_workspace_users or {}).items()
+        if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip()
+    }
     if thread_application is not None:
         if thread_creator is not None:
             raise ValueError("thread_application cannot be combined with thread_creator")
@@ -284,6 +290,7 @@ def create_host_app(
             "/api/v1/auth/login",
             "/api/v1/auth/logout",
             "/api/v1/auth/bootstrap",
+            "/api/v1/auth/seamless",
         } or (
             public_demo and request.url.path == "/api/v1/demo-credential"
         ):
@@ -477,6 +484,7 @@ def create_host_app(
             "authenticated": principal is not None,
             "bootstrap_required": bootstrap_required,
             "auth_providers": advertised_auth_providers,
+            "seamless_login_available": bool(effective_auth_mode == "account" and seamless_map),
             "user": principal.to_user_document() if principal is not None else None,
             "execution_lane": execution_lane,
             "companion_lanes": [dict(entry) for entry in companion_lanes],
@@ -496,6 +504,7 @@ def create_host_app(
             cookie_secure=auth_cookie_secure,
             resolve_principal=resolve_request_principal,
             auth_providers=advertised_auth_providers,
+            seamless_workspace_users=seamless_map,
         )
 
     @app.post("/api/v1/workbench-preparation")

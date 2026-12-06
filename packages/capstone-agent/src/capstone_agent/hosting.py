@@ -49,6 +49,7 @@ class HostSettings:
     sso_user_header: str = "X-Forwarded-User"
     sso_display_name_header: str = "X-Forwarded-Display-Name"
     sso_proxy_secret: str | None = None
+    auth_seamless_workspace_users: tuple[tuple[str, str], ...] = ()
 
 
 def _origin(value: str) -> bool:
@@ -185,6 +186,30 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
     sso_user_header = (environment.get("CAPSTONE_SSO_USER_HEADER") or "X-Forwarded-User").strip()
     sso_display_name_header = (environment.get("CAPSTONE_SSO_DISPLAY_NAME_HEADER") or "X-Forwarded-Display-Name").strip()
     sso_proxy_secret = environment.get("CAPSTONE_SSO_PROXY_SECRET") or None
+    raw_seamless = (environment.get("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON") or "").strip()
+    seamless_pairs: list[tuple[str, str]] = []
+    if raw_seamless:
+        if len(raw_seamless) > 4096:
+            raise ValueError("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON is invalid")
+        try:
+            parsed_seamless = json.loads(raw_seamless)
+        except ValueError:
+            raise ValueError("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON is invalid") from None
+        if not isinstance(parsed_seamless, dict) or len(parsed_seamless) > 16:
+            raise ValueError("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON is invalid")
+        for ws_key, user_val in parsed_seamless.items():
+            if (
+                not isinstance(ws_key, str)
+                or not isinstance(user_val, str)
+                or any(ord(c) < 32 or ord(c) == 127 for c in ws_key)
+                or any(ord(c) < 32 or ord(c) == 127 for c in user_val)
+            ):
+                raise ValueError("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON is invalid")
+            ws_clean = ws_key.strip()
+            user_clean = user_val.strip().lower()
+            if not 1 <= len(ws_clean) <= 128 or not 1 <= len(user_clean) <= 64 or any(c.isspace() for c in user_clean):
+                raise ValueError("CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON is invalid")
+            seamless_pairs.append((ws_clean, user_clean))
     default_runs = Path(__file__).resolve().parents[4] / "runs" / "capstone-agent"
     runs_root = Path(environment.get("CAPSTONE_RUNS_ROOT", str(default_runs)))
     return HostSettings(database_url, token, hosts, origins, backend, bucket,
@@ -196,7 +221,8 @@ def load_host_settings(environment: Mapping[str, str]) -> HostSettings:
                         auth_mode, auth_bootstrap_secret,
                         auth_cookie_secure_raw == "true", auth_session_ttl_seconds,
                         sso_trusted_raw == "true", sso_user_header,
-                        sso_display_name_header, sso_proxy_secret)
+                        sso_display_name_header, sso_proxy_secret,
+                        tuple(seamless_pairs))
 
 
 def build_artifacts(settings: HostSettings, ledger: Ledger) -> ArtifactService:

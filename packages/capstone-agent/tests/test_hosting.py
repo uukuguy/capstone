@@ -80,6 +80,17 @@ def test_host_settings_enable_public_demo_explicitly() -> None:
         load_host_settings(env)
 
 
+def test_host_settings_parse_seamless_workspace_users() -> None:
+    env = _env()
+    assert load_host_settings(env).auth_seamless_workspace_users == ()
+    env["CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON"] = '{"空间-f5643e66": "Sanqu_User"}'
+    assert load_host_settings(env).auth_seamless_workspace_users == (("空间-f5643e66", "sanqu_user"),)
+    for bad in ("[]", '{"bad": "has space"}', '{"": "user"}', "{not json"):
+        env["CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON"] = bad
+        with pytest.raises(ValueError, match="CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON"):
+            load_host_settings(env)
+
+
 def test_host_settings_select_thread_open_access_explicitly() -> None:
     env = _env()
     assert load_host_settings(env).thread_open_access is False
