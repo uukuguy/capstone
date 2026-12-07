@@ -48,22 +48,10 @@ it('hides Layer 1 context strip when empty, shows it when material is attached, 
   // Layer 1 strip absent when no active inputs
   expect(screen.queryByRole('region', { name: '当前活跃上下文' })).toBeNull()
 
-  // Layer 3 ghost mode toggle switches composer prefix cleanly between 普通 / Goal / Mission
+  // Layer 3 mode toggle is removed; slash commands still work directly in the composer
   const input = screen.getByRole('textbox', { name: 'Thread 指令' }) as HTMLTextAreaElement
+  expect(screen.queryByRole('button', { name: '任务模式' })).toBeNull()
   fireEvent.change(input, { target: { value: '梳理华东省间断面' } })
-
-  const modeBtn = screen.getByRole('button', { name: '任务模式' })
-  fireEvent.click(modeBtn)
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Goal 持续目标/ }))
-  expect(input.value).toBe('/goal 梳理华东省间断面')
-
-  fireEvent.click(screen.getByRole('button', { name: '任务模式' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Mission 多任务协同/ }))
-  expect(input.value).toBe('/mission 梳理华东省间断面')
-
-  fireEvent.click(screen.getByRole('button', { name: '任务模式' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /普通对话/ }))
-  expect(input.value).toBe('梳理华东省间断面')
 
   // /context slash command routes directly to onManageContext on desktop
   fireEvent.change(input, { target: { value: '/context' } })

@@ -204,8 +204,8 @@ it('does not replace a user-selected artifact when another primary completes',as
 it('removes the previous download immediately while locating a newly requested version',async()=>{
   let serial=0
   vi.stubGlobal('URL',class extends URL{static createObjectURL=()=>`blob:version-${++serial}`;static revokeObjectURL=vi.fn()})
-  const old={...entry,ref:{...ref,origin:'native_file' as const},title:'report.html',media_type:'text/html',source:{artifact_id:'old',file_name:'report.html',presentation_role:'primary'}}
-  const next={...old,ref:{...old.ref,product_id:'file_two',attempt_id:'attempt_two',event_seq:9,digest:'b'.repeat(64)},source:{...old.source,artifact_id:'new'}}
+  const old={...entry,ref:{...ref,origin:'native_file' as const},title:'report.html',media_type:'text/html',download_url:'/api/v1/threads/thr_one/attempts/attempt_one/artifacts/old',source:{artifact_id:'old',file_name:'report.html',presentation_role:'primary'}}
+  const next={...old,ref:{...old.ref,product_id:'file_two',attempt_id:'attempt_two',event_seq:9,digest:'b'.repeat(64)},download_url:'/api/v1/threads/thr_one/attempts/attempt_two/artifacts/new',source:{...old.source,artifact_id:'new'}}
   const client={productIndex:vi.fn().mockResolvedValue({products:[old],hasMore:false,nextCursor:null}),resolveProduct:vi.fn(async(ref)=>({entry:ref.product_id===next.ref.product_id?next:old,bytes:new TextEncoder().encode(ref.product_id),projection:null,record:null}))}
   const props={client,threadId:'thr_one',workId:'work_current',revision:8}
   const view=render(<ThreadProductsWorkspace {...props}/>)

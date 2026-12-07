@@ -128,12 +128,14 @@ it('clears recovered accepted metadata but keeps a changed next draft', async ()
   expect((input as HTMLTextAreaElement).value).toBe('next draft')
 })
 
-it('shows installed methods read-only from the toolbar without changing the draft',()=>{
+it('shows installed methods read-only from settings without changing the draft',()=>{
  const onSend=vi.fn(async()=>{})
  const resources=[{id:'installed',native_name:'调查',kind:'skill',version:'1',source:'local',installed:true,ready:true,reason:null},{id:'missing',kind:'skill',version:'1',source:'local',installed:false,ready:false,reason:'not installed'}]
  render(<CapstoneAssistantThread events={[]} disabled={false} isRunning={false} activity={[]} onSend={onSend} onCancel={async()=>{}} inputCatalog={{...catalog,resource_profiles:{delegated_pi:{revision:'r',resources}}}} />)
  const input=screen.getByRole('textbox',{name:'Thread 指令'})
  fireEvent.change(input,{target:{value:'保留这段问题'}})
+ expect(screen.queryByRole('button',{name:'技能目录'})).toBeNull()
+ fireEvent.click(screen.getByRole('button',{name:'对话设置'}))
  fireEvent.click(screen.getByRole('button',{name:'技能目录'}))
  expect(screen.getByRole('dialog',{name:'已安装技能'})).toBeTruthy()
  expect(screen.getByText('调查')).toBeTruthy()

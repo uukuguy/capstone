@@ -64,7 +64,7 @@ export function ProductPreviewHeader({
   onReference?: (entry: ProductEntry, excerpt?: { max_bytes: number }) => void
   onLocate?: (attemptId: string) => void
 }) {
-  const downloadHref = entry.download_url || url
+  const downloadHref = url || undefined
   const downloadName = typeof entry.source.file_name === 'string' && entry.source.file_name ? entry.source.file_name : entry.title
   const sizeText = formatProductBytes(entry.byte_size)
   const limitations = Array.isArray(entry.source.delivery_limitations)

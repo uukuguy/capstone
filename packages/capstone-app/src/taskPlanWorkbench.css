@@ -298,50 +298,6 @@
   background: #eaf1ec;
 }
 
-.composer-mode-picker {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.composer-mode-popover {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  z-index: 30;
-  min-width: 196px;
-  padding: 5px;
-  border-radius: 8px;
-  border: 1px solid #d6dcd0;
-  background: #fffef9;
-  box-shadow: 0 8px 20px rgba(21, 37, 30, 0.12);
-  display: grid;
-  gap: 3px;
-}
-
-.composer-mode-option {
-  border: 0;
-  background: transparent;
-  padding: 6px 8px;
-  border-radius: 6px;
-  text-align: left;
-  font: inherit;
-  font-size: 12px;
-  color: #1f332b;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.composer-mode-option:hover,
-.composer-mode-option[aria-checked="true"] {
-  background: #eaf1ec;
-  color: #1d392d;
-  font-weight: 600;
-}
-
 .thread-conversation-workspace .thread-task-strip {
   gap: 4px 6px;
   padding: 2px 0 6px;
@@ -354,9 +310,11 @@
   flex-wrap: nowrap;
 }
 
-.thread-conversation-workspace .capstone-composer-toolbar .thread-settings-trigger {
+.thread-conversation-workspace .capstone-composer-toolbar .thread-settings-trigger,
+.thread-conversation-workspace .capstone-composer-toolbar .thread-material-upload-button {
   font-size: 11px;
   padding: 0 5px;
+  min-height: 24px;
   white-space: nowrap;
 }
 

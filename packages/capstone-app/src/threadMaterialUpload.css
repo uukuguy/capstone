@@ -13,12 +13,12 @@
 .thread-skill-selection button { display: inline-flex; align-items: center; gap: 4px; }
 .thread-skill-selection svg { width: 14px; height: 14px; }
 .thread-material-upload .thread-material-drop-hint[role="status"] { position: fixed; z-index: 60; left: 50%; bottom: 140px; transform: translateX(-50%); max-width: calc(100vw - 48px); padding: 14px 22px; border: 1px dashed #287a6d; border-radius: 8px; background: #f0f8f4; color: #245b47; font-size: 13px; line-height: 1.5; pointer-events: none; box-shadow: 0 4px 16px #22352e14; }
-.thread-material-upload-button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: #66716b; font: inherit; font-size: 10px; padding: 5px 6px; border-radius: 4px; cursor: pointer; }
+.thread-material-upload-button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: #66716b; font: inherit; font-size: 10px; padding: 5px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .thread-material-upload-button svg { width: 13px; height: 13px; }
 .thread-material-upload-button:hover { color: #245b47; background: #edf2eb; }
 .thread-material-upload-button:disabled { opacity: .5; cursor: default; }
 .thread-material-upload-button:focus-visible { outline: 2px solid #245b47; outline-offset: 2px; }
-.thread-material-upload > [role="status"],.thread-material-upload > [role="alert"] { flex-basis: 100%; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.thread-material-upload > [role="status"],.thread-material-upload > [role="alert"] { flex-basis: 100%; order: 10; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .thread-material-upload > [role="status"] { color: #66716b; }
 .thread-material-upload > [role="alert"] { color: #9a4b31; }
 .thread-material-choices { padding: 12px 0 0; margin: 12px 0 0; border: 0; border-top: 1px solid #dde1d9; }
