@@ -9,8 +9,8 @@ from urllib.parse import urlsplit
 
 from httpx import TransportError
 
-from .application_capacity import require_capacity
-from .data_gateway_mcp import GatewayError, validate
+from .application_capacity import CapacityExceeded, require_capacity
+from .data_gateway_mcp import GatewayError, public_failure, validate
 
 
 VERSION = 'gateway-investigation/1'
@@ -167,6 +167,23 @@ def unavailable_business_body(receipt=None):
     return GatewayError('gateway_result_body_unavailable', result_unknown=True, gateway_observed_status=status)
 
 
+def _unwrap_gateway_error(error):
+    pending, seen = [error], set()
+    for _ in range(32):
+        if not pending:
+            break
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, GatewayError):
+            return current
+        pending.extend(getattr(current, 'exceptions', ()))
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+    return None
+
+
 async def registered_session_call(client, catalog, tool, arguments, diagnostics, *, journal,
                                   workspace, thread_id, attempt_id, operation, connection_id):
     """Register calls only when the original business connection supports binding."""
@@ -174,8 +191,9 @@ async def registered_session_call(client, catalog, tool, arguments, diagnostics,
     if not instance or not diagnostics:
         return None
     previous = await asyncio.to_thread(journal.lookup, workspace, thread_id, attempt_id, operation, tool, arguments)
-    async with client.connect() as connection:
-        try:
+    awaiting_business_response = False
+    try:
+        async with client.connect() as connection:
             if (connection.instance_identity or {}).get('instance_id') != instance:
                 raise GatewayError('gateway_instance_changed')
             endpoint = client._connection['url']
@@ -207,8 +225,10 @@ async def registered_session_call(client, catalog, tool, arguments, diagnostics,
                 binding=stored_binding, tool=tool, arguments=arguments, client_call_id=diagnostics['client_call_id'],
             )
             if dispatch:
+                awaiting_business_response = True
                 observed = await access.call_registered(client, tool, arguments, catalog, scope=scope,
                                                         diagnostics={**diagnostics, 'client_call_id': call_id})
+                awaiting_business_response = False
                 if 'business_response' in observed:
                     return observed['business_response']
                 receipt = observed.get('receipt')
@@ -217,12 +237,20 @@ async def registered_session_call(client, catalog, tool, arguments, diagnostics,
                     receipt = await access.invoke('read', {**scope, 'client_call_id': call_id})
                 except (GatewayError, TransportError, OSError, TimeoutError):
                     receipt = None
-        except GatewayError as error:
-            failure = error
-        else:
             # A receipt proves transport state. It cannot replace a business body.
-            failure = unavailable_business_body(receipt)
-    raise failure
+            raise unavailable_business_body(receipt)
+    except GatewayError:
+        raise
+    except CapacityExceeded:
+        raise
+    except Exception as error:
+        unwrapped = _unwrap_gateway_error(error)
+        if unwrapped is not None:
+            raise unwrapped from None
+        raise GatewayError(
+            public_failure(error, 'gateway_transport_failed'),
+            result_unknown=(awaiting_business_response or previous is not None),
+        ) from None
 
 
 async def _request(client, method, url, document=None):

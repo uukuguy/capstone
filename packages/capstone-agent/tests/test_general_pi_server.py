@@ -2331,3 +2331,66 @@ def test_host_execute_preserves_completed_answer_and_reserves_slot_when_cleanup_
     assert record['result']['answer'] == 'Completed report.'
     assert record['cleanup_unconfirmed'] is True
     assert _execution_reserved(record) is True
+
+
+def test_relay_data_gateway_returns_structured_503_on_retryable_or_unwrapped_transport_error(tmp_path):
+    from types import SimpleNamespace
+    from capstone_agent.data_gateway_mcp import GatewayError
+    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+
+    class FakeRelay:
+        def __init__(self):
+            self.released = 0
+
+        def acquire(self, task_id, grant, connection, channel='provider'):
+            return SimpleNamespace(
+                task_id=task_id, grant=grant, deadline=time.monotonic() + 30,
+                cancelled=threading.Event(), loop=None, task=None,
+            )
+
+        def release(self, lease):
+            self.released += 1
+
+    class BrokenGateway:
+        def __init__(self):
+            self.mode = 'retryable'
+            self.catalog = {'tools': {}}
+
+        def publication(self):
+            return {'available': False, 'reason': 'test'}
+
+        async def call(self, task_id, document):
+            if self.mode == 'retryable':
+                raise GatewayError('gateway_transport_failed', retryable=True)
+            raise ExceptionGroup('uncaught transport error', [httpx.ReadError('')])
+
+    class Runner:
+        def __init__(self):
+            self.relay = FakeRelay()
+            self.gateway = BrokenGateway()
+
+        def __call__(self, *args):
+            return 'ok', {}
+
+    runner = Runner()
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=runner)
+    server = make_server(host, control_token='host-secret', address=('127.0.0.1', 0), runner=runner)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f'http://127.0.0.1:{server.server_port}/data-gateway/task-1'
+    try:
+        res1 = httpx.post(url, json={'call_id': 'c1', 'name': 'data_gateway_search', 'arguments': {}},
+                          headers={'Authorization': 'Bearer grant'})
+        assert res1.status_code == 503
+        assert res1.json() == {'error': 'gateway_transport_failed', 'executed': False, 'retryable': True}
+
+        runner.gateway.mode = 'unwrapped'
+        res2 = httpx.post(url, json={'call_id': 'c2', 'name': 'data_gateway_search', 'arguments': {}},
+                          headers={'Authorization': 'Bearer grant'})
+        assert res2.status_code == 503
+        assert res2.json() == {'error': 'gateway_transport_failed'}
+        assert runner.relay.released == 2
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

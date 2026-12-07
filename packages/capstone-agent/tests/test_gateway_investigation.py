@@ -445,3 +445,62 @@ def test_bound_observation_rejects_override_before_binding_and_keeps_handle_priv
             result = await read_bound_observation(session, 'https://fixture.test/mcp', **args, query={'limit': 1})
             assert result == {'receipts': [], 'next_cursor': None}
     asyncio.run(run())
+
+
+def test_registered_session_call_maps_connect_exception_group_without_marking_unknown(tmp_path):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from capstone_agent.gateway_investigation import SessionCallJournal, registered_session_call
+
+    @asynccontextmanager
+    async def broken_connect():
+        raise ExceptionGroup('MCP connect error', [httpx.ReadError('')])
+        yield
+
+    client = SimpleNamespace(connect=broken_connect, _connection={'url': 'https://fixture.test/mcp'})
+    catalog = {'instance': {'instance_id': 'fixture'}, 'revision': 'v1'}
+    owner = dict(workspace='one', thread_id='thread-1', attempt_id='attempt-1', operation='task:call',
+                 connection_id='connection')
+    journal = SessionCallJournal(tmp_path / 'calls.sqlite3')
+
+    with pytest.raises(GatewayError) as exc_info:
+        asyncio.run(registered_session_call(client, catalog, 'provider_read', {}, {'client_call_id': 'c1'},
+                                            journal=journal, **owner))
+    assert str(exc_info.value) == 'gateway_transport_failed'
+    assert exc_info.value.result_unknown is False
+
+    # When a prior registered attempt exists in this task, connect errors still preserve result_unknown=True.
+    reserve_owner = {k: v for k, v in owner.items() if k != 'connection_id'}
+    journal.reserve(**reserve_owner, binding={'binding_handle': 'b'}, tool='provider_read', arguments={}, client_call_id='c0')
+    with pytest.raises(GatewayError) as exc_info_prior:
+        asyncio.run(registered_session_call(client, catalog, 'provider_read', {}, {'client_call_id': 'c2'},
+                                            journal=journal, **owner))
+    assert str(exc_info_prior.value) == 'gateway_transport_failed'
+    assert exc_info_prior.value.result_unknown is True
+
+
+def test_registered_session_call_preserves_result_unknown_when_call_registered_fails(monkeypatch, tmp_path):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from capstone_agent.gateway_investigation import SessionCallJournal, registered_session_call
+
+    access = AsyncMock()
+    access.invoke.return_value = {'binding_handle': 'original'}
+    access.call_registered.side_effect = ExceptionGroup('stream error', [httpx.ReadError('')])
+    monkeypatch.setattr(GatewayInvestigation, 'discover', AsyncMock(return_value=access))
+
+    @asynccontextmanager
+    async def connect():
+        yield SimpleNamespace(instance_identity={'instance_id': 'fixture'}, http_client=None,
+                              investigation=DECLARATION, investigation_logs=None)
+
+    client = SimpleNamespace(connect=connect, _connection={'url': 'https://fixture.test/mcp'})
+    catalog = {'instance': {'instance_id': 'fixture'}, 'revision': 'v1'}
+    journal = SessionCallJournal(tmp_path / 'calls.sqlite3')
+    with pytest.raises(GatewayError) as exc_info:
+        asyncio.run(registered_session_call(client, catalog, 'provider_read', {}, {'client_call_id': 'c1'},
+                                            journal=journal, workspace='one', thread_id='t1',
+                                            attempt_id='a1', operation='task:call', connection_id='conn'))
+    assert str(exc_info.value) == 'gateway_transport_failed'
+    assert exc_info.value.result_unknown is True

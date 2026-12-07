@@ -863,3 +863,101 @@ def test_slice_continuation_admits_only_tokens_without_describing_the_view():
         asyncio.run(gateway._validate_slice_window(None, {}, {
             'slice_view_id': 'saved-view', 'page_ref': 'issued-cursor', 'page_size': 100,
         }))
+
+
+def test_gateway_connect_retries_transient_setup_errors_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import httpx
+    import mcp.client.streamable_http as streamable_module
+    import mcp as mcp_module
+
+    connection_file = tmp_path / 'connection.json'
+    connection_file.write_text(json.dumps({
+        'transport': 'streamable-http',
+        'url': 'http://127.0.0.1:18007/mcp',
+        'headers': {'Authorization': 'Bearer valid-test-token-12345'},
+    }))
+    connection_file.chmod(0o600)
+    policy = {'schema': 'capstone-data-gateway/2', 'resource_id': 'data-gateway',
+              'namespace': 'data_gateway_', 'admission': 'trusted-service-safe-effects'}
+    client = DataGatewayMcp(connection_file, policy)
+    client._connect_retry_delays = (0.0, 0.0)
+
+    attempts = 0
+    closed = 0
+
+    @asynccontextmanager
+    async def fake_streamable(_url, http_client=None):
+        nonlocal attempts, closed
+        attempts += 1
+        try:
+            yield object(), object(), None
+        finally:
+            closed += 1
+
+    class FakeSession:
+        def __init__(self, _reader, _writer):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def initialize(self):
+            if attempts < 3:
+                raise ExceptionGroup('connect retry', [httpx.ReadError('restarting')])
+            return SimpleNamespace(
+                instructions='',
+                serverInfo=SimpleNamespace(model_dump=lambda: {'name': 'gw', 'version': '1'}),
+                capabilities=SimpleNamespace(experimental={}),
+            )
+
+    monkeypatch.setattr(streamable_module, 'streamable_http_client', fake_streamable)
+    monkeypatch.setattr(mcp_module, 'ClientSession', FakeSession)
+
+    async def run():
+        async with client.connect() as conn:
+            assert conn.instructions == ''
+
+    asyncio.run(run())
+    assert attempts == 3 and closed == 3
+
+    # Non-transient HTTP status errors (e.g. 401) must fail immediately without retry.
+    attempts_401 = 0
+
+    class AuthFailSession(FakeSession):
+        async def initialize(self):
+            nonlocal attempts_401
+            attempts_401 += 1
+            raise httpx.HTTPStatusError('unauthorized', request=httpx.Request('POST', 'http://127.0.0.1:18007/mcp'),
+                                        response=httpx.Response(401))
+
+    monkeypatch.setattr(mcp_module, 'ClientSession', AuthFailSession)
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(run())
+    assert attempts_401 == 1
+
+    # Post-yield errors inside the yielded session must never trigger a second connection attempt.
+    attempts_post = 0
+
+    class OkSession(FakeSession):
+        async def initialize(self):
+            nonlocal attempts_post
+            attempts_post += 1
+            return SimpleNamespace(
+                instructions='',
+                serverInfo=SimpleNamespace(model_dump=lambda: {'name': 'gw', 'version': '1'}),
+                capabilities=SimpleNamespace(experimental={}),
+            )
+
+    monkeypatch.setattr(mcp_module, 'ClientSession', OkSession)
+
+    async def fail_after_yield():
+        async with client.connect():
+            raise httpx.ReadError('mid-call error')
+
+    with pytest.raises(httpx.ReadError):
+        asyncio.run(fail_after_yield())
+    assert attempts_post == 1
