@@ -173,12 +173,13 @@ _PUBLIC_GATEWAY_ERRORS = TASK_STOP_ERRORS | {'gateway_arguments_invalid', 'gatew
 class GatewayError(ValueError):
     """A public error code, without upstream exception text."""
     def __init__(self, code, request_id=None, *, validation_errors=None, result_unknown=False,
-                 gateway_observed_status=None):
+                 gateway_observed_status=None, retryable=False):
         super().__init__(code)
         self.request_id = request_id if identity_text(request_id) else None
         self.validation_errors = validation_errors or []
         self.result_unknown = result_unknown
         self.gateway_observed_status = gateway_observed_status
+        self.retryable = bool(retryable)
 
 
 def argument_validation_details(error):
@@ -279,6 +280,31 @@ def public_failure(error, fallback):
         if current.__cause__ is not None:
             pending.append(current.__cause__)
     return transport_failure or fallback
+
+
+def _is_transient_connect_error(error):
+    """True only when every unwrapped cause is a transient pre-handshake transport error."""
+    import httpx
+    pending, seen, leaves = [error], set(), []
+    transient_types = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError,
+                       httpx.RemoteProtocolError, httpx.WriteError, OSError)
+    for _ in range(32):
+        if not pending:
+            break
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (GatewayError, CapacityExceeded, asyncio.CancelledError, httpx.HTTPStatusError)):
+            return False
+        nested = list(getattr(current, 'exceptions', ()))
+        if current.__cause__ is not None:
+            nested.append(current.__cause__)
+        if nested:
+            pending.extend(nested)
+        else:
+            leaves.append(current)
+    return bool(leaves) and all(isinstance(leaf, transient_types) for leaf in leaves)
 
 
 def validate(schema, value):
@@ -388,20 +414,31 @@ class DataGatewayMcp:
         headers = dict(self._connection['headers'])
         if 'origin_authority' in self._connection:
             headers['Host'] = self._connection['origin_authority']
-        async with httpx.AsyncClient(headers=headers, timeout=gateway_http_timeout(),
-                                     trust_env=False, follow_redirects=False) as client:
-            async with streamable_http_client(self._connection['url'], http_client=client) as (reader, writer, _):
-                async with ClientSession(reader, writer) as session:
-                    initialized = await session.initialize()
-                    experimental = initialized.capabilities.experimental
-                    instance = experimental.get('data-gateway/identity') if isinstance(experimental, dict) else None
-                    declaration = experimental.get(_PROGRESSIVE) if isinstance(experimental, dict) else None
-                    investigation = experimental.get('data-gateway/investigation') if isinstance(experimental, dict) else None
-                    yield InitializedGatewaySession(session, initialized.instructions, initialized.serverInfo.model_dump(),
-                                                    instance, declaration, investigation, client,
-                                                    experimental.get('data-gateway/investigation-logs') if isinstance(experimental, dict) else None,
-                                                    experimental.get('data-gateway/debug-source') if isinstance(experimental, dict) else None,
-                                                    experimental.get('data-gateway/investigation-evidence') if isinstance(experimental, dict) else None)
+        delays = getattr(self, '_connect_retry_delays', (0.5, 1.5, 3.0))
+        for attempt in range(len(delays) + 1):
+            entered = False
+            try:
+                async with httpx.AsyncClient(headers=headers, timeout=gateway_http_timeout(),
+                                             trust_env=False, follow_redirects=False) as client:
+                    async with streamable_http_client(self._connection['url'], http_client=client) as (reader, writer, _):
+                        async with ClientSession(reader, writer) as session:
+                            initialized = await session.initialize()
+                            experimental = initialized.capabilities.experimental
+                            instance = experimental.get('data-gateway/identity') if isinstance(experimental, dict) else None
+                            declaration = experimental.get(_PROGRESSIVE) if isinstance(experimental, dict) else None
+                            investigation = experimental.get('data-gateway/investigation') if isinstance(experimental, dict) else None
+                            entered = True
+                            yield InitializedGatewaySession(session, initialized.instructions, initialized.serverInfo.model_dump(),
+                                                            instance, declaration, investigation, client,
+                                                            experimental.get('data-gateway/investigation-logs') if isinstance(experimental, dict) else None,
+                                                            experimental.get('data-gateway/debug-source') if isinstance(experimental, dict) else None,
+                                                            experimental.get('data-gateway/investigation-evidence') if isinstance(experimental, dict) else None)
+                            return
+            except Exception as error:
+                if not entered and attempt < len(delays) and _is_transient_connect_error(error):
+                    await asyncio.sleep(delays[attempt])
+                    continue
+                raise
 
     @asynccontextmanager
     async def investigation_access(self):

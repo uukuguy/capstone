@@ -147,10 +147,13 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
         throw failure('gateway_connection_failed',true);
       }
       if(!response.ok){
-        let code,validation,gatewayStatus;
-        try{const body=await response.json();code=body.error;validation=body.validation_errors;gatewayStatus=body.gateway_observed_status;}catch{}
+        let code,validation,gatewayStatus,executed,retryable;
+        try{const body=await response.json();code=body.error;validation=body.validation_errors;gatewayStatus=body.gateway_observed_status;executed=body.executed;retryable=body.retryable;}catch{}
         signal?.throwIfAborted();
         if(!publicErrors.has(code))code='gateway_request_failed';
+        if(code==='gateway_transport_failed'&&executed===false&&retryable===true){
+          throw new Error('gateway_transport_failed; not executed (transient gateway connection interruption); you may retry after a brief pause or continue other work.');
+        }
         throw failure(code,resourceErrors.has(code)||response.status>=500,code==='gateway_arguments_invalid'?validation:[],gatewayStatus);
       }
       const value=await response.json(),receipt=value.observation;

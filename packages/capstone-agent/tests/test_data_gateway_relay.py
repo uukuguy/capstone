@@ -1071,3 +1071,127 @@ def test_response_loss_diagnostic_is_scoped_to_original_call():
         assert resource.response_loss('task-1', document['call_id'], 'different-tool') is None
 
     asyncio.run(run())
+
+
+def test_transient_pre_call_transport_error_on_idempotent_read_does_not_poison_task():
+    resource = access()
+    tool_name = request()['name']
+    resource._tasks['task-1']['catalog']['tools'][tool_name]['annotations'] = {
+        'readOnlyHint': True, 'idempotentHint': True, 'destructiveHint': False,
+    }
+    calls = 0
+
+    async def upstream(name, arguments, catalog):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise GatewayError('gateway_transport_failed', result_unknown=False)
+        return {'isError': False, 'structuredContent': {'status': 'ok', 'data': {'recovered': True}}}
+
+    resource.client.call = upstream
+    with pytest.raises(GatewayError) as first_err:
+        asyncio.run(resource.call('task-1', request()))
+    assert str(first_err.value) == 'gateway_transport_failed'
+    assert first_err.value.retryable is True
+    assert resource._tasks['task-1'].get('failure') is None
+
+    recovered = asyncio.run(resource.call('task-1', {**request(), 'call_id': 'call-2'}))
+    assert recovered['is_error'] is False and calls == 2
+
+    # result_unknown=True or non-idempotent tools still stop further gateway calls in the task.
+    async def unknown_fail(*_args):
+        raise GatewayError('gateway_transport_failed', result_unknown=True)
+
+    resource.client.call = unknown_fail
+    with pytest.raises(GatewayError) as unknown_err:
+        asyncio.run(resource.call('task-1', {**request(), 'call_id': 'call-3', 'arguments': {'probe': 2}}))
+    assert unknown_err.value.retryable is False
+    assert resource._tasks['task-1'].get('failure') == 'gateway_transport_failed'
+
+    non_idempotent = access()
+    non_idempotent._tasks['task-1']['catalog']['tools'][tool_name]['annotations'] = {
+        'readOnlyHint': False, 'idempotentHint': False, 'destructiveHint': False,
+    }
+    async def pre_call_fail(*_args):
+        raise GatewayError('gateway_transport_failed', result_unknown=False)
+    non_idempotent.client.call = pre_call_fail
+    with pytest.raises(GatewayError) as non_idem_err:
+        asyncio.run(non_idempotent.call('task-1', request()))
+    assert non_idem_err.value.retryable is False
+    assert non_idempotent._tasks['task-1'].get('failure') == 'gateway_transport_failed'
+
+
+def test_mjs_gateway_client_allows_retry_only_on_transient_non_executed_503():
+    import json
+    import subprocess
+    from pathlib import Path
+
+    module_url = (Path(__file__).resolve().parents[1] / 'src/capstone_agent/resources/general-data-gateway.mjs').as_uri()
+    script = f"""
+    import assert from 'node:assert/strict';
+    import {{ createDataGatewayTools }} from {json.dumps(module_url)};
+
+    const cfg = (taskId) => ({{
+      deadlineAt: Date.now() + 30000,
+      dataGateway: {{
+        url: 'http://127.0.0.1:8790/data-gateway/' + taskId,
+        grant: 'grant',
+        taskId,
+        catalog: {{
+          revision: 'a'.repeat(64),
+          tool_hashes: {{ data_gateway_search: 'b'.repeat(64) }},
+          tools: {{
+            data_gateway_search: {{
+              name: 'search',
+              description: 'Search',
+              inputSchema: {{ type: 'object', properties: {{}} }},
+            }},
+          }},
+        }},
+      }},
+    }});
+
+    let attempt = 0;
+    const [retryableTool] = createDataGatewayTools(cfg('task-retry'), {{
+      fetchImpl: async () => {{
+        attempt += 1;
+        if (attempt === 1) {{
+          return {{
+            ok: false, status: 503,
+            json: async () => ({{ error: 'gateway_transport_failed', executed: false, retryable: true }}),
+          }};
+        }}
+        return {{
+          ok: true, status: 200,
+          json: async () => ({{
+            result_json: JSON.stringify({{ structuredContent: {{ status: 'ok', data: {{ ok: true }} }} }}),
+            observation: {{
+              kind: 'external_gateway_observation', task_id: 'task-retry',
+              tool_call_id: 'c2', tool: 'data_gateway_search',
+              catalog_revision: 'a'.repeat(64), tool_schema_sha256: 'b'.repeat(64),
+            }},
+          }}),
+        }};
+      }},
+    }});
+    await assert.rejects(retryableTool.execute('c1', {{}}), /not executed.*retry/);
+    const okRes = await retryableTool.execute('c2', {{}});
+    assert.equal(okRes.isError, false);
+    assert.equal(attempt, 2);
+
+    let poisonCalls = 0;
+    const [poisonTool] = createDataGatewayTools(cfg('task-poison'), {{
+      fetchImpl: async () => {{
+        poisonCalls += 1;
+        return {{
+          ok: false, status: 503,
+          json: async () => ({{ error: 'gateway_transport_failed' }}),
+        }};
+      }},
+    }});
+    await assert.rejects(poisonTool.execute('p1', {{}}), /do not retry/);
+    await assert.rejects(poisonTool.execute('p2', {{}}), /do not retry/);
+    assert.equal(poisonCalls, 1);
+    """
+    proc = subprocess.run(['node', '--input-type=module', '-e', script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr + proc.stdout

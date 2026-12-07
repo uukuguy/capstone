@@ -3441,7 +3441,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 runner.relay.release(lease)
 
         def relay_data_gateway(self):
-            from .data_gateway_mcp import GatewayError
+            from .data_gateway_mcp import GatewayError, public_failure
             gateway = getattr(runner, 'task_gateways', {}).get(self.path.split('/')[-1], getattr(runner, 'gateway', None))
             parts = self.path.split('/')
             if runner is None or gateway is None or len(parts) != 3 or not parts[2]:
@@ -3459,10 +3459,16 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 return self.send_json(503, {'error': 'capacity_exceeded', 'capacity': error.to_document()})
             preflight = False
             try:
-                length = int(self.headers.get('Content-Length', '0'))
+                try:
+                    length = int(self.headers.get('Content-Length', '0'))
+                except ValueError:
+                    raise GatewayError('gateway_request_invalid') from None
                 if not 0 < length <= limits.mcp_frame_bytes:
                     raise GatewayError('gateway_request_invalid')
-                document = json.loads(self.rfile.read(length))
+                try:
+                    document = json.loads(self.rfile.read(length))
+                except (ValueError, UnicodeError):
+                    raise GatewayError('gateway_request_invalid') from None
                 preflight = (isinstance(document, dict) and set(document) == {'operation', 'calls'}
                              and document['operation'] == 'validate_batch')
                 contract_load = (isinstance(document, dict) and set(document) == {'operation', 'names'}
@@ -3477,12 +3483,17 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         if contract_load:
                             return await gateway.resolve_contracts(task_id, document['names'])
                         return await gateway.call(task_id, document)
-                self.send_json(200, run_http(forward()))
+                payload = run_http(forward())
             except GatewayError as error:
-                self.send_json(400, {'error': str(error), **({'executed': False,
+                status = 503 if getattr(error, 'retryable', False) else 400
+                body = {'error': str(error), **({'executed': False,
                     'validation_errors': error.validation_errors} if error.validation_errors else {}),
                     **({'gateway_observed_status': error.gateway_observed_status}
-                       if error.gateway_observed_status is not None else {})})
+                       if error.gateway_observed_status is not None else {})}
+                if getattr(error, 'retryable', False):
+                    body['executed'] = False
+                    body['retryable'] = True
+                self.send_json(status, body)
             except CapacityExceeded as error:
                 if preflight:
                     # No gateway call was started. Let the model correct this batch.
@@ -3493,8 +3504,31 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     host.interrupt_capacity(task_id, error)
                     runner.relay.revoke(task_id)
                 self.send_json(503, {'error': 'capacity_exceeded', 'capacity': error.to_document()})
-            except (ValueError, OSError, TimeoutError, asyncio.CancelledError, CancelledError):
+            except (asyncio.CancelledError, CancelledError):
                 self.close_connection = True
+            except TimeoutError:
+                if lease.cancelled.is_set():
+                    self.close_connection = True
+                else:
+                    try:
+                        self.send_json(504, {'error': 'gateway_timeout'})
+                    except OSError:
+                        self.close_connection = True
+            except Exception as error:
+                if lease.cancelled.is_set():
+                    self.close_connection = True
+                else:
+                    logging.getLogger(__name__).warning(
+                        'Unexpected gateway relay failure; exception_type=%s', type(error).__name__)
+                    try:
+                        self.send_json(503, {'error': public_failure(error, 'gateway_transport_failed')})
+                    except OSError:
+                        self.close_connection = True
+            else:
+                try:
+                    self.send_json(200, payload)
+                except OSError:
+                    self.close_connection = True
             finally:
                 runner.relay.release(lease)
 

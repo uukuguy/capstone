@@ -412,6 +412,7 @@ class DataGatewayAccess:
         arguments = deepcopy(document['arguments'])
         started = time.monotonic()
         dispatch_receipt = None
+        hints = exact.get('annotations') or {}
         try:
             if reused is not None:
                 result = json.loads(reused['result_json'])
@@ -419,7 +420,6 @@ class DataGatewayAccess:
                 dispatch_receipt = _DISPATCH_QUEUE.receipt(task_id=task_id, call_id=call_id)
                 dispatch_receipt['schema'] = 'capstone-tool-dispatch/1'
                 span['dispatch_receipt'] = dispatch_receipt
-                hints = exact.get('annotations') or {}
                 read_only = hints.get('readOnlyHint') is True and hints.get('destructiveHint') is not True
                 async with _DISPATCH_QUEUE.acquire_async(dispatch_receipt, resource='gateway-transport', read_only=read_only):
                     _DISPATCH_QUEUE.record(dispatch_receipt, 'dispatch_started')
@@ -455,7 +455,16 @@ class DataGatewayAccess:
                     span['business_response'] = 'unavailable'
                 if error.gateway_observed_status is not None:
                     span['gateway_observed_status'] = error.gateway_observed_status
-            if str(error) in TASK_STOP_ERRORS:
+            transient_pre_call = (
+                str(error) == 'gateway_transport_failed'
+                and not error.result_unknown
+                and hints.get('readOnlyHint') is True
+                and hints.get('idempotentHint') is True
+                and hints.get('destructiveHint') is not True
+            )
+            if transient_pre_call:
+                error.retryable = True
+            elif str(error) in TASK_STOP_ERRORS:
                 with self._lock:
                     if self._tasks.get(task_id) is record:
                         record['failure'] = str(error)
