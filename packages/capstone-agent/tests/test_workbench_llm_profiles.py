@@ -277,3 +277,13 @@ def test_intranet_dsv4_8012_and_16804_align_to_256k_with_legacy_revision_support
         'profile_revision': legacy_revision,
     })
     assert resolved_legacy['context_policy']['context_window_tokens'] == 262144
+
+
+def test_intranet_glm53_8014_profile_resolves_with_reasoning_and_300k_window():
+    registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    profile = registry.resolve(registry.freeze('intranet-glm53-8014'))
+    assert profile['base_url'] == 'http://192.168.72.69:8014/v1'
+    assert profile['model'] == 'glm53'
+    assert profile['reasoning'] is True
+    assert profile['available'] is True
+    assert profile['context_policy']['context_window_tokens'] == 300000
