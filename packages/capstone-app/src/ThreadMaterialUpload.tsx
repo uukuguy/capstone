@@ -1,7 +1,7 @@
 import {randomUuid} from './commandKey'
 import {applicationCapacity,assertCapacity} from './applicationCapacity'
 import {useEffect,useRef,useState} from 'react'
-import {Paperclip, FileText, X} from 'lucide-react'
+import {Plus, FileText, X} from 'lucide-react'
 import {parseThreadMaterial,type ThreadMaterial} from './threadMaterials'
 import './threadMaterialUpload.css'
 import type {ResourceTransferOptions, StoredResource} from './resourceUploads'
@@ -131,7 +131,7 @@ export default function ThreadMaterialUpload({threadId,upload,onUploaded,disable
     </span>)}</span>}
     {dragging&&<span className="thread-material-drop-hint" role="status">{disabled||busy?'当前操作完成后可上传':'松开文件，上传到当前会话'}</span>}
     <input ref={input} hidden type="file" multiple aria-label="上传资料文件" accept={resourceUpload?undefined:'.txt,.md,.csv,text/plain,text/markdown,text/csv'} disabled={disabled||busy} onChange={event=>{const files=Array.from(event.target.files||[]);event.target.value='';void uploadFiles(files)}}/>
-    <button type="button" className="thread-material-upload-button" aria-label="上传资料" title={disabledReason||(resourceUpload?'上传资料；中断后重新选择原文件可继续':`上传 UTF-8 的 txt、md 或 csv，单文件及所选总量不超过 ${Math.ceil(applicationCapacity('inline_material_bytes')/1024)} KiB`)} disabled={disabled||busy} onClick={()=>input.current?.click()}><Paperclip aria-hidden="true"/>{busy?'上传中…':resume?'继续上传':'上传资料'}</button>
+    <button type="button" className="thread-material-upload-button" aria-label="上传资料" title={disabledReason||(resourceUpload?'上传资料；中断后重新选择原文件可继续':`上传 UTF-8 的 txt、md 或 csv，单文件及所选总量不超过 ${Math.ceil(applicationCapacity('inline_material_bytes')/1024)} KiB`)} disabled={disabled||busy} onClick={()=>input.current?.click()}><Plus aria-hidden="true"/>{busy?'上传中…':resume?'继续上传':'上传资料'}</button>
     {busy&&resourceUpload&&<button type="button" className="thread-material-upload-button" onClick={()=>{request.current?.abort();setMessage('上传已暂停；重新选择原文件可继续。')}}>暂停上传</button>}
     {!busy&&resume&&cancelResource&&<button type="button" className="thread-material-upload-button" disabled={disabled} onClick={async()=>{
       setBusy(true);onBusyChange?.(true);setError('')

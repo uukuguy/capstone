@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ChevronDown, Settings2 } from 'lucide-react'
+import { ChevronDown, Settings2, Sparkles } from 'lucide-react'
+import { useSkillCatalogAction } from './ThreadCommandMenu'
 import {SessionCacheSetting} from './workspaceSessionCache'
 
 const CloseSettingsContext = createContext<() => void>(() => {})
@@ -12,6 +13,7 @@ export default function ThreadSettingsMenu({ children, triggerRef }: { children:
   const [open, setOpen] = useState(false)
   const [availableHeight, setAvailableHeight] = useState<number>()
   const panelId = useId()
+  const skillCatalog = useSkillCatalogAction()
   function close() { setOpen(false); trigger.current?.focus({ preventScroll: true }) }
   useLayoutEffect(() => {
     if (!open) return
@@ -41,6 +43,6 @@ export default function ThreadSettingsMenu({ children, triggerRef }: { children:
     if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
   }}>
     <button ref={node=>{trigger.current=node;if(triggerRef)triggerRef.current=node}} type="button" className="thread-settings-trigger" aria-label="对话设置" title="对话设置" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}><Settings2 aria-hidden="true" /><span>设置</span><ChevronDown aria-hidden="true" /></button>
-    {open && <CloseSettingsContext.Provider value={close}><div id={panelId} className="thread-settings-popover" role="group" aria-label="对话设置" style={{ maxHeight: availableHeight }}>{children}<SessionCacheSetting/></div></CloseSettingsContext.Provider>}
+    {open && <CloseSettingsContext.Provider value={close}><div id={panelId} className="thread-settings-popover" role="group" aria-label="对话设置" style={{ maxHeight: availableHeight }}>{children}{skillCatalog && <button type="button" className="thread-settings-item" aria-label="技能目录" title="查看已安装技能" aria-expanded={skillCatalog.isOpen} disabled={skillCatalog.disabled} onClick={() => { close(); skillCatalog.open() }}><Sparkles aria-hidden="true" /><span>技能目录</span></button>}<SessionCacheSetting/></div></CloseSettingsContext.Provider>}
   </div>
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import CapstoneAssistantThread from './CapstoneAssistantThread'
@@ -189,17 +190,19 @@ it('switches between one-click default layout presets and clears highlight when 
   )
 
   const threeCol = screen.getByRole('button', { name: '完整三栏' })
-  const splitHalf = screen.getByRole('button', { name: '对半两栏' })
+  const splitHalf = screen.getByRole('button', { name: '对半分栏' })
   const wideRight = screen.getByRole('button', { name: '中宽右栏' })
   const fullscreen = screen.getByRole('button', { name: '右栏全屏' })
 
   fireEvent.click(splitHalf)
-  expect(setOpen).toHaveBeenLastCalledWith(false)
-  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('50')
+  expect(setOpen).not.toHaveBeenCalled()
+  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('46')
+  expect(splitHalf.getAttribute('aria-pressed')).toBe('true')
 
   fireEvent.click(wideRight)
-  expect(setOpen).toHaveBeenLastCalledWith(false)
-  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('40')
+  expect(setOpen).not.toHaveBeenCalled()
+  expect(screen.getByRole('separator', { name: '调整对话与成果宽度' }).getAttribute('aria-valuenow')).toBe('35')
+  expect(wideRight.getAttribute('aria-pressed')).toBe('true')
 
   fireEvent.click(threeCol)
   expect(setOpen).toHaveBeenLastCalledWith(true)
@@ -216,4 +219,58 @@ it('switches between one-click default layout presets and clears highlight when 
   fireEvent.keyDown(screen.getByRole('separator', { name: '调整对话与成果宽度' }), { key: 'ArrowRight' })
   fireEvent.keyDown(screen.getByRole('separator', { name: '调整对话与成果宽度' }), { key: 'ArrowRight' })
   expect(splitHalf.getAttribute('aria-pressed')).toBe('false')
+})
+
+it('uses 50/50 and 40/60 when left sidebar is collapsed and adapts when toggling the sidebar', () => {
+  const setOpenSpy = vi.fn()
+  function Harness({ initialOpen }: { initialOpen: boolean }) {
+    const [open, setOpen] = useState(initialOpen)
+    return (
+      <WorkspaceNavigationContext.Provider value={{
+        open,
+        setOpen: (next) => { setOpenSpy(next); setOpen(next) },
+        toggle: () => setOpen(value => !value),
+        panelId: 'nav-panel',
+        toggleRef: { current: null },
+        gateway: undefined,
+        catalog: null,
+        refreshCatalog: vi.fn(),
+      }}>
+        <ThreadWorkspace conversationOnly resourcePanel={<p>成果区</p>} resourcePanelOpen>
+          <p>对话区</p>
+        </ThreadWorkspace>
+      </WorkspaceNavigationContext.Provider>
+    )
+  }
+
+  render(<Harness initialOpen={false} />)
+
+  const splitHalf = screen.getByRole('button', { name: '对半分栏' })
+  const wideRight = screen.getByRole('button', { name: '中宽右栏' })
+  const navToggle = screen.getByRole('button', { name: '会话导航' })
+  const separator = () => screen.getByRole('separator', { name: '调整对话与成果宽度' })
+
+  fireEvent.click(splitHalf)
+  expect(setOpenSpy).not.toHaveBeenCalled()
+  expect(separator().getAttribute('aria-valuenow')).toBe('50')
+  expect(splitHalf.getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(wideRight)
+  expect(setOpenSpy).not.toHaveBeenCalled()
+  expect(separator().getAttribute('aria-valuenow')).toBe('40')
+  expect(wideRight.getAttribute('aria-pressed')).toBe('true')
+
+  // Expanding left sidebar while 宽右 (40) is active adapts center/right share to 35
+  fireEvent.click(navToggle)
+  expect(separator().getAttribute('aria-valuenow')).toBe('35')
+  expect(wideRight.getAttribute('aria-pressed')).toBe('true')
+
+  // Selecting 对半 while left sidebar is open sets 46, then collapsing adapts to 50
+  fireEvent.click(splitHalf)
+  expect(separator().getAttribute('aria-valuenow')).toBe('46')
+  expect(splitHalf.getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(navToggle)
+  expect(separator().getAttribute('aria-valuenow')).toBe('50')
+  expect(splitHalf.getAttribute('aria-pressed')).toBe('true')
 })

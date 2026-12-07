@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { AppBrand, PageHeader, WorkspaceBuildStatus } from './AppHeader'
 import { Menu, PanelRight, X } from 'lucide-react'
 import WorkspaceProducts, { type WorkspaceProductView } from './WorkspaceProducts'
-import WorkspaceLayoutPresets, { detectActiveLayoutPreset, LAYOUT_PRESETS, type LayoutPresetId } from './WorkspaceLayoutPresets'
+import WorkspaceLayoutPresets, { detectActiveLayoutPreset, LAYOUT_PRESETS, resolvePresetShare, type LayoutPresetId } from './WorkspaceLayoutPresets'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import {readWorkspacePanels,saveWorkspacePanels} from './workspaceEntry'
 import {useSessionViewState,useSessionReadingPositions} from './workspaceSessionCache'
@@ -86,9 +86,23 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
       return
     }
     setExpanded(false)
-    if (preset.share !== undefined) resize(preset.share)
+    const targetNavOpen = preset.navOpen ?? currentNavOpen
+    const targetShare = resolvePresetShare(preset, targetNavOpen)
+    if (targetShare !== undefined) resize(targetShare)
     if (preset.navOpen !== undefined) setNavOpen(preset.navOpen)
   }
+  const previousNavOpen = useRef(currentNavOpen)
+  useEffect(() => {
+    const prev = previousNavOpen.current
+    previousNavOpen.current = currentNavOpen
+    if (prev === currentNavOpen || expanded) return
+    const prevPresetId = detectActiveLayoutPreset({ expanded: false, share, navigationOpen: prev })
+    if (!prevPresetId) return
+    const prevPreset = LAYOUT_PRESETS.find(item => item.id === prevPresetId)
+    if (!prevPreset || prevPreset.shareWhenNavOpen === undefined) return
+    const nextShare = resolvePresetShare(prevPreset, currentNavOpen)
+    if (nextShare !== undefined && nextShare !== share) resize(nextShare)
+  }, [currentNavOpen, expanded, share])
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
     {!expanded && workspaceActions}
