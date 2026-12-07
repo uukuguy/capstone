@@ -574,8 +574,16 @@ class DataGatewayMcp:
         if 'progressive' not in catalog:
             return {name: deepcopy(catalog['tools'][name]) for name in names}
         if connection is None:
-            async with self.connect() as connected:
-                return await self.exact_contracts(names, catalog, connection=connected)
+            try:
+                async with asyncio.timeout(limits.mcp_catalog_seconds):
+                    async with self.connect() as connected:
+                        return await self.exact_contracts(names, catalog, connection=connected)
+            except GatewayError:
+                raise
+            except CapacityExceeded:
+                raise
+            except Exception as error:
+                raise GatewayError(public_failure(error, 'gateway_connection_failed')) from None
         declaration = catalog['progressive']
         current = self._progressive_declaration(connection)
         if current != declaration:
@@ -785,6 +793,13 @@ class DataGatewayMcp:
                         if attempt == 0 and str(error) == 'gateway_publication_changed':
                             continue
                         raise
+                    except CapacityExceeded:
+                        raise
+                    except Exception as error:
+                        code = public_failure(error, 'gateway_connection_failed')
+                        if attempt == 0 and code == 'gateway_publication_changed':
+                            continue
+                        raise GatewayError(code) from None
         except GatewayError:
             raise
         except Exception as error:

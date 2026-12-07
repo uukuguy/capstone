@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from capstone_agent.data_gateway_mcp import DataGatewayMcp, InitializedGatewaySession, fingerprint
+from capstone_agent.data_gateway_mcp import DataGatewayMcp, GatewayError, InitializedGatewaySession, fingerprint
 
 
 EXTENSION = 'data-gateway/progressive-discovery'
@@ -584,5 +584,93 @@ def test_auto_catalog_refresh_adopts_new_tool_aliases_saved_view_and_isolates_re
         assert list(restricted_cat['tools']) == ['data_gateway_find_weather_stations']
         assert 'verified_view_summary' not in restricted_cat
         assert 'slice_views' not in restricted_cat
+
+    asyncio.run(run())
+
+
+def _wrap_connect_exception_group(client):
+    inner = client.connect
+
+    @asynccontextmanager
+    async def wrapped():
+        try:
+            async with inner() as session:
+                yield session
+        except BaseException as exc:
+            if isinstance(exc, GatewayError):
+                raise ExceptionGroup('task group', [exc]) from None
+            raise
+
+    client.connect = wrapped
+
+
+def test_exact_contracts_unwraps_exception_group_gateway_error(tmp_path):
+    client, session, _ = progressive_gateway(tmp_path)
+    _wrap_connect_exception_group(client)
+
+    async def run():
+        catalog = await client.prepare()
+        session.changed = True
+        with pytest.raises(GatewayError) as exc_info:
+            await client.exact_contracts(['data_gateway_new_action'], catalog)
+        assert type(exc_info.value) is GatewayError
+        assert str(exc_info.value) == 'gateway_publication_changed'
+
+    asyncio.run(run())
+
+
+def test_continuation_contract_exception_group_preserves_completed_source_observation(tmp_path):
+    from capstone_agent.data_gateway_relay import DataGatewayAccess
+
+    client, session, _ = progressive_gateway(tmp_path, extra=True)
+    _wrap_connect_exception_group(client)
+    original = session.send_request
+
+    async def with_action(*args):
+        response = await original(*args)
+        response.structuredContent.update(status='ok', data={'next_action': {
+            'tool': 'following_action', 'arguments': {'value': 5}}})
+        session.changed = True
+        return response
+
+    session.send_request = with_action
+
+    async def run():
+        catalog = await client.prepare()
+        access = DataGatewayAccess(client, catalog)
+        access.bind('task', 'attempt', set(catalog['tools']))
+        await access.resolve_contracts('task', ['data_gateway_new_action'])
+        response = await access.call('task', {'call_id': 'one', 'name': 'data_gateway_new_action', 'arguments': {'value': 4}})
+        assert response['is_error'] is False and 'one' in access._tasks['task']['issued']
+        assert access.view_bindings.action({'value': 5}) is None
+        assert access._tasks['task']['diagnostic_calls'][0]['continuation_contract_error'] == 'gateway_publication_changed'
+
+    asyncio.run(run())
+
+
+def test_refresh_catalog_retries_when_publication_changed_is_wrapped_in_exception_group(tmp_path):
+    from capstone_agent.data_gateway_relay import DataGatewayAccess
+
+    client, session, declaration = progressive_gateway(tmp_path)
+    inner = client.connect
+    calls = {'count': 0}
+
+    @asynccontextmanager
+    async def flaky_once():
+        calls['count'] += 1
+        if calls['count'] == 1:
+            raise ExceptionGroup('task group', [GatewayError('gateway_publication_changed')])
+        async with inner() as conn:
+            yield conn
+
+    async def run():
+        catalog = await client.prepare()
+        access = DataGatewayAccess(client, catalog)
+        declaration['publication_revision'] = 'pub2'
+        client.connect = flaky_once
+        pub = await access.reload_contract()
+        assert calls['count'] == 2
+        assert pub['available'] is True
+        assert pub['catalog']['progressive']['publication_revision'] == 'pub2'
 
     asyncio.run(run())
