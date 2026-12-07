@@ -1070,8 +1070,10 @@ class HarnessAttemptRunner:
                     # The sanitized worker log remains available in both cases.
                     pass
                 raise
+            from .delegated_runtime import NativeConversationIncomplete
             from .native_failure_origin import native_failure_origin
-            self._runtime_failure_origin = self._runtime_failure_origin or native_failure_origin(error)
+            if not isinstance(error, NativeConversationIncomplete):
+                self._runtime_failure_origin = self._runtime_failure_origin or native_failure_origin(error)
             lease.check()
             return self._deliver_failure(claim, "runtime_failed", "execution", recovery_attempted, lease.check)
         finally:
@@ -1202,6 +1204,10 @@ class HarnessAttemptRunner:
             timeout = payload.get('timeout_seconds')
             if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and 0 < timeout < float('inf'):
                 self._runtime_timeout_seconds = timeout
+        if (event_type == 'runtime_event' and payload.get('goal_status') == 'failed'
+                and not self._runtime_failure_origin):
+            from .native_failure_origin import checked_failure_origin
+            self._runtime_failure_origin = checked_failure_origin(payload.get('failure_origin'))
 
     def _begin_finalization(self, claim: AttemptClaim) -> None:
         event = self._stages.begin_finalization()

@@ -331,6 +331,8 @@ def _electrical_view_from_verified_result(result, arguments):
 def _execution_reserved(item: dict) -> bool:
     if item['status'] in {'queued', 'running'}:
         return True
+    if item.get('cleanup_unconfirmed') is True:
+        return True
     failure = (item.get('result') or {}).get('failure') or {}
     return failure.get('code') == 'native_process_cleanup_unconfirmed'
 
@@ -1507,7 +1509,11 @@ class GeneralPiHost:
         finally:
             if persisted:
                 shutil.rmtree(workspace, ignore_errors=True)
+        take_unconfirmed = getattr(self._run, 'take_unconfirmed_cleanup', None)
+        cleanup_unconfirmed = bool(callable(take_unconfirmed) and take_unconfirmed(request.task_id))
         with self._lock:
+            if cleanup_unconfirmed:
+                record['cleanup_unconfirmed'] = True
             record['status'], record['result'] = result['status'], result
 
     def task_contact(self, task_id: str, parent_attempt_id: str, *, executor_sha256=None, include_result=False) -> dict:
@@ -1689,6 +1695,7 @@ class NativeTaskRunner:
         self.task_gateways = {}
         self.task_domain_routes = {}
         self.task_structural_context = {}
+        self._unconfirmed_cleanup_tasks: set[str] = set()
         from .native_environment import environment_context_sections
         self.environment_sections = environment_context_sections()
         self.environment_context = ''.join(self.environment_sections) if self.environment_sections else None
@@ -1713,6 +1720,14 @@ class NativeTaskRunner:
 
     def bind_graph_context_provider(self, provider):
         self._graph_context_provider = provider
+
+    def take_unconfirmed_cleanup(self, task_id: str) -> bool:
+        """Consume and report whether post-answer process cleanup remained unconfirmed."""
+        with self._lock:
+            if task_id in self._unconfirmed_cleanup_tasks:
+                self._unconfirmed_cleanup_tasks.remove(task_id)
+                return True
+            return False
 
     def bind_diagnosis_provider(self, provider):
         self._diagnosis_provider = provider
@@ -2557,7 +2572,14 @@ class NativeTaskRunner:
                 finally:
                     try:
                         if process is not None:
-                            run_runtime_cleanup(process.stop,operation='native_process_stop')
+                            try:
+                                run_runtime_cleanup(process.stop, operation='native_process_stop')
+                            finally:
+                                with self._lock:
+                                    if getattr(process, 'cleanup_unconfirmed', False) is True:
+                                        self._unconfirmed_cleanup_tasks.add(request.task_id)
+                                    else:
+                                        self._unconfirmed_cleanup_tasks.discard(request.task_id)
                     finally:
                         managed=getattr(self,'managed_resource_service',None)
                         if managed is not None:

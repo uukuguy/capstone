@@ -2306,3 +2306,28 @@ def test_host_execute_enriches_message_end_error_from_relay_failure_reason(
     host._execute(req, record)
     response_events = [item for item in events if item.get('type') == 'runtime_action' and item.get('phase') == 'response_completed']
     assert response_events and response_events[-1]['error_code'] == expected_code
+
+
+def test_host_execute_preserves_completed_answer_and_reserves_slot_when_cleanup_unconfirmed(tmp_path):
+    import threading
+    from capstone_agent.general_pi_server import GeneralPiHost, _execution_reserved
+    from capstone_agent.pi_delegation import PiTaskRequest
+
+    class UnconfirmedRunner:
+        def __call__(self, req, cancelled, emit, **_kwargs):
+            return 'Completed report.', {}
+
+        def take_unconfirmed_cleanup(self, task_id):
+            return task_id == 'pi-' + 'b' * 64
+
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=UnconfirmedRunner())
+    record = {
+        'status': 'running', 'cancel': threading.Event(), 'events': [], 'result': None,
+        'research_sources': [], 'research_call_hashes': {}, 'authority_references': {},
+    }
+    req = PiTaskRequest('pi-' + 'b' * 64, 'attempt_keep_answer', 'delegated', 'hello', (), (), {'engine': 'pi'}, 60)
+    host._execute(req, record)
+    assert record['status'] == 'completed'
+    assert record['result']['answer'] == 'Completed report.'
+    assert record['cleanup_unconfirmed'] is True
+    assert _execution_reserved(record) is True
