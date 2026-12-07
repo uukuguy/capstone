@@ -99,7 +99,9 @@ print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','stopReason
 def single_child_cleanup(monkeypatch, request):
     # This module's RPC fixtures create one child and no descendants. The macOS test
     # host can deny group signals; Linux retains the real group cleanup path.
-    if sys.platform != 'darwin' or request.function is test_failed_stop_keeps_process_handle_for_cleanup_retry:
+    if sys.platform != 'darwin' or request.function in {
+            test_failed_stop_keeps_process_handle_for_cleanup_retry,
+            test_uid_cleanup_waits_for_slow_exit_within_timeout}:
         return
     from capstone_agent.general_pi_executor import GeneralPiProcess
     def stop_fixture(process):
@@ -1060,3 +1062,54 @@ def test_native_pi_launch_protects_inputs_and_sdk_without_world_read(tmp_path):
         input_directory=inputs2, finalize_permissions=False,
     )
     assert stat.S_IMODE(inputs2.stat().st_mode) == 0o700
+
+
+def test_uid_cleanup_waits_for_slow_exit_within_timeout(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_executor as module
+    process = module.GeneralPiProcess(('unused',), {}, tmp_path, uid=10000)
+    child = SimpleNamespace(pid=12345, stdin=None, stdout=None, stderr=None, wait=lambda **_: None)
+    process.process = child
+    monkeypatch.setattr(module, '_UID_CLEANUP_POLL_SECONDS', 0.005)
+    monkeypatch.setattr(module, '_kill_task_process', lambda *_: None)
+    checks = 0
+
+    def slow_exit(uid):
+        nonlocal checks
+        checks += 1
+        return [12346] if checks <= 5 else []
+
+    monkeypatch.setattr(module, '_live_task_processes', slow_exit)
+    process.stop()
+    assert checks == 7
+    assert process.process is None
+    assert process.cleanup_unconfirmed is False
+
+
+def test_completed_answer_is_retained_when_cleanup_is_unconfirmed(tmp_path, monkeypatch):
+    from capstone_agent.general_pi_executor import GeneralPiProcess, NativeProcessCleanupUnconfirmed
+    script = tmp_path / 'ok.py'
+    script.write_text(
+        "import json,sys\nfor _ in sys.stdin:\n"
+        " print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','content':[{'type':'text','text':'Completed report.'}]}]}),flush=True)\n"
+        " break\n"
+    )
+    ok_proc = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    def unconfirmed_stop(self):
+        self.cleanup_unconfirmed = True
+        raise NativeProcessCleanupUnconfirmed()
+    monkeypatch.setattr(ok_proc, 'stop', lambda: unconfirmed_stop(ok_proc))
+    assert ok_proc.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None) == 'Completed report.'
+    assert ok_proc.cleanup_unconfirmed is True
+    assert ok_proc.process is not None
+    # Clean up the real child process using the fixture's stop method.
+    GeneralPiProcess.stop(ok_proc)
+    assert ok_proc.process is None
+
+    fail_script = tmp_path / 'fail.py'
+    fail_script.write_text("import sys\nsys.exit(1)\n")
+    fail_proc = GeneralPiProcess((sys.executable, str(fail_script)), {'PATH': '/usr/bin'}, tmp_path)
+    monkeypatch.setattr(fail_proc, 'stop', lambda: unconfirmed_stop(fail_proc))
+    with pytest.raises(NativeProcessCleanupUnconfirmed):
+        fail_proc.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
+    GeneralPiProcess.stop(fail_proc)

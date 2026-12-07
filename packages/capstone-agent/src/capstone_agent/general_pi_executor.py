@@ -457,6 +457,10 @@ class NativeProcessCleanupUnconfirmed(RuntimeError):
         super().__init__('native process cleanup unconfirmed')
 
 
+_UID_CLEANUP_TIMEOUT_SECONDS = 1.0
+_UID_CLEANUP_POLL_SECONDS = 0.02
+
+
 class GeneralPiProcess:
     """Finite native RPC with a separate process group and optional Unix identity."""
 
@@ -473,6 +477,7 @@ class GeneralPiProcess:
             raise ValueError('General Pi tool role is invalid')
         self.process: subprocess.Popen | None = None
         self._stop_lock = Lock()
+        self.cleanup_unconfirmed: bool = False
         self.usage: dict = {}
         self.tools: list[str] = []
         self.inventory: dict = {}
@@ -558,6 +563,7 @@ class GeneralPiProcess:
         Thread(target=drain, daemon=True).start()
         accounting = _NativeUsage()
         committed_delivery = None
+        completed_answer: str | None = None
         try:
             assert process.stdin is not None
             if not inventory_only:
@@ -631,6 +637,7 @@ class GeneralPiProcess:
                     self.tools = sorted(set(tools))
                     self.inventory = event
                     if inventory_only:
+                        completed_answer = ''
                         return ''
                     continue
                 if event.get('type') == 'response' and event.get('success') is False:
@@ -678,6 +685,7 @@ class GeneralPiProcess:
                         answer = delivered['summary']
                         require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                         self.usage['native_tools'] = self.tools
+                        completed_answer = answer
                         return answer
                     if not assistants or assistants[-1].get('stopReason') in {'error', 'aborted'}:
                         code = assistants[-1].get('errorCode') if assistants else None
@@ -702,6 +710,7 @@ class GeneralPiProcess:
                     if not answer.strip():
                         raise ValueError('General Pi answer is invalid')
                     require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
+                    completed_answer = answer
                     return answer
                 if event.get('type') in {'general_pi_instruction_consumed', 'turn_start', 'turn_end', 'message_end', 'auto_retry_start', 'auto_retry_end',
                                          'compaction_start', 'compaction_end',
@@ -724,13 +733,23 @@ class GeneralPiProcess:
         finally:
             stopped.set()
             watcher.join(timeout=.1)
-            self.stop()
+            try:
+                self.stop()
+            except NativeProcessCleanupUnconfirmed:
+                if completed_answer is None:
+                    raise
+                logging.getLogger(__name__).warning(
+                    'Native process cleanup unconfirmed after answer completion; '
+                    'retaining completed answer while keeping process handle reserved'
+                )
 
     def stop(self) -> None:
         with self._stop_lock:
             try:
                 self._stop_process()
+                self.cleanup_unconfirmed = False
             except Exception as error:
+                self.cleanup_unconfirmed = True
                 from .native_failure_origin import native_failure_origin
 
                 logging.getLogger(__name__).warning(
@@ -746,13 +765,17 @@ class GeneralPiProcess:
         if self.uid is not None:
             # A tool can create another process session. Each task has a unique UID.
             # Pin each process before signalling; a reaped Pi PID/group may be reused.
-            for _ in range(3):
+            cleanup_deadline = time.monotonic() + _UID_CLEANUP_TIMEOUT_SECONDS
+            while True:
                 alive = _live_task_processes(self.uid)
                 if not alive:
                     break
                 for pid in alive:
                     _kill_task_process(self.uid, pid)
-                time.sleep(0.01)
+                remaining = cleanup_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(_UID_CLEANUP_POLL_SECONDS, remaining))
             if _live_task_processes(self.uid):
                 raise RuntimeError('native process cleanup unconfirmed')
         else:

@@ -651,3 +651,22 @@ def test_child_cancellation_preserves_reason_when_parent_did_not_cancel():
     assert outcome.status == 'failed'
     assert terminal.payload['error_code'] == 'native_child_cancelled'
     assert '执行器已取消本轮执行' in outcome.answer
+
+
+def test_native_conversation_incomplete_omits_synthetic_delegated_runtime_origin():
+    from capstone_agent.delegated_runtime import NativeConversationIncomplete
+
+    class FailedChild(HarnessPiClient):
+        def prompt(self, question, *, on_event, **kwargs):
+            on_event({'event_type': 'runtime_event', 'runtime_mode': 'capstone',
+                      'payload': {'child_status': 'failed', 'failure_code': 'native_model_read_timeout'}})
+            raise NativeConversationIncomplete('native conversation did not complete')
+
+    service = _thread_service()
+    outcome = HarnessAttemptRunner(service, FailedChild(Session())).run(claim_attempt(service))
+    terminal = service.read_events('thr_harness', 0).events[-1]
+    assert outcome.status == 'failed'
+    assert terminal.payload['error_code'] == 'native_model_read_timeout'
+    assert 'failure_origin' not in terminal.payload
+    assert 'delegated_runtime.prompt' not in outcome.answer
+    assert '模型回复在传输中等待超时' in outcome.answer

@@ -1447,3 +1447,41 @@ def test_admit_attempt_downgrades_forged_inline_refs_and_mixed_general_authority
     mixed = _runtime((authority_source, native_source)).admit_attempt(None, f'Result {res_ref}', (), (), ())
     assert mixed.mode == 'limited' and mixed.assurance == 'limited'
     assert 'mixed_general_and_authority_execution' in mixed.diagnostic_codes
+
+
+def test_native_conversation_blocked_goal_returns_explanation_and_failed_raises_typed_incomplete():
+    from capstone_agent.delegated_runtime import DelegatedRuntime, NativeConversationIncomplete
+
+    service, current = claim()
+    executor = Executor(statuses={current.instruction: 'failed'})
+    selected = factory(executor, Recognizer([goal('conversation')]))
+    base_plan = selected.plan_intent(current, NodeControl(lambda: None, time.monotonic() + 10),
+                                     service.freeze_attempt_input)
+
+    blocked_decision = IntentDecision.from_document({
+        'schema': 'capstone-intent-decision/1',
+        'attempt_id': current.attempt.attempt_id,
+        'history_cutoff': base_plan.intent_request.to_document()['history_cutoff'],
+        'relationship': 'independent',
+        'clarification': None,
+        'goals': [goal('conversation', missing=('Required input missing',))],
+    }, base_plan.intent_request)
+    blocked_plan = replace(base_plan, source='native_conversation', intent_decision=blocked_decision)
+    blocked_events = []
+    blocked_runtime = DelegatedRuntime(replace(current, turn_plan=blocked_plan), executor, lambda _: pytest.fail('no domain'))
+    blocked_answer = blocked_runtime.prompt(current.instruction, on_event=blocked_events.append)
+    assert 'Required input missing' in blocked_answer
+    assert any(e['payload'].get('goal_status') == 'blocked' for e in blocked_events)
+
+    failed_decision = IntentDecision.from_document({
+        'schema': 'capstone-intent-decision/1',
+        'attempt_id': current.attempt.attempt_id,
+        'history_cutoff': base_plan.intent_request.to_document()['history_cutoff'],
+        'relationship': 'independent',
+        'clarification': None,
+        'goals': [goal('conversation')],
+    }, base_plan.intent_request)
+    failed_plan = replace(base_plan, source='native_conversation', intent_decision=failed_decision)
+    failed_runtime = DelegatedRuntime(replace(current, turn_plan=failed_plan), executor, lambda _: pytest.fail('no domain'))
+    with pytest.raises(NativeConversationIncomplete, match='native conversation did not complete'):
+        failed_runtime.prompt(current.instruction, on_event=lambda _: None)

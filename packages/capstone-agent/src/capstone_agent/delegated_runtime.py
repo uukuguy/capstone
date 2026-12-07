@@ -998,8 +998,8 @@ class DelegatedRuntime:
                         'failure_origin': native_failure_origin(error)})
                     status, answer = 'failed', 'A task failed. Its result is unavailable.'
             self._statuses[identity] = status
-            if self._plan.source == 'native_conversation' and status != 'completed':
-                raise RuntimeError('native conversation did not complete')
+            if self._plan.source == 'native_conversation' and status not in {'completed', 'blocked'}:
+                raise NativeConversationIncomplete('native conversation did not complete')
             self._emit(on_event, {'goal_id': identity, 'goal_status': status,
                                   'operation': goal['operation']})
             if status == 'failed':
@@ -1163,6 +1163,10 @@ class PartialArtifactDelivery(Exception):
 
 class BusinessAdmissionError(ValueError):
     """Professional admission failure must never become general output."""
+
+
+class NativeConversationIncomplete(RuntimeError):
+    """Signals that a native conversation child run ended without completing."""
 
 
 class GoalReceiptPersistenceError(RuntimeError):
