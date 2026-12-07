@@ -794,6 +794,12 @@ def test_gateway_adapter_contract_change_uses_focused_gate():
         'tools/tests/test_ci_scope.py',
     ]
     assert classify_changes(paths) == 'gateway-adapter'
+    assert classify_changes([
+        'packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py',
+        'packages/capstone-agent/tests/test_gateway_progressive.py',
+        'tools/ci_scope.py',
+        'tools/tests/test_ci_scope.py',
+    ]) == 'gateway-adapter'
     assert classify_changes(paths, target='main') == 'release'
 
 

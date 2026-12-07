@@ -847,10 +847,14 @@ def gateway_capabilities_paths(paths: list[str]) -> bool:
 
 
 def gateway_adapter_paths(paths: list[str]) -> bool:
-    required = {'packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py',
-                'packages/capstone-agent/tests/test_data_gateway_mcp.py'}
-    allowed = required | {'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml'}
-    return required.issubset(paths) and all(path in allowed or _control_path(path) for path in paths)
+    anchor = 'packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py'
+    tests = {
+        'packages/capstone-agent/tests/test_data_gateway_mcp.py',
+        'packages/capstone-agent/tests/test_gateway_progressive.py',
+    }
+    allowed = {anchor} | tests | {'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml'}
+    return (anchor in paths and bool(tests.intersection(paths))
+            and all(path in allowed or _control_path(path) for path in paths))
 
 
 def gateway_event_paths(paths: list[str]) -> bool:
