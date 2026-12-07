@@ -287,3 +287,13 @@ def test_intranet_glm53_8014_profile_resolves_with_reasoning_and_300k_window():
     assert profile['reasoning'] is True
     assert profile['available'] is True
     assert profile['context_policy']['context_window_tokens'] == 300000
+
+
+def test_intranet_deepseek_v41_8015_profile_resolves_with_1m_window():
+    registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    profile = registry.resolve(registry.freeze('intranet-deepseek-v41-8015'))
+    assert profile['base_url'] == 'http://192.168.72.69:8015/v1'
+    assert profile['model'] == 'deepseek-v41'
+    assert profile.get('reasoning', False) is False
+    assert profile['available'] is True
+    assert profile['context_policy']['context_window_tokens'] == 1048576
