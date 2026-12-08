@@ -1255,6 +1255,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/capstone-app/src/localQwenProfile.tsx', 'packages/capstone-app/src/LlmProfileMenu.tsx',
         'packages/capstone-app/src/LlmProfileMenu.test.tsx', 'packages/capstone-app/src/WelcomeConnections.tsx',
     }
+    local_profile_mount = 'deploy/local-model-profiles.compose.yaml'
+    if local_profile_mount in paths and all(
+            path in profile_files | local_dev_files | {local_profile_mount, 'docs/RUNBOOK.md'}
+            or _control_path(path) for path in paths):
+        return 'local-dev'
     profile_menu = 'packages/capstone-app/src/LlmProfileMenu.tsx'
     profile_files.update({'packages/capstone-app/src/threadInput.ts', 'packages/capstone-app/src/threadInput.test.ts'})
     if {profile_catalog, profile_menu}.intersection(paths) and all(

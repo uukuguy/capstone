@@ -473,6 +473,19 @@ PID/日志；设置 `CAPSTONE_START_APP=0` 可跳过。需要同时刷新基础�
 中的六个固定模型，并将它们放入本地构建上下文，因此本地重构不会重复下载模型。
 重构后刷新浏览器，已有会话需要重置后才会开始新运行。
 
+local-dev 的 API、Worker 和 Native 执行器只读挂载同一份模型配置。默认使用
+`configs/runtime/workbench-llm-profiles.json`。如需仅调整本机参数，可在
+`deploy/local.env` 中设置 `CAPSTONE_LOCAL_MODEL_PROFILES_FILE` 为一份完整配置的绝对路径。
+使用原路径原地写入配置，保留文件 inode。当前任务结束后重启模型消费者，继续使用现有镜像。
+如果编辑器通过替换文件写入，或配置路径改变，重新执行本地部署以重新挂载。
+
+```sh
+docker compose --env-file deploy/local.env -f compose.yaml \
+  -f deploy/local-model-profiles.compose.yaml restart \
+  general-pi worker-native worker worker-pypsa api
+```
+
+
 Native worker 的 `CAPSTONE_NATIVE_MAX_CONCURRENT_ATTEMPTS` 设置独立会话执行槽位，
 必须为正整数，缺省为 `1`。本机候选可设为 `2` 验证两个会话并行和第三个等待；
 该设置不提高单任务网关并发，也不启用实验模型请求池。槽位在任务运行及清理结束后
