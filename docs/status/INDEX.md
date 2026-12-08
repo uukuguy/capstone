@@ -1,3 +1,5 @@
+2026-12-08：dky3 三泳道更新至与 local-dev 后端相同的 `7975e9ac`，版本和健康检查见[环境台账](VERSION-CONTROL.md#环境台账)与[项目全景](PROJECT-OVERVIEW.html)。
+
 2026-12-06 工作空间归属与用户登录架构经 [PR #616](https://github.com/uukuguy/capstone/pull/616) 合入 dev `83194d2b`；`local-dev` 已规范重建（同镜像 `3a924c8dc65f`，默认 `open` 模式），并完成隔离真实 PostgreSQL `CAPSTONE_AUTH_MODE=account` 浏览器端到端验收。见[设计规范](../superpowers/specs/2026-12-06-workspace-user-auth-design.md)、[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-06 企业工作台全界面 Waves 1–4 与协议头对齐经 [PR #610](https://github.com/uukuguy/capstone/pull/610)–[PR #614](https://github.com/uukuguy/capstone/pull/614) 合入 dev `0e6bda4f`；`local-dev` 已规范重建（同镜像 `bb441e20b968`）并通过 1440/1280/390 实页与 ZIP 打包验收。`data-gateway` 由其自身仓库独立维护。见[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。

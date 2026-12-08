@@ -1605,6 +1605,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| failure-diagnostics-deployment-20261208 | 7975e9ac | feature | 模型超时诊断与历史工具记录 | PR #634 定向 macOS 检查通过；local-dev 与 dky3 三泳道源码核对通过 | 保留请求超时原因，历史恢复优先保留工具记录。[环境台账](#环境台账) | shared-agent |
 | workspace-auth-cookie-isolation-20261206 | dc372e6a | main | 跨端口 Cookie 隔离、403 切号与空间持久化 | PR #620 macOS CI（4m10s）、local-dev 及 dky3 三泳道同上下文 Playwright 全通 | 可配置 `CAPSTONE_AUTH_SESSION_COOKIE_NAME`、403 显示当前登录账号与一键切号、切换空间持久化 `default_workspace`。 | workspace-user-auth |
 | workspace-seamless-rollout-20261206 | 5bbeb4cc | main | 无感工作空间接入与四环境 account 上线 | PR #618 macOS CI（4m22s）、local-dev 及 dky3-dev/canary/stable Playwright 全通 | 新增 `CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON` 与 `/api/v1/auth/seamless`，清理工作空间并启用 `account` 模式与 `ndcc-auto` 无感直入。 | workspace-user-auth |
 | workspace-user-auth-merge-20261206 | 83194d2b | main | 工作空间归属与用户登录（RBAC + Cookie 会话） | PR #616 macOS CI（2m14s）、真实 PG account E2E 与 local-dev `3a924c8dc65f` 重建通过 | `CAPSTONE_AUTH_MODE` 三模式、个人/共享工作空间隔离、`owner`/`editor`/`viewer` 成员管理、`AuthGate`/`AccountMenu`/`AdminUsersModal` 及只读守卫。[设计规范](../superpowers/specs/2026-12-06-workspace-user-auth-design.md) | workspace-user-auth |
@@ -1963,6 +1964,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| failure-diagnostics-deployment-20261208 | local-dev 与 dky3 三泳道后端部署来源 | fix/native-failure-diagnostics | 保留模型请求总时限诊断；历史恢复优先保存工具记录 | 部署提交 7975e9ac 与 dev 合入提交 b011110a 的源码树相同；三条内网泳道回读通过。 |
 | workspace-auth-cookie-isolation-20261206 | 当前 dev、local-dev 与 dky3 三泳道来源 | dev | 隔离同主机多端口会话 Cookie；403 显示当前登录账号与切换账号按钮并保持切换工作空间 | PR #620 合入 `dc372e6a`；同上下文实测 `:5176`/`:5175`/`:5173` Cookie 零串号与登出重登空间恢复通过。 |
 | workspace-seamless-rollout-20261206 | 已验收研发里程碑 | dev | 交付 `/api/v1/auth/seamless` 书签工作空间无感登录与 Compose 认证变量透传；全环境上线 `CAPSTONE_AUTH_MODE=account` | PR #618 合入 `5bbeb4cc`；`local-dev` 及 `dky3-dev`/`canary`/`stable` 实测 `AuthGate`、RBAC 隔离与 `ndcc-auto` 无感直入通过。 |
 | workspace-user-auth-merge-20261206 | 已验收研发里程碑 | dev | 交付 `CAPSTONE_AUTH_MODE` 账号认证与个人/共享工作空间 RBAC；上线 `AuthGate`/`AccountMenu`/成员管理与只读守卫 | PR #616 合入 `83194d2b`；隔离真实 PG account E2E 与 `local-dev` 同镜像 `3a924c8dc65f`（`open`）通过。 |
@@ -2862,9 +2864,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 部署提交 `dc372e6a` | API 与三个 Worker 同镜像 `d2c4fec7eae6`，ready 200（`account` 模式） | 清理 12 个空空间、归档 9 个历史评估空间，保留 `enterprise`（815 会话）并预建 `admin`；Playwright 验证 `personal-admin` 切 `enterprise` 后登出重登自动回到 `enterprise`。 |
+| local-dev | 后端与 Native `7975e9ac`，Vite `b011110a`（源码树相同） | 首页与 API 就绪；历史会话分页回读及工具记录重放通过 | App http://127.0.0.1:5174/；PR #634 合入后同步本地 Vite。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | 部署提交 `dc372e6a`（General Pi 沿用未变动的 `27c92fca`） | `dky3-stable`(:5173)、`dky3-canary`(:5175) 使用 `capstone_session_dky3_store`，`dky3-dev`(:5176) 使用 `capstone_session_dky3_dev`，均运行 `dc372e6a` 与 `account` 模式 | 保留 `enterprise` 与国调自动化处 `空间-f5643e66`；同浏览器上下文实测 `:5176` `admin` 与 `:5175`/`:5173` `ndcc-auto` Cookie 零串号、`403` 显示当前账号并支持一键切号、切空间后登出重登自动恢复。 |
+| dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
