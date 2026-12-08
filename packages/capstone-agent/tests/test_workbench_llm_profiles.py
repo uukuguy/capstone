@@ -299,11 +299,11 @@ def test_intranet_deepseek_v41_8015_profile_resolves_with_1m_window():
     assert profile['context_policy']['context_window_tokens'] == 1048576
 
 
-def test_intranet_qwen4_35b_a3b_18085_profile_resolves_with_4k_window():
+def test_intranet_qwen4_35b_a3b_18085_profile_resolves_with_256k_window():
     registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
     profile = registry.resolve(registry.freeze('intranet-qwen4-35b-a3b-18085'))
     assert profile['base_url'] == 'http://192.168.72.80:18085/v1'
     assert profile['model'] == 'Qwen4-35B-A3B'
     assert profile['icon'] == 'server'
     assert profile['available'] is True
-    assert profile['context_policy']['context_window_tokens'] == 4096
+    assert profile['context_policy']['context_window_tokens'] == 262144
