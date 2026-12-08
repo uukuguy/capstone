@@ -16,8 +16,8 @@ it('ignores private/foreign/malformed records without inventing association',()=
  expect(unknown.modelTurnNumber).toBeUndefined()
 })
 it('retains first content and cancellation milestones on the terminal request',()=>{
- const [row]=projectModelRequestPool([event('cancelled',{started_at_ms:200,first_content_at_ms:250,cancel_requested_at_ms:300,finished_at_ms:400})],'a')
- expect(row).toMatchObject({firstContentAtMs:250,cancelRequestedAtMs:300,finishedAtMs:400})
+ const [row]=projectModelRequestPool([event('cancelled',{started_at_ms:200,first_content_at_ms:250,cancel_requested_at_ms:300,cancel_reason:'timeout',finished_at_ms:400})],'a')
+ expect(row).toMatchObject({firstContentAtMs:250,cancelRequestedAtMs:300,timedOut:true,finishedAtMs:400})
 })
 it('does not project live execution when a stopped attempt lacks a request settlement event',()=>{
  const terminal={...event('queued'),eventType:'attempt_cancelled',payload:{}}

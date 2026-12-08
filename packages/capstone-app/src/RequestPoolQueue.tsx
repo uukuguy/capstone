@@ -5,7 +5,7 @@ import {requestExecutionMs,type ProcessModelRequest} from './processModelRequest
 const labels={queued:'排队中',waiting_dependencies:'等待依赖',running:'执行中',cancelling:'取消中 · 等待释放',completed:'已返回',failed:'请求失败',cancelled:'已停止',blocked:'未执行'}
 function RequestRow({request,active,now,action,compactReceipt}:{request:ProcessModelRequest;active:boolean;now?:number;action?:ReactNode;compactReceipt?:boolean}){
  const [manual,setManual]=useState<boolean|undefined>(),automatic=active&&!request.settlementUnobserved&&['running','cancelling'].includes(request.status),open=manual??automatic
- const label=request.settlementUnobserved?'任务已结束 · 请求结算未记录':labels[request.status]
+ const label=request.timedOut?'超过单次请求总时限':request.settlementUnobserved?'任务已结束 · 请求结算未记录':labels[request.status]
  const ms=requestExecutionMs(request,now)
  const first=request.startedAtMs!==undefined&&request.firstContentAtMs!==undefined?request.firstContentAtMs-request.startedAtMs:undefined
  const release=request.cancelRequestedAtMs!==undefined&&request.finishedAtMs!==undefined?request.finishedAtMs-request.cancelRequestedAtMs:undefined

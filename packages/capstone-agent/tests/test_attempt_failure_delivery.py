@@ -170,6 +170,7 @@ def test_parent_runtime_failure_retains_source_coordinates_in_terminal_receipt()
     ('native_model_context_limit', '上下文容量不足'),
     ('native_model_output_rejected', '模型服务拒绝'),
     ('native_model_turn_incomplete', '模型回复未正常结束'),
+    ('native_model_request_timeout', '一次模型请求超过总时限'),
     ('native_model_read_timeout', '模型回复在传输中等待超时'),
     ('native_model_connection_failed', '无法连接模型服务'),
 ])

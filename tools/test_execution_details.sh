@@ -7,6 +7,9 @@ uv run --project packages/capstone-agent pytest -q \
   packages/capstone-agent/tests/test_enterprise_normal_chat.py \
   packages/capstone-agent/tests/test_unscoped_research_intent.py \
   packages/capstone-agent/tests/test_pi_delegation.py
+uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_general_pi_server.py \
+  -k 'retains_main_request_deadline or recorded_model_connection or enriches_message_end'
+uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_attempt_failure_delivery.py
 npm run check --prefix packages/capstone-app
-npm test --prefix packages/capstone-app -- src/ExecutionDetails.test.tsx src/CapstoneAssistantThread.test.tsx src/ThreadWorkEntry.test.tsx src/ThreadWorkExecution.test.tsx src/threadViewRouting.test.ts
+npm test --prefix packages/capstone-app -- src/ExecutionDetails.test.tsx src/CapstoneAssistantThread.test.tsx src/ThreadWorkEntry.test.tsx src/ThreadWorkExecution.test.tsx src/threadViewRouting.test.ts src/threadProjectionStore.test.ts src/ProcessCallTrace.test.tsx src/processModelRequestPool.test.ts
 git diff --check

@@ -323,7 +323,7 @@ it('does not infer historical tool ownership from adjacent timestamps', () => {
   render(<ProcessCallTrace models={[{ id:'old',number:1,ms:100,finishedAt:'2026-10-24T00:00:01Z' }]}
     tools={[{ id:'old-tool',name:'read',status:'completed',startedAt:'2026-10-24T00:00:02Z' }]} />)
   expect(within(screen.getByRole('group',{name:'LLM 调用 1'})).queryByText('read')).toBeNull()
-  expect(screen.getByText('工具关联未记录')).toBeVisible()
+  expect(screen.getByText('本次模型响应缺少工具关联信息')).toBeVisible()
   expect(screen.queryByText('未关联')).toBeNull()
 })
 
@@ -375,7 +375,7 @@ it('distinguishes timeout, connection failure, aborted retries, and suppresses d
   {id:'next',number:3,ms:1000,settled:true,startedAt:'2026-12-05T08:00:00Z'},
  ]} tools={[]} />)
  expect(screen.getByText('模型重试 1/3 · 未成功')).toBeVisible()
- expect(screen.getByText('模型响应超时')).toBeVisible()
+ expect(screen.getByText('等待模型流数据超时')).toBeVisible()
  expect(screen.getByText('模型重试 2/3 · 已中止')).toBeVisible()
  expect(screen.getByText('模型连接失败')).toBeVisible()
  expect(screen.queryByText(/后续模型调用已开始/)).toBeNull()

@@ -879,6 +879,12 @@ class GeneralPiHost:
             admits_tool = getattr(gateway, 'admits_tool', None)
             return callable(admits_tool) and admits_tool(request.task_id, name)
 
+        def main_request_timed_out():
+            latest = next((item for item in reversed(record.get('model_request_pool_bindings', {}).values())
+                           if item['kind'] == 'main'), None)
+            return (latest is not None and latest['status'] in {'cancelling', 'cancelled', 'failed'}
+                    and latest.get('cancel_reason') == 'timeout')
+
         def emit(event):
             nonlocal compaction_started, compaction_index
             presentation_deliveries.observe(event)
@@ -897,7 +903,9 @@ class GeneralPiHost:
                     and payload.get('error_code') in {None, 'model_transport', 'model_turn_incomplete'}):
                 relay = getattr(getattr(self, '_run', None), 'relay', None)
                 provider_failure = relay.failure_reason(request.task_id) if relay is not None else None
-                if provider_failure in {'model_read_timeout', 'model_connection_failed'}:
+                if main_request_timed_out():
+                    payload['error_code'] = 'model_request_timeout'
+                elif provider_failure in {'model_read_timeout', 'model_connection_failed'}:
                     payload['error_code'] = provider_failure
             if kind == 'general_pi_instruction_consumed':
                 instruction_id = event.get('instruction_id')
@@ -1370,9 +1378,11 @@ class GeneralPiHost:
             if isinstance(error, OSError) and type(error.errno) is int:
                 failure['errno'] = error.errno
             provider_failure = getattr(error, 'provider_failure', None)
-            if failure.get('reason_code') in {'model_turn_incomplete', 'model_transport', 'rpc_process_ended'} and provider_failure in {
-                    'model_read_timeout', 'model_connection_failed', 'model_transport'}:
-                failure['reason_code'] = provider_failure
+            if failure.get('reason_code') in {'model_turn_incomplete', 'model_transport', 'rpc_process_ended'}:
+                if main_request_timed_out():
+                    failure['reason_code'] = 'model_request_timeout'
+                elif provider_failure in {'model_read_timeout', 'model_connection_failed', 'model_transport'}:
+                    failure['reason_code'] = provider_failure
             public_failure = {'code': {
                 'process_cleanup_unconfirmed': 'native_process_cleanup_unconfirmed',
                 'runtime_dependency_missing': 'native_runtime_dependency_missing',
@@ -1385,6 +1395,7 @@ class GeneralPiHost:
                 'model_rate_limit': 'native_model_rate_limit',
                 'model_authentication': 'native_model_authentication',
                 'model_transport': 'native_transport_failed',
+                'model_request_timeout': 'native_model_request_timeout',
                 'model_read_timeout': 'native_model_read_timeout',
                 'model_connection_failed': 'native_model_connection_failed',
                 'model_output_invalid': 'native_model_output_invalid',

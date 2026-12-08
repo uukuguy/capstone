@@ -151,6 +151,18 @@ it('retains native routing identity beyond the raw window for exact tool groupin
  expect(calls[0].thinking).toBe('先核对已保存的结果。')
 })
 
+it('preserves historical tool receipts when thinking deltas exhaust the diagnostic buffer',async()=>{
+ initializeApplicationCapacity({schema:'capstone-capacity-profile/1',mode:'debug',limits:{event_buffer_count:2,event_buffer_bytes:3600}})
+ const events=[
+  conversationalEvent(1,'runtime_event',0,{native_type:'tool_execution_end',tool_call_id:'saved-call',tool_name:'read',task_id:'task'}),
+  ...Array.from({length:12},(_,i)=>conversationalEvent(i+2,'assistant_thinking_delta',0,{text:'x'.repeat(600)})),
+ ]
+ const fixture={...idleFixture,snapshot:{...idleFixture.snapshot,last_event_seq:13}}
+ const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(fixture),readHistory:pagedHistory(events,13)}))
+ await store.load('thr_demo_39');await store.restoreConversationHistory()
+ expect(store.conversationEvents.some(e=>e.payload.tool_call_id==='saved-call')).toBe(true)
+})
+
 it('bounds archived diagnostic bytes while preserving conversation bodies',async()=>{
  const budget=6000
  initializeApplicationCapacity({schema:'capstone-capacity-profile/1',mode:'debug',limits:{event_buffer_count:2,event_buffer_bytes:budget}})
