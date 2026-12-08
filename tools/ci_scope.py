@@ -1448,6 +1448,17 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         allowed = set(details['paths'])
         if set(details.get('answer_anchors', ())).issubset(paths):
             allowed.update(details.get('answer_paths', ()))
+        diagnostic_paths = {
+            source + 'general_pi_server.py', source + 'failure_delivery.py',
+            agent + 'tests/test_general_pi_server.py', agent + 'tests/test_attempt_failure_delivery.py',
+            'packages/capstone-app/src/ProcessCallTrace.tsx', 'packages/capstone-app/src/ProcessCallTrace.test.tsx',
+            'packages/capstone-app/src/threadProjectionStore.ts', 'packages/capstone-app/src/threadProjectionStore.test.ts',
+            'packages/capstone-app/src/processModelRequestPool.ts', 'packages/capstone-app/src/processModelRequestPool.test.ts',
+            'packages/capstone-app/src/RequestPoolQueue.tsx', 'tools/ci_scope.py', 'tools/test_execution_details.sh',
+        }
+        if {source + 'general_pi_server.py', 'packages/capstone-app/src/threadProjectionStore.ts'} <= set(paths) and all(
+                path in diagnostic_paths or _control_path(path) for path in paths):
+            return 'execution-details'
         context_anchors = details.get('context_anchors', ())
         task_context_anchors = details.get('task_context_anchors', ())
         if ((context_anchors and set(context_anchors).issubset(paths))

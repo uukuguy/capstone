@@ -881,6 +881,39 @@ def test_native_failure_reason_survives_host_result_and_restart(tmp_path, error,
     assert restarted.read(request.task_id)['result']['failure'] == result['failure']
 
 
+@pytest.mark.parametrize('later_main', [False, True])
+def test_host_retains_main_request_deadline_in_failure_and_trace(tmp_path, later_main):
+    import threading
+    from capstone_agent.general_pi_server import GeneralPiHost
+
+    def fail(req, cancelled, emit, **kwargs):
+        emit({'type': 'message_end', 'message': {
+            'role': 'assistant', 'content': [], 'stopReason': 'error',
+            'errorCode': 'model_turn_incomplete',
+        }})
+        raise RuntimeError('General Pi did not complete')
+
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=fail)
+    request = PiTaskRequest('pi-' + 'b' * 64, 'attempt', 'direct', 'Explain', (), (), host.identity, 60)
+    bindings = {
+        'request-1': {'kind': 'main', 'status': 'cancelled', 'cancel_reason': 'timeout'},
+        'request-2': {'kind': 'analysis', 'status': 'cancelled', 'cancel_reason': 'timeout'},
+    }
+    if later_main:
+        bindings['request-3'] = {'kind': 'main', 'status': 'failed'}
+    record = {
+        'cancel': threading.Event(), 'events': [], 'research_sources': [],
+        'research_call_hashes': {}, 'authority_references': {},
+        'model_request_pool_bindings': bindings,
+    }
+    (tmp_path / 'storage').mkdir(exist_ok=True)
+    host._execute(request, record)
+    reason = 'model_turn_incomplete' if later_main else 'model_request_timeout'
+    assert record['result']['failure']['code'] == 'native_' + reason
+    assert any(e.get('phase') == 'response_completed' and e.get('error_code') == reason
+               for e in record['events'])
+
+
 def test_host_prefers_recorded_model_connection_failure_over_incomplete_turn(tmp_path):
     from capstone_agent.general_pi_server import GeneralPiHost
     def fail(*args):

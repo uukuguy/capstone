@@ -374,7 +374,10 @@ export class ThreadProjectionStore {
 
   /** Message bodies outlive the bounded tool/token event window. */
   get conversationEvents(): readonly EventEnvelope[] {
-    return mergeHistoryEvents([...this.conversationArchive.values(),...this.conversationDiagnostics.values()].map(event=>this.withIntent(event)),this.publicEvents)
+    const window = this.publicEvents.filter(event =>
+      !['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)
+      || this.conversationDiagnostics.has(event.eventSeq))
+    return mergeHistoryEvents([...this.conversationArchive.values(),...this.conversationDiagnostics.values()].map(event=>this.withIntent(event)),window)
   }
   get conversationHistoryReady(): boolean {
     return !this.client.supportsHistory||this.conversationHistoryComplete
@@ -397,7 +400,11 @@ export class ThreadProjectionStore {
     }
     const budget=applicationCapacity('event_buffer_bytes')
     if(this.conversationDiagnosticBytes>budget){
-      for(const seq of [...this.conversationDiagnostics.keys()].sort((a,b)=>a-b)){
+      // Keep execution receipts ahead of streamed thinking when replay exceeds the cache.
+      const evictionOrder = [...this.conversationDiagnostics.values()].sort((a,b)=>
+        Number(b.eventType==='assistant_thinking_delta')-Number(a.eventType==='assistant_thinking_delta')
+        || a.eventSeq-b.eventSeq)
+      for(const {eventSeq:seq} of evictionOrder){
         this.conversationDiagnosticBytes-=this.conversationDiagnosticSizes.get(seq)??0
         this.conversationDiagnostics.delete(seq)
         this.conversationDiagnosticSizes.delete(seq)
