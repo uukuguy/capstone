@@ -1,0 +1,26 @@
+# Local development only. All model consumers read the same operator file.
+x-backend-model-profiles: &backend-model-profiles
+  type: bind
+  source: ${CAPSTONE_LOCAL_MODEL_PROFILES_FILE:-./configs/runtime/workbench-llm-profiles.json}
+  target: /app/configs/runtime/workbench-llm-profiles.json
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  api:
+    volumes:
+      - *backend-model-profiles
+  worker:
+    volumes:
+      - *backend-model-profiles
+  worker-pypsa:
+    volumes:
+      - *backend-model-profiles
+  worker-native:
+    volumes:
+      - *backend-model-profiles
+  general-pi:
+    volumes:
+      - <<: *backend-model-profiles
+        target: /opt/general/configs/runtime/workbench-llm-profiles.json

@@ -21,6 +21,9 @@ case "$app_environment" in
   *) fail "App environment must be local-dev or local-demo" ;;
 esac
 export CAPSTONE_APP_ENVIRONMENT="$app_environment"
+if [ "$app_environment" = local-dev ]; then
+  compose+=(-f "$repo_root/deploy/local-model-profiles.compose.yaml")
+fi
 CAPSTONE_SOURCE_REVISION=development
 if backend_head="$(git -C "$repo_root" rev-parse --verify HEAD)" &&
    backend_changes="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- \
