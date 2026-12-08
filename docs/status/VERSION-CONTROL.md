@@ -1515,89 +1515,29 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 ## 主图里程碑
 
-当前dev/main、全部实际部署来源与重要发布节点自动保留。下列主要合并与应用研究来源补充显示；其他细项仅在历史详情保留。边按真实Git祖先关系重新连接，不伪造直接合并关系。
+主图保留当前 dev、main、实际部署来源、重要发布和下列关键合入。每个功能阶段选一个代表节点，中间候选、补修和已关闭的研究来源仍可在历史详情查看。连线表示已核验的 Git 祖先关系。
 
 | ID | 保留原因 |
 | --- | --- |
+| failure-diagnostics-merge-20261208 | PR #634 合入模型总时限诊断和历史工具记录恢复，local-dev 真实历史重放通过 |
 | workspace-user-auth-merge-20261206 | PR #616 合入用户账号、Cookie 会话与工作空间 RBAC，隔离 account E2E 与 local-dev `3a924c8dc65f` 验收通过 |
 | enterprise-workbench-merge-20261206 | PR #610–#614 合入企业工作台 Waves 1–4、协议对齐及 local-dev `bb441e20b968` 验收 |
-| gateway-directory-facts-20261205 | PR #607–#609 合入无特定提供方依赖的 `gateway-directory-facts/1` 契约并部署 dky3 三泳道 |
 | shared-workspace-lanes-20261205 | PR #594–#600 合入共享工作空间管理、PG 数据导图/网关注册表与双泳道灰度隔离 |
 | slice-view-v2-merge-20261204 | PR #577 合入网关切片视图 V2、自动目录刷新与轻量 BM25F 发现 |
 | gateway-mindmap-rebuild | PR #582 按原型标准重做数据导图 UI、布局、目录合并与候选边界 |
-| gateway-mindmap-focus | PR #586 修复点击缩放重置失焦、新增多来源回执历史与来源会话跳转 |
-| gateway-mindmap-polish | PR #584 修复单子项悬空边、切会话 SVG 变虚重置并扩展量测目录与拓扑度排序 |
-| gateway-mindmap-merge | PR #579 合入数据导图层级与 Inspector |
-| gateway-mindmap-repair | PR #580 修复数据导图画布 |
-| gateway-map-app | local-dev 数据导图前端及实时查询验收 |
 | independent-debug-merge-20261126 | PR273 合入独立 Debug 调查 |
-| debug-stage-findings-merge-20261126 | PR275 合入 Debug 阶段结论和现场快照 |
-| debug-history-worker-merge-20261126 | PR278 合入 native worker 历史源码库挂载 |
-| debug-gateway-freeze-merge-20261126 | PR280 合入网关回执冻结与授权复核 |
-| debug-readable-merge-20261126 | PR283 合入可读的独立 Debug 运行步骤 |
-| debug-card-visual-merge-20261126 | PR285 合入调试卡命令、耗时及样式 |
-| debug-evidence-recovery-merge-20261126 | PR287 合入终态证据快照与摘要适用性 |
-| handoff-compaction-local-dev-20261122 | PR209 合入有界交接答复并重建 local-dev |
-| instruction-takeover-local-dev-20261122 | PR207 合入跨会话接管修复 |
-| continuous-task-local-dev-20261121 | 实际 local-dev 已验证部署来源 |
-| goal-criteria-merge-20261121 | PR203 合入 Goal 验收条件修复并复验同题三入口 |
-| mission-entry-merge-20261121 | PR200 合入显式 Mission 自主结算 |
-| goal-history-merge-20261121 | PR199 合入三步 Goal 历史产物续接 |
 | mission-autonomous-merge-20261121 | PR195 合入 Mission 直办、混合委派与部分交付 |
 | continuous-task-context-merge-20261121 | PR193 合入 Goal 自主修订、旁支恢复和部分交付 |
-| shared-task-continuation-merge-20261121 | PR186 接通 Goal、Mission 和跨会话续作 |
-| task-state-presentation-merge-20261120 | PR180 修正任务缺口的呈现与续接 |
-| task-state-continuation-merge-20261120 | PR178 合入普通指令任务状态 |
-| mission-organizer-recovery-merge-20261120 | PR176 合入与真实复盘恢复 |
-| research-mode-retirement-merge-20261120 | PR174 合入并移除独立研究入口 |
-| mission-child-delivery-merge-20261120 | PR172 合入与真实子任务交付恢复验收 |
-| native-independent-files-merge-20261119 | PR170 合入与原生独立文件交付验收 |
-| presentation-layout-merge-20261119 | PR168 合入与原会话溢出重放验收 |
-| goal-followup-merge-20261119 | PR166 解决真实会话无法提交新指令 |
-| native-workflow-merge-20261119 | PR164 合入、本机开发来源和 Goal 故障注入验收 |
 | native-durable-merge-20261119 | PR162 合入、本机部署来源和重启验收 |
-| native-delivery-merge-20261119 | PR160 合入与本机真实交付恢复验收 |
-| native-observation-merge-20261119 | PR158 合入与本机运行来源 |
-| attempt-ownership-merge-20261119 | PR156 合入与本机运行来源 |
 | session-goal-merge-20261119 | PR153 合入与两步 Goal 验收 |
-| enterprise-workspace-entry-20261118 | PR146 合入及本机企业入口验收 |
-| mission-registered-skills-20261118 | PR144 合入与本机注册技能配备验收 |
-| mission-versioned-resources-20261118 | PR142 合入与本机 Mission 资源授权、暂停恢复 |
-| mission-conversation-20261118 | Mission真实渐进组织闭环验收来源，待dev集成 |
-| instruction-admission-20261118 | PR140已接受主会话持续控制来源 |
-| execution-details-20261117 | PR138已合入并实际5173验收 |
-| control-runtime-views-20261117 | PR137已合dev4e81c5f6，实际本机验收通过 |
-| control-events-20261117 | 已接受Control事件来源，PR136合dev并本机验证 |
-| control-task-board-20261117 | 已接受任务看板产品来源，PR135合入dev |
-| control-delegation-20261117 | 阶段二产品来源，已通过PR126合入dev，未部署云端 |
 | control-delegation-merge-20261117 | 阶段二重要dev合并；精确受检来源与本地验证入口 |
-| agent-goal-mode-20261116 | 已接受阶段一产品来源；PR125已合入dev |
-| worker-interruption-products-20261115 | 当前worker中断文件恢复修正；整链停止协议仍独立待设计 |
-| historical-input-delivery-20261115 | PR117已合入dev的历史输入交付来源 |
 | resource-range-implementation-20261115 | 已接受范围读取dev合并；更广资源需求未整体接受 |
-| resource-range-design-20261115 | 已确认的独立设计来源与实现依赖 |
-| result-rows-20261115 | 已接受的结构化结果行引用产品来源 |
 | result-rows-merge-20261115 | PR113合入dev的重要交付节点 |
-| product-adoption-merge-20261115 | 已接受成果对照采用的重要dev合并 |
-
 | release-v1-1-0 | 用户指定的重要发布v1.1.0；main精确接受源与annotatedtag |
-| release-v1-1-0-listener-fix | Linux连接突发修复的产品来源；已通过双平台发布CI |
 | presentation-merge-20261114 | PR104正式合入dev的PPT与直接调用方基线 |
-| resource-projection-20261113 | 架构改进受检源码，已由PR101合入；后续本地与浏览器接受见0616023f |
-| default-template-20261110 | 普通PPT缺省国网；两dev环境当前来源 |
-| investigation-merge-20261110 | PR100已验证源码合入远端dev的重要合并 |
-| actual-dev-pr100-local | 实际dev本机重建的精确来源；本地审计合流，非新增远端合并 |
-| investigation-closeout-20261110 | PR100已合入的精确受检源码；调查分支已关闭 |
-| investigation-ci-20261110 | PR100与首次获批CI的精确源码；失败记录保留 |
-| template-report-runtime | 模板报告生成器及37层原生镜像的本机来源；V12自主编报验证就绪，已随PR100合入dev，历史来源 |
-| session-skill-scope-v1 | 会话技能排除、内容身份和恢复修正候选；local-dev来源，已随PR100合入dev，历史来源 |
-| investigation-skills-v1 | 六项调查技能及过程记录候选；基于执行记录候选，已随PR100合入dev，历史来源 |
-| tool-execution-lifecycle-v1 | local-dev通用执行记录与8路队列候选精确来源；已随PR100合入dev，历史来源 |
 | gateway-capability-merge-20261107 | PR98能力发现与执行链主要合并 |
-| progressive-gateway-v1 | 渐进发现与失败处理的重要本机来源；由执行记录候选接续 |
 | workspace-merge | 企业工作空间主要合并 |
 | grid-scale-merge | 电网能力主要合并 |
-| shared-workspace | 电网应用研发分支来源 |
 
 ## 全景关键提交
 
@@ -1605,6 +1545,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| failure-diagnostics-merge-20261208 | b011110a | main | 模型失败诊断与历史记录修复合入 dev | PR #634 定向 macOS 4m34s 通过，local-dev 历史会话重放通过 | 请求超时原因入终态，历史缓存先保留工具执行记录。[PR #634](https://github.com/uukuguy/capstone/pull/634) | shared-agent |
 | failure-diagnostics-deployment-20261208 | 7975e9ac | feature | 模型超时诊断与历史工具记录 | PR #634 定向 macOS 检查通过；local-dev 与 dky3 三泳道源码核对通过 | 保留请求超时原因，历史恢复优先保留工具记录。[环境台账](#环境台账) | shared-agent |
 | workspace-auth-cookie-isolation-20261206 | dc372e6a | main | 跨端口 Cookie 隔离、403 切号与空间持久化 | PR #620 macOS CI（4m10s）、local-dev 及 dky3 三泳道同上下文 Playwright 全通 | 可配置 `CAPSTONE_AUTH_SESSION_COOKIE_NAME`、403 显示当前登录账号与一键切号、切换空间持久化 `default_workspace`。 | workspace-user-auth |
 | workspace-seamless-rollout-20261206 | 5bbeb4cc | main | 无感工作空间接入与四环境 account 上线 | PR #618 macOS CI（4m22s）、local-dev 及 dky3-dev/canary/stable Playwright 全通 | 新增 `CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON` 与 `/api/v1/auth/seamless`，清理工作空间并启用 `account` 模式与 `ndcc-auto` 无感直入。 | workspace-user-auth |
@@ -1964,6 +1905,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| failure-diagnostics-merge-20261208 | dev 关键合入 | dev | 模型请求总时限进入失败摘要；历史回放优先保留工具记录 | PR #634 合入，定向 macOS 通过，历史接口回读两页九组工具事件。 |
 | failure-diagnostics-deployment-20261208 | local-dev 与 dky3 三泳道后端部署来源 | fix/native-failure-diagnostics | 保留模型请求总时限诊断；历史恢复优先保存工具记录 | 部署提交 7975e9ac 与 dev 合入提交 b011110a 的源码树相同；三条内网泳道回读通过。 |
 | workspace-auth-cookie-isolation-20261206 | 当前 dev、local-dev 与 dky3 三泳道来源 | dev | 隔离同主机多端口会话 Cookie；403 显示当前登录账号与切换账号按钮并保持切换工作空间 | PR #620 合入 `dc372e6a`；同上下文实测 `:5176`/`:5175`/`:5173` Cookie 零串号与登出重登空间恢复通过。 |
 | workspace-seamless-rollout-20261206 | 已验收研发里程碑 | dev | 交付 `/api/v1/auth/seamless` 书签工作空间无感登录与 Compose 认证变量透传；全环境上线 `CAPSTONE_AUTH_MODE=account` | PR #618 合入 `5bbeb4cc`；`local-dev` 及 `dky3-dev`/`canary`/`stable` 实测 `AuthGate`、RBAC 隔离与 `ndcc-auto` 无感直入通过。 |
@@ -2217,7 +2159,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | gateway-mindmap-repair | 数据导图画布修复 | dev | 修复画布显示并保留焦点；验证折叠、搜索、来源和关联 | PR #580 macOS 门禁 47258009858 与浏览器专项通过。 |
 | local-dev-gateway-url-candidate | 本机研发后端来源 | local-dev 候选 | 统一工作区链接；首页回读会话网关 | 本机已部署，完整源码树等同 7ea3f08b。 |
 | gateway-url-merge-20261203 | 当前研发位置及本机 App 来源 | dev | 旧企业链接归一；首页与侧栏共用会话网关信息 | PR #573 macOS 通过，两套 App 身份回读通过。 |
-| dev-head | 当前研发位置 | dev | 页头绑定部署提交；内网支持分泳道执行 | PR #602 合入 ff52a8bb，local-dev 已验证。 |
+| dev-head | 当前研发位置 | dev | 当前 dev 的 Git 提交；部署来源由独立节点记录 | 生成时解析 origin/dev。验证和部署状态见各自记录。 |
 | local-qwen-preset-deployed | 本机开发部署来源 | dev | 27B 和 35B 独立配置；模型菜单展示短名及 Qwen 图标 | 27B 可选，首次工作台请求超时 |
 | compact-composition-context | 本机开发部署来源 | dev | 精简工具组合模型可见说明；保留按需帮助与调用约束 | 103 项直接运行时检查及 macOS CI 通过 |
 | gateway-source-scope | 本机开发部署来源 | dev | 匹配请求与已发布来源范围；保留业务目录按需发现 | 123 项本地定向检查及 macOS CI 通过 |

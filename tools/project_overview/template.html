@@ -178,7 +178,18 @@ function draw(){
  let mainBottom=8,branchBottom=8,rightBottom=8;
  mains.forEach(n=>{const node=el('commit-'+n.id);node.style.height='auto';place(node,mainX,mainBottom,mainWidth);mainBottom+=node.offsetHeight+gap;});
  graphStages.forEach(e=>{const stage=el('environment-node-'+e.name);stage.style.height='auto';if(!stage.dataset.ready){stage.innerHTML=deployment(e)+'<p class="muted">'+esc((environmentRoles[e.name]||'已登记部署'))+'</p><details><summary>状态与验证记录</summary><p>'+esc(e.state)+'</p></details>';stage.querySelector('b').insertAdjacentHTML('afterbegin',icon(!e.name.startsWith('cloud-')?'server':'cloud'));stage.dataset.ready='true';}});
- branches.forEach(n=>{const node=el('commit-'+n.id);node.style.height='auto';if(rightNode(n)){place(node,rightX,rightBottom,rightWidth);rightBottom+=node.offsetHeight+gap;}else{place(node,branchX,branchBottom,branchWidth);branchBottom+=node.offsetHeight+gap;}});
+ const mainIds=new Set(mains.map(n=>n.id));
+ branches.forEach(n=>{
+  const node=el('commit-'+n.id);node.style.height='auto';
+  if(rightNode(n)){
+   const related=data.edges.flatMap(([from,to])=>from===n.id&&mainIds.has(to)?[to]:to===n.id&&mainIds.has(from)?[from]:[]);
+   const anchor=related.length?Math.min(...related.map(id=>el('commit-'+id).offsetTop)):rightBottom;
+   const top=Math.max(rightBottom,anchor);
+   place(node,rightX,top,rightWidth);rightBottom=top+node.offsetHeight+gap;
+  }else{
+   place(node,branchX,branchBottom,branchWidth);branchBottom+=node.offsetHeight+gap;
+  }
+ });
  let stageBottom=8;
  [...graphStages].sort((a,b)=>el('commit-'+sourceNode(a).id).offsetTop-el('commit-'+sourceNode(b).id).offsetTop).forEach(e=>{const stage=el('environment-node-'+e.name),source=el('commit-'+sourceNode(e).id);stageBottom=Math.max(stageBottom,source.offsetTop);place(stage,stageX,stageBottom,stageWidth);stageBottom+=stage.offsetHeight+12;});
  tree.style.height=Math.max(mainBottom,branchBottom,rightBottom,stageBottom)+'px';
