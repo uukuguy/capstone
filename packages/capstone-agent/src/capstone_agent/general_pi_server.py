@@ -1370,7 +1370,7 @@ class GeneralPiHost:
                     'research branch terminal changed', 'research branch result is invalid',
                     'research branch error is invalid', 'research branch tool activity is invalid'}:
                 failure['reason_code'] = 'research_branch_invalid'
-            elif str(error) in {'model_context_limit', 'model_rate_limit', 'model_authentication',
+            elif str(error) in {'model_context_limit', 'model_output_limit', 'model_rate_limit', 'model_authentication',
                                 'model_transport', 'model_output_invalid', 'model_output_rejected',
                                 'invalid_research_runtime','invalid_phase','research_checkpoint_rejected',
                                 'research_update_not_confirmed','research_deadline','continuation_no_progress','task_goal_blocked'}:
@@ -1392,6 +1392,7 @@ class GeneralPiHost:
                 'research_branch_invalid': 'native_research_branch_invalid',
                 'task_deadline_exceeded': 'native_task_deadline',
                 'model_context_limit': 'native_model_context_limit',
+                'model_output_limit': 'native_model_output_limit',
                 'model_rate_limit': 'native_model_rate_limit',
                 'model_authentication': 'native_model_authentication',
                 'model_transport': 'native_transport_failed',
@@ -1401,6 +1402,9 @@ class GeneralPiHost:
                 'model_output_invalid': 'native_model_output_invalid',
                 'model_output_rejected': 'native_model_output_rejected',
                 'model_turn_incomplete': 'native_model_turn_incomplete',
+                'rpc_answer_invalid': 'native_model_empty_answer',
+                'rpc_process_ended': 'native_executor_process_ended',
+                'rpc_request_rejected': 'native_executor_request_rejected',
                 'rpc_frame_too_large': 'native_response_too_large',
                 'invalid_research_runtime': 'native_research_runtime_invalid',
                 'invalid_phase': 'native_research_runtime_invalid',

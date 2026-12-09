@@ -1376,7 +1376,9 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     if native_manifest.is_file():
         native_scope = json.loads(native_manifest.read_text())
         readiness = {source + 'general_pi_server.py', agent + 'tests/test_general_pi_native.py'}
-        if (set(native_scope['anchors']) <= set(paths) or readiness <= set(paths)) and set(paths) <= set(native_scope['paths']):
+        failure_anchors = set(native_scope.get('failure_anchors', ()))
+        if (set(native_scope['anchors']) <= set(paths) or readiness <= set(paths)
+                or (failure_anchors and failure_anchors <= set(paths))) and set(paths) <= set(native_scope['paths']):
             return 'native-execution-review'
     retirement_manifest = Path(__file__).resolve().parents[1] / 'configs/development/research-mode-retirement-gate.json'
     if retirement_manifest.is_file():
