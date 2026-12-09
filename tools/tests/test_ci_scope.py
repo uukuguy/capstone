@@ -898,3 +898,14 @@ def test_aligned_work_mode_gate_routes_cleanly_and_fails_closed():
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'aligned-work-mode'
     assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/domain_tool_grant.py']) != 'aligned-work-mode'
     assert classify_changes([*paths, 'supervision/app.py']) != 'aligned-work-mode'
+
+
+def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
+    from tools.ci_scope import FAILURE_DELIVERY_FILES, classify as classify_changes
+
+    paths = sorted(FAILURE_DELIVERY_FILES)
+    assert classify_changes(paths) == 'failure-delivery'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths, release=True) == 'release'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'failure-delivery'
+    assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/domain_tool_grant.py']) != 'failure-delivery'

@@ -5,51 +5,133 @@ from collections.abc import Mapping, Sequence
 from .result_projection import ResultProjection
 
 
-NATIVE_FAILURE_REASONS = {
-    'native_execution_outcome_unknown': '上次执行结果未知，未自动重复任务。已有产物保留；继续前请核对原操作状态。',
-    'native_launch_not_started': '执行器已接纳任务，但执行进程未启动。已保存本轮诊断。',
-    'native_result_retention_expired': '上次执行结果的保留期已结束，未自动重复任务。请核对现有来源和产物后继续。',
-    'native_process_cleanup_unconfirmed': '尚未确认本地执行进程已全部停止。已保留现有产物；请先核对执行状态，避免重复执行。',
-    'native_product_delivery_incomplete': '报告生成未完成，或请求的文件尚未确认保存。已有数据、图表和草稿保留，可据此修复，无需重新取数。',
-    'native_session_skill_content_changed': '本轮绑定的技能内容已变化，执行已停止。请核对当前技能版本后发起新指令；过期的固定绑定需先解除或更新。已有文件保留。',
-    'native_session_skill_content_unavailable': '无法取得本轮绑定的技能内容，执行已停止。请检查技能安装状态和版本绑定后再发起新指令。已有文件保留。',
-    'native_session_skill_unavailable': '本轮绑定的技能当前不可用，执行已停止。请检查技能状态或解除过期绑定后再发起新指令。已有文件保留。',
-    'native_capacity_exceeded': '本轮超过应用配置的容量。具体项目、实际用量和配置上限见失败详情；已生成文件保留。',
-    'native_transport_timeout': '执行器连接超时，本轮未能正常收尾。',
-    'native_transport_failed': '执行器连接中断，本轮未能正常收尾。',
-    'native_executor_http_rejected': '执行器拒绝了系统请求，未能正常收尾；已停止执行并保留已有文件。',
-    'native_task_deadline': '本轮达到执行时间上限。',
-    'native_child_cancelled': '执行器已取消本轮执行。现有回执未提供取消原因，已保存的文件和记录仍可查看。',
-    'native_deadline_exceeded': '执行等待超过时限。',
-    'native_response_too_large': '执行记录超过系统传输容量。',
-    'native_event_history_limit': '执行事件数量达到系统上限。',
-    'native_event_identity_changed': '执行记录一致性校验未通过。',
-    'native_research_response_invalid': '研究记录格式校验未通过。',
-    'native_research_source_invalid': '研究资料来源校验未通过。',
-    'native_contract_rejected': '执行结果或研究记录的系统校验未通过。',
-    'native_receipt_persistence_failed': '执行记录保存失败。',
-    'native_artifact_persistence_failed': '执行器已返回，但生成文件未能完整保存，本轮交付尚未完成。',
-    'native_execution_error': '系统执行异常，尚未记录到更具体的原因。',
-    'native_research_runtime_invalid': '研究流程的状态或配置校验未通过，已保留此前的有效结果。',
-    'native_research_branch_invalid': '研究子任务与父任务的状态、问题或审阅权限校验未通过。系统已停止执行，已有文件与记录仍保留；需修复研究执行链路后继续。',
-    'native_research_checkpoint_failed': '研究进度保存未获确认，未将本轮标记为完成。已保留现有文件与执行记录。',
-    'native_continuation_no_progress': '后续动作未产生新的工具执行或已保存的状态进展，系统已停止重复续跑。本轮未完成交付；此前生成的文件和执行记录仍保留。',
-    'native_goal_blocked': '整体任务存在尚未解决的必要输入、权限或执行能力问题，未完成交付。已保存的部分结果和执行记录仍保留；具体缺口见执行过程。',
-    'native_runtime_dependency_missing': '执行器加载组件失败：服务环境缺少必需的运行组件。请联系维护人员修复执行器环境后重试；无需修改任务指令或重新上传资料。',
-    'native_model_context_limit': '模型可接收的上下文容量不足，本轮未能继续处理。',
-    'native_model_output_limit': '模型单轮输出达到上限（可能思考过程耗尽输出配额），未生成正文或工具调用，本轮未能完成交付。已保存的工具记录和文件仍保留；可调大模型最大输出上限后重试。',
-    'native_model_empty_answer': '模型未返回有效正文答复，本轮未能完成交付。已保存的工具记录和文件仍保留，可继续在本会话补充或重试指令。',
-    'native_executor_process_ended': '执行进程在任务收尾前意外退出，本轮未能完成交付。已保存的工具记录和文件仍保留；请检查执行器日志后重试。',
-    'native_executor_request_rejected': '执行进程拒绝了任务请求，本轮未能启动或完成交付。已有记录和文件仍保留。',
-    'native_model_rate_limit': '模型服务限制了本轮请求，执行未能完成。',
-    'native_model_authentication': '模型服务身份验证失败，需检查应用的服务配置。',
-    'native_model_output_invalid': '模型服务返回了无法处理的结果，本轮未能正常收尾。',
-    'native_model_output_rejected': '模型服务拒绝了本次回复，本轮未能完成交付。已保留此前的工作记录和文件。',
-    'native_model_turn_incomplete': '模型回复未正常结束，本轮尚未完成交付。此前的工作记录和文件仍保留；系统未取得更具体的模型错误原因。',
-    'native_model_request_timeout': '一次模型请求超过总时限，Capstone 已取消该请求。本轮未完成交付，已保存的工具记录和文件仍可查看。',
-    'native_model_read_timeout': '模型回复在传输中等待超时，本轮未完成交付。已有工具结果和文件仍保留；请检查网络及模型服务连接。',
-    'native_model_connection_failed': '无法连接模型服务，本轮未完成交付。已有工具结果和文件仍保留；请检查网络及模型服务连接。',
+NATIVE_FAILURE_SPECS: dict[str, tuple[str, str]] = {
+    'native_execution_outcome_unknown': ('上次执行结果未知', '未自动重复任务，继续前请核对原操作状态。'),
+    'native_launch_not_started': ('执行进程未能启动', '执行器已接纳任务但未启动进程，已保存本轮诊断。'),
+    'native_result_retention_expired': ('上次执行结果已过保留期', '未自动重复任务，请核对现有来源和产物后继续。'),
+    'native_process_cleanup_unconfirmed': ('本地执行进程状态待确认', '请先核对执行状态，避免重复执行。'),
+    'native_product_delivery_incomplete': ('报告或文件尚未完成保存', '可基于已保存的数据、图表和草稿继续修复，无需重新取数。'),
+    'native_session_skill_content_changed': ('本轮绑定的技能内容已变化', '请核对当前技能版本，或解除/更新固定绑定后再发起新指令。'),
+    'native_session_skill_content_unavailable': ('无法读取本轮绑定的技能内容', '请检查技能安装状态和版本绑定后再发起新指令。'),
+    'native_session_skill_unavailable': ('本轮绑定的技能当前不可用', '请检查技能状态或解除过期绑定后再发起新指令。'),
+    'native_capacity_exceeded': ('本轮执行超出运行容量限制', '具体项目、实际用量和配置上限见失败详情。'),
+    'native_transport_timeout': ('执行器连接超时', '未能正常收尾，请稍后重试。'),
+    'native_transport_failed': ('执行器连接中断', '未能正常收尾，请稍后重试。'),
+    'native_executor_http_rejected': ('执行器拒绝了系统请求', '已停止执行，请核对执行器状态后重试。'),
+    'native_task_deadline': ('达到执行时间上限', '可拆小任务范围或调整执行时限后重试。'),
+    'native_child_cancelled': ('执行器已取消本轮执行', '现有回执未提供取消原因，可重试本次指令。'),
+    'native_deadline_exceeded': ('执行等待超过时限', '请稍后重试或缩小本轮范围。'),
+    'native_response_too_large': ('执行记录超过系统传输容量', '请缩小输出或查询范围后重试。'),
+    'native_event_history_limit': ('执行事件数量达到系统上限', '请拆小任务后重试。'),
+    'native_event_identity_changed': ('执行记录一致性校验未通过', '请重试本次指令。'),
+    'native_research_response_invalid': ('研究记录格式校验未通过', '请重试本次指令。'),
+    'native_research_source_invalid': ('研究资料来源校验未通过', '请核对输入来源后重试。'),
+    'native_contract_rejected': ('执行结果系统校验未通过', '请查看执行过程后重试。'),
+    'native_receipt_persistence_failed': ('执行记录保存失败', '请检查存储状态后重试。'),
+    'native_artifact_persistence_failed': ('生成文件未能完整保存', '执行器已返回但交付未完成，请重试。'),
+    'native_execution_error': ('系统执行异常', '未记录到更具体的原因，请查看执行过程或日志。'),
+    'native_research_runtime_invalid': ('研究流程状态或配置校验未通过', '请核对配置后重试。'),
+    'native_research_branch_invalid': ('研究子任务链路校验未通过', '系统已停止执行，需修复研究执行链路后继续。'),
+    'native_research_checkpoint_failed': ('研究进度保存未获确认', '未将本轮标记为完成，请重试。'),
+    'native_continuation_no_progress': ('后续动作无新进展，已停止续跑', '可补充明确指令或基于已有产物继续处理。'),
+    'native_goal_blocked': ('任务存在未解决的阻塞条件', '缺少必要输入、权限或能力，具体缺口见执行过程。'),
+    'native_runtime_dependency_missing': ('执行器缺少必需的运行组件', '请联系维护人员修复执行器环境后重试，无需修改任务指令或重新上传资料。'),
+    'native_model_context_limit': ('{subject}上下文容量不足', '请精简上下文或切换更大上下文的模型后重试。'),
+    'native_model_output_limit': ('{subject}单轮输出达到上限', '可能思考过程耗尽输出配额，可调大输出上限后重试。'),
+    'native_model_empty_answer': ('{subject}未返回有效答复', '可在本会话继续补充或重试指令。'),
+    'native_executor_process_ended': ('执行进程意外退出', '任务在收尾前中断，请检查执行器日志后重试。'),
+    'native_executor_request_rejected': ('执行进程拒绝了任务请求', '请核对执行器状态后重试。'),
+    'native_model_rate_limit': ('{subject}请求被限流', '请稍后重试或切换其他模型。'),
+    'native_model_authentication': ('{subject}身份验证失败', '请检查模型服务的鉴权配置。'),
+    'native_model_output_invalid': ('{subject}返回结果无法处理', '请重试或切换其他模型。'),
+    'native_model_output_rejected': ('{subject}拒绝了本次回复', '请调整指令或切换其他模型后重试。'),
+    'native_model_turn_incomplete': ('{subject}回复未正常结束', '系统未取得更具体的错误原因，可重试本次指令。'),
+    'native_model_request_timeout': ('{subject}单次请求超时', '请求已取消，可简化输入或重试。'),
+    'native_model_read_timeout': ('{subject}响应超时', '请检查网络或模型服务连接后重试。'),
+    'native_model_connection_failed': ('{subject}连接失败', '请检查网络或模型服务状态，或切换其他模型后重试。'),
 }
+
+NATIVE_FAILURE_REASONS = {
+    code: headline.format(subject='模型服务')
+    for code, (headline, _) in NATIVE_FAILURE_SPECS.items()
+}
+
+
+def _model_subject(model: object) -> str:
+    if not isinstance(model, str):
+        return '模型服务'
+    clean = ''.join(
+        ch for ch in ' '.join(model.split())
+        if ord(ch) >= 32 and ch not in '*`[]<>'
+    )[:80].strip()
+    return f'{clean} 模型' if clean else '模型服务'
+
+
+def format_failure_reply(
+    *,
+    code: str,
+    stage: str,
+    model: object = None,
+    recovery_attempted: bool = False,
+    transport_detail: str = '',
+    retained_completed: bool = False,
+    execution_unknown: bool = False,
+    capacity_failure: Mapping[str, object] | None = None,
+    timeout_seconds: float | None = None,
+    has_partial_results: bool = False,
+    retained_file_count: int = 0,
+    failure_origin: Sequence[Mapping[str, object]] | None = None,
+) -> str:
+    """Build a scannable headline + single hint paragraph without duplicated boilerplate."""
+    hints: list[str] = []
+    if stage == 'routing':
+        headline = '未能启动任务处理'
+        hints.append('请求处理服务暂时不可用，尚未执行计算，请稍后重试。')
+    elif capacity_failure is not None:
+        headline = '本轮执行达到运行容量限制'
+        hints.append('已保存的内容可在后续消息中继续使用。')
+        detail = capacity_failure.get('capacity')
+        if isinstance(detail, Mapping) and detail.get('dimension') == 'context_references':
+            hints.append('结果与证据的数量限制不表示这些计算失败。')
+    elif code == 'answer_reference_capacity_exceeded':
+        headline = '结果与证据数量超出单次回答容量'
+        hints.append('未能汇总全部结论，数量限制不表示计算失败。')
+    elif stage == 'answer_check':
+        headline = '正式回答未通过核验'
+        hints.append('尚不能据此作出结论。')
+    else:
+        template, default_hint = NATIVE_FAILURE_SPECS.get(
+            code,
+            ('执行意外中断', '系统未记录具体原因，尚不能给出完整结论。'),
+        )
+        headline = template.format(subject=_model_subject(model))
+        hints.append(default_hint)
+
+    if code in {'native_executor_http_rejected', 'native_transport_timeout'} and transport_detail.strip():
+        hints.append(transport_detail.strip())
+    if retained_completed:
+        hints.append('已取得原执行的完成回执，系统会继续核对交付。')
+    elif execution_unknown:
+        hints.append('原执行终态尚未确认，系统会继续核对。')
+    if recovery_attempted:
+        hints.append('已尝试纠正回答，但未能通过核验。')
+    if code in {'native_task_deadline', 'native_deadline_exceeded'} and timeout_seconds is not None:
+        hints.append(f'本轮生效执行时限为 {timeout_seconds:g} 秒。')
+
+    if has_partial_results:
+        hints.append('已核验的计算结果和证据已保留，整个任务尚未完成。')
+    elif stage != 'routing':
+        hints.append('已有工具记录、文件与执行过程仍保留。')
+
+    if retained_file_count > 0:
+        hints.append(f'本次指令有 {retained_file_count} 份独立文件已保存，可从制品入口查看和下载。')
+    if failure_origin:
+        origin = failure_origin[-1]
+        loc = f"{origin.get('module', '')}.{origin.get('function', '')}:{origin.get('line', '')}".strip('.:')
+        if loc:
+            hints.append(f'故障定位：`{loc}`。')
+
+    return f'**{headline}**\n\n{"".join(hints)}'
 
 
 def native_transport_summary(value: object) -> str:
