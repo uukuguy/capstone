@@ -165,14 +165,77 @@ def _thin_gateway_guide(context_files: list[dict[str, Any]]) -> str:
         'identity, coverage, units and gaps. A view definition and query result have different scopes. '
         'Use returned references and cursors unchanged with their originating operation and arguments. '
         f'{PAGED_TABLE_GUIDANCE}'
-        'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
-        'and reconcile the original call before retrying. If a dependency fails, keep independent '
-        'work and available results. The current grant and contract govern every call.'
+        'Wait for background jobs with the published delay or prefer short sync waits when supported; '
+        'for many independent queries or multi-hop lookups with returned keys/IDs, compose via '
+        'agent_tools_execute rather than serial model turns. Preserve unknown outcomes and reconcile '
+        'the original call before retrying. If a dependency fails, keep independent work and '
+        'available results. The current grant and contract govern every call.'
     ]
     for extra in context_files:
         if extra['path'] in {'registered-data-gateway-guidance', 'registered-data-gateway-provider-guidance'}:
             thin_guide_parts.append(extra['content'])
     return '\n\n'.join(thin_guide_parts)
+
+
+def _resolve_thin_gateway_inheritance(task_id: str, sdk_config: dict[str, Any], task_gateway: Any) -> None:
+    """Carry recent successful gateway tool contracts forward onto thin follow-up turns."""
+    data_gateway = sdk_config.get('dataGateway')
+    if not isinstance(data_gateway, dict) or 'catalog' not in data_gateway:
+        return
+    task_catalog_proj = data_gateway['catalog']
+    catalog_tools = task_catalog_proj.get('tools', {})
+    inherited_tools: list[str] = []
+    for item in reversed(sdk_config.get('selectedGatewayObservations') or ()):
+        name = item.get('tool')
+        if isinstance(name, str) and name in catalog_tools and name not in inherited_tools:
+            inherited_tools.append(name)
+            if len(inherited_tools) >= 12:
+                break
+    if len(inherited_tools) < 12:
+        for page in reversed(sdk_config.get('selectedTaskRecords') or ()):
+            for event in reversed(page.get('events') or ()):
+                payload = event.get('payload', {})
+                name = payload.get('tool_name')
+                if (payload.get('native_type') == 'tool_execution_end'
+                        and not payload.get('is_error')
+                        and isinstance(name, str) and name in catalog_tools
+                        and name not in inherited_tools):
+                    inherited_tools.append(name)
+                    if len(inherited_tools) >= 12:
+                        break
+            if len(inherited_tools) >= 12:
+                break
+    initial_candidates = list(dict.fromkeys([
+        *task_catalog_proj.get('entry_tools', ()), *inherited_tools]))
+    if 'progressive' in task_catalog_proj and initial_candidates:
+        missing = [name for name in initial_candidates
+                   if name in catalog_tools and 'inputSchema' not in catalog_tools[name]]
+        cached_fn = getattr(task_gateway, 'cached_exact_contracts', None)
+        if callable(cached_fn) and missing:
+            resolved = cached_fn(task_id, missing)
+            if isinstance(resolved, dict) and resolved:
+                catalog_tools.update(resolved)
+                missing = [name for name in missing if name not in resolved]
+        if missing and hasattr(task_gateway, 'resolve_contracts'):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                try:
+                    resolved_reply = asyncio.run(task_gateway.resolve_contracts(task_id, missing))
+                    resolved_tools = (resolved_reply or {}).get('tools') or {}
+                    if resolved_tools:
+                        catalog_tools.update(resolved_tools)
+                except Exception:
+                    pass
+    inherited_ready = [
+        name for name in inherited_tools
+        if name in catalog_tools and (
+            'inputSchema' in catalog_tools[name]
+            or not catalog_tools[name].get('progressive')
+        )
+    ]
+    if inherited_ready:
+        sdk_config['initialActiveGatewayTools'] = inherited_ready
 
 
 def _bearer_token(header: str | None) -> str:
@@ -2497,9 +2560,10 @@ class NativeTaskRunner:
                             'Use the registered data gateway only for tasks within its published business-data scope. '
                             'Check scope and exclusions before selecting a source. Prior use and an unavailable '
                             'alternative do not establish relevance. Use only admitted tools and exact contracts. '
-                            'Keep source status, identity, coverage and evidence boundaries. For multi-step gateway '
-                            'retrieval, polling or recovery, call agent_gateway_guide after selecting this source. '
-                            'For a bounded read with a known contract, use the tool directly.')
+                            'Keep source status, identity, coverage and evidence boundaries. Use active entry tools '
+                            'directly or load a cohesive set via agent_tool_load (companion tools activate together); '
+                            'use agent_tools_execute directly for independent batches or multi-step/paged chains. '
+                            'Call agent_gateway_guide only if you need detailed polling or edge-case recovery rules.')
             if thin_initial_context:
                 policy = sdk_config['applicationPolicy']
                 sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': list(dict.fromkeys([
@@ -2515,6 +2579,8 @@ class NativeTaskRunner:
                 inputs = task_workspace(self.root / 'inputs', request.task_id)
                 launch_options['input_directory'] = inputs
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
+            if thin_initial_context:
+                _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,

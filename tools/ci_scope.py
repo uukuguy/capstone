@@ -1275,6 +1275,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     source = agent + 'src/capstone_agent/'
     thin_context = {source + 'general_pi_server.py', source + 'resources/general-sdk.mjs'}
     thin_context_paths = thin_context | {
+        'configs/runtime/application-capacity.json',
+        'configs/runtime/capacity-policy.json',
         'packages/capstone-app/src/InstructionContextPanel.tsx',
         'packages/capstone-app/src/instructionContext.ts',
         'packages/capstone-app/src/instructionContext.test.ts',
@@ -1283,18 +1285,20 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         'packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py',
         'packages/pandapower-domain-pack/tests/test_tool_service.py',
     } | {source + name for name in (
-        'application_capacity.py', 'data_gateway_relay.py', 'debug_session_handoff.py', 'delegated_runtime.py',
+        'application_capacity.py', 'data_gateway_mcp.py', 'data_gateway_relay.py', 'debug_session_handoff.py', 'delegated_runtime.py',
         'general_pi_storage.py', 'model_context_diagnostics.py', 'pi_delegation.py',
         'thread_worker.py', 'workbench_llm_profiles.py',
-        'native_environment.py', 'resources/general-context.mjs', 'resources/general-domain-tools.mjs',
+        'native_environment.py', 'resources/gateway-tool-use.mjs', 'resources/general-context.mjs', 'resources/general-domain-tools.mjs',
         'resources/general-data-gateway.mjs',
         'resources/general-tool-discovery.mjs', 'resources/model-context-input.mjs',
-        'resources/presentation-templates.mjs', 'resources/tool-result-context.mjs',
+        'resources/observation-data.mjs', 'resources/presentation-templates.mjs',
+        'resources/tool-composition-policy.json', 'resources/tool-composition-worker.mjs', 'resources/tool-composition.mjs',
+        'resources/tool-result-context.mjs',
     )} | {agent + 'tests/' + name for name in (
-        'fixtures/presentation-templates.test.mjs', 'fixtures/tool-discovery.test.mjs',
+        'fixtures/presentation-templates.test.mjs', 'fixtures/tool-composition.test.mjs', 'fixtures/tool-discovery.test.mjs',
         'fixtures/tool-result-context.test.mjs', 'general-sdk-capacity.test.mjs',
-        'test_attempt_records.py', 'test_data_gateway_relay.py', 'test_debug_session_handoff.py', 'test_delegated_runtime.py',
-        'test_general_pi_native.py', 'test_native_resources.py', 'test_workbench_llm_profiles.py',
+        'test_application_capacity.py', 'test_attempt_records.py', 'test_data_gateway_relay.py', 'test_debug_session_handoff.py', 'test_delegated_runtime.py',
+        'test_gateway_progressive.py', 'test_general_pi_native.py', 'test_native_resources.py', 'test_workbench_llm_profiles.py',
         'test_general_pi_server.py', 'test_native_environment.py', 'test_main_chain_context.py',
     )}
     handoff_test = agent + 'tests/test_debug_session_handoff.py'

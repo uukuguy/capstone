@@ -256,6 +256,24 @@ class DataGatewayAccess:
         return {'catalog_revision': catalog['revision'], 'tools': tools,
                 'tool_hashes': {name: catalog['tool_hashes'][name] for name in names}, 'executed': False}
 
+    def cached_exact_contracts(self, task_id, names):
+        """Return already-cached exact tool schemas for admitted tools without I/O."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if record is None or record.get('failure'):
+                return {}
+            allowed = [name for name in dict.fromkeys(names) if isinstance(name, str) and name in record['allowed_tools']]
+            catalog = record['catalog']
+        cached_fn = getattr(self.client, 'cached_exact_contracts', None)
+        if not callable(cached_fn) or not allowed:
+            return {}
+        tools = cached_fn(allowed, catalog)
+        if tools:
+            with self._lock:
+                if self._tasks.get(task_id) is record:
+                    record.setdefault('exact_tools', {}).update(deepcopy(tools))
+        return tools
+
     def validate_batch(self, task_id, calls):
         """Check the frozen task contract without connecting or consuming call IDs."""
         from .data_gateway_mcp import validate, argument_validation_details

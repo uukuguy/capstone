@@ -980,3 +980,56 @@ test('partitioned page template follows returned cursors and publishes a coverag
   assert.equal(await readFile(join(cwd,'out','sample.csv'),'utf8'),
     'partition_id,pages,rows,duplicate_ids,status\none,1,1,0,partial\ntwo,1,1,0,partial\n');
 }));
+
+test('tools.awaitJob follows returned next_actions chains to terminal completion inside one program',()=>fixture(async cwd=>{
+  const declared=structuredClone(catalog);
+  let step=0;
+  const withProvenance=tool(cwd,async(_name,args)=>{
+    step++;
+    if(args.phase==='start')return {isError:false,content:[{type:'text',text:JSON.stringify({
+      structuredContent:{status:'partial',data:{state:'queued'},
+        provenance:{next_actions:[{tool:'read',arguments:{phase:'poll-1'}}]}},
+    })}]};
+    if(args.phase==='poll-1')return {isError:false,content:[{type:'text',text:JSON.stringify({
+      structuredContent:{status:'partial',data:{state:'running'},
+        provenance:{next_actions:[{tool:'read',arguments:{phase:'done'}}]}},
+    })}]};
+    return {isError:false,content:[{type:'text',text:JSON.stringify({
+      structuredContent:{status:'ok',data:{state:'completed',rows:[{id:1,val:42}]}},
+    })}]};
+  },{catalog:declared});
+  step=0;
+  const result=await withProvenance.execute('await-job',{tools:['read'],program:`
+    const initial=await tools.call('read',{phase:'start'});
+    return await tools.awaitJob(initial.ref,{max_steps:4,poll_ms:0,max_wait_ms:5000});`});
+  assert.equal(result.isError,false,result.content[0].text);
+  const body=JSON.parse(result.content[0].text).result;
+  assert.equal(step,3);
+  assert.equal(body.steps,2);
+  assert.equal(body.status,'ok');
+  assert.equal(body.state,'completed');
+  assert.deepEqual(body.data.rows,[{id:1,val:42}]);
+  assert.ok(body.final_ref && body.final_ref.length>0);
+}));
+
+test('tools.table with register_product returns primary role, null_counts and sample_rows',()=>fixture(async cwd=>{
+  const t=tool(cwd,async()=>native({rows:[
+    {id:'a',reading:10},{id:'b',reading:null},{id:'c',reading:30},{id:'d',reading:40},
+  ]}));
+  const result=await t.execute('table-reg',{tools:['read'],program:`
+    const src=await tools.call('read',{});
+    return await tools.table({
+      name:'registered_sample',
+      sources:[{ref:src.ref,pointer:'/data/rows'}],
+      columns:[{name:'id',pointer:'/id',type:'string'},{name:'reading',pointer:'/reading',type:'number',nullable:true}],
+      register_product:true,
+      role:'primary',
+    });`});
+  assert.equal(result.isError,false,result.content[0].text);
+  const saved=JSON.parse(result.content[0].text).result;
+  assert.equal(saved.role,'primary');
+  assert.deepEqual(saved.null_counts,{id:0,reading:1});
+  assert.deepEqual(saved.sample_rows,[{id:'a',reading:10},{id:'b',reading:null},{id:'c',reading:30}]);
+  const products=JSON.parse(await readFile(saved.products_manifest_path,'utf8')).products;
+  assert.ok(products.some(p=>p.role==='primary'&&p.path.endsWith('/data.csv')));
+}));

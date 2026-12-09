@@ -516,6 +516,8 @@ class DataGatewayMcp:
         tools, published_names, cursors, cursor, providers = {}, set(), set(), None, None
         slice_views_seen, slice_views = False, None
         summary_seen, verified_view_summary = False, None
+        entries_seen, declared_entry_tools = False, None
+        aliases_seen, view_search_aliases = False, None
         for _ in range(128):
             arguments = {'view': 'tools', 'publication_revision': declaration['publication_revision']}
             if cursor:
@@ -545,6 +547,29 @@ class DataGatewayMcp:
                 raise GatewayError('gateway_publication_changed')
             summary_seen = True
             verified_view_summary = deepcopy(current_view_summary)
+            current_entries = None
+            if 'entry_tools' in packet:
+                raw_entries = packet['entry_tools']
+                if (not isinstance(raw_entries, list) or len(raw_entries) > 16
+                        or any(not isinstance(item, str) or not _TOOL_NAME.fullmatch(item) for item in raw_entries)):
+                    raise GatewayError('gateway_catalog_invalid')
+                current_entries = list(raw_entries)
+            if entries_seen and current_entries != declared_entry_tools:
+                raise GatewayError('gateway_publication_changed')
+            entries_seen = True
+            declared_entry_tools = deepcopy(current_entries)
+            current_aliases = None
+            if 'view_search_aliases' in packet:
+                raw_aliases = packet['view_search_aliases']
+                if (not isinstance(raw_aliases, list) or len(raw_aliases) > 64
+                        or any(not isinstance(term, str) or not 0 < len(term) <= 100 or any(ord(c) < 32 for c in term)
+                               for term in raw_aliases)):
+                    raise GatewayError('gateway_catalog_invalid')
+                current_aliases = list(raw_aliases)
+            if aliases_seen and current_aliases != view_search_aliases:
+                raise GatewayError('gateway_publication_changed')
+            aliases_seen = True
+            view_search_aliases = deepcopy(current_aliases)
             for item in items:
                 if (not isinstance(item, dict) or not isinstance(item.get('name'), str)
                         or not _TOOL_NAME.fullmatch(item['name'])
@@ -581,9 +606,16 @@ class DataGatewayMcp:
             raise GatewayError('gateway_catalog_invalid')
         if not tools:
             raise GatewayError('gateway_catalog_unavailable')
+        entry_tools = []
+        for raw_name in (declared_entry_tools or ()):
+            prefixed = self.policy['namespace'] + raw_name
+            if prefixed in tools and prefixed not in entry_tools:
+                entry_tools.append(prefixed)
+            if len(entry_tools) >= 6:
+                break
         value = {'resource_id': self.policy['resource_id'], 'tools': tools,
                  'tool_hashes': {name: item['progressive']['tool_contract_revision'] for name, item in tools.items()},
-                 'entry_tools': [], 'instructions': getattr(connection, 'instructions', '') or '',
+                 'entry_tools': entry_tools, 'instructions': getattr(connection, 'instructions', '') or '',
                  'instance': checked_instance_identity(declaration['identity']), 'progressive': declaration}
         # Source identity belongs to the current initialize response.
         value['instance'].pop('source_sha256', None)
@@ -600,8 +632,36 @@ class DataGatewayMcp:
             value['slice_views'] = admitted_slice_views
         if admitted_view_summary is not None:
             value['verified_view_summary'] = admitted_view_summary
+        if view_search_aliases:
+            value['view_search_aliases'] = view_search_aliases
         require_capacity('mcp_frame_bytes', len(encode(value)), 'gateway_catalog')
         return {**value, 'revision': fingerprint(value)}
+
+    def cached_exact_contracts(self, names, catalog):
+        """Return already-cached exact tool schemas without network I/O."""
+        if 'progressive' not in catalog:
+            return {name: deepcopy(catalog['tools'][name]) for name in names if name in catalog['tools']}
+        declaration = catalog['progressive']
+        result = {}
+        for name in dict.fromkeys(names):
+            if name not in catalog['tools']:
+                continue
+            item = catalog['tools'][name]['progressive']
+            key = (declaration['identity']['instance_id'], declaration['access_view_id'],
+                   declaration['publication_revision'], item['tool_key'], item['tool_contract_revision'])
+            with self._exact_lock:
+                sections = deepcopy(self._exact_sections.get(key))
+            if not sections:
+                continue
+            needed = ('usage', 'input_schema', 'output_schema') if item['output_schema_state'] == 'declared' else ('usage', 'input_schema')
+            if any(s not in sections for s in needed):
+                continue
+            entry = {**deepcopy(catalog['tools'][name]), 'inputSchema': deepcopy(sections['input_schema']),
+                     'usage': deepcopy(sections['usage'])}
+            if item['output_schema_state'] == 'declared':
+                entry['outputSchema'] = deepcopy(sections['output_schema'])
+            result[name] = entry
+        return result
 
     async def exact_contracts(self, names, catalog, *, connection=None):
         """Resolve selected schemas without changing the admitted metadata snapshot."""
@@ -782,6 +842,8 @@ class DataGatewayMcp:
         if declaration is not None:
             catalog = await self._prepare_progressive(session, declaration)
             self._accepted[catalog['revision']] = deepcopy(catalog)
+            if catalog.get('entry_tools'):
+                await self.exact_contracts(catalog['entry_tools'], catalog, connection=session)
             return catalog
         catalog = await self._catalog(session)
         if self.policy['namespace'] + 'check_gateway_contract' in catalog['tools']:

@@ -855,3 +855,34 @@ test('verifiedViewSummary coverage and unpenalized dynamic search_aliases rank s
   assert.equal(weather.tools[0].name,'data_gateway_find_weather_stations');
   assert.deepEqual(weather.tools[0].companion_tools,['data_gateway_query_grid_weather']);
 });
+
+test('agent_tool_load with appendLoads auto-includes companions unless legacy mode omits include_companions, and viewSearchAliases indexes list_slice_views',async()=>{
+  const publications={
+    data_gateway_list_slice_views:{name:'list_slice_views',description:'检索切片视图列表',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_describe_slice_view:{name:'describe_slice_view',description:'读取切片视图契约',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_run_slice_view:{name:'run_slice_view',description:'执行已保存切片视图',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':null}},
+    data_gateway_unrelated:{name:'unrelated_source',description:'通用无关工具',annotations:{readOnlyHint:true},_meta:{'data-gateway/toolset':'other'}},
+  };
+  const tools=Object.keys(publications).map(name=>({name}));
+  const aliases=['变电站跨区断面专属视图别名'];
+
+  const appendController=createToolDiscovery({
+    publications,tools,admittedNames:Object.keys(publications),pageSize:4,appendLoads:true,viewSearchAliases:aliases,
+  });
+  const aliasSearch=JSON.parse((await appendController.tools[0].execute('find-alias',{query:'跨区断面专属视图别名'})).content[0].text);
+  assert.equal(aliasSearch.tools[0].name,'data_gateway_list_slice_views');
+
+  const autoLoad=JSON.parse((await appendController.tools[1].execute('load-auto',{names:['data_gateway_list_slice_views']})).content[0].text);
+  assert.ok(autoLoad.auto_included_companions.includes('data_gateway_describe_slice_view'));
+  assert.ok(autoLoad.auto_included_companions.includes('data_gateway_run_slice_view'));
+
+  const legacyController=createToolDiscovery({
+    publications,tools,admittedNames:Object.keys(publications),pageSize:4,appendLoads:false,
+  });
+  const legacyDefault=JSON.parse((await legacyController.tools[1].execute('load-legacy',{names:['data_gateway_list_slice_views']})).content[0].text);
+  assert.equal(legacyDefault.auto_included_companions,undefined);
+  assert.deepEqual(legacyDefault.tools.map(t=>t.name),['data_gateway_list_slice_views']);
+
+  const legacyOptIn=JSON.parse((await legacyController.tools[1].execute('load-opt-in',{names:['data_gateway_list_slice_views'],include_companions:true})).content[0].text);
+  assert.ok(legacyOptIn.auto_included_companions.includes('data_gateway_describe_slice_view'));
+});

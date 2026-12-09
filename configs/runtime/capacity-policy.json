@@ -453,6 +453,24 @@
       "model_visible": false,
       "basis": "default_design_bound",
       "review_needed": true
+    },
+    {
+      "id": "context_inline_projection",
+      "members": [
+        "tool_result_inline_chars",
+        "bash_result_inline_chars",
+        "observation_read_bytes",
+        "history_batch_read_bytes"
+      ],
+      "category": "projection",
+      "scope": "inline model-facing tool result and bounded read projection",
+      "protected_resource": "model context window and turn-level latency",
+      "anomaly": "Overly small inline bounds force extra read round trips; overly large bounds bloat context.",
+      "recovery": "Read saved observation pointers or history pages within the configured byte/char bounds.",
+      "enforcement": "spill",
+      "model_visible": false,
+      "basis": "default_design_bound",
+      "review_needed": true
     }
   ],
   "units": {
@@ -633,6 +651,10 @@
     "native_cancel_wait_ms": "milliseconds",
     "native_server_wait_seconds": "seconds",
     "gateway_relay_requests": "items",
-    "gateway_relay_task_requests": "items"
+    "gateway_relay_task_requests": "items",
+    "tool_result_inline_chars": "characters",
+    "bash_result_inline_chars": "characters",
+    "observation_read_bytes": "bytes",
+    "history_batch_read_bytes": "bytes"
   }
 }

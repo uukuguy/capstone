@@ -178,6 +178,10 @@
     "input_catalog_read_seconds": 30,
     "native_http_wait_ms": 250,
     "native_cancel_wait_ms": 100,
-    "native_server_wait_seconds": 30
+    "native_server_wait_seconds": 30,
+    "tool_result_inline_chars": 24000,
+    "bash_result_inline_chars": 12000,
+    "observation_read_bytes": 16000,
+    "history_batch_read_bytes": 24576
   }
 }

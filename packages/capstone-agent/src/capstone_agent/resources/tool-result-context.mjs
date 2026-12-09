@@ -107,10 +107,11 @@ export function structureIndex(value){
   return summary;
 }
 
-export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,storageCallId=callId,maxChars=6000,retain=false,reader}={}){
+export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,storageCallId=callId,maxChars=6000,retain=false,reader,projectStructured=false}={}){
   if(!Number.isSafeInteger(maxChars)||maxChars<1500)throw new Error('Invalid tool result context budget');
   const size=content=>reader?Buffer.byteLength(JSON.stringify(content)):JSON.stringify(content).length;
-  const needsPreview=size(result.content??[])>maxChars;
+  const rawSize=size(result.content??[]);
+  let needsPreview=rawSize>maxChars;
   if(!needsPreview&&!retain)return result;
   const body=(result.content??[]).filter(part=>part.type==='text').map(part=>part.text).join('\n');
   // Non-text observations have their own native image handling.
@@ -135,7 +136,14 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
   const fullResult={path,sha256:digest(body),size_bytes:Buffer.byteLength(body),tool:toolName,call_id:callId,base_pointer:basePointer};
   issuedObservationRefs.add(referenceKey(fullResult));
   const saved={reference:fullResult,base_pointer:basePointer};
-  if(!needsPreview)return {...result,[savedResult]:saved};
+  const projectedContent=projectStructured&&extension==='json'&&source!==value&&Array.isArray(value?.content)
+    ?[{type:'text',text:JSON.stringify(source)}]:null;
+  if(projectedContent){
+    needsPreview=size(projectedContent)>maxChars;
+    if(!needsPreview)return {...result,content:projectedContent,[originalResult]:result,[savedResult]:saved};
+  }else if(!needsPreview){
+    return {...result,[savedResult]:saved};
+  }
   const envelope={preview_truncated:true,
     ...(reader?{original_output_complete:!result.isError&&!result.details?.truncation,
       ...(result.isError?{error_tail:body.slice(-240)}:{})}:{}),
@@ -165,28 +173,49 @@ export async function readHistoricalObservation(item){
   return envelope.structuredContent??envelope;
 }
 
-export function createObservationReadTool(cwd,historical=[]){
+function findSingleArrayField(value){
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const direct=Object.entries(value).filter(([,item])=>Array.isArray(item));
+  if(direct.length===1)return {arr:direct[0][1],key:direct[0][0]};
+  if(value.data&&typeof value.data==='object'&&!Array.isArray(value.data)){
+    const nested=Object.entries(value.data).filter(([,item])=>Array.isArray(item));
+    if(nested.length===1)return {arr:nested[0][1],key:'data/'+nested[0][0]};
+  }
+  return null;
+}
+
+export function createObservationReadTool(cwd,historical=[],{useLedger,maxReadBytes=16000}={}){
   const reply=(value,isError=false)=>({isError,content:[{type:'text',text:JSON.stringify(value)}]});
   return {
     name:'agent_observation_read',label:'Read saved tool output',
-    description:'Read the current tool result with its issued full_result reference. Use historical_call_id only for an earlier call from the host-admitted list. Multiple exact pointers return available fields and list missing fields. To page an array, use one pointer and select fields by key.',
+    description:'Read the current tool result with its issued full_result reference or observation_ref. Use historical_call_id only for an earlier call from the host-admitted list. Multiple exact pointers return available fields and list missing fields. To page an array, use one pointer and select fields by key.',
     parameters:{type:'object',properties:{
       reference:{type:'object',properties:{
         path:{type:'string'},sha256:{type:'string'},size_bytes:{type:'integer'},tool:{type:'string'},call_id:{type:'string'},
         base_pointer:{anyOf:[{type:'string'},{type:'null'}]},
       },required:['path','sha256','size_bytes','tool','call_id','base_pointer'],additionalProperties:false},
+      observation_ref:{type:'string',minLength:1,maxLength:256},
       historical_call_id:{type:'string',maxLength:128},
       pointers:{type:'array',minItems:1,maxItems:16,uniqueItems:true,items:{type:'string',maxLength:512}},
       fields:{type:'array',minItems:1,maxItems:16,uniqueItems:true,
         items:{type:'string',minLength:1,maxLength:128}},
       pointer:{type:'string',maxLength:512},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:2000},
     },additionalProperties:false},
-    async execute(_callId,{reference,pointer='',offset,limit,fields,historical_call_id,pointers},signal){
+    async execute(_callId,{reference,observation_ref,pointer='',offset,limit,fields,historical_call_id,pointers},signal){
       signal?.throwIfAborted();
       let selection;
       const paged=offset!==undefined||limit!==undefined||fields!==undefined;
+      if(paged&&pointers?.length===1&&!pointer){pointer=pointers[0];pointers=undefined;}
       if(pointers?.length&&paged)return reply({code:'observation_not_pageable',
         message:'To page a result, select one field with pointer.'},true);
+      if(observation_ref!==undefined){
+        if(reference!==undefined||historical_call_id!==undefined)
+          return reply({code:'observation_unavailable',message:'Provide only one of reference, observation_ref, or historical_call_id.'},true);
+        const saved=useLedger?.resolve(observation_ref);
+        if(!saved?.reference)
+          return reply({code:'observation_unavailable',message:'Use an exact saved observation_ref issued in this task.'},true);
+        reference=saved.reference;
+      }
       try{
         if(historical_call_id!==undefined){
           const item=historical.find(entry=>entry.tool_call_id===historical_call_id);
@@ -209,20 +238,46 @@ export function createObservationReadTool(cwd,historical=[]){
       signal?.throwIfAborted();
       const {value,missing_pointers}=selection;
       if(paged){
-        if(!Array.isArray(value)&&typeof value!=='string')
-          return reply({code:'observation_not_pageable',message:'Select an array or text field to page.'},true);
-        const start=offset??0,end=Math.min(start+(limit??20),value.length);
-        let selected=value.slice(start,end);
-        if(fields!==undefined){
-          if(!Array.isArray(selected)||selected.some(row=>!row||typeof row!=='object'||Array.isArray(row)))
-            return reply({code:'observation_fields_unavailable',message:'Select an array of records for a field projection.'},true);
-          selected=selected.map(row=>Object.fromEntries(fields.filter(field=>Object.hasOwn(row,field))
-            .map(field=>[field,row[field]])));
+        let target=value,resolvedPointer;
+        if(!Array.isArray(target)&&typeof target!=='string'){
+          const single=findSingleArrayField(target);
+          if(!single)return reply({code:'observation_not_pageable',message:'Select an array or text field to page.'},true);
+          target=single.arr;
+          resolvedPointer=(pointer==='/'?'':pointer)+'/'+single.key;
         }
-        const page={complete:end>=value.length,value:selected,total:value.length,
-          ...(end<value.length?{next_offset:end}:{})};
-        if(Buffer.byteLength(JSON.stringify(page))<=4000)return reply(page);
-      }else if(Buffer.byteLength(JSON.stringify(selection))<=3800)return reply({complete:true,...selection});
+        const start=offset??0,requested=Math.min(limit??20,Math.max(0,target.length-start));
+        const makePage=count=>{
+          const end=Math.min(start+count,target.length);
+          let selected=target.slice(start,end);
+          if(fields!==undefined){
+            if(!Array.isArray(selected)||selected.some(row=>!row||typeof row!=='object'||Array.isArray(row)))
+              return {error:reply({code:'observation_fields_unavailable',message:'Select an array of records for a field projection.'},true)};
+            selected=selected.map(row=>Object.fromEntries(fields.filter(field=>Object.hasOwn(row,field))
+              .map(field=>[field,row[field]])));
+          }
+          return {page:{complete:end>=target.length,value:selected,total:target.length,
+            ...(end<target.length?{next_offset:end}:{}),
+            ...(resolvedPointer?{resolved_pointer:resolvedPointer}:{})}};
+        };
+        const full=makePage(requested);
+        if(full.error)return full.error;
+        if(Buffer.byteLength(JSON.stringify(full.page))<=maxReadBytes)return reply(full.page);
+        if(requested>1){
+          let lo=1,hi=requested-1,fitted=null;
+          while(lo<=hi){
+            const mid=(lo+hi)>>1;
+            const candidate=makePage(mid);
+            if(candidate.error)return candidate.error;
+            if(Buffer.byteLength(JSON.stringify({...candidate.page,budget_trimmed:true}))<=maxReadBytes){
+              fitted=candidate.page;lo=mid+1;
+            }else hi=mid-1;
+          }
+          if(fitted)return reply({...fitted,budget_trimmed:true});
+        }
+        return reply({complete:false,structure:structureIndex(target),...(missing_pointers?{missing_pointers}:{}),
+          ...(resolvedPointer?{resolved_pointer:resolvedPointer}:{}),
+          instruction:'Select a narrower JSON pointer or a smaller page. For an oversized array item, select one of its fields.'});
+      }else if(Buffer.byteLength(JSON.stringify(selection))<=maxReadBytes)return reply({complete:true,...selection});
       return reply({complete:false,structure:structureIndex(value),...(missing_pointers?{missing_pointers}:{}),
         instruction:'Select a narrower JSON pointer or a smaller page. For an oversized array item, select one of its fields.'});
     },

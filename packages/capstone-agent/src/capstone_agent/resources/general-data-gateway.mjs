@@ -9,19 +9,38 @@ import {createToolIdentityResolver} from './tool-identity.mjs';
 
 export function createHistoricalGatewayFollow(observations,catalog,admittedNames,invoke,deadlineAt=Infinity){
   const identities=createToolIdentityResolver(catalog,admittedNames);
+  const allowedKeys=new Set(['historical_call_id','pointer','max_steps','max_wait_ms']);
+  const nextContinuation=(source)=>{
+    for(const ptr of ['/provenance/agent_guidance/next_actions/0','/provenance/next_actions/0','/data/next_action','/data/next']){
+      try{
+        const candidate=observedAction(new Map([['cur',{value:source,ok:true}]]),'cur',ptr);
+        if(candidate?.name&&candidate?.args)return candidate;
+      }catch{}
+    }
+    return null;
+  };
   return {
     name:'agent_gateway_follow',label:'Follow saved gateway action',executionRole:'orchestrator',
-    description:'Execute one exact action from an admitted historical gateway receipt. Supply its historical call ID and action pointer, for example /provenance/agent_guidance/next_actions/0 if that action was observed. Use this for authorized continuation such as pagination or polling. Never reconstruct action arguments.',
+    description:'Execute one exact action from an admitted historical gateway receipt, or set max_steps>1 to automatically advance/poll returned next_actions chains until completion. Supply its historical call ID and action pointer, for example /provenance/agent_guidance/next_actions/0. Never reconstruct action arguments.',
     parameters:{type:'object',properties:{
       historical_call_id:{type:'string',minLength:1,maxLength:128},
       pointer:{type:'string',minLength:1,maxLength:512,pattern:'^/'},
+      max_steps:{type:'integer',minimum:1,maximum:16,description:'Optional loop count (1-16) to follow returned next_actions until terminal state.'},
+      max_wait_ms:{type:'integer',minimum:0,maximum:120000,description:'Optional cumulative wait ceiling in ms when max_steps>1.'},
     },required:['historical_call_id','pointer'],additionalProperties:false},
     async execute(callId,input,signal){
       signal?.throwIfAborted();
-      if(!input||Object.keys(input).length!==2||typeof input.historical_call_id!=='string'||
+      if(!input||typeof input!=='object'||Array.isArray(input)||
+          Object.keys(input).some(key=>!allowedKeys.has(key))||
+          typeof input.historical_call_id!=='string'||!input.historical_call_id||
           input.historical_call_id.length>128||typeof input.pointer!=='string'||
           !input.pointer.startsWith('/')||input.pointer.length>512)
         throw Error('Supply only the admitted historical call ID and action pointer');
+      const maxSteps=input.max_steps??1;
+      const maxWaitMs=input.max_wait_ms??60000;
+      if(!Number.isSafeInteger(maxSteps)||maxSteps<1||maxSteps>16||
+          !Number.isSafeInteger(maxWaitMs)||maxWaitMs<0||maxWaitMs>120000)
+        throw Error('Invalid follow loop bounds');
       const item=observations.find(row=>row.tool_call_id===input.historical_call_id);
       if(!item)return {isError:true,content:[{type:'text',text:JSON.stringify({
         code:'historical_gateway_action_unavailable',executed:false,
@@ -36,8 +55,36 @@ export function createHistoricalGatewayFollow(observations,catalog,admittedNames
       if(action.waitMs>=deadlineAt-Date.now())throw Error('Returned wait exceeds the task deadline');
       if(action.waitMs)await wait(action.waitMs,undefined,{signal});
       signal?.throwIfAborted();
-      const {content,isError}=await invoke(name,action.args,{callId:callId+':follow',signal});
-      return {content,isError};
+      let latest=await invoke(name,action.args,{callId:callId+':follow',signal});
+      if(maxSteps===1)return {content:latest.content,isError:latest.isError};
+      let stepsExecuted=1,waitedMs=action.waitMs||0;
+      while(stepsExecuted<maxSteps&&!latest.isError){
+        signal?.throwIfAborted();
+        let parsed;
+        try{
+          const text=latest.content?.find(part=>part.type==='text')?.text;
+          const raw=text?JSON.parse(text):undefined;
+          parsed=raw?.structuredContent??raw;
+        }catch{parsed=undefined;}
+        if(!parsed||typeof parsed!=='object')break;
+        if(parsed.status==='error'||parsed.data?.state==='failed'||parsed.data?.state==='cancelled'||parsed.data?.replan_required)break;
+        const nextAction=nextContinuation(parsed);
+        if(!nextAction)break;
+        let nextName;
+        try{nextName=identities.resolve(nextAction.name);}catch{break;}
+        const state=parsed.data?.state;
+        const stepWait=nextAction.waitMs>0?nextAction.waitMs:
+          (state==='running'||state==='queued'||parsed.data?.background_running?1500:0);
+        if(waitedMs+stepWait>maxWaitMs||stepWait>=deadlineAt-Date.now())break;
+        if(stepWait>0){await wait(stepWait,undefined,{signal});waitedMs+=stepWait;}
+        signal?.throwIfAborted();
+        stepsExecuted++;
+        latest=await invoke(nextName,nextAction.args,{callId:`${callId}:follow:${stepsExecuted}`,signal});
+      }
+      return {
+        content:[...latest.content,{type:'text',text:JSON.stringify({steps_executed:stepsExecuted,waited_ms:waitedMs})}],
+        isError:latest.isError,
+      };
     },
   };
 }
@@ -163,7 +210,8 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
           receipt.tool_schema_sha256!==gateway.catalog.tool_hashes[name])throw new Error('gateway receipt identity changed');
       const ledger=gatewayUseLedger(config);
       const result=await boundToolResult({content:[{type:'text',text:value.result_json}],details:receipt,isError:value.is_error===true},
-        {cwd,toolName:name,callId,storageCallId:receipt.reused_from??callId,retain:true});
+        {cwd,toolName:name,callId,storageCallId:receipt.reused_from??callId,retain:true,
+          maxChars:config.runtimeLimits?.tool_result_inline_chars??24000,projectStructured:true});
       const saved=savedToolObservation(result);
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
@@ -173,7 +221,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       if(typeof config.researchTaskId==='string')ledger.record(name,'native-observation:'+config.researchTaskId+':'+createHash('sha256').update(callId).digest('hex'),observation);
       if(saved)result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
         ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
-        base_pointer:'',instruction:'Task-issued observation reference. Composition tools.read and tools.inspect expose the structured result at the root, as tools.call and full_result reads do. Use exact returned fields. Reuse this result; no source call is needed.'})}];
+        base_pointer:'',instruction:'Task-issued observation reference. Pass observation_ref to agent_observation_read, or use composition tools.read/tools.inspect at the root. Reuse this result; no source call is needed.'})}];
       return result;
     }
   }));

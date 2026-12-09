@@ -356,3 +356,87 @@ test('pressure projection reduces short text envelopes and preserves exact saved
     .estimated_input.tool_results<364);
  }finally{await rm(cwd,{recursive:true,force:true});}
 });
+
+test('boundToolResult with projectStructured deduplicates MCP text while keeping raw bytes on disk',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'project-structured-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const payload={status:'ok',data:{rows:Array.from({length:60},(_,i)=>({id:i,name:'station_'+i}))}};
+  const rawBody=JSON.stringify({content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload});
+  assert.ok(rawBody.length>2000);
+  const rawResult={content:[{type:'text',text:rawBody}],details:{kind:'external_gateway_observation'}};
+  const bounded=await boundToolResult(rawResult,{cwd,toolName:'data_gateway_read',callId:'proj-1',
+    maxChars:24000,retain:true,projectStructured:true});
+  assert.equal(bounded.content.length,1);
+  assert.equal(bounded.content[0].text,JSON.stringify(payload));
+  assert.ok(bounded.content[0].text.length<rawBody.length);
+  const {savedToolObservation}=await import('../../src/capstone_agent/resources/tool-result-context.mjs');
+  const saved=savedToolObservation(bounded);
+  assert.ok(saved?.reference?.path);
+  assert.equal(await readFile(saved.reference.path,'utf8'),rawBody);
+  assert.equal(restoreToolResult(bounded).content[0].text,rawBody);
+});
+
+test('createObservationReadTool resolves observation_ref, normalizes single pointer paging, auto-resolves single array, and fits budget via binary search',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'obs-read-wave1-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const {createObservationReadTool,savedToolObservation}=await import('../../src/capstone_agent/resources/tool-result-context.mjs');
+  const {createGatewayUseLedger}=await import('../../src/capstone_agent/resources/gateway-tool-use.mjs');
+  const rows=Array.from({length:20},(_,i)=>({id:i,note:'n'.repeat(120)}));
+  const rawBody=JSON.stringify({structuredContent:{status:'ok',data:{rows}}});
+  const bounded=await boundToolResult({content:[{type:'text',text:rawBody}]},{cwd,toolName:'data_gateway_read',callId:'call-ref-1',retain:true});
+  const ledger=createGatewayUseLedger();
+  ledger.record('data_gateway_read','call-ref-1',{...savedToolObservation(bounded),ok:true});
+  const reader=createObservationReadTool(cwd,[],{useLedger:ledger,maxReadBytes:900});
+
+  const normalized=await reader.execute('norm',{observation_ref:'call-ref-1',pointers:['/data/rows'],limit:2,offset:1});
+  assert.equal(normalized.isError,false);
+  const normBody=JSON.parse(normalized.content[0].text);
+  assert.equal(normBody.value.length,2);
+  assert.equal(normBody.value[0].id,1);
+
+  const autoResolved=await reader.execute('auto',{observation_ref:'call-ref-1',pointer:'/data',limit:2,offset:0});
+  assert.equal(autoResolved.isError,false);
+  const autoBody=JSON.parse(autoResolved.content[0].text);
+  assert.equal(autoBody.resolved_pointer,'/data/rows');
+  assert.equal(autoBody.value.length,2);
+
+  const trimmed=await reader.execute('trim',{observation_ref:'call-ref-1',pointer:'/data/rows',limit:20,offset:0});
+  assert.equal(trimmed.isError,false);
+  const trimBody=JSON.parse(trimmed.content[0].text);
+  assert.equal(trimBody.budget_trimmed,true);
+  assert.ok(trimBody.value.length>=1&&trimBody.value.length<20);
+  assert.ok(Buffer.byteLength(trimmed.content[0].text)<=900);
+});
+
+test('createHistoricalGatewayFollow advances multi-step next_actions when max_steps > 1 and rejects extra keys',async t=>{
+  const {createHistoricalGatewayFollow}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+  const cwd=await mkdtemp(join(tmpdir(),'historical-follow-steps-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const path=join(cwd,'initial.json');
+  const initialDoc={structuredContent:{status:'ok',data:{state:'queued'},provenance:{next_actions:[{tool:'poll_job',arguments:{job:'j1',step:1}}]}}};
+  const body=JSON.stringify(initialDoc);
+  await writeFile(path,body);
+  const calls=[];
+  const invoke=async(name,params)=>{
+    calls.push([name,params]);
+    if(params.step===1){
+      return {isError:false,content:[{type:'text',text:JSON.stringify({structuredContent:{
+        status:'partial',data:{state:'running',poll_after_seconds:0.01},
+        provenance:{next_actions:[{tool:'poll_job',arguments:{job:'j1',step:2}}]},
+      }})}]};
+    }
+    return {isError:false,content:[{type:'text',text:JSON.stringify({structuredContent:{
+      status:'ok',data:{state:'completed',rows:[1,2,3]},
+    }})}]};
+  };
+  const admitted=[{tool_call_id:'call-init',path,sha256:createHash('sha256').update(body).digest('hex')}];
+  const catalog={data_gateway_poll_job:{name:'poll_job'}};
+  const follow=createHistoricalGatewayFollow(admitted,catalog,['data_gateway_poll_job'],invoke);
+  const result=await follow.execute('loop',{historical_call_id:'call-init',pointer:'/provenance/next_actions/0',max_steps:3,max_wait_ms:1000});
+  assert.equal(result.isError,false);
+  assert.deepEqual(calls,[['data_gateway_poll_job',{job:'j1',step:1}],['data_gateway_poll_job',{job:'j1',step:2}]]);
+  const meta=JSON.parse(result.content.at(-1).text);
+  assert.equal(meta.steps_executed,2);
+  await assert.rejects(follow.execute('bad',{historical_call_id:'call-init',pointer:'/provenance/next_actions/0',max_steps:2,arguments:{extra:1}}),
+    /historical call ID and action pointer/i);
+});
