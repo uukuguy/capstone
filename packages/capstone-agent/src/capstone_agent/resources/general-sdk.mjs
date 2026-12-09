@@ -398,12 +398,15 @@ export function createApplicationToolDiscovery(config) {
     maxActiveTools:config.runtimeLimits?.tool_active_count,maxActiveSchemaChars:config.runtimeLimits?.tool_schema_chars,
     pageSize:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_search_page_items??4,4):config.runtimeLimits?.tool_search_page_items,
     maxSummaryChars:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_summary_chars??240,240):config.runtimeLimits?.tool_summary_chars,
-    initialNames:gateway?.catalog.entry_tools??[],detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,
+    initialNames:[...new Set([...(gateway?.catalog.entry_tools??[]),...(config.initialActiveGatewayTools??[])])]
+      .filter(name=>Object.hasOwn(publications,name)),
+    detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,
     verifiedViewSummary:gateway?.catalog.verified_view_summary,
+    viewSearchAliases:gateway?.catalog.view_search_aliases,
     contractHashes:{...gateway?.catalog.tool_hashes,...domain?.catalog.tool_hashes},admittedNames,cwd:config.toolResultCwd,useLedger:gatewayUseLedger(config)});
 }
 
-export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction) {
+export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction, historyBatchBytes=24576) {
   const {inline}=historyInlineSelection(history,instruction);
   const grants=new Set(admitted), stable=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
   const loaded=new Set();
@@ -486,8 +489,19 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
             indexes.some(index=>!Number.isInteger(index)||index<0||index>=history.length||inline.has(index)))
             return {isError:true,content:[text({message:'Use exact indexes from earlier_records.'})]};
           const content=indexes.map(index=>text({history_index:index,record:historicalRecord(history[index])}));
-          if(indexes.length>1&&content.reduce((bytes,part)=>bytes+Buffer.byteLength(part.text),0)>8192)
-            return {isError:true,content:[text({message:'The selected records exceed the batch budget. Read the most relevant record by history_index.'})]};
+          const totalBytes=content.reduce((bytes,part)=>bytes+Buffer.byteLength(part.text),0);
+          if(indexes.length>1&&totalBytes>historyBatchBytes){
+            const fitted=[];let used=0;
+            for(const part of content){
+              const partBytes=Buffer.byteLength(part.text);
+              if(fitted.length>0&&used+partBytes>historyBatchBytes)break;
+              if(fitted.length===0&&partBytes>historyBatchBytes)
+                return {isError:true,content:[text({message:'The selected records exceed the batch budget. Read the most relevant record by history_index.'})]};
+              fitted.push(part);used+=partBytes;
+            }
+            const remaining=indexes.slice(fitted.length);
+            return {content:[...fitted,text({truncated_to_budget:true,remaining_indexes:remaining})]};
+          }
           return {content};
         }
         const content=[];
@@ -521,7 +535,10 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
       dispatch_receipt:{...receipt,call_id:callId}});
   }});
   const observationReader=config.thinInitialContext&&config.applicationPolicy.allowed_tools.includes('agent_observation_read')
-    ?createObservationReadTool(config.toolResultCwd??process.cwd(),config.selectedGatewayObservations):undefined;
+    ?createObservationReadTool(config.toolResultCwd??process.cwd(),config.selectedGatewayObservations,{
+      useLedger:gatewayUseLedger(config),
+      maxReadBytes:config.runtimeLimits?.observation_read_bytes??16000,
+    }):undefined;
   const wrap=tool => {
     if(config.thinInitialContext&&tool.name==='read'){
       const read=tool;
@@ -540,7 +557,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
         }
         args[1]?.throwIfAborted();
         return boundToolResult(result,{cwd:config.toolResultCwd??process.cwd(),toolName:bash.name,callId,
-          maxChars:4000,reader:observationReader.name});
+          maxChars:config.runtimeLimits?.bash_result_inline_chars??12000,reader:observationReader.name});
       }};
     }
     const guarded = guardToolExecution(dispatcher.wrap(tool), async call => applicationToolAdmission(config, call.toolName));
@@ -1668,8 +1685,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const domainNames=Object.keys(config.domainTools?.catalog?.tools??{});
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
-      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step'],
-      ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text);
+      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step'],
+      ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
   }
   const discovery=createApplicationToolDiscovery(config);

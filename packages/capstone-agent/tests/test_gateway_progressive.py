@@ -674,3 +674,88 @@ def test_refresh_catalog_retries_when_publication_changed_is_wrapped_in_exceptio
         assert pub['catalog']['progressive']['publication_revision'] == 'pub2'
 
     asyncio.run(run())
+
+
+def test_progressive_entry_tools_preresolve_contracts_and_preserve_view_aliases(tmp_path):
+    client, session, declaration = progressive_gateway(tmp_path, extra=True)
+    # Build 8 admitted items to test entry_tools cap at 6 + filtering to admitted
+    base_item = deepcopy(session.__dict__)  # unused; customize read_resource instead
+    del base_item
+    input_doc = {'type': 'object', 'properties': {'n': {'type': 'integer'}}}
+    extra_entries = [
+        {
+            'name': f'entry_{idx}', 'id': f'entry_{idx}', 'provider_id': 'provider', 'registration_id': f'reg-{idx}',
+            'toolset_id': 'set', 'tool_key': f'{idx}' * 64, 'tool_contract_revision': f'{idx}' * 64,
+            'summary_revision': 's' * 64, 'effects': {'readOnlyHint': True, 'destructiveHint': False, 'openWorldHint': False},
+            'capability': {'semantics': {'purpose': f'Entry {idx}'}}, 'output_schema_state': 'absent',
+            'section_fingerprints': {
+                'input_schema': fingerprint(input_doc),
+                'usage': fingerprint({'purpose': f'Entry {idx}'}),
+            },
+        }
+        for idx in range(1, 8)
+    ]
+    orig_read_resource = session.read_resource
+    declared_entries = ['unadmitted_ghost', *[f'entry_{idx}' for idx in range(1, 8)]]
+    declared_aliases = ['省网归属切片', '变电站台账视图']
+    mode = {'include_optional': True}
+
+    async def custom_read_resource(uri):
+        from base64 import urlsafe_b64decode
+        op, encoded = str(uri).split('/')[-2:]
+        args = json.loads(urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+        if op == 'catalog':
+            session.requests.append((op, args))
+            packet = {
+                'protocol_version': '1', 'status': 'ok',
+                'publication_revision': declaration['publication_revision'],
+                'access_view_id': 'view', 'source_accessed': False,
+                'view': 'tools', 'items': deepcopy(extra_entries), 'providers': [],
+                'total': len(extra_entries), 'truncated': False, 'next_cursor': None,
+            }
+            if mode['include_optional']:
+                packet['entry_tools'] = declared_entries
+                packet['view_search_aliases'] = declared_aliases
+            return SimpleNamespace(contents=[SimpleNamespace(text=json.dumps(packet))])
+        if op == 'contracts':
+            session.requests.append((op, args))
+            items_out = []
+            for req in args['requests']:
+                entry = next(e for e in extra_entries if e['tool_key'] == req['tool_key'])
+                section_map = {
+                    'input_schema': deepcopy(input_doc),
+                    'usage': {'purpose': entry['capability']['semantics']['purpose']},
+                }
+                items_out.append({
+                    **deepcopy(entry),
+                    'status': 'ok',
+                    'sections': {s: section_map[s] for s in req['sections']},
+                })
+            packet = {
+                'protocol_version': '1', 'status': 'ok',
+                'publication_revision': declaration['publication_revision'],
+                'access_view_id': 'view', 'source_accessed': False,
+                'items': items_out,
+            }
+            return SimpleNamespace(contents=[SimpleNamespace(text=json.dumps(packet))])
+        return await orig_read_resource(uri)
+
+    session.read_resource = custom_read_resource
+
+    catalog = asyncio.run(client.prepare())
+    # entry_tools skips unadmitted items and caps at 6
+    assert catalog['entry_tools'] == [f'data_gateway_entry_{idx}' for idx in range(1, 7)]
+    assert catalog['view_search_aliases'] == declared_aliases
+    # Exact schemas stay out of the frozen catalog summary
+    assert all('inputSchema' not in tool for tool in catalog['tools'].values())
+    # Cached exact contracts were pre-resolved during prepare() without another RPC
+    cached = client.cached_exact_contracts(catalog['entry_tools'], catalog)
+    assert set(cached) == set(catalog['entry_tools'])
+    assert all('inputSchema' in cached[name] for name in catalog['entry_tools'])
+
+    # Missing entry_tools / view_search_aliases fallback cleanly to empty / omitted
+    mode['include_optional'] = False
+    declaration['publication_revision'] = 'pub-no-entry'
+    fallback_catalog = asyncio.run(client.prepare())
+    assert fallback_catalog['entry_tools'] == []
+    assert 'view_search_aliases' not in fallback_catalog

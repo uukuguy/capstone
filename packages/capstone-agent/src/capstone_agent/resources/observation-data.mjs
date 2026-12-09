@@ -29,16 +29,20 @@ function valid(value,type,nullable){
 const csv=value=>{const text=value===null?'':String(value);return /[",\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;};
 
 export async function prepareObservationTable({cwd,spec,resolveRecord,maxBytes=16*1024*1024}){
-  if(!exact(spec,['name','sources','columns','minimum_rows'])||!/^[a-zA-Z0-9_-]{1,80}$/.test(spec.name??'')||
+  if(!exact(spec,['name','sources','columns','minimum_rows','register_product','role'])||!/^[a-zA-Z0-9_-]{1,80}$/.test(spec.name??'')||
       !Array.isArray(spec.sources)||!spec.sources.length||!Array.isArray(spec.columns)||!spec.columns.length||
-      spec.minimum_rows!==undefined&&(!Number.isSafeInteger(spec.minimum_rows)||spec.minimum_rows<0))
-    throw Error('/table: expected {name,sources:[{ref,pointer}],columns:[{name,pointer,type,nullable?}],minimum_rows?}');
+      spec.minimum_rows!==undefined&&(!Number.isSafeInteger(spec.minimum_rows)||spec.minimum_rows<0)||
+      spec.register_product!==undefined&&typeof spec.register_product!=='boolean'||
+      spec.role!==undefined&&!['primary','support'].includes(spec.role))
+    throw Error('/table: expected {name,sources:[{ref,pointer}],columns:[{name,pointer,type,nullable?}],minimum_rows?,register_product?,role?}');
   for(const [i,c] of spec.columns.entries())if(!exact(c,['name','pointer','type','nullable'])||typeof c.name!=='string'||
       !c.name.trim()||c.name.length>128||!pointer(c.pointer)||!types.has(c.type)||c.nullable!==undefined&&typeof c.nullable!=='boolean')
     throw Error(`/columns/${i}: exact column name, row-relative pointer and supported type are required`);
   if(new Set(spec.columns.map(c=>c.name)).size!==spec.columns.length)throw Error('/columns: duplicate output column names');
   if(!Number.isSafeInteger(maxBytes)||maxBytes<1)throw Error('Invalid table processing budget');
-  const issues=[],sources=[],seen=new Set(),lines=[spec.columns.map(c=>csv(c.name)).join(',')];let totalIssues=0,rows=0,processed=0,bytes=Buffer.byteLength(lines[0])+1;
+  const issues=[],sources=[],seen=new Set(),lines=[spec.columns.map(c=>csv(c.name)).join(',')];
+  const nullCounts=Object.fromEntries(spec.columns.map(c=>[c.name,0])),sampleRows=[];
+  let totalIssues=0,rows=0,processed=0,bytes=Buffer.byteLength(lines[0])+1;
   const issue=item=>{totalIssues++;if(issues.length<32)issues.push(item);};
   const fail=()=>{throw Error(JSON.stringify({code:'dataset_validation_failed',stage:'prepare_table',published:false,
     issues,total_issues:totalIssues,issues_truncated:totalIssues>issues.length,sources,
@@ -69,7 +73,14 @@ export async function prepareObservationTable({cwd,spec,resolveRecord,maxBytes=1
         values.push(value);
       }
       rows++;
-      if(rowValid){const line=values.map(csv).join(',');bytes+=Buffer.byteLength(line)+1;
+      if(rowValid){
+        for(let colIdx=0;colIdx<spec.columns.length;colIdx++){
+          if(values[colIdx]===null)nullCounts[spec.columns[colIdx].name]++;
+        }
+        if(sampleRows.length<3){
+          sampleRows.push(Object.fromEntries(spec.columns.map((c,colIdx)=>[c.name,values[colIdx]])));
+        }
+        const line=values.map(csv).join(',');bytes+=Buffer.byteLength(line)+1;
         if(bytes>maxBytes){issue({reason:'processing_budget_exceeded',maximum_bytes:maxBytes});fail();}lines.push(line);}
     }
   }
@@ -84,9 +95,12 @@ export async function prepareObservationTable({cwd,spec,resolveRecord,maxBytes=1
     path:relative(root,path),sha256:hash(body),size_bytes:Buffer.byteLength(body)};
   const manifestPath=join(directory,'table.json');
   await writeFile(path,body,{flag:'wx'});await writeFile(manifestPath,JSON.stringify(manifest),{flag:'wx'});
-  await appendProduct(root,{path:relative(root,path),role:'support'});
-  await appendProduct(root,{path:relative(root,manifestPath),role:'support'});
-  return {...manifest,path,manifest_path:manifestPath};
+  const productRole=spec.role??(spec.register_product?'primary':'support');
+  await appendProduct(root,{path:relative(root,path),role:productRole},{idempotent:true});
+  await appendProduct(root,{path:relative(root,manifestPath),role:'support'},{idempotent:true});
+  return {...manifest,path,manifest_path:manifestPath,
+    ...(spec.register_product?{products_manifest_path:join(root,'.capstone-products.json'),
+      role:productRole,null_counts:nullCounts,sample_rows:sampleRows}:{})};
 }
 
 async function tableDirectory(root,name){
@@ -268,7 +282,7 @@ export async function publishObservationTablePreview({cwd,name}){
   }finally{db.close();}
 }
 
-export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
+export async function publishObservationTable({cwd,name,maxFileBytes=Infinity,role='support'}){
   const {root,db}=await openPagedTable(cwd,name);
   let temporary;
   try{
@@ -309,7 +323,7 @@ export async function publishObservationTable({cwd,name,maxFileBytes=Infinity}){
       temporary=undefined;
       parts.push({path,rows:count,size_bytes:bytes,sha256:digest.digest('hex')});
     }while(!next.done);
-    for(const {path} of parts)await appendProduct(root,{path:relative(root,path),role:'support'},{idempotent:true});
+    for(const {path} of parts)await appendProduct(root,{path:relative(root,path),role},{idempotent:true});
     return parts.length===1?parts[0]:{rows:meta.rows,parts};
   }finally{
     db.close();

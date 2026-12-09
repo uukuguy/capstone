@@ -342,3 +342,18 @@ test('overlapping wording alone does not inline a different pair of numeric inpu
     'history_previews_only');
   assert.deepEqual([...historyInlineSelection(history,'用 msg-older 的北区变电站有功负荷与 410 MW、400 MW 对比。').inline],[0]);
 });
+
+test('createThinToolView truncates oversized history_indexes batches to budget and keeps agent_tools_execute resident',async()=>{
+  const {createThinToolView}=await import('../src/capstone_agent/resources/general-sdk.mjs');
+  const history=Array.from({length:6},(_,index)=>({role:'user',content:`item-${index}-`+'x'.repeat(260)}));
+  const view=createThinToolView(['agent_tools_execute','agent_runtime_tools'],['agent_tools_execute'],()=>{},16,history,undefined,700);
+  const projected=view.project({tools:[{name:'agent_runtime_tools'},{name:'agent_tools_execute'},{name:'other'}]});
+  assert.deepEqual(projected.tools.map(tool=>tool.name),['agent_runtime_tools','agent_tools_execute']);
+  const batch=await view.tool.execute('batch',{history_indexes:[0,1,2,3]});
+  assert.equal(batch.isError,undefined);
+  const parsed=batch.content.map(part=>JSON.parse(part.text));
+  const marker=parsed.at(-1);
+  assert.equal(marker.truncated_to_budget,true);
+  assert.deepEqual(marker.remaining_indexes,[2,3]);
+  assert.deepEqual(parsed.slice(0,-1).map(row=>row.history_index),[0,1]);
+});

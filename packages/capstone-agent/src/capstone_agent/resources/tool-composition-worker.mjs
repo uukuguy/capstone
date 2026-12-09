@@ -44,6 +44,42 @@ process.on('message',async message=>{
     read:(ref,pointer,page)=>request('read',{ref,pointer,page}),
     inspect:(ref,pointer='')=>request('inspect',{ref,pointer}),
     follow:(ref,pointer)=>request('follow',{ref,pointer}),
+    awaitJob:async(initialRef,options={})=>{
+      if(typeof initialRef!=='string'||!initialRef)throw Error('awaitJob expects an issued observation ref');
+      if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)))
+        throw Error('awaitJob options must be an object');
+      const maxSteps=Number.isSafeInteger(options?.max_steps)?Math.min(Math.max(1,options.max_steps),16):16;
+      const pollMs=Number.isSafeInteger(options?.poll_ms)?Math.min(Math.max(0,options.poll_ms),30000):2000;
+      const maxWaitMs=Number.isSafeInteger(options?.max_wait_ms)?Math.min(Math.max(0,options.max_wait_ms),120000):90000;
+      const findAction=doc=>{
+        for(const ptr of ['/provenance/agent_guidance/next_actions/0','/provenance/next_actions/0','/data/next_action','/data/next']){
+          try{
+            const act=observationPointer(doc,ptr);
+            if(act&&typeof act.tool==='string'&&act.arguments&&typeof act.arguments==='object'&&!Array.isArray(act.arguments))
+              return {ptr,act};
+          }catch(error){
+            if(!(error instanceof ObservationPointerError))throw error;
+          }
+        }
+        return null;
+      };
+      let currentRef=initialRef,steps=0,waitedMs=0,last=await tools.read(initialRef,'');
+      while(steps<maxSteps){
+        const state=last?.data?.state,status=last?.status;
+        if(status==='error'||state==='failed'||state==='cancelled'||last?.data?.replan_required)break;
+        const found=findAction(last);
+        if(!found)break;
+        const waitMs=Number.isFinite(found.act.wait_ms)?Math.max(0,found.act.wait_ms):
+          (state==='running'||state==='queued'||last?.data?.background_running?pollMs:0);
+        if(waitedMs+waitMs>maxWaitMs)break;
+        if(waitMs>0){await new Promise(resolve=>setTimeout(resolve,waitMs));waitedMs+=waitMs;}
+        const next=await tools.follow(currentRef,found.ptr);
+        steps++;currentRef=next.ref;last=next.value;
+        if(!next.ok||(last?.status==='ok'&&!findAction(last)))break;
+      }
+      return {final_ref:currentRef,steps,waited_ms:waitedMs,status:last?.status??null,
+        state:last?.data?.state??null,data:last?.data??null,gaps:last?.gaps??[]};
+    },
     followPages:async(cursor,nextPointer,maxPages,savePage)=>{
       const live=typeof cursor?.ref==='string',historical=typeof cursor?.historicalCallId==='string';
       if(live===historical||typeof cursor.pointer!=='string'||!cursor.pointer.startsWith('/')||
@@ -89,6 +125,7 @@ process.on('message',async message=>{
       tablePublish:'await tools.tablePublish(name); streams the CSV and registers it only when the exact expected row count is reached.',
       followPages:'await tools.followPages({ref,pointer},nextPointer,maxPages,async (page,next,history)=>{ /* save page and cursors together */ }); returns {pages,next} or a blocked observation. Continue next in a later program of this task. After recovery, start with {historicalCallId,pointer} only for a host-admitted historical receipt. Stop at the published call limit.',
       follow:'await tools.follow(issuedRef,pointer); executes an unchanged action from an issued observation with grant/schema checks and returned waits. A returned source result reference is not an observation ref.',
+      awaitJob:'await tools.awaitJob(issuedRef,{max_steps?,poll_ms?,max_wait_ms?}); follows returned next_actions (advance/fetch/poll) until completion or terminal state, returning {final_ref,steps,status,state,data,gaps}.',
     }),
     map:async(items,mapper,options={})=>{
       const concurrency=options?.concurrency??message.concurrency;
@@ -105,7 +142,7 @@ process.on('message',async message=>{
       }));
       if(failed)throw failure;return out;
     }};
-  for(const name of ['batch','map','followPages']){
+  for(const name of ['batch','map','followPages','awaitJob']){
     const operation=tools[name];tools[name]=(...args)=>tracked(name,operation(...args));
   }
   const python=(code,data)=>tracked('python',new Promise((resolve,reject)=>{

@@ -36,12 +36,15 @@ function verifiedCoverageEntries(publication,verifiedViewSummary){
   const coverage=verifiedViewSummary.coverage_by_entity;
   return Array.isArray(coverage)&&coverage.length>0?coverage:undefined;
 }
-export function gatewayIntentText(publication,verifiedViewSummary){
+export function gatewayIntentText(publication,verifiedViewSummary,viewSearchAliases){
   const sem=capabilitySemantics(publication)??{};
   const parts=['applicable_questions','search_aliases','synonyms','exploration']
     .map(k=>sem[k]).filter(Boolean).map(v=>typeof v==='string'?v:JSON.stringify(v));
   const coverage=verifiedCoverageEntries(publication,verifiedViewSummary);
   if(coverage)parts.push(JSON.stringify(coverage));
+  if(publication?.name===SLICE_VIEW_INDEX_OPERATION&&Array.isArray(viewSearchAliases)&&viewSearchAliases.length){
+    parts.push(JSON.stringify(viewSearchAliases));
+  }
   return parts.join(' ');
 }
 export function gatewayExplicitCompanions(publication){

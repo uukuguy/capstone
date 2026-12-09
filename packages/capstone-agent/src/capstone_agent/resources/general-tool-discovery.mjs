@@ -64,7 +64,7 @@ const BM25_FIELDS=[
   {key:'body',weight:0.7,b:0.75},
 ];
 
-function buildBm25Index(entries,verifiedViewSummary){
+function buildBm25Index(entries,verifiedViewSummary,viewSearchAliases){
   const docs=new Map(),df=new Map(),sumLen=Object.fromEntries(BM25_FIELDS.map(f=>[f.key,0]));
   for(const [name,entry] of entries){
     const p=entry.publication;
@@ -74,7 +74,7 @@ function buildBm25Index(entries,verifiedViewSummary){
     const rest=splitAt===-1?'':desc.slice(splitAt+1);
     const rawFields={
       id:[name,p.name].filter(Boolean).join(' '),
-      intent:gatewayIntentText(p,verifiedViewSummary),
+      intent:gatewayIntentText(p,verifiedViewSummary,viewSearchAliases),
       group:gatewayToolGroup(p)??'',
       lead,
       body:rest+' '+entry.searchMetadata,
@@ -185,7 +185,7 @@ function diversifyByGroup(orderedNames,entries,pageSize){
 // This is a task-local index of an already admitted publication. Search and
 // activation cannot refresh a catalog or extend the host's grant.
 export function createToolDiscovery({tools,publications,contractHashes={},admittedNames,cwd,useLedger,initialNames=[],resolveContracts,detailedGuidance=true,appendLoads=false,
-  verifiedViewSummary,
+  verifiedViewSummary,viewSearchAliases,
   maxActiveTools=defaults.tool_active_count,maxActiveSchemaChars=defaults.tool_schema_chars,
   pageSize=defaults.tool_search_page_items,maxSummaryChars=defaults.tool_summary_chars}={}) {
   for(const limit of [maxActiveTools,maxActiveSchemaChars,pageSize,maxSummaryChars])
@@ -217,7 +217,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
   }
   checkedContracts(initial);
   const names=[...entries.keys()].sort();
-  const bm25=buildBm25Index(entries,verifiedViewSummary);
+  const bm25=buildBm25Index(entries,verifiedViewSummary,viewSearchAliases);
   const companionIndex=buildCompanionIndex(names,entries,identities);
   const groups=new Map();
   for(const name of names){
@@ -386,7 +386,8 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
   const load={name:'agent_tool_load',label:'Load admitted tools',
     description:`Select a bounded replacement set for direct model tool calls. Skip loading tools already active, or tools used only inside a composition program; composition accepts selected granted names and exposes tools.describe(name). Capacity: ${maxActiveTools} total, ${initial.length} retained entry tools, ${capacity.selectable_tools} additional distinct tools. Already active registered entry tools remain available and share capacity. Activation takes effect at the next model turn; do not invoke newly selected tools in this same call batch. Previously loaded contracts may be restored on later calls within the same capacity limits. Published schemas stay exact. Use an empty list to unload on-demand tools.`,
     parameters:{type:'object',properties:{names:{type:'array',items:{type:'string'},uniqueItems:true,maxItems:maxActiveTools},
-      ...(appendLoads?{replace:{type:'boolean',description:'Replace the current published tool selection when a different set is needed.'}}:{})},required:['names'],additionalProperties:false},
+      ...(appendLoads?{replace:{type:'boolean',description:'Replace the current published tool selection when a different set is needed.'}}:{}),
+      include_companions:{type:'boolean',description:'Automatically include declared companion tools when capacity permits.'}},required:['names'],additionalProperties:false},
     async execute(_id,args,signal){
       check(signal);
       let resolved;
@@ -395,12 +396,42 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       const append=appendLoads&&args.replace!==true&&resolved.length>0;
       const base=()=>append?(pending??[...active]):appendLoads?
         [...active].filter(name=>initial.includes(name)||resolved.includes(name)):initial;
-      const select=()=>[...new Set([...base(),...resolved])];
-      if(select().length>maxActiveTools)checkedContracts(select());
+      const explicitSelect=[...new Set([...base(),...resolved])];
+      if(explicitSelect.length>maxActiveTools)checkedContracts(explicitSelect);
       await resolveSelected(resolved,signal);
-      const selected=select();
+      checkedContracts(explicitSelect);
+      const autoCompanions=args.include_companions??appendLoads;
+      const addedCompanions=[];
+      if(autoCompanions&&resolved.length>0&&args.replace!==true){
+        const currentSet=new Set(explicitSelect);
+        for(const name of resolved){
+          for(const companion of companionIndex.get(name)??[]){
+            if(currentSet.has(companion)||addedCompanions.length>=6)continue;
+            if(currentSet.size+1>maxActiveTools)break;
+            currentSet.add(companion);
+            addedCompanions.push(companion);
+          }
+          if(addedCompanions.length>=6||currentSet.size>=maxActiveTools)break;
+        }
+        if(addedCompanions.length){
+          try{
+            await resolveSelected(addedCompanions,signal);
+            const fitted=[];
+            for(const companion of addedCompanions){
+              try{
+                checkedContracts([...explicitSelect,...fitted,companion]);
+                fitted.push(companion);
+              }catch{break;}
+            }
+            addedCompanions.splice(0,addedCompanions.length,...fitted);
+          }catch{
+            addedCompanions.length=0;
+          }
+        }
+      }
+      const selected=[...new Set([...explicitSelect,...addedCompanions])];
       const contracts=checkedContracts(selected);
-      if(extensionApi)for(const name of resolved){
+      if(extensionApi)for(const name of [...resolved,...addedCompanions]){
         if(!deferredRegistration.has(name)||dynamicRegistered.has(name))continue;
         extensionApi.registerTool(wrapLoaded(guarded(name,entries.get(name).tool)));
         dynamicRegistered.add(name);
@@ -411,7 +442,9 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
       pending=selected;
       // Input schemas enter the next model menu; full output contracts are
       // available here without injecting the rest of the catalog.
-      return boundToolResult({...reply({activation:'next_turn',name_resolutions:args.names.map((requested_name,i)=>({requested_name,name:resolved[i]})),selection_guidance:selectionReminder,tools:contracts.filter(({name})=>!append||resolved.includes(name)).map(({name,contract_sha256,publication})=>({name,contract_sha256,
+      return boundToolResult({...reply({activation:'next_turn',name_resolutions:args.names.map((requested_name,i)=>({requested_name,name:resolved[i]})),
+        ...(addedCompanions.length?{auto_included_companions:addedCompanions}:{}),
+        selection_guidance:selectionReminder,tools:contracts.filter(({name})=>!append||resolved.includes(name)||addedCompanions.includes(name)).map(({name,contract_sha256,publication})=>({name,contract_sha256,
         ...('usage' in publication?{usage:publication.usage}:{}),
         ...('outputSchema' in publication?{outputSchema:publication.outputSchema}:{})}))})},
         {cwd,toolName:'agent_tool_load',callId:_id});

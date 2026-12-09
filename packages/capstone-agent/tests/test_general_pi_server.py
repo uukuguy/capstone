@@ -2431,3 +2431,142 @@ def test_relay_data_gateway_returns_structured_503_on_retryable_or_unwrapped_tra
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_thin_followup_inherits_recent_gateway_tools_and_resolves_progressive_schemas(tmp_path, monkeypatch):
+    import json
+    import threading
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_server as module
+    from capstone_agent.pi_delegation import PiTaskRequest
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_task_context import native_context_for, research_policy_capabilities
+    from capstone_agent.native_conversation import executor_binding
+    from capstone_agent.native_tool_composition import COMPOSITION_POLICY
+    from test_enterprise_normal_chat import native_executor
+    from test_native_graph_progress import graph_fixture
+
+    captured = []
+
+    class Captured(Exception):
+        pass
+
+    def launch(**kwargs):
+        captured.append(json.loads(json.dumps(kwargs['sdk_config'])))
+        raise Captured()
+
+    monkeypatch.setattr(module, 'native_pi_launch', launch)
+    monkeypatch.setattr(module.os, 'geteuid', lambda: 0)
+    monkeypatch.setenv('CAPSTONE_THIN_INITIAL_CONTEXT', '1')
+
+    schema_station = {'type': 'object', 'properties': {'station': {'type': 'string'}}}
+    progressive_tools = {
+        f'data_gateway_tool_{idx}': {
+            'name': f'tool_{idx}',
+            'description': f'Progressive tool {idx}',
+            '_meta': {'data-gateway/toolset': 'grid'},
+            'progressive': {'provider_id': 'grid', 'tool_contract_revision': f'rev-{idx}'},
+        }
+        for idx in range(15)
+    }
+    gateway_publication = {
+        'available': True,
+        'catalog': {
+            'revision': 'catalog-rev-inherit',
+            'progressive': {'version': '1', 'publication_revision': 'pub-inherit'},
+            'entry_tools': ['data_gateway_tool_0'],
+            'instructions': '',
+            'providers': [],
+            'tools': progressive_tools,
+            'tool_hashes': {name: f'rev-{idx}' for idx, name in enumerate(progressive_tools)},
+        },
+    }
+
+    executor = native_executor()
+    executor.capability = {
+        **executor.capability,
+        'research_bridge_schemas': ['capstone-research-bridge/1'],
+        'research_graph_schemas': ['capstone-enterprise-graph/2'],
+        'research_policy_profiles': research_policy_capabilities(),
+        'data_gateway': gateway_publication,
+        'tool_composition': COMPOSITION_POLICY,
+        'native_builtin_tools': ['bash', 'write', 'read', 'edit'],
+    }
+    selected = executor_binding(executor, profile_version='1.20.0')
+    record_events = [
+        {'payload': {'native_type': 'tool_execution_end', 'tool_name': f'data_gateway_tool_{idx}', 'is_error': False}}
+        for idx in range(1, 14)  # 13 successful tools -> capped at 12
+    ] + [
+        {'payload': {'native_type': 'tool_execution_end', 'tool_name': 'data_gateway_unadmitted', 'is_error': False}},
+        {'payload': {'native_type': 'tool_execution_end', 'tool_name': 'data_gateway_tool_14', 'is_error': True}},
+    ]
+    native = native_context_for(SimpleNamespace(
+        submission=None,
+        selected_task_reader=None,
+        started_at='2026-10-21T06:00:00Z',
+    ), selected)
+    native['deep_research'] = False
+    native['selected_task_source'] = {'thread_id': 'thread-1', 'attempt_id': 'attempt-0'}
+    native['selected_task_records'] = [{
+        'schema': 'capstone-selected-task-records/1',
+        'historical_only': True,
+        'has_more': False,
+        'events': record_events,
+        'next_after': 1,
+        'thread_id': 'thread-1',
+        'attempt_id': 'attempt-0',
+    }]
+    native['policy'] = {
+        **native['policy'],
+        'allowed_tools': list(dict.fromkeys([*native['policy']['allowed_tools'], *progressive_tools.keys()])),
+    }
+
+    binding, task, _, _ = graph_fixture()
+    binding['graph_work_edition'] = 'capstone-graph-work/1'
+
+    root = tmp_path / 'private'
+    (root / 'receipts').mkdir(parents=True)
+    runner = module.NativeTaskRunner(root=root, config_root=tmp_path, command=('node', '/opt/pi/dist/cli.js'),
+        model='fixture', relay_origin='http://127.0.0.1:8790')
+    settings_path = Path(__file__).resolve().parents[3] / 'configs/runtime/general-pi/settings.json'
+    published_settings = json.loads(settings_path.read_text())
+    runner.resources = SimpleNamespace(
+        profiles={'direct_pi': SimpleNamespace(revision='test')},
+        task_config=lambda *args, **kwargs: {'settings': published_settings, 'mcp': None})
+    cached_calls = []
+
+    def cached_exact_contracts(task_id, names):
+        cached_calls.append(list(names))
+        return {
+            name: {**progressive_tools[name], 'inputSchema': schema_station}
+            for name in names if name in progressive_tools
+        }
+
+    runner.gateway = SimpleNamespace(
+        publication=lambda: gateway_publication,
+        bind=lambda *args, **kwargs: None,
+        revoke=lambda *_: None,
+        cached_exact_contracts=cached_exact_contracts,
+    )
+    ready = threading.Event()
+    ready.set()
+    runner.bind_research_reader(lambda _: SimpleNamespace(root=tmp_path / 'channel', ready=ready))
+    runner.bind_graph_context_provider(lambda *_: SimpleNamespace(root=tmp_path / 'contexts'))
+
+    request = PiTaskRequest(task, binding['attempt_id'], 'direct', 'Follow up', (), (), {'engine': 'pi'}, 1800,
+        business_context=BusinessContext.empty('workspace', 0),
+        resource_profile={'profile_id': 'direct_pi', 'revision': 'test'},
+        input={'kind': 'text', 'text': 'Follow up'}, native_context=native, research_binding=binding)
+    with pytest.raises(Captured):
+        runner(request, lambda: False, lambda _: None)
+
+    sdk_config = captured[0]
+    inherited = sdk_config.get('initialActiveGatewayTools')
+    assert inherited is not None
+    assert len(inherited) == 12
+    assert 'data_gateway_unadmitted' not in inherited
+    assert 'data_gateway_tool_14' not in inherited
+    assert 'data_gateway_tool_7' in inherited
+    assert len(cached_calls) >= 1
+    assert 'data_gateway_tool_0' in cached_calls[0]
+    assert 'inputSchema' in sdk_config['dataGateway']['catalog']['tools']['data_gateway_tool_7']

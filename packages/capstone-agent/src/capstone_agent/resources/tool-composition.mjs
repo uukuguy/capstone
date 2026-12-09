@@ -272,9 +272,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       }
     }
     executionSignal.throwIfAborted();
-    const product=await publishObservationTable({cwd,name:table.name,maxFileBytes:artifactFileBytes});
+    const role=spec.role??(spec.register_product?'primary':'support');
+    const product=await publishObservationTable({cwd,name:table.name,maxFileBytes:artifactFileBytes,role});
     return {isError:false,content:[{type:'text',text:JSON.stringify({result:{...product,preview_path:
-      previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages}})}],
+      previewPath??await publishObservationTablePreview({cwd,name:table.name}),pages,
+      ...(spec.register_product?{products_manifest_path:'.capstone-products.json',role}:{})}})}],
       details:{kind:policy.schema,completed_leaf_calls:completedCalls}};
   }
   const templateNames=admittedNames.filter(name=>{
@@ -516,12 +518,10 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
     }
   }
   const tool={name:'agent_tools_execute',executionRole:'orchestrator',label:'执行多步数据处理',description:
-    'Compose admitted tools. Use calls for independent requests with complete arguments. '+
-    'Use program for processing and paged_table for CSV from returned page actions or an admitted historical_call_id. '+
-    'In program mode, await tools.batch([{tool, arguments}, ...]) for independent calls using selected tools. ' +
-    'Read tools.help() for helper signatures and tools.describe(name) for exact contracts. Preflight checks all calls before dispatch. '+
-    'Execution retains successful refs after partial failure. Check failed_calls, reuse issued refs, and read bounded fields or pages. '+
-    'Do not retry automatically or use source observations as Authority evidence.',
+    'Compose admitted tools. calls:[{id,tool,arguments}] runs independent requests. '+
+    'program+tools runs async JS: await tools.batch([{tool, arguments}, ...]) for independent calls; '+
+    'helpers: call, map, follow, awaitJob, inspect, read, table, python, describe (full signatures via tools.help()). '+
+    'paged_table exports CSV. Preflight checks arguments; completed refs stay reusable after partial failure.',
     parameters:{type:'object',properties:{
       ...(templateEnabled?{partitioned_pages:{...partitionedPagesSchema,
         description:'Run fixed per-partition cursor loops and publish one coverage CSV. Supply exact first-page args and source JSON pointers.'},
@@ -536,6 +536,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         expected_rows:{type:'integer',minimum:0},max_pages:{type:'integer',minimum:1},
         checkpoint_ref:{type:'string',description:'Selected receipt index for a fresh workspace.'},
         resume_only:{type:'boolean',description:'Require saved cursors before dispatch.'},
+        register_product:{type:'boolean'},role:{enum:['primary','support']},
         columns:{type:'array',minItems:1,description:'Use exact source field names to preserve values.',items:{anyOf:[
           {type:'string'},{type:'object',additionalProperties:false,
           properties:{name:{type:'string'},pointer:{type:'string'},type:{enum:['string','number','integer','boolean','date','datetime']},nullable:{type:'boolean'}},
