@@ -307,3 +307,6 @@ def test_intranet_qwen4_35b_a3b_18085_profile_resolves_with_256k_window():
     assert profile['icon'] == 'server'
     assert profile['available'] is True
     assert profile['context_policy']['context_window_tokens'] == 262144
+    assert profile['context_policy']['max_output_tokens'] == 32768
+    assert profile['context_policy']['compaction_reserve_tokens'] == 32768
+    assert profile['context_policy']['compaction_keep_recent_tokens'] == 20000
