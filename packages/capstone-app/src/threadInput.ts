@@ -3,15 +3,17 @@ import type { RuntimeMode } from './threadProtocol'
 import {parseContextProductRefs,type ContextProductRef} from './threadProducts'
 import type {StoredResource} from './resourceUploads'
 import {parseSessionSkills} from './sessionSkills'
+import {validAlignmentResponse,type AlignmentResponse} from './alignmentCheckpoint'
 
 export type SkillRole = 'harness_engine' | 'direct_pi' | 'delegated_pi'
 export type SkillChoice = { id: string; version: string; role: SkillRole; revision: string }
 export type ContextChoice = { include_refs: string[]; exclude_refs: string[] }
 export type GatewayConnectionStatus={available:boolean;connection_name?:string;server_name?:string;server_version?:string;endpoint?:string;instance_id?:string;instance_name?:string;environment_label?:string;data_source_label?:string;offline?:boolean}
-export type InputDraft = { excluded_session_skills?:string[];mode: RuntimeMode; llm_profile_id?:string; skill?: SkillChoice; context: ContextChoice; literal?: boolean; material_refs?: string[];context_product_refs?:ContextProductRef[] }
-export type InputSubmission = { excluded_session_skills?:string[];llm_profile_id?:string; input: { kind: 'text' | 'skill_invocation'; text: string; skill_id?: string; skill_version?: string }; resource_profile?: { profile_id: SkillRole; revision: string }; context_selection: ContextChoice; material_refs?: string[];context_product_refs?:ContextProductRef[];attachment_refs?:string[] }
+export type InputDraft = { excluded_session_skills?:string[];mode: RuntimeMode; llm_profile_id?:string; work_mode?:'aligned'; skill?: SkillChoice; context: ContextChoice; literal?: boolean; material_refs?: string[];context_product_refs?:ContextProductRef[] }
+export type InputSubmission = { excluded_session_skills?:string[];llm_profile_id?:string; work_mode?:'standard'|'aligned'; alignment_response?:AlignmentResponse; input: { kind: 'text' | 'skill_invocation'; text: string; skill_id?: string; skill_version?: string }; resource_profile?: { profile_id: SkillRole; revision: string }; context_selection: ContextChoice; material_refs?: string[];context_product_refs?:ContextProductRef[];attachment_refs?:string[] }
 export type InputCatalog = {
   session_skills?:import('./sessionSkills').SessionSkills
+  alignment_mode?:{enabled:boolean;auto_continue_seconds?:number}
   resource_management?:{enabled:boolean}
   data_gateway?:GatewayConnectionStatus
   llm_profiles?:{default_profile_id:string;profiles:{id:string;label:string;model:string;available:boolean;icon?:string}[]}
@@ -62,6 +64,7 @@ export function buildInputSubmission(text: string, draft: InputDraft): InputSubm
   return { input: draft.skill ? { kind: 'skill_invocation', text, skill_id: draft.skill.id, skill_version: draft.skill.version } : { kind: 'text', text },
     ...(draft.excluded_session_skills?.length?{excluded_session_skills:[...draft.excluded_session_skills]}:{}),
     ...(draft.llm_profile_id===undefined?{}:{llm_profile_id:draft.llm_profile_id}),
+    ...(draft.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),
     ...(draft.skill ? { resource_profile: { profile_id: draft.skill.role, revision: draft.skill.revision } } : {}), context_selection: draft.context,
     ...(draft.material_refs === undefined ? {} : {material_refs: [...draft.material_refs]}),
     ...(draft.context_product_refs===undefined?{}:{context_product_refs:parseContextProductRefs(draft.context_product_refs)}) }
@@ -70,7 +73,7 @@ export function buildInputSubmission(text: string, draft: InputDraft): InputSubm
 // Fixed key order also makes recovery comparison independent of payload order.
 export function composerSubmission(payload:Partial<InputSubmission>&{text?:string}):InputSubmission|undefined{
   if(!payload.input||!payload.context_selection)return
-  const keys=['input','excluded_session_skills','llm_profile_id','resource_profile','context_selection','material_refs','context_product_refs'] as const
+  const keys=['input','excluded_session_skills','llm_profile_id','work_mode','alignment_response','resource_profile','context_selection','material_refs','context_product_refs'] as const
   return structuredClone(Object.fromEntries(keys.filter(key=>payload[key]!==undefined).map(key=>[key,payload[key]]))) as InputSubmission
 }
 function validMaterialRefs(value: unknown): value is string[] {
@@ -87,6 +90,7 @@ export function readInputDraft(key?: string): InputDraft | undefined {
     assertCapacity(new TextEncoder().encode(text).byteLength,'ui_input_draft_bytes')
     const value = JSON.parse(text)
     if(value.llm_profile_id!==undefined&&!validLlmProfileId(value.llm_profile_id))return
+    if(value.work_mode!==undefined&&value.work_mode!=='aligned')return
     if(value.excluded_session_skills!==undefined&&!validSkillExclusions(value.excluded_session_skills))return
     if (!['capstone', 'pi_reference'].includes(value.mode) || !Array.isArray(value.context?.include_refs) || !Array.isArray(value.context?.exclude_refs)) return
     if (value.skill && (!['harness_engine', 'direct_pi', 'delegated_pi'].includes(value.skill.role) || ['id', 'version', 'revision'].some(key => typeof value.skill[key] !== 'string'))) return
@@ -104,6 +108,7 @@ export function writeInputDraft(key: string | undefined, value: InputDraft): voi
 export function parseInputCatalog(value: unknown): InputCatalog {
   const item = value as InputCatalog
   if(item?.session_skills!==undefined)parseSessionSkills(item.session_skills)
+  if(item?.alignment_mode!==undefined&&(typeof item.alignment_mode?.enabled!=='boolean'||(item.alignment_mode.auto_continue_seconds!==undefined&&(typeof item.alignment_mode.auto_continue_seconds!=='number'||!Number.isInteger(item.alignment_mode.auto_continue_seconds)||item.alignment_mode.auto_continue_seconds<0||item.alignment_mode.auto_continue_seconds>600))))throw new Error('对齐模式配置无效')
   if(item?.resource_management!==undefined&&typeof item.resource_management?.enabled!=='boolean')throw new Error('资源管理配置无效')
   if (!item || item.schema !== 'capstone-thread-input-catalog/1' || typeof item.revision !== 'string'
       || !Array.isArray(item.objects) || exceedsCapacity(item.objects.length,'resource_profile_items') || !Array.isArray(item.materials) || exceedsCapacity(item.materials.length,'inline_material_count')

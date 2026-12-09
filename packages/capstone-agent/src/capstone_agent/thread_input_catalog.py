@@ -6,6 +6,7 @@ from .application_capacity import limits, observe_capacity, require_capacity, Ca
 from collections import OrderedDict
 from collections.abc import Mapping
 import json
+import os
 from pathlib import Path
 from threading import RLock
 from typing import cast
@@ -13,6 +14,15 @@ from urllib.request import Request, urlopen
 
 from .runtime_resources import content_hash, resolve_resource_profile
 from .thread_protocol import AttemptSnapshot
+
+
+def _alignment_auto_continue_seconds() -> int:
+    raw = os.environ.get('CAPSTONE_ALIGNMENT_AUTO_CONTINUE_SECONDS', '30').strip()
+    try:
+        value = int(raw, 10)
+    except ValueError:
+        return 30
+    return value if 0 <= value <= 600 else 30
 
 
 def input_catalog_document(snapshot, profiles: dict, historical: list[dict], *, family_available=False) -> dict:
@@ -41,6 +51,10 @@ def input_catalog_document(snapshot, profiles: dict, historical: list[dict], *, 
         'selection_revision': None if context is None else context.selection_revision, 'resource_profiles': profiles,
         'objects': objects, 'materials': [], 'operations': operations,
         'session_skills': dict(snapshot.session_skills or {'revision': 0, 'skills': []}),
+        'alignment_mode': {
+            'enabled': os.environ.get('CAPSTONE_ALIGNMENT_MODE', '1') != '0',
+            'auto_continue_seconds': _alignment_auto_continue_seconds(),
+        },
         'coverage': {'full_model_tables': False, 'history': 'bounded', 'material_status': 'unavailable'}}
     return {**public, 'revision': content_hash(public)}
 

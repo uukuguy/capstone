@@ -89,6 +89,20 @@ describe('Work protocol', () => {
     expect(snapshot.works).toEqual([])
     expect(snapshot.selectedModelContextId).toBeNull()
   })
+  it('recovers aligned work_mode and alignment_response while rejecting mismatched mode', () => {
+    const submission = {
+      input: { kind: 'text' as const, text: '按以下方向继续：归属口径=调度省网归属' },
+      context_selection: { include_refs: [], exclude_refs: [] },
+      work_mode: 'aligned' as const,
+      alignment_response: {
+        checkpoint_id: 'acp_' + 'a'.repeat(20),
+        decisions: [{ decision_id: 'scope', title: '归属口径', option_ids: ['dispatch'], option_labels: ['调度省网归属'] }],
+      },
+    }
+    const command = buildSendMessageCommand('thr_work', 'run_work', 'cmd_align', 'idem_align', 'new', 0, submission.input.text, submission, 'attempt_src')
+    expect(parseStoredWorkCommand(JSON.parse(JSON.stringify(command)), 'thr_work')).toEqual(command)
+    expect(() => buildSendMessageCommand('thr_work', 'run_work', 'cmd_bad', 'idem_bad', 'new', 0, submission.input.text, { ...submission, work_mode: 'standard' })).toThrow()
+  })
   it('rejects an unsupported schema and inconsistent event cursor', () => {
     expect(() => parseWorkSnapshot({ ...workSnapshot(), schema: 'capstone-thread-snapshot/3' })).toThrow()
     expect(() => parseWorkSnapshot({ ...workSnapshot(), base_event_seq: 2 })).toThrow()

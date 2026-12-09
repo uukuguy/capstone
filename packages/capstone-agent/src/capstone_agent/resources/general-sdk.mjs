@@ -23,6 +23,7 @@ import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-sch
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
+import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
 import {createDiagnosisTools,diagnosisTools,diagnosisDigest,configureDiagnosisCorrectionGuard,watchDiagnosisValidation} from './systematic-diagnosis.mjs';
 
@@ -562,7 +563,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     }
     const guarded = guardToolExecution(dispatcher.wrap(tool), async call => applicationToolAdmission(config, call.toolName));
     // Foundation records do not open a native graph action or produce business evidence.
-    if (!config.researchChannelPath||diagnosisTools.includes(tool.name)||tool.name.startsWith('agent_mission_')) return guarded;
+    if (!config.researchChannelPath||diagnosisTools.includes(tool.name)||tool.name.startsWith('agent_mission_')||alignmentToolNames.includes(tool.name)) return guarded;
     return {...guarded, async execute(callId, ...args) {
       args[1]?.throwIfAborted();
       const controller=research(),token=await controller?.beginTool({toolCallId:callId,toolName:tool.name,signal:args[1]});
@@ -590,7 +591,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   discovery?.setLoadedWrapper(wrap);
   const skillTools=config.applicationPolicy.allowed_tools.includes('agent_skill')&&config.taskSkills?.length
     ?[createSkillRecordTool(config.taskSkills,config.contextDiagnosticSources)]:[];
-  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools].map(wrap);
+  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[])].map(wrap);
   for(const [name,label,description,load] of [
     ['agent_capacity_guide','Read runtime capacity guide',
       'Before planning large queries, file processing or long model steps, read the effective task limits and recovery guide. No arguments.',
@@ -1685,7 +1686,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const domainNames=Object.keys(config.domainTools?.catalog?.tools??{});
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
-      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step'],
+      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
       ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
   }
@@ -1695,6 +1696,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   if(config.researchRuntime?.deepResearch===false)
     extensionFactories.push(pi=>configureObservationHistory(pi,config.observationHistory));
   if(discovery)extensionFactories.push(pi=>discovery.configure(pi));
+  if(config.alignment)extensionFactories.push(pi=>alignmentHintObserver(pi));
   const managedResearch = config.researchRuntime?.enabled === true && Boolean(config.researchChannelPath);
   const graphResearch=managedResearch&&usesEnterpriseGraph(config);
   const adaptiveLoop=graphResearch&&config.researchRuntime.adaptiveAgentLoop===true;
@@ -1778,7 +1780,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const files=thin?config.contextFiles.filter(file=>file.kind==='staged_material'||['answer-format','effective-runtime-capacity',
       'registered-production-data','structural-context','resource-reference-catalog','session-material-status',
       'admitted-gateway-operations','gateway-contract-context','registered-gateway-progressive-discovery',
-      'selected-gateway-observations','selected-gateway-recovery'].includes(file.path))
+      'selected-gateway-observations','selected-gateway-recovery','workspace-alignment-policy'].includes(file.path))
       :skillContextFiles(config);
     admittedSystemSources=files.map(file=>({id:file.path,name:file.path,content:file.content}));
     return {agentsFiles:files};
@@ -1813,6 +1815,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       (verifiedEnvironment?'For an analysis report artifact, check the runtime guide for the required renderer and deliver the requested format. Validate the saved file and its required facts. If optional conversion fails, use format-native validation and report the rendering limitation. Do not repeat optional conversion with unchanged inputs. ':'')+
       (config.thinExternalAccess===false?'External network access is disabled. Report when live public sources are unavailable. ':'')+
       (config.presentationGuide?'For a new PPTX, call agent_presentation_guide before authoring. ':'')+
+      (config.alignment?(config.alignment.response
+        ?'Collaborative alignment mode is ON and the user already confirmed the direction in workspace-alignment-policy. Execute directly using that confirmed direction and existing observations; do not ask again unless a new catalog gap blocks execution (reason: gap_fallback). '
+        :'Collaborative alignment mode is ON (see workspace-alignment-policy). Before running multi-caliber, broad-scope, or ambiguous data retrieval, check whether the instruction leaves unresolved business choices (multiple candidate metrics/calibers, unspecified object granularity, or unspecified time window), costly fan-out, or a catalog gap. If so, call agent_align_checkpoint ONCE with concrete candidate options from workspace-alignment-policy or 1-2 light probes and wait for user confirmation instead of guessing or pulling every variant. ')
+        :'')+
       'Preserve saved files and report any failure or partial result. '+
       'Start each response with a brief single-line // action comment. Put only the final user-facing answer inside <capstone-answer> tags.'
       :organizationOnly?[organizationEnginePolicy,organizationExecutionContract(),organizationSourceCatalog(config),config.systemPrompt].filter(Boolean).join('\n\n'):config.systemPrompt ?? undefined,
@@ -2029,7 +2035,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
             async()=>await llmPool?.continuation()??await researchController?.continuationState(),
-            {taskId:config.taskId,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()})
+            {taskId:config.taskId,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
             .then(()=>{settled=true;resolve();},fail);
         });
         lines.on('close',()=>{if(!started)fail(new Error('Native prompt is missing'));});

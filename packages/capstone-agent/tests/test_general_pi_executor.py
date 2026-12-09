@@ -490,6 +490,30 @@ def test_committed_delivery_needs_exact_successful_finish_and_preserves_usage(tm
             process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
 
 
+@pytest.mark.parametrize('receipt', ['matching', 'missing', 'changed', 'failed', 'finish_tool_only'])
+def test_alignment_checkpoint_delivery_needs_its_own_exact_successful_receipt(tmp_path, receipt):
+    from capstone_agent.general_pi_executor import GeneralPiProcess
+    delivery = {'outcome': 'needs_alignment', 'summary': 'Confirm the direction.\n\n```capstone-alignment-checkpoint\n{}\n```',
+                'checkpoint': {'checkpoint_id': 'acp_' + 'a' * 20}}
+    frames = []
+    if receipt != 'missing':
+        frames.append({'type': 'tool_execution_end',
+                       'toolName': 'agent_research_finish' if receipt == 'finish_tool_only' else 'agent_align_checkpoint',
+                       'isError': receipt == 'failed', 'result': {'details': {'ok': True, 'result': {'delivery': delivery}}}})
+    selected = {**delivery, 'summary': 'Changed answer'} if receipt == 'changed' else delivery
+    frames.append({'type': 'agent_end', 'committed_delivery': selected, 'messages': [
+        {'role': 'assistant', 'stopReason': 'toolUse', 'content': [], 'usage': {'input': 4, 'output': 2}}]})
+    script = tmp_path / 'alignment.py'
+    script.write_text('import sys\nsys.stdin.readline()\n' + '\n'.join(
+        'print(' + repr(json.dumps(event)) + ',flush=True)' for event in frames))
+    process = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    if receipt == 'matching':
+        assert process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None) == delivery['summary']
+    else:
+        with pytest.raises(ValueError, match='delivery'):
+            process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
+
+
 def test_native_parent_child_usage_is_separate_complete_and_not_double_counted(tmp_path):
     from capstone_agent.general_pi_executor import GeneralPiProcess
     from capstone_agent.delegated_runtime import bounded_metadata

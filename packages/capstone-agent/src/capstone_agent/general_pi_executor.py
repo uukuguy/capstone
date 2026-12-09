@@ -563,6 +563,7 @@ class GeneralPiProcess:
         Thread(target=drain, daemon=True).start()
         accounting = _NativeUsage()
         committed_delivery = None
+        committed_alignment = None
         completed_answer: str | None = None
         try:
             assert process.stdin is not None
@@ -677,8 +678,9 @@ class GeneralPiProcess:
                     assistants = [item for item in messages if item.get('role') == 'assistant']
                     delivered = event.get('committed_delivery')
                     if delivered is not None:
-                        if (not isinstance(delivered, dict) or delivered != committed_delivery
-                                or delivered.get('outcome') not in {'success', 'limited'}
+                        expected = committed_alignment if (isinstance(delivered, dict) and delivered.get('outcome') == 'needs_alignment') else committed_delivery
+                        if (not isinstance(delivered, dict) or delivered != expected
+                                or delivered.get('outcome') not in {'success', 'limited', 'needs_alignment'}
                                 or not isinstance(delivered.get('summary'), str) or not delivered['summary'].strip()
                                 or not assistants or assistants[-1].get('stopReason') in {'error', 'aborted'}):
                             raise ValueError('General Pi committed delivery is invalid')
@@ -726,6 +728,10 @@ class GeneralPiProcess:
                     if event.get('type') == 'tool_execution_end' and event.get('toolName') == 'agent_research_finish':
                         details = event.get('result', {}).get('details', {})
                         committed_delivery = (details.get('result', {}).get('delivery')
+                            if event.get('isError') is not True and details.get('ok') is True else None)
+                    if event.get('type') == 'tool_execution_end' and event.get('toolName') == 'agent_align_checkpoint':
+                        details = event.get('result', {}).get('details', {})
+                        committed_alignment = (details.get('result', {}).get('delivery')
                             if event.get('isError') is not True and details.get('ok') is True else None)
                     on_event(event)
         except Exception as error:

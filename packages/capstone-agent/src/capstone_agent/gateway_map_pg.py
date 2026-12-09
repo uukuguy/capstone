@@ -181,6 +181,26 @@ class PostgresGatewayMapStore:
             limit=limit,
         )
 
+    def all_items(self, workspace: str, binding: Mapping[str, Any], limit: int = 2000) -> tuple[list, list]:
+        """Read-only: the most recent bounded items, for advisory prior recall."""
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise ValueError('invalid map limit')
+        scope = _checked_scope(workspace, binding)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT seq, category, document
+                   FROM capstone_gateway_map_items
+                   WHERE workspace = %s AND connection = %s AND instance = %s
+                   ORDER BY seq DESC LIMIT %s""",
+                (*scope, limit),
+            ).fetchall()
+        rows.reverse()
+        page = project_map_page(
+            [(int(row['seq']), str(row['category']), dict(row['document'])) for row in rows],
+            limit=max(1, len(rows)),
+        )
+        return page['nodes'], page['edges']
+
     def record_session_call(
         self,
         *,

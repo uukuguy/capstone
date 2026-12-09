@@ -90,6 +90,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/gateway_connections_runtime.py \
      packages/capstone-agent/src/capstone_agent/gateway_diagnostics.py \
      packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py \
+     packages/capstone-agent/src/capstone_agent/alignment_memory.py \
      packages/capstone-agent/src/capstone_agent/grid_source_topology.py \
      packages/capstone-agent/src/capstone_agent/grid_electrical_view.py \
      packages/capstone-agent/src/capstone_agent/incremental_artifacts.py \
@@ -192,6 +193,7 @@ COPY configs/runtime/application-capacity.json \
      packages/capstone-agent/src/capstone_agent/resources/managed-subagents.mjs \
      packages/capstone-agent/src/capstone_agent/resources/delegation-tool.mjs \
      packages/capstone-agent/src/capstone_agent/resources/delegation-scheduler.mjs \
+     packages/capstone-agent/src/capstone_agent/resources/alignment-checkpoint.mjs \
      packages/capstone-agent/src/capstone_agent/resources/general-mcp.mjs capstone_agent/resources/
 
 COPY configs/runtime/capacity-policy.json configs/runtime/capacity-policy.json

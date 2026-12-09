@@ -4,6 +4,7 @@ import { CircleCheck, CircleAlert } from 'lucide-react'
 import { parseInputCommand, skillCompatible, inputDraftError, type InputCatalog, type InputDraft, type SkillChoice, type SkillRole } from './threadInput'
 import ThreadContextPanel from './ThreadContextPanel'
 import LlmProfileMenu from './LlmProfileMenu'
+import AlignmentModeToggle from './AlignmentModeToggle'
 import {missionObjectiveFromInput} from './missions'
 import {goalObjectiveFromInput} from './goalMode'
 import {isHandoffInstruction,isTakeoverInstruction} from './threadWorkProtocol'
@@ -119,6 +120,7 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
   const draftError = inputDraftError(draft, catalog)
   const inputTools = <div className="thread-input-tools">
       <LlmProfileMenu catalog={catalog?.llm_profiles} value={draft.llm_profile_id} disabled={disabled||loading} onChange={id=>{if(onBeforeChange?.()!==false)onChange({...draft,llm_profile_id:id})}}/>
+      <AlignmentModeToggle enabled={catalog?.alignment_mode?.enabled} active={draft.work_mode==='aligned'} disabled={disabled||loading} onToggle={next=>{if(onBeforeChange?.()!==false)onChange({...draft,work_mode:next?'aligned':undefined})}}/>
     </div>
   return <div ref={root} className="thread-input-controls" style={panelHeight === undefined ? undefined : { '--thread-input-panel-space': `${panelHeight}px` } as CSSProperties} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
     onClickCapture={event => {

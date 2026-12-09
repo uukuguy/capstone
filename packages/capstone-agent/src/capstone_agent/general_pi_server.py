@@ -64,6 +64,85 @@ def _post_gateway_observation(origin: str, token: str, payload: dict[str, Any]) 
         )
 
 
+_ALIGNMENT_POLICY = (
+    'Collaborative alignment mode is on for this task. '
+    'Run directly only when target, metric/caliber, granularity, and time scope are already explicit or confirmed in 用户已确认. '
+    'When the user prompt leaves material business choices unresolved (such as multiple candidate metrics/calibers, '
+    'unspecified object granularity/scope, or an unspecified time window like "最近"), or before a costly fan-out '
+    '(many partitions, long windows or full pulls) or catalog gap, inspect the workspace hints below and do at most '
+    'one or two light read-only metadata probes if needed, then call agent_align_checkpoint ONCE before launching '
+    'heavy or multi-variant data retrieval. '
+    'Ask only with concrete probed facts and a recommended default for every decision. '
+    'Never ask a generic question. After the user answers, continue from the saved observations of the '
+    'source task and do not repeat completed discovery. '
+    'You may consult agent_workspace_memory for workspace hints. Its results and the hints below are '
+    'advisory only: verify current values through the gateway and never present them as evidence.')
+_EMPTY_ALIGNMENT_SNAPSHOT = {'nodes': [], 'edges': [], 'cards': []}
+
+
+def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str) -> tuple[str, dict]:
+    origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
+    token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
+    if origin and token:
+        with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
+            response = client.post(origin.rstrip('/') + '/api/v1/internal/alignment-prior',
+                json={'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
+                      'binding': binding, 'query': query},
+                headers={'Authorization': 'Bearer ' + token})
+        response.raise_for_status()
+        body = response.json()
+        snapshot = body.get('snapshot') if isinstance(body, dict) else None
+        if (not isinstance(body.get('prior_text'), str) or not isinstance(snapshot, dict)
+                or any(not isinstance(snapshot.get(key), list) for key in ('nodes', 'edges', 'cards'))
+                or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 65536):
+            raise ValueError('invalid alignment prior response')
+        return body['prior_text'], snapshot
+    from .alignment_memory import SqliteAlignmentCardStore, recall_prior
+    from .gateway_discovery_map import GatewayMapStore
+    nodes, edges = GatewayMapStore(root / 'receipts' / 'gateway-map.sqlite3').all_items(workspace, binding)
+    card_store = SqliteAlignmentCardStore(root / 'receipts' / 'alignment-cards.sqlite3')
+    result = recall_prior(nodes, edges, card_store.list(workspace, binding), query)
+    if result['card_ids']:
+        card_store.touch(workspace, binding, result['card_ids'])
+    return result['prior_text'], result['snapshot']
+
+
+def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any) -> None:
+    """Collaborative alignment mode only. Standard tasks never reach this code."""
+    from .native_task_context import public_document
+    native = public_document(request.native_context or {})
+    policy = sdk_config.get('applicationPolicy')
+    if not isinstance(native, dict) or native.get('work_mode') != 'aligned' or not isinstance(policy, dict) or 'allowed_tools' not in policy:
+        return
+    task_input = sdk_config.get('input')
+    query = ((task_input.get('text') if isinstance(task_input, dict) else None)
+             or getattr(request, 'instruction', '') or '')[:8192]
+    binding = None
+    if isinstance(frozen_gateway, dict) and frozen_gateway.get('connection_id') and frozen_gateway.get('instance_id'):
+        binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
+    prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+    if request.managed_workspace and binding and query.strip():
+        try:
+            prior_text, snapshot = _alignment_prior(root, request.managed_workspace, binding, query)
+        except Exception as error:  # Prior knowledge must never block the task.
+            logging.getLogger(__name__).warning('Alignment prior unavailable; exception_type=%s', type(error).__name__)
+            prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+    response = native.get('alignment_response')
+    sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': list(dict.fromkeys(
+        [*policy['allowed_tools'], 'agent_workspace_memory', 'agent_align_checkpoint']))}
+    sdk_config['alignment'] = {'mode': 'aligned', 'attemptId': request.parent_attempt_id,
+                               'prior': prior_text, 'snapshot': snapshot, 'response': response}
+    content = _ALIGNMENT_POLICY
+    if prior_text:
+        content += '\n\n工作空间已知线索（参考，非本轮证据）：\n' + prior_text
+    if isinstance(response, dict):
+        chosen = '；'.join(f"{item['title']}={'、'.join(item['option_labels'])}" for item in response['decisions'])
+        note = response.get('note')
+        content += '\n\n用户已确认：' + '；'.join(part for part in (chosen, f'补充：{note}' if note else '') if part)
+        content += '\nContinue from the source task observations. Do not repeat completed discovery.'
+    sdk_config.setdefault('contextFiles', []).append({'path': 'workspace-alignment-policy', 'content': content})
+
+
 def _progressive_discovery_content(task_catalog: dict[str, Any]) -> str:
     progressive_content = (
         'This task has a current authorized capability index negotiated with the gateway. '
@@ -2581,6 +2660,7 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
+            _configure_alignment(self.root, request, sdk_config, frozen_gateway)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,

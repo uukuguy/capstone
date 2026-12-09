@@ -2570,3 +2570,226 @@ def test_thin_followup_inherits_recent_gateway_tools_and_resolves_progressive_sc
     assert len(cached_calls) >= 1
     assert 'data_gateway_tool_0' in cached_calls[0]
     assert 'inputSchema' in sdk_config['dataGateway']['catalog']['tools']['data_gateway_tool_7']
+
+
+# ---- Collaborative alignment mode (explicit opt-in) ----
+
+def _alignment_request(native=None, workspace='ws'):
+    from types import SimpleNamespace
+    return SimpleNamespace(native_context=native, managed_workspace=workspace, parent_attempt_id='att_1')
+
+
+def _alignment_sdk_config(text='查询千松坝站的有功功率'):
+    return {'input': {'kind': 'text', 'text': text}, 'contextFiles': [{'path': 'existing', 'content': 'kept'}],
+            'applicationPolicy': {'allowed_tools': ['bash', 'agent_tool_search']}}
+
+
+ALIGNMENT_BINDING = {'connection_id': 'conn-1', 'instance_id': 'inst-1'}
+ALIGNMENT_RESPONSE = {'checkpoint_id': 'acp_' + 'a' * 20, 'note': '只看昨天', 'decisions': [
+    {'decision_id': 'scope', 'title': '归属口径', 'option_ids': ['dispatch'], 'option_labels': ['调度省网归属']}]}
+
+
+def _seed_alignment_stores(root):
+    from capstone_agent.alignment_memory import SqliteAlignmentCardStore
+    from capstone_agent.gateway_discovery_map import GatewayMapStore
+    (root / 'receipts').mkdir(parents=True, exist_ok=True)
+    GatewayMapStore(root / 'receipts' / 'gateway-map.sqlite3').observe(
+        'ws', ALIGNMENT_BINDING,
+        {'status': 'ok', 'data': {'name_match': 'exact', 'objects': [{'object_ref': {'source_instance': 'inst', 'object_type': 'substation', 'object_id': 'S001'}, 'name': '千松坝站', 'object_type_label': '变电站'}]}},
+        {'tool': 'find', 'tool_call_id': 'c1', 'observed_at': '2026-12-08T00:00:00+00:00', 'output_sha256': 'x'})
+    SqliteAlignmentCardStore(root / 'receipts' / 'alignment-cards.sqlite3').save('ws', ALIGNMENT_BINDING, {
+        'schema': 'capstone-alignment-card/1', 'intent_summary': '千松坝站有功功率口径',
+        'decisions': [{'title': '归属口径', 'choice_labels': ['调度省网归属']}], 'anchors': [],
+        'source': {'thread_id': 'thr_1', 'attempt_id': 'att_0', 'checkpoint_id': 'acp_' + 'b' * 20}})
+
+
+def test_standard_task_never_reaches_alignment_code(tmp_path, monkeypatch):
+    import copy
+    from capstone_agent.general_pi_server import _configure_alignment
+    monkeypatch.setenv('CAPSTONE_PRESENTATION_API_ORIGIN', 'http://api.invalid')
+    monkeypatch.setenv('CAPSTONE_OPERATOR_TOKEN', 'secret')
+    for native in (None, {}, {'deep_research': False}):
+        sdk_config = _alignment_sdk_config()
+        before = copy.deepcopy(sdk_config)
+        _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+        assert sdk_config == before and 'alignment' not in sdk_config
+
+
+def test_aligned_task_uses_local_workspace_memory_and_confirmed_response(tmp_path, monkeypatch):
+    from capstone_agent.general_pi_server import _configure_alignment
+    monkeypatch.delenv('CAPSTONE_PRESENTATION_API_ORIGIN', raising=False)
+    monkeypatch.delenv('CAPSTONE_OPERATOR_TOKEN', raising=False)
+    _seed_alignment_stores(tmp_path)
+    sdk_config = _alignment_sdk_config()
+    native = {'work_mode': 'aligned', 'alignment_response': ALIGNMENT_RESPONSE}
+    _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+    assert sdk_config['applicationPolicy']['allowed_tools'] == [
+        'bash', 'agent_tool_search', 'agent_workspace_memory', 'agent_align_checkpoint']
+    alignment = sdk_config['alignment']
+    assert alignment['mode'] == 'aligned' and alignment['attemptId'] == 'att_1'
+    assert alignment['response'] == ALIGNMENT_RESPONSE
+    assert '千松坝站' in alignment['prior'] and any(node['label'] == '千松坝站' for node in alignment['snapshot']['nodes'])
+    files = {item['path']: item['content'] for item in sdk_config['contextFiles']}
+    assert files['existing'] == 'kept'
+    policy = files['workspace-alignment-policy']
+    assert '工作空间已知线索（参考，非本轮证据）' in policy and '口径卡：千松坝站有功功率口径' in policy
+    assert '用户已确认：归属口径=调度省网归属；补充：只看昨天' in policy
+    assert 'Do not repeat completed discovery' in policy
+    assert 'must first' not in policy.lower()
+    from capstone_agent.alignment_memory import SqliteAlignmentCardStore
+    assert SqliteAlignmentCardStore(tmp_path / 'receipts' / 'alignment-cards.sqlite3').list(
+        'ws', ALIGNMENT_BINDING)[0]['hit_count'] == 1
+
+
+def test_aligned_task_prior_comes_from_the_internal_api_when_configured(tmp_path, monkeypatch):
+    from capstone_agent import general_pi_server as module
+    import json
+    calls = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            calls.append(('client', kwargs))
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def post(self, url, json=None, headers=None):
+            calls.append(('post', url, json, headers))
+            return httpx.Response(200, json={'prior_text': '对象：API 线索', 'snapshot': {'nodes': [], 'edges': [], 'cards': []}},
+                                  request=httpx.Request('POST', url))
+
+    monkeypatch.setattr(module.httpx, 'Client', Client)
+    monkeypatch.setenv('CAPSTONE_PRESENTATION_API_ORIGIN', 'http://api.invalid/')
+    monkeypatch.setenv('CAPSTONE_OPERATOR_TOKEN', 'secret-token')
+    sdk_config = _alignment_sdk_config()
+    module._configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, ALIGNMENT_BINDING)
+    assert sdk_config['alignment']['prior'] == '对象：API 线索'
+    assert calls[0][1] == {'timeout': 3.0, 'follow_redirects': False, 'trust_env': False}
+    _, url, body, headers = calls[1]
+    assert url == 'http://api.invalid/api/v1/internal/alignment-prior'
+    assert body == {'schema': 'capstone-alignment-prior-request/1', 'workspace': 'ws',
+                    'binding': ALIGNMENT_BINDING, 'query': '查询千松坝站的有功功率'}
+    assert headers == {'Authorization': 'Bearer secret-token'}
+    assert 'secret-token' not in json.dumps(sdk_config)
+
+
+@pytest.mark.parametrize('failure', ['connect', 'status', 'shape', 'no_binding'])
+def test_aligned_task_still_launches_when_prior_knowledge_is_unavailable(tmp_path, monkeypatch, caplog, failure):
+    from capstone_agent import general_pi_server as module
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def post(self, url, json=None, headers=None):
+            if failure == 'connect':
+                raise httpx.ConnectError('secret-detail')
+            request = httpx.Request('POST', url)
+            if failure == 'status':
+                return httpx.Response(503, request=request)
+            return httpx.Response(200, json={'prior_text': 'x', 'snapshot': {'nodes': []}}, request=request)
+
+    monkeypatch.setattr(module.httpx, 'Client', Client)
+    monkeypatch.setenv('CAPSTONE_PRESENTATION_API_ORIGIN', 'http://api.invalid')
+    monkeypatch.setenv('CAPSTONE_OPERATOR_TOKEN', 'secret-token')
+    sdk_config = _alignment_sdk_config()
+    binding = None if failure == 'no_binding' else ALIGNMENT_BINDING
+    with caplog.at_level('WARNING'):
+        module._configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, binding)
+    assert sdk_config['alignment']['prior'] == ''
+    assert sdk_config['alignment']['snapshot'] == {'nodes': [], 'edges': [], 'cards': []}
+    assert 'agent_align_checkpoint' in sdk_config['applicationPolicy']['allowed_tools']
+    assert 'secret-detail' not in caplog.text and 'secret-token' not in caplog.text
+
+
+def test_alignment_is_skipped_without_an_application_policy(tmp_path):
+    from capstone_agent.general_pi_server import _configure_alignment
+    sdk_config = {'input': {'kind': 'text', 'text': 'q'}}
+    _configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, ALIGNMENT_BINDING)
+    assert sdk_config == {'input': {'kind': 'text', 'text': 'q'}}
+
+
+@pytest.mark.parametrize('aligned', [False, True])
+def test_launch_adds_alignment_only_when_the_mode_was_chosen(tmp_path, monkeypatch, aligned):
+    import json
+    import threading
+    from types import SimpleNamespace
+    from capstone_agent import general_pi_server as module
+    from capstone_agent.pi_delegation import PiTaskRequest
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_task_context import native_context_for, research_policy_capabilities
+    from capstone_agent.native_conversation import executor_binding
+    from capstone_agent.native_tool_composition import COMPOSITION_POLICY
+    from test_enterprise_normal_chat import native_executor
+    from test_native_graph_progress import graph_fixture
+
+    captured = []
+
+    class Captured(Exception):
+        pass
+
+    def launch(**kwargs):
+        captured.append(json.loads(json.dumps(kwargs['sdk_config'])))
+        raise Captured()
+
+    monkeypatch.setattr(module, 'native_pi_launch', launch)
+    monkeypatch.setattr(module.os, 'geteuid', lambda: 0)
+    monkeypatch.setenv('CAPSTONE_THIN_INITIAL_CONTEXT', '1')
+    monkeypatch.delenv('CAPSTONE_PRESENTATION_API_ORIGIN', raising=False)
+    monkeypatch.delenv('CAPSTONE_OPERATOR_TOKEN', raising=False)
+    gateway_publication = {'available': True, 'catalog': {
+        'revision': 'catalog-revision-alignment', 'progressive': {'version': '1', 'publication_revision': 'pub-1'},
+        'entry_tools': [], 'instructions': '', 'providers': [],
+        'tools': {'data_gateway_find_weather_stations': {
+            'name': 'find_weather_stations', 'description': 'Find weather stations',
+            '_meta': {'data-gateway/toolset': 'weather'},
+            'progressive': {'provider_id': 'weather', 'tool_contract_revision': 'rev-1'}}},
+        'tool_hashes': {'data_gateway_find_weather_stations': 'rev-1'}}}
+    executor = native_executor()
+    executor.capability = {**executor.capability,
+        'research_bridge_schemas': ['capstone-research-bridge/1'],
+        'research_graph_schemas': ['capstone-enterprise-graph/2'],
+        'research_policy_profiles': research_policy_capabilities(),
+        'data_gateway': gateway_publication, 'tool_composition': COMPOSITION_POLICY,
+        'native_builtin_tools': ['bash', 'write', 'read', 'edit']}
+    selected = executor_binding(executor, profile_version='1.20.0')
+    submission = {'work_mode': 'aligned', 'alignment_response': ALIGNMENT_RESPONSE} if aligned else None
+    native = native_context_for(SimpleNamespace(submission=submission, selected_task_reader=None,
+        started_at='2026-10-21T06:00:00Z'), selected)
+    native['deep_research'] = False
+    assert ('work_mode' in native) is aligned
+    binding, task, _, _ = graph_fixture()
+    binding['graph_work_edition'] = 'capstone-graph-work/1'
+    root = tmp_path / 'private'
+    (root / 'receipts').mkdir(parents=True)
+    runner = module.NativeTaskRunner(root=root, config_root=tmp_path, command=('node', '/opt/pi/dist/cli.js'),
+        model='fixture', relay_origin='http://127.0.0.1:8790')
+    published_settings = json.loads((Path(__file__).resolve().parents[3] / 'configs/runtime/general-pi/settings.json').read_text())
+    runner.resources = SimpleNamespace(profiles={'direct_pi': SimpleNamespace(revision='test')},
+        task_config=lambda *args, **kwargs: {'settings': published_settings, 'mcp': None})
+    runner.gateway = SimpleNamespace(publication=lambda: gateway_publication,
+        bind=lambda *args, **kwargs: None, revoke=lambda *_: None)
+    ready = threading.Event()
+    ready.set()
+    runner.bind_research_reader(lambda _: SimpleNamespace(root=tmp_path / 'channel', ready=ready))
+    runner.bind_graph_context_provider(lambda *_: SimpleNamespace(root=tmp_path / 'contexts'))
+    request = PiTaskRequest(task, binding['attempt_id'], 'direct', '查询天气', (), (), {'engine': 'pi'}, 1800,
+        business_context=BusinessContext.empty('workspace', 0),
+        resource_profile={'profile_id': 'direct_pi', 'revision': 'test'},
+        input={'kind': 'text', 'text': '查询天气'}, native_context=native, research_binding=binding)
+    with pytest.raises(Captured):
+        runner(request, lambda: False, lambda _: None)
+    sdk_config = captured[0]
+    tools = sdk_config['applicationPolicy']['allowed_tools']
+    paths = [item['path'] for item in sdk_config['contextFiles']]
+    names = {'agent_workspace_memory', 'agent_align_checkpoint'}
+    if aligned:
+        assert names <= set(tools) and 'workspace-alignment-policy' in paths
+        assert sdk_config['alignment']['response'] == ALIGNMENT_RESPONSE
+        assert sdk_config['alignment']['attemptId'] == binding['attempt_id']
+    else:
+        assert not names & set(tools) and 'workspace-alignment-policy' not in paths
+        assert 'alignment' not in sdk_config

@@ -62,4 +62,18 @@ describe('typed composer input', () => {
     })
     expect(() => buildInputSubmission('task', { ...state, mode: 'pi_reference' })).toThrow(/重新选择/)
   })
+  it('retains explicit aligned work_mode across draft persistence and composer submission', () => {
+    const baseCatalog = { schema: 'capstone-thread-input-catalog/1', revision: 'r', objects: [], materials: [], resource_profiles: {}, operations: [] }
+    expect(parseInputCatalog({ ...baseCatalog, alignment_mode: { enabled: true, auto_continue_seconds: 45 } }).alignment_mode).toEqual({ enabled: true, auto_continue_seconds: 45 })
+    expect(() => parseInputCatalog({ ...baseCatalog, alignment_mode: { enabled: 'yes' } })).toThrow('对齐模式配置无效')
+    for (const invalid of [-1, 1.5, '30', 601]) {
+      expect(() => parseInputCatalog({ ...baseCatalog, alignment_mode: { enabled: true, auto_continue_seconds: invalid } })).toThrow('对齐模式配置无效')
+    }
+
+    const aligned = { mode: 'capstone' as const, work_mode: 'aligned' as const, context: { include_refs: [], exclude_refs: [] } }
+    writeInputDraft('aligned-session', aligned)
+    expect(readInputDraft('aligned-session')?.work_mode).toBe('aligned')
+    expect(buildInputSubmission('查询变电站', aligned).work_mode).toBe('aligned')
+    expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context })).not.toHaveProperty('work_mode')
+  })
 })

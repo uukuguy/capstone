@@ -1102,9 +1102,43 @@ def create_host_app(
             if 'thread_id' not in request.path_params and not can_manage_deployment_settings(request):
                 raise HTTPException(403, '部署级电网数据需要操作员权限。')
 
+        resolved_alignment_card_store = None
+        if isinstance(thread_dsn, str) and thread_dsn:
+            from .alignment_cards_pg import PostgresAlignmentCardStore
+            resolved_alignment_card_store = PostgresAlignmentCardStore(thread_dsn)
+            resolved_alignment_card_store.initialize()
+
         register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
                                     authorize=authorize_grid_source, thread_service=thread_service,
-                                    gateway_map_store=resolved_gateway_map_store)
+                                    gateway_map_store=resolved_gateway_map_store,
+                                    alignment_card_store=resolved_alignment_card_store)
+
+        @app.post("/api/v1/internal/alignment-prior")
+        async def post_alignment_prior(request: Request):
+            if request.state.public_demo or getattr(request.state, 'product_actor', None) != 'operator:authenticated':
+                raise HTTPException(403, 'operator access required')
+            raw = await request.body()
+            if len(raw) > 65536:
+                raise HTTPException(413, 'alignment_prior_request_too_large')
+            from .alignment_memory import checked_prior_request, recall_prior
+            try:
+                document = checked_prior_request(json.loads(raw))
+            except (ValueError, UnicodeError):
+                raise HTTPException(400, 'alignment_prior_request_invalid') from None
+            map_store, card_store = resolved_gateway_map_store, resolved_alignment_card_store
+
+            def recall() -> dict:
+                nodes, edges = ([], []) if map_store is None else map_store.all_items(document['workspace'], document['binding'])
+                cards = [] if card_store is None else card_store.list(document['workspace'], document['binding'])
+                result = recall_prior(nodes, edges, cards, document['query'])
+                if card_store is not None and result['card_ids']:
+                    card_store.touch(document['workspace'], document['binding'], result['card_ids'])
+                return result
+
+            try:
+                return await run_in_threadpool(recall)
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(400, 'alignment_prior_request_invalid') from error
 
         @app.post("/api/v1/internal/gateway-observations")
         async def post_gateway_observation(request: Request):
