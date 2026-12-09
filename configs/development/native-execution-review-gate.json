@@ -3,10 +3,16 @@
     "packages/capstone-agent/src/capstone_agent/general_pi_executor.py",
     "packages/capstone-agent/src/capstone_agent/delegated_runtime.py"
   ],
+  "failure_anchors": [
+    "packages/capstone-agent/src/capstone_agent/failure_delivery.py",
+    "packages/capstone-agent/src/capstone_agent/general_pi_executor.py",
+    "packages/capstone-agent/src/capstone_agent/general_pi_server.py"
+  ],
   "paths": [
     ".github/workflows/verify.yml",
     "configs/development/native-execution-review-gate.json",
     "packages/capstone-agent/src/capstone_agent/delegated_runtime.py",
+    "packages/capstone-agent/src/capstone_agent/failure_delivery.py",
     "packages/capstone-agent/src/capstone_agent/general_pi_executor.py",
     "packages/capstone-agent/src/capstone_agent/general_pi_server.py",
     "packages/capstone-agent/src/capstone_agent/harness.py",

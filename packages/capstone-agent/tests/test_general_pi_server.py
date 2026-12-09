@@ -852,9 +852,13 @@ def test_host_coalesces_text_before_sequence_assignment_and_flushes_before_tools
 @pytest.mark.parametrize('error,code', [
     ('continuation_no_progress', 'native_continuation_no_progress'),
     ('task_goal_blocked', 'native_goal_blocked'),
+    ('model_output_limit', 'native_model_output_limit'),
     ('model_rate_limit', 'native_model_rate_limit'),
     ('model_output_rejected', 'native_model_output_rejected'),
     ('General Pi did not complete', 'native_model_turn_incomplete'),
+    (ValueError('General Pi answer is invalid'), 'native_model_empty_answer'),
+    ('General Pi ended before completion', 'native_executor_process_ended'),
+    ('General Pi rejected request', 'native_executor_request_rejected'),
     (ValueError('research branch does not belong to the committed parent action'), 'native_research_branch_invalid'),
     (ValueError('research branch identity changed'), 'native_research_branch_invalid'),
     ('PRIVATE provider detail', 'native_execution_error'),

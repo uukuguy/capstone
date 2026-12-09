@@ -1113,3 +1113,22 @@ def test_completed_answer_is_retained_when_cleanup_is_unconfirmed(tmp_path, monk
     with pytest.raises(NativeProcessCleanupUnconfirmed):
         fail_proc.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
     GeneralPiProcess.stop(fail_proc)
+
+
+@pytest.mark.parametrize('stop_reason,exc_type,match', [
+    ('length', RuntimeError, 'model_output_limit'),
+    ('stop', ValueError, 'General Pi answer is invalid'),
+])
+def test_empty_answer_reports_output_limit_when_truncated_by_length(tmp_path, stop_reason, exc_type, match):
+    from capstone_agent.general_pi_executor import GeneralPiProcess
+    frames = [
+        {'type': 'agent_end', 'messages': [
+            {'role': 'assistant', 'stopReason': stop_reason, 'content': [], 'usage': {'input': 10, 'output': 1024}},
+        ]},
+    ]
+    script = tmp_path / 'empty_answer.py'
+    script.write_text('import json,sys\nsys.stdin.readline()\n' + '\n'.join(
+        'print(' + repr(json.dumps(frame)) + ',flush=True)' for frame in frames))
+    process = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    with pytest.raises(exc_type, match=match):
+        process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)

@@ -3,6 +3,7 @@ set -euo pipefail
 : "${CAPSTONE_TEST_DATABASE_URL:?A disposable PostgreSQL database is required}"
 make install-pi
 uv run --project packages/pandapower-application pyright \
+  packages/capstone-agent/src/capstone_agent/failure_delivery.py \
   packages/capstone-agent/src/capstone_agent/general_pi_executor.py \
   packages/capstone-agent/src/capstone_agent/general_pi_server.py \
   packages/capstone-agent/src/capstone_agent/delegated_runtime.py \
