@@ -161,22 +161,22 @@ def test_parent_runtime_failure_retains_source_coordinates_in_terminal_receipt()
 
 
 @pytest.mark.parametrize('code,reason', [
-    ('native_continuation_no_progress', '后续动作未产生新的工具执行或已保存的状态进展'),
+    ('native_continuation_no_progress', '后续动作无新进展，已停止续跑'),
     ('native_transport_timeout', '执行器连接超时'),
-    ('native_task_deadline', '执行时间上限'),
-    ('native_contract_rejected', '系统校验未通过'),
+    ('native_task_deadline', '达到执行时间上限'),
+    ('native_contract_rejected', '执行结果系统校验未通过'),
     ('native_artifact_persistence_failed', '生成文件未能完整保存'),
-    ('native_model_rate_limit', '模型服务限制'),
-    ('native_model_context_limit', '上下文容量不足'),
-    ('native_model_output_limit', '模型单轮输出达到上限'),
-    ('native_model_empty_answer', '模型未返回有效正文答复'),
-    ('native_executor_process_ended', '执行进程在任务收尾前意外退出'),
+    ('native_model_rate_limit', '模型服务请求被限流'),
+    ('native_model_context_limit', '模型服务上下文容量不足'),
+    ('native_model_output_limit', '模型服务单轮输出达到上限'),
+    ('native_model_empty_answer', '模型服务未返回有效答复'),
+    ('native_executor_process_ended', '执行进程意外退出'),
     ('native_executor_request_rejected', '执行进程拒绝了任务请求'),
-    ('native_model_output_rejected', '模型服务拒绝'),
-    ('native_model_turn_incomplete', '模型回复未正常结束'),
-    ('native_model_request_timeout', '一次模型请求超过总时限'),
-    ('native_model_read_timeout', '模型回复在传输中等待超时'),
-    ('native_model_connection_failed', '无法连接模型服务'),
+    ('native_model_output_rejected', '模型服务拒绝了本次回复'),
+    ('native_model_turn_incomplete', '模型服务回复未正常结束'),
+    ('native_model_request_timeout', '模型服务单次请求超时'),
+    ('native_model_read_timeout', '模型服务响应超时'),
+    ('native_model_connection_failed', '模型服务连接失败'),
 ])
 def test_native_failure_reason_reaches_saved_user_reply(code, reason):
     class FailedRuntime(HarnessPiClient):
@@ -191,6 +191,32 @@ def test_native_failure_reason_reaches_saved_user_reply(code, reason):
     assert reason in result.answer
     assert terminal.payload['error_code'] == code
     assert terminal.payload['answer'] == result.answer
+    assert 'PRIVATE' not in result.answer
+
+
+def test_native_model_failure_includes_frozen_model_name_and_separates_hint():
+    from dataclasses import replace
+
+    class FailedRuntime(HarnessPiClient):
+        def prompt(self, question, *, on_event, **kwargs):
+            on_event({'event_type': 'runtime_event', 'runtime_mode': 'capstone',
+                'visibility': 'diagnostic', 'payload': {'child_status': 'failed',
+                'failure_code': 'native_model_connection_failed', 'cancellation_confirmed': True}})
+            raise RuntimeError('PRIVATE provider details')
+
+    service = _thread_service()
+    claim = replace(claim_attempt(service), submission={
+        'llm_selection': {
+            'profile_id': 'intranet-qwen4-35b-a3b-18085',
+            'provider': 'openai-compatible',
+            'model': 'Qwen4-35B-A3B',
+            'profile_revision': 'rev1',
+        }
+    })
+    result = HarnessAttemptRunner(service, FailedRuntime(Session())).run(claim)
+    assert result.answer.startswith('**Qwen4-35B-A3B 模型连接失败**\n\n')
+    assert '本次任务未能完成' not in result.answer
+    assert result.answer.count('仍保留') == 1
     assert 'PRIVATE' not in result.answer
 
 
@@ -674,4 +700,4 @@ def test_native_conversation_incomplete_omits_synthetic_delegated_runtime_origin
     assert terminal.payload['error_code'] == 'native_model_read_timeout'
     assert 'failure_origin' not in terminal.payload
     assert 'delegated_runtime.prompt' not in outcome.answer
-    assert '模型回复在传输中等待超时' in outcome.answer
+    assert '模型服务响应超时' in outcome.answer

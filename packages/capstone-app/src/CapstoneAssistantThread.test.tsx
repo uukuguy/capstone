@@ -2405,3 +2405,19 @@ it('keeps shared toolbar entries visible when the session accepts text only', ()
   fireEvent.click(settingsBtn)
   expect((screen.getByRole('button', {name: '技能目录'}) as HTMLButtonElement).disabled).toBe(true)
 })
+
+it('renders structured failed-model headline before secondary hint', () => {
+  render(<CapstoneAssistantThread events={[
+    event('instruction_received', 1, { text: '查下网损', kind: 'text' }, 'att-fail-ui'),
+    event('attempt_failed', 2, {
+      error_code: 'native_model_connection_failed',
+      outcome: { status: 'blocked', stage: 'execution', recovery: 'unavailable' },
+      answer: '**Qwen4-35B-A3B 模型连接失败**\n\n请检查网络或模型服务状态，或切换其他模型后重试。已有工具记录、文件与执行过程仍保留。',
+    }, 'att-fail-ui'),
+  ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+  const strong = screen.getByText('Qwen4-35B-A3B 模型连接失败')
+  expect(strong.tagName).toBe('STRONG')
+  const hint = screen.getByText(/请检查网络或模型服务状态/)
+  expect(hint.tagName).toBe('P')
+  expect(strong.closest('p')).not.toBe(hint)
+})

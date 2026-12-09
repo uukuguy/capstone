@@ -1012,6 +1012,25 @@ DEBUG_DEV_FILES = {
 )}
 
 
+FAILURE_DELIVERY_ANCHOR = 'packages/capstone-agent/src/capstone_agent/failure_delivery.py'
+FAILURE_DELIVERY_FILES = {
+    FAILURE_DELIVERY_ANCHOR,
+    'packages/capstone-agent/src/capstone_agent/harness.py',
+    'packages/capstone-agent/tests/test_attempt_failure_delivery.py',
+    'packages/capstone-agent/tests/test_harness.py',
+    'packages/capstone-app/src/styles-light.css',
+    'packages/capstone-app/src/CapstoneAssistantThread.test.tsx',
+    '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+}
+
+
+def failure_delivery_paths(paths: list[str]) -> bool:
+    return (FAILURE_DELIVERY_ANCHOR in paths and all(
+        '..' not in PurePosixPath(path).parts
+        and (path in FAILURE_DELIVERY_FILES or _control_path(path))
+        for path in paths))
+
+
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
@@ -1025,6 +1044,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'product'
     if target == 'dev' and aligned_work_mode_paths(paths):
         return 'aligned-work-mode'
+    if target == 'dev' and failure_delivery_paths(paths):
+        return 'failure-delivery'
     map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
     map_scope = {
         map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',

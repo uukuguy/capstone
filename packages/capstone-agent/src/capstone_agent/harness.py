@@ -23,7 +23,13 @@ from .reference_limits import ReferenceCapacityExceeded
 from .application_capacity import CapacityExceeded, limits, require_capacity, current_capacity
 from .progress import project_tool_failure
 from .thread_service import AttemptClaim, ThreadExecutionService, _terminal_result_projections
-from .failure_delivery import NATIVE_FAILURE_REASONS, recorded_failure_summary, retained_result_summary, native_transport_summary
+from .failure_delivery import (
+    NATIVE_FAILURE_REASONS,
+    format_failure_reply,
+    native_transport_summary,
+    recorded_failure_summary,
+    retained_result_summary,
+)
 from .execution_stages import ExecutionStages, preparation_seconds
 from .thread_network import (
     ThreadNetworkProjectionProvider,
@@ -1229,38 +1235,28 @@ class HarnessAttemptRunner:
     ) -> HarnessAttemptResult:
         if code == 'runtime_failed' and self._runtime_failure_code is not None:
             code = self._runtime_failure_code
-        # This text describes execution state only. Numerical findings still
-        # require the application's normal authority and evidence admission.
-        answer = (
-            "本次任务未能完成。正式回答未通过核验，尚不能据此作出结论。"
-            if stage == "answer_check" else
-            "本次任务未能完成。" + NATIVE_FAILURE_REASONS.get(code,
-                "执行中断，系统未记录具体原因，尚不能给出完整结论。")
-        )
-        if stage == "routing":
-            answer = "本次未能启动任务处理，尚未执行计算。请求处理服务暂时不可用，请稍后重试。"
-        if code in {'native_executor_http_rejected', 'native_transport_timeout'}:
-            answer += self._runtime_transport_detail
-        if code == self._runtime_failure_code and self._runtime_retained_completed:
-            answer += '已取得原执行的完成回执，系统会继续核对交付。'
-        elif code == self._runtime_failure_code and self._runtime_execution_unknown:
-            answer += '原执行终态尚未确认，系统会继续核对。'
-        if code == "answer_reference_capacity_exceeded":
-            answer = "本次任务产生的结果与证据数量超过单次回答的处理容量，未能汇总全部结论。计算记录仍保留，数量限制不表示这些计算失败。"
+        submission = claim.submission if isinstance(claim.submission, Mapping) else {}
+        llm_selection = submission.get('llm_selection') if isinstance(submission.get('llm_selection'), Mapping) else None
+        model_name = llm_selection.get('model') if isinstance(llm_selection, Mapping) else None
         failure = self._runtime_capacity_failure
         if capacity is not None:
             failure = {'code': 'capacity_exceeded', 'phase': capacity.phase or stage,
                        'capacity': capacity.to_document()}
-        if failure is not None:
-            answer = '本轮执行达到当前运行容量限制，未能全部完成。已保存的内容可在后续消息中继续使用。'
-            detail = failure.get('capacity')
-            if isinstance(detail, Mapping) and detail.get('dimension') == 'context_references':
-                answer += '结果与证据的数量限制不表示这些计算失败。'
-        if recovery_attempted:
-            answer += "已尝试纠正回答，但未能形成通过核验的最终结论。"
-        if code in {'native_task_deadline', 'native_deadline_exceeded'} and self._runtime_timeout_seconds is not None:
-            answer += f"本轮生效的执行时限为 {self._runtime_timeout_seconds:g} 秒，由应用执行配置确定。"
-        answer += "已记录的执行过程仍保留。"
+
+        def render_answer(*, has_partial_results: bool) -> str:
+            return format_failure_reply(
+                code=code, stage=stage, model=model_name, recovery_attempted=recovery_attempted,
+                transport_detail=self._runtime_transport_detail,
+                retained_completed=code == self._runtime_failure_code and self._runtime_retained_completed,
+                execution_unknown=code == self._runtime_failure_code and self._runtime_execution_unknown,
+                capacity_failure=failure, timeout_seconds=self._runtime_timeout_seconds,
+                has_partial_results=has_partial_results, retained_file_count=len(self._retained_file_ids),
+                failure_origin=self._runtime_failure_origin,
+            )
+
+        # This text describes execution state only. Numerical findings still
+        # require the application's normal authority and evidence admission.
+        answer = render_answer(has_partial_results=False)
         candidate = self._admit_partial_results(claim, answer, check_lease)
         results = () if candidate is None else candidate.result_refs
         evidence = () if candidate is None else candidate.evidence_refs
@@ -1268,9 +1264,7 @@ class HarnessAttemptRunner:
             "mode": candidate.mode, "assurance": candidate.assurance,
         }
         if candidate is not None:
-            answer += "已核验的计算结果和证据已保留；它们不代表整个任务已完成。"
-        if self._retained_file_ids:
-            answer += f" 本次指令有 {len(self._retained_file_ids)} 份独立文件已保存，可从制品入口查看和下载。"
+            answer = render_answer(has_partial_results=True)
         payload: dict[str, object] = {
             "answer": answer, "error_code": code,
             "result_refs": list(results), "evidence_refs": list(evidence),
@@ -1288,8 +1282,6 @@ class HarnessAttemptRunner:
             cast(dict, payload['outcome'])['execution_state'] = 'unknown'
         if self._runtime_failure_origin:
             payload['failure_origin'] = self._runtime_failure_origin
-            origin = self._runtime_failure_origin[-1]
-            answer += f" 系统故障定位：{origin['module']}.{origin['function']}:{origin['line']}。"
         if admission is not None:
             payload["admission"] = admission
         if candidate is not None and candidate.result_projections:

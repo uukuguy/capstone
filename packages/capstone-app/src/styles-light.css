@@ -1527,3 +1527,33 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 
 .capstone-answer-summary .capstone-chat-markdown :is(ul, ol) { margin: 5px 0; padding-inline-start: 20px; }
 .capstone-answer-summary .capstone-chat-markdown > :last-child { margin-bottom: 0; }
+
+/* Failed reply visual hierarchy: primary cause headline over subdued recovery hint. */
+.thread-conversation-workspace .capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:first-child,
+.capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:first-child,
+.capstone-system-notice.is-error .capstone-system-text .capstone-chat-markdown > p:first-child {
+  margin: 0 0 4px;
+  color: #8f382b;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.thread-conversation-workspace .capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:first-child strong,
+.capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:first-child strong,
+.capstone-system-notice.is-error .capstone-system-text .capstone-chat-markdown > p:first-child strong {
+  color: inherit;
+  font-weight: 600;
+}
+.thread-conversation-workspace .capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:not(:first-child),
+.capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:not(:first-child),
+.capstone-system-notice.is-error .capstone-system-text .capstone-chat-markdown > p:not(:first-child) {
+  margin: 0 0 4px;
+  color: #64707a;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.thread-conversation-workspace .capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:last-child,
+.capstone-chat-message.is-failed .capstone-chat-body .capstone-chat-markdown > p:last-child,
+.capstone-system-notice.is-error .capstone-system-text .capstone-chat-markdown > p:last-child {
+  margin-bottom: 0;
+}
