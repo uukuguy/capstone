@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Box,
+  Compass,
   Cpu,
   Database,
   ExternalLink,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import WorkbenchShell from './WorkbenchShell'
 import type { ContextChoice, InputCatalog, InputDraft } from './threadInput'
+import type { AlignmentCard } from './alignmentCheckpoint'
 import { productRefKey, type ContextProductRef, type ProductRef } from './threadProducts'
 import './instructionContext.css'
 
@@ -71,6 +73,7 @@ export default function ContextWorkbench({
   taskContext,
   modelContext,
   topbarExtra,
+  alignmentCards,
 }: {
   lens: ContextLens
   onLensChange: (lens: ContextLens) => void
@@ -83,7 +86,44 @@ export default function ContextWorkbench({
   taskContext: ReactNode
   modelContext: ReactNode
   topbarExtra?: ReactNode
+  alignmentCards?: {
+    enabled: boolean
+    list: () => Promise<AlignmentCard[]>
+    remove: (cardId: string) => Promise<void>
+  }
 }) {
+  const [cardsOpen, setCardsOpen] = useState(false)
+  const [cards, setCards] = useState<AlignmentCard[]>([])
+  const [cardsLoading, setCardsLoading] = useState(false)
+  const [cardsError, setCardsError] = useState<string | null>(null)
+  const [deletingCardId, setDeletingCardId] = useState<string | null>(null)
+
+  const loadCards = async () => {
+    if (!alignmentCards?.enabled) return
+    setCardsLoading(true)
+    setCardsError(null)
+    try {
+      setCards(await alignmentCards.list())
+    } catch (error) {
+      setCardsError(error instanceof Error && error.message ? error.message : '无法读取口径记忆。')
+    } finally {
+      setCardsLoading(false)
+    }
+  }
+
+  const deleteCard = async (cardId: string) => {
+    if (!alignmentCards?.enabled) return
+    setDeletingCardId(cardId)
+    setCardsError(null)
+    try {
+      await alignmentCards.remove(cardId)
+      setCards(current => current.filter(item => item.card_id !== cardId))
+    } catch (error) {
+      setCardsError(error instanceof Error && error.message ? error.message : '删除口径卡失败。')
+    } finally {
+      setDeletingCardId(null)
+    }
+  }
   const canEditDraft = Boolean(draft && onDraftChange && !composerDisabled)
   const materials = catalog?.materials ?? []
   const effectiveMaterialRefs = draft?.material_refs ?? materials.map(item => item.material_id)
@@ -360,6 +400,56 @@ export default function ContextWorkbench({
                   </div>
                 </dl>
               </section>
+
+              {alignmentCards?.enabled && (
+                <details
+                  className="ctx-alignment-section"
+                  open={cardsOpen}
+                  onToggle={event => {
+                    const nextOpen = event.currentTarget.open
+                    setCardsOpen(nextOpen)
+                    if (nextOpen) void loadCards()
+                  }}
+                >
+                  <summary className="ctx-alignment-summary">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Compass size={14} aria-hidden="true" />
+                      <span>工作空间口径记忆</span>
+                    </span>
+                    <span className="wb-badge is-slate">{cards.length ? `${cards.length} 项` : '展开查看'}</span>
+                  </summary>
+                  <div className="ctx-alignment-cards">
+                    {cardsLoading && <p style={{ margin: 0, fontSize: 12, color: 'var(--wb-muted)' }}>正在加载口径卡…</p>}
+                    {cardsError && <p role="alert" style={{ margin: 0, fontSize: 12, color: '#8f2d24' }}>{cardsError}</p>}
+                    {!cardsLoading && !cardsError && cards.length === 0 && (
+                      <p style={{ margin: 0, fontSize: 12, color: 'var(--wb-muted)' }}>
+                        暂无已保存的口径卡。在「协作对齐」确认卡勾选记住口径后将显示在此处。
+                      </p>
+                    )}
+                    {cards.map(card => (
+                      <div className="ctx-alignment-card-row" key={card.card_id}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 600 }}>{card.intent_summary}</div>
+                          <div className="ctx-alignment-card-meta">
+                            {card.decisions.map(d => `${d.title}=${d.choice_labels.join('、')}`).join(' · ')}
+                            {` · 命中 ${card.hit_count} 次`}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="ctx-alignment-card-delete"
+                          aria-label="删除口径卡"
+                          title="删除口径卡"
+                          disabled={deletingCardId === card.card_id}
+                          onClick={() => void deleteCard(card.card_id)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
 
               {taskContext}
             </>

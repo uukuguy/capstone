@@ -19,7 +19,7 @@ _BOOTSTRAP_CACHE_LIMIT = 512
 
 
 def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None,
-                               gateway_map_store=None):
+                               gateway_map_store=None, alignment_card_store=None):
     bootstrap_lock = threading.Lock()
     bootstrap_checked: dict[tuple[str, str, str], float] = {}
     def session_binding(request):
@@ -196,6 +196,57 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             return await run_in_threadpool(executor_provider().session_grid_source, binding, 'discovery_map', args)
         except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError):
             raise HTTPException(503, 'gateway_map_unavailable') from None
+
+    def card_binding(request):
+        thread_id = request.path_params.get('thread_id')
+        saved = thread_service.read_thread_gateway(thread_id) if (thread_service is not None and thread_id) else None
+        if saved and saved.get('connection_id') and saved.get('instance_id'):
+            return {'connection_id': saved['connection_id'], 'instance_id': saved['instance_id']}
+        binding = session_binding(request)
+        if not binding or not binding.get('connection_id') or not binding.get('instance_id'):
+            raise HTTPException(409, 'alignment_cards_gateway_unbound')
+        return binding
+
+    async def card_call(request, operation):
+        authorize(request)
+        store = alignment_card_store
+        if store is None:
+            raise HTTPException(503, 'alignment_cards_unavailable')
+        try:
+            return await run_in_threadpool(operation, store, request.state.workspace_name, await run_in_threadpool(card_binding, request))
+        except HTTPException:
+            raise
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'alignment_cards_unavailable') from None
+        except ValueError:
+            raise HTTPException(400, 'alignment_card_invalid') from None
+
+    @app.get('/api/v1/threads/{thread_id}/alignment-cards')
+    async def list_alignment_cards(request: Request):
+        return {'cards': await card_call(request, lambda store, ws, binding: store.list(ws, binding))}
+
+    @app.post('/api/v1/threads/{thread_id}/alignment-cards')
+    async def save_alignment_card(request: Request):
+        from .alignment_memory import checked_card_candidate
+        raw = await request.body()
+        if len(raw) > 16384:
+            raise HTTPException(413, 'alignment_card_too_large')
+        try:
+            candidate = checked_card_candidate(json.loads(raw))
+        except (ValueError, UnicodeError):
+            authorize(request)
+            raise HTTPException(400, 'alignment_card_invalid') from None
+        if candidate['source']['thread_id'] != request.path_params.get('thread_id'):
+            authorize(request)
+            raise HTTPException(400, 'alignment_card_invalid')
+        return {'card': await card_call(request, lambda store, ws, binding: store.save(ws, binding, candidate))}
+
+    @app.delete('/api/v1/threads/{thread_id}/alignment-cards/{card_id}')
+    async def delete_alignment_card(request: Request, card_id: str):
+        deleted = await card_call(request, lambda store, ws, binding: store.delete(ws, binding, card_id))
+        if not deleted:
+            raise HTTPException(404, 'alignment_card_not_found')
+        return {'deleted': card_id}
 
     if thread_service is not None:
         for route in list(app.routes):

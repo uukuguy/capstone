@@ -886,3 +886,15 @@ def test_shared_workspace_lanes_selects_scoped_gate_without_claiming_shared_file
     assert classify_changes(paths, target='main') == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'shared-workspace-lanes'
     assert classify_changes([*paths, 'packages/grid-simulator/pyproject.toml']) != 'shared-workspace-lanes'
+
+
+def test_aligned_work_mode_gate_routes_cleanly_and_fails_closed():
+    from tools.ci_scope import ALIGNED_WORK_MODE_FILES, classify as classify_changes
+
+    paths = sorted(ALIGNED_WORK_MODE_FILES)
+    assert classify_changes(paths) == 'aligned-work-mode'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths, release=True) == 'release'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'aligned-work-mode'
+    assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/domain_tool_grant.py']) != 'aligned-work-mode'
+    assert classify_changes([*paths, 'supervision/app.py']) != 'aligned-work-mode'

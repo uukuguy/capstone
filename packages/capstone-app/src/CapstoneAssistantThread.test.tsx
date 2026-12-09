@@ -7,6 +7,7 @@ import {parseProductRef} from './threadProducts'
 import directExecutionLifecycle from './fixtures/directExecutionLifecycle.json'
 import {parseEventEnvelope} from './threadProtocol'
 import {composerSubmission,buildInputSubmission,emptyInputDraft} from './threadInput'
+import type { AlignmentCheckpointPayload } from './alignmentCheckpoint'
 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear() })
 it('shows current service bus count in the process title bar and deduplicates replay',()=>{
@@ -860,6 +861,119 @@ describe('CapstoneAssistantThread', () => {
       fireEvent.scroll(viewport)
       expect(preview.style.maxHeight).toBe('80px')
     }finally{rect.mockRestore()}
+  })
+  it('keeps a tail-latched running process expanded while streaming content grows before outer scroll updates', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const viewport = this.classList.contains('capstone-chat-viewport')
+      const top = viewport ? 100 : 550, height = viewport ? 500 : 40
+      return { top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) }
+    })
+    try {
+      const events = [
+        event('attempt_started', 1, {}, 'tail-latch'),
+        event('tool_started', 2, { tool_name: 'grid_context_get', tool_call_id: 'call_1' }, 'tail-latch'),
+      ]
+      const props = { disabled: false, isRunning: true, onSend: async () => {}, onCancel: async () => {} }
+      const { rerender } = render(<CapstoneAssistantThread {...props} events={events} activity={projectAssistantActivity(events)} />)
+      const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+      const preview = screen.getByLabelText('执行过程预览')
+      const maximum = Math.min(500 * .72, window.innerHeight * .65)
+      let dynamicScrollHeight = 1000
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, get: () => dynamicScrollHeight },
+      })
+      viewport.scrollTop = 500
+      fireEvent.scroll(viewport)
+      expect(Number.parseFloat(preview.style.maxHeight)).toBe(maximum)
+      // Streaming appends tools, growing scrollHeight before outer scrollTop catches up.
+      dynamicScrollHeight = 1180
+      const grown = [...events, event('tool_completed', 3, { tool_name: 'grid_query', tool_call_id: 'call_2', ok: true }, 'tail-latch')]
+      rerender(<CapstoneAssistantThread {...props} events={grown} activity={projectAssistantActivity(grown)} />)
+      expect(Number.parseFloat(preview.style.maxHeight)).toBe(maximum)
+      // Explicit user scroll away from the tail unlatches and falls back to available space.
+      viewport.scrollTop = 100
+      fireEvent.scroll(viewport)
+      expect(preview.style.maxHeight).toBe('80px')
+    } finally { rect.mockRestore() }
+  })
+  it('scrolls back to tail and expands the resumed process window after confirming an aligned checkpoint', async () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const viewport = this.classList.contains('capstone-chat-viewport')
+      const top = viewport ? 100 : 550, height = viewport ? 500 : 40
+      return { top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) }
+    })
+    try {
+      const checkpoint: AlignmentCheckpointPayload = {
+        schema: 'capstone-alignment-checkpoint/1',
+        checkpoint_id: 'acp_' + 'a'.repeat(20),
+        source_attempt_id: 'attempt_cp_1',
+        reason: 'ambiguity',
+        summary: '已定位相关台区，请确认统计口径。',
+        decisions: [{
+          id: 'caliber',
+          title: '统计口径',
+          multi_select: false,
+          recommended: ['dispatch'],
+          options: [
+            { id: 'dispatch', label: '调度口径' },
+            { id: 'admin', label: '行政口径' },
+          ],
+        }],
+      }
+      const initialEvents = [
+        event('command_accepted', 1, { kind: 'send_auto', text: '查询负荷', work_mode: 'aligned' }, 'attempt_cp_1'),
+        event('attempt_started', 2, {}, 'attempt_cp_1'),
+        event('attempt_completed', 3, {
+          answer: `\`\`\`capstone-alignment-checkpoint\n${JSON.stringify(checkpoint)}\n\`\`\``,
+        }, 'attempt_cp_1'),
+      ]
+      const respond = vi.fn(async () => {})
+      const view = render(
+        <CapstoneAssistantThread
+          events={initialEvents}
+          activity={projectAssistantActivity(initialEvents)}
+          disabled={false}
+          isRunning={false}
+          activeAlignmentCheckpoint={checkpoint}
+          alignmentCheckpointRespond={respond}
+          onSend={async () => {}}
+          onCancel={async () => {}}
+        />,
+      )
+      const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+      Object.defineProperties(viewport, {
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 1200 },
+      })
+      viewport.scrollTop = 200
+      fireEvent.click(screen.getByRole('button', { name: /按此继续/ }))
+      await waitFor(() => expect(respond).toHaveBeenCalledOnce())
+      expect(viewport.scrollTop).toBe(700)
+      const resumedEvents = [
+        ...initialEvents,
+        event('command_accepted', 4, { kind: 'send_auto', text: '按以下方向继续：统计口径=调度口径', work_mode: 'aligned' }, 'attempt_resumed_2'),
+        event('attempt_started', 5, {}, 'attempt_resumed_2'),
+        event('tool_started', 6, { tool_name: 'data_gateway_query', tool_call_id: 'call_resume_1' }, 'attempt_resumed_2'),
+      ]
+      view.rerender(
+        <CapstoneAssistantThread
+          events={resumedEvents}
+          activity={projectAssistantActivity(resumedEvents)}
+          disabled={false}
+          isRunning={true}
+          activeAlignmentCheckpoint={undefined}
+          alignmentCheckpointRespond={respond}
+          onSend={async () => {}}
+          onCancel={async () => {}}
+        />,
+      )
+      const maximum = Math.min(500 * .72, window.innerHeight * .65)
+      await waitFor(() => {
+        const preview = screen.getByLabelText('执行过程预览')
+        expect(Number.parseFloat(preview.style.maxHeight)).toBe(maximum)
+      })
+    } finally { rect.mockRestore() }
   })
   it('keeps all actions and a separate committed work explanation in the height-limited running window', () => {
     const snapshot = { research_id: 'research-1', revision: 1, goal: '核验故障影响', condition_refs: [], claims: [],

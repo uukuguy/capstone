@@ -55,6 +55,20 @@ def validate_submission(payload: Mapping, *, mode: str, objects: list[dict],
         # Older clients may resend this field. It does not select execution.
         if 'deep_research' in payload and type(payload['deep_research']) is not bool:
             raise InputRejected('invalid_input')
+        # Collaborative alignment is an explicit opt-in. Standard input stays unchanged.
+        if 'work_mode' in payload:
+            if payload['work_mode'] not in {'standard', 'aligned'}:
+                raise InputRejected('invalid_input')
+            if payload['work_mode'] == 'aligned':
+                result['work_mode'] = 'aligned'
+        if 'alignment_response' in payload:
+            if payload.get('work_mode') != 'aligned':
+                raise InputRejected('invalid_input')
+            from .alignment_memory import checked_alignment_response
+            try:
+                result['alignment_response'] = checked_alignment_response(payload['alignment_response'])
+            except ValueError as error:
+                raise InputRejected('invalid_input') from error
         if 'context_product_refs' in payload:
             from .thread_products import checked_selections
             result['context_product_refs'] = checked_selections(payload['context_product_refs'])
@@ -99,7 +113,7 @@ def admission_submission(snapshot, command, provider=None) -> tuple[dict | None,
     payload = command['payload']
     if {'professional_resource', '_professional_backend', '_professional_selection'} & payload.keys():
         return None, 'input_invalid'
-    if not {'input', 'context_selection', 'resource_profile', 'context_product_refs', 'llm_profile_id', 'excluded_session_skills'} & payload.keys() and not (snapshot.session_skills or {}).get('skills'):
+    if not {'input', 'context_selection', 'resource_profile', 'context_product_refs', 'llm_profile_id', 'excluded_session_skills', 'work_mode', 'alignment_response'} & payload.keys() and not (snapshot.session_skills or {}).get('skills'):
         return None, None  # Existing clients retain their accepted legacy contract.
     context = snapshot.active_model_context
     selected = payload.get('resource_profile')

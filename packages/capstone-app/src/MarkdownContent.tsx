@@ -1,6 +1,8 @@
 import { memo, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { parseCheckpointFence } from './alignmentCheckpoint'
+import AlignmentCheckpointCard from './AlignmentCheckpointCard'
 
 function tableCells(line: string) {
   if (!/^ {0,3}\|.*\|\s*$/.test(line)) return []
@@ -38,7 +40,21 @@ function recoverTableRows(markdown: string) {
   }).join('\n')
 }
 
+const markdownComponents = {
+  table: ({ children }: { children?: ReactNode }) => <div className="capstone-chat-table-scroll"><table>{children}</table></div>,
+}
+
 export default memo(function MarkdownContent({ children }: { children?: ReactNode }) {
   const markdown = recoverTableRows(typeof children === 'string' ? children : String(children ?? ''))
-  return <div className="capstone-chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: ({ children }) => <div className="capstone-chat-table-scroll"><table>{children}</table></div> }}>{markdown}</ReactMarkdown></div>
+  const parsed = parseCheckpointFence(markdown)
+  if (!parsed) {
+    return <div className="capstone-chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{markdown}</ReactMarkdown></div>
+  }
+  return (
+    <div className="capstone-chat-markdown">
+      {parsed.before && <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{parsed.before}</ReactMarkdown>}
+      <AlignmentCheckpointCard payload={parsed.payload} />
+      {parsed.after && <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{parsed.after}</ReactMarkdown>}
+    </div>
+  )
 })

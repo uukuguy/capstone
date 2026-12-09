@@ -703,6 +703,48 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
         return False
 
 
+ALIGNED_WORK_MODE_ANCHORS = {
+    'packages/capstone-agent/src/capstone_agent/alignment_cards_pg.py',
+    'packages/capstone-agent/src/capstone_agent/alignment_memory.py',
+    'packages/capstone-agent/src/capstone_agent/resources/alignment-checkpoint.mjs',
+    'packages/capstone-app/src/AlignmentCheckpointCard.tsx',
+    'packages/capstone-app/src/AlignmentModeToggle.tsx',
+    'packages/capstone-app/src/alignmentCheckpoint.ts',
+}
+ALIGNED_WORK_MODE_FILES = ALIGNED_WORK_MODE_ANCHORS | {
+    'deploy/general-pi.Dockerfile',
+    'docs/superpowers/specs/2026-12-08-aligned-work-mode-design.md',
+    *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
+        'gateway_discovery_map.py', 'gateway_map_pg.py', 'general_pi_executor.py',
+        'general_pi_server.py', 'grid_source_http.py', 'host_api.py',
+        'native_task_context.py', 'resources/general-sdk.mjs',
+        'thread_input.py', 'thread_input_catalog.py', 'thread_work.py',
+    )),
+    *(f'packages/capstone-agent/tests/{name}' for name in (
+        'test_alignment_memory.py', 'test_general_pi_executor.py',
+        'test_general_pi_server.py', 'test_thread_input_catalog.py',
+        'fixtures/alignment-checkpoint.test.mjs',
+    )),
+    *(f'packages/capstone-app/src/{name}' for name in (
+        'AlignmentCheckpointCard.css', 'AlignmentCheckpointCard.test.tsx',
+        'CapstoneAssistantThread.test.tsx', 'CapstoneAssistantThread.tsx',
+        'ContextWorkbench.tsx', 'MarkdownContent.tsx',
+        'ThreadCommandMenu.tsx', 'ThreadSettingsMenu.tsx',
+        'ThreadWorkAdapter.tsx', 'alignmentCheckpoint.test.ts',
+        'threadHttpTransport.ts', 'threadInput.test.ts', 'threadInput.ts',
+        'threadWorkProtocol.test.ts', 'threadWorkProtocol.ts',
+    )),
+    '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+}
+
+
+def aligned_work_mode_paths(paths: list[str]) -> bool:
+    return bool(ALIGNED_WORK_MODE_ANCHORS.intersection(paths) and all(
+        '..' not in PurePosixPath(path).parts
+        and (path in ALIGNED_WORK_MODE_FILES or _control_path(path))
+        for path in paths))
+
+
 def gateway_bindings_paths(paths: list[str], *, deployment: bool = False, startup: bool = False,
                            slice_discovery: bool = False) -> bool:
     source = 'packages/capstone-agent/src/capstone_agent/'
@@ -981,6 +1023,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    if target == 'dev' and aligned_work_mode_paths(paths):
+        return 'aligned-work-mode'
     map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
     map_scope = {
         map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',

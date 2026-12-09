@@ -191,3 +191,14 @@ def test_gateway_display_address_crosses_closed_pi_health_boundary():
     health = _json_document({'capability': {'data_gateway': publication}})
     result = public_input_catalog({'resource_profiles': {}}, gateway_publication=health['capability']['data_gateway'])
     assert result['data_gateway'] == {'available': True, 'endpoint': 'gateway.test:8000'}
+
+
+def test_alignment_auto_continue_seconds_env_parsing(monkeypatch):
+    service, _ = claim()
+    snapshot = service.snapshot('thr_intent')
+    monkeypatch.delenv('CAPSTONE_ALIGNMENT_AUTO_CONTINUE_SECONDS', raising=False)
+    assert input_catalog_document(snapshot, {}, [])['alignment_mode']['auto_continue_seconds'] == 30
+
+    for raw, expected in (('0', 0), ('60', 60), ('-1', 30), ('abc', 30), ('999', 30)):
+        monkeypatch.setenv('CAPSTONE_ALIGNMENT_AUTO_CONTINUE_SECONDS', raw)
+        assert input_catalog_document(snapshot, {}, [])['alignment_mode']['auto_continue_seconds'] == expected

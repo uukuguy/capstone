@@ -5,6 +5,7 @@ import { parseSessionTitle, type SessionTitle } from './sessionTitle'
 import {parseSessionSkills,type SessionSkills} from './sessionSkills'
 import type { InputSubmission } from './threadInput'
 import {validLlmProfileId} from './threadInput'
+import {validAlignmentResponse} from './alignmentCheckpoint'
 import {parseContextProductRefs} from './threadProducts'
 import {parseGoalMode,goalCommand,type GoalMode,type GoalControl} from './goalMode'
 import type { AttemptPhase, RuntimeMode } from './threadProtocol'
@@ -246,6 +247,8 @@ export function buildSendMessageCommand(threadId: string, runId: string, command
   const command: WorkCommand = {...buildWorkCommand(threadId, runId, commandId, idempotencyKey, workId, expectedRevision, text), kind: 'send_message'}
   if (submission) {
     if(submission.llm_profile_id!==undefined&&!validLlmProfileId(submission.llm_profile_id))throw new ThreadProtocolError('LLM 选择无效')
+    if(submission.work_mode!==undefined&&submission.work_mode!=='standard'&&submission.work_mode!=='aligned')throw new ThreadProtocolError('工作模式无效')
+    if(submission.alignment_response!==undefined&&(submission.work_mode!=='aligned'||!validAlignmentResponse(submission.alignment_response)))throw new ThreadProtocolError('协作确认信息无效')
     const input = object(submission.input)
     const choice = object(submission.context_selection)
     if (input.text !== text || !['text', 'skill_invocation'].includes(String(input.kind))
@@ -346,7 +349,7 @@ export function parseStoredWorkCommand(value: unknown, threadId: string): WorkCo
     return restored
   }
   if (command.kind === 'send_message' && typeof payload.text === 'string'
-      && Object.keys(payload).every(key => ['text', 'input', 'context_selection', 'resource_profile', 'source_attempt_id', 'task_handoff', 'material_refs','context_product_refs','attachment_refs','deep_research','llm_profile_id'].includes(key))) {
+      && Object.keys(payload).every(key => ['text', 'input', 'context_selection', 'resource_profile', 'source_attempt_id', 'task_handoff', 'material_refs','context_product_refs','attachment_refs','deep_research','llm_profile_id','work_mode','alignment_response'].includes(key))) {
     const {text, source_attempt_id, task_handoff, ...submission} = payload
     return buildSendMessageCommand(threadId, id(command.run_id), id(command.command_id), id(command.idempotency_key), id(target.id), revision(target.expected_revision), text,
       Object.keys(submission).length ? submission as InputSubmission : undefined,

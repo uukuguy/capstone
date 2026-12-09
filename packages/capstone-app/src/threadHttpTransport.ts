@@ -21,6 +21,7 @@ import {parseBlockJob,parseBlockPage} from './productBlocks'
 import {transferResource,parseStoredResources} from './resourceUploads'
 import {parseCapacityFailure} from './capacityFailure'
 import {parseGatewayConnectionStatus} from './threadInput'
+import type {AlignmentCard,AlignmentCardCandidate} from './alignmentCheckpoint'
 import type {WorkspaceConnections} from './workspaceConnections'
 import type {GatewayConnectionInput} from './gatewayConnectionTypes'
 import {parseGatewayConnections,parseGatewayProbe} from './gatewayConnectionProtocol'
@@ -240,6 +241,15 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   gatewayMapPage(thread:string, after:number, signal:AbortSignal) {
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/gateway-map?after=${after}`,{signal},4*1024*1024,'event_page_bytes')
+  }
+  listAlignmentCards(thread:string, signal?:AbortSignal):Promise<{cards:AlignmentCard[]}>{
+    return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards`,{signal}) as Promise<{cards:AlignmentCard[]}>
+  }
+  saveAlignmentCard(thread:string, candidate:AlignmentCardCandidate, signal?:AbortSignal):Promise<{card:AlignmentCard}>{
+    return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(candidate),signal}) as Promise<{card:AlignmentCard}>
+  }
+  deleteAlignmentCard(thread:string, cardId:string, signal?:AbortSignal):Promise<{deleted:string}>{
+    return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards/${encodeURIComponent(cardId)}`,{method:'DELETE',signal}) as Promise<{deleted:string}>
   }
 
   private get gridSourcePath(){return this.gridThreadId?`${this.resourcePath}/${encodeURIComponent(this.gridThreadId)}/grid-sources`:'/api/v1/grid-sources'}

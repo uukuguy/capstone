@@ -57,6 +57,8 @@ import {
 } from '@assistant-ui/react'
 import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
+import { AlignmentInteractionContext } from './AlignmentCheckpointCard'
+import type { AlignmentCheckpointPayload, AlignmentResponseDecision } from './alignmentCheckpoint'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
 import type { CaseActionSnapshot, CaseExecutionSnapshot } from './threadProtocol'
 import type { ThreadTransportState } from './threadClient'
@@ -883,27 +885,44 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
     return()=>observer.disconnect()
   })
   const followProcess = useRef(true)
+  const tailLatched = useRef(false)
   useLayoutEffect(() => {
     const node = processViewport.current
     const viewport = node?.closest<HTMLElement>('.capstone-chat-viewport')
     if (!node || !viewport) return
+    const isAtTail = () => viewport.clientHeight > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 20
     const measure = () => {
       const bounds = viewport.getBoundingClientRect()
       const bottom = Math.min(bounds.bottom, window.innerHeight)
       const available = Math.max(0, bottom - node.getBoundingClientRect().top - 12)
       const maximum = Math.max(80, Math.min(bounds.height * .72, window.innerHeight * .65))
+      if (!running) tailLatched.current = false
+      else if (isAtTail()) tailLatched.current = true
       // At the live tail, content growth can move the outer viewport down.
       // Do not pin the process to the small space below its initial position.
-      const atTail = viewport.clientHeight > 0 && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 20
-      node.style.maxHeight = `${running && atTail ? maximum : Math.min(maximum, Math.max(80, available))}px`
+      const atTail = isAtTail() || (running && tailLatched.current)
+      const next = `${running && atTail ? maximum : Math.min(maximum, Math.max(80, available))}px`
+      if (node.style.maxHeight !== next) node.style.maxHeight = next
+    }
+    const onViewportScroll = () => {
+      tailLatched.current = isAtTail()
+      measure()
     }
     measure()
+    const frame = window.requestAnimationFrame(measure)
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
     observer?.observe(viewport)
-    viewport.addEventListener('scroll', measure, { passive: true })
+    observer?.observe(node)
+    if (node.parentElement) observer?.observe(node.parentElement)
+    viewport.addEventListener('scroll', onViewportScroll, { passive: true })
     window.addEventListener('resize', measure)
-    return () => { observer?.disconnect(); viewport.removeEventListener('scroll', measure); window.removeEventListener('resize', measure) }
-  }, [running, activities, progress, steps, open])
+    return () => {
+      window.cancelAnimationFrame(frame)
+      observer?.disconnect()
+      viewport.removeEventListener('scroll', onViewportScroll)
+      window.removeEventListener('resize', measure)
+    }
+  }, [running, activities, progress, steps, open, processOpen, modelRequests, compactions, executionGraph])
   const observeProcessScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const node = event.currentTarget
     followProcess.current = node.scrollHeight - node.clientHeight - node.scrollTop < 20
@@ -912,7 +931,7 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
     const node = processViewport.current
     if (!reading && node && restoreEmbeddedScroll.current) { node.scrollTop = embeddedScroll.current; restoreEmbeddedScroll.current = false; followProcess.current = false; return }
     if (!reading && running && node && followProcess.current) node.scrollTop = Math.max(0, node.scrollHeight - node.clientHeight)
-  }, [running, activities, progress, steps, open, reading])
+  }, [running, activities, progress, steps, open, processOpen, modelRequests, compactions, executionGraph, reading])
   const [traceFocus, setTraceFocus] = useState<GraphTraceFocus>()
   const traceIssues = executionGraph ? graphTraceIssues(executionGraph, phase) : []
   const [foldCommand, setFoldCommand] = useState<StepFoldCommand>()
@@ -1346,7 +1365,7 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
           const current = buildInputSubmission(acceptedDraft.text.trim(), inputDraft)
           if (!acceptedDraft.submission || JSON.stringify(composerSubmission(current))===JSON.stringify(composerSubmission(acceptedDraft.submission))) {
             aui.composer.setText('')
-            onInputChange({...emptyInputDraft(inputDraft.mode),llm_profile_id:inputDraft.llm_profile_id,...(inputDraft.material_refs===undefined?{}:{material_refs:inputDraft.material_refs})})
+            onInputChange({...emptyInputDraft(inputDraft.mode),llm_profile_id:inputDraft.llm_profile_id,...(inputDraft.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),...(inputDraft.material_refs===undefined?{}:{material_refs:inputDraft.material_refs})})
           }
         } catch { /* Keep an edited or incompatible next draft. */ }
       }
@@ -1519,6 +1538,17 @@ export type CapstoneAssistantThreadProps = {
   networkAttemptIds?: readonly string[]
   selectedNetworkAttempt?: string
   onShowNetwork?: (attemptId: string) => void
+  activeAlignmentCheckpoint?: AlignmentCheckpointPayload
+  activeAlignmentCheckpointOccurredAt?: number
+  alignmentCheckpointRespond?: (
+    payload: AlignmentCheckpointPayload,
+    decisions: AlignmentResponseDecision[],
+    note: string | undefined,
+    remember: boolean,
+  ) => Promise<void>
+  alignmentReplyDismissed?: boolean
+  onDismissAlignmentReply?: () => void
+  isAlignedRunning?: boolean
 }
 
 /** Assistant-ui is the presentation runtime; Capstone projection remains authoritative. */
@@ -1533,7 +1563,7 @@ export function restoreVisibleConversation(viewport:HTMLElement){
 }
 const SystemActionContext = createContext<CapstoneAssistantThreadProps['onSystemAction']>(undefined)
 
-export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
+export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, activeAlignmentCheckpoint, activeAlignmentCheckpointOccurredAt, alignmentCheckpointRespond, alignmentReplyDismissed = false, onDismissAlignmentReply, isAlignedRunning = false, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
   const [answerDetail, setAnswerDetail] = useState<AnswerDetailSelection>()
   const nativeArtifacts=useMemo(()=>[...new Map([...projectNativeArtifacts(events),...(nativeArtifactProjections||[])].map(file=>[`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`,file])).values()],[events,nativeArtifactProjections])
   const [restoredInput]=useState(()=>{try{return {draft:readInputDraft(storageKey)||emptyInputDraft(runtimeMode),error:''}}catch(error){return {draft:emptyInputDraft(runtimeMode),error:error instanceof Error?error.message:'输入草稿无法恢复。'}}})
@@ -1639,6 +1669,8 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const pendingHistoryAnchor = useRef<{ token: number; baselineFirstEventSeq: number; settled: boolean } | null>(null)
   const returnLatestScrollPending = useRef(false)
   const returnLatestScrollToken = useRef(0)
+  const scrollOnNextRunRef = useRef(false)
+  const [latestScrollNonce, setLatestScrollNonce] = useState(0)
   function scrollViewportToLatest() {
     const viewport = viewportRef.current
     if (viewport) viewport.scrollTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
@@ -1655,6 +1687,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
       returnLatestScrollPending.current = false
       returnLatestScrollToken.current += 1
     }
+    scrollOnNextRunRef.current = false
     scrollAnchor.current = null
     historyAnchor.current = null
     pendingHistoryAnchor.current = null
@@ -1900,14 +1933,16 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
       return
     }
     scrollViewportToLatest()
-    returnLatestScrollPending.current = false
+    setLatestScrollNonce(value => value + 1)
   }
   useLayoutEffect(() => {
-    if (!historyAtLatest || !returnLatestScrollPending.current) return
+    const resumeRunPending = scrollOnNextRunRef.current && Boolean(isRunning)
+    if (!historyAtLatest || (!returnLatestScrollPending.current && !resumeRunPending)) return
     const token = returnLatestScrollToken.current
     let second: number | undefined
     const restore = () => {
-      if (!returnLatestScrollPending.current || returnLatestScrollToken.current !== token) return false
+      if (returnLatestScrollToken.current !== token) return false
+      if (!returnLatestScrollPending.current && !(scrollOnNextRunRef.current && isRunning)) return false
       scrollViewportToLatest()
       return true
     }
@@ -1915,11 +1950,14 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     const first = window.requestAnimationFrame(() => {
       if (!restore()) return
       second = window.requestAnimationFrame(() => {
-        if (restore()) returnLatestScrollPending.current = false
+        if (restore()) {
+          returnLatestScrollPending.current = false
+          if (resumeRunPending) scrollOnNextRunRef.current = false
+        }
       })
     })
     return () => { window.cancelAnimationFrame(first); if (second !== undefined) window.cancelAnimationFrame(second) }
-  }, [historyAtLatest])
+  }, [historyAtLatest, latestScrollNonce, isRunning, messages.length])
   const [restoredText] = useState(() => {try{return {text:initialText??readDraft(storageKey),error:''}}catch(error){return {text:'',error:error instanceof Error?error.message:'指令草稿无法恢复。'}}})
   const initialDraft=restoredText.text
   const normalizedActivity = activity.map((item) => typeof item === 'string' ? { id: item, label: item, source: 'capstone-harness', status: 'completed' as const } : item)
@@ -1945,10 +1983,22 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           return
         }
         const sent = inputDraft
-        const metadata = buildInputSubmission(text.trim(), activeInput)
-        if(runtimeMode==='capstone'||metadata.llm_profile_id!==undefined||inputDraft.skill||inputDraft.literal||inputDraft.excluded_session_skills?.length||inputDraft.context.include_refs.length||inputDraft.context.exclude_refs.length||inputDraft.material_refs!==undefined||inputDraft.context_product_refs!==undefined)await onSend('automatic', text.trim(), metadata)
+        const baseMetadata = buildInputSubmission(text.trim(), activeInput)
+        const replyToCheckpoint = Boolean(activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning)
+        const metadata: InputSubmission = replyToCheckpoint && activeAlignmentCheckpoint
+          ? {
+              ...baseMetadata,
+              work_mode: 'aligned',
+              alignment_response: {
+                checkpoint_id: activeAlignmentCheckpoint.checkpoint_id,
+                decisions: [],
+                note: text.trim().slice(0, 300),
+              },
+            }
+          : baseMetadata
+        if(runtimeMode==='capstone'||metadata.llm_profile_id!==undefined||metadata.work_mode!==undefined||metadata.alignment_response!==undefined||inputDraft.skill||inputDraft.literal||inputDraft.excluded_session_skills?.length||inputDraft.context.include_refs.length||inputDraft.context.exclude_refs.length||inputDraft.material_refs!==undefined||inputDraft.context_product_refs!==undefined)await onSend('automatic', text.trim(), metadata)
         else await onSend('automatic',text.trim())
-        setInputDraft(current => current === sent ? {...emptyInputDraft(runtimeMode),llm_profile_id:metadata.llm_profile_id,...(sent.material_refs===undefined?{}:{material_refs:sent.material_refs})} : current)
+        setInputDraft(current => current === sent ? {...emptyInputDraft(runtimeMode),llm_profile_id:metadata.llm_profile_id,...(sent.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),...(sent.material_refs===undefined?{}:{material_refs:sent.material_refs})} : current)
         returnToLatest()
         } finally { setSubmittingThinking(current=>current?.id===submissionId?undefined:current) }
       }
@@ -1973,7 +2023,33 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     if (initialDraft) runtime.thread.composer.setText(initialDraft)
   }, [runtime, initialDraft])
 
-  return <AssistantRuntimeProvider runtime={runtime}>
+  const handleAlignmentCheckpointRespond: CapstoneAssistantThreadProps['alignmentCheckpointRespond'] = alignmentCheckpointRespond
+    ? async (payload, decisions, note, remember) => {
+        setRestoringSessionPosition(false)
+        setReadingTailSpace(0)
+        requestLatestScroll()
+        scrollOnNextRunRef.current = true
+        scrollViewportToLatest()
+        setLatestScrollNonce(value => value + 1)
+        try {
+          await alignmentCheckpointRespond(payload, decisions, note, remember)
+          returnToLatest()
+        } catch (error) {
+          scrollOnNextRunRef.current = false
+          returnLatestScrollPending.current = false
+          throw error
+        }
+      }
+    : undefined
+
+  return <AlignmentInteractionContext.Provider value={{
+    activeCheckpointId: !isRunning && !disabled ? activeAlignmentCheckpoint?.checkpoint_id : undefined,
+    respond: handleAlignmentCheckpointRespond,
+    disabled: disabled || isRunning,
+    defaultAutoContinueSeconds: inputCatalog?.alignment_mode?.auto_continue_seconds,
+    checkpointOccurredAt: activeAlignmentCheckpointOccurredAt,
+    autoContinuePausedExternally: alignmentReplyDismissed,
+  }}><AssistantRuntimeProvider runtime={runtime}>
     <AnswerDetailContext.Provider value={{selected:answerDetail, select:selection=>{setAnswerDetail(selection);if(selection)onOpenAnswerDetail?.()}}}>
     <SystemActionContext.Provider value={onSystemAction}>
     <AttemptRecordsContext.Provider value={onReadAttemptRecords}>
@@ -2012,6 +2088,21 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         {legacyActivity && normalizedActivity.length > 0 && <LegacyActivity activities={normalizedActivity} running={isRunning} />}
         {!readOnly && <div className="capstone-chat-composer">
           {(productReferenceError||restoredText.error)&&<p role="alert">{productReferenceError||restoredText.error}</p>}
+          {activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning && (
+            <div className="alignment-reply-chip-bar">
+              <span className="alignment-reply-chip">
+                <span>回复确认点：{activeAlignmentCheckpoint.decisions[0]?.title ?? '方向确认'}</span>
+                <button
+                  type="button"
+                  aria-label="取消关联确认点"
+                  onClick={() => onDismissAlignmentReply?.()}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+          )}
+          {isAlignedRunning && <p className="alignment-running-hint" role="status">执行中 · 随时输入可纠偏方向</p>}
           {composerStatus}
           {(() => {
             const inputActions = { addMaterial: (id: string) => setInputDraft(current => current.material_refs === undefined ? current : { ...current, material_refs: [...new Set([...current.material_refs, id])] }) }
@@ -2027,5 +2118,5 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     </AttemptRecordsContext.Provider>
     </SystemActionContext.Provider>
     </AnswerDetailContext.Provider>
-  </AssistantRuntimeProvider>
+  </AssistantRuntimeProvider></AlignmentInteractionContext.Provider>
 }

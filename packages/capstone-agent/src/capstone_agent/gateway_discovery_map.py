@@ -826,6 +826,20 @@ class GatewayMapStore:
                 (workspace, binding['connection_id'], binding['instance_id'], after, limit+1)).fetchall()
         return project_map_page([(seq, category, json.loads(document)) for seq, category, document in rows], limit=limit)
 
+    def all_items(self, workspace, binding, limit=2000):
+        """Read-only: the most recent bounded items, for advisory prior recall."""
+        from contextlib import closing
+        if type(limit) is not int or not 1 <= limit <= 5000:
+            raise ValueError('invalid map limit')
+        with closing(self._connect()) as db:
+            rows = db.execute("""SELECT seq, category, document FROM map_item
+                WHERE workspace=? AND connection=? AND instance=? ORDER BY seq DESC LIMIT ?""",
+                (workspace, binding['connection_id'], binding['instance_id'], limit)).fetchall()
+        rows.reverse()
+        page = project_map_page([(seq, category, json.loads(document)) for seq, category, document in rows],
+                                limit=max(1, len(rows)))
+        return page['nodes'], page['edges']
+
 
 def bootstrap_directory_observation(facts, *, observed_at=None):
     """Build a (content, receipt) observation pair from a gateway://directory-facts/v1 document."""

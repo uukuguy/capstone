@@ -316,7 +316,7 @@ def parse_command(command):
         if not initial_plan_admission.get():
             raise ThreadProtocolError('Goal plan commands are internal')
     if command['kind'] == 'send_message' and (set(command['payload']) - {
-            'text', 'input', 'context_selection', 'resource_profile', 'enabled_profiles', 'source_attempt_id', 'material_refs', 'context_product_refs', 'attachment_refs', 'deep_research', 'llm_profile_id', 'excluded_session_skills', 'task_handoff'}):
+            'text', 'input', 'context_selection', 'resource_profile', 'enabled_profiles', 'source_attempt_id', 'material_refs', 'context_product_refs', 'attachment_refs', 'deep_research', 'llm_profile_id', 'excluded_session_skills', 'task_handoff', 'work_mode', 'alignment_response'}):
         raise ThreadProtocolError('invalid message input fields')
     if command['kind'] == 'send_message' and 'task_handoff' in command['payload']:
         from .task_handoff import parse_task_handoff
