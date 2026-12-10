@@ -1032,8 +1032,13 @@ def failure_delivery_paths(paths: list[str]) -> bool:
 
 
 EXTERNAL_PLATFORM_ANCHOR = 'packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py'
+EXTERNAL_PLATFORM_ANCHORS = frozenset({
+    EXTERNAL_PLATFORM_ANCHOR,
+    'packages/capstone-agent/src/capstone_agent/action_proposals.py',
+})
 EXTERNAL_PLATFORM_FILES = {
     EXTERNAL_PLATFORM_ANCHOR,
+    'deploy/general-pi.Dockerfile',
     'deploy/launch_host_runtime.py',
     'docs/superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md',
     '.github/workflows/verify.yml',
@@ -1084,7 +1089,7 @@ EXTERNAL_PLATFORM_FILES = {
 
 
 def external_platform_paths(paths: list[str]) -> bool:
-    return (EXTERNAL_PLATFORM_ANCHOR in paths and all(
+    return (bool(EXTERNAL_PLATFORM_ANCHORS.intersection(paths)) and all(
         '..' not in PurePosixPath(path).parts
         and (path in EXTERNAL_PLATFORM_FILES or _control_path(path))
         for path in paths))

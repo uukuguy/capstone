@@ -916,6 +916,13 @@ def test_external_platform_gate_routes_cleanly_and_fails_closed():
 
     paths = sorted(EXTERNAL_PLATFORM_FILES)
     assert classify_changes(paths) == 'external-platform'
+    assert classify_changes([
+        'deploy/general-pi.Dockerfile',
+        'packages/capstone-agent/src/capstone_agent/action_proposals.py',
+        'packages/capstone-agent/src/capstone_agent/native_task_context.py',
+        'packages/capstone-agent/src/capstone_agent/thread_input.py',
+        'tools/ci_scope.py',
+    ]) == 'external-platform'
     assert classify_changes(paths, target='main') == 'release'
     assert classify_changes(paths, release=True) == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'external-platform'
