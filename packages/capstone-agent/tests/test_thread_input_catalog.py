@@ -168,6 +168,12 @@ def test_real_http_api_to_registered_worker_resource_projection():
         assert RemoteResourceCatalog('pandapower=' + origin, 'wrong')(api_service.snapshot('thr_demo_39')) == {}
         with pytest.raises(ValueError):
             RemoteResourceCatalog('user-chosen=' + origin, 'hosted-secret')
+        custom_reader = RemoteResourceCatalog(
+            'external_pack=' + origin,
+            'hosted-secret',
+            allowed_families={'external_pack'},
+        )
+        assert custom_reader._origins == {'external_pack': origin}
     finally:
         server.should_exit = True
         thread.join(3)

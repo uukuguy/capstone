@@ -909,3 +909,14 @@ def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
     assert classify_changes(paths, release=True) == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'failure-delivery'
     assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/domain_tool_grant.py']) != 'failure-delivery'
+
+
+def test_external_platform_gate_routes_cleanly_and_fails_closed():
+    from tools.ci_scope import EXTERNAL_PLATFORM_FILES, classify as classify_changes
+
+    paths = sorted(EXTERNAL_PLATFORM_FILES)
+    assert classify_changes(paths) == 'external-platform'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths, release=True) == 'release'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'external-platform'
+    assert classify_changes([*paths, 'packages/grid-simulator/pyproject.toml']) != 'external-platform'

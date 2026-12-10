@@ -25,6 +25,27 @@ _DISPATCH_QUEUE = ExecutionQueue(capacity=int(os.environ.get('CAPSTONE_GATEWAY_D
     provenance='host_transport')
 
 
+def _summarize_response_schema(content: object) -> dict | None:
+    """Summarize domain-neutral structural shape of an upstream tool response without cell values."""
+    if not isinstance(content, dict):
+        return None
+    summary: dict = {'top_keys': sorted(str(key)[:64] for key in content.keys())[:24]}
+    status = content.get('status')
+    if isinstance(status, str) and len(status) <= 32:
+        summary['status'] = status
+    data = content.get('data') if isinstance(content.get('data'), dict) else content
+    if isinstance(data, dict):
+        columns = data.get('columns')
+        if isinstance(columns, list):
+            summary['columns'] = [str(col)[:64] for col in columns[:64]]
+        rows = data.get('rows')
+        if isinstance(rows, list):
+            summary['row_count'] = len(rows)
+            if 'columns' not in summary and rows and isinstance(rows[0], dict):
+                summary['columns'] = [str(key)[:64] for key in list(rows[0].keys())[:64]]
+    return summary
+
+
 def load_container_gateway(connection_file, policy_path, *, private_root=Path('/run/capstone-private'), owner_uid=0):
     if not connection_file:
         return None, {'available': False, 'reason': 'not_configured'}
@@ -524,6 +545,38 @@ class DataGatewayAccess:
         response = {'result_json': body, 'is_error': failed, 'observation': observation}
         if dispatch_receipt is not None:
             response['dispatch_receipt'] = deepcopy(dispatch_receipt)
+        hints = exact.get('annotations') or {}
+        read_only_verified = hints.get('readOnlyHint') is True and hints.get('destructiveHint') is not True
+        contract_rev = (
+            exact['progressive']['tool_contract_revision']
+            if isinstance(exact.get('progressive'), dict)
+            and isinstance(exact['progressive'].get('tool_contract_revision'), str)
+            else catalog['tool_hashes'][name]
+        )
+        try:
+            encoded_args = encode(arguments)
+            bounded_args = json.loads(encoded_args) if len(encoded_args) <= 16384 else None
+            args_truncated = len(encoded_args) > 16384
+        except (TypeError, ValueError):
+            bounded_args = None
+            args_truncated = True
+        call_trace = {
+            'tool_call_id': call_id,
+            'registered_tool_name': name,
+            'tool_name': str(exact.get('name') or name),
+            'read_only_verified': read_only_verified,
+            'status': 'error' if failed else 'ok',
+            'reused': reused is not None,
+            'catalog_revision': catalog['revision'],
+            'tool_contract_revision': contract_rev,
+            'arguments_sha256': observation['arguments_sha256'],
+            'output_sha256': observation['output_sha256'],
+            'observed_at': observation['observed_at'],
+            'arguments': bounded_args,
+            **({'arguments_truncated': True} if args_truncated else {}),
+            **({'response_schema_summary': summary}
+               if (summary := _summarize_response_schema(content)) is not None else {}),
+        }
         require_capacity('mcp_frame_bytes', len(encode(response)), 'gateway_envelope')
         binding_catalog = catalog
         if 'progressive' in catalog:
@@ -551,7 +604,10 @@ class DataGatewayAccess:
         with self._lock:
             if self._tasks.get(task_id) is not record:
                 raise GatewayError('gateway_task_not_admitted')
-            record['issued'][call_id] = {'response': deepcopy(response), 'arguments': arguments}
+            record['issued'][call_id] = {'response': deepcopy(response), 'arguments': arguments, 'trace': deepcopy(call_trace)}
+            traces = record.setdefault('call_traces', [])
+            if len(traces) < 256:
+                traces.append(deepcopy(call_trace))
             self._remember_contract_context(contract_entry)
             # A partial answer can contain an uncertain failed operation.
             # Replay policy is declared execution state, independent of the
@@ -643,3 +699,33 @@ class DataGatewayAccess:
             if not self.verify(task_id, call_id, name, observation, result_json):
                 raise GatewayError('gateway_observation_not_issued')
             return deepcopy(self._tasks[task_id]['issued'][call_id]['arguments'])
+
+    def verified_call_trace(self, task_id, call_id):
+        """Return and mark emitted the sanitized host trace for one verified gateway call."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if record is None:
+                return None
+            issued = record.get('issued', {}).get(call_id)
+            trace = issued.get('trace') if isinstance(issued, dict) else None
+            if trace is None:
+                return None
+            record.setdefault('emitted_trace_ids', set()).add(call_id)
+            return deepcopy(trace)
+
+    def drain_unemitted_call_traces(self, task_id, *, limit: int = 64):
+        """Drain gateway call traces invoked via composed programs that were not directly emitted."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if record is None:
+                return []
+            emitted = record.setdefault('emitted_trace_ids', set())
+            drained = []
+            for trace in record.get('call_traces', ()):
+                cid = trace.get('tool_call_id')
+                if isinstance(cid, str) and cid not in emitted:
+                    emitted.add(cid)
+                    drained.append(deepcopy(trace))
+                    if len(drained) >= limit:
+                        break
+            return drained

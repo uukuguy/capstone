@@ -1897,6 +1897,10 @@ class InMemoryThreadService(NativeExecutionOwner):
             json.loads(_canonical(catalog_context)),
         )
 
+    def set_application_catalog(self, catalog_document: Mapping[str, object]) -> None:
+        """Register a public application catalog (including model-free external Domain Packs)."""
+        self.set_catalog_context(catalog_document)
+
     def snapshot(self, thread_id: str) -> ThreadSnapshot:
         from .session_title_backfill import ensure_session_title
         ensure_session_title(self, thread_id)
@@ -4263,6 +4267,10 @@ class PostgresThreadService(NativeExecutionOwner):
             Mapping[str, object],
             json.loads(_canonical(catalog_context)),
         )
+
+    def set_application_catalog(self, catalog_document: Mapping[str, object]) -> None:
+        """Register a public application catalog (including model-free external Domain Packs)."""
+        self.set_catalog_context(catalog_document)
 
     def _connect(self) -> AbstractContextManager[psycopg.Connection[dict[str, Any]]]:
         return self._pool.connection()

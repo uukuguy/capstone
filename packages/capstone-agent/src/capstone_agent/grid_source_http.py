@@ -248,6 +248,99 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             raise HTTPException(404, 'alignment_card_not_found')
         return {'deleted': card_id}
 
+    def knowledge_binding(connection_id: str | None, instance_id: str | None, request: Request) -> dict[str, str]:
+        if connection_id is not None or instance_id is not None:
+            if (not isinstance(connection_id, str) or not isinstance(instance_id, str)
+                    or not 0 < len(connection_id) <= 256 or not 0 < len(instance_id) <= 256
+                    or any(ord(c) < 32 or ord(c) == 127 for c in connection_id + instance_id)):
+                raise HTTPException(400, 'gateway_knowledge_invalid_binding')
+            return {'connection_id': connection_id, 'instance_id': instance_id}
+        binding = session_binding(request)
+        if not binding or not binding.get('connection_id') or not binding.get('instance_id'):
+            raise HTTPException(409, 'gateway_knowledge_unbound')
+        return {'connection_id': str(binding['connection_id']), 'instance_id': str(binding['instance_id'])}
+
+    @app.get('/api/v1/gateway-knowledge/map')
+    async def external_gateway_map(
+        request: Request,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+        after: int = 0,
+        limit: int = 100,
+    ):
+        authorize(request)
+        if not 0 <= after < 2**63 or not 1 <= limit <= 100:
+            raise HTTPException(400, 'gateway_map_invalid_page')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        ws = request.state.workspace_name
+        if gateway_map_store is not None:
+            try:
+                return await run_in_threadpool(gateway_map_store.page, ws, binding, after, limit)
+            except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
+                raise HTTPException(503, 'gateway_map_unavailable') from None
+        args = {'workspace': ws, 'after': after, 'limit': limit}
+        try:
+            return await run_in_threadpool(executor_provider().session_grid_source, binding, 'discovery_map', args)
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'gateway_map_unavailable') from None
+
+    @app.get('/api/v1/gateway-knowledge/alignment-cards')
+    async def external_alignment_cards(
+        request: Request,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        authorize(request)
+        if alignment_card_store is None:
+            raise HTTPException(503, 'alignment_cards_unavailable')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        try:
+            cards = await run_in_threadpool(alignment_card_store.list, request.state.workspace_name, binding)
+            return {'cards': cards}
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'alignment_cards_unavailable') from None
+        except ValueError:
+            raise HTTPException(400, 'alignment_card_invalid') from None
+
+    @app.get('/api/v1/gateway-knowledge/recall')
+    async def external_knowledge_recall(
+        request: Request,
+        q: str,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        authorize(request)
+        if not isinstance(q, str) or not q.strip() or len(q) > 2048 or any(ord(c) < 32 or ord(c) == 127 for c in q):
+            raise HTTPException(400, 'gateway_knowledge_invalid_query')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        ws = request.state.workspace_name
+
+        def _recall_sync():
+            nodes, edges = [], []
+            if gateway_map_store is not None:
+                all_items = getattr(gateway_map_store, 'all_items', None)
+                if callable(all_items):
+                    recalled_items = all_items(ws, binding, limit=2000)
+                    if isinstance(recalled_items, tuple) and len(recalled_items) == 2:
+                        nodes, edges = recalled_items
+                else:
+                    page = gateway_map_store.page(ws, binding, 0, 100)
+                    nodes, edges = page.get('nodes', []), page.get('edges', [])
+            cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
+            from .alignment_memory import recall_prior
+            recalled = recall_prior(nodes, edges, cards, q)
+            return {
+                'schema': 'capstone-gateway-knowledge-recall/1',
+                'connection_id': binding['connection_id'],
+                'instance_id': binding['instance_id'],
+                **recalled,
+            }
+
+        try:
+            return await run_in_threadpool(_recall_sync)
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
+            raise HTTPException(503, 'gateway_knowledge_unavailable') from None
+
     if thread_service is not None:
         for route in list(app.routes):
             if getattr(route, 'path', '').startswith('/api/v1/grid-sources'):

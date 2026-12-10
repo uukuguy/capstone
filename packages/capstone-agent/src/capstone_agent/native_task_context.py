@@ -189,7 +189,7 @@ def checked_native_context(value):
         from .session_goal_plan import checked_goal_step
         checked_goal_step(value['goal_step'])
         fields.add('goal_step')
-    if (not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'materials', 'material_notices', 'resource_manifests', 'resource_origins', 'graph_work', 'systematic_diagnosis', 'tool_composition', 'llm_call_pool', 'deep_research', 'llm_selection', 'gateway_binding', 'mission_binding', 'mission_equipment', 'mission_review', 'work_mode', 'alignment_response'}
+    if (not isinstance(value, dict) or not fields <= set(value) or set(value) - fields - {'materials', 'material_notices', 'resource_manifests', 'resource_origins', 'graph_work', 'systematic_diagnosis', 'tool_composition', 'llm_call_pool', 'deep_research', 'llm_selection', 'gateway_binding', 'mission_binding', 'mission_equipment', 'mission_review', 'work_mode', 'alignment_response', 'app_context'}
             or type(value['records_truncated']) is not bool
             or not isinstance(value['selected_task_records'], list) or len(value['selected_task_records']) > 64):
         raise ValueError('native task context is invalid')
@@ -231,6 +231,10 @@ def checked_native_context(value):
         from .alignment_memory import checked_alignment_response
         if value.get('work_mode') != 'aligned' or checked_alignment_response(value['alignment_response']) != value['alignment_response']:
             raise ValueError('native alignment response is invalid')
+    if 'app_context' in value:
+        from .thread_input import checked_app_context
+        if checked_app_context(value['app_context']) != value['app_context']:
+            raise ValueError('native app_context is invalid')
     materials = value.get('materials', [])
     from .resource_manifest import checked_resource
     resources = value.get('resource_manifests', [])
@@ -463,6 +467,8 @@ def native_context_for(claim, binding):
         **({'work_mode': 'aligned'} if submission.get('work_mode') == 'aligned' else {}),
         **({'alignment_response': public_document(submission['alignment_response'])}
            if submission.get('work_mode') == 'aligned' and 'alignment_response' in submission else {}),
+        **({'app_context': public_document(submission['app_context'])}
+           if 'app_context' in submission else {}),
         **({'systematic_diagnosis': DIAGNOSIS_POLICY} if diagnosis == DIAGNOSIS_POLICY else {}),
         **({'tool_composition': COMPOSITION_POLICY} if composition else {}),
         **({'llm_call_pool': LLM_CALL_POOL_POLICY} if llm_pool else {}),

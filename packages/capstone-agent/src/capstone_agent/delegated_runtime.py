@@ -455,10 +455,39 @@ class DelegatedRuntime:
                 or service_bus_calls is not None
                 or child_service_bus_calls is not None
             )
+            gateway_call_trace = None
+            gateway_call_traces = None
+            if gateway_accessed and ('gateway_call_trace' in event or 'gateway_call_traces' in event):
+                from .thread_gateway_calls import checked_gateway_call_trace
+                if 'gateway_call_trace' in event:
+                    try:
+                        gateway_call_trace = checked_gateway_call_trace(event.get('gateway_call_trace'))
+                    except ValueError:
+                        gateway_call_trace = None
+                raw_list = event.get('gateway_call_traces')
+                if isinstance(raw_list, list):
+                    valid_list = []
+                    for item in raw_list[:64]:
+                        try:
+                            valid_list.append(checked_gateway_call_trace(item))
+                        except ValueError:
+                            continue
+                    if valid_list:
+                        gateway_call_traces = valid_list
+            action_proposal = None
+            if 'action_proposal' in event:
+                from .action_proposals import checked_action_proposal
+                try:
+                    action_proposal = checked_action_proposal(event.get('action_proposal'))
+                except ValueError:
+                    action_proposal = None
             self._emit(on_event, {'task_id': task_id, 'goal_id': goal['goal_id'],
                 'native_type': 'investigation_checkpoint' if investigation_checkpoint is not None else 'model_request_pool' if model_progress else 'llm_pool_call' if pool_progress else kind if isinstance(kind, str) else 'unknown',
                 **({'investigation_checkpoint': investigation_checkpoint} if investigation_checkpoint is not None else {}),
                 **({'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT} if gateway_accessed else {}),
+                **({'gateway_call_trace': gateway_call_trace} if gateway_call_trace is not None else {}),
+                **({'gateway_call_traces': gateway_call_traces} if gateway_call_traces is not None else {}),
+                **({'action_proposal': action_proposal} if action_proposal is not None else {}),
                 **({'model_request_pool':dict(model_request_pool)} if model_progress else {}),
                 **({'model_context_usage':dict(cast(Mapping, context_usage))} if context_progress else {}),
                 **({'runtime_phase': {key: cast(Mapping, runtime_phase)[key] for key in
