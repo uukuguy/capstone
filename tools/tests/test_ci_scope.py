@@ -950,3 +950,11 @@ def test_profile_relay_update_uses_native_chat_request_gate():
     ]
     assert classify_changes(paths) == 'native-chat-request'
     assert classify_changes(paths, target='main') == 'release'
+    catalog_paths = [
+        'configs/runtime/workbench-llm-profiles.json',
+        'deploy/intranet/README.md',
+        'packages/capstone-agent/tests/test_workbench_llm_profiles.py',
+        'packages/capstone-agent/tests/test_runtime.py',
+    ]
+    assert classify_changes(catalog_paths) == 'native-chat-request'
+    assert classify_changes(catalog_paths, target='main') == 'release'
