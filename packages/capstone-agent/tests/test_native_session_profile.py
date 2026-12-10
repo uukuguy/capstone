@@ -57,11 +57,11 @@ def test_native_recognizer_binds_each_attempt_model_selection(tmp_path, monkeypa
     monkeypatch.setattr(pi_intent, 'NativeConversationPiSessionBuilder', Builder)
     factory = native_hosted_worker.build_native_unscoped_recognizer(tmp_path, environment)
     registry = ProfileRegistry(environment=environment)
-    qwen = registry.freeze('intranet-qwen-flash-next-8013')
-    dsv4 = registry.freeze('intranet-dsv4-18804')
-    assert factory.for_attempt(SimpleNamespace(submission={'llm_selection': qwen})).identity.model == 'Qwen3.8-Flash-Next'
+    qwen = registry.freeze('intranet-qwen4-35b-a3b-8016')
+    glm = registry.freeze('intranet-glm53-8014')
+    assert factory.for_attempt(SimpleNamespace(submission={'llm_selection': qwen})).identity.model == 'Qwen4-35B-A3B'
     assert capabilities[-1] is None
-    assert factory.for_attempt(SimpleNamespace(submission={'llm_selection': dsv4})).identity.model == 'dsv4'
+    assert factory.for_attempt(SimpleNamespace(submission={'llm_selection': glm})).identity.model == 'glm53'
     assert capabilities[-1] is True
 
     environment.update(CAPSTONE_RECOGNITION_PROVIDER='openai',
@@ -69,7 +69,7 @@ def test_native_recognizer_binds_each_attempt_model_selection(tmp_path, monkeypa
         CAPSTONE_RECOGNITION_BASE_URL='http://127.0.0.1:19999/v1',
         CAPSTONE_RECOGNITION_API_KEY_ENV='RECOGNITION_TEST_KEY', RECOGNITION_TEST_KEY='test-only')
     override = native_hosted_worker.build_native_unscoped_recognizer(tmp_path, environment)
-    assert override.for_attempt(SimpleNamespace(submission={'llm_selection': dsv4})).identity.model == 'recognition-only'
+    assert override.for_attempt(SimpleNamespace(submission={'llm_selection': glm})).identity.model == 'recognition-only'
     assert capabilities[-1] is None
 
 

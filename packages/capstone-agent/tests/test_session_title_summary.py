@@ -83,7 +83,7 @@ def test_actual_request_uses_frozen_profile_without_tools(monkeypatch):
     import json
     from capstone_agent.session_title_summary import request_summary
     from capstone_agent.workbench_llm_profiles import ProfileRegistry
-    selection = ProfileRegistry(environment={}).freeze('intranet-dsv4-18804')
+    selection = ProfileRegistry(environment={}).freeze('intranet-qwen4-35b-a3b-8016')
     seen = []
     def handler(request):
         document = json.loads(request.content)
@@ -94,8 +94,9 @@ def test_actual_request_uses_frozen_profile_without_tools(monkeypatch):
     result = request_summary('比较三种运输方案的成本和时间', selection)
     assert result[:2] == ('运输方案比较', {'total_tokens': 20})
     assert len(result[2]) == 64
-    assert seen[0][0] == 'http://192.168.72.69:18804/v1/chat/completions'
-    assert seen[0][1]['model'] == 'dsv4'
+    assert seen[0][0] == 'http://192.168.72.69:8016/v1/chat/completions'
+    assert seen[0][1]['model'] == 'Qwen4-35B-A3B'
+    assert seen[0][1]['chat_template_kwargs'] == {'reasoning_effort': 'off'}
     assert seen[0][1]['max_tokens'] == 64
     assert 'tools' not in seen[0][1]
 

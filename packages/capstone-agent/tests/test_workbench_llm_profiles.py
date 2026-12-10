@@ -48,7 +48,7 @@ def test_model_context_is_selected_per_profile_and_frozen_by_revision():
     policy = registry.resolve(selected)['context_policy']
     assert policy['context_window_tokens'] == 1048576
     assert policy['context_window_tokens'] - policy['compaction_reserve_tokens'] == 983040
-    qwen = registry.resolve(registry.freeze('intranet-qwen-8011'))['context_policy']
+    qwen = registry.resolve(registry.freeze('intranet-qwen4-35b-a3b-8016'))['context_policy']
     assert qwen['context_window_tokens'] == 262144
     assert qwen['context_window_tokens'] - qwen['compaction_reserve_tokens'] == 229376
     public = registry.catalog()['profiles'][0]
@@ -75,20 +75,22 @@ def test_defaults_and_public_catalog_hide_credentials():
     assert 'private' not in str(public)
     assert 'base_url' not in str(public)
     intranet = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
-    assert intranet.catalog()['default_profile_id'] == 'intranet-dsv4-18804'
+    assert intranet.catalog()['default_profile_id'] == 'intranet-deepseek-v41-8015'
     selected = intranet.resolve(intranet.freeze())
-    assert selected['model'] == 'dsv4'
-    assert selected['base_url'] == 'http://192.168.72.69:18804/v1'
+    assert selected['model'] == 'deepseek-v41'
+    assert selected['base_url'] == 'http://192.168.72.69:8015/v1'
     assert selected['context_policy']['context_window_tokens'] == 1048576
-    explicit = intranet.freeze('intranet-qwen-flash-next-8013')
-    assert intranet.resolve(explicit)['model'] == 'Qwen3.8-Flash-Next'
+    explicit = intranet.freeze('intranet-qwen4-35b-a3b-8016')
+    assert intranet.resolve(explicit)['model'] == 'Qwen4-35B-A3B'
 
 
 def test_frozen_selection_rejects_changed_identity_and_unknown_profiles():
     registry = ProfileRegistry(environment={})
-    selected = registry.freeze('intranet-dsv4-18804')
-    assert registry.resolve(selected)['model'] == 'dsv4'
+    selected = registry.freeze('intranet-glm53-8014')
+    assert registry.resolve(selected)['model'] == 'glm53'
     assert registry.resolve(selected)['network'] == 'direct'
+    for retired in ('intranet-qwen-8011', 'intranet-dsv4-18804', 'intranet-qwen-flash-next-8013'):
+        assert retired not in registry.profiles
     with pytest.raises(ValueError):
         registry.resolve({**selected, 'model': 'other'})
     with pytest.raises(ValueError):
@@ -99,12 +101,12 @@ def test_frozen_selection_rejects_changed_identity_and_unknown_profiles():
 
 def test_public_submission_freezes_only_registered_identity():
     from capstone_agent.thread_input import validate_submission
-    payload = {'text': 'hello', 'input': {'kind': 'text', 'text': 'hello'}, 'llm_profile_id': 'intranet-dsv4-18804'}
+    payload = {'text': 'hello', 'input': {'kind': 'text', 'text': 'hello'}, 'llm_profile_id': 'intranet-deepseek-v41-8015'}
     result = validate_submission(payload, mode='capstone', objects=[])
-    assert result['llm_selection']['model'] == 'dsv4'
+    assert result['llm_selection']['model'] == 'deepseek-v41'
     assert set(result['llm_selection']) == {'profile_id', 'provider', 'model', 'profile_revision'}
-    payload['llm_profile_id'] = 'intranet-qwen-8011'
-    assert result['llm_selection']['model'] == 'dsv4'
+    payload['llm_profile_id'] = 'intranet-qwen4-35b-a3b-8016'
+    assert result['llm_selection']['model'] == 'deepseek-v41'
 
 
 def test_default_submission_freezes_before_deployment_preset_changes(monkeypatch):
@@ -113,7 +115,7 @@ def test_default_submission_freezes_before_deployment_preset_changes(monkeypatch
     monkeypatch.setenv('CAPSTONE_WORKBENCH_PRESET', 'local')
     submitted = validate_submission({'text': 'hello'}, mode='capstone', objects=[])
     monkeypatch.setenv('CAPSTONE_WORKBENCH_PRESET', 'intranet')
-    assert ProfileRegistry().default == 'intranet-dsv4-18804'
+    assert ProfileRegistry().default == 'intranet-deepseek-v41-8015'
     assert submitted['llm_selection']['profile_id'] == 'commercial-deepseek-flash'
     assert ProfileRegistry().resolve(submitted['llm_selection'])['model'] == 'deepseek-flash'
 
@@ -182,11 +184,11 @@ def test_title_and_display_metadata_do_not_change_execution_identity():
     assert before['title_request_revision'] != after['title_request_revision']
 
 
-@pytest.mark.parametrize('field,value', [('base_url', 'http://different.test/v1'), ('model', 'different-model'), ('credential_env', 'NEW_CREDENTIAL')])
+@pytest.mark.parametrize('field,value', [('base_url', 'http://different.test/v1'), ('model', 'different-model'), ('credential_env', 'NEW_CREDENTIAL'), ('request_options', {'chat_template_kwargs': {'reasoning_effort': 'high'}})])
 def test_execution_changes_still_invalidate_frozen_identity(field, value):
     registry = ProfileRegistry(environment={'NEW_CREDENTIAL': 'fixture-key'})
-    selected = registry.freeze('intranet-dsv4-18804')
-    registry.profiles['intranet-dsv4-18804'][field] = value
+    selected = registry.freeze('intranet-qwen4-35b-a3b-8016')
+    registry.profiles['intranet-qwen4-35b-a3b-8016'][field] = value
     with pytest.raises(ValueError, match='Frozen workbench LLM profile changed'):
         registry.resolve(selected)
 
@@ -209,16 +211,16 @@ def test_pre_split_execution_snapshot_remains_valid_for_unchanged_target():
 
 def test_registered_default_reasoning_capability_is_typed_and_revision_bound():
     registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
-    selected = registry.freeze()
+    selected = registry.freeze('intranet-glm53-8014')
     assert registry.resolve(selected)['reasoning'] is True
     registry.profiles[selected['profile_id']]['reasoning'] = False
-    assert registry.freeze()['profile_revision'] != selected['profile_revision']
+    assert registry.freeze('intranet-glm53-8014')['profile_revision'] != selected['profile_revision']
     with pytest.raises(ValueError, match='Frozen workbench'):
         registry.resolve(selected)
     for invalid in ('true', 1, None):
         registry.profiles[selected['profile_id']]['reasoning'] = invalid
         with pytest.raises(ValueError, match='reasoning'):
-            registry.freeze()
+            registry.freeze('intranet-glm53-8014')
 
 
 def test_thin_context_can_roll_back_a_single_profile_without_invalidating_selection():
@@ -229,14 +231,14 @@ def test_thin_context_can_roll_back_a_single_profile_without_invalidating_select
         '{"commercial-deepseek-flash":false}'})
     assert registry.resolve(selection)['id'] == 'commercial-deepseek-flash'
     assert registry.thin_context_enabled('commercial-deepseek-flash') is False
-    assert registry.thin_context_enabled('intranet-qwen-8011') is True
+    assert registry.thin_context_enabled('intranet-qwen4-35b-a3b-8016') is True
 
 
 def test_thin_context_can_enable_one_profile_with_a_disabled_default():
     registry = ProfileRegistry(environment={'CAPSTONE_THIN_CONTEXT_PROFILES':
         '{"commercial-deepseek-flash":true}'})
     assert registry.thin_context_enabled('commercial-deepseek-flash') is True
-    assert registry.thin_context_enabled('intranet-qwen-8011') is False
+    assert registry.thin_context_enabled('intranet-qwen4-35b-a3b-8016') is False
 
 
 @pytest.mark.parametrize('overrides', ['[]', 'broken', '{"missing":true}', '{"commercial-deepseek-flash":"1"}'])
@@ -310,3 +312,70 @@ def test_intranet_qwen4_35b_a3b_18085_profile_resolves_with_256k_window():
     assert profile['context_policy']['max_output_tokens'] == 32768
     assert profile['context_policy']['compaction_reserve_tokens'] == 32768
     assert profile['context_policy']['compaction_keep_recent_tokens'] == 20000
+
+
+def test_intranet_qwen4_35b_a3b_8016_resolves_and_injects_request_options(tmp_path):
+    import json
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from types import SimpleNamespace
+    import httpx
+    from capstone_agent.general_pi_relay import ProviderRelay
+    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+
+    registry = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+    profile = registry.resolve(registry.freeze('intranet-qwen4-35b-a3b-8016'))
+    assert profile['base_url'] == 'http://192.168.72.69:8016/v1'
+    assert profile['model'] == 'Qwen4-35B-A3B'
+    assert profile['icon'] == 'server'
+    assert profile['request_options'] == {'chat_template_kwargs': {'reasoning_effort': 'off'}}
+    assert profile['title_request_options'] == {'chat_template_kwargs': {'reasoning_effort': 'off'}}
+    assert profile['context_policy']['context_window_tokens'] == 262144
+    assert 'request_options' not in str(registry.catalog())
+
+    for bad_opts in ([], {}, {'model': 'override'}, {'messages': []}, {'': 'empty'}):
+        bad_reg = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
+        bad_reg.profiles['intranet-qwen4-35b-a3b-8016']['request_options'] = bad_opts
+        with pytest.raises(ValueError, match='request options'):
+            bad_reg.freeze('intranet-qwen4-35b-a3b-8016')
+
+    seen = []
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"choices":[]}')
+    upstream = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+    relay = ProviderRelay()
+    relay.register('task-8016', 'grant-8016', time.monotonic() + 10)
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=lambda *_: ('unused', {}))
+    server = make_server(
+        host, control_token='control', address=('127.0.0.1', 0),
+        runner=SimpleNamespace(relay=relay, model='old', task_llm_profiles={'task-8016': {
+            **profile, 'base_url': f'http://127.0.0.1:{upstream.server_port}'}}),
+        upstream='http://127.0.0.1:1', provider_key='wrong-key',
+    )
+    for item in (server, upstream):
+        threading.Thread(target=item.serve_forever, daemon=True).start()
+    try:
+        response = httpx.post(
+            f'http://127.0.0.1:{server.server_port}/provider/task-8016/chat/completions',
+            json={'model': 'Qwen4-35B-A3B', 'messages': [{'role': 'user', 'content': 'hi'}]},
+            headers={'Authorization': 'Bearer grant-8016'}, timeout=5, trust_env=False,
+        )
+        assert response.status_code == 200
+        assert seen == [{
+            'model': 'Qwen4-35B-A3B',
+            'messages': [{'role': 'user', 'content': 'hi'}],
+            'chat_template_kwargs': {'reasoning_effort': 'off'},
+        }]
+    finally:
+        relay.revoke('task-8016')
+        for item in (server, upstream):
+            item.shutdown()
+            item.server_close()

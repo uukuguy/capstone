@@ -10,7 +10,7 @@ from test_thread_postgres import _snapshot
 
 def test_intranet_history_is_never_sent_to_commercial_fallback():
     registry = ProfileRegistry(environment={'DEEPSEEK_API_KEY': 'fixture'})
-    selected = registry.freeze('intranet-dsv4-18804')
+    selected = registry.freeze('intranet-deepseek-v41-8015')
     with pytest.raises(ValueError):
         maintenance_selection({'llm_selection': selected}, registry, 'commercial-deepseek-flash')
     assert maintenance_selection({}, registry, 'commercial-deepseek-flash')['profile_id'] == 'commercial-deepseek-flash'

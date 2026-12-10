@@ -4057,6 +4057,10 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 if selected and selected.get('request_policy') == 'llama-server':
                     from .general_pi_relay import llama_chat_request
                     document = llama_chat_request(document, selected['context_policy']['max_output_tokens'])
+                request_options = selected.get('request_options') if selected else None
+                if isinstance(request_options, dict) and request_options:
+                    document = {**document, **request_options}
+                if (selected and selected.get('request_policy') == 'llama-server') or (isinstance(request_options, dict) and request_options):
                     body = json.dumps(document, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                 target = urlsplit(selected_upstream)
                 if target.hostname is None or target.scheme not in {'http', 'https'}:

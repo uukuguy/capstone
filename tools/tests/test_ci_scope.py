@@ -927,3 +927,26 @@ def test_external_platform_gate_routes_cleanly_and_fails_closed():
     assert classify_changes(paths, release=True) == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'external-platform'
     assert classify_changes([*paths, 'packages/grid-simulator/pyproject.toml']) != 'external-platform'
+
+
+def test_profile_relay_update_uses_native_chat_request_gate():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = [
+        'configs/runtime/workbench-llm-profiles.json',
+        'deploy/intranet/README.md',
+        'packages/capstone-agent/src/capstone_agent/workbench_llm_profiles.py',
+        'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
+        'packages/capstone-agent/src/capstone_agent/session_title_summary.py',
+        'packages/capstone-agent/tests/test_workbench_llm_profiles.py',
+        'packages/capstone-agent/tests/test_general_pi_server.py',
+        'packages/capstone-agent/tests/test_native_session_profile.py',
+        'packages/capstone-agent/tests/test_runtime.py',
+        'packages/capstone-agent/tests/test_session_title_maintenance.py',
+        'packages/capstone-agent/tests/test_session_title_summary.py',
+        'tools/ci_scope.py',
+        'tools/tests/test_ci_scope.py',
+        '.github/workflows/verify.yml',
+    ]
+    assert classify_changes(paths) == 'native-chat-request'
+    assert classify_changes(paths, target='main') == 'release'
