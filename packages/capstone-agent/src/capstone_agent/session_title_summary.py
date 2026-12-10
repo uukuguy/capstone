@@ -24,7 +24,7 @@ def request_summary(instruction, selection):
     from .workbench_llm_profiles import ProfileRegistry
     profile = ProfileRegistry().resolve(dict(selection))
     options = profile.get('title_request_options', {})
-    if options not in ({}, {'thinking': {'type': 'disabled'}}):
+    if options not in ({}, {'thinking': {'type': 'disabled'}}, {'chat_template_kwargs': {'reasoning_effort': 'off'}}):
         raise ValueError('Invalid title request options')
     async def fetch():
         async with httpx.AsyncClient(timeout=4, trust_env=False, follow_redirects=False) as client:

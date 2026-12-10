@@ -283,9 +283,22 @@ jobs:
       - name: Verify native chat requests
         if: steps.scope.outputs.gate == 'native-chat-request'
         timeout-minutes: 5
+        env:
+          PYTHONPATH: .
         run: |
-          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_native_session_profile.py -k native_intent_policy
-          uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_general_pi_relay.py packages/capstone-agent/tests/test_workbench_llm_profiles.py packages/capstone-agent/tests/test_relay_backpressure.py
+          uv run --project packages/pandapower-application pyright \
+            packages/capstone-agent/src/capstone_agent/workbench_llm_profiles.py \
+            packages/capstone-agent/src/capstone_agent/general_pi_server.py \
+            packages/capstone-agent/src/capstone_agent/session_title_summary.py
+          uv run --project packages/capstone-agent pytest -q \
+            packages/capstone-agent/tests/test_native_session_profile.py \
+            packages/capstone-agent/tests/test_general_pi_relay.py \
+            packages/capstone-agent/tests/test_workbench_llm_profiles.py \
+            packages/capstone-agent/tests/test_relay_backpressure.py \
+            packages/capstone-agent/tests/test_runtime.py \
+            packages/capstone-agent/tests/test_session_title_maintenance.py \
+            packages/capstone-agent/tests/test_session_title_summary.py \
+            tools/tests/test_ci_scope.py
           uv run --project packages/capstone-agent pytest -q packages/capstone-agent/tests/test_general_pi_server.py -k "selected_work_publication and not False-None-1.20.0"
       - name: Set up execution lifecycle owner dependencies
         if: steps.scope.outputs.gate == 'execution-lifecycle'
@@ -293,7 +306,7 @@ jobs:
           uv sync --project packages/capability-agent-kernel
           uv sync --project packages/pandapower-domain-pack
       - run: make install-pi
-        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'docs' && steps.scope.outputs.gate != 'backend-extension-install' && steps.scope.outputs.gate != 'failure-delivery'
+        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'docs' && steps.scope.outputs.gate != 'backend-extension-install' && steps.scope.outputs.gate != 'failure-delivery' && steps.scope.outputs.gate != 'native-chat-request'
       - name: Exercise request capture with installed Pi
         if: steps.scope.outputs.gate == 'research-resource-packaging'
         run: node --test packages/capstone-agent/tests/fixtures/thinking-stream.test.mjs
@@ -315,7 +328,7 @@ jobs:
           npm run check --prefix packages/capstone-app
           npm test --prefix packages/capstone-app -- src/instructionContext.test.ts
       - name: Check managed runtime
-        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'aligned-work-mode' && steps.scope.outputs.gate != 'failure-delivery' && steps.scope.outputs.gate != 'external-platform'
+        if: steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'aligned-work-mode' && steps.scope.outputs.gate != 'failure-delivery' && steps.scope.outputs.gate != 'external-platform' && steps.scope.outputs.gate != 'native-chat-request'
         run: make doctor
       - name: Verify local development entry points
         if: steps.scope.outputs.gate == 'local-dev'

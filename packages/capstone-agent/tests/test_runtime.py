@@ -12,11 +12,11 @@ def test_workbench_compatible_profile_resolves_without_commercial_credentials():
     root = Path(__file__).resolve().parents[3]
     environment = {"CAPSTONE_RUNTIME_PROFILE": "capstone-workbench-v1",
         "CAPSTONE_WORKBENCH_PRESET": "intranet", "CAPSTONE_PUBLIC_PROVIDER": "openai-compatible",
-        "CAPSTONE_PUBLIC_MODEL": "Qwen3.8-Flash-Next"}
+        "CAPSTONE_PUBLIC_MODEL": "Qwen4-35B-A3B"}
     resolved = resolve_harness_llm(root, environment)
     assert resolved.config.provider == "openai"
-    assert resolved.config.model == "dsv4"
-    assert resolved.config.base_url == "http://192.168.72.69:18804/v1"
+    assert resolved.config.model == "deepseek-v41"
+    assert resolved.config.base_url == "http://192.168.72.69:8015/v1"
     assert resolved.config.compatibility_profile == "openai-completions"
 
 
@@ -25,10 +25,10 @@ def test_workbench_resolution_uses_frozen_attempt_selection_instead_of_default()
     root = Path(__file__).resolve().parents[3]
     environment = {"CAPSTONE_RUNTIME_PROFILE": "capstone-workbench-v1",
         "CAPSTONE_WORKBENCH_PRESET": "intranet", "CAPSTONE_PUBLIC_PROVIDER": "openai-compatible"}
-    selection = ProfileRegistry(environment=environment).freeze('intranet-qwen-flash-next-8013')
+    selection = ProfileRegistry(environment=environment).freeze('intranet-qwen4-35b-a3b-8016')
     resolved = resolve_harness_llm(root, environment, workbench_selection=selection)
-    assert resolved.config.model == 'Qwen3.8-Flash-Next'
-    assert resolved.config.base_url == 'http://192.168.72.69:8013/v1'
+    assert resolved.config.model == 'Qwen4-35B-A3B'
+    assert resolved.config.base_url == 'http://192.168.72.69:8016/v1'
 
 
 def test_harness_provider_resolution_classifies_configuration_without_raw_details(tmp_path: Path) -> None:

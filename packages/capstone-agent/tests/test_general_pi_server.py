@@ -298,7 +298,7 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
         native['policy']['allowed_tools'].extend(CATALOG)
     from capstone_agent.workbench_llm_profiles import ProfileRegistry
     registry = ProfileRegistry(environment={})
-    native['llm_selection'] = registry.freeze('intranet-dsv4-18804')
+    native['llm_selection'] = registry.freeze('intranet-glm53-8014')
     if choice is not None:
         native['deep_research'] = choice
     if experimental_llm_pool and choice is False:
@@ -326,17 +326,17 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
     class Captured(Exception):
         pass
     def launch(**kwargs):
-        assert kwargs['model'] == 'dsv4'
+        assert kwargs['model'] == 'glm53'
         assert kwargs['model_reasoning'] is True
-        assert kwargs['context_policy']['context_window_tokens'] == 1048576
+        assert kwargs['context_policy']['context_window_tokens'] == 300000
         capacity_guidance = next(item['content'] for item in kwargs['sdk_config']['contextFiles']
                                  if item['path'] == 'effective-runtime-capacity')
-        assert 'model_context_tokens=1048576 tokens' in capacity_guidance
+        assert 'model_context_tokens=300000 tokens' in capacity_guidance
         assert 'mcp_call_count=0 means no total-call ceiling' in capacity_guidance
         assert '.runtime-capacity.json' in capacity_guidance
         assert 'deadline_at_ms=' not in capacity_guidance
         assert kwargs['sdk_config']['context']['execution_state']['deadline_at_ms'] == kwargs['sdk_config']['deadlineAt']
-        assert runner.task_llm_profiles[task]['base_url'] == 'http://192.168.72.69:18804/v1'
+        assert runner.task_llm_profiles[task]['base_url'] == 'http://192.168.72.69:8014/v1'
         captured.append(json.loads(json.dumps(kwargs['sdk_config'])))
         if resource_protocol:
             import subprocess

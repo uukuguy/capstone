@@ -53,6 +53,18 @@ class ProfileRegistry:
                 p['request_policy'] != 'llama-server' or p['provider'] != 'openai-compatible'
                 or 'context_policy' not in p):
             raise ValueError('Invalid workbench request policy')
+        if 'request_options' in p:
+            req_opts = p['request_options']
+            reserved = {'model', 'messages', 'stream', 'tools', 'tool_choice', 'max_tokens', 'max_completion_tokens', 'api_key', 'base_url'}
+            if (not isinstance(req_opts, dict) or not req_opts
+                    or any(not isinstance(k, str) or not k or k in reserved for k in req_opts)):
+                raise ValueError('Invalid workbench request options')
+            try:
+                encoded_opts = json.dumps(req_opts, ensure_ascii=False, allow_nan=False).encode('utf-8')
+            except (TypeError, ValueError):
+                raise ValueError('Invalid workbench request options') from None
+            if len(encoded_opts) > 2048:
+                raise ValueError('Invalid workbench request options')
         options = p.get('title_request_options', {})
         model = p.get('model') or self.environment.get(p.get('model_env', ''), '')
         url = p.get('base_url') or self.environment.get(p.get('base_url_env', ''), '')

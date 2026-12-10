@@ -1562,12 +1562,15 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         for name in ('capacity_contract', 'general_pi_relay', 'general_pi_server', 'workbench_llm_profiles')}
     native_chat_paths = native_chat_sources | {
         f'packages/capstone-agent/tests/test_{name}.py'
-        for name in ('general_pi_relay', 'general_pi_server', 'workbench_llm_profiles', 'relay_backpressure')}
+        for name in ('general_pi_relay', 'general_pi_server', 'workbench_llm_profiles', 'relay_backpressure',
+                     'native_session_profile', 'runtime', 'session_title_maintenance', 'session_title_summary')} | {
+        source + 'session_title_summary.py', 'deploy/intranet/README.md', 'tools/tests/test_ci_scope.py'}
     policy_snapshot = {source + 'native_hosted_worker.py', agent + 'tests/test_native_session_profile.py'}
     if policy_snapshot <= set(paths) and all(
             path in policy_snapshot or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
             or _control_path(path) for path in paths):
         return 'native-chat-request'
+    profile_relay_anchors = {'configs/runtime/workbench-llm-profiles.json', source + 'workbench_llm_profiles.py', source + 'general_pi_server.py'}
     endpoint_anchors = {
         'packages/capstone-agent/src/capstone_agent/general_pi_relay.py',
         'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
@@ -1575,7 +1578,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     }
     relay_request_anchors = {source + 'general_pi_server.py', agent + 'tests/test_general_pi_relay.py'}
     relay_lease_anchors = {source + 'general_pi_relay.py', agent + 'tests/test_general_pi_relay.py'}
-    if any(anchors.issubset(paths) for anchors in (native_chat_sources, endpoint_anchors, relay_request_anchors, relay_lease_anchors)) and all(
+    if any(anchors.issubset(paths) for anchors in (native_chat_sources, profile_relay_anchors, endpoint_anchors, relay_request_anchors, relay_lease_anchors)) and all(
             path in native_chat_paths or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
             or _control_path(path) for path in paths):
         return 'native-chat-request'
