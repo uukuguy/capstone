@@ -1,9 +1,11 @@
 """Grant published Domain Pack tools to the general executor.
 
-The application catalog is the configuration of which packs exist. A pack is
-mounted only when one of its families still has an available model. An open
-model further limits the grant to that context's enabled profiles. The grant
-names packs. It does not name tools, models, or endpoints.
+The application catalog is the configuration of which packs exist. A model-backed
+pack is mounted only when one of its families still has an available model. A
+model-free pack (``requires_model: false``) does not require a model entry and
+optionally validates against ``available_families`` when provided. An open model
+further limits the grant to that context's enabled profiles. The grant names
+packs. It does not name tools, models, or endpoints.
 """
 
 from __future__ import annotations
@@ -47,6 +49,11 @@ def domain_tool_grant(catalog, model_context=None) -> dict | None:
         family = model.get('implementation_family')
         if isinstance(family, str) and family.strip():
             families.add(family)
+    raw_available = catalog.get('available_families')
+    configured_available = (
+        {item.strip() for item in raw_available if isinstance(item, str) and item.strip()}
+        if isinstance(raw_available, (list, tuple)) else None
+    )
     enabled = None
     if model_context is not None:
         enabled = set()
@@ -66,13 +73,19 @@ def domain_tool_grant(catalog, model_context=None) -> dict | None:
             continue
         profile_id, version = profile.get('profile_id'), profile.get('profile_version')
         published = profile.get('implementation_families')
+        requires_model = profile.get('requires_model', True)
         if (not isinstance(profile_id, str) or not isinstance(version, str)
-                or not isinstance(published, list)):
+                or not isinstance(published, list) or not isinstance(requires_model, bool)):
             continue
         if enabled is not None and (profile_id, version) not in enabled:
             continue
         for family in published:
-            if not isinstance(family, str) or family not in families:
+            if not isinstance(family, str) or not family.strip():
+                continue
+            if requires_model:
+                if family not in families:
+                    continue
+            elif configured_available is not None and family not in configured_available:
                 continue
             identity = (profile_id, version, family)
             if identity in seen or len(selected) >= 32:

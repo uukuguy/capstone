@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 import secrets
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
 from .continuation_resources import TERMINAL_ARTIFACT_STATUSES as _TERMINAL_ARTIFACT_STATUSES
 from .thread_protocol import EventEnvelope
@@ -346,6 +346,21 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
         **({'_resource_manifests': resources} if resources else {})}, None
 
 
+def read_material_content(service, objects, thread_id: str, material_id: str) -> tuple[bytes, dict]:
+    if not isinstance(material_id, str) or not re.fullmatch(r'material_[a-f0-9]{32}', material_id):
+        raise ValueError('invalid material identity')
+    service.snapshot(thread_id)
+    item = _active(service, thread_id).get(material_id)
+    if item is None:
+        raise KeyError('material not found')
+    data = objects.get(_key(thread_id, item), limits.inline_material_bytes)
+    if data is None:
+        raise KeyError('material content unavailable')
+    if sha256(data).hexdigest() != item['sha256']:
+        raise RuntimeError('material integrity check failed')
+    return data, item
+
+
 def register_material_routes(app, *, service, objects, authorize):
     @app.get('/api/v1/threads/{thread_id}/materials')
     def list_materials(thread_id: str, request: Request):
@@ -354,6 +369,33 @@ def register_material_routes(app, *, service, objects, authorize):
             return material_page(service, thread_id)
         except ThreadNotFound:
             raise HTTPException(404, 'thread not found') from None
+
+    @app.get('/api/v1/threads/{thread_id}/materials/{material_id}/content')
+    async def read_content(thread_id: str, material_id: str, request: Request):
+        authorize(request)
+        if objects is None:
+            raise HTTPException(503, 'material storage is unavailable')
+        from starlette.concurrency import run_in_threadpool
+        try:
+            data, item = await run_in_threadpool(read_material_content, service, objects, thread_id, material_id)
+        except (ThreadNotFound, KeyError):
+            raise HTTPException(404, 'material not found') from None
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        except RuntimeError as error:
+            raise HTTPException(500, str(error)) from None
+        media_type = str(item.get('media_type') or 'text/plain')
+        if 'charset=' not in media_type.lower():
+            media_type = f'{media_type}; charset=utf-8'
+        return Response(
+            content=data,
+            media_type=media_type,
+            headers={
+                'X-Capstone-SHA256': str(item['sha256']),
+                'X-Capstone-Size-Bytes': str(len(data)),
+                'Cache-Control': 'no-store',
+            },
+        )
 
     @app.post('/api/v1/threads/{thread_id}/materials', status_code=201)
     async def upload(thread_id: str, request: Request, filename: str):

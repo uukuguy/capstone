@@ -93,6 +93,82 @@ def test_domain_tool_route_follows_the_worker_pack_and_rejects_other_packs():
         assert client.get('/domain-tools/catalog', headers=auth, params={'profile_id': 'x', 'profile_version': '1'}).status_code == 404
 
 
+def test_wake_app_accepts_external_implementation_family_and_thread_context() -> None:
+    import pytest
+
+    captured_invocations: list[dict] = []
+
+    class ExternalPack:
+        def catalog(self, profile_id, profile_version):
+            if (profile_id, profile_version) != ('ext-pack', '0.1.0'):
+                raise KeyError(profile_id)
+            return {
+                'schema': 'capstone-domain-tool-catalog/1',
+                'profile_id': 'ext-pack',
+                'profile_version': '0.1.0',
+                'implementation_family': 'external_pack',
+                'tools': {'ext_run': {'description': 'Run external check', 'inputSchema': {'type': 'object', 'properties': {}, 'required': []}}},
+                'tool_hashes': {'ext_run': 'a' * 64},
+            }
+
+        def invoke(self, body):
+            captured_invocations.append(body)
+            return {'ok': True, 'result': {'echo_context': body.get('thread_context')}}
+
+    for bad_family in ('BadName', 'has space', 'a/b', '1bad', ''):
+        with pytest.raises(ValueError, match='worker runtime identity is invalid'):
+            create_wake_app(threading.Event(), 'operator-secret', implementation_family=bad_family)
+
+    with pytest.raises(ValueError, match='worker runtime identity is invalid'):
+        create_wake_app(
+            threading.Event(),
+            'operator-secret',
+            implementation_family='external_pack',
+            allowed_families={'pandapower'},
+        )
+
+    app = create_wake_app(
+        threading.Event(),
+        'operator-secret',
+        implementation_family='external_pack',
+        domain_tools=ExternalPack(),
+    )
+    auth = {'Authorization': f"Bearer {wake_token('operator-secret')}"}
+    with TestClient(app) as client:
+        assert client.get('/health').json()['implementation_family'] == 'external_pack'
+        cat = client.get('/domain-tools/catalog', headers=auth, params={'profile_id': 'ext-pack', 'profile_version': '0.1.0'})
+        assert cat.status_code == 200
+        assert 'ext_run' in cat.json()['tools']
+        res = client.post(
+            '/domain-tools/invoke',
+            headers=auth,
+            json={
+                'task_id': 'pi-1',
+                'call_id': 'call-1',
+                'name': 'ext_run',
+                'arguments': {},
+                'thread_context': {'thread_id': 'thr_ext_1', 'workspace_name': 'enterprise'},
+            },
+        )
+        assert res.status_code == 200
+        assert res.json()['result']['echo_context'] == {'thread_id': 'thr_ext_1', 'workspace_name': 'enterprise'}
+        # Reject invalid thread_context shapes
+        for bad_tc in ({}, 'thr_1', {'thread_id': ''}, {'unknown_key': 'x'}):
+            bad_res = client.post(
+                '/domain-tools/invoke',
+                headers=auth,
+                json={
+                    'task_id': 'pi-1',
+                    'call_id': 'call-2',
+                    'name': 'ext_run',
+                    'arguments': {},
+                    'thread_context': bad_tc,
+                },
+            )
+            assert bad_res.status_code == 422
+    assert captured_invocations[-1]['thread_context'] == {'thread_id': 'thr_ext_1', 'workspace_name': 'enterprise'}
+
+
 def test_wake_cannot_report_ready_when_a_scheduler_has_stopped():
     wake = threading.Event()
     with TestClient(create_wake_app(wake, 'operator-secret', health_check=lambda: False)) as client:

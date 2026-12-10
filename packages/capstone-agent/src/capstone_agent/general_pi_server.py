@@ -7,6 +7,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import asyncio
 from concurrent.futures import CancelledError
+import errno
 import json
 import logging
 import re
@@ -16,6 +17,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 from tempfile import NamedTemporaryFile
 import threading
@@ -32,6 +34,107 @@ from .general_pi_storage import GeneralPiStorage, request_hash
 from .general_pi_relay import ProviderRelay, forward_provider
 from .bounded_http_loop import run_http
 from .application_capacity import limits, initialize_capacity, current_capacity, CapacityExceeded, observe_capacity, require_capacity
+
+
+_ZERO_COPY_DOMAIN_GUIDANCE = (
+    ' When a published Domain Pack tool accepts a workspace file path (workspace_path),'
+    ' materialize large or paged gateway query results into out/<name>-<id>/data.csv'
+    ' (or reuse saved .observations/*.json) via agent_tools_execute'
+    ' (paged_table, table, or awaitJob) and pass that relative workspace path'
+    ' instead of copying raw rows into inline JSON tool arguments.'
+)
+_DOMAIN_FILE_ALLOWED_ROOTS = frozenset({'out', '.observations'})
+_DOMAIN_FILE_CONTENT_TYPES = {
+    '.csv': 'text/csv; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
+    '.md': 'text/markdown; charset=utf-8',
+}
+
+
+def _read_domain_workspace_file(workspace: Path, raw_path: str, max_bytes: int) -> tuple[bytes, str, str]:
+    """Read one bounded file strictly from <workspace>/(out|.observations) without following symlinks."""
+    if (not isinstance(raw_path, str) or not raw_path or len(raw_path) > 512
+            or raw_path.startswith('/') or '\\' in raw_path
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_path)):
+        raise ValueError('invalid_path')
+    segments = raw_path.split('/')
+    if len(segments) < 2 or any(part in {'', '.', '..'} for part in segments):
+        raise ValueError('invalid_path')
+    if segments[0] not in _DOMAIN_FILE_ALLOWED_ROOTS:
+        raise PermissionError('path_not_allowed')
+
+    workspace_real = workspace.resolve(strict=True)
+    dir_flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    file_flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+    opened_dirs: list[int] = []
+    file_fd: int | None = None
+    try:
+        try:
+            current_fd = os.open(str(workspace_real), dir_flags)
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise PermissionError('symlink_not_allowed') from None
+            raise FileNotFoundError('file_not_found') from None
+        opened_dirs.append(current_fd)
+        for directory in segments[:-1]:
+            try:
+                next_fd = os.open(directory, dir_flags, dir_fd=current_fd)
+            except OSError as error:
+                if error.errno == errno.ELOOP:
+                    raise PermissionError('symlink_not_allowed') from None
+                if error.errno == errno.ENOTDIR:
+                    is_symlink = False
+                    try:
+                        is_symlink = stat.S_ISLNK(os.lstat(directory, dir_fd=current_fd).st_mode)
+                    except OSError:
+                        is_symlink = False
+                    if is_symlink:
+                        raise PermissionError('symlink_not_allowed') from None
+                    raise FileNotFoundError('file_not_found') from None
+                if error.errno == errno.ENOENT:
+                    raise FileNotFoundError('file_not_found') from None
+                if error.errno in {errno.EACCES, errno.EPERM}:
+                    raise PermissionError('path_not_allowed') from None
+                raise
+            opened_dirs.append(next_fd)
+            current_fd = next_fd
+        try:
+            file_fd = os.open(segments[-1], file_flags, dir_fd=current_fd)
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise PermissionError('symlink_not_allowed') from None
+            if error.errno in {errno.ENOENT, errno.ENOTDIR}:
+                raise FileNotFoundError('file_not_found') from None
+            if error.errno in {errno.EACCES, errno.EPERM}:
+                raise PermissionError('path_not_allowed') from None
+            raise
+    finally:
+        for fd in reversed(opened_dirs):
+            os.close(fd)
+
+    try:
+        st = os.fstat(file_fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError('path_not_allowed')
+        allowed_root = os.path.realpath(str(workspace_real / segments[0]))
+        resolved_target = os.path.realpath(str(workspace_real.joinpath(*segments)))
+        if os.path.commonpath([allowed_root, resolved_target]) != allowed_root or resolved_target == allowed_root:
+            raise PermissionError('symlink_not_allowed')
+        if st.st_size > max_bytes:
+            raise OverflowError('file_too_large')
+        with os.fdopen(file_fd, 'rb') as stream:
+            file_fd = None
+            data = stream.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise OverflowError('file_too_large')
+    finally:
+        if file_fd is not None:
+            os.close(file_fd)
+
+    suffix = Path(segments[-1]).suffix.lower()
+    content_type = _DOMAIN_FILE_CONTENT_TYPES.get(suffix, 'application/octet-stream')
+    return data, sha256(data).hexdigest(), content_type
 
 
 PAGED_TABLE_GUIDANCE = (
@@ -105,6 +208,17 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
     return result['prior_text'], result['snapshot']
+
+
+def _task_thread_context(request: Any) -> dict[str, str]:
+    context: dict[str, str] = {}
+    if request.business_context is not None:
+        workspace_id = request.business_context.to_document().get('workspace_id')
+        if isinstance(workspace_id, str) and workspace_id.strip():
+            context['thread_id'] = workspace_id.strip()
+    if isinstance(request.managed_workspace, str) and request.managed_workspace.strip():
+        context['workspace_name'] = request.managed_workspace.strip()
+    return context
 
 
 def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any) -> None:
@@ -238,17 +352,15 @@ def _thin_gateway_guide(context_files: list[dict[str, Any]]) -> str:
         'the operation is unknown. Load selected inactive tools to obtain their exact schemas '
         'before a direct call. Use the published usage and returned status to resolve prerequisites. '
         'When multiple independent gateway calls have complete arguments or a multi-hop lookup '
-        'chains deterministic returned IDs/keys, load agent_tools_execute (found via '
-        'agent_runtime_tools) to compose them in one turn rather than issuing serial model turns. '
+        'chains deterministic returned IDs/keys, use agent_tools_execute directly '
+        'to compose them in one turn rather than issuing serial model turns. '
         'Use bounded reads and reuse saved observations for analysis and reports. Preserve source '
         'identity, coverage, units and gaps. A view definition and query result have different scopes. '
         'Use returned references and cursors unchanged with their originating operation and arguments. '
         f'{PAGED_TABLE_GUIDANCE}'
-        'Wait for background jobs with the published delay or prefer short sync waits when supported; '
-        'for many independent queries or multi-hop lookups with returned keys/IDs, compose via '
-        'agent_tools_execute rather than serial model turns. Preserve unknown outcomes and reconcile '
-        'the original call before retrying. If a dependency fails, keep independent work and '
-        'available results. The current grant and contract govern every call.'
+        'For jobs, follow the published next action, state and polling delay. Preserve unknown outcomes '
+        'and reconcile the original call before retrying. If a dependency fails, keep independent '
+        'work and available results. The current grant and contract govern every call.'
     ]
     for extra in context_files:
         if extra['path'] in {'registered-data-gateway-guidance', 'registered-data-gateway-provider-guidance'}:
@@ -516,6 +628,10 @@ class GeneralPiHost:
             getattr(run_task, 'gateway_publication', {'available': False, 'reason': 'not_configured'}))
         if getattr(run_task, 'gateway_registry', None) is not None:
             self.capability['gateway_connections'] = True
+            self.capability['readonly_invoke_supported'] = True
+            self.capability['tool_inspect_supported'] = True
+            self.capability['retrieval_plan_supported'] = True
+            self.capability['data_profile_supported'] = True
         from .native_task_context import research_policy_capabilities
         self.capability['research_policy_profiles'] = research_policy_capabilities()
         self._max_tasks, self._max_records = max_tasks, max_records
@@ -1419,24 +1535,68 @@ class GeneralPiHost:
                     and isinstance(payload.get('tool_name'), str)):
                 result = event.get('result', {})
                 details = result.get('details', {}) if isinstance(result, dict) else {}
-                if admitted_gateway_tool(payload['tool_name']) and payload.get('is_error') is not True:
-                    # Verification is mandatory even when the observation capture
-                    # budget is full. Only the optional display projection can fail
-                    # open; a forged gateway receipt must still stop execution.
-                    arguments = self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result,
-                        include_arguments=True)
-                    source_view = _electrical_view_from_verified_result(result, arguments)
-                    if source_view is None:
-                        from .grid_source_topology import source_view_from_gateway_result
-                        source_view = source_view_from_gateway_result(result, arguments)
-                    payload = {
-                        **payload,
-                        **({'source_view': source_view} if source_view is not None else {}),
-                        'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
-                    }
+                gateway_obj = getattr(self._run, 'task_gateways', {}).get(request.task_id, getattr(self._run, 'gateway', None))
+                binding_meta = (request.native_context or {}).get('gateway_binding')
+                conn_id = binding_meta.get('connection_id') if isinstance(binding_meta, dict) else None
+                inst_id = binding_meta.get('instance_id') if isinstance(binding_meta, dict) else None
+                if admitted_gateway_tool(payload['tool_name']):
+                    extra_trace = None
+                    if payload.get('is_error') is not True:
+                        # Verification is mandatory even when the observation capture
+                        # budget is full. Only the optional display projection can fail
+                        # open; a forged gateway receipt must still stop execution.
+                        arguments = self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result,
+                            include_arguments=True)
+                        source_view = _electrical_view_from_verified_result(result, arguments)
+                        if source_view is None:
+                            from .grid_source_topology import source_view_from_gateway_result
+                            source_view = source_view_from_gateway_result(result, arguments)
+                    else:
+                        source_view = None
+                    trace_fn = getattr(gateway_obj, 'verified_call_trace', None)
+                    if callable(trace_fn) and isinstance(payload.get('tool_call_id'), str):
+                        extra_trace = trace_fn(request.task_id, payload['tool_call_id'])
+                        if isinstance(extra_trace, dict):
+                            extra_trace = {
+                                **extra_trace,
+                                **({'connection_id': conn_id} if conn_id else {}),
+                                **({'instance_id': inst_id} if inst_id else {}),
+                            }
+                    if payload.get('is_error') is not True or extra_trace is not None:
+                        payload = {
+                            **payload,
+                            **({'source_view': source_view} if source_view is not None else {}),
+                            **({'gateway_call_trace': extra_trace} if extra_trace is not None else {}),
+                            'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
+                        }
+                elif payload['tool_name'] == 'agent_tools_execute':
+                    drain_fn = getattr(gateway_obj, 'drain_unemitted_call_traces', None)
+                    drained = drain_fn(request.task_id) if callable(drain_fn) else []
+                    if isinstance(drained, list) and drained:
+                        enriched = [
+                            {
+                                **item,
+                                **({'connection_id': conn_id} if conn_id else {}),
+                                **({'instance_id': inst_id} if inst_id else {}),
+                            }
+                            for item in drained
+                            if isinstance(item, dict)
+                        ]
+                        payload = {
+                            **payload,
+                            'gateway_call_traces': enriched,
+                            'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
+                        }
                 elif isinstance(details, dict) and details.get('kind') == 'external_gateway_observation':
                     self.verify_gateway_observation(request, payload['tool_call_id'], payload['tool_name'], result)
                     payload = {**payload, 'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT}
+                if kind == 'tool_execution_end' and isinstance(payload.get('tool_call_id'), str):
+                    with self._lock:
+                        task_rec = self._tasks.get(request.task_id)
+                        by_call = task_rec.get('action_proposals_by_call') if task_rec else None
+                        captured_proposal = by_call.pop(payload['tool_call_id'], None) if isinstance(by_call, dict) else None
+                    if captured_proposal is not None:
+                        payload = {**payload, 'action_proposal': captured_proposal}
             if payload is not None:
                 if payload.get('type') == 'assistant_delta':
                     thinking_buffer.flush()
@@ -1852,6 +2012,7 @@ class NativeTaskRunner:
         self.task_gateways = {}
         self.task_domain_routes = {}
         self.task_structural_context = {}
+        self.task_thread_context = {}
         self._unconfirmed_cleanup_tasks: set[str] = set()
         from .native_environment import environment_context_sections
         self.environment_sections = environment_context_sections()
@@ -1894,6 +2055,63 @@ class NativeTaskRunner:
 
     def bind_gateway_operation_writer(self, writer):
         self._gateway_operation_writer = writer
+
+    def _configure_domain_tools(self, request: Any, document: dict[str, Any], grant: str, sdk_config: dict[str, Any]) -> None:
+        from .domain_tool_client import load_domain_tool_catalogs
+        equipment = document.get('native_context', {}).get('mission_equipment') or {}
+        selected_profiles = set(equipment.get('domain_profiles', ()))
+        denied_profiles = set(equipment.get('denied_domain_profiles', ()))
+        profiles = [item for item in request.domain_tools['profiles']
+            if item['profile_id'] + '@' + item['profile_version'] not in denied_profiles
+            and (not selected_profiles or item['profile_id'] + '@' + item['profile_version'] in selected_profiles)]
+        domain_catalog, domain_routes, mounted_packs = load_domain_tool_catalogs(
+            {**request.domain_tools, 'profiles': profiles}) if profiles else ({}, {}, [])
+        unavailable_packs = sorted({
+            item['profile_id'] + '@' + item['profile_version']
+            for item in profiles
+        } - set(mounted_packs))
+        if unavailable_packs:
+            sdk_config.setdefault('contextFiles', []).append({
+                'path': 'unavailable-domain-tools',
+                'content': ('Host-observed Domain Pack tool publication is unavailable for: '
+                    + ', '.join(unavailable_packs) + '. '
+                    'No tools from these packs were admitted for this execution. '
+                    'This connection state is not evidence that source data is absent. '
+                    'Continue with other admitted capabilities when sufficient; '
+                    'do not invent Domain Pack results.')})
+        if domain_catalog.get('tools'):
+            self.task_domain_routes[request.task_id] = domain_routes
+            host_thread_ctx = _task_thread_context(request)
+            if host_thread_ctx:
+                self.task_thread_context[request.task_id] = host_thread_ctx
+            sdk_config['applicationPolicy'] = {**sdk_config['applicationPolicy'], 'allowed_tools': sorted({
+                *sdk_config['applicationPolicy']['allowed_tools'], *domain_catalog['tools'],
+                'agent_tool_search', 'agent_tool_load'})}
+            sdk_config['domainTools'] = {
+                'url': self.relay_origin + '/domain-tools/' + request.task_id,
+                'grant': grant, 'taskId': request.task_id, 'catalog': domain_catalog,
+                'onDemandTools': True}
+            accepts_workspace_files = any(
+                isinstance(schema, dict) and schema.get('accepts_workspace_files') is True
+                for schema in domain_catalog['tools'].values()
+            )
+            guidance = (
+                'These tools are the published tools of the Domain Packs this application currently has available: '
+                + ', '.join(mounted_packs) + '. '
+                'Select this pack only when its published purpose fits the instruction. '
+                'Find an unknown tool with agent_tool_search; load an inactive exact contract with '
+                'agent_tool_load and call it on the next turn. Availability does not require a call. '
+                'Quote the returned fields. '
+                'Do not calculate authoritative domain metrics, compliance verdicts, rankings, or simulation outcomes yourself; '
+                'always invoke the published Domain Pack tools and quote their returned fields. '
+                'A failed or missing call is a limit. Continue the rest of the task and write the report. '
+                'Do not invent a number the tool did not return.'
+            )
+            if accepts_workspace_files:
+                guidance += _ZERO_COPY_DOMAIN_GUIDANCE
+            sdk_config.setdefault('contextFiles', []).append({
+                'path': 'published-domain-tools',
+                'content': guidance})
 
     def _selected_gateway_files(self, request, document, inputs, frozen_gateway, sdk_config):
         selected_gateway_files = []
@@ -2369,49 +2587,7 @@ class NativeTaskRunner:
                         'Save retrieved data and analysis as named task products when needed for subsequent analysis. '
                         'The gateway owns all backend selection. Only published tools in the current task grant are enabled. Gateway observations do not become registered Authority results or evidence without explicit admission.'})
                 if request.domain_tools:
-                    from .domain_tool_client import load_domain_tool_catalogs
-                    equipment = document.get('native_context', {}).get('mission_equipment') or {}
-                    selected_profiles = set(equipment.get('domain_profiles', ()))
-                    denied_profiles = set(equipment.get('denied_domain_profiles', ()))
-                    profiles = [item for item in request.domain_tools['profiles']
-                        if item['profile_id'] + '@' + item['profile_version'] not in denied_profiles
-                        and (not selected_profiles or item['profile_id'] + '@' + item['profile_version'] in selected_profiles)]
-                    domain_catalog, domain_routes, mounted_packs = load_domain_tool_catalogs(
-                        {**request.domain_tools, 'profiles': profiles}) if profiles else ({}, {}, [])
-                    unavailable_packs = sorted({
-                        item['profile_id'] + '@' + item['profile_version']
-                        for item in profiles
-                    } - set(mounted_packs))
-                    if unavailable_packs:
-                        sdk_config.setdefault('contextFiles', []).append({
-                            'path': 'unavailable-domain-tools',
-                            'content': ('Host-observed Domain Pack tool publication is unavailable for: '
-                                + ', '.join(unavailable_packs) + '. '
-                                'No tools from these packs were admitted for this execution. '
-                                'This connection state is not evidence that source data is absent. '
-                                'Continue with other admitted capabilities when sufficient; '
-                                'do not invent Domain Pack results.')})
-                    if domain_catalog.get('tools'):
-                        self.task_domain_routes[request.task_id] = domain_routes
-                        sdk_config['applicationPolicy'] = {**sdk_config['applicationPolicy'], 'allowed_tools': sorted({
-                            *sdk_config['applicationPolicy']['allowed_tools'], *domain_catalog['tools'],
-                            'agent_tool_search', 'agent_tool_load'})}
-                        sdk_config['domainTools'] = {
-                            'url': self.relay_origin + '/domain-tools/' + request.task_id,
-                            'grant': grant, 'taskId': request.task_id, 'catalog': domain_catalog,
-                            'onDemandTools': True}
-                        sdk_config.setdefault('contextFiles', []).append({
-                            'path': 'published-domain-tools',
-                            'content': (
-                                'These tools are the published tools of the Domain Packs this application currently has available: '
-                                + ', '.join(mounted_packs) + '. '
-                                'Select this pack only when its published purpose fits the instruction. '
-                                'Find an unknown tool with agent_tool_search; load an inactive exact contract with '
-                                'agent_tool_load and call it on the next turn. Availability does not require a call. '
-                                'Quote the returned fields. '
-                                'Do not calculate voltages, losses, rankings, topology, or contingency outcomes yourself. '
-                                'A failed or missing call is a limit. Continue the rest of the task and write the report. '
-                                'Do not invent a number the tool did not return.')})
+                    self._configure_domain_tools(request, document, grant, sdk_config)
                 if request.answer_format == 'formal-and-core/1':
                     from .pi_delegation import FORMAL_AND_CORE_INSTRUCTION
                     sdk_config.setdefault('contextFiles', []).append({
@@ -2425,6 +2601,16 @@ class NativeTaskRunner:
                     sdk_config.setdefault('contextFiles', []).append({
                         'path': 'structural-context',
                         'content': management_note(structural)})
+                if isinstance(native.get('app_context'), dict):
+                    sdk_config.setdefault('contextFiles', []).append({
+                        'path': 'application-context',
+                        'content': (
+                            'Application-supplied read-only UI/workflow context for this turn '
+                            '(advisory only; not Authority evidence and does not grant tools or credentials). '
+                            'Use it to understand the current workspace state before asking redundant questions.\n'
+                            + json.dumps(native['app_context'], ensure_ascii=False, sort_keys=True)
+                        ),
+                    })
                 sdk_config['selectedTaskRecords'] = native['selected_task_records']
                 sdk_config['selectedTaskMaterials'] = native.get('materials', [])
                 sdk_config['researchSources'] = sorted({
@@ -2618,10 +2804,11 @@ class NativeTaskRunner:
                     if source['path'] == 'effective-runtime-capacity':
                         sdk_config['capacityGuide'] = source['content']
                         source['content'] = (
-                            'The host enforces tool, context and execution limits. Follow page cursors, use bounded '
-                            'reads and checkpoint before the accepted task deadline in execution_state. '
-                            'Before planning large retrievals, files or long steps, call agent_capacity_guide '
-                            'with no arguments for the current limits and recovery instructions.')
+                            'The host enforces tool, context and execution limits (gateway inline ~24KB, '
+                            'bash inline ~12KB, observation reads ~16KB, composition up to 256 calls / 8 concurrent). '
+                            'Follow page cursors, reuse saved observations and checkpoint before the accepted task '
+                            'deadline in execution_state. Call agent_capacity_guide only if you need the full '
+                            'limit dimension table.')
             if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_GATEWAY_GUIDE') == '1')
                     and sdk_config.get('dataGateway')
                     and 'agent_tool_search' in sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())
@@ -2749,6 +2936,9 @@ class NativeTaskRunner:
                 with self._lock:
                     self.task_llm_profiles.pop(request.task_id,None)
                     self.task_resource_inputs.pop(request.task_id,None)
+                    self.task_domain_routes.pop(request.task_id, None)
+                    self.task_structural_context.pop(request.task_id, None)
+                    self.task_thread_context.pop(request.task_id, None)
                     presentation = self.task_presentations.pop(request.task_id, None)
                     if presentation is not None:
                         run_runtime_cleanup(presentation.client.close, operation='presentation_client_close')
@@ -2836,7 +3026,9 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
     source_provider = GridSourceProvider(getattr(runner or host._run, 'gateway', None))
     from .grid_electrical_view import ElectricalViewProvider, ElectricalViewError
     from .data_gateway_mcp import GatewayError
+    from .gateway_retrieval_plan import ReadonlyArtifactStore
     electrical_provider = ElectricalViewProvider(getattr(runner or host._run, 'gateway', None))
+    readonly_artifacts = ReadonlyArtifactStore(host.root / 'receipts' / 'readonly-artifacts')
     session_source_providers = {}
 
     def apply_gateway_access(target, access):
@@ -2997,7 +3189,25 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 if (access is not None and access is not getattr(target, 'gateway', None)
                         and not any(_execution_reserved(item) for item in host._tasks.values())):
                     apply_gateway_access(target, access)
-            return registry.snapshot()
+            return {
+                **registry.snapshot(),
+                'readonly_invoke_supported': True,
+                'tool_inspect_supported': True,
+                'retrieval_plan_supported': True,
+                'data_profile_supported': True,
+            }
+        if action == 'invoke-readonly':
+            from .gateway_connections_runtime import invoke_readonly_gateway_tool
+            return invoke_readonly_gateway_tool(registry, document, artifact_store=readonly_artifacts)
+        if action == 'inspect-tools':
+            from .gateway_connections_runtime import inspect_gateway_tools
+            return inspect_gateway_tools(registry, document)
+        if action == 'run-retrieval-plan':
+            from .gateway_retrieval_plan import run_readonly_retrieval_plan
+            return run_readonly_retrieval_plan(registry, document, artifact_store=readonly_artifacts)
+        if action == 'profile-readonly':
+            from .data_profiling import profile_readonly_gateway_tool
+            return profile_readonly_gateway_tool(registry, document)
         if action == 'select':
             if not isinstance(document, dict) or set(document) != {'id'} or not isinstance(document['id'], str):
                 raise GatewayError('gateway_connection_input_invalid')
@@ -3101,6 +3311,27 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     return self.send_json(200, gateway_control())
                 if self.path == '/gateway-connections/document':
                     return self.send_json(200, gateway_control('export'))
+                if self.path.startswith('/gateway-connections/readonly-artifacts/'):
+                    artifact_id = self.path.removeprefix('/gateway-connections/readonly-artifacts/')
+                    try:
+                        data, digest, content_type = readonly_artifacts.get(artifact_id)
+                    except ValueError:
+                        return self.send_json(400, {'error': 'invalid_artifact_id'})
+                    except PermissionError as error:
+                        return self.send_json(403, {'error': str(error) or 'path_not_allowed'})
+                    except FileNotFoundError:
+                        return self.send_json(404, {'error': 'artifact_not_found'})
+                    except OverflowError:
+                        return self.send_json(413, {'error': 'file_too_large'})
+                    self.send_response(200)
+                    self.send_header('Content-Type', content_type)
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('X-Capstone-SHA256', digest)
+                    self.send_header('X-Capstone-Size-Bytes', str(len(data)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if self.path == '/gateway-publication':
                     gateway_control()
                     return self.send_json(200, host.capability['data_gateway'])
@@ -3129,8 +3360,50 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 if not self.path.startswith('/tasks/'):
                     raise KeyError()
                 path = urlsplit(self.path)
-                query = parse_qs(path.query)
+                query = parse_qs(path.query, keep_blank_values=True)
                 parts = path.path.split('/')
+                if len(parts) == 4 and parts[1] == 'tasks' and parts[3] == 'domain-files':
+                    task_id = parts[2]
+                    if not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', task_id):
+                        return self.send_json(400, {'error': 'invalid_task'})
+                    with host._lock:
+                        record = host._tasks.get(task_id)
+                        if record is None:
+                            return self.send_json(404, {'error': 'task_not_found'})
+                        cancel_event = record.get('cancel')
+                        if record.get('status') != 'running' or (cancel_event is not None and cancel_event.is_set()):
+                            return self.send_json(409, {'error': 'task_not_running'})
+                    routes = getattr(runner, 'task_domain_routes', None) if runner is not None else None
+                    if not isinstance(routes, dict) or not routes.get(task_id):
+                        return self.send_json(404, {'error': 'domain_files_unavailable'})
+                    raw_paths = query.get('path')
+                    if raw_paths is None or len(raw_paths) != 1:
+                        return self.send_json(400, {'error': 'invalid_path'})
+                    tasks_base = getattr(runner, 'root', None) or host.root
+                    try:
+                        workspace = task_workspace(tasks_base / 'tasks', task_id)
+                        data, digest, content_type = _read_domain_workspace_file(
+                            workspace, raw_paths[0], limits.artifact_file_bytes
+                        )
+                    except ValueError:
+                        return self.send_json(400, {'error': 'invalid_path'})
+                    except PermissionError as error:
+                        return self.send_json(403, {'error': str(error) or 'path_not_allowed'})
+                    except FileNotFoundError:
+                        return self.send_json(404, {'error': 'file_not_found'})
+                    except OverflowError:
+                        return self.send_json(413, {'error': 'file_too_large'})
+                    except OSError:
+                        return self.send_json(404, {'error': 'file_not_found'})
+                    self.send_response(200)
+                    self.send_header('Content-Type', content_type)
+                    self.send_header('Content-Length', str(len(data)))
+                    self.send_header('X-Capstone-SHA256', digest)
+                    self.send_header('X-Capstone-Size-Bytes', str(len(data)))
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
                 if len(parts) == 4 and parts[1] == 'tasks' and parts[3] == 'contact':
                     parent = query.get('parent_attempt_id', [])
                     if len(parent) != 1 or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', parent[0]):
@@ -3292,18 +3565,38 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                                  else source_provider.resolve_scope)
                     return self.send_json(200, run_http(operation(document)))
                 if self.path.startswith('/gateway-connections/'):
+                    action = self.path.removeprefix('/gateway-connections/')
                     max_gateway_bytes = limits.control_document_bytes if self.path == '/gateway-connections/sync' else 16384
-                    if not 0 < length <= max_gateway_bytes:
-                        raise GatewayError('gateway_connection_input_invalid')
                     try:
-                        document = json.loads(self.rfile.read(length))
-                    except (ValueError, UnicodeDecodeError):
-                        raise GatewayError('gateway_connection_input_invalid') from None
-                    try:
-                        result = gateway_control(self.path.removeprefix('/gateway-connections/'), document)
+                        if not 0 < length <= max_gateway_bytes:
+                            raise GatewayError('gateway_connection_input_invalid')
+                        try:
+                            document = json.loads(self.rfile.read(length))
+                        except (ValueError, UnicodeDecodeError):
+                            raise GatewayError('gateway_connection_input_invalid') from None
+                        result = gateway_control(action, document)
                     except GatewayError as error:
-                        status = 409 if str(error) == 'gateway_connections_busy' else 503 if str(error) == 'gateway_registry_unavailable' else 400
-                        return self.send_json(status, {'error': str(error)})
+                        code = str(error)
+                        if action in {'invoke-readonly', 'inspect-tools', 'run-retrieval-plan', 'profile-readonly'}:
+                            status = {
+                                'gateway_connections_busy': 409,
+                                'gateway_tool_not_readonly': 403,
+                                'gateway_response_too_large': 413,
+                                'gateway_output_not_tabular': 422,
+                                'gateway_connection_not_found': 404,
+                                'gateway_tool_not_found': 404,
+                                'gateway_registry_unavailable': 503,
+                                'gateway_registry_closed': 503,
+                                'gateway_timeout': 503,
+                                'gateway_connection_failed': 503,
+                                'gateway_transport_failed': 503,
+                                'gateway_call_failed_no_retry': 503,
+                                'gateway_tool_error': 503,
+                                'gateway_catalog_unavailable': 503,
+                            }.get(code, 400)
+                        else:
+                            status = 409 if code == 'gateway_connections_busy' else 503 if code == 'gateway_registry_unavailable' else 400
+                        return self.send_json(status, {'error': code})
                     except (GridSourceError, ElectricalViewError) as error:
                         return self.send_json(getattr(error, 'status', 503), {'error': str(error)})
                     return self.send_json(200, result)
@@ -3555,6 +3848,9 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 management = management_for(getattr(runner, 'task_structural_context', {}).get(task_id))
                 if management is not None:
                     body['management'] = management
+                thread_context = getattr(runner, 'task_thread_context', {}).get(task_id)
+                if isinstance(thread_context, dict) and thread_context:
+                    body['thread_context'] = dict(thread_context)
                 result = invoke_domain_tool(origin, token, body)
                 if result.get('ok') is True and 'authority_references' in result:
                     from .structural_context import checked_authority_references
@@ -3573,6 +3869,28 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 payload = result.get('result') if result.get('ok') is True else result.get('error')
                 if not isinstance(payload, dict):
                     payload = {'message': 'domain tool call failed'}
+                raw_proposal = (
+                    result.get('action_proposal')
+                    if result.get('ok') is True and isinstance(result.get('action_proposal'), dict)
+                    else (
+                        payload.get('action_proposal')
+                        if result.get('ok') is True and isinstance(payload.get('action_proposal'), dict)
+                        else None
+                    )
+                )
+                if raw_proposal is not None:
+                    from .action_proposals import checked_action_proposal
+                    try:
+                        verified_proposal = checked_action_proposal(raw_proposal)
+                    except ValueError:
+                        verified_proposal = None
+                    if verified_proposal is not None:
+                        with host._lock:
+                            record = host._tasks.get(task_id)
+                            if record is not None and record.get('status') == 'running':
+                                by_call = record.setdefault('action_proposals_by_call', {})
+                                if len(by_call) < 32:
+                                    by_call[document['call_id']] = verified_proposal
                 text = json.dumps(payload, ensure_ascii=False)
                 if len(text.encode()) > 200000:
                     text = text.encode()[:200000].decode('utf-8', errors='ignore')

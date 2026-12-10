@@ -68,9 +68,12 @@ def fetch_domain_catalog(origin: str, token: str, profile: dict):
             or not isinstance(tools, dict) or not isinstance(hashes, dict)
             or set(tools) != set(hashes) or not tools):
         return None
+    allowed_keys = {'description', 'inputSchema', 'accepts_workspace_files'}
     for name, schema in tools.items():
         if (not isinstance(name, str) or not name or len(name) > 128
-                or not isinstance(schema, dict) or set(schema) != {'description', 'inputSchema'}
+                or not isinstance(schema, dict)
+                or not {'description', 'inputSchema'} <= set(schema) <= allowed_keys
+                or ('accepts_workspace_files' in schema and type(schema['accepts_workspace_files']) is not bool)
                 or not isinstance(schema.get('description'), str) or not schema['description']
                 or not isinstance(schema.get('inputSchema'), dict)
                 or not isinstance(hashes.get(name), str) or len(hashes[name]) != 64):

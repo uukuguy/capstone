@@ -11,10 +11,17 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from fastapi import FastAPI, Header, HTTPException
+
+_IMPLEMENTATION_FAMILY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+
+
+def is_valid_implementation_family(value: object) -> bool:
+    """Return True when value is a valid lower-case implementation family identifier."""
+    return isinstance(value, str) and bool(_IMPLEMENTATION_FAMILY_RE.fullmatch(value))
 
 
 def wake_token(operator_token: str) -> str:
@@ -115,9 +122,15 @@ def create_wake_app(
     thread_family: Callable[[str], str] | None = None,
     prepare_model: Callable[[str], object] | None = None,
     domain_tools: object | None = None,
+    allowed_families: Collection[str] | None = None,
 ) -> FastAPI:
-    if runtime_mode not in {"normal", "m11-provider-free"} or implementation_family not in {None, "pandapower", "pypsa", "native"}:
+    if runtime_mode not in {"normal", "m11-provider-free"}:
         raise ValueError("worker runtime identity is invalid")
+    if implementation_family is not None:
+        if not is_valid_implementation_family(implementation_family):
+            raise ValueError("worker runtime identity is invalid")
+        if allowed_families is not None and implementation_family not in allowed_families:
+            raise ValueError("worker runtime identity is invalid")
     app = FastAPI(title="capstone-worker-wake", docs_url=None, redoc_url=None,
                   openapi_url=None)
     expected = "Bearer " + wake_token(operator_token)
@@ -193,10 +206,16 @@ def create_wake_app(
         if not hmac.compare_digest(authorization, expected):
             raise HTTPException(401, 'unauthorized')
         fields = set(body) if isinstance(body, dict) else set()
-        if (not isinstance(body, dict) or not fields <= {'task_id', 'call_id', 'name', 'arguments', 'management'}
+        if (not isinstance(body, dict) or not fields <= {'task_id', 'call_id', 'name', 'arguments', 'management', 'thread_context'}
                 or not {'task_id', 'call_id', 'name', 'arguments'} <= fields
                 or not isinstance(body.get('call_id'), str) or not body['call_id']):
             raise HTTPException(422, 'domain tool call is invalid')
+        if 'thread_context' in body:
+            tc = body['thread_context']
+            if (not isinstance(tc, dict) or not tc or not set(tc) <= {'thread_id', 'workspace_name'}
+                    or any(not isinstance(v, str) or not v.strip() or len(v) > 256 for v in tc.values())):
+                raise HTTPException(422, 'domain tool call is invalid')
+            body = {**body, 'thread_context': {k: v.strip() for k, v in tc.items()}}
         if 'management' in body:
             from .structural_context import checked_management
             try:

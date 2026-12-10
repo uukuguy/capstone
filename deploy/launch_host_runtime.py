@@ -34,7 +34,7 @@ def select_runtime(root: Path, environment: dict[str, str], command: str):
     application = environment.get("CAPSTONE_HOSTED_APPLICATION", "")
     if command == "api" and application == "capstone":
         role = "api"
-    elif command == "worker" and application in {"pandapower", "pypsa", "native"}:
+    elif command == "worker" and application != "api" and application in contract.get("roles", {}):
         role = application
     else:
         raise RuntimeContractError("CAPSTONE_HOSTED_APPLICATION/command")

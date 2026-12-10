@@ -72,6 +72,7 @@ def create_host_app(
     thread_service: ThreadService | None = None,
     thread_creator: ThreadCreator | None = None,
     thread_application: ThreadApplicationAssembly | None = None,
+    application_catalog: Mapping[str, object] | None = None,
     case_service: CaseExecutionService | None = None,
     validation_status: Callable[[], Mapping[str, object]] | None = None,
     native_artifact_executor=None,
@@ -117,6 +118,12 @@ def create_host_app(
         if thread_service is None:
             raise ValueError("thread_service is required for thread_application")
         thread_creator = thread_application.thread_creator(thread_service)
+    if application_catalog is not None and thread_service is not None:
+        setter = getattr(thread_service, "set_application_catalog", None) or getattr(
+            thread_service, "set_catalog_context", None
+        )
+        if callable(setter):
+            setter(application_catalog)
     if case_service is not None and (
         thread_service is None or case_service.thread_service is not thread_service
     ):
@@ -1216,6 +1223,10 @@ def create_host_app(
         material_objects = None if artifacts is None else artifacts.store
         thread_service.set_material_store(material_objects)
         register_material_routes(app, service=thread_service, objects=material_objects, authorize=require_private_thread)
+        from .thread_gateway_calls import register_gateway_call_routes
+        register_gateway_call_routes(app, service=thread_service, authorize=require_private_thread)
+        from .action_proposals import register_action_proposal_routes
+        register_action_proposal_routes(app, service=thread_service, authorize=require_private_thread)
         from .thread_resource_http import register_resource_routes
         register_resource_routes(app, service=thread_service, objects=material_objects, authorize=require_private_thread)
         from .presentation_template_http import register_presentation_template_routes

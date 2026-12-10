@@ -92,13 +92,15 @@ def _pypsa_cases(root: Path) -> dict[str, dict[str, Any]]:
 
 def build_catalog(registry: WorkerRegistry, repo_root: Path) -> dict[str, Any]:
     """Expose only registered, runnable three-turn cases from trusted sources."""
-    pypsa = _pypsa_cases(repo_root)
+    pypsa: dict[str, dict[str, Any]] | None = None
     applications = []
     for spec in registry.specs:
         if spec.application_id == "pandapower-static-analysis":
             cases = [_grid_case(repo_root, case_id) for case_id in spec.scripted_cases or ()
                      if case_id in _GRID_CASES]
         elif spec.application_id == "pypsa-business-cases":
+            if pypsa is None:
+                pypsa = _pypsa_cases(repo_root)
             cases = [pypsa[case_id] for case_id in spec.scripted_cases or () if case_id in pypsa]
         else:
             continue

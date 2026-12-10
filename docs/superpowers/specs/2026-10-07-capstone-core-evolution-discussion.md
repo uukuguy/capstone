@@ -1,5 +1,145 @@
 # Capstone 核心能力演进讨论笔记
 
+## 2026-12-10 — 数据探索、编译固化与副驾助查底座能力（已落地 P0 + P1 + P2）
+
+围绕外部企业应用（如 `capstone-supervision` V2.0「案卷工作台 + 确定性快轨 + 副驾助查 + 探索一次、编译固化」）的协同实践，确立 **“双轨 + 副驾 + 进化闭环”** 底座定位，保持 Capstone 100% 行业中立：
+
+- **探索期（慢轨）**：`work_mode=aligned`（L0 数据导图/口径卡 + L1 `agent_align_checkpoint`）、Code Mode、`domain-files` 零拷贝工作区通道，支持陌生数据源与复杂例外下钻。
+- **固化期（编译桥）**：由 Capstone 输出宿主机签权/验真的只读探索轨迹与契约元数据，消除应用侧蒸馏幻觉与运行期契约漂移。
+- **运行期（快轨）**：在完全隔离上游凭据前提下，向应用提供 0-LLM 只读直调、大结果落盘、多步检索计划、契约检查与数据画像能力，常规工作负载回落至秒级确定性轨道。
+
+### 已落地 P0 三项领域中立能力（`capstone-agent`）
+
+1. **只读网关契约预览与漂移检测 (`POST /gateway-connections/inspect-tools`)**：
+   - `gateway_connections_runtime.py` (`inspect_gateway_tools`) + `general_pi_server.py` 路由及 `capability.tool_inspect_supported=true` 能力声明。
+2. **Thread 真实只读网关调用轨迹导出 (`GET /api/v1/threads/{thread_id}/gateway-calls`)**：
+   - `data_gateway_relay.py`（`verified_call_trace` / `drain_unemitted_call_traces`，覆盖直调与 `agent_tools_execute` Code Mode）、`general_pi_server.py`、`delegated_runtime.py`、`thread_gateway_calls.py`、`host_api.py`。
+3. **副驾只读应用上下文透传 (`app_context`, schema `capstone-app-context/1`)**：
+   - `thread_input.py`（16 KiB / 深度 <= 6 硬边界）、`thread_work.py`、`native_task_context.py`、`general_pi_server.py`、`general-sdk.mjs`。
+
+### 已落地 P1 + P2 领域中立能力（`capstone-agent` + `packages/capstone-app/src/copilot`）
+
+4. **P1-1 大结果溢出落盘 (`artifact_ref`) 与声明式多步取数计划 (`POST /gateway-connections/run-retrieval-plan`)**：
+   - `gateway_retrieval_plan.py`（`ReadonlyArtifactStore` 原子写入与防符号链接读取、`render_args_template` 仅放行整值 `${field}` 占位防注入、`build_data_handle` 输出统一 `capstone-data-handle/1` 溯源信封、`run_readonly_retrieval_plan` 按步检验 `required_columns` 漂移与 `on_empty='fail_step'`）；
+   - `gateway_connections_runtime.py` (`allow_artifact_spillover: bool`) + `general_pi_server.py`（新增 `GET /gateway-connections/readonly-artifacts/{artifact_id}` 与 `capability.retrieval_plan_supported=true`）。
+5. **P1-2 结构化「副驾→主画布」提案协议 (`capstone-action-proposal/1`)**：
+   - `action_proposals.py`（`checked_action_proposal`、`GET /api/v1/threads/{thread_id}/proposals`、`POST /api/v1/threads/{thread_id}/proposals/{proposal_id}/resolve`，严格幂等与 `pending -> applied|dismissed` 冲突拦截 `409`）；
+   - `general_pi_server.py` (`relay_domain_tools` + `on_event`) 与 `delegated_runtime.py`、`host_api.py` 全链路透传与持久化。
+6. **P1-3 外部只读知识查询 API (`grid_source_http.py`)**：
+   - 开放 `GET /api/v1/gateway-knowledge/map`、`GET /api/v1/gateway-knowledge/alignment-cards`、`GET /api/v1/gateway-knowledge/recall?q=...`（复用 `GatewayMapStore`、`SqliteAlignmentCardStore` 与 `recall_prior`），支持跨案卷确定性召回先验对象、指标与口径卡。
+7. **P2-1 领域中立数据画像与可比采样 (`data_profiling.py` + `POST /gateway-connections/profile-readonly`)**：
+   - 支持二维表或对象列表归一化，确定性计算行数、主键候选、非空/空值率、零值率、分位数（`p05/p50/p95`）与时间覆盖窗（`min_timestamp..max_timestamp`），同步广播 `capability.data_profile_supported=true`。
+8. **P2-2 嵌入式无状态副驾 SDK 与 React 组件 (`packages/capstone-app/src/copilot/`)**：
+   - 提供纯 TS 客户端 `CapstoneCopilotClient`、Hook `useCapstoneCopilot`（`threadId` 切换即刻 `abort()` 在途流并清空脏态）以及 `<CapstoneCopilotPanel />`（支持 `app_context`、`work_mode=aligned`、提案一键确认/驳回、已验真调用一键固化横幅）。
+
+## 2026-12-02 — 数据网关 MCP Code Mode（研究提案）
+
+基于 dev `3e909465` 的源码和已有运行回执。Anthropic 的按需发现、程序内加工与
+Cloudflare 的服务端搜索和执行，都可减少模型往返和上下文占用。两篇文章的节省比例
+来自不同基线。Capstone 的对照应使用已支持工具按需加载和程序化组合的当前路径。
+参见 [Anthropic](https://www.anthropic.com/research/code-execution-with-mcp) 和
+[Cloudflare](https://blog.cloudflare.com/code-mode-mcp)。
+
+用户明确重点为抽蓄个例识别和迎峰度夏的数据网关 MCP 调用。建议优先验证按分析阶段
+使用现有 Code Mode。模型根据任务和实际证据选择对象、窗口、指标、口径及补查分支。
+同一阶段内，程序执行已确定的分区、游标循环、聚合、质量核对和条件分支。程序返回
+覆盖、候选、缺口和结果引用，模型据此决定是否继续或调整方法。网关已发布的聚合和
+范围操作优先承担源端计算。程序按返回的续页动作读取，预算到达时保存可恢复位置。
+
+Native Pi 已有按需查找及加载、结构化批次、`agent_tools_execute` 程序模式、
+`tools.map`、`tools.followPages` 和分页表落盘能力。迎峰度夏历史审计显示，
+15 轮用 bash 机械读取已保存观察，对应模型响应累计 55.333 秒。另有一组 62 次取数
+已经接近四路并发，但部分对象和窗口缺少必要性依据。真实网关任务已验证六条独立分页链
+及文件回读。参见[效率审计](../../reports/2026-11-01-execution-efficiency-audit.md)
+和[分页回执](../../reports/2026-11-05-batch-regression.md)。
+
+抽蓄按省网、对象及时间片保存覆盖账本，分别记录有数据、实查无记录、查询失败和未查。
+候选识别保留事件边界、证据引用和口径版本。末日补查合并后由同一份账本生成分母和缺口。
+迎峰度夏先取可比概览，模型选择重点对象和扩查理由，再取细粒度负荷与气象数据。
+同窗口同比及质量核对在程序执行，异常解释、替代来源与归因由模型判断。
+参见[全国抽蓄验收记录](../../status/2026-11-30-capstone-review-remediation-handoff.md)。
+
+对照当前工具调用路径与分阶段组合路径，分别验证固定查询范围的执行收益，以及允许模型
+动态收窄范围后的整体收益。记录模型轮数和 token、网关请求和实际扫描范围、端到端耗时、
+覆盖一致性、候选一致性、产物及断点恢复。复用现有网关校验、调用回执和产物存储。
+本条记录为研究判断，尚无新一轮实测，也未进入交付清单。
+
+### 架构补充评估
+
+- **发现与接口**：保留任务准入目录和按需精确契约。可对照测试小范围 TypeScript
+  签名对参数和异步错误的影响。签名从当前已加载契约生成，返回形状缺失时保留
+  未知类型。工具身份、版本、参数和范围仍由宿主验证。
+- **调用与计算**：沿现有组合入口和网关适配器执行。JS 负责受限调用和轻量数据
+  处理。需要向量化分析时，优先评估对已暂存数据的独立 Python 处理步骤。数据
+  通过版本化引用或分片传递。Python 直接调用网关需要单独证明组合收益。
+- **隔离与输出**：现行 Node 子进程及资源限制是执行基线。将文件、网络、子进程、
+  凭证和 RPC 权限作为执行器替换的验证项。宿主管控模型可见的摘要、日志与错误。
+  明细进入已有受保护产物，持久化预算与模型窗口分开。
+- **重放与续行**：使用任务及分区身份、查询口径版本、源引用和续页位置恢复。
+  用已记录结果做复算时，保留原程序、输入和来源；重新取数属于新执行。跨省并行
+  的完成顺序不能用作恢复身份。未知结果按原请求核对。模型改变窗口、分母或候选
+  规则后生成新分析阶段，复用仍适用的原始观察。
+- **复用**：把验证过的脚本、输入清单、口径和输出引用保存为研究产物。多次复用
+  证明接口稳定后再经现有管理资源机制发布版本化 Skill。调用始终重新校验当前授予。
+
+参考 [Cloudflare 的 Executor、Connector 与 Runtime](https://developers.cloudflare.com/agents/tools/codemode/how-it-works/)、
+[Pi 的 Code Mode 与调用钩子](https://github.com/earendil-works/pi/blob/main/packages/codemode/README.md)
+和 [Goose 的模型工具界面](https://goose-docs.ai/docs/guides/managing-tools/code-mode/)。
+Cloudflare 的顺序重放在审批场景有用，跨省并行优先使用分区续行。当前提案只覆盖
+数据网关读取、分析和本任务产物。业务写操作、审批、补偿和形式化验证另属设计。
+
+### 首版收敛建议
+
+复用现有 JavaScript 组合入口和网关调度。直接 MCP 调用与代码组合并存，首版可选启用。
+整段重放、Python 网关桥接和自动发布 Skill 均不设为首版依赖。沿现有回执、产物和
+分页检查点恢复。程序可随显式保存的分析产物留档，重复验证后再由人选择是否生成
+候选 Skill，审查并用现有版本化管理资源流程发布。稳定部署恢复点为
+`pre-code-mode-stable-20261202-c6a516b7`，对应原 local-dev 验证源码。
+
+首版由运行配置选择数据网关 MCP 作为组合能力来源。可组合工具是配置范围、当前任务
+授权及当前发布契约的交集，由宿主校验。预留按注册工具身份缩小范围的配置。普通
+MCP 调用继续可用。试验环境显式开启，稳定环境沿用原配置。
+
+会话区复用现有过程组件。以组合调用为父项，默认显示目的、实际进度、状态和产物。
+展开显示按实际分区或批次归属的叶子调用，以及失败、跳过、复用和待续行状态。
+一个程序可包含多个实际网关调用。模型请求和网关调用分别计数。刷新后用持久事件与
+回执恢复过程。实时进度来自宿主实际观测。
+
+用相同任务、模型、源版本和查询口径，对照现有路径与 Code Mode。验收同时比较
+模型请求次数、模型活动耗时、任务墙钟、网关调用与扫描量，并核对结果、覆盖和下载。
+目标是在多分区和依赖分页案例中明显减少模型轮次与耗时，实际降幅以成对实测为准。
+
+### 暂停、重放与大切片复用
+
+首版包含检查点恢复和已保存结果的选择性重放。暂停时宿主停止派发新调用，结算在途
+调用并保存成功引用或未知状态。执行器重启后可重新进入相同程序，从已准入回执读取
+同一调用的结果，再按分区检查点继续。身份绑定程序和查询版本、分区、工具契约与参数。
+修改业务范围或口径时建立新阶段，按当前授权选取可复用的源数据。未知调用先核对原
+请求，失效游标仅在发布契约允许时重建。审批式整段顺序重放留待后续评估。
+
+沿用 JavaScript 组合接口和宿主调用代理。目标部署需验证进程或容器隔离。执行器只
+取得当前任务的只读输入、独立临时空间和受限 RPC。MCP 凭据、网络连接、存储凭据、
+授权校验和发布由宿主掌握。配置 CPU、内存、时间、调用、字节和并发预算。
+
+大切片按页或分片流式写入私有存储。确认写入后，在同一账本提交中登记分片引用和下
+一页位置。数据清单保存来源、窗口、口径、覆盖状态、字节数和摘要。恢复时按清单只
+读需要的分片。跨指令使用显式、版本化的只读引用。临时分片、完整产物和模型摘要
+各自有独立预算。当前分页落盘及检查点可复用，通用大切片恢复和 GB 级流式通路仍需验收。
+
+### 数据探索案例与本地数据覆盖
+
+首批使用五类案例：能力与覆盖调查、指标发现与分布探索、可比窗口分析、候选识别及定向补查、跨轮复用与
+复算。对象和窗口从已发布目录与实际观察选择。交付查询范围、有效覆盖、未查与实查
+无记录、来源引用和可执行的补查建议。合成输入验证计算、缺测与续行。真实本地网关
+验证模型发现、阶段选择、过程展示和下载。全国事件总数与完整跨省归因须用覆盖足够
+的真实数据验收。会话允许用户选中已保存的切片或覆盖表继续探索。
+
+指标探索案例从「省网负荷」等自然语言开始。模型从已发布目录发现候选，按需读取
+定义、单位、统计口径、时间粒度、来源和覆盖。程序对选定候选用相同省网和时间窗做
+有界采样，计算有效点数、缺测率、零值比例、范围与分位数。模型结合契约和样本说明推荐
+指标与适用条件。业务口径仍有歧义时，展示差异供用户选择。保存真实指标身份、查询
+口径、样本覆盖及来源引用以供后续取数。把样本统计明确标为样本范围。
+
 ## 2026-11-19 — Lock-based Attempt settlement
 
 User decision: a transaction lock protects an Attempt result write. The age
@@ -779,3 +919,9 @@ local-dev 会话 thr_38f911c386feb14bf896 在 11 月 25 日有五次完成记录
 ### 待验证的对照
 
 选择历史脱敏任务链，覆盖修改展示、修改业务口径、异步超时后续查、跨轮纠正及正式导出。对同一初始状态、网关快照、模型与交付判据比较现行路径与按变化执行的路径。记录到首次有效反馈及最终可用产物的墙钟时间、模型调用、输入输出 token、重复取数、受影响结果的漏算、无关结果的重算、恢复或人工纠正次数。由业务人员核对成品和过程，不以单条回答字数或工具调用少作为通过条件。先定位成本主要落在上下文装配、实际取数、计划复核或最终成文中的哪一项，再选择生产改动。本记录未改变运行策略。
+
+### 2026-12-04 · 高效数据探索与切片复用（研究，待评审）
+
+千松坝三条查询指令的工具结束事件分别为 10、38、26 次，其中网关工具为 5、17、12 次。同会话有参数化视图示例时，执行了三次已存视图；新会话显式要求切片时，12 次 prepare 中有 6 次错误，最终通过行政区划字典预览取得省名；普通问法先查询气象站。三条指令均未调用 list_slice_views。总调用数含发现、契约加载与回执读取，不能等同于模型轮数或后端请求数。
+
+本机网关只读对照：空查询列出三个既有已验证视图；“变电站”返回两个站表视图，“电网上级”返回一个电网层级视图，“千松坝站所属省份”返回零项。站网视图支持定位和 PG_ID，不直接提供行政省名。研究方向是按所需输出及证据区分完整匹配、可复用前缀和一次性查询，分别评估候选召回与执行选择。用未见站名、同名异类、过期视图、没有可用视图的任务对照；衡量结果证据、达到首个有效证据的时间、重复失败、模型轮数、网关调用和端到端耗时。此条为研究记录。

@@ -1780,7 +1780,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const files=thin?config.contextFiles.filter(file=>file.kind==='staged_material'||['answer-format','effective-runtime-capacity',
       'registered-production-data','structural-context','resource-reference-catalog','session-material-status',
       'admitted-gateway-operations','gateway-contract-context','registered-gateway-progressive-discovery',
-      'selected-gateway-observations','selected-gateway-recovery','workspace-alignment-policy'].includes(file.path))
+      'selected-gateway-observations','published-domain-tools','unavailable-domain-tools',
+      'application-context','selected-gateway-recovery','workspace-alignment-policy'].includes(file.path))
       :skillContextFiles(config);
     admittedSystemSources=files.map(file=>({id:file.path,name:file.path,content:file.content}));
     return {agentsFiles:files};

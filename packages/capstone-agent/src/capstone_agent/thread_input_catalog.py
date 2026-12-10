@@ -4,7 +4,7 @@ from __future__ import annotations
 from .application_capacity import limits, observe_capacity, require_capacity, CapacityExceeded
 
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 import json
 import os
 from pathlib import Path
@@ -183,13 +183,20 @@ class PreparedResourceCatalog:
 
 class RemoteResourceCatalog:
     """Use only configured family origins and the existing private worker token."""
-    def __init__(self, origins: str, operator_token: str):
-        from .worker_wake import wake_token
+    def __init__(self, origins: str, operator_token: str, *, allowed_families: Collection[str] | None = None):
+        from .worker_wake import is_valid_implementation_family, wake_token
+
+        if allowed_families is None:
+            permitted = {'pandapower', 'pypsa', 'native'}
+        else:
+            permitted = set(allowed_families)
+            if any(not is_valid_implementation_family(item) for item in permitted):
+                raise ValueError('worker resource family configuration is invalid')
         self._origins = {}
         for entry in origins.split(','):
             if entry.strip():
                 family, separator, origin = entry.partition('=')
-                if not separator or family not in {'pandapower', 'pypsa', 'native'}:
+                if not separator or not is_valid_implementation_family(family) or family not in permitted:
                     raise ValueError('worker resource family configuration is invalid')
                 self._origins[family] = origin.rstrip('/')
         self._token = wake_token(operator_token)

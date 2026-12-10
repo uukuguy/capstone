@@ -152,6 +152,7 @@ test('a data tool resets the streak and errors count toward it',()=>{
 test('thin initial context retains workspace-alignment-policy, alignment system directive, and skips graph wrap',()=>{
   const sdkSource=readFileSync(new URL('../../src/capstone_agent/resources/general-sdk.mjs',import.meta.url),'utf8');
   assert.match(sdkSource,/'selected-gateway-recovery','workspace-alignment-policy'\]\.includes\(file\.path\)/);
+  assert.match(sdkSource,/'published-domain-tools','unavailable-domain-tools'/);
   assert.match(sdkSource,/config\.alignment\?\(config\.alignment\.response/);
   assert.match(sdkSource,/alignmentToolNames\.includes\(tool\.name\)/);
 });
