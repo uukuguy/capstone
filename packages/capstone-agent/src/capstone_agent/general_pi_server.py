@@ -3028,7 +3028,12 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
     from .data_gateway_mcp import GatewayError
     from .gateway_retrieval_plan import ReadonlyArtifactStore
     electrical_provider = ElectricalViewProvider(getattr(runner or host._run, 'gateway', None))
-    readonly_artifacts = ReadonlyArtifactStore(host.root / 'receipts' / 'readonly-artifacts')
+    host_root = getattr(host, 'root', None)
+    readonly_artifacts = (
+        ReadonlyArtifactStore(Path(host_root) / 'receipts' / 'readonly-artifacts')
+        if host_root is not None
+        else None
+    )
     session_source_providers = {}
 
     def apply_gateway_access(target, access):
@@ -3312,6 +3317,8 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 if self.path == '/gateway-connections/document':
                     return self.send_json(200, gateway_control('export'))
                 if self.path.startswith('/gateway-connections/readonly-artifacts/'):
+                    if readonly_artifacts is None:
+                        return self.send_json(404, {'error': 'artifact_not_found'})
                     artifact_id = self.path.removeprefix('/gateway-connections/readonly-artifacts/')
                     try:
                         data, digest, content_type = readonly_artifacts.get(artifact_id)
