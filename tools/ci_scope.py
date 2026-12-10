@@ -1031,6 +1031,65 @@ def failure_delivery_paths(paths: list[str]) -> bool:
         for path in paths))
 
 
+EXTERNAL_PLATFORM_ANCHOR = 'packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py'
+EXTERNAL_PLATFORM_FILES = {
+    EXTERNAL_PLATFORM_ANCHOR,
+    'deploy/launch_host_runtime.py',
+    'docs/superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md',
+    '.github/workflows/verify.yml',
+    'tools/ci_scope.py',
+    'tools/tests/test_ci_scope.py',
+    *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
+        'action_proposals.py',
+        'catalog.py',
+        'data_gateway_relay.py',
+        'data_profiling.py',
+        'delegated_runtime.py',
+        'domain_tool_client.py',
+        'domain_tool_grant.py',
+        'gateway_connections_runtime.py',
+        'general_pi_server.py',
+        'grid_source_http.py',
+        'host_api.py',
+        'native_task_context.py',
+        'resources/general-sdk.mjs',
+        'thread_gateway_calls.py',
+        'thread_input.py',
+        'thread_input_catalog.py',
+        'thread_materials.py',
+        'thread_service.py',
+        'thread_work.py',
+        'worker_wake.py',
+    )),
+    *(f'packages/capstone-agent/tests/{name}' for name in (
+        'fixtures/alignment-checkpoint.test.mjs',
+        'test_domain_tool_grant.py',
+        'test_external_domain_pack.py',
+        'test_gateway_readonly_invoke.py',
+        'test_p0_exploration_capabilities.py',
+        'test_p1_p2_capabilities.py',
+        'test_thread_input_catalog.py',
+        'test_worker_wake.py',
+    )),
+    *(f'packages/capstone-app/src/copilot/{name}' for name in (
+        'CapstoneCopilotPanel.css',
+        'CapstoneCopilotPanel.test.tsx',
+        'CapstoneCopilotPanel.tsx',
+        'copilotClient.ts',
+        'index.ts',
+        'types.ts',
+        'useCapstoneCopilot.ts',
+    )),
+}
+
+
+def external_platform_paths(paths: list[str]) -> bool:
+    return (EXTERNAL_PLATFORM_ANCHOR in paths and all(
+        '..' not in PurePosixPath(path).parts
+        and (path in EXTERNAL_PLATFORM_FILES or _control_path(path))
+        for path in paths))
+
+
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
@@ -1046,6 +1105,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'aligned-work-mode'
     if target == 'dev' and failure_delivery_paths(paths):
         return 'failure-delivery'
+    if target == 'dev' and external_platform_paths(paths):
+        return 'external-platform'
     map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
     map_scope = {
         map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
