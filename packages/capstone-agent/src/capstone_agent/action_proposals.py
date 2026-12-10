@@ -1,5 +1,4 @@
 """Structured action proposals emitted by Copilot domain tools for host canvas confirmation."""
-from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import replace
@@ -7,12 +6,6 @@ import json
 import re
 import secrets
 from typing import Any
-
-from fastapi import HTTPException, Request
-from starlette.concurrency import run_in_threadpool
-
-from .thread_protocol import EventEnvelope
-from .thread_service import ThreadNotFound, _now
 
 
 SCHEMA = 'capstone-action-proposal/1'
@@ -166,6 +159,9 @@ def list_thread_proposals(
 
 
 def _mutate_resolve(service, thread_id: str, proposal_id: str, *, status: str, note: str | None) -> dict[str, Any]:
+    from .thread_protocol import EventEnvelope
+    from .thread_service import ThreadNotFound, _now
+
     if status not in {'applied', 'dismissed'}:
         raise ValueError('invalid proposal resolution status')
     if not isinstance(proposal_id, str) or not _PROPOSAL_ID_RE.fullmatch(proposal_id):
@@ -247,6 +243,11 @@ def resolve_thread_proposal(
 
 
 def register_action_proposal_routes(app, *, service, authorize) -> None:
+    from fastapi import HTTPException, Request
+    from starlette.concurrency import run_in_threadpool
+
+    from .thread_service import ThreadNotFound
+
     @app.get('/api/v1/threads/{thread_id}/proposals')
     async def list_proposals(
         thread_id: str,

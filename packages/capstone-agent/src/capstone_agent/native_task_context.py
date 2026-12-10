@@ -15,6 +15,52 @@ from .native_document_types import TEXT_DOCUMENT_TYPES
 class MissionEquipmentChanged(ValueError):
     """The delegated selection belongs to a different registry revision."""
 
+
+APP_CONTEXT_SCHEMA = 'capstone-app-context/1'
+_APP_CONTEXT_KEYS = frozenset({'schema', 'source', 'summary', 'data'})
+
+
+def _app_context_json_depth(value: object, *, current: int = 1) -> int:
+    if isinstance(value, dict):
+        return max((_app_context_json_depth(item, current=current + 1) for item in value.values()), default=current)
+    if isinstance(value, list):
+        return max((_app_context_json_depth(item, current=current + 1) for item in value), default=current)
+    return current
+
+
+def checked_app_context(value: object) -> dict:
+    """Validate and canonicalize bounded advisory context passed by an external application."""
+    if not isinstance(value, Mapping):
+        raise ValueError('app_context must be an object')
+    if not {'source', 'data'} <= set(value.keys()) or set(value.keys()) - _APP_CONTEXT_KEYS:
+        raise ValueError('app_context keys are invalid')
+    schema = value.get('schema', APP_CONTEXT_SCHEMA)
+    if schema != APP_CONTEXT_SCHEMA:
+        raise ValueError('app_context schema is invalid')
+    source = value.get('source')
+    if not isinstance(source, str) or not source or len(source) > 64:
+        raise ValueError('app_context source is invalid')
+    if not all(ch.isalnum() or ch in '_.:-' for ch in source):
+        raise ValueError('app_context source is invalid')
+    summary = value.get('summary')
+    if summary is not None:
+        if (not isinstance(summary, str) or len(summary) > 1000
+                or any((ord(ch) < 32 and ch not in {'\n', '\t'}) or ord(ch) == 127 for ch in summary)):
+            raise ValueError('app_context summary is invalid')
+    data = value.get('data')
+    if not isinstance(data, Mapping):
+        raise ValueError('app_context data must be an object')
+    normalized: dict = {'schema': APP_CONTEXT_SCHEMA, 'source': source, 'data': dict(data)}
+    if summary is not None:
+        normalized['summary'] = summary
+    encoded = json.dumps(normalized, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False).encode('utf-8')
+    if len(encoded) > 16384:
+        raise ValueError('app_context exceeds 16384 bytes')
+    canonical = json.loads(encoded)
+    if _app_context_json_depth(canonical['data']) > 6:
+        raise ValueError('app_context nesting exceeds max depth')
+    return canonical
+
 POLICY_TEXT = ('Answer the current user message using its conversation context. '
     'General knowledge is not an Authority result. Do not claim model calculations '
     'or external retrieval without an admitted source. External lookup is disabled. '
@@ -232,7 +278,6 @@ def checked_native_context(value):
         if value.get('work_mode') != 'aligned' or checked_alignment_response(value['alignment_response']) != value['alignment_response']:
             raise ValueError('native alignment response is invalid')
     if 'app_context' in value:
-        from .thread_input import checked_app_context
         if checked_app_context(value['app_context']) != value['app_context']:
             raise ValueError('native app_context is invalid')
     materials = value.get('materials', [])

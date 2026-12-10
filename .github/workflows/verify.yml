@@ -750,7 +750,8 @@ jobs:
             packages/capstone-agent/tests/test_thread_work.py \
             packages/capstone-agent/tests/test_research_checkpoint_capacity.py \
             tools/tests/test_ci_scope.py \
-            tools/tests/test_host_runtime_contract.py
+            tools/tests/test_host_runtime_contract.py \
+            tools/tests/test_image_layer_order.py
           node --test packages/capstone-agent/tests/general-sdk-capacity.test.mjs packages/capstone-agent/tests/fixtures/alignment-checkpoint.test.mjs
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
