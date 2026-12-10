@@ -1571,6 +1571,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
             or _control_path(path) for path in paths):
         return 'native-chat-request'
     profile_relay_anchors = {'configs/runtime/workbench-llm-profiles.json', source + 'workbench_llm_profiles.py', source + 'general_pi_server.py'}
+    profile_catalog_anchors = {'configs/runtime/workbench-llm-profiles.json', agent + 'tests/test_workbench_llm_profiles.py'}
     endpoint_anchors = {
         'packages/capstone-agent/src/capstone_agent/general_pi_relay.py',
         'packages/capstone-agent/src/capstone_agent/general_pi_server.py',
@@ -1578,7 +1579,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
     }
     relay_request_anchors = {source + 'general_pi_server.py', agent + 'tests/test_general_pi_relay.py'}
     relay_lease_anchors = {source + 'general_pi_relay.py', agent + 'tests/test_general_pi_relay.py'}
-    if any(anchors.issubset(paths) for anchors in (native_chat_sources, profile_relay_anchors, endpoint_anchors, relay_request_anchors, relay_lease_anchors)) and all(
+    if any(anchors.issubset(paths) for anchors in (native_chat_sources, profile_relay_anchors, profile_catalog_anchors, endpoint_anchors, relay_request_anchors, relay_lease_anchors)) and all(
             path in native_chat_paths or path in {'tools/ci_scope.py', '.github/workflows/verify.yml'}
             or _control_path(path) for path in paths):
         return 'native-chat-request'

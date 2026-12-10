@@ -8,7 +8,7 @@ Do not reuse a gateway database or another Capstone installation's data volumes.
 
 The default profile is selected with `CAPSTONE_WORKBENCH_PRESET=intranet`.
 Its model endpoint belongs to `configs/runtime/workbench-llm-profiles.json`.
-The default model is `deepseek-v41` at `http://192.168.72.69:8015/v1`.
+The default model is `Qwen4-35B-A3B` at `http://192.168.72.69:8016/v1`.
 Qwen and the other registered profiles remain selectable. Context limits come
 from the selected profile. Previously submitted tasks retain their frozen model selection.
 Mount a mode-0600 `connection.json` in the private gateway configuration directory;

@@ -75,13 +75,13 @@ def test_defaults_and_public_catalog_hide_credentials():
     assert 'private' not in str(public)
     assert 'base_url' not in str(public)
     intranet = ProfileRegistry(environment={'CAPSTONE_WORKBENCH_PRESET': 'intranet'})
-    assert intranet.catalog()['default_profile_id'] == 'intranet-deepseek-v41-8015'
+    assert intranet.catalog()['default_profile_id'] == 'intranet-qwen4-35b-a3b-8016'
     selected = intranet.resolve(intranet.freeze())
-    assert selected['model'] == 'deepseek-v41'
-    assert selected['base_url'] == 'http://192.168.72.69:8015/v1'
-    assert selected['context_policy']['context_window_tokens'] == 1048576
-    explicit = intranet.freeze('intranet-qwen4-35b-a3b-8016')
-    assert intranet.resolve(explicit)['model'] == 'Qwen4-35B-A3B'
+    assert selected['model'] == 'Qwen4-35B-A3B'
+    assert selected['base_url'] == 'http://192.168.72.69:8016/v1'
+    assert selected['context_policy']['context_window_tokens'] == 262144
+    explicit = intranet.freeze('intranet-deepseek-v41-8015')
+    assert intranet.resolve(explicit)['model'] == 'deepseek-v41'
 
 
 def test_frozen_selection_rejects_changed_identity_and_unknown_profiles():
@@ -115,7 +115,7 @@ def test_default_submission_freezes_before_deployment_preset_changes(monkeypatch
     monkeypatch.setenv('CAPSTONE_WORKBENCH_PRESET', 'local')
     submitted = validate_submission({'text': 'hello'}, mode='capstone', objects=[])
     monkeypatch.setenv('CAPSTONE_WORKBENCH_PRESET', 'intranet')
-    assert ProfileRegistry().default == 'intranet-deepseek-v41-8015'
+    assert ProfileRegistry().default == 'intranet-qwen4-35b-a3b-8016'
     assert submitted['llm_selection']['profile_id'] == 'commercial-deepseek-flash'
     assert ProfileRegistry().resolve(submitted['llm_selection'])['model'] == 'deepseek-flash'
 
