@@ -247,6 +247,12 @@ counts, prices, limits, versions, or deployment state here.
   worktrees before closing or archiving a branch. Preserve exact source refs and
   uncommitted files. An archive is a recovery source, not an active work stream;
   an old Git ancestor is not proof that its withdrawn feature is still accepted.
+- Close research branches promptly. Integrate accepted changes through a scoped
+  PR into dev. Archive research that has ended and record the exact source and
+  reason. At closeout, retire the branch's isolated Docker environment and
+  worktree after preserving unique evidence and uncommitted work. Verify image
+  and volume ownership before cleanup. Reuse the local-dev builder for routine
+  development and record the purpose and owner of any dedicated builder.
 - Browser verification reuses an existing Capstone tab. Do not create a new tab
   for each test; preserve other open tabs and the user's browser context.
 

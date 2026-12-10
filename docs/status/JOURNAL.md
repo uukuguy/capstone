@@ -9065,3 +9065,46 @@ check passed. No CI, integration or remote deployment performed.
 - 13:55 完成工作空间归属与用户登录（`CAPSTONE_AUTH_MODE=open|operator|account`、`LocalPasswordProvider` + 预留 `ProxyHeaderIdentityProvider`、PostgreSQL `capstone_accounts`/`capstone_account_sessions`/`capstone_workspace_members`、`owner`/`editor`/`viewer` RBAC、`AuthGate`/`AccountMenu`/`AdminUsersModal` 及成员管理、403 恢复、只读拦截与 `roleReady` 竞态收敛）；Pyright 0 错误、金丝雀守卫 OK、150 项后端与 CI 范围测试、88 项前端单测及隔离真实 PostgreSQL + headless Chrome `account` 模式全流程 Steps A–I 验收通过（`E2E_ACCOUNT_MODE_ACCEPTANCE_OK`）。
 - 13:58 [PR #616](https://github.com/uukuguy/capstone/pull/616)（受检 `fb5909de`，macOS `shared-workspace-lanes` 2m14s 通过）合入 dev [83194d2b]。
 - 14:01 `local-dev` 从 `83194d2b` 规范重建（API 与三 Worker 同镜像 `3a924c8dc65f`，`:8767/health/ready` 200，`:8767/api/v1/thread-access` 返回 `mode=open`，`:5174/__capstone-build` 显示 `83194d2b`）；清理工作树并保留根目录调度监管 WIP。
+- 15:55 完成无感书签登录、泳道 Cookie 隔离、403 切换账号与退出重登工作空间记忆（PR #618 [5bbeb4cc]、PR #620 [dc372e6a]、控制文档 PR #619/#621 [8d6cebf4]），`local-dev` 与 `dky3-dev/canary/stable` 全部切换 `CAPSTONE_AUTH_MODE=account` 并完成共享浏览器 E2E 核验。
+- 16:25 删除旧 3 个本机 Qwen 预置并接入本机 `19090` 端口 `local-qwen4-35b-a3b`（`n_ctx=262144`），补齐 `lane-compose.yaml` 的 `local-dev` 轻量 CI 路由（PR #622，macOS `local-dev` 2m17s 通过）[b7ed2c37]。
+- 16:30 定位并修复 `answer_presentation.py` `_answer_object()` 拒绝 `task_state_report` 导致 `local-dev` 历史 8/8 `答复格式异常，无法确认正式正文` 的根因，补全 `formal-report-delivery` 轻量 CI 路由（PR #623，macOS 2m22s 通过，8/8 历史回放恢复）[f677915f]。
+- 17:03 完成 `local-dev`（Image `2c3ee513`）及 `192.168.72.66` 三通道 `dky3-dev(:5176)` / `dky3-canary(:5175)` / `dky3-stable(:5173)` 全组件（含 `general-pi` `capstone-intranet-native:f677915f`）升级与实页验收，并清理临时构建目录 [f677915f]。
+
+## 2026-12-07
+
+- 15:21 PR #624 [1d96e3d2]（简化输入工具栏、`对半`/`宽右` 保留左栏并按左栏状态自适应比例、成果单文件下载改用已验 `blob:` URL，macOS `app` 5m52s 通过）与 PR #625 [60590f60]（修复 `DataGatewayMcp.exact_contracts`/`refresh_catalog` 未解包 `ExceptionGroup` 导致网关 `fetch failed` 与保存视图后误报 `gateway_connection_failed`，macOS `gateway-adapter` 1m23s 通过）合入 `dev`，同步根目录 `dev` 并保留调度监管 WIP，从干净 `60590f60` 重建 `local-dev`（API/三 Worker 同镜像 `b3a5be5f7571`，`:8767` 就绪，`:5174` 显示 `60590f60`，`general-pi` 已含 `exact_contracts` 修复，另已向 `data-gateway` 发送切片视图失效 `publication_revision` 解耦说明）[60590f60]。
+- 17:08 排查并修复 `dky3-stable` `thr_fa4c4ec49f0c2fd55705` / `attempt_a0ff435bceced6a1` 已完成 28 轮推理与 CSV 保存后因 UID 隔离清理 30ms 窗口过短抛出 `NativeProcessCleanupUnconfirmed` 覆写已交付正文，以及 `delegated_runtime.prompt:1002` 伪造 `failure_origin` 掩盖真实根因的问题；PR #626（macOS `native-execution-review` 4m7s 通过，4 文件 Pyright 0 错误、752+103 focused tests 通过）合入 `dev` [f17156e1]，同步根目录 `dev` 并保留 WIP，干净重建 `local-dev`（镜像 `b9b32c250105`，`:8767/health/ready` 200，`:5174/__capstone-build` `f17156e1`，`general-pi` 与 `worker-native` 均运行新代码；`dky3-*` 待用户确认后升级）[f17156e1]。
+- 18:05 完成 `192.168.72.66` 三通道 `dky3-dev(:5176)` / `dky3-canary(:5175)` / `dky3-stable(:5173)` `linux/amd64` 渐进升级至 `f17156e125ca689571395472e2d639727bedbe4b`（包含 PR #624/#625/#626；前置 `canary_compatibility_guard` 通过；共享库保持 `12 工作空间 / 54 会话` 零丢数，`f677915f` 镜像与 `runtime.env.bak-f17156e1` 已保留以便回退），各通道 `/health/ready=200`、`/api/v1/deployment-version` 及容器内 `_UID_CLEANUP_TIMEOUT_SECONDS=1.0` / `NativeConversationIncomplete` 校验均通过 [f17156e1]。
+- 19:18 放大 `192.168.72.66` 并发与容配并在仓库对齐 `lane-compose.yaml`（PR #627 [977b1bcd]，macOS `shared-workspace-lanes` 3m58s 通过，`dky3-stable` `32`/`32`/`32g`/`4096`，`dky3-canary` 与 `dky3-dev` `16`/`24`/`12g`/`2048`）；新增预置模型 `intranet-glm53-8014`（`http://192.168.72.69:8014/v1`，`glm53`，`reasoning=true`，`300000`，PR #628 [504b8c51]，macOS `local-dev` 1m35s 通过）与 `intranet-deepseek-v41-8015`（`http://192.168.72.69:8015/v1`，`deepseek-v41`，`1048576`，PR #629 [7c364335]，macOS `local-dev` 2m27s 通过）并更新 `dky3-*` 三通道（同时将 `dky3-*` 缺省 `defaults.intranet` 切至 `intranet-deepseek-v41-8015`）；定位 `dky3-stable` `thr_deb864d4987655845024` / `read_national_measurements` `gateway_connection_failed` 根因（`data-gateway:18007` `10:46:39Z` 重启触发 `registered_session_call` 未捕获传输异常、relay 断连接与整任务永久熔断）。
+- 19:50 复现确认 `dky3-stable` `thr_43258b393c241204e80e` `search_national_directory` 在 `data-gateway:18007` `11:30:37Z` 重启瞬间同样于 `registered_session_call` 裸抛 `ExceptionGroup([httpx.ReadError])`；修复 5 文件（`DataGatewayMcp._connect` 建连瞬断有界重试、`registered_session_call` 统一 `public_failure` 映射、`DataGatewayAccess._call` 区分未发出只读幂等调用与未知状态、`relay_data_gateway` 返回结构化 `503`/`504`、`general-data-gateway.mjs` 不对可重试 `503` 整任务熔断），381 项网关单测 + 15 项 Node 测试 + Pyright 0 错误通过，PR #630（`c3a31be2`，macOS `debug-investigations` 3m29s 通过）合入 `dev` [713ff1aa]；完成 `local-dev` 重建（`713ff1aa`，`:8767/health/ready=200`）与 `192.168.72.66` 三通道 `dky3-dev(:5176)` / `dky3-canary(:5175)` / `dky3-stable(:5173)` `linux/amd64` 镜像（`c3a31be2`）滚动升级及健康校验。
+- 20:17 新增内网预置 LLM `intranet-qwen4-35b-a3b-18085`（`http://192.168.72.80:18085/v1`，`model: Qwen4-35B-A3B`，按实测 `sglang` `context_length=4096` 配 `context_window_tokens: 4096`，保持缺省为 `intranet-deepseek-v41-8015`）并修复 `icon: "qwen"` 触发 `isLocalQwenProfile` 隐藏模型名的问题改为 `"icon": "server"`，使前端显示 `192.168.72.80:18085 · Qwen4-35B-A3B`；PR #631（`f2e2f5d5`，macOS `local-dev` 2m22s）与 PR #632（`f19a8dcf`，macOS `local-dev` 2m10s，33 项 `test_workbench_llm_profiles.py` 通过）合入 `dev` [f19a8dcf]，完成 `local-dev` 重建（`f19a8dcf`，`:8767/health/ready=200`）与 `192.168.72.66` 全三通道（`dky3-dev-5176` / `dky3-canary` / `dky3-stable`）配置部署与目录校验；同时记录 `192.168.72.80:18085` 当前服务端硬限制（`context_length=4096` 小于常规首轮约 `5490` 输入 tokens、`tool_call_parser=null` / `reasoning_parser=null`、`workbench-llm-profiles/1` 暂不支持按模型透传 `chat_template_kwargs`）。
+
+## 2026-12-08
+
+- 10:39 dky3-dev/canary/stable 滚动部署 f19a8dcf，各泳道 App/API/Worker/Pi 就绪；首次 dev Compose 选择错误，改回原隔离拓扑后恢复。
+- 10:57 修正内网 Qwen 18085 预置上下文至 262144，33 项配置测试通过 [25922c01]。
+- 10:59 local-dev 重建 25922c01，Qwen 真实会话返回 QWEN_CONTEXT_OK，PR #633 等待定向 macOS CI。
+- 11:02 local-dev 单文件模型配置挂载启用，API 就绪且镜像摘要不变；定向 CI [dca70b9c]。
+- 11:05 PR #633 合入 dev [35ed3979]；macOS 2m01s，local-dev 主工作树配置只读挂载、镜像复用与就绪复验通过。
+- 12:20 dky3 三泳道共用 Qwen 262144 配置，Worker 路径挂载对齐，真实会话均通过，镜像版本仍为 f19a8dcf。
+- 12:28 历史 API 跨两页回读失败任务九组工具事件；保留请求总时限诊断及历史执行记录 [7975e9ac]。
+- 12:33 PR #634 合入 dev [b011110a]；macOS 4m34s，local-dev 历史事件重放与 App/API 入口核验通过。
+- 12:38 local-dev 重建后旧 Worker 租约未收口；经原回执恢复，attempt_a816650f6e719d09 已中断并解除会话占用。
+- 13:25 dky3-dev/canary/stable 部署 7975e9ac；三条真实 Qwen4 会话通过，dev 产物下载与历史回读通过。
+- 13:25 部署台账和全景快照更新 [122c3fe3]；来源边通过静态检查，浏览器未连接。
+- 15:27 推进图主图 85→26 节点，保留 309 条历史；三种宽度验证来源及卡片边界 [6f368817]。
+- 15:28 PR #635 合入 dev [32774086]，macOS 42 秒通过；精简推进图并保留精确部署来源。
+- 15:28 实际 dev 主图复查通过：HEAD 32774086、固定合入 b011110a、部署来源 7975e9ac 各自可见。
+- 20:32 交付 data-gateway 链路优化说明、Capstone Waves A1-A3 与显式「协作对齐」工作模式（含点亮态按钮）；修复 general-pi Dockerfile 白名单及 thinInitialContext 漏放行 workspace-alignment-policy，local-dev 实测弹出确认卡。
+- 21:21 确认卡新增可配置倒计时自动按推荐继续（默认 30s、0-600s，卡片内/对话设置/环境变量三处可配，交互即暂停且超时不静默存卡）；前后端聚焦单测全过并完成 local-dev 重建。
+
+## 2026-12-09
+
+- PR #637 [8dc2138c]（诊断明确报出模型输出上限与失败原因）、PR #638 [cd9c5d7d]（Capstone Waves A1–A3 执行链路优化）与 PR #639 [92ee942d]（显式「协作对齐」工作模式与确认卡 UI）相继合入 `dev`；同时确立 `capstone-supervision` 作为独立业务应用仓库孵化，`capstone` 保持领域中立并沉淀通用底座能力。
+
+## 2026-12-10
+
+- 合入 [PR #640](https://github.com/uukuguy/capstone/pull/640) [6e08faa4]（`failure-delivery` 精简模型连接失败首行与恢复提示），并在同一工作流完成「协作对齐」确认卡展示延展与收尾。
+- 实现并经 [PR #641](https://github.com/uukuguy/capstone/pull/641) [7b43beb0]（macOS `external-platform` 4m10s 通过）合入全部领域中立外部平台能力：无模型外部 Domain Pack 注册与 `worker_wake` / `domain_tool_grant`、工作区零拷贝数据与 Thread 附件原文通道、只读网关控制面（`invoke-readonly` 含 `allow_artifact_spillover` 溢出落盘、`inspect-tools`、`run-retrieval-plan`、`profile-readonly`、`readonly-artifacts`）、宿主验真 `/gateway-calls` 轨迹导出、副驾 `app_context`（`capstone-app-context/1`）透传、`capstone-action-proposal/1` 提案与 `/proposals` 闭环、跨案卷 `/api/v1/gateway-knowledge/*` 只读知识接口及嵌入式 React/TS Copilot SDK（`packages/capstone-app/src/copilot/`）。
+- 首次 `make capstone-local-rebuild` 暴露 `deploy/general-pi.Dockerfile` 漏拷贝 `gateway_retrieval_plan.py` / `data_profiling.py` / `action_proposals.py` 且 `native_task_context.py` 依赖 API 侧 `thread_input.py`；随即通过 [PR #642](https://github.com/uukuguy/capstone/pull/642) [73252e84]（Pyright 0 错误、无 FastAPI 导入校验、418 项聚焦测试与 macOS `external-platform` CI 3m49s 通过）修复并合入 `dev`。
+- 从干净 `73252e84` 完成 `local-dev`（8 容器全健康、`:8767/health/ready` ready、7 个新 `capstone-api` 路由及 `general-pi` 4 项 capability 开关与 5 个控制面端点实测通过），向 `capstone-supervision` 交付统一接入指南（`capstone-platform-capabilities-integration-guide.md`），归档早期本地调度监管资料至 `/Users/sujiangwen/sandbox/SGAI/调度监管智能体-资料归档` 并清理工作树未提交残留。
