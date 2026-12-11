@@ -9115,3 +9115,7 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-11
 
 - 16:11 完成 `/project-state handoff` 审阅确认与会话交接交接 baton 收口 [6938705c]。
+- 16:21 工具失败先提取原因再截取，旧 MCP 摘要保留可读原因 [e1e91d4e]。
+- 16:23 PR #647 定向 macOS 检查通过并合入 dev [51f1d4b4]。
+- 16:24 Playwright 回放本机旧目录搜索失败，工具行显示源端原因及请求号 [51f1d4b4]。
+- 16:25 local-dev 重建就绪，API、Worker 与 App 版本核验通过 [51f1d4b4]。
