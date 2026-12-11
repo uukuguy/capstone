@@ -1,9 +1,10 @@
-# Next-Session Handoff
+# Live Session Checkpoint
 
-> Updated: 2026-12-11 16:09 CST end of session.
+> Updated: 2026-12-11 16:25 CST. Session remains active.
 
 ## TL;DR
 
+- PR #647 已合入 `dev`（`51f1d4b4`）并在 `local-dev` 重建验证。工具失败先提取原因再截取。浏览器回放旧目录搜索记录已显示网关原因和请求号。
 - 领域中立外部平台能力（外部无模型 Domain Pack、零拷贝通道、只读网关控制面与多步检索计划、数据画像、`gateway-calls`、`app_context`、`capstone-action-proposal/1`、外部知识召回与嵌入式 React Copilot SDK）已全量合入 `dev`（[PR #641](https://github.com/uukuguy/capstone/pull/641) `7b43beb0` + [PR #642](https://github.com/uukuguy/capstone/pull/642) `73252e84`），并向 `capstone-supervision` 交付统一集成总览 `../capstone-supervision/docs/handoffs/capstone-platform-capabilities-integration-guide.md`。
 - 预置 LLM 已新增内网 `intranet-qwen4-35b-a3b-8016`（`Qwen4-35B-A3B`、`262144` 上下文，并透传 `chat_template_kwargs.reasoning_effort='off'` 关闭默认思考）、移除 `8011`/`18804`/`8013`，并将 `defaults.intranet` 统一切换为 `intranet-qwen4-35b-a3b-8016`（[PR #644](https://github.com/uukuguy/capstone/pull/644) `3ad95e65` + [PR #645](https://github.com/uukuguy/capstone/pull/645) `6938705c`）。
 - 全部四个环境已同步升级并实机验收通过：`local-dev` 运行 `6938705c`，`192.168.72.66` 的 `dky3-dev`（`:5176`）、`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）全部运行 `3ad95e65` + 统一 `Qwen4 (8016)` 默认配置；`capstone` 仓库已完成历史分支/worktree/stash 清理，工作树干净。
@@ -11,11 +12,11 @@
 ## Where things stand
 
 - **Git 与分支（`capstone`）**：
-  - `dev` == `origin/dev` == `6938705c`（加上本轮 `docs` 交接 PR；`nothing to commit, working tree clean`）。
+  - 最新代码交付为 `dev` 上的 `51f1d4b4`。控制文档提交可能继续推进分支。
   - 项目路线：`managed`，规范工作清单位于 [unified execution plan](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)，当前无进行中工作包。
   - 本地仅保留 3 条分支（`dev`、`main`、运行中容器挂载的 `experiment/progressive-ppt-guide`）、3 个 worktree（主仓 + 2 个容器挂载目录）与 0 条 stash；清理前快照备份在本地 scratch 目录。
 - **运行中环境（实机核验均已通过）**：
-  - **`local-dev`**（`http://127.0.0.1:8767` / `:5174`）：`6938705c`，8 容器全健康；`local` 缺省 `commercial-deepseek-flash`，`intranet` preset 缺省 `intranet-qwen4-35b-a3b-8016`；7 个新 `capstone-api` 路由及 `general-pi` 4 项能力标志均就绪。
+  - **`local-dev`**（`http://127.0.0.1:8767` / `:5174`）：`51f1d4b4`，API 就绪，API 与 Worker 同镜像 `af43d81c34fc`；`local` 缺省 `commercial-deepseek-flash`，`intranet` preset 缺省 `intranet-qwen4-35b-a3b-8016`。
   - **`dky3-dev`**（`http://192.168.72.66:5176` / `:8769`）：`3ad95e65` (`linux/amd64`)，健康就绪；默认 `intranet-qwen4-35b-a3b-8016`（`reasoning_effort='off'`），4 项 `general-pi` 能力标志均为 `true`。
   - **`dky3-canary`**（`http://192.168.72.66:5175` / `:8768`）：`3ad95e65` (`linux/amd64`)，健康就绪；配置与能力同上。
   - **`dky3-stable`**（`http://192.168.72.66:5173` / `:8767`）：`3ad95e65` (`linux/amd64`)，已由 `6e08faa4` 升级并保留 `.bak-6e08faa4` 回退备份与 `6e08faa4` 镜像；配置与能力同上。
@@ -31,7 +32,7 @@
 ## Next steps (immediate, action-level)
 
 1. 在独立仓库 `capstone-supervision` 中对照 `docs/handoffs/capstone-platform-capabilities-integration-guide.md`，将 Capstone 底座升级至 `6938705c`（或 `3ad95e65`+）并按 Phase A–D 接入快轨、副驾与提案闭环。
-2. 如需同步项目控制全景图，在 `dev` 上更新 `docs/status/VERSION-CONTROL.md` 并重新生成 `docs/status/PROJECT-OVERVIEW.html`（记录 PR #641–#645 与 `local-dev` / `dky3-*` 新部署版本）。
+2. 如需接续环境记录，按 12 月 11 日交接回执核对 `dky3-*` 的部署版本与项目控制台账。
 3. 从 [unified execution plan](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) 选择下一项平台演进工作包（或检查内网 `dky3-stable` 上 `Qwen4 (8016)` 真实业务会话表现）。
 
 ## Don't go down these paths again (ruled out)
