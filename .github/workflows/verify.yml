@@ -704,9 +704,12 @@ jobs:
           uv sync --project packages/capstone-agent
           uv run --project packages/pandapower-application pyright \
             packages/capstone-agent/src/capstone_agent/failure_delivery.py \
+            packages/capstone-agent/src/capstone_agent/progress.py \
+            packages/capstone-agent/src/capstone_agent/native_graph_events.py \
             packages/capstone-agent/src/capstone_agent/harness.py
           uv run --project packages/capstone-agent pytest -q \
             packages/capstone-agent/tests/test_attempt_failure_delivery.py \
+            packages/capstone-agent/tests/test_progress.py \
             packages/capstone-agent/tests/test_harness.py \
             packages/capstone-agent/tests/test_delegated_review.py \
             packages/capstone-agent/tests/test_native_skill_recovery.py \
@@ -714,7 +717,8 @@ jobs:
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
           npm test --prefix packages/capstone-app -- --run \
-            src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx
+            src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx \
+            src/threadFeedback.test.ts src/ProcessCallTrace.test.tsx
       - name: Verify external platform capabilities
         if: steps.scope.outputs.gate == 'external-platform'
         timeout-minutes: 8

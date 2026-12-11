@@ -129,6 +129,23 @@ def test_short_failed_native_activity_is_preserved_without_fabricated_exit_statu
     assert activity['output_excerpt'] == 'Cannot read the selected file.'
 
 
+def test_native_projection_reads_failure_declared_on_nested_tool_result():
+    import json
+    from capstone_agent.native_graph_events import project_graph_tool_activity
+    from capstone_agent.progress import project_native_tool_activity
+
+    body = {'status': 'error', 'data': None, 'gaps': [
+        {'reason': 'dictionary_invalid_query', 'message': '字典类型、关键词或分页超出范围。'}],
+        'provenance': {'request_id': 'catalog-request', 'trace': 'x' * 800}}
+    envelope = {'content': [{'type': 'text', 'text': json.dumps(body, ensure_ascii=False)}]}
+    result = {'isError': True, 'content': [{'type': 'text', 'text': json.dumps(envelope, ensure_ascii=False)}]}
+    event = {'type': 'tool_execution_end', 'isError': False, 'result': result}
+
+    for project in (project_native_tool_activity, project_graph_tool_activity):
+        assert project(event)['output_excerpt'] == (
+            '字典类型、关键词或分页超出范围。；code=dictionary_invalid_query；request_id=catalog-request')
+
+
 def test_successful_native_activity_keeps_existing_head_excerpt_despite_error_words():
     from capstone_agent.progress import project_native_tool_activity
     activity = project_native_tool_activity({'isError': False,

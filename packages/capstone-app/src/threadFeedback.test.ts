@@ -50,7 +50,19 @@ describe('recorded tool failure reasons', () => {
     expect(summary).toContain('did not converge')
   })
   it.each(['{"detail":','{"detail":{"unexpected":true}}'])('keeps malformed or unrecognized JSON out of the summary: %s',message=>{
-    expect(toolFailureReason({message})).toBe('诊断摘要不完整或格式不可识别；请查看保存的原始响应。')
+    expect(toolFailureReason({message})).toBe('工具调用失败，当前记录未提供具体原因。')
+  })
+  it('recovers the cause and request ID from a saved catalog error cut inside MCP text', () => {
+    const body = JSON.stringify({status:'error',data:null,gaps:[{
+      reason:'dictionary_invalid_query',message:'字典类型、关键词或分页超出范围。',scope:{},
+    }],provenance:{request_id:'catalog-request',trace:'x'.repeat(800)}})
+    const envelope = JSON.stringify({content:[{text:body,type:'text'}]})
+    expect(toolFailureReason({summary:envelope.slice(0,600) + '…'}))
+      .toBe('字典类型、关键词或分页超出范围。；request_id=catalog-request')
+  })
+  it('uses the saved failure category when the summary cannot be read', () => {
+    expect(toolFailureReason({code:'invalid_arguments',summary:'{"content":[…'}))
+      .toBe('输入参数不符合工具契约。')
   })
   it('unwraps MCP content and gateway gaps',()=>{
     const message=JSON.stringify({content:[{type:'text',text:JSON.stringify({status:'error',gaps:[{reason:'query_timeout',message:'Database query exceeded the time budget'}]})}]})

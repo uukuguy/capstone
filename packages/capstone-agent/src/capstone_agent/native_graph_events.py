@@ -49,6 +49,8 @@ def project_graph_tool_activity(event, private_roots=()):
         projected_result: dict = {'content': [{**block, 'text': _public_text(block['text'], private_roots)}
             for block in result['content'] if isinstance(block, dict) and block.get('type') == 'text'
             and isinstance(block.get('text'), str)]}
+        if result.get('isError') is True:
+            projected_result['isError'] = True
         details = result.get('details')
         if isinstance(details, dict) and isinstance(details.get('execution_notice'), dict):
             projected_result['details'] = {'execution_notice': details['execution_notice']}
