@@ -9119,3 +9119,5 @@ check passed. No CI, integration or remote deployment performed.
 - 16:23 PR #647 定向 macOS 检查通过并合入 dev [51f1d4b4]。
 - 16:24 Playwright 回放本机旧目录搜索失败，工具行显示源端原因及请求号 [51f1d4b4]。
 - 16:25 local-dev 重建就绪，API、Worker 与 App 版本核验通过 [51f1d4b4]。
+- 16:27 PR #648 合入交付台账，实际 dev 全景图核对部署连线通过 [ef61e075]。
+- 16:58 用户确认最终交接，记录本地验收和内网待确认范围。

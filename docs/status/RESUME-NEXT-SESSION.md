@@ -1,59 +1,32 @@
-# Live Session Checkpoint
+# Next-Session Handoff
 
-> Updated: 2026-12-11 16:25 CST. Session remains active.
+> Updated: 2026-12-11 16:58 CST. End of session.
 
-## TL;DR
+## 本轮交付
 
-- PR #647 已合入 `dev`（`51f1d4b4`）并在 `local-dev` 重建验证。工具失败先提取原因再截取。浏览器回放旧目录搜索记录已显示网关原因和请求号。
-- 领域中立外部平台能力（外部无模型 Domain Pack、零拷贝通道、只读网关控制面与多步检索计划、数据画像、`gateway-calls`、`app_context`、`capstone-action-proposal/1`、外部知识召回与嵌入式 React Copilot SDK）已全量合入 `dev`（[PR #641](https://github.com/uukuguy/capstone/pull/641) `7b43beb0` + [PR #642](https://github.com/uukuguy/capstone/pull/642) `73252e84`），并向 `capstone-supervision` 交付统一集成总览 `../capstone-supervision/docs/handoffs/capstone-platform-capabilities-integration-guide.md`。
-- 预置 LLM 已新增内网 `intranet-qwen4-35b-a3b-8016`（`Qwen4-35B-A3B`、`262144` 上下文，并透传 `chat_template_kwargs.reasoning_effort='off'` 关闭默认思考）、移除 `8011`/`18804`/`8013`，并将 `defaults.intranet` 统一切换为 `intranet-qwen4-35b-a3b-8016`（[PR #644](https://github.com/uukuguy/capstone/pull/644) `3ad95e65` + [PR #645](https://github.com/uukuguy/capstone/pull/645) `6938705c`）。
-- 全部四个环境已同步升级并实机验收通过：`local-dev` 运行 `6938705c`，`192.168.72.66` 的 `dky3-dev`（`:5176`）、`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）全部运行 `3ad95e65` + 统一 `Qwen4 (8016)` 默认配置；`capstone` 仓库已完成历史分支/worktree/stash 清理，工作树干净。
+- PR #647 合入 `51f1d4b4`。工具结果在截取前提取失败原因。用真实历史记录回放已确认，目录搜索工具行显示「字典类型、关键词或分页超出范围」及请求号。源端回执未指出具体越界参数。macOS 定向 CI 通过。本地截图在 `runs/tool-failure-replay-20261211/catalog-failure.png`。[PR #647](https://github.com/uukuguy/capstone/pull/647)
+- PR #648 合入 `ef61e075`，记录修复、部署和验证结果。项目全景图已核对，`local-dev` 连到实际部署提交。[版本台账](VERSION-CONTROL.md) · [项目全景](PROJECT-OVERVIEW.html)
 
-## Where things stand
+## 当前状态
 
-- **Git 与分支（`capstone`）**：
-  - 最新代码交付为 `dev` 上的 `51f1d4b4`。控制文档提交可能继续推进分支。
-  - 项目路线：`managed`，规范工作清单位于 [unified execution plan](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)，当前无进行中工作包。
-  - 本地仅保留 3 条分支（`dev`、`main`、运行中容器挂载的 `experiment/progressive-ppt-guide`）、3 个 worktree（主仓 + 2 个容器挂载目录）与 0 条 stash；清理前快照备份在本地 scratch 目录。
-- **运行中环境（实机核验均已通过）**：
-  - **`local-dev`**（`http://127.0.0.1:8767` / `:5174`）：`51f1d4b4`，API 就绪，API 与 Worker 同镜像 `af43d81c34fc`；`local` 缺省 `commercial-deepseek-flash`，`intranet` preset 缺省 `intranet-qwen4-35b-a3b-8016`。
-  - **`dky3-dev`**（`http://192.168.72.66:5176` / `:8769`）：`3ad95e65` (`linux/amd64`)，健康就绪；默认 `intranet-qwen4-35b-a3b-8016`（`reasoning_effort='off'`），4 项 `general-pi` 能力标志均为 `true`。
-  - **`dky3-canary`**（`http://192.168.72.66:5175` / `:8768`）：`3ad95e65` (`linux/amd64`)，健康就绪；配置与能力同上。
-  - **`dky3-stable`**（`http://192.168.72.66:5173` / `:8767`）：`3ad95e65` (`linux/amd64`)，已由 `6e08faa4` 升级并保留 `.bak-6e08faa4` 回退备份与 `6e08faa4` 镜像；配置与能力同上。
-- **`capstone-supervision` 跨仓边界**：
-  - 调度监管业务应用完全独立在兄弟目录 `../capstone-supervision`（其自有容器未改动）；早期留在 `capstone/docs/调度监管智能体/` 的原稿已归档至 `../调度监管智能体-资料归档`。
+- 交接前 `dev` 与本地 `origin/dev` 记录均为 `ef61e075`，工作树干净。本轮两个交付分支已关闭。项目路线为 `managed`，当前无进行中的工作包。[规范工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
+- 本次复核确认 `local-dev` 就绪，App、后端和执行器均报告 `51f1d4b4`。API 和 Worker 共用镜像 `af43d81c34fc`。
+- 上次验收记录显示 `dky3-dev`、`dky3-canary` 和 `dky3-stable` 均运行 `3ad95e65`，内网默认模型为 Qwen4 8016。本轮未部署 PR #647 到内网，也未从当前机器复核三条泳道。版本台账中的 `dky3` 记录仍待同步。
 
-## What this session delivered
+## 下一步
 
-- **PR #641 (`7b43beb0`) & PR #642 (`73252e84`)**：外部无模型 Domain Pack、`worker_wake` / `domain_tool_grant`、零拷贝工作区文件与附件通道、`general-pi` 只读网关控制面（`invoke-readonly` + 溢出落盘、`inspect-tools`、`run-retrieval-plan`、`profile-readonly`、`readonly-artifacts`）、宿主验真 `/gateway-calls`、`app_context`、`capstone-action-proposal/1`、外部 `/api/v1/gateway-knowledge/*`、嵌入式 React/TS Copilot SDK（`packages/capstone-app/src/copilot/`），以及 `deploy/general-pi.Dockerfile` 模块打包与无 FastAPI 导入隔离修复、`external-platform` 作用域 CI 门禁。
-- **PR #643 (`2d4ceb9f`) & 深度清理**：同步 `AGENTS.md` 分支收尾规范与状态文档，归档外部监管文档，清理 298 个历史分支、19 个未挂载 worktree 与 78 条 stash（保留 2 个容器正在挂载的 worktree）。
-- **PR #644 (`3ad95e65`) & PR #645 (`6938705c`)**：新增 `ProfileRegistry` `request_options` 校验与 `general_pi_server.py` `relay_provider` 透传、放行 `session_title_summary.py` `chat_template_kwargs.reasoning_effort='off'`；新增 `intranet-qwen4-35b-a3b-8016`，移除 `8011`/`18804`/`8013`，将内网缺省切换为 `8016` 并完成 `local-dev` 与 `dky3-dev/canary/stable` 全环境部署验收。
+1. 延续已有计划，在独立的 `capstone-supervision` 仓库确认当前 Capstone 依赖版本，对照 `../capstone-supervision/docs/handoffs/capstone-platform-capabilities-integration-guide.md` 从 Phase A 核对底座升级和快轨接入。
+2. 若下一轮处理内网错误提示，先回读 `dky3` 三条泳道的版本和就绪状态，再确定修复部署范围。验证时用失败记录核对工具行原因及请求号。
 
-## Next steps (immediate, action-level)
+## 恢复要点
 
-1. 在独立仓库 `capstone-supervision` 中对照 `docs/handoffs/capstone-platform-capabilities-integration-guide.md`，将 Capstone 底座升级至 `6938705c`（或 `3ad95e65`+）并按 Phase A–D 接入快轨、副驾与提案闭环。
-2. 如需接续环境记录，按 12 月 11 日交接回执核对 `dky3-*` 的部署版本与项目控制台账。
-3. 从 [unified execution plan](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) 选择下一项平台演进工作包（或检查内网 `dky3-stable` 上 `Qwen4 (8016)` 真实业务会话表现）。
+- 历史回执可能截在 MCP 文本块内。恢复时只显示仍可读的失败原因和请求号。原因缺失时，界面说明记录未提供具体原因。
+- 修改 `general-pi` 的运行模块时，检查 Dockerfile 的显式复制清单和构建期导入检查。清理 worktree 前先核对容器挂载。
 
-## Don't go down these paths again (ruled out)
-
-- **勿向 `general-pi` 图像漏拷新增模块或引入 FastAPI 顶层依赖**：`deploy/general-pi.Dockerfile` 使用显式 `COPY` 白名单且不含 `fastapi`/`starlette`；新增模块必须加入 `COPY` 并附带构建期 smoke import，供 `general-pi` 复用的校验函数需延迟导入 FastAPI。
-- **勿用 `scp` 覆盖运行中容器的单文件 bind mount，也勿忽略 `git pull` 后的本地单文件 inode 替换**：`scp` 或 `git pull` 会替换文件 inode，导致已运行容器内的单文件挂载出现 `No such file or directory`；远程热更用 `cat > target` 原地覆写，本地拉取更新配置后需 `make capstone-local-rebuild`。
-- **勿在 `192.168.72.66` 使用 `docker compose`（带空格）**：该主机仅安装独立二进制 `/usr/local/bin/docker-compose`（v5.2.0），且无默认 `python3`（远程脚本用 POSIX shell/sed，容器内用镜像内置 Python）。
-- **勿在未升级镜像时让旧版本加载含 `title_request_options.chat_template_kwargs` 的配置**：`6e08faa4` 及更早版本的 `session_title_summary.py` 会拒绝该选项，且 `relay_provider` 不会透传 `request_options`。
-- **勿删除正被运行中容器挂载的 worktree**：删除前务必 `docker inspect` 核对 bind mount（当前 `capstone-local-demo-code-mode-20261203` 与 `.worktrees/progressive-ppt-guide` 正被 `capstone-demo-local` / `capstone-ppt-trial` 挂载）。
-
-## Ready-to-paste commands / configs
-
-```bash
-# 本地状态与 local-dev 核验
-git status --short && git log --oneline -5
+```sh
+git status --short --branch
+git log --oneline -5
 curl -fsS http://127.0.0.1:8767/health/ready
 curl -fsS http://127.0.0.1:8767/api/v1/deployment-version
-
-# 内网 192.168.72.66 三泳道就绪与版本快检
-ssh root@192.168.72.66 'for p in 8769 8768 8767; do curl -fsS http://127.0.0.1:$p/health/ready; echo ""; curl -fsS http://127.0.0.1:$p/api/v1/deployment-version; echo ""; done'
-
-# 如需回退 dky3-stable 至 6e08faa4（不删卷）
-# ssh root@192.168.72.66 'cp -p /data/capstone-dky3-stable/runtime.env.bak-6e08faa4 /data/capstone-dky3-stable/runtime.env && docker-compose --env-file /data/capstone-dky3-stable/runtime.env -p capstone-dky3-stable -f /data/capstone-dky3-shared/compose/lane-compose.yaml -f /data/capstone-dky3-shared/compose/llm-profiles-override.yaml up -d --no-build --pull never --wait'
+curl -fsS http://127.0.0.1:5174/__capstone-build
 ```
