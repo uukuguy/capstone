@@ -107,6 +107,8 @@ def project_native_tool_activity(event: Mapping, *, text_filter=lambda text: tex
                 receipt["operation"] = _summary(text_filter(value), 240)
                 break
     result = event.get("result")
+    failed = (event.get('isError') is True or event.get('is_error') is True
+              or isinstance(result, Mapping) and result.get('isError') is True)
     if isinstance(result, Mapping):
         details = result.get('details')
         notice = details.get('execution_notice') if isinstance(details, Mapping) else None
@@ -118,7 +120,6 @@ def project_native_tool_activity(event: Mapping, *, text_filter=lambda text: tex
                 receipt['warning'] = _summary(prefix + notice['summary'], 240)
         content = result.get("content")
         if isinstance(content, list):
-            failed = event.get('isError') is True or event.get('is_error') is True
             snippets = [
                 block["text"] if failed else block["text"][:2000]
                 for block in (content if failed else content[:8])
@@ -144,7 +145,7 @@ def project_native_tool_activity(event: Mapping, *, text_filter=lambda text: tex
                         else compact[:100] + ' … ' + compact[-497:])
                 else:
                     receipt['output_excerpt'] = _summary(output, 600)
-    if isinstance(result, Mapping) and (event.get('isError') is True or event.get('is_error') is True):
+    if isinstance(result, Mapping) and failed:
         from .native_tool_diagnostics import structured_tool_diagnostic
         diagnostic = structured_tool_diagnostic(result)
         if diagnostic:

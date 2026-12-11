@@ -1,6 +1,19 @@
 function quotedField(text: string, name: string): string | undefined {
   const match = text.match(new RegExp(`"${name}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`))
-  return match?.[1]?.replace(/\\"/g, '"').replace(/\\n/g, ' ')
+  if (!match) return undefined
+  try { return JSON.parse(match[0].slice(match[0].indexOf(':') + 1)) } catch { return undefined }
+}
+
+/** Older receipts can end inside the first MCP text block. */
+function truncatedMcpDiagnostic(text: string): unknown {
+  const prefix = /^\{\s*"content"\s*:\s*\[\s*\{\s*"text"\s*:\s*"((?:\\(?:u[\da-fA-F]{4}|["\\/bfnrt])|[^"\\\u0000-\u001f])*)/u.exec(text)
+  if (!prefix) return undefined
+  const inner: string = JSON.parse('"' + prefix[1] + '"')
+  const gap = /^\{\s*"status"\s*:\s*"(?:error|failed|denied)"\s*,\s*"data"\s*:\s*null\s*,\s*"gaps"\s*:\s*\[\s*\{([^{}]*)/u.exec(inner)
+  if (!gap) return undefined
+  const message = quotedField(gap[1], 'message')
+  if (!message || /(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|password|secret)["']?\s*[:=]/i.test(message)) return undefined
+  return { message, request_id: quotedField(inner, 'request_id') }
 }
 
 /** A tool receipt may be JSON followed by host guidance, or cut off mid-object. */
@@ -26,13 +39,15 @@ function leadingDiagnostic(text: string): unknown {
       try { return JSON.parse(slice.slice(0, index + 1)) } catch { break }
     }
   }
+  const mcp = truncatedMcpDiagnostic(slice)
+  if (mcp) return mcp
   const message = quotedField(slice, 'message')
   const code = quotedField(slice, 'code')
   return message || code ? { ...(message ? { message } : {}), ...(code ? { code } : {}) } : undefined
 }
 
 /** Reader-facing recovery text for bounded service codes; never expose raw exceptions. */
-function diagnosticSummary(text: string): string {
+function diagnosticSummary(text: string): string | undefined {
   if (!text.trim().startsWith('{')) return text
     .replace(/(^|；)executed=false(?=；|$)/g,'$1未执行（executed=false）')
     .replace(/(^|；)executed=true(?=；|$)/g,'$1已执行（executed=true）')
@@ -86,12 +101,16 @@ function diagnosticSummary(text: string): string {
       value = record.summary ?? record.message ?? record.detail ?? record.error ?? gap ?? content
     }
   } catch { /* The original diagnostic remains available in the process record. */ }
-  return '诊断摘要不完整或格式不可识别；请查看保存的原始响应。'
 }
 
 export function toolFailureReason(failure?: { code?: string; message?: string; summary?: string }): string | undefined {
-  if (failure?.summary) return diagnosticSummary(failure.summary)
-  if (failure?.message?.trim().startsWith('{')) return diagnosticSummary(failure.message)
+  if (!failure) return undefined
+  const summary = failure.summary && diagnosticSummary(failure.summary)
+  if (summary) return summary
+  const rawMessage = failure.message?.trim()
+  const structuredMessage = rawMessage?.startsWith('{')
+  const message = rawMessage && structuredMessage ? diagnosticSummary(rawMessage) : failure.message
+  if (structuredMessage && message) return message
   if (failure?.message && /[\u3400-\u9fff]/.test(failure.message)) return failure.message
   const reasons: Record<string, string> = {
     result_field_unavailable: '查询字段不存在；此记录未保存具体字段。',
@@ -102,7 +121,7 @@ export function toolFailureReason(failure?: { code?: string; message?: string; s
     unknown_result: '该工作区中没有请求的结果。',
     powerflow_failed: '潮流求解未完成；已保存的其它结果保留。',
   }
-  return reasons[failure?.code || ''] || failure?.message
+  return reasons[failure.code || ''] || message || '工具调用失败，当前记录未提供具体原因。'
 }
 
 export function toolFailureCopy(code?: string): string {
