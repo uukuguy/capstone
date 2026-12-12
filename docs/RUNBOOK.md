@@ -106,6 +106,16 @@ HTTP 服务只监听 loopback，首次启动在忽略的 `.capstone-agent/` 状�
 
 两个应用均登记了 `mode: "provider"` 的自由文本路径，复用已有 Kernel/Pi 运行机制；可选 `provider` 和 `model` 仍按原运行时配置解析。真实 Provider 请求可能计费，运行前应确认凭据和费用。中性宿主只路由两个显式应用，不进行动态插件发现。
 
+### 嵌入式副驾和重复取数
+
+副驾使用 Thread v2 的快照、`/commands` 和 `/events/stream`。提交回执只确认收件。按 Attempt 终态恢复正文，响应丢失时沿用同一命令身份。页面切换停止订阅。中止浏览器请求不会撤销已经接收的后台工作。
+
+读取 `GET /api/v1/threads/{thread_id}/gateway-calls` 时固定 `attempt_id` 和筛选条件。按 `next_cursor` 续读，检查 `through_event_seq` 保持不变。HTTP 409 时从首段重新读取。只有末页 `complete=true` 且 `limitations` 为空才可选取步骤。未指定 Attempt 的列表仅用于浏览。调用历史完整不代表结果集完整。
+
+在后端 `/gateway-connections/run-retrieval-plan` 的每步设置 `expected_instance_id`、`expected_contract_revision`、`required_columns` 和所需的 `on_empty`。需要完整数据时设置 `require_complete=true`。输出契约缺少明确的覆盖标记时会返回 `unverified`。失败步骤只供诊断。仅使用已通过检查的 `data_handles`。临时文件的 `expires_at` 是最长保留期，达到配额会提前回收。正式签认前须将结果存入有版本和权限的持久资源并核对摘要。
+
+业务应用以 `applying` 预留提案。回调使用副驾传入的 `thread_id:proposal_id` 作为操作 ID，在同一业务事务保存操作及其回执。成功后才确认 `applied`。遇到结果不确定时先按操作 ID 回读，不可重复执行副作用。提案列表按 `next_cursor` 传入下一页的 `after`。
+
 ## Hosted App and deployment
 
 ### Agent session goals

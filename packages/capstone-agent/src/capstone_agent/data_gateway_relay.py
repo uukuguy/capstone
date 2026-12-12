@@ -605,9 +605,8 @@ class DataGatewayAccess:
             if self._tasks.get(task_id) is not record:
                 raise GatewayError('gateway_task_not_admitted')
             record['issued'][call_id] = {'response': deepcopy(response), 'arguments': arguments, 'trace': deepcopy(call_trace)}
-            traces = record.setdefault('call_traces', [])
-            if len(traces) < 256:
-                traces.append(deepcopy(call_trace))
+            # Keep only IDs here. The verified trace already lives in issued.
+            record.setdefault('pending_trace_ids', {})[call_id] = None
             self._remember_contract_context(contract_entry)
             # A partial answer can contain an uncertain failed operation.
             # Replay policy is declared execution state, independent of the
@@ -710,8 +709,12 @@ class DataGatewayAccess:
             trace = issued.get('trace') if isinstance(issued, dict) else None
             if trace is None:
                 return None
-            record.setdefault('emitted_trace_ids', set()).add(call_id)
+            record.get('pending_trace_ids', {}).pop(call_id, None)
             return deepcopy(trace)
+
+    def has_pending_call_traces(self, task_id):
+        with self._lock:
+            return bool(self._tasks.get(task_id, {}).get('pending_trace_ids'))
 
     def drain_unemitted_call_traces(self, task_id, *, limit: int = 64):
         """Drain gateway call traces invoked via composed programs that were not directly emitted."""
@@ -719,13 +722,9 @@ class DataGatewayAccess:
             record = self._tasks.get(task_id)
             if record is None:
                 return []
-            emitted = record.setdefault('emitted_trace_ids', set())
-            drained = []
-            for trace in record.get('call_traces', ()):
-                cid = trace.get('tool_call_id')
-                if isinstance(cid, str) and cid not in emitted:
-                    emitted.add(cid)
-                    drained.append(deepcopy(trace))
-                    if len(drained) >= limit:
-                        break
-            return drained
+            from itertools import islice
+            pending = record.get('pending_trace_ids', {})
+            ids = list(islice(pending, limit))
+            for cid in ids:
+                del pending[cid]
+            return [deepcopy(record['issued'][cid]['trace']) for cid in ids]

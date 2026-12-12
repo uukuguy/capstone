@@ -1044,6 +1044,15 @@ EXTERNAL_PLATFORM_ANCHORS = frozenset({
     'packages/capstone-agent/src/capstone_agent/action_proposals.py',
 })
 EXTERNAL_PLATFORM_FILES = {
+    'packages/capstone-app/src/threadWorkProtocol.ts',
+    'packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py',
+    *(f'packages/capstone-agent/tests/{name}' for name in (
+        'test_action_proposal_postgres.py',
+        'test_gateway_trace_pages.py',
+        'test_readonly_artifact_lifecycle.py',
+        'test_review_gateway_validation.py',
+        'test_review_profile_time.py',
+    )),
     EXTERNAL_PLATFORM_ANCHOR,
     'deploy/general-pi.Dockerfile',
     'deploy/launch_host_runtime.py',

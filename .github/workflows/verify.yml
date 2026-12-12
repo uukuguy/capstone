@@ -743,6 +743,7 @@ jobs:
           python3 tools/check_package_boundaries.py
           uv sync --project packages/capstone-agent
           uv run --project packages/pandapower-application pyright \
+            packages/capstone-agent/src/capstone_agent/data_gateway_mcp.py \
             packages/capstone-agent/src/capstone_agent/action_proposals.py \
             packages/capstone-agent/src/capstone_agent/catalog.py \
             packages/capstone-agent/src/capstone_agent/data_gateway_relay.py \
@@ -767,6 +768,12 @@ jobs:
             packages/capstone-agent/tests/test_domain_tool_grant.py \
             packages/capstone-agent/tests/test_external_domain_pack.py \
             packages/capstone-agent/tests/test_gateway_readonly_invoke.py \
+            packages/capstone-agent/tests/test_action_proposal_postgres.py \
+            packages/capstone-agent/tests/test_gateway_trace_pages.py \
+            packages/capstone-agent/tests/test_readonly_artifact_lifecycle.py \
+            packages/capstone-agent/tests/test_review_gateway_validation.py \
+            packages/capstone-agent/tests/test_review_profile_time.py \
+            packages/capstone-agent/tests/test_data_gateway_mcp.py \
             packages/capstone-agent/tests/test_p0_exploration_capabilities.py \
             packages/capstone-agent/tests/test_p1_p2_capabilities.py \
             packages/capstone-agent/tests/test_thread_input_catalog.py \
@@ -783,7 +790,7 @@ jobs:
           node --test packages/capstone-agent/tests/general-sdk-capacity.test.mjs packages/capstone-agent/tests/fixtures/alignment-checkpoint.test.mjs
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
-          npm test --prefix packages/capstone-app -- --run src/copilot/CapstoneCopilotPanel.test.tsx
+          npm test --prefix packages/capstone-app -- --run src/copilot/CapstoneCopilotPanel.test.tsx src/threadWorkProtocol.test.ts
       - name: Verify formal applications
         if: steps.scope.outputs.gate == 'product'
         run: make check-pr

@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { CapstoneCopilotPanel } from './CapstoneCopilotPanel'
+import { CapstoneCopilotClient } from './copilotClient'
+import { resetAuthSession, setAuthSession } from '../threadAccess'
 import type { CapstoneActionProposal, VerifiedGatewayCallTrace } from './types'
 
 afterEach(() => {
   cleanup()
+  resetAuthSession()
   vi.restoreAllMocks()
 })
 
@@ -23,6 +26,7 @@ const PENDING_PROPOSAL: CapstoneActionProposal = {
 
 const VERIFIED_TRACE: VerifiedGatewayCallTrace = {
   tool_call_id: 'call_ro_1',
+  attempt_id: 'attempt_one',
   registered_tool_name: 'gw_query',
   tool_name: 'query_table',
   read_only_verified: true,
@@ -39,36 +43,135 @@ const VERIFIED_TRACE: VerifiedGatewayCallTrace = {
 }
 
 describe('CapstoneCopilotPanel', () => {
+  it('uses account cookies and CSRF protection for proposal resolution', async () => {
+    setAuthSession({mode:'account',authenticated:true,bootstrapRequired:false,authProviders:[],user:null})
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({proposal:{...PENDING_PROPOSAL,status:'applying'}}))
+    const client = new CapstoneCopilotClient({apiBaseUrl:'https://example.test',fetchImpl:fetcher as typeof fetch})
+    await client.resolveProposal('thr_case_1','prop_abcd1234','applying')
+    expect(fetcher.mock.calls[0][1]).toMatchObject({credentials:'include',headers:{'X-Capstone-CSRF':'1'}})
+  })
+
+  it('stops reconnecting after an authentication failure', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL) =>
+      Response.json({message:'expired'}, {status:401,headers:{'Capstone-Thread-Version':'2'}}))
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch})
+    await expect(client.followAttempt('thr_case_1',0,'attempt_one')).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a pending event stream when switching away', async () => {
+    let signal: AbortSignal | null | undefined
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal
+      return await new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted','AbortError')), {once:true}))
+    })
+    const controller = new AbortController()
+    const promise = new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch})
+      .followAttempt('thr_case_1',2,'attempt_one',{signal:controller.signal})
+    controller.abort()
+    await expect(promise).rejects.toMatchObject({name:'AbortError'})
+    expect(signal?.aborted).toBe(true)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+  it('resumes the current attempt from the saved cursor without repeating its prior text', async () => {
+    const event = (seq: number, event_type: string, payload: object) => ({event_id:`evt_${seq}`,event_seq:seq,event_type,event_version:1,thread_id:'thr_case_1',run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',payload})
+    const streamUrls: string[] = []
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const headers = {'Capstone-Thread-Version':'2'}
+      if (url.includes('/proposals?') || url.includes('/gateway-calls')) return Response.json({items: []}, {headers})
+      if (url.includes('/events/stream')) {
+        streamUrls.push(url)
+        const events = streamUrls.length === 1
+          ? [event(2,'assistant_text_delta',{text:'past'})]
+          : [event(2,'assistant_text_delta',{text:'past'}),event(3,'assistant_text_delta',{text:' next'}),event(4,'attempt_completed',{answer:'past next'})]
+        return new Response(events.map(value => `data: ${JSON.stringify(value)}\n\n`).join(''), {headers:{...headers,'content-type':'text/event-stream'}})
+      }
+      if (url.includes('/events?')) return Response.json({
+        schema:'capstone-thread-events/1',thread_id:'thr_case_1',after_event_seq:0,next_event_seq:2,has_more:false,
+        events:[event(1,'command_accepted',{kind:'send_auto',payload:{text:'hello'}}),event(2,'assistant_text_delta',{text:'past'})],
+      }, {headers})
+      return Response.json({schema:'capstone-thread-snapshot/2',thread_id:'thr_case_1',run:{run_id:'run_one',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:{turn_id:'turn_one',attempt_id:'attempt_one',phase:'running',target_model_context_id:null,runtime_mode:'capstone',work_id:null},last_event_seq:2,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}, {headers})
+    })
+    render(<CapstoneCopilotPanel threadId="thr_case_1" clientConfig={{fetchImpl:fetcher as typeof fetch}} />)
+    expect(await screen.findByText('past next')).toBeTruthy()
+    expect(streamUrls).toHaveLength(2)
+    expect(streamUrls.every(url => url.includes('after=2'))).toBe(true)
+  })
+  it('restores an admitted conversation and the final answer from history', async () => {
+    const event = (seq: number, event_type: string, payload: object) => ({event_id:`evt_${seq}`,event_seq:seq,event_type,event_version:1,thread_id:'thr_case_1',run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',payload})
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const body = url.includes('/events?') ? {
+        schema:'capstone-thread-events/1',thread_id:'thr_case_1',after_event_seq:0,next_event_seq:3,has_more:false,
+        events:[event(1,'command_accepted',{kind:'send_auto',payload:{text:'hello'}}),event(2,'assistant_text_delta',{text:'draft'}),event(3,'attempt_completed',{answer:'final'})],
+      } : {schema:'capstone-thread-snapshot/2',thread_id:'thr_case_1',run:{run_id:'run_one',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:3,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}
+      return Response.json(body,{headers:{'Capstone-Thread-Version':'2'}})
+    })
+    const messages = await new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch}).readMessages('thr_case_1')
+    expect(messages.map(message => [message.role,message.content])).toEqual([['user','hello'],['assistant','final']])
+  })
+  it('does not allow solidification when the selected attempt has an incomplete trace', async () => {
+    const onDistill = vi.fn()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/gateway-calls')) return Response.json({
+        items: [VERIFIED_TRACE], through_event_seq: 10, has_more: false,
+        complete: !url.includes('attempt_id='), limitations: url.includes('attempt_id=') ? ['trace_truncated'] : [],
+      })
+      return Response.json({items: []})
+    })
+    render(<CapstoneCopilotPanel threadId="thr_case_1" clientConfig={{fetchImpl: fetchMock as typeof fetch}} onDistill={onDistill} />)
+    await screen.findByRole('combobox')
+    fireEvent.change(screen.getByRole('combobox'), {target:{value:'attempt_one'}})
+    expect(await screen.findByText('Call trace is incomplete')).toBeTruthy()
+    expect((screen.getByText('Solidify Verified Calls') as HTMLButtonElement).disabled).toBe(true)
+    expect(onDistill).not.toHaveBeenCalled()
+  })
   it('submits app_context + work_mode, resolves proposals, and triggers distill callback', async () => {
+    const commandBodies: string[] = []
+    let lost = true
+    let acceptedCommand = ''
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/proposals')) {
+      if (url.includes('/proposals?')) {
         return new Response(JSON.stringify({ items: [PENDING_PROPOSAL] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
       }
       if (url.includes('/gateway-calls')) {
-        return new Response(JSON.stringify({ items: [VERIFIED_TRACE] }), {
+        const selected = url.includes('attempt_id=')
+        const second = url.includes('cursor=')
+        return new Response(JSON.stringify({ items: second ? [{...VERIFIED_TRACE, tool_call_id:'call_ro_2'}] : [VERIFIED_TRACE], through_event_seq: 1, has_more: selected && !second, next_cursor: selected && !second ? 'page2' : null, complete: !selected || second, limitations: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
       }
       if (url.endsWith('/proposals/prop_abcd1234/resolve')) {
         return new Response(
-          JSON.stringify({ proposal: { ...PENDING_PROPOSAL, status: 'applied' } }),
+          JSON.stringify({ proposal: { ...PENDING_PROPOSAL, status: JSON.parse(String(init?.body)).status } }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
       }
-      if (url.endsWith('/work')) {
+      if (url.endsWith('/thr_case_1')) {
+        return Response.json({schema:'capstone-thread-snapshot/2',thread_id:'thr_case_1',run:{run_id:'run_one',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:0,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]})
+      }
+      if (url.endsWith('/commands')) {
+        commandBodies.push(String(init?.body))
         const sent = JSON.parse(String(init?.body))
+        acceptedCommand = sent.command_id
         expect(sent.payload.work_mode).toBe('aligned')
         expect(sent.payload.app_context.source).toBe('host-workbench')
         expect(sent.payload.app_context.data.active_id).toBe('case-1')
-        return new Response(JSON.stringify({ answer: 'Checked station S1 safely.' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
+        if (lost) { lost = false; throw new TypeError('response lost') }
+        return Response.json({schema:'capstone-command-receipt/1',thread_id:sent.thread_id,command_id:sent.command_id,idempotency_key:sent.idempotency_key,status:'accepted',target:{}})
+      }
+      if (url.includes('/events/stream')) {
+        const event = (seq: number, event_type: string, payload: object) => ({event_id:`evt_${seq}`,event_seq:seq,event_type,event_version:1,thread_id:'thr_case_1',run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',payload})
+        return new Response([event(1,'command_accepted',{command_id:acceptedCommand}),event(2,'assistant_text_delta',{text:'Checked station S1 safely.'}),event(3,'attempt_completed',{})].map(value => `data: ${JSON.stringify(value)}\n\n`).join(''),{headers:{'content-type':'text/event-stream'}})
       }
       return new Response('{}', { status: 404 })
     })
@@ -79,7 +182,7 @@ describe('CapstoneCopilotPanel', () => {
     render(
       <CapstoneCopilotPanel
         threadId="thr_case_1"
-        clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: fetchMock as unknown as typeof fetch }}
+        clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: (async (...args: Parameters<typeof fetch>) => { const response = await fetchMock(...args); response.headers.set("Capstone-Thread-Version", "2"); return response }) as typeof fetch }}
         appContext={{ source: 'host-workbench', summary: 'Case 1 active', data: { active_id: 'case-1' } }}
         workMode="aligned"
         onApplyProposal={onApplyProposal}
@@ -92,12 +195,16 @@ describe('CapstoneCopilotPanel', () => {
       expect(screen.getByText('Solidify Verified Calls')).toBeTruthy()
     })
 
+    fireEvent.change(screen.getByRole('combobox'), {target:{value:'attempt_one'}})
+    await screen.findByText('query_table (call_ro_1)')
+    expect(screen.getByText('query_table (call_ro_2)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', {name:'query_table (call_ro_1)'}))
     fireEvent.click(screen.getByText('Solidify Verified Calls'))
     expect(onDistill).toHaveBeenCalledWith([VERIFIED_TRACE])
 
     fireEvent.click(screen.getByText('Apply'))
     await waitFor(() => {
-      expect(onApplyProposal).toHaveBeenCalledWith(PENDING_PROPOSAL)
+      expect(onApplyProposal).toHaveBeenCalledWith({...PENDING_PROPOSAL, status:'applying'}, `thr_case_1:${PENDING_PROPOSAL.proposal_id}`)
       expect(screen.queryByText('Apply draft scope for station S1')).toBeNull()
     })
 
@@ -106,13 +213,15 @@ describe('CapstoneCopilotPanel', () => {
     await waitFor(() => {
       expect(screen.getByText('Checked station S1 safely.')).toBeTruthy()
     })
+    expect(commandBodies).toHaveLength(2)
+    expect(commandBodies[0]).toBe(commandBodies[1])
   })
 
   it('aborts in-flight stream and clears stale state immediately on threadId switch', async () => {
     let capturedSignal: AbortSignal | undefined
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.includes('/work') && url.includes('thr_a')) {
+      if (url.endsWith('/thr_a/commands')) {
         capturedSignal = init?.signal ?? undefined
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => {
@@ -120,6 +229,7 @@ describe('CapstoneCopilotPanel', () => {
           })
         })
       }
+      if (url.endsWith('/thr_a')) return Response.json({schema:'capstone-thread-snapshot/2',thread_id:'thr_a',run:{run_id:'run_a',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:0,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]})
       if (url.includes('/proposals') || url.includes('/gateway-calls')) {
         return new Response(JSON.stringify({ items: [] }), {
           status: 200,
@@ -138,7 +248,7 @@ describe('CapstoneCopilotPanel', () => {
           </button>
           <CapstoneCopilotPanel
             threadId={tid}
-            clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: fetchMock as unknown as typeof fetch }}
+            clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: (async (...args: Parameters<typeof fetch>) => { const response = await fetchMock(...args); response.headers.set("Capstone-Thread-Version", "2"); return response }) as typeof fetch }}
           />
         </div>
       )

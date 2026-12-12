@@ -9126,3 +9126,7 @@ check passed. No CI, integration or remote deployment performed.
 
 - 10:38 保存 [Capstone 评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)与复现脚本。聚焦测试 135 通过，指南准入 1 失败。未修改产品 [dd284370]。
 - 10:40 评审文档入库 [8582981b]。链接、软链接、doctor、全景图六条来源通过。1440 像素下保留原有 21 处交叉。
+- 10:53 PR650 已合入 59fb1c3f，启动 R1 外部应用可信执行。隔离工作树 setup、install-pi、doctor 通过。
+- 11:01 提案投影、事务和并发裁决在隔离 PostgreSQL 验证 [37958d5f]。
+- 11:01 修复取数契约、画像、轨迹和临时工件。后端定向 728 通过、37 跳过 [dc7361d2]。
+- 11:01 副驾复用 Thread v2，客户端实测旧宿主会话 thr_eb7e1c54dd259349b029 工具执行、下载摘要和刷新通过 [a9e627d6]。

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useCapstoneCopilot } from './useCapstoneCopilot'
 import type {
   CapstoneActionProposal,
@@ -17,7 +17,7 @@ export interface CapstoneCopilotPanelProps {
   appContext?: CapstoneAppContext | null
   workMode?: 'standard' | 'aligned'
   quickActions?: CopilotQuickAction[]
-  onApplyProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>
+  onApplyProposal?: (proposal: CapstoneActionProposal, operationId: string) => void | Promise<void>
   onDismissProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>
   onDistill?: (traces: VerifiedGatewayCallTrace[]) => void | Promise<void>
   distillLabel?: string
@@ -37,6 +37,11 @@ export function CapstoneCopilotPanel({
   distillLabel = 'Solidify Verified Calls',
 }: CapstoneCopilotPanelProps) {
   const [draft, setDraft] = useState('')
+  const [attemptId, setAttemptId] = useState('')
+  const [selectedCalls, setSelectedCalls] = useState<VerifiedGatewayCallTrace[]>([])
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [traceError, setTraceError] = useState('')
+  const traceEpoch = useRef(0)
   const {
     messages,
     proposals,
@@ -47,6 +52,7 @@ export function CapstoneCopilotPanel({
     abort,
     applyProposal,
     dismissProposal,
+    loadAttemptCalls,
   } = useCapstoneCopilot({
     threadId,
     clientConfig,
@@ -56,7 +62,16 @@ export function CapstoneCopilotPanel({
     onDismissProposal,
   })
 
-  const pendingProposals = proposals.filter((item) => item.status === 'pending')
+  const pendingProposals = proposals.filter((item) => item.status === 'pending' || item.status === 'applying')
+  const attemptIds = [...new Set(verifiedGatewayCalls.map(call => call.attempt_id).filter((id): id is string => !!id))]
+  useEffect(() => {
+    traceEpoch.current += 1
+    setDraft('')
+    setAttemptId('')
+    setSelectedCalls([])
+    setSelectedIds([])
+    setTraceError('')
+  }, [threadId, clientConfig?.workTargetId, clientConfig?.apiBaseUrl])
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -118,6 +133,7 @@ export function CapstoneCopilotPanel({
               <button
                 type="button"
                 className="capstone-copilot__btn"
+                disabled={proposal.status === 'applying'}
                 onClick={() => void dismissProposal(proposal)}
               >
                 Dismiss
@@ -133,19 +149,36 @@ export function CapstoneCopilotPanel({
         </div>
       )}
 
+
       {verifiedGatewayCalls.length > 0 && onDistill && (
         <div className="capstone-copilot__distill">
-          <span>{verifiedGatewayCalls.length} verified read-only call(s)</span>
-          <button
-            type="button"
-            className="capstone-copilot__btn capstone-copilot__btn--primary"
-            onClick={() => void onDistill(verifiedGatewayCalls)}
-          >
+          <label>Attempt
+            <select value={attemptId} onChange={(event) => {
+              const id = event.target.value
+              const epoch = ++traceEpoch.current
+              setAttemptId(id); setSelectedCalls([]); setSelectedIds([]); setTraceError('')
+              if (id) void loadAttemptCalls(id).then(calls => {
+                if (traceEpoch.current === epoch) setSelectedCalls(calls)
+              }).catch(error => {
+                if (traceEpoch.current === epoch) setTraceError(error instanceof Error ? error.message : String(error))
+              })
+            }}>
+              <option value="">Select an attempt</option>
+              {attemptIds.map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+          </label>
+          {traceError && <div role="alert">{traceError}</div>}
+          {selectedCalls.map(call => <label key={call.tool_call_id}>
+            <input type="checkbox" checked={selectedIds.includes(call.tool_call_id)} onChange={event =>
+              setSelectedIds(ids => event.target.checked ? [...ids, call.tool_call_id] : ids.filter(id => id !== call.tool_call_id))} />
+            {call.tool_name} ({call.tool_call_id})
+          </label>)}
+          <button type="button" className="capstone-copilot__btn" disabled={!selectedIds.length}
+            onClick={() => void onDistill(selectedCalls.filter(call => selectedIds.includes(call.tool_call_id)))}>
             {distillLabel}
           </button>
         </div>
       )}
-
       <form className="capstone-copilot__composer" onSubmit={handleSubmit}>
         <textarea
           className="capstone-copilot__input"
