@@ -9186,3 +9186,5 @@ check passed. No CI, integration or remote deployment performed.
 - 16:15 [a9ab4167] macOS App 1943 项及构建 6m15s 通过。PR #666 合入 271a135a。
 - 16:15 [271a135a] local-dev 规范重建，同镜像 1b5b4ffdb13d。5174 隔离实页复核真实任务、直接选线、确认定位、草稿与窄屏。
 - 16:20 [bea9a429] PR #667 合入。用户确认 C4 最终交接稿，下一会话按统一清单恢复。
+- 19:23 [3bf23d2c] macOS App 门禁 2m06s 通过（Run 48968091980）。PR #669 合入 c69d3b20，完成 SGAI 家族 UI 四波次对齐与紧凑侧栏重叠修正。
+- 19:40 [c69d3b20] local-dev 规范重建完成，API 与三个 Worker 同镜像 b2e5fce141a3（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `c69d3b20`。5174 Playwright 11 项实页复核 AuthGate、56px 紧凑侧栏、⌘K 面板、顶栏/划词召唤副驾、状态保留、清空重置、1280px 遮罩、390px 窄屏与数据导图 SVG 全部通过（`runs/sgai-ui-copilot-acceptance/`）。

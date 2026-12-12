@@ -1,20 +1,19 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-12 16:19 CST. End of session.
+> Updated: 2026-12-12 19:42 CST. End of session.
 
 ## 本次结论
 
-- C4 统一副驾已完成实现、合并及 local-dev 验证。
-- 采用统一入口、独立会话、多个可组合场景模块的架构。
+- SGAI 家族 UI 统一规范（Waves A–D）及统一副驾“召唤即出、挥之即去、清空重置”交互改造已完成实现、合入（PR #669）与 `local-dev` 规范重建及浏览器实页验收。
 - 当前无在研实施包。下一会话从统一工作清单恢复。
 
 ## 当前版本
 
 | 项目 | 状态 |
 |---|---|
-| 开发主线 | `dev` · `bea9a429` |
-| local-dev | `271a135a` |
-| API 和三个 Worker | `1b5b4ffdb13d` |
+| 开发主线 | `dev` · `c69d3b20`（及随后的控制回执 PR） |
+| local-dev | `c69d3b20` |
+| API 和三个 Worker | `b2e5fce141a3` |
 | App | http://127.0.0.1:5174/ |
 | 项目管理模式 | managed |
 | 云端、内网、demo | 本次未更新 |
@@ -30,6 +29,7 @@
 | #664 | `2e40a882` | 统一副驾设计 |
 | #665 | `ec54c921` | 任务执行与电网模型场景集成 |
 | #666 | `271a135a` | 手动选线与操作恢复 |
+| #669 | `c69d3b20` | SGAI 家族 UI 四波次统一与副驾生命周期（召唤/保留/清空/56px紧凑栏/数据导图SVG） |
 | #667 | `bea9a429` | 验收记录及项目控制同步 |
 
 主要实现入口位于 `packages/capstone-app/src/`。
@@ -52,13 +52,13 @@
 
 ## 验证结果
 
-- 165 项本地回归通过。
-- macOS App 1,943 项测试及构建通过。
-- 真实模型验证 IEEE39 线路定位、任务进度、草稿转交、窄屏及操作恢复。
-- 验证运行中任务自动更新为已完成，生成文件下载及 SHA-256 校验通过。
-- 浏览器验证使用隔离测试会话，未覆盖账户登录。
+- Wave A+B 全量 App 1,949 项单测与构建通过；Wave C+D（含紧凑侧栏修复后）`tsc --noEmit`、`vite build` 及 5 组聚焦单测（63/63）通过。
+- PR #669 macOS App 门禁（2m06s，Run `48968091980`）通过。
+- `local-dev` 规范重建（同镜像 `b2e5fce141a3`）后，`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 校验对齐 `c69d3b20`。
+- Playwright 实页复核 11 项场景（AuthGate、1440px 56px 顶栏/深色导轨、56px 紧凑侧栏、⌘K 快捷面板、顶栏与划词召唤副驾、Escape/Alt+J 草稿保留、`清空`重置、1280px 自动紧凑与遮罩、390px 窄屏、`data-theme="dark"` 副驾主题、数据导图 SVG）全部通过，零横向溢出与零页面异常。
+- 之前 C4 真实模型验证（IEEE39 线路定位、任务进度、草稿转交、文件下载）继续保持。
 
-证据保存在 `runs/copilot-scenes/`。
+证据保存在 `runs/sgai-ui-copilot-acceptance/` 与 `runs/copilot-scenes/`。
 
 ## 已发现并处理的问题
 
