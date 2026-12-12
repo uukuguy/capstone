@@ -114,5 +114,12 @@ def observe_lost_contact(service, executor) -> int:
             status = 'unknown'
         if status not in {'admitted', 'queued', 'running', 'completed', 'failed', 'cancelled'}:
             status = 'unknown'
-        recorded += service.record_native_recovery_observation(candidate, status)
+        try:
+            recorded += service.record_native_recovery_observation(candidate, status)
+        except Exception as error:
+            # Leave this lease eligible for the next scan. Other attempts have
+            # independent transactions and can still record their observations.
+            logging.getLogger(__name__).warning(
+                'Native contact observation write failed attempt_id=%s exception_type=%s',
+                attempt_id, type(error).__name__)
     return recorded
