@@ -1,3 +1,4 @@
+2026-12-12　副驾跨主会话开关与内容隔离见[操作说明](../RUNBOOK.md#嵌入式副驾和重复取数)、[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 2026-12-12　[统一副驾会话交接](RESUME-NEXT-SESSION.md)记录验证范围、恢复命令和待评估方向。
 
 2026-12-12　统一副驾与手动线路选择已合入，见[接入说明](../RUNBOOK.md#嵌入式副驾和重复取数)和[部署来源](VERSION-CONTROL.md)。

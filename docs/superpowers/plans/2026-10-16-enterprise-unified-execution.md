@@ -12,6 +12,8 @@
 
 ### SGAI 家族 UI 统一与副驾体验升级（Wave A–D）
 
+**副驾跨会话显示**　`fix/copilot-visibility` 经 [PR #678](https://github.com/uukuguy/capstone/pull/678) 合入 `dev`。同一工作空间切换主会话保持副驾打开或收起。草稿、选段和场景引用按会话隔离。工作空间或身份变化时重新检查权限。
+
 参照 `docs/design/sgai-family-ui-design-guide.md` 与家族设计体系收敛前端样式与副驾交互，按四波推进（目标分支 `dev`）：
 
 | 包 | 状态与分支 | 范围与验收边界 |
