@@ -78,7 +78,7 @@ jobs:
           else
             gate=$(python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --target "$TARGET_BRANCH")
           fi
-          case "$gate" in external-platform|failure-delivery|aligned-work-mode|gateway-map|shared-workspace-lanes|research-resource-packaging|research-bridge|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|simulator-evidence|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|gateway-events|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
+          case "$gate" in copilot-contract|external-platform|failure-delivery|aligned-work-mode|gateway-map|shared-workspace-lanes|research-resource-packaging|research-bridge|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|simulator-evidence|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|gateway-events|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
       # Pinned per https://github.com/astral-sh/setup-uv (v10.0.1).
       - name: Install uv
@@ -492,6 +492,16 @@ jobs:
           node --test packages/capstone-agent/tests/fixtures/investigation-skills.test.mjs packages/capstone-agent/tests/application-tool-dispatch.test.mjs packages/capstone-agent/tests/fixtures/gateway-tool-use.test.mjs packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs packages/capstone-agent/tests/fixtures/tool-composition.test.mjs packages/capstone-agent/tests/fixtures/data-gateway-research.test.mjs packages/capstone-agent/tests/fixtures/general-sdk-graph.test.mjs packages/capstone-agent/tests/fixtures/general-sdk-graph-errors.test.mjs
           npm --prefix packages/capstone-app run check
           npm --prefix packages/capstone-app test -- src/processTiming.test.ts src/skillActivity.test.tsx src/toolExecutionReceipt.test.ts src/ProcessCallTrace.test.tsx src/executionGraph.test.ts src/CapstoneAssistantThread.test.tsx src/ExecutionGraphProcess.test.tsx src/electricalModelView.test.ts
+      - name: Verify the Copilot contract
+        if: steps.scope.outputs.gate == 'copilot-contract'
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix packages/capstone-app
+          npm --prefix packages/capstone-app run check
+          npm --prefix packages/capstone-app test -- src/copilot/dualHostContract.test.tsx src/copilot/publicContract.test.tsx src/copilot/CapstoneCopilotPanel.test.tsx
+          npm --prefix packages/capstone-app run verify:copilot-package
+          python -m pip install 'pytest>=9,<10'
+          python -m pytest -q tools/tests/test_ci_scope.py -k copilot_contract_gate
       - name: Verify App only
         if: steps.scope.outputs.gate == 'app'
         timeout-minutes: 5
