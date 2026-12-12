@@ -1,3 +1,5 @@
+2026-12-12　简报审读副驾示例见[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)和[运行手册](../RUNBOOK.md#嵌入式副驾和重复取数)。
+
 2026-12-12　PR #660 宿主定制和通知的验收及 local-dev 来源见[版本台账](VERSION-CONTROL.md)。
 
 2026-12-12　副驾宿主定制与通信见[运行手册](../RUNBOOK.md#嵌入式副驾和重复取数)和[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)。

@@ -1,0 +1,91 @@
+.brief-review {
+  --line:#dbe1d9; --ink:#223b31; --green:#265e49;
+  width:min(1160px,96vw); height:min(810px,92dvh); max-width:none; max-height:none;
+  margin:auto; padding:0; border:1px solid var(--line); border-radius:14px;
+  color:var(--ink); background:#fffefa; box-shadow:0 24px 90px #142d2538;
+  font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+}
+.brief-review[open] { display:flex; flex-direction:column }
+.brief-review::backdrop { background:#14291fc2 }
+.brief-review * { box-sizing:border-box }
+.brief-review button {
+  display:inline-flex; gap:6px; align-items:center; justify-content:center; min-height:36px;
+  padding:6px 11px; background:#fff; border:1px solid var(--line); border-radius:6px;
+  color:var(--green); font:inherit; font-size:13px; cursor:pointer;
+}
+.brief-review button:disabled { opacity:.55; cursor:default }
+.brief-review button:hover:enabled { background:#e9f2ec }
+.brief-review :focus-visible { outline:2px solid #9a712e; outline-offset:2px }
+.brief-review .brief-primary,.brief-review .capstone-copilot__btn--primary {
+  background:var(--green); color:white; border-color:var(--green); padding-inline:16px;
+}
+.brief-review .brief-primary:hover:enabled,.brief-review .capstone-copilot__btn--primary:hover:enabled { background:#173f30 }
+.brief-top,.brief-source footer,.brief-source nav,.brief-tools { display:flex; align-items:center; gap:10px }
+.brief-top { padding:13px 22px; border-bottom:1px solid var(--line) }
+.brief-top h2 { margin:0; font-size:18px; font-weight:600 }
+.brief-top span,.brief-kicker { color:#82602d; font-size:12px; letter-spacing:1px }
+.brief-top .brief-close { margin-left:auto; border:0; background:none }
+.brief-body { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1.2fr) minmax(370px,1fr) }
+.brief-source,.brief-assistant { display:flex; flex-direction:column; min-height:0; min-width:0 }
+.brief-source { background:#f4f5ef }
+.brief-source nav,.brief-source footer { padding:10px 20px; background:#fafaf6; border-bottom:1px solid var(--line) }
+.brief-source nav button { border:0; background:none }
+.brief-source nav button[aria-pressed=true] { background:#e2ede4; font-weight:600 }
+.brief-source footer { justify-content:space-between; color:#56695e; border-top:1px solid var(--line); border-bottom:0; font-size:13px }
+.brief-scroll { flex:1; padding:24px; overflow:auto; overflow-wrap:anywhere }
+.brief-scroll article,.brief-editor,.brief-debug { padding:26px; background:#fffefa; border:1px solid var(--line); box-shadow:0 3px 12px #203d2a06 }
+.brief-review h3 { font:600 24px/1.5 "Songti SC",serif; color:var(--ink); margin:8px 0 }
+.brief-review p { font-size:13px; color:#576a60; margin:8px 0 16px; line-height:1.75 }
+.brief-kicker { border-bottom:1px solid #7e9287; padding-bottom:12px; margin-bottom:20px }
+.brief-paragraph {
+  display:grid; grid-template-columns:18px 22px minmax(0,1fr); gap:8px; padding:14px 12px;
+  border:1px solid transparent; border-radius:6px; margin-top:9px; line-height:1.9; cursor:pointer;
+}
+.brief-paragraph[data-selected=true] { background:#eef5ee; border-color:#bfd4c5 }
+.brief-paragraph span { color:#607568; font:14px/1.9 Georgia,serif }
+.brief-paragraph input { margin:5px 0; width:16px; height:16px; accent-color:var(--green) }
+.brief-tools { margin-top:16px; flex-wrap:wrap }
+.brief-editor textarea { width:100%; min-height:280px; padding:14px; font:inherit; color:inherit; border:1px solid #abbeb1; resize:vertical }
+.brief-editor button { margin:12px 8px 0 0 }
+.brief-review .brief-debug h3 { font-family:inherit; font-size:16px }
+.brief-source nav span { font-size:9px; color:#956a28 }
+.brief-status { font-size:12px; color:var(--green) }
+.brief-answer { white-space:normal; overflow:auto }
+.brief-answer :is(h1,h2,h3,h4) { font-family:inherit; font-size:16px; margin:12px 0 4px }
+.brief-answer p { color:inherit; font-size:14px; margin:6px 0 }
+.brief-answer :is(ul,ol) { padding-left:20px }
+.brief-answer table { border-collapse:collapse; font-size:13px }
+.brief-answer :is(td,th) { padding:6px; border:1px solid var(--line); min-width:75px }
+.brief-answer th { background:#edf3ee }
+.brief-assistant .capstone-copilot__msg { min-height:min-content; flex-shrink:0 }
+.brief-debug pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.7 monospace; background:#f1f4ef; padding:12px }
+.brief-debug details { padding:8px 0; border-top:1px solid var(--line) }
+.brief-debug summary { cursor:pointer }
+.brief-review [role=alert] { margin:8px 18px; color:#9c2b2e }
+.brief-intro { margin:auto; padding:30px; max-width:400px }
+.brief-intro svg { color:var(--green) }
+.brief-intro ol { padding:15px 0 15px 20px; margin:24px 0; border-block:1px solid var(--line); line-height:2.4 }
+.brief-assistant .capstone-copilot { min-height:0; font-size:14px }
+.brief-assistant .capstone-copilot__header { padding:10px 16px }
+.brief-assistant .capstone-copilot__title { margin-right:auto }
+.brief-assistant .capstone-copilot__messages { padding:18px; gap:16px }
+.brief-assistant .capstone-copilot__msg { overflow-wrap:anywhere; line-height:1.8; padding:12px }
+.brief-assistant .capstone-copilot__msg button { margin-top:12px }
+.brief-assistant .capstone-copilot__input { line-height:1.6 }
+.brief-review .brief-mobile { display:none }
+@media(max-width:760px) {
+  .brief-review { width:100vw; height:100dvh; border:0; border-radius:0 }
+  .brief-body { display:flex }
+  .brief-source,.brief-assistant { width:100% }
+  .brief-review .brief-mobile { display:inline-flex }
+  .brief-body[data-assistant=true] .brief-source,.brief-body[data-assistant=false] .brief-assistant { display:none }
+  .brief-top { padding:8px 12px }
+  .brief-source nav { padding:7px 8px; gap:3px; flex-wrap:wrap }
+  .brief-source nav button { padding-inline:7px }
+  .brief-scroll { padding:10px }
+  .brief-scroll article,.brief-editor,.brief-debug { padding:15px }
+  .brief-paragraph { padding:10px 6px; gap:5px }
+  .brief-source footer { padding:10px 14px max(10px,env(safe-area-inset-bottom)) }
+  .brief-review button { min-height:42px }
+  .brief-status { order:2; width:100% }
+}
