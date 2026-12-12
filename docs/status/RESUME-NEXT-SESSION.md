@@ -6,4 +6,4 @@ C3 PR #662 已合入 `62aaf996`。local-dev 规范重建，镜像 `6e08afe2bc4f`
 
 [工作台副驾](../RUNBOOK.md#嵌入式副驾和重复取数)默认可直接提问。简报只是可选示例。模型把未按时办结误称为未办结，摘录保留待核实标记。未修改独立应用、云端或内网。
 
-[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) C4 已确认设计，尚未实施。下一步核对任务结果引用能否在当前模型版本中唯一定位线路。保留同一副驾会话，分别验证任务模块、电网模块及组合路径。
+C4 在 `feat/copilot-scenes` 实施，目标 `dev`。[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)记录验收范围。已验证组件注册和回执，继续接入工作台任务与模型。

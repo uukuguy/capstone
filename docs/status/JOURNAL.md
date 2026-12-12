@@ -9176,3 +9176,4 @@ check passed. No CI, integration or remote deployment performed.
 - 15:01 macOS App 1930 项与构建通过，5m04s。PR #662 合入 [62aaf996]，实现分支已关闭。
 - 15:03 local-dev [62aaf996] 就绪。隔离浏览器复核 5174。模型混淆未按时与未办结，建议保留待核实。
 - 15:35 [6347d5a3] PR #663 已合入。用户确认统一副驾和两个独立场景模块。C4 仅记录设计和验收路径。
+- 15:42 [2e40a882] C4 在 feat/copilot-scenes 开始。场景注册、授权和回执 4 项单测及类型检查通过。
