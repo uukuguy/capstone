@@ -2587,7 +2587,6 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | --- | --- | --- | --- | --- |
 | fix/review-admission-20261212 | R2 → dev | 专业答案准入，基线 795aef02 | 混合指南与发现回归通过，完成 macOS 定向检查 | shared-agent |
 | fix/review-replay-20261212 | R3 → dev | 冻结来源、签认回放与逐项复核，基线 795aef02 | 复测真实轨迹、版本化资源和增量对照，见[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) | shared-agent |
-| dev | 评审改进 | [原始评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)及 R1 已合入 | 跟踪 R2 至 R4 的验收边界 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |
