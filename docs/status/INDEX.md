@@ -1,3 +1,4 @@
+2026-12-12　[深化交付与规模验证](../reviews/2026-12-12-evolution-scale.md)记录账户重启、GB 级续传、结论局部复核、正式情景和跨版本恢复。
 2026-12-12　[三条演进主线验收](../reviews/2026-12-12-evolution-foundation.md)与[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)记录基础交付、深化工作和证据边界。
 2026-12-12　副驾跨主会话开关与内容隔离见[操作说明](../RUNBOOK.md#嵌入式副驾和重复取数)、[版本台账](VERSION-CONTROL.md)和[项目全景](PROJECT-OVERVIEW.html)。
 2026-12-12　[统一副驾会话交接](RESUME-NEXT-SESSION.md)记录验证范围、恢复命令和待评估方向。
