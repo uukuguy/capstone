@@ -43,6 +43,15 @@ class PandapowerAnswerAdmissionPolicy:
                 answer_output=request.answer_output,
                 diagnostic_codes=("current_run_lineage_verified",),
             )
+        # Successful stateless discovery can accompany a current guide read.
+        # The Kernel derives authority_attempted from the published contracts.
+        if (request.guide_reads and not request.authority_attempted
+                and not request.failed_capabilities and self._verified_guide_reads(request.guide_reads)):
+            return AnswerAdmissionDecision(
+                mode="offline_information", assurance="guide_access_verified",
+                answer_output=request.answer_output,
+                diagnostic_codes=("published_guide_access_verified", "answer_semantics_not_verified"),
+            )
         if _is_read_only_model_observation(request):
             return AnswerAdmissionDecision(
                 mode="offline_information",
@@ -50,14 +59,6 @@ class PandapowerAnswerAdmissionPolicy:
                 answer_output=request.answer_output,
                 diagnostic_codes=("current_model_observation_verified",),
             )
-        if request.guide_reads and not request.authority_attempted:
-            verified = self._verified_guide_reads(request.guide_reads)
-            if verified:
-                return AnswerAdmissionDecision(
-                    mode="offline_information", assurance="guide_access_verified",
-                    answer_output=request.answer_output,
-                    diagnostic_codes=("published_guide_access_verified", "answer_semantics_not_verified"),
-                )
         offline = self._offline_answer(request.question)
         if offline is not None:
             return AnswerAdmissionDecision(
