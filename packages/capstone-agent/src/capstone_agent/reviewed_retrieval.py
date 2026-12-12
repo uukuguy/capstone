@@ -33,6 +33,10 @@ class Grant:
     snapshot_revision: str | None = None
 
 
+class _RunAuthorizationExpired(PermissionError):
+    """The Thread or the application approval no longer authorizes this run."""
+
+
 def _selected_calls(service, thread, attempt, selections):
     if not thread or not attempt or not 1 <= len(selections) <= 32:
         raise ValueError('invalid selection')
@@ -158,10 +162,21 @@ class ReviewedRetrieval:
         approval = None if rehearsal else self.review(version, values)
         if not rehearsal and (not isinstance(approval, str) or not approval.strip()):
             raise PermissionError('method not approved')
+
+        def check_run_authorization():
+            try:
+                if self.authorize(thread, attempt) is not True:
+                    raise PermissionError
+                if not rehearsal and self.review(version, values) != approval:
+                    raise PermissionError
+            except PermissionError as exc:
+                raise _RunAuthorizationExpired('run authorization changed') from exc
+
         previous = prior['steps'] if prior and prior.get('method_sha256') == version and (
             prior.get('approval') == approval) else {}
         steps = {}
         for spec in selections:
+            check_run_authorization()
             key = spec.step_id
             if any(steps[k]['status'] != 'ok' for k in spec.depends_on):
                 steps[key] = {'status': 'blocked', 'reason': 'dependency_unavailable'}
@@ -171,24 +186,51 @@ class ReviewedRetrieval:
             args = {**trace['arguments'], **overrides}
             upstream = {k: steps[k]['input_sha256'] + steps[k]['resource']['sha256'] for k in spec.depends_on}
             try:
-                steps[key] = self._run_step(thread, spec, trace, args, upstream, previous.get(key))
+                steps[key] = self._run_step(thread, spec, trace, args, upstream, previous.get(key),
+                                            check_run_authorization)
+            except _RunAuthorizationExpired:
+                raise
             except PermissionError:
                 steps[key] = {'status': 'blocked', 'reason': 'access_or_integrity'}
             except (ValueError, OSError, KeyError, OverflowError) as exc:
                 steps[key] = {'status': 'failed', 'reason': str(exc) if isinstance(exc, GatewayError)
                               else 'result_unavailable'}
+        # A later step may have outlived an earlier source's authorization or
+        # snapshot. Recheck successful steps in dependency order before return.
+        for spec in selections:
+            check_run_authorization()
+            key = spec.step_id
+            if steps[key]['status'] != 'ok':
+                continue
+            if any(steps[dep]['status'] != 'ok' for dep in spec.depends_on):
+                steps[key] = {'status': 'blocked', 'reason': 'dependency_unavailable'}
+                continue
+            trace = calls[spec.call_id]
+            args = {**trace['arguments'], **values.get(key, {})}
+            saved = steps[key]['inputs']
+            expected = Grant(saved['scope_revision'], saved['snapshot_revision'])
+            try:
+                if self.resolve_grant(trace, args) != expected:
+                    raise PermissionError
+            except PermissionError:
+                steps[key] = {'status': 'blocked', 'reason': 'access_or_integrity'}
+            except (ValueError, OSError, KeyError, OverflowError) as exc:
+                steps[key] = {'status': 'failed', 'reason': str(exc) if isinstance(exc, GatewayError)
+                              else 'result_unavailable'}
+        check_run_authorization()
         return {'schema': 'capstone-reviewed-run/1', 'method_sha256': version,
                 'approval': approval, 'thread_id': thread, 'attempt_id': attempt,
                 'status': 'ready' if all(x['status'] == 'ok' for x in steps.values()) else 'partial',
                 'steps': steps}
 
-    def _run_step(self, thread, spec, trace, args, upstream, previous):
+    def _run_step(self, thread, spec, trace, args, upstream, previous, check_run_authorization):
         grant = self.resolve_grant(trace, args)
         if (not isinstance(grant, Grant) or not isinstance(grant.scope_revision, str)
                 or not grant.scope_revision.strip()
                 or (grant.snapshot_revision is not None and (
                     not isinstance(grant.snapshot_revision, str) or not grant.snapshot_revision.strip()))):
             raise PermissionError
+        check_run_authorization()
         inputs = {'step_id': spec.step_id, 'arguments_sha256': fingerprint(args),
                   'scope_revision': grant.scope_revision, 'snapshot_revision': grant.snapshot_revision,
                   'dependencies': upstream}
@@ -202,6 +244,7 @@ class ReviewedRetrieval:
                 current = None
             if self.resolve_grant(trace, args) != grant:
                 raise PermissionError
+            check_run_authorization()
             if current == ref:
                 return {**previous, 'reused': True}
         request = {'step_id': spec.step_id, 'connection_id': trace['connection_id'],
@@ -214,6 +257,7 @@ class ReviewedRetrieval:
                    'args_template': {name: '${arg' + str(i) + '}' for i, name in enumerate(args)}}
         receipt = self.execute({'steps': [request], 'params': {
             'arg' + str(i): v for i, v in enumerate(args.values())}})
+        check_run_authorization()
         entry, = receipt['steps']
         if not receipt['ok'] or entry['status'] != 'ok':
             return {'status': 'failed', 'reason': entry.get('drift_reason') or entry['status']}
@@ -226,7 +270,11 @@ class ReviewedRetrieval:
             raise ValueError('receipt does not match request')
         if self.resolve_grant(trace, args) != grant:
             raise PermissionError
+        check_run_authorization()
         resource = _publish(self.uploads, thread, entry, self.open_artifact)
+        check_run_authorization()
+        if self.resolve_grant(trace, args) != grant:
+            raise PermissionError
         return {'status': 'ok', 'input_sha256': key, 'inputs': inputs, 'reused': False,
                 'resource': resource, 'provenance': provenance, 'coverage': entry['coverage'],
                 'observation_only': spec.observation_only}

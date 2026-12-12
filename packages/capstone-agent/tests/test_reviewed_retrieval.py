@@ -9,6 +9,7 @@ from capstone_agent.artifacts import MemoryObjectStore
 from capstone_agent.data_gateway_mcp import fingerprint
 from capstone_agent.gateway_retrieval_plan import ReadonlyArtifactStore, run_readonly_retrieval_plan
 from capstone_agent.reviewed_retrieval import Grant, ReviewedRetrieval, Selection, _publish
+import capstone_agent.reviewed_retrieval as reviewed_retrieval
 from capstone_agent.reviewed_claims import Claim, compare_claims, review_claims
 from capstone_agent.thread_resources import ResourceUploads
 from test_enterprise_normal_chat import chat_store
@@ -184,3 +185,101 @@ def test_changed_grant_during_retrieval_keeps_independent_work(scenario):
     assert [item['status'] for item in run['steps'].values()] == ['blocked', 'blocked', 'ok']
     assert state['calls'] == [0, 2]
     assert 'resource' not in run['steps']['one']
+
+
+@pytest.mark.parametrize('revoked', ['thread', 'approval', 'approval_changed'])
+def test_revocation_during_retrieval_does_not_return_an_approved_run(scenario, revoked):
+    app, inputs, state = scenario
+    execute = app.execute
+
+    def revoke_after_read(doc):
+        result = execute(doc)
+        if revoked == 'thread':
+            app.authorize = lambda *_: False
+        elif revoked == 'approval':
+            state['approved'].clear()
+        else:
+            state['approved'].update({key: 'new-review' for key in state['approved']})
+        return result
+
+    app.execute = revoke_after_read
+    with pytest.raises(PermissionError):
+        app.replay(*inputs)
+    assert state['calls'] == [0]
+
+
+def test_rehearsal_stops_if_thread_access_is_revoked(scenario):
+    app, inputs, state = scenario
+    execute = app.execute
+
+    def revoke_after_read(doc):
+        result = execute(doc)
+        app.authorize = lambda *_: False
+        return result
+
+    app.execute = revoke_after_read
+    with pytest.raises(PermissionError):
+        app.replay(*inputs, rehearsal=True)
+    assert state['calls'] == [0]
+
+
+def test_revocation_while_checking_prior_resource_prevents_reuse(scenario):
+    app, inputs, state = scenario
+    first = app.replay(*inputs)
+    state['calls'].clear()
+    published = app.uploads.published
+
+    def revoke_after_lookup(*args, **kwargs):
+        result = published(*args, **kwargs)
+        state['approved'].clear()
+        return result
+
+    app.uploads.published = revoke_after_lookup
+    with pytest.raises(PermissionError):
+        app.replay(*inputs, prior=first)
+    assert not state['calls']
+
+
+@pytest.mark.parametrize('changed', ['scope', 'snapshot'])
+def test_source_grant_change_during_publication_blocks_step(scenario, monkeypatch, changed):
+    app, inputs, state = scenario
+    publish = reviewed_retrieval._publish
+
+    def change_after_publish(*args):
+        result = publish(*args)
+        state['grants'][0] = (Grant('new-scope', 'v1') if changed == 'scope'
+                              else Grant('scope', 'v2'))
+        return result
+
+    monkeypatch.setattr(reviewed_retrieval, '_publish', change_after_publish)
+    run = app.replay(*inputs)
+    assert [step['status'] for step in run['steps'].values()] == ['blocked', 'blocked', 'ok']
+    assert 'resource' not in run['steps']['one']
+    assert state['calls'] == [0, 2]
+
+
+@pytest.mark.parametrize('changed', ['revoked', 'scope', 'snapshot'])
+@pytest.mark.parametrize('reuse', [False, True])
+def test_later_step_invalidates_earlier_source_and_its_dependents(scenario, changed, reuse):
+    app, inputs, state = scenario
+    previous = app.replay(*inputs) if reuse else None
+    if reuse:
+        state['calls'].clear()
+        state['grants'][2] = Grant('scope', 'v2')
+    execute = app.execute
+
+    def change_during_independent_step(doc):
+        result = execute(doc)
+        if doc['steps'][0]['step_id'] == 'three':
+            state['grants'][0] = {'revoked': None, 'scope': Grant('other', 'v1'),
+                                  'snapshot': Grant('scope', 'v2')}[changed]
+        return result
+
+    app.execute = change_during_independent_step
+    run = app.replay(*inputs, prior=previous)
+    assert run['status'] == 'partial'
+    assert [step['status'] for step in run['steps'].values()] == ['blocked', 'blocked', 'ok']
+    assert 'resource' not in run['steps']['one']
+    assert 'resource' not in run['steps']['two']
+    assert run['steps']['three']['resource']
+    assert state['calls'] == ([2] if reuse else [0, 1, 2])

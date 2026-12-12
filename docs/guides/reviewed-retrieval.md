@@ -49,6 +49,10 @@ changes = compare_claims(previous_authorized_report, report)
 | `uploads` | 使用 [ResourceUploads](../../packages/capstone-agent/src/capstone_agent/thread_resources.py)。分块转存后校验 SHA-256，返回 Thread 内的资源 ID 和精确版本。 |
 | `approved_claims(run)` | 再次核对来源授权与签认。按方法版本和本轮输入读取已批准的 [Claim](../../packages/capstone-agent/src/capstone_agent/reviewed_claims.py) 列表。只能使用服务端回执。 |
 
+同一次回放可能多次调用 `authorize`、`review` 和 `resolve_grant`。宿主实现应在每次调用时读取当前授权、签认和来源修订，并能重复查询。适配器在步骤执行、旧资源复用和结果发布的边界重新核对，并在返回前按依赖顺序复查成功步骤的来源。Thread 权限或签认失效时，本次回放不会返回已签认回执。单个来源的授权或快照变化只阻止受影响步骤及其依赖，其他获准步骤可以继续。
+
+这些检查点不能与外部系统中的撤销操作形成原子事务。撤销发生在资源上传期间时，已发布资源可能留在 Thread 存储中。宿主必须继续对资源读取执行当前授权检查，并在需要时使用其自己的事务或租约保障更严格的撤销时效。
+
 ## 更新与失效
 
 - 每一步的参数和前置步骤版本进入输入摘要。依赖是失效关系，不把上一步原始响应注入下一步。当前只支持应用声明的独立读取和有序依赖。动态参数推导须重新探索或交给独立的领域操作。
