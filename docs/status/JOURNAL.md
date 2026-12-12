@@ -9125,3 +9125,4 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-12
 
 - 10:38 保存 [Capstone 评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)与复现脚本。聚焦测试 135 通过，指南准入 1 失败。未修改产品 [dd284370]。
+- 10:40 评审文档入库 [8582981b]。链接、软链接、doctor、全景图六条来源通过。1440 像素下保留原有 21 处交叉。
