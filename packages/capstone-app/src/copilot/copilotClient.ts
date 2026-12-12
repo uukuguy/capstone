@@ -202,16 +202,31 @@ export class CapstoneCopilotClient {
     status: 'applying' | 'applied' | 'dismissed',
     note?: string,
   ): Promise<CapstoneActionProposal> {
-    const response = await this.doFetch(
-      `/api/v1/threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
-      {
-        method: 'POST',
-        headers: mergeHeaders(this.config),
-        body: JSON.stringify(note ? { status, note } : { status }),
-      },
-    )
-    const body = await readJson<{ proposal: CapstoneActionProposal }>(response)
-    return body.proposal
+    let recoverable = true
+    try {
+      const response = await this.doFetch(
+        `/api/v1/threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
+        {
+          method: 'POST',
+          headers: mergeHeaders(this.config),
+          body: JSON.stringify(note ? { status, note } : { status }),
+        },
+      )
+      recoverable = response.ok || response.status === 409 || response.status >= 500
+      const body = await readJson<{ proposal: CapstoneActionProposal }>(response)
+      if (body.proposal?.proposal_id !== proposalId || body.proposal.status !== status)
+        throw new Error('Proposal acknowledgment mismatch')
+      return body.proposal
+    } catch (failure) {
+      // The host may have committed before the response was lost. Read its
+      // decision once. Never retry the business action to discover its state.
+      if (!recoverable) throw failure
+      const page = await this.fetchProposals(threadId, {status:'all'}).catch(() => null)
+      const saved = page?.items.find(item => item.proposal_id === proposalId)
+      if (saved && (saved.status === (status === 'applying' ? 'applied' : status)))
+        return saved
+      throw failure
+    }
   }
 
   async sendTurn(

@@ -47,7 +47,7 @@ describe('CapstoneCopilotPanel', () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const version = new Headers(init?.headers).get('Capstone-Thread-Version')
       if (version !== '2') return Response.json({error:'protocol_upgrade_required'}, {status:409})
-      return Response.json({items:[], proposal:PENDING_PROPOSAL})
+      return Response.json({items:[], proposal:{...PENDING_PROPOSAL, status:'applying'}})
     })
     const client = new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch})
     await client.fetchGatewayCalls('thr_case_1')
@@ -64,6 +64,13 @@ describe('CapstoneCopilotPanel', () => {
     const client = new CapstoneCopilotClient({apiBaseUrl:'https://example.test',fetchImpl:fetcher as typeof fetch})
     await client.resolveProposal('thr_case_1','prop_abcd1234','applying')
     expect(fetcher.mock.calls[0][1]).toMatchObject({credentials:'include',headers:{'X-Capstone-CSRF':'1'}})
+  })
+
+  it('does not infer a reservation from another user after an access denial', async () => {
+    const fetcher = vi.fn(async () => Response.json({error:'denied'}, {status:403}))
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch})
+    await expect(client.resolveProposal('thr_case_1', PENDING_PROPOSAL.proposal_id, 'applying')).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it('stops reconnecting after an authentication failure', async () => {
@@ -148,10 +155,11 @@ describe('CapstoneCopilotPanel', () => {
     const commandBodies: string[] = []
     let lost = true
     let acceptedCommand = ''
+    let committed = false
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes('/proposals?')) {
-        return new Response(JSON.stringify({ items: [PENDING_PROPOSAL] }), {
+        return new Response(JSON.stringify({ items: [committed ? {...PENDING_PROPOSAL, status:'applied'} : PENDING_PROPOSAL] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -165,6 +173,10 @@ describe('CapstoneCopilotPanel', () => {
         })
       }
       if (url.endsWith('/proposals/prop_abcd1234/resolve')) {
+        if (JSON.parse(String(init?.body)).status === 'applied') {
+          committed = true
+          throw new TypeError('lost acknowledgment after commit')
+        }
         return new Response(
           JSON.stringify({ proposal: { ...PENDING_PROPOSAL, status: JSON.parse(String(init?.body)).status } }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -217,8 +229,10 @@ describe('CapstoneCopilotPanel', () => {
     expect(onDistill).toHaveBeenCalledWith([VERIFIED_TRACE])
 
     fireEvent.click(screen.getByText('Apply'))
+    fireEvent.click(screen.getByText('Apply'))
     await waitFor(() => {
       expect(onApplyProposal).toHaveBeenCalledWith({...PENDING_PROPOSAL, status:'applying'}, `thr_case_1:${PENDING_PROPOSAL.proposal_id}`)
+      expect(onApplyProposal).toHaveBeenCalledTimes(1)
       expect(screen.queryByText('Apply draft scope for station S1')).toBeNull()
     })
 
