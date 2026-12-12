@@ -2581,6 +2581,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| docs/capstone-review-20261212 | 评审文档 → dev | [设计、实现与产品演进评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)，基线 `dd284370`，保留复现条件和未决问题 | 文档链接、软链接、doctor 和定向 CI 通过后合入并关闭分支。产品改动另行决策。 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |
