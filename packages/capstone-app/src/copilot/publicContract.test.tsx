@@ -29,6 +29,17 @@ const hostProps: CapstoneCopilotPanelProps = {
 }
 
 describe('published Copilot source contract', () => {
+  it('rejects an unknown snapshot schema before writing a command', async () => {
+    const fetchImpl = vi.fn(async () => Response.json(
+      {...fixture.snapshot, schema:'capstone-thread-snapshot/99'},
+      {headers:{'Capstone-Thread-Version':'2'}},
+    ))
+    await expect(new CapstoneCopilotClient({fetchImpl}).sendTurn(
+      'thr_contract','Inspect selected item',{appContext:context},
+    )).rejects.toThrow()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('exposes the host entry points from the public barrel', () => {
     expect(CapstoneCopilotClient).toBeTypeOf('function')
     expect(CapstoneCopilotPanel).toBeTypeOf('function')
