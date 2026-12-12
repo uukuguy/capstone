@@ -1,13 +1,15 @@
-# Next-Session Handoff
+# Live Session Checkpoint
 
-> Updated: 2026-12-11 16:58 CST. End of session.
+> Updated: 2026-12-12 10:38 CST. 本次仅保存评审，产品排期和部署未变。
 
-## 本轮交付
+[设计、实现与产品演进评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)已记录副驾、提案、取数契约、轨迹完整性及指南准入的复现条件。继续下方 Phase A 前，先对照报告 P0-3 核查取数契约。尚未接受新的实施工作包。
+
+## 12 月 11 日交付
 
 - PR #647 合入 `51f1d4b4`。工具结果在截取前提取失败原因。用真实历史记录回放已确认，目录搜索工具行显示「字典类型、关键词或分页超出范围」及请求号。源端回执未指出具体越界参数。macOS 定向 CI 通过。本地截图在 `runs/tool-failure-replay-20261211/catalog-failure.png`。[PR #647](https://github.com/uukuguy/capstone/pull/647)
 - PR #648 合入 `ef61e075`，记录修复、部署和验证结果。项目全景图已核对，`local-dev` 连到实际部署提交。[版本台账](VERSION-CONTROL.md) · [项目全景](PROJECT-OVERVIEW.html)
 
-## 当前状态
+## 12 月 11 日交接时的状态
 
 - 交接前 `dev` 与本地 `origin/dev` 记录均为 `ef61e075`，工作树干净。本轮两个交付分支已关闭。项目路线为 `managed`，当前无进行中的工作包。[规范工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
 - 本次复核确认 `local-dev` 就绪，App、后端和执行器均报告 `51f1d4b4`。API 和 Worker 共用镜像 `af43d81c34fc`。

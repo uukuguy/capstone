@@ -9121,3 +9121,7 @@ check passed. No CI, integration or remote deployment performed.
 - 16:25 local-dev 重建就绪，API、Worker 与 App 版本核验通过 [51f1d4b4]。
 - 16:27 PR #648 合入交付台账，实际 dev 全景图核对部署连线通过 [ef61e075]。
 - 16:58 用户确认最终交接，记录本地验收和内网待确认范围。
+
+## 2026-12-12
+
+- 10:38 保存 [Capstone 评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)与复现脚本。聚焦测试 135 通过，指南准入 1 失败。未修改产品 [dd284370]。

@@ -1,3 +1,5 @@
+2026-12-12：[设计、实现与产品演进评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)记录 `dd284370` 的复现结果和试点建议。见[版本台账](VERSION-CONTROL.md#全部分支进展)和[演进笔记](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md)。
+
 2026-12-11：工具失败原因恢复经 [PR #647](https://github.com/uukuguy/capstone/pull/647) 合入 `dev`，已用本机历史记录验证浏览器显示。见[版本台账](VERSION-CONTROL.md#pr-交付关联)和[项目全景](PROJECT-OVERVIEW.html)。
 
 2026-12-08：dky3 三泳道更新至与 local-dev 后端相同的 `7975e9ac`，主图保留实际部署来源与关键合入，详细修补记录留在历史详情。版本和健康检查见[环境台账](VERSION-CONTROL.md#环境台账)与[项目全景](PROJECT-OVERVIEW.html)。
