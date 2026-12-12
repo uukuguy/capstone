@@ -176,6 +176,14 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     document.addEventListener('visibilitychange',changed)
     return()=>document.removeEventListener('visibilitychange',changed)
   },[])
+  // Let the conversation mount before optional tools compete for connections.
+  // The first StrictMode pass and an immediately hidden session start no work.
+  const [bindingsFor, setBindingsFor] = useState<string>()
+  useEffect(() => {
+    const timer = setTimeout(() => setBindingsFor(currentId), 0)
+    return () => clearTimeout(timer)
+  }, [currentId])
+  const bindingsReady = bindingsFor === currentId && pageVisible
   const snapshot = projection.workSnapshot
   const professional = snapshot
     ? snapshot.modelContext && projection.snapshot &&
@@ -211,19 +219,19 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     return()=>{live=false}
   },[store,currentId,professional?.activeModelContext.id,professional?.activeModelContext.modelRevision])
   useEffect(()=>{
-    if(!nativeChat||!snapshot)return
-    let live=true
-    void client.models(currentId).then(workspace=>{
-      if(!live)return
+    if(!bindingsReady||!nativeChat||!snapshot)return
+    const controller=new AbortController()
+    void client.models(currentId,controller.signal).then(workspace=>{
+      if(controller.signal.aborted)return
       const entry=workspace?.models.find(model=>model.entryId===workspace.currentEntryId)
       const context=snapshot.modelContext
       if(workspace?.runId!==snapshot.runId || (context ? !entry||entry.modelId!==context.modelId||entry.modelRevision!==context.modelRevision||entry.implementationFamily!==context.implementationFamily : Boolean(entry))) {
         setModelWorkspace(null);return
       }
       setModelWorkspace(workspace)
-    }).catch(cause=>{rethrowDebugCapacity(cause);if(live)setModelWorkspace(null)})
-    return()=>{live=false}
-  },[client,currentId,nativeChat,snapshot?.lastEventSeq,snapshot?.modelContext?.id])
+    }).catch(cause=>{rethrowDebugCapacity(cause);if(!controller.signal.aborted)setModelWorkspace(null)})
+    return()=>controller.abort()
+  },[bindingsReady,client,currentId,nativeChat,snapshot?.lastEventSeq,snapshot?.modelContext?.id])
   const [professionalEdit,setProfessionalEdit]=useState(false)
   const canResumeProfessional=snapshot?.sessionType==='grid-analysis'&&!!snapshot.modelContext&&snapshot.works.some(work=>!work.conversationMode)
   const recovery=recoveryOnly&&!nativeChat&&!professionalEdit
@@ -303,8 +311,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const restore = new AbortController()
     const generation = debugGeneration.current
     setDebugThread('')
-    if(nativeChat&&typeof transport.debugStatus==='function'){
-      void transport.debugStatus(currentId).then(async access=>{
+    if(bindingsReady&&nativeChat&&typeof transport.debugStatus==='function'){
+      void transport.debugStatus(currentId,restore.signal).then(async access=>{
         if (restore.signal.aborted) return
         setDebugThread(currentId)
         setAllowDebugExport(access.timelineExport)
@@ -330,7 +338,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       }).catch(()=>{})
     }
     return ()=>restore.abort()
-  },[nativeChat,transport,currentId])
+  },[bindingsReady,nativeChat,transport,currentId])
   const [instructionView,setInstructionView]=useSessionViewState<InstructionViewState>('resource.instruction-view',{attemptId:null,manual:false,appliedSeq:0,automatic:null,requestNonce:0})
   const instructionViewRef=useRef(instructionView);instructionViewRef.current=instructionView
   const saveInstructionView=useCallback((value:InstructionViewState)=>{instructionViewRef.current=value;setInstructionView(value)},[setInstructionView])
@@ -352,7 +360,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [takeoverReload,setTakeoverReload]=useState(0)
   const [takeover,setTakeover]=useState<Awaited<ReturnType<HttpThreadTransport['getInstructionTakeover']>>>(null)
   useEffect(()=>{
-    if(currentId==='new'||!snapshot)return
+    if(!bindingsReady||currentId==='new'||!snapshot)return
     const controller=new AbortController()
     let timer:ReturnType<typeof setTimeout>|undefined
     let tracking=false
@@ -367,7 +375,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }
     void refresh()
     return ()=>{controller.abort();clearTimeout(timer)}
-  },[transport,currentId,snapshot?.threadId,reload,takeoverReload])
+  },[bindingsReady,transport,currentId,snapshot?.threadId,reload,takeoverReload])
   const [selected, setSelected] = useState('new')
   const [initialText, setInitialText] = useState('')
   const [restoredKey, setRestoredKey] = useState('')
@@ -426,16 +434,21 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     persist(target.workId)
   },[nativeChat,snapshot,selected,pending,persist,restoredKey,key,commandStorageKey,currentId,projection.pendingCommands])
   useEffect(()=>{
-    if(!nativeChat)return
-    let live=true
+    if(!bindingsReady||!nativeChat)return
+    const controller=new AbortController()
+    const {signal}=controller
     setCatalogLoading(true)
-    void client.inputCatalog(currentId).then(async value=>{
-      if(live)setInputCatalog(value)
+    void client.inputCatalog(currentId,signal).then(value=>{
+      if(signal.aborted)return
+      setInputCatalog(value)
       if(!value)return
-      try{const resources=await transport.readStoredResources(currentId);if(live)setInputCatalog({...value,stored_resources:resources})}catch(cause){rethrowDebugCapacity(cause) /* Keep the existing input catalog available. */}
-    }).catch(cause=>{rethrowDebugCapacity(cause);if(live)setInputCatalog(undefined)}).finally(()=>{if(live)setCatalogLoading(false)})
-    return()=>{live=false}
-  },[client,currentId,nativeChat,catalogReload,materialRevision,snapshot?.sessionSkills?.revision])
+      // Published files enrich the menu but never gate the input catalog.
+      void transport.readStoredResources(currentId,signal).then(resources=>{
+        if(!signal.aborted)setInputCatalog({...value,stored_resources:resources})
+      }).catch(rethrowDebugCapacity)
+    }).catch(cause=>{rethrowDebugCapacity(cause);if(!signal.aborted)setInputCatalog(undefined)}).finally(()=>{if(!signal.aborted)setCatalogLoading(false)})
+    return()=>controller.abort()
+  },[bindingsReady,client,transport,currentId,nativeChat,catalogReload,materialRevision,snapshot?.sessionSkills?.revision])
   useEffect(() => {
     const refresh=()=>setListReload(value=>value+1)
     window.addEventListener('capstone-session-renamed',refresh)
@@ -482,11 +495,15 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const unsubscribe = store.subscribe(() => { if (live) setProjection({ ...store.state }) })
     async function connect() {
       try {
-        if(!preparedStore||reload>0)await store.load(currentId)
+        if(!preparedStore||reload>0)await store.load(currentId,controller.signal)
         if (!live) return
-        void store.restoreConversationHistory(controller.signal).catch(()=>{
-          if(!controller.signal.aborted)setNotice('部分历史正文暂未读取完成，刷新会话可重试。')
-        })
+        store.startBindings(controller.signal)
+        const historyTimer=setTimeout(()=>{
+          void store.restoreConversationHistory(controller.signal).catch(()=>{
+            if(!controller.signal.aborted)setNotice('部分历史正文暂未读取完成，刷新会话可重试。')
+          })
+        },0)
+        controller.signal.addEventListener('abort',()=>clearTimeout(historyTimer),{once:true})
         if(artifactBaseline.current===null)artifactBaseline.current=store.state.eventSeq
         await store.catchUp(false,controller.signal)
         if (!live) return

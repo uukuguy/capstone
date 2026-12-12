@@ -147,16 +147,22 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
       const transport=new HttpThreadTransport(origin,authToken,fetch,'/api/v1/threads','2',workspaceName)
       if(!sharedNavigation)void transport.listThreads(false,undefined,controller.signal).then(page=>{if(!controller.signal.aborted)setSessions(previous=>mergeSessionPage(previous,page))}).catch(()=>{/* The catalog cannot block opening a Thread. */})
       const readVersion = (version: '1' | '2') => new HttpThreadTransport(origin, authToken, fetch, '/api/v1/threads', version,workspaceName).getSnapshot(threadId, controller.signal)
+      // Use an already admitted list entry only as a protocol hint. Never wait
+      // for the list, or infer access or thread state from it.
+      const knownV2 = sessions?.threads.some(item => item.threadId === threadId && item.minimumProtocolVersion === 2)
       let representation: unknown
-      try { representation = await readVersion('1') }
-      catch (cause) { if (!isThreadVersionError(cause)) throw cause; representation = await readVersion('2') }
+      try { representation = await readVersion(knownV2 ? '2' : '1') }
+      catch (cause) {
+        if (knownV2 || !isThreadVersionError(cause) || controller.signal.aborted) throw cause
+        representation = await readVersion('2')
+      }
       const snapshot = representation as { schema?: unknown; minimum_protocol_version?: unknown }
       if (controller.signal.aborted) return
       const version=snapshot.schema==='capstone-thread-snapshot/1'&&(snapshot.minimum_protocol_version===undefined||snapshot.minimum_protocol_version===1)?1:snapshot.schema==='capstone-thread-snapshot/2'&&snapshot.minimum_protocol_version===2?2:null
       if(!version)throw new Error('会话协议版本暂不支持，请更新应用后重试。')
       const preparedTransport=new HttpThreadTransport(origin,authToken,fetch,'/api/v1/threads',version===2?'2':'1',workspaceName)
-      const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1'})
-      await store.load(threadId)
+      const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1',progressive:true})
+      await store.load(threadId,controller.signal,representation)
       if(controller.signal.aborted){store.dispose();return}
       setResolved({threadId,version,access,store})
       rememberWorkspaceThread(threadId)

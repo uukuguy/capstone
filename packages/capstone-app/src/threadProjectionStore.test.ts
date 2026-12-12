@@ -119,6 +119,55 @@ function pagedHistory(events: Record<string, unknown>[], pageSize: number) {
   })
 }
 
+it('opens one recent page before optional bindings and resumes older messages without rereading pages',async()=>{
+  const events=Array.from({length:6},(_,i)=>conversationalEvent(i+1,i%2?'attempt_completed':'command_accepted',Math.floor(i/2),
+    i%2?{answer:'answer'}:{kind:'send_message',payload:{text:'question'}}))
+  const history=pagedHistory(events,2)
+  const snapshot={...idleFixture.snapshot,last_event_seq:6}
+  const getSnapshot=vi.fn(async()=>snapshot)
+  const getCatalog=vi.fn(async()=>idleFixture.catalog)
+  const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(idleFixture),getSnapshot,getCatalog,readHistory:history}),undefined,{protocolVersion:'2',progressive:true})
+  const controller=new AbortController()
+  await store.load('thr_demo_39',controller.signal,snapshot)
+  expect(getSnapshot).not.toHaveBeenCalled()
+  expect(getCatalog).not.toHaveBeenCalled()
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([5,6])
+  expect(store.conversationHistoryReady).toBe(false)
+  await store.restoreConversationHistory(controller.signal)
+  expect(history.mock.calls.map(call=>call[1])).toEqual([7,5,3])
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([1,2,3,4,5,6])
+  expect(store.publicEvents.map(e=>e.eventSeq)).toEqual([1,2,3,4,5,6])
+  expect(store.state.hasOlderHistory).toBe(false)
+  expect(store.conversationHistoryReady).toBe(true)
+  expect(store.state.eventSeq).toBe(6)
+})
+
+it('does not publish late catalog or history responses after leaving a workspace session',async()=>{
+  const events=[conversationalEvent(1,'command_accepted',0,{kind:'send_message',payload:{text:'first'}}),
+    conversationalEvent(2,'attempt_completed',0,{answer:'last'})]
+  const history=pagedHistory(events,1)
+  let release!:()=>void
+  const pending=new Promise<void>(resolve=>{release=resolve})
+  const getCatalog=vi.fn(async()=>{await pending;return idleFixture.catalog})
+  const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(idleFixture),
+    getCatalog,readHistory:async(id,before)=>{if(before===2)await pending;return history(id,before)}
+  }),undefined,{protocolVersion:'2',progressive:true})
+  const controller=new AbortController()
+  await store.load('thr_demo_39',controller.signal,{...idleFixture.snapshot,last_event_seq:2})
+  store.startBindings(controller.signal)
+  const restore=store.restoreConversationHistory(controller.signal)
+  await vi.waitFor(()=>expect(getCatalog).toHaveBeenCalledOnce())
+  controller.abort()
+  release()
+  await restore
+  expect(store.state.catalog).toBeNull()
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([2])
+  expect(store.conversationHistoryReady).toBe(false)
+  await store.restoreConversationHistory()
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([1,2])
+  expect(store.state.eventSeq).toBe(2)
+})
+
 it('restores conversation bodies beyond the raw event window without dropping recent records',async()=>{
   initializeApplicationCapacity({schema:'capstone-capacity-profile/1',mode:'normal',limits:{event_buffer_count:2}})
   const events=Array.from({length:8},(_,index)=>conversationalEvent(index+1,index%2===0?'command_accepted':'attempt_completed',Math.floor(index/2),index%2===0?{kind:'send_auto',payload:{text:`问题${index}`}}:{answer:`回答${index}`}))

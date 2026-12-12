@@ -25,7 +25,7 @@ vi.mock('./ThreadWorkspace',()=>({default:(props:ComponentProps<typeof ThreadWor
 </>}))
 vi.mock('./CapstoneAssistantThread',()=>({projectAssistantActivity:()=>undefined,projectAssistantMessages:()=>[],
   default:(props:CapstoneAssistantThreadProps)=><>{props.composerControls?.(null,{addMaterial:()=>{}})}{props.networkAttemptIds?.map(id=><button key={id} onClick={()=>props.onShowNetwork?.(id)}>View instruction {id}</button>)}</>}))
-vi.mock('./ThreadModelDirectory',()=>({default:({onSwitch,onActivate}:{onSwitch:(id:string)=>void;onActivate:(id:string)=>void})=><>
+vi.mock('./ThreadModelDirectory',()=>({default:({onSwitch,onActivate,disabled}:{onSwitch:(id:string)=>void;onActivate:(id:string)=>void;disabled:boolean})=>!disabled&&<>
   <button onClick={()=>onSwitch('ieee39')}>Open registered model</button>
   <button onClick={()=>onActivate('mdl_one')}>Activate registered model</button>
 </>}))
@@ -70,6 +70,7 @@ function fixture(initialContext:string|null='ctx_one'){
     get networkTasks(){return tasks},
     get modelWorkingPages(){return []},subscribe:(fn:()=>void)=>{listeners.add(fn);return()=>listeners.delete(fn)},
     catchUp:async()=>{},load:async()=>{},dispose:()=>{},refreshWorkSnapshot:async()=>{},dispatch,
+    startBindings:()=>{},restoreConversationHistory:async()=>{},
     restoreHistoricalNetwork:restore,refreshModels:refresh,
     viewGridPage:(id:string)=>{state={...state,viewedGridPageId:id};publish()},
   } as unknown as ThreadProjectionStore

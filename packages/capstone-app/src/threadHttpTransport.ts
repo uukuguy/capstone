@@ -379,8 +379,8 @@ export class HttpThreadTransport implements ThreadTransport {
       throw error
     }
   }
-  async debugStatus(threadId:string){
-    const value=await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/debug/status`) as Record<string,unknown>
+  async debugStatus(threadId:string,signal?:AbortSignal){
+    const value=await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/debug/status`,{signal}) as Record<string,unknown>
     if(value?.thread_id!==threadId||value.enabled!==true)throw new Error('调试入口不可用。')
     const investigation=value.investigation as {investigation_id?:unknown;objective?:unknown;observation?:{
       attempt_id:string;through:number;first_failure:{seq:number;type:string}|null};diagnosis?:{
