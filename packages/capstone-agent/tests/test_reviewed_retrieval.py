@@ -39,14 +39,15 @@ def scenario(chat_store):
     events.append('attempt_completed')
     tools = _plan_tools()
     tools['gw_query_rows']['outputSchema'] = {'properties': {'complete': {'type': 'boolean'}}}
-    state = {'grants': [Grant('scope', 'v1') for _ in range(3)], 'approved': {}, 'calls': []}
+    state = {'grants': [Grant('scope', 'v1') for _ in range(3)], 'approved': {}, 'calls': [],
+             'values': {'a': 10, 'b': 20, 'c': 20}}
 
     def read(_, args, catalog):
         assert args['text'] == '${literal}'
         state['calls'].append(args['index'])
         return {'structuredContent': {'complete': True, 'rows': [
             {'object': name, 'window': args['window'], 'unit': 'MW', 'value': value}
-            for name, value in [('a', 10), ('b', 20), ('c', 20)]]}}
+            for name, value in state['values'].items()]}}
 
     access = _PlanAccess('demo', tools, read)
     registry = _PlanRegistry({'demo': access})
@@ -158,6 +159,171 @@ def test_approved_claims_diffs_and_drafts(scenario):
         check({**run, 'approval': None})
     specs.append(Claim('unknown', 'three', 'a', 'old', 'MWh', 'value'))
     assert check(run)['claims']['unknown']['status'] == 'draft'
+
+
+def test_draft_report_tracks_method_and_unknown_source(scenario):
+    app, inputs, _ = scenario
+    claim = Claim('m', 'one', 'a', 'old', 'MW', 'value')
+    run = app.replay(*inputs)
+    run['steps']['one'] = {'status': 'blocked'}
+    first = review_claims(app.uploads, run, approved_claims=lambda _: [claim], max_bytes=2048)
+    changed = review_claims(app.uploads, {**run, 'method_sha256': 'new-method'},
+                            approved_claims=lambda _: [claim], max_bytes=2048)
+    assert compare_claims(first, changed)['m']['reason'] == 'method_changed'
+    assert compare_claims(first, first)['m']['reason'] == 'review_required'
+
+
+def test_incremental_claims_match_full_recalculation(scenario):
+    app, inputs, state = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value'),
+              Claim('b', 'one', 'b', 'old', 'MW', 'value'),
+              Claim('rank', 'one', 'a', 'old', 'MW', 'value', 'rank_desc')]
+    approved = lambda _: claims
+    first = app.replay(*inputs)
+    previous = review_claims(app.uploads, first, approved_claims=approved, max_bytes=2048)
+    state['values']['b'] = 30
+    state['grants'][0] = Grant('scope', 'v2')
+    run = app.replay(*inputs, prior=first)
+    increment = review_claims(app.uploads, run, approved_claims=approved, max_bytes=2048, prior=previous)
+    full = review_claims(app.uploads, run, approved_claims=approved, max_bytes=2048)
+    assert increment['claims'] == full['claims']
+    assert compare_claims(previous, increment) == compare_claims(previous, full)
+    assert increment['evaluation']['reused'] == ['a']
+    assert set(increment['evaluation']['checked']) == {'b', 'rank'}
+
+
+@pytest.mark.parametrize('change', ['scope', 'arguments', 'dependency', 'method',
+                                    'approval', 'unknown_dependency', 'unknown_coverage', 'prior_schema'])
+def test_incremental_claims_recheck_changed_or_unknown_context(scenario, change):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    approved = lambda _: claims
+    run = app.replay(*inputs)
+    prior = review_claims(app.uploads, run, approved_claims=approved, max_bytes=2048)
+    current = deepcopy(run)
+    step = current['steps']['one']
+    if change == 'scope':
+        step['inputs']['scope_revision'] = 'new-scope'
+    elif change == 'arguments':
+        step['inputs']['arguments_sha256'] = 'a' * 64
+    elif change == 'dependency':
+        step['inputs']['dependencies'] = {'upstream': 'b' * 128}
+    elif change == 'method':
+        current['method_sha256'] = 'new-method'
+    elif change == 'approval':
+        current['approval'] = 'new-approval'
+    elif change == 'unknown_dependency':
+        del step['inputs']['dependencies']
+    elif change == 'prior_schema':
+        prior['schema'] = 'capstone-claim-review/2'
+    else:
+        step['coverage'] = 'unknown'
+    step['input_sha256'] = fingerprint(step['inputs'])
+    incremental = review_claims(app.uploads, current, approved_claims=approved, max_bytes=2048, prior=prior)
+    full = review_claims(app.uploads, current, approved_claims=approved, max_bytes=2048)
+    assert incremental['claims'] == full['claims']
+    assert not incremental['evaluation']['reused']
+    if change == 'unknown_coverage':
+        assert incremental['claims']['a']['reason'] == 'coverage_unverified'
+    else:
+        assert incremental['evaluation']['checked'] == ['a']
+
+
+def test_invalid_other_row_invalidates_cached_claims(scenario):
+    app, inputs, state = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    approved = lambda _: claims
+    first = app.replay(*inputs)
+    prior = review_claims(app.uploads, first, approved_claims=approved, max_bytes=2048)
+    saved = deepcopy(prior)
+    state['values']['b'] = 'invalid'
+    state['grants'][0] = Grant('scope', 'v2')
+    current = app.replay(*inputs, prior=first)
+    result = review_claims(app.uploads, current, approved_claims=approved, max_bytes=2048, prior=prior)
+    assert result['claims']['a']['status'] == 'draft'
+    assert not result['evaluation']['reused']
+    assert prior == saved
+
+
+@pytest.mark.parametrize('change', ['digest', 'identity'])
+def test_changed_step_input_digest_cannot_certify_or_reuse(scenario, change):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    run = app.replay(*inputs)
+    prior = review_claims(app.uploads, run, approved_claims=lambda _: claims, max_bytes=2048)
+    altered = deepcopy(run)
+    if change == 'digest':
+        altered['steps']['one']['inputs']['scope_revision'] = 'changed'
+    else:
+        altered['steps']['one']['inputs']['step_id'] = 'other'
+        altered['steps']['one']['input_sha256'] = fingerprint(altered['steps']['one']['inputs'])
+    report = review_claims(app.uploads, altered, approved_claims=lambda _: claims, max_bytes=2048, prior=prior)
+    assert report['claims']['a']['status'] == 'draft'
+    assert report['claims']['a']['reason'] == 'source_unavailable'
+    assert not report['evaluation']['reused']
+    assert compare_claims(report, report)['a']['reason'] == 'review_required'
+
+
+def test_claim_revocation_during_read_keeps_prior_unchanged(scenario):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    run = app.replay(*inputs)
+    prior = review_claims(app.uploads, run, approved_claims=lambda _: claims, max_bytes=2048)
+    saved = deepcopy(prior)
+    calls = 0
+
+    def revoked(_):
+        nonlocal calls
+        calls += 1
+        if calls >= 3:
+            raise PermissionError('revoked')
+        return claims
+
+    with pytest.raises(PermissionError):
+        review_claims(app.uploads, run, approved_claims=revoked, max_bytes=2048, prior=prior)
+    assert prior == saved
+
+
+def test_claim_report_is_not_mutated_by_later_run_changes(scenario):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    run = app.replay(*inputs)
+    report = review_claims(app.uploads, run, approved_claims=lambda _: claims, max_bytes=2048)
+    saved = deepcopy(report)
+    run['steps']['one']['resource']['sha256'] = 'a' * 64
+    assert report == saved
+
+
+@pytest.mark.parametrize('changed', ['result', 'method', 'thread', 'approval'])
+def test_changed_saved_claim_is_recomputed(scenario, changed):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    run = app.replay(*inputs)
+    prior = review_claims(app.uploads, run, approved_claims=lambda _: claims, max_bytes=2048)
+    field = {'result': 'result', 'method': 'method_sha256',
+             'thread': 'thread_id', 'approval': 'approval'}[changed]
+    prior['claims']['a'][field] = 'wrong'
+    result = review_claims(app.uploads, run, approved_claims=lambda _: claims, max_bytes=2048, prior=prior)
+    assert result['claims']['a']['result'] == '10'
+    assert result['evaluation']['checked'] == ['a']
+    assert not result['evaluation']['reused']
+
+
+def test_claim_definitions_are_frozen_during_review(scenario):
+    app, inputs, _ = scenario
+    claims = [Claim('a', 'one', 'a', 'old', 'MW', 'value')]
+    run = app.replay(*inputs)
+    calls = 0
+
+    def changed(_):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            claims.append(Claim('b', 'one', 'b', 'old', 'MW', 'value'))
+        return claims
+
+    with pytest.raises(PermissionError):
+        review_claims(app.uploads, run, approved_claims=changed, max_bytes=2048)
 
 
 def test_denied_thread_and_incomplete_trace_never_replay(scenario):
