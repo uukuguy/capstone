@@ -1,9 +1,37 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import ThreadLiveEntry from './ThreadLiveEntry'
+import WorkspaceNavigationFrame from './WorkspaceNavigationFrame'
+import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import {ThreadProjectionStore} from './threadProjectionStore'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState({}, '', '/') })
+it('keeps Copilot visibility across main conversations and isolates drafts',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:string|URL)=>Response.json(
+    String(url).endsWith('/thread-access')
+      ? {schema:'capstone-thread-access/1',mode:'open'}
+      : {schema:'capstone-thread-list/1',threads:[],has_more:false,next_before_thread_id:null}
+  )))
+  const frame=(id:string)=><WorkspaceNavigationFrame namespace="test" currentId={id} enterprise>
+    <WorkspaceNavigationContext.Consumer>{nav=>nav?.copilot
+      ? <button onClick={()=>nav.copilot?.summon('quote A')}>Open Copilot</button> : null}</WorkspaceNavigationContext.Consumer>
+  </WorkspaceNavigationFrame>
+  const view=render(frame('thr_a'))
+  fireEvent.click(await screen.findByText('Open Copilot'))
+  await screen.findByLabelText('清空副驾对话')
+  expect(screen.getByText('quote A')).toBeTruthy()
+  const draft=()=>view.container.querySelector<HTMLTextAreaElement>('.workspace-copilot textarea')!
+  fireEvent.change(draft(),{target:{value:'only in A'}})
+  expect(draft().value).toBe('only in A')
+  view.rerender(frame('thr_b'))
+  expect(view.container.querySelector('[data-copilot-open="true"]')).toBeTruthy()
+  expect(draft().value).toBe('')
+  expect(screen.queryByText('quote A')).toBeNull()
+  fireEvent.keyDown(window,{key:'Escape'})
+  view.rerender(frame('thr_a'))
+  expect(view.container.querySelector('[data-copilot-open="false"]')).toBeTruthy()
+})
+
 it('releases the Work event subscription in a hidden browser tab and catches up on return',async()=>{
   const snapshot={schema:'capstone-thread-snapshot/2',thread_id:'thr_a',run:{run_id:'run_a',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:0,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}
   const streams:AbortSignal[]=[]

@@ -119,7 +119,7 @@ export default function WorkspaceCopilot(props:Props) {
         <button type="button" aria-label="清空副驾对话" title="清空当前对话与上下文覆盖" onClick={()=>clearSlot(active)}>
           <RotateCcw size={13} aria-hidden="true"/>清空
         </button>
-        {currentThread&&<button type="button" onClick={()=>{props.onClose();props.onOpenSession(currentThread)}}>查看完整会话</button>}
+        {currentThread&&<button type="button" onClick={()=>props.onOpenSession(currentThread)}>查看完整会话</button>}
         <button type="button" className="dock-icon-btn" aria-label="接入调试" title="接入调试"
           aria-pressed={debugOpen} onClick={()=>setDebugOpen(previous=>!previous)}>
           <Code2 size={15} aria-hidden="true"/>

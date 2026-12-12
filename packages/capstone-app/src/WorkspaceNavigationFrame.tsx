@@ -64,7 +64,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [reviewOpen,setReviewOpen]=useState(false)
   const [reviewLoaded,setReviewLoaded]=useState(false)
-  const [quote,setQuote]=useState('')
+  const [quote,setQuote]=useState<{scope:string;text:string}>()
   const [selection,setSelection]=useState('')
   const [selectionAnchor,setSelectionAnchor]=useState<{top:number;left:number}|null>(null)
   const contentRef=useRef<HTMLDivElement>(null)
@@ -181,7 +181,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const copilotScope=JSON.stringify([namespace,workspace,auth.user?.user_id,currentId])
   const registry=useMemo(()=>new CopilotScenes(),[copilotScope,canReview])
   const summon=useCallback((text='')=>{
-    if(text) setQuote(text)
+    if(text) setQuote({scope:copilotScope,text})
     if(typeof window!=='undefined'&&window.innerWidth>=1001&&window.innerWidth<=1360&&open&&!compact){
       autoCompactedByCopilot.current=true
       setCompact(true)
@@ -190,7 +190,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     setReviewOpen(true)
     setSelection('')
     setSelectionAnchor(null)
-  },[open,compact])
+  },[open,compact,copilotScope])
   const fold=useCallback(()=>{
     setReviewOpen(false)
     if(autoCompactedByCopilot.current){
@@ -206,10 +206,13 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   useEffect(()=>{
     setSelection('')
     setSelectionAnchor(null)
-    setQuote('')
+    setQuote(undefined)
+  },[copilotScope])
+  // Visibility belongs to the workspace. The keyed panel owns conversation state.
+  useEffect(()=>{
     setReviewLoaded(false)
     setReviewOpen(false)
-  },[currentId,workspace,auth.user?.user_id])
+  },[namespace,workspace,auth.user?.user_id])
   useEffect(()=>{
     if(!canReview) return
     const selectedRange=()=>{
@@ -301,7 +304,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <WorkspaceCopilot key={copilotScope} registry={registry} open={reviewOpen}
           width={copilotWidth} onResize={resizeCopilot} onResetWidth={resetCopilotWidth}
           sessionScope={auth.user?.user_id?copilotScope:undefined}
-          quote={quote} clearQuote={()=>setQuote('')} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
+          quote={quote?.scope===copilotScope?quote.text:''} clearQuote={()=>setQuote(undefined)} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
           onOpenSession={navigateSession}/>
       </Suspense>}
       <WorkspaceQuickPalette
