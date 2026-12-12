@@ -16,6 +16,7 @@ function PageButton({ active, historical, label, onClick }: { active: boolean; h
 }
 
 export type ThreadModelPaneProps = {
+  paneRef?: React.Ref<HTMLElement>
   snapshot: ThreadSnapshot
   viewedPage: string
   activePage: string
@@ -85,7 +86,7 @@ export function projectActiveNetworkView(view: DiagramNetworkView, projection: R
 /** Thread's copied center-column model surface. Legacy RunPanel remains untouched. */
 export default function ThreadModelPane({ snapshot, viewedPage, activePage, gridPages, workingPages, cameraStorageKey, isHistorical,
   projectionEventSeq, previewDiagram,
-  networkView, networkTaskId, networkFailureCode, instructionLabel, viewingInstruction, onLatestInstruction, onLocateInstruction, returnCurrentTaskLabel, returnTaskRequest, elementReference, modelOptions, onSelectPage, onOpenHistoricalModel, modelBusy, resultProjection, focusedElementId, feedback }: ThreadModelPaneProps) {
+  networkView, networkTaskId, networkFailureCode, instructionLabel, viewingInstruction, onLatestInstruction, onLocateInstruction, returnCurrentTaskLabel, returnTaskRequest, elementReference, modelOptions, onSelectPage, onOpenHistoricalModel, modelBusy, resultProjection, focusedElementId, feedback,paneRef }: ThreadModelPaneProps) {
   const pages = Array.from(new Set([...gridPages.map((page) => page.pageId), activePage, viewedPage]))
   const historicalPage = isHistorical ? gridPages.find((page) => page.pageId === viewedPage) : undefined
   const viewedContext = isHistorical ? historicalPage?.context : snapshot.activeModelContext
@@ -107,7 +108,8 @@ export default function ThreadModelPane({ snapshot, viewedPage, activePage, grid
   const viewKey = `${viewedContext?.implementationFamily}:${viewedContext?.modelId}:${viewedContext?.modelRevision}:${viewedContext?.id}:${networkTaskId || 'base'}`
   const historicalIsOpen = workingPages?.some(page => page.model.modelId === viewedContext?.modelId &&
     page.model.modelRevision === viewedContext?.modelRevision && page.model.implementationFamily === viewedContext?.implementationFamily)
-  return <section className="thread-model-pane" aria-label="电网模型区">
+  return <section ref={paneRef} data-diagram={displayedView?.diagram.ref} data-focus={displayedView?.layer.focus_ids.length===1?displayedView.layer.focus_ids[0]:undefined}
+      className="thread-model-pane" aria-label="电网模型区">
       {!workingPages && pages.length > 1 && <details className="thread-model-history"><summary>模型历史 · {pages.length - 1}</summary>
         <div className="thread-page-tabs" aria-label="电网模型分页">
           {pages.map((pageId) => <PageButton key={pageId} active={viewedPage === pageId} historical={pageId !== activePage}

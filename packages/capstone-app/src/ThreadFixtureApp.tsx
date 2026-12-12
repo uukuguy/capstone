@@ -1,6 +1,9 @@
 import {notifyWorkspace} from './workspaceEvents'
 import {instructionProductScopesFromEvents,type InstructionProductScope} from './instructionProducts'
 import {applicationCapacity} from './applicationCapacity'
+import {useCopilotGrid} from './useCopilotGrid'
+import {taskScene} from './workspaceScenes'
+import {usePublishCopilotScene} from './copilot/scenes'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {useSessionViewState} from './workspaceSessionCache'
 import {RefreshCw} from 'lucide-react'
@@ -411,6 +414,20 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
   const focusedElementId = focusedProjection && focusedProjection.modelContextId === snapshot?.activeModelContext.id && focusedProjection.modelId === snapshot.activeModelContext.modelId && focusedProjection.modelRevision === snapshot.activeModelContext.modelRevision
     ? focusedElement.elementId : undefined
   const displayedResultProjection = focusedElementId ? focusedProjection : activeResultProjection
+  const [copilotDraft,setCopilotDraft]=useState<{text:string;nonce:number}>()
+  const copilotAttempt=selectedNetworkTask?.attemptId??snapshot?.currentAttempt?.attemptId??currentModelTaskId
+  const canAssist=()=>!!workspace&&!readOnly&&store.state.connection==='live'&&!store.state.resyncRequired
+  const grid=useCopilotGrid(workspace?snapshot:null,copilotAttempt,activeNetworkView,canAssist,()=>{
+    setResourceView('model');setResourcePanelOpen(true)
+  },focusedElementId)
+  usePublishCopilotScene(snapshot&&workspace&&copilotAttempt?taskScene({
+    threadId:snapshot.threadId,runId:snapshot.run.runId,attemptId:copilotAttempt,
+  },undefined,events,snapshot.resultProjections??[],async()=>{
+    const generation=++taskReturnGeneration.current
+    const stillCurrent=()=>generation===taskReturnGeneration.current&&canAssist()
+      &&store.state.snapshot?.threadId===snapshot.threadId
+    return !!await locateTaskInstruction(copilotAttempt,stillCurrent,generation)
+  },canAssist,text=>setCopilotDraft(previous=>({text,nonce:(previous?.nonce??0)+1}))):null)
   const autoProductScope=useRef<string|undefined>(undefined)
   useEffect(()=>{
     const attempt=snapshot?.currentAttempt
@@ -533,7 +550,7 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
       sync()
     }
     if (!stillCurrent()) return
-    if (hasInstruction()) setInstructionLocation({ attemptId: target, nonce: generation })
+    if (hasInstruction()) {setInstructionLocation({ attemptId: target, nonce: generation });return true}
     else setNotice('该电网图对应的任务指令暂未加载。')
   }
 
@@ -835,6 +852,7 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
   }
 
   const modelPane = snapshot && <>
+          {grid.picker}
           <ThreadModelPane snapshot={snapshot} viewedPage={viewedPage || activePage || 'page_ieee39'} activePage={activePage || 'page_ieee39'} isHistorical={isHistorical}
           workingPages={projection.modelWorkspace ? store.modelWorkingPages : undefined} cameraStorageKey={`${storageKey || snapshot.threadId}.network-cameras`}
           gridPages={displayedGridPages}
@@ -848,7 +866,8 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
           returnCurrentTaskLabel={currentModelTaskId ? '回到当前任务' : '回到当前模型'}
           returnTaskRequest={taskReturn?.contextId === (selectedNetworkTask?.context.id || snapshot.activeModelContext.id)
             && taskReturn.attemptId === (selectedNetworkTask?.attemptId || networkTask?.attemptId) ? taskReturn.nonce : undefined}
-          elementReference={fixture?.local_view.element_reference} modelOptions={modelOptions} resultProjection={displayedResultProjection || undefined} focusedElementId={focusedElementId}
+          elementReference={fixture?.local_view.element_reference} modelOptions={modelOptions}
+          paneRef={grid.pane} resultProjection={grid.projection??displayedResultProjection??undefined} focusedElementId={grid.elementId??focusedElementId}
           onSelectPage={selectPage} feedback={notice}
           modelBusy={!canConfigure}
           onOpenHistoricalModel={projection.modelWorkspace ? (modelId, revision) => { void changeModel('open_model', { model_id: modelId, model_revision: revision }).catch(() => addSystemNotice('历史模型无法打开，请重新连接。', 'error')) } : undefined} />
@@ -891,7 +910,7 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
             onReadAttemptRecords={client?.supportsAttemptRecords ? (attemptId, after) => client.attemptRecords(threadId, attemptId, after) : undefined}
             systemNotices={systemState.thread === threadId ? systemState.items : []} onSystemAction={() => setReload((value) => value + 1)}
             historyAtLatest={projection.historyAtLatest} onReturnLatest={() => setReload((value) => value + 1)}
-            instructionLocation={instructionLocation}
+            instructionLocation={instructionLocation} injectedDraft={copilotDraft}
             thinkingPreviews={store.thinkingPreviews} onLoadOlder={() => store.loadOlderHistory()} events={events} runtimeMode={(isActive && snapshot.currentAttempt?.runtimeMode) || snapshot.runtimeMode} disabled={!canSendText} isRunning={isActive} acceptedDraft={acceptedDraft} activity={projectAssistantActivity(events)} canRerunCompleted={canSendText && !contextChangePending}
             networkAttemptIds={[...new Set([...store.networkTasks.map((task) => task.attemptId), ...events.filter((event) => event.attemptId && (event.eventType === 'network_diagram' || projection.modelWorkspace && event.eventType === 'attempt_completed' && event.modelContextId)).map((event) => event.attemptId!)])]} onShowNetwork={(attemptId) => {
               if (workspace) { setResourceView('model'); setResourcePanelOpen(true) }

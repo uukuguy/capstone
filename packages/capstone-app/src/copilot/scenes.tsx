@@ -13,7 +13,8 @@ export interface CopilotAction {
   label: string
   permission: string
   /** All inputs come from the current host. Never dispatch model-supplied code. */
-  run: (requestId: string) => Promise<string> | string
+  input?: 'confirmed-draft'
+  run: (requestId: string, draft?: string) => Promise<string> | string
 }
 
 export interface CopilotScene {
@@ -58,7 +59,7 @@ export class CopilotScenes {
       this.listeners.forEach(listener => listener())
     }
   }
-  async invoke(source: CopilotScene, id: string): Promise<CopilotReceipt> {
+  async invoke(source: CopilotScene, id: string, draft?: string): Promise<CopilotReceipt> {
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       byte => byte.toString(16).padStart(2, '0')).join('')
     const base = {schema: 'capstone-copilot-receipt/1' as const, requestId, scene: source.id, action: id}
@@ -68,7 +69,8 @@ export class CopilotScenes {
       const scene = current()
       const action = scene?.actions.find(item => item.id === id)
       if (!scene || !action || !scene.authorize(action.permission)) return unavailable
-      const message = await action.run(requestId)
+      if (action.input && !draft?.trim()) return unavailable
+      const message = await (action.input ? action.run(requestId,draft!.trim()) : action.run(requestId))
       if (!current()?.authorize(action.permission)) return unavailable
       return {...base, status:'applied', message}
     } catch {
