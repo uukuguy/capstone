@@ -1,3 +1,5 @@
+2026-12-12　C1 会话恢复隔离见[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)与[分支台账](VERSION-CONTROL.md)。
+
 2026-12-12　[会话交接](RESUME-NEXT-SESSION.md)汇总 PR #650 至 #656、项目边界与下一次恢复步骤。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
 
 2026-12-12　[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)划分 Capstone 通用能力与 capstone-supervision 的业务副驾、案卷、配方及验收责任。双方独立排期。

@@ -9152,3 +9152,6 @@ check passed. No CI, integration or remote deployment performed.
 - 12:48 复核 local-dev 就绪，产品版本 [c096cd8e]，工作区与 origin/dev 同步。
 - 12:52 用户确认会话交接稿。后续聚焦 Capstone，按统一清单选择工作包。
 - 12:53 [feb65814] 保存会话交接，明确恢复范围。全文、链接、doctor 及控制图来源核对通过。
+- 13:05 C1 从 [89713d62] 复现指定 Work 失效和 Thread 不匹配时读取未停止。
+- 13:06 真实模型工具生成 verification.txt。相同命令提交两次，启动一次，从序号 2 恢复。
+- 13:07 67 项回归与类型检查通过。浏览器回读 56211。控制图六条来源边未穿卡。
