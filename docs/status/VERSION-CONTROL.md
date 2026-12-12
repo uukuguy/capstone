@@ -1404,7 +1404,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #682–#684、#686、#687 已合入。见[深化交付与规模验证](../reviews/2026-12-12-evolution-scale.md)。 | 追踪持续负载、来源覆盖和同一指令的跨版本复核 |
+| dev | 执行连续性、可复核结果与通用契约 | #682–#684、#686、#687、#689 已合入。见[会话打开验证](../reviews/2026-12-13-thread-open.md)和[深化交付与规模验证](../reviews/2026-12-12-evolution-scale.md)。 | 追踪持续负载、来源覆盖和同一指令的跨版本复核 |
 
 ## 功能包前沿
 
@@ -1541,6 +1541,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| thread-open | b32738c2 | main | 多轮会话优先显示最近消息 | macOS 通过，第二页挂起时可见首屏 | 复用快照，按游标补齐历史。目录、模型和调试状态独立加载。[实测](../reviews/2026-12-13-thread-open.md) | shared-agent |
 | evolution-scale | da2d86e1 | main | 账户故障隔离和双宿主回退 | macOS 通过，账户实页复核通过 | 会话网关缺少执行器时保留鉴权边界，旧版客户端恢复真实回执。[验证](../reviews/2026-12-12-evolution-scale.md) | shared-agent |
 | evolution-second | bda6b002 | main | 长任务、结论依赖和独立客户端 | 三个开发门禁通过，规模实测另记 | 失联检查隔离、局部重算、公开副驾制品。[验证](../reviews/2026-12-12-evolution-scale.md) | shared-agent |
 | evolution-foundation | 772e0c65 | main | 三条演进主线的基础验证 | 真实回执一次执行，网关覆盖及公开接口复核通过 | 执行身份和恢复、逐步授权与来源复核、公开宿主兼容。[验收](../reviews/2026-12-12-evolution-foundation.md) | shared-agent |
@@ -1918,7 +1919,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| evolution-scale | local-dev 部署来源 | dev | 账户切换和网关不可用诊断；双宿主升级、回退和历史恢复 | PR #686、#687 合入。 |
+| thread-open | local-dev 部署来源 | dev | 首屏只等最近一页历史；后台补齐历史和可选绑定 | PR #689 合入。 |
+| evolution-scale | 历史部署 | dev | 账户切换和网关不可用诊断；双宿主升级、回退和历史恢复 | PR #686、#687 合入。 |
 | evolution-second | 历史部署 | dev | 隔离失联检查失败，按依赖复核结论；副驾可从独立制品安装 | PR #682–#684 合入，开发门禁通过。 |
 | evolution-foundation | 历史部署 | dev | 指令重试复用身份，失效来源阻止复核；公开副驾契约与断流恢复 | PR #680/#681 合入，5174 真实历史恢复通过。 |
 | copilot-visibility | 历史部署 | dev | 切换主会话保持副驾打开或收起；草稿和选段按会话隔离 | PR #678 合入 2b8bf1f3。本机实页验证通过。 |
@@ -2283,6 +2285,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 689 | E1 会话打开 | fix/thread-open | dev | MERGED | 受检 59f9b4c7，合入 b32738c2，macOS 2m50s 通过。 |
 | 687 | E3 | test/evolution-e3 | dev | MERGED | 受检 b5e70545，合入 da2d86e1，macOS 1m21s 通过。 |
 | 686 | K3 | test/evolution-k3 | dev | MERGED | 受检 06985ee8，合入 c3caa99f，macOS 3m10s 通过。 |
 | 684 | V2 | feat/evolution-v2 | dev | MERGED | 受检 2d787387，合入 bda6b002，macOS 2m38s 通过。 |
@@ -2895,7 +2898,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite 构建来源 `da2d86e1` | API 与三个 Worker 同镜像 `fb2128980ddc`，就绪通过。 | App http://127.0.0.1:5174/，历史样本版本与跨客户端续读复核。 |
+| local-dev | 后端、Native 与 Vite 构建来源 `b32738c2` | API 与三个 Worker 同镜像 `beba826e9d40`。 | App http://127.0.0.1:5174/，[多轮会话打开验证](../reviews/2026-12-13-thread-open.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
