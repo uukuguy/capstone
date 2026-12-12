@@ -733,6 +733,8 @@ class ThreadProtocolUpgradeRequired(RuntimeError):
 
 
 class ThreadService(Protocol):
+    def list_action_proposals(self, thread_id, status, action_type, limit, after) -> dict: ...
+    def resolve_action_proposal(self, thread_id, proposal_id, status, note) -> dict: ...
     def validate_preview_claim(self, thread_id: str, attempt_id: str, lease_token: str,
                                workspace_name: str) -> None: ...
     def read_thread_gateway(self, thread_id) -> dict | None: ...
@@ -1779,6 +1781,14 @@ class NativeExecutionOwner(ThreadGatewayOwner):
 
 
 class InMemoryThreadService(NativeExecutionOwner):
+    def list_action_proposals(self, thread_id, status, action_type, limit, after) -> dict:
+        from .action_proposals import memory_list
+        return memory_list(self, thread_id, status, action_type, limit, after)
+
+    def resolve_action_proposal(self, thread_id, proposal_id, status, note) -> dict:
+        from .action_proposals import memory_resolve
+        return memory_resolve(self, thread_id, proposal_id, status, note)
+
     def goal_continuation_candidates(self, limit=32, *, include_planning=False, include_review=False):
         from .goal_continuation import continuation_command
         with self._lock:
@@ -3817,6 +3827,14 @@ def _timestamp(value: Any) -> str:
 
 
 class PostgresThreadService(NativeExecutionOwner):
+    def list_action_proposals(self, thread_id, status, action_type, limit, after) -> dict:
+        from .action_proposals import postgres_list
+        return postgres_list(self, thread_id, status, action_type, limit, after)
+
+    def resolve_action_proposal(self, thread_id, proposal_id, status, note) -> dict:
+        from .action_proposals import postgres_resolve
+        return postgres_resolve(self, thread_id, proposal_id, status, note)
+
     def goal_continuation_candidates(self, limit=32, *, include_planning=False, include_review=False):
         if type(limit) is not int or not 1 <= limit <= 128:
             raise ValueError('invalid goal scan limit')
@@ -4277,11 +4295,12 @@ class PostgresThreadService(NativeExecutionOwner):
 
     def initialize(self) -> None:
         from .resource_projection import SCHEMA as resource_schema
+        from .action_proposals import SCHEMA_SQL as proposal_schema
         from .session_pins import SCHEMA as pin_schema
         from .debug_investigations import SCHEMA as investigation_schema
         with self._connect() as connection:
             connection.execute("SELECT pg_advisory_xact_lock(hashtext('capstone-thread-schema/1'))")
-            for statement in (_THREAD_SCHEMA + resource_schema + pin_schema + investigation_schema).split(";\n"):
+            for statement in (_THREAD_SCHEMA + resource_schema + pin_schema + investigation_schema + proposal_schema).split(";\n"):
                 if statement.strip():
                     connection.execute(statement)
 

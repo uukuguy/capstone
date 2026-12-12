@@ -1,7 +1,7 @@
 """Read-only export of host-verified gateway tool call traces for a Thread."""
 from __future__ import annotations
 
-from copy import deepcopy
+from hashlib import sha256
 import json
 from typing import Any
 
@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from .pi_delegation import HOST_VERIFIED_GATEWAY_EVENT
-from .thread_service import ThreadNotFound
+from .thread_service import ThreadNotFound, ThreadResyncRequired
 
 
 SCHEMA = 'capstone-thread-gateway-calls/1'
@@ -102,6 +102,7 @@ def extract_thread_gateway_calls(
     status: str = 'ok',
     attempt_id: str | None = None,
     limit: int = 100,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     """Collect host-verified gateway call traces recorded across a Thread's events."""
     if type(readonly_only) is not bool or status not in {'ok', 'error', 'all'}:
@@ -112,63 +113,116 @@ def extract_thread_gateway_calls(
         _trace_text(attempt_id, maximum=128)
 
     snap = service.snapshot(thread_id)
-    cursor = snap.base_event_seq
+    # A cursor is a position in an authorized read, never a grant or a proof of
+    # coverage. Consumers that publish a method must re-read from the first page.
+    binding = [thread_id, attempt_id, readonly_only, status, snap.run.run_id]
+    after, offset, through = snap.base_event_seq, 0, snap.last_event_seq
+    gaps: set[str] = set()
+    started = finished = False
+
+    def token() -> str:
+        fields = [after, offset, through, started, finished, sorted(gaps)]
+        checksum = sha256(json.dumps([binding, fields]).encode()).hexdigest()
+        return json.dumps([*fields, checksum], separators=(',', ':'))
+
+    if cursor is not None:
+        if not 1 <= len(cursor) <= 1024:
+            raise ValueError('invalid gateway call cursor')
+        try:
+            after, offset, through, started, finished, reasons, _ = json.loads(cursor)
+            if (not all(type(v) is int for v in (after, offset, through))
+                    or not 0 <= after < through <= snap.last_event_seq or offset < 0
+                    or type(started) is not bool or type(finished) is not bool
+                    or not isinstance(reasons, list) or not all(isinstance(v, str) for v in reasons)):
+                raise ValueError
+            gaps = set(reasons)
+            if token() != cursor:
+                raise ValueError
+        except (ValueError, TypeError, RecursionError):
+            raise ValueError('invalid gateway call cursor') from None
+        if after < snap.base_event_seq:
+            raise ThreadResyncRequired(snap)
+
     items: list[dict[str, Any]] = []
     seen: set[tuple[str | None, str]] = set()
     last_connection_id: str | None = None
     last_instance_id: str | None = None
-
-    for _ in range(64):
-        page = service.read_events(thread_id, cursor)
+    more = False
+    for _ in range(8):
+        if after >= through:
+            break
+        page = service.read_events(thread_id, after)
         if not page.events:
+            gaps.add('event_gap')
             break
         for event in page.events:
-            if event.event_type != 'runtime_event':
-                continue
-            payload = event.payload
-            if not isinstance(payload, dict) or payload.get('gateway_event_provenance') != HOST_VERIFIED_GATEWAY_EVENT:
-                continue
-            raw_traces: list[object] = []
-            if 'gateway_call_trace' in payload:
-                raw_traces.append(payload['gateway_call_trace'])
-            if isinstance(payload.get('gateway_call_traces'), list):
-                raw_traces.extend(payload['gateway_call_traces'])
-            if not raw_traces:
-                continue
-            event_attempt_id = getattr(event, 'attempt_id', None)
-            if attempt_id is not None and event_attempt_id != attempt_id:
-                continue
-            task_id = payload.get('task_id')
-            clean_task_id = task_id if isinstance(task_id, str) and task_id else None
-            for raw_trace in raw_traces:
-                try:
-                    trace = checked_gateway_call_trace(raw_trace)
-                except ValueError:
-                    continue
-                if trace.get('connection_id'):
-                    last_connection_id = trace['connection_id']
-                if trace.get('instance_id'):
-                    last_instance_id = trace['instance_id']
-                if readonly_only and trace['read_only_verified'] is not True:
-                    continue
-                if status != 'all' and trace['status'] != status:
-                    continue
-                dedupe_key = (event_attempt_id, trace['tool_call_id'])
-                if dedupe_key in seen:
-                    continue
-                seen.add(dedupe_key)
-                items.append({
-                    **deepcopy(trace),
-                    'attempt_id': event_attempt_id,
-                    'task_id': clean_task_id,
-                })
-                if len(items) >= limit:
-                    break
-            if len(items) >= limit:
+            if event.event_seq > through:
+                gaps.add('event_gap')
                 break
-        if len(items) >= limit or not page.has_more or page.next_event_seq <= cursor:
+            if event.event_seq != after + 1:
+                gaps.add('event_gap')
+            event_attempt_id = event.attempt_id
+            matched = attempt_id is None or event_attempt_id == attempt_id
+            if matched and attempt_id is not None:
+                started |= event.event_type == 'attempt_started'
+                finished |= event.event_type == 'attempt_completed'
+            payload = event.payload
+            if (matched and event.event_type == 'runtime_event' and isinstance(payload, dict)
+                    and payload.get('gateway_event_provenance') == HOST_VERIFIED_GATEWAY_EVENT):
+                raw_traces = []
+                if 'gateway_call_trace' in payload:
+                    raw_traces.append(payload['gateway_call_trace'])
+                if isinstance(payload.get('gateway_call_traces'), list):
+                    raw_traces.extend(payload['gateway_call_traces'])
+                if payload.get('gateway_trace_incomplete') or not raw_traces:
+                    gaps.add('source_incomplete')
+                task_id = payload.get('task_id')
+                for index in range(offset, len(raw_traces)):
+                    try:
+                        trace = checked_gateway_call_trace(raw_traces[index])
+                    except ValueError:
+                        gaps.add('invalid_trace')
+                        continue
+                    if readonly_only and not trace['read_only_verified']:
+                        continue
+                    if status != 'all' and trace['status'] != status:
+                        continue
+                    key = (event_attempt_id, trace['tool_call_id'])
+                    if key in seen:
+                        continue
+                    if len(items) == limit:
+                        offset = index
+                        more = True
+                        break
+                    seen.add(key)
+                    if trace.get('arguments_truncated') or trace.get('arguments') is None:
+                        gaps.add('arguments_missing')
+                    if not trace.get('connection_id') or not trace.get('instance_id'):
+                        gaps.add('source_identity_missing')
+                    last_connection_id = trace.get('connection_id') or last_connection_id
+                    last_instance_id = trace.get('instance_id') or last_instance_id
+                    items.append({
+                        **trace, 'attempt_id': event_attempt_id,
+                        'task_id': task_id if isinstance(task_id, str) and task_id else None,
+                        'event_seq': event.event_seq, 'trace_index': index,
+                    })
+            if more:
+                break
+            after, offset = event.event_seq, 0
+            if after == through:
+                break
+        if more or 'event_gap' in gaps:
             break
-        cursor = page.next_event_seq
+    else:
+        more = after < through
+    if not more:
+        if snap.base_event_seq and not started:
+            gaps.add('history_compacted')
+        if attempt_id is not None and not finished:
+            gaps.add('attempt_not_completed')
+        if attempt_id is None:
+            gaps.add('attempt_not_selected')
+    next_cursor = token() if more else None
 
     connection_id = last_connection_id
     instance_id = last_instance_id
@@ -188,6 +242,11 @@ def extract_thread_gateway_calls(
         'connection_id': connection_id,
         'instance_id': instance_id,
         'items': items,
+        'through_event_seq': through,
+        'next_cursor': next_cursor,
+        'has_more': more,
+        'complete': not more and not gaps,
+        'limitations': sorted(gaps),
     }
 
 
@@ -200,6 +259,7 @@ def register_gateway_call_routes(app, *, service, authorize) -> None:
         status: str = 'ok',
         attempt_id: str | None = None,
         limit: int = 100,
+        cursor: str | None = None,
     ):
         authorize(request)
         try:
@@ -211,7 +271,10 @@ def register_gateway_call_routes(app, *, service, authorize) -> None:
                 status=status,
                 attempt_id=attempt_id,
                 limit=limit,
+                cursor=cursor,
             )
+        except ThreadResyncRequired:
+            raise HTTPException(409, 'gateway history changed; restart from first page') from None
         except ThreadNotFound:
             raise HTTPException(404, 'thread not found') from None
         except ValueError as error:

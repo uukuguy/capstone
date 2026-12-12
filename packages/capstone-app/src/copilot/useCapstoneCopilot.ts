@@ -13,7 +13,7 @@ export interface UseCapstoneCopilotOptions {
   clientConfig?: CapstoneCopilotClientConfig
   appContext?: CapstoneAppContext | null
   workMode?: 'standard' | 'aligned'
-  onApplyProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>
+  onApplyProposal?: (proposal: CapstoneActionProposal, operationId: string) => void | Promise<void>
   onDismissProposal?: (proposal: CapstoneActionProposal) => void | Promise<void>
 }
 
@@ -40,6 +40,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
 
   const epochRef = useRef(0)
   const streamAbortRef = useRef<AbortController | null>(null)
+  const resolvingRef = useRef(new Set<string>())
 
   const refreshThreadState = useCallback(async () => {
     if (!threadId) {
@@ -47,19 +48,34 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
     }
     const currentEpoch = epochRef.current
     try {
-      const [proposalsRes, callsRes] = await Promise.all([
-        client.fetchProposals(threadId).catch(() => ({ items: [] as CapstoneActionProposal[] })),
-        client.fetchGatewayCalls(threadId, { readonlyOnly: true, status: 'ok' }).catch(() => ({
-          items: [] as VerifiedGatewayCallTrace[],
-        })),
+      const results = await Promise.allSettled([
+        client.fetchProposals(threadId).then(page => {
+          if (epochRef.current === currentEpoch) setProposals(page.items)
+        }),
+        (async () => {
+          // The selector needs one entry per attempt. Load full arguments only
+          // for the selected attempt, even on Threads with many search calls.
+          const entries = new Map<string, VerifiedGatewayCallTrace>()
+          const cursors = new Set<string>()
+          let cursor: string | undefined
+          do {
+            const page = await client.fetchGatewayCalls(threadId, {cursor})
+            if (epochRef.current !== currentEpoch) return
+            for (const call of page.items) {
+              if (call.attempt_id && !entries.has(call.attempt_id)) entries.set(call.attempt_id, call)
+            }
+            if (!page.has_more) break
+            if (!page.next_cursor || cursors.has(page.next_cursor)) throw new Error('Invalid trace cursor')
+            cursor = page.next_cursor
+            cursors.add(cursor)
+          } while (cursor)
+          setVerifiedGatewayCalls([...entries.values()])
+        })(),
       ])
-      if (epochRef.current !== currentEpoch) {
-        return
-      }
-      setProposals(proposalsRes.items ?? [])
-      setVerifiedGatewayCalls(callsRes.items ?? [])
-    } catch {
-      // Keep non-fatal refresh errors silent unless directly triggered by sendMessage.
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure) throw failure.reason
+    } catch (cause) {
+      if (epochRef.current === currentEpoch) setError(cause instanceof Error ? cause.message : String(cause))
     }
   }, [client, threadId])
 
@@ -77,13 +93,51 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       return
     }
     void refreshThreadState()
+    const historyController = new AbortController()
+    const historyEpoch = epochRef.current
+    void client.readConversation(threadId, historyController.signal).then(async history => {
+      if (epochRef.current !== historyEpoch || historyController.signal.aborted) return
+      setMessages(current => current.length ? current : history.messages)
+      if (!history.attemptId || streamAbortRef.current) return
+      const attemptId = history.attemptId
+      const answerId = `answer_${attemptId}`
+      streamAbortRef.current = historyController
+      setStreaming(true)
+      try {
+        const result = await client.followAttempt(threadId, history.cursor, attemptId, {
+          signal: historyController.signal,
+          onDelta: delta => {
+            if (epochRef.current === historyEpoch) setMessages(current =>
+              current.map(message => message.id === answerId ? {...message, content:message.content + delta} : message))
+          },
+        })
+        if (epochRef.current !== historyEpoch || historyController.signal.aborted) return
+        setMessages(current => current.map(message => message.id === answerId
+          ? {...message, content:typeof result.answer === 'string' ? result.answer : message.content, status:'done'} : message))
+        await refreshThreadState()
+      } catch (error) {
+        if (historyController.signal.aborted || epochRef.current !== historyEpoch) return
+        const message = error instanceof Error ? error.message : String(error)
+        setError(message)
+        setMessages(current => current.map(item => item.id === answerId ? {...item, status:'error', errorMessage:message} : item))
+      } finally {
+        if (streamAbortRef.current === historyController) {
+          streamAbortRef.current = null
+          if (epochRef.current === historyEpoch) setStreaming(false)
+        }
+      }
+    }).catch(error => {
+      if (!historyController.signal.aborted && epochRef.current === historyEpoch)
+        setError(error instanceof Error ? error.message : String(error))
+    })
 
     return () => {
+      historyController.abort()
       epochRef.current += 1
       streamAbortRef.current?.abort()
       streamAbortRef.current = null
     }
-  }, [threadId, refreshThreadState])
+  }, [threadId, refreshThreadState, client])
 
   const sendMessage = useCallback(
     async (prompt: string, overrideWorkMode?: 'standard' | 'aligned') => {
@@ -146,7 +200,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
             msg.id === assistantId
               ? {
                   ...msg,
-                  content: msg.content || finalText || '',
+                  content: finalText || msg.content || '',
                   status: 'done',
                 }
               : msg,
@@ -181,12 +235,29 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       if (!threadId) {
         return
       }
-      if (status === 'applied' && onApplyProposal) {
-        await onApplyProposal(proposal)
-      } else if (status === 'dismissed' && onDismissProposal) {
-        await onDismissProposal(proposal)
+      if (resolvingRef.current.has(proposal.proposal_id)) return
+      resolvingRef.current.add(proposal.proposal_id)
+      const currentEpoch = epochRef.current
+      let updated: CapstoneActionProposal
+      try {
+        if (status === 'applied') {
+          if (!onApplyProposal) throw new Error('No proposal handler is available')
+          const reserved = await client.resolveProposal(threadId, proposal.proposal_id, 'applying', note)
+          if (epochRef.current !== currentEpoch) return
+          if (reserved.proposal_id !== proposal.proposal_id || reserved.status !== 'applying')
+            throw new Error('Proposal reservation mismatch')
+          setProposals((prev) => prev.map((item) => item.proposal_id === proposal.proposal_id ? reserved : item))
+          await onApplyProposal(reserved, `${threadId}:${proposal.proposal_id}`)
+        }
+        updated = await client.resolveProposal(threadId, proposal.proposal_id, status, note)
+        if (status === 'dismissed' && onDismissProposal) await onDismissProposal(updated)
+      } catch (error) {
+        if (epochRef.current === currentEpoch) setError(error instanceof Error ? error.message : String(error))
+        return
+      } finally {
+        resolvingRef.current.delete(proposal.proposal_id)
       }
-      const updated = await client.resolveProposal(threadId, proposal.proposal_id, status, note)
+      if (epochRef.current !== currentEpoch) return
       setProposals((prev) =>
         prev.map((item) => (item.proposal_id === proposal.proposal_id ? updated : item)),
       )
@@ -208,6 +279,33 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
     sendMessage,
     abort: () => streamAbortRef.current?.abort(),
     refreshThreadState,
+    loadAttemptCalls: async (attemptId: string) => {
+      if (!threadId || !attemptId) throw new Error('Select an attempt')
+      const seen = new Set<string>()
+      const cursors = new Set<string>()
+      const calls: VerifiedGatewayCallTrace[] = []
+      let cursor: string | undefined
+      let through: number | undefined
+      for (;;) {
+        const page = await client.fetchGatewayCalls(threadId, { attemptId, cursor })
+        if (!Number.isSafeInteger(page.through_event_seq) || (through !== undefined && page.through_event_seq !== through))
+          throw new Error('Call trace snapshot changed')
+        through = page.through_event_seq
+        for (const call of page.items) {
+          if (call.attempt_id !== attemptId || !call.read_only_verified || call.status !== 'ok' || call.arguments_truncated)
+            throw new Error('Call trace cannot be solidified')
+          if (!seen.has(call.tool_call_id)) { seen.add(call.tool_call_id); calls.push(call) }
+        }
+        if (page.has_more === false) {
+          if (page.complete !== true || page.limitations?.length) throw new Error('Call trace is incomplete')
+          return calls
+        }
+        if (page.has_more !== true) throw new Error('Call trace completeness is unknown')
+        if (!page.next_cursor || cursors.has(page.next_cursor)) throw new Error('Call trace cursor is invalid')
+        cursors.add(page.next_cursor)
+        cursor = page.next_cursor
+      }
+    },
     applyProposal: (proposal: CapstoneActionProposal, note?: string) =>
       handleResolveProposal(proposal, 'applied', note),
     dismissProposal: (proposal: CapstoneActionProposal, note?: string) =>

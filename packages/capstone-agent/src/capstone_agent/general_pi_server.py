@@ -1573,6 +1573,7 @@ class GeneralPiHost:
                     drain_fn = getattr(gateway_obj, 'drain_unemitted_call_traces', None)
                     drained = drain_fn(request.task_id) if callable(drain_fn) else []
                     if isinstance(drained, list) and drained:
+                        has_pending = getattr(gateway_obj, 'has_pending_call_traces', None)
                         enriched = [
                             {
                                 **item,
@@ -1585,6 +1586,8 @@ class GeneralPiHost:
                         payload = {
                             **payload,
                             'gateway_call_traces': enriched,
+                            **({'gateway_trace_incomplete': True} if callable(has_pending)
+                               and has_pending(request.task_id) else {}),
                             'gateway_event_provenance': HOST_VERIFIED_GATEWAY_EVENT,
                         }
                 elif isinstance(details, dict) and details.get('kind') == 'external_gateway_observation':
@@ -3321,7 +3324,17 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         return self.send_json(404, {'error': 'artifact_not_found'})
                     artifact_id = self.path.removeprefix('/gateway-connections/readonly-artifacts/')
                     try:
-                        data, digest, content_type = readonly_artifacts.get(artifact_id)
+                        with readonly_artifacts.open_verified(artifact_id) as (stream, digest, content_type, size):
+                            self.send_response(200)
+                            self.send_header('Content-Type', content_type)
+                            self.send_header('Content-Length', str(size))
+                            self.send_header('X-Capstone-SHA256', digest)
+                            self.send_header('X-Capstone-Size-Bytes', str(size))
+                            self.send_header('Cache-Control', 'no-store')
+                            self.end_headers()
+                            while chunk := stream.read(1024 * 1024):
+                                self.wfile.write(chunk)
+                            return
                     except ValueError:
                         return self.send_json(400, {'error': 'invalid_artifact_id'})
                     except PermissionError as error:
@@ -3330,15 +3343,6 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                         return self.send_json(404, {'error': 'artifact_not_found'})
                     except OverflowError:
                         return self.send_json(413, {'error': 'file_too_large'})
-                    self.send_response(200)
-                    self.send_header('Content-Type', content_type)
-                    self.send_header('Content-Length', str(len(data)))
-                    self.send_header('X-Capstone-SHA256', digest)
-                    self.send_header('X-Capstone-Size-Bytes', str(len(data)))
-                    self.send_header('Cache-Control', 'no-store')
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
                 if self.path == '/gateway-publication':
                     gateway_control()
                     return self.send_json(200, host.capability['data_gateway'])

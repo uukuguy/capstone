@@ -1,8 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 10:40 CST. 评审文档已保存并完成本地文档检查，产品排期和部署未变。
+> Updated: 2026-12-12 11:01 CST. R1 候选代码已提交。下一步在 dev 集成后重建 local-dev，复测真实会话和网关。
 
-[设计、实现与产品演进评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)已记录副驾、提案、取数契约、轨迹完整性及指南准入的复现条件。继续下方 Phase A 前，先对照报告 P0-3 核查取数契约。尚未接受新的实施工作包。
+[评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)的 R1 已有本地定向验证。客户端与旧宿主联调见会话 thr_eb7e1c54dd259349b029。继续按[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)核对 R1 和推进 R2 至 R4。下方是上轮记录。
 
 ## 12 月 11 日交付
 

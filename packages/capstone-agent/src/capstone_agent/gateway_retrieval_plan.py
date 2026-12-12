@@ -1,8 +1,9 @@
 """Spillover storage, unified DataHandle envelopes, and multi-step RetrievalPlan runner."""
 from __future__ import annotations
 
-from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from contextlib import contextmanager
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -31,24 +32,87 @@ _STEP_KEYS = frozenset({
     'step_id', 'connection_id', 'tool_name', 'args_template',
     'required_columns', 'on_empty', 'timeout_ms',
     'allow_artifact_spillover', 'continue_on_error',
+    'expected_contract_revision',
+    'expected_instance_id', 'require_complete',
 })
 
 
 class ReadonlyArtifactStore:
     """Bounded, symlink-safe local spillover storage for readonly gateway invoke results."""
 
-    def __init__(self, root: Path, *, max_items: int = 64) -> None:
+    def __init__(self, root: Path, *, max_items: int = 64, max_total_bytes: int | None = None,
+                 ttl_seconds: int = 86400) -> None:
         self.root = Path(root)
+        if type(max_items) is not int or max_items < 1 or type(ttl_seconds) is not int or ttl_seconds < 1:
+            raise ValueError('invalid artifact store limits')
         self.max_items = max_items
+        self.max_total_bytes = max_total_bytes if max_total_bytes is not None else limits.artifact_file_bytes * max_items
+        if type(self.max_total_bytes) is not int or self.max_total_bytes < 1:
+            raise ValueError('invalid artifact store limits')
+        self.ttl_seconds = ttl_seconds
         self._lock = threading.Lock()
-        self._order: OrderedDict[str, tuple[str, str]] = OrderedDict()
         if self.root.is_symlink():
             raise ValueError('readonly artifact root cannot be a symlink')
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.root.chmod(0o700)
+        with self._locked():
+            self._trim(self._collect(), 0)
+
+    @contextmanager
+    def _locked(self):
+        with self._lock:
+            if self.root.is_symlink():
+                raise PermissionError('symlink_not_allowed')
+            fd = os.open(str(self.root / '.lock'), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+    def _remove(self, artifact_id: str) -> None:
+        (self.root / f'{artifact_id}.blob').unlink(missing_ok=True)
+        (self.root / f'{artifact_id}.json').unlink(missing_ok=True)
+
+    def _trim(self, entries, reserve_bytes: int, reserve_items: int = 0):
+        total = sum(entry[2] for entry in entries)
+        while entries and (len(entries) + reserve_items > self.max_items
+                           or total + reserve_bytes > self.max_total_bytes):
+            _, old_id, old_size = entries.pop(0)
+            self._remove(old_id)
+            total -= old_size
+
+    def _collect(self):
+        entries = []
+        now = time.time()
+        for scratch in self.root.glob('.rart-*'):
+            scratch.unlink(missing_ok=True)
+        candidates = {p.stem for pattern in ('rart_*.json', 'rart_*.blob') for p in self.root.glob(pattern)
+                      if ARTIFACT_ID_PATTERN.fullmatch(p.stem)}
+        for artifact_id in candidates:
+            meta_path = self.root / f'{artifact_id}.json'
+            blob = self.root / f'{artifact_id}.blob'
+            try:
+                if blob.is_symlink() or meta_path.is_symlink():
+                    self._remove(artifact_id)
+                    continue
+                if not blob.is_file() or not meta_path.is_file():
+                    self._remove(artifact_id)
+                    continue
+                with meta_path.open('rb') as stream:
+                    meta = json.loads(stream.read(8192))
+                created = datetime.fromisoformat(meta['created_at'].replace('Z', '+00:00')).timestamp()
+                expires = datetime.fromisoformat(meta.get('expires_at', meta['created_at']).replace('Z', '+00:00')).timestamp() if 'expires_at' in meta else created + self.ttl_seconds
+                if expires <= now:
+                    self._remove(artifact_id)
+                else:
+                    entries.append((created, artifact_id, blob.stat().st_size))
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                self._remove(artifact_id)
+        return sorted(entries)
 
     def _atomic_write(self, path: Path, data: bytes) -> None:
-        fd, tmp_name = os.pipe() if False else (0, '')  # placeholder typing
         import tempfile
         fd, tmp_name = tempfile.mkstemp(prefix='.rart-', dir=self.root)
         try:
@@ -63,28 +127,32 @@ class ReadonlyArtifactStore:
 
     def put(self, data: bytes, *, media_type: str = 'application/json; charset=utf-8') -> dict[str, Any]:
         max_bytes = limits.artifact_file_bytes
-        if len(data) > max_bytes:
+        if len(data) > max_bytes or len(data) > self.max_total_bytes:
             raise GatewayError('gateway_response_too_large')
         digest = sha256(data).hexdigest()
         artifact_id = 'rart_' + secrets.token_hex(12)
         blob_path = self.root / f'{artifact_id}.blob'
         meta_path = self.root / f'{artifact_id}.json'
         created_at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=self.ttl_seconds)).strftime('%Y-%m-%dT%H:%M:%SZ')
         meta_bytes = encode({
             'artifact_id': artifact_id,
             'sha256': digest,
             'byte_length': len(data),
             'media_type': media_type,
             'created_at': created_at,
+            'expires_at': expires_at,
+            'scope': 'temporary_gateway_result',
         })
-        with self._lock:
+        with self._locked():
+            entries = self._collect()
             self._atomic_write(blob_path, data)
-            self._atomic_write(meta_path, meta_bytes)
-            self._order[artifact_id] = (digest, media_type)
-            while len(self._order) > self.max_items:
-                old_id, _ = self._order.popitem(last=False)
-                (self.root / f'{old_id}.blob').unlink(missing_ok=True)
-                (self.root / f'{old_id}.json').unlink(missing_ok=True)
+            try:
+                self._atomic_write(meta_path, meta_bytes)
+            except OSError:
+                blob_path.unlink(missing_ok=True)
+                raise
+            self._trim(entries, len(data), 1)
         return {
             'artifact_id': artifact_id,
             'download_path': f'/gateway-connections/readonly-artifacts/{artifact_id}',
@@ -92,53 +160,44 @@ class ReadonlyArtifactStore:
             'byte_length': len(data),
             'media_type': media_type,
             'created_at': created_at,
+            'expires_at': expires_at,
+            'scope': 'temporary_gateway_result',
         }
 
-    def get(self, artifact_id: str) -> tuple[bytes, str, str]:
+    @contextmanager
+    def open_verified(self, artifact_id: str):
         if not isinstance(artifact_id, str) or not ARTIFACT_ID_PATTERN.fullmatch(artifact_id):
             raise ValueError('invalid_artifact_id')
-        if self.root.is_symlink():
-            raise PermissionError('symlink_not_allowed')
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
-        blob_path = self.root / f'{artifact_id}.blob'
-        meta_path = self.root / f'{artifact_id}.json'
-        fd = None
-        try:
-            fd = os.open(str(blob_path), flags)
-            st = os.fstat(fd)
+        with self._locked():
+            self._collect()
+            meta_fd = os.open(str(self.root / f'{artifact_id}.json'), flags)
+            with os.fdopen(meta_fd, 'rb') as meta_stream:
+                try:
+                    meta = json.loads(meta_stream.read(8192))
+                except (ValueError, UnicodeError):
+                    raise PermissionError('artifact_integrity_failed') from None
+            fd = os.open(str(self.root / f'{artifact_id}.blob'), flags)
+        # The descriptor pins this immutable inode across eviction. Never hold
+        # the shared store lock while hashing or waiting for the HTTP client.
+        with os.fdopen(fd, 'rb') as stream:
+            st = os.fstat(stream.fileno())
             if not stat.S_ISREG(st.st_mode):
                 raise PermissionError('path_not_allowed')
-            max_bytes = limits.artifact_file_bytes
-            if st.st_size > max_bytes:
+            if st.st_size > limits.artifact_file_bytes:
                 raise OverflowError('file_too_large')
-            with os.fdopen(fd, 'rb') as stream:
-                fd = None
-                data = stream.read(max_bytes + 1)
-            if len(data) > max_bytes:
-                raise OverflowError('file_too_large')
-        finally:
-            if fd is not None:
-                os.close(fd)
+            digest = sha256()
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+            if (not isinstance(meta, dict) or meta.get('artifact_id') != artifact_id or meta.get('byte_length') != st.st_size
+                    or meta.get('sha256') != digest.hexdigest()):
+                raise PermissionError('artifact_integrity_failed')
+            stream.seek(0)
+            yield stream, digest.hexdigest(), meta.get('media_type', 'application/json; charset=utf-8'), st.st_size
 
-        expected_sha = sha256(data).hexdigest()
-        media_type = 'application/json; charset=utf-8'
-        meta_fd = None
-        try:
-            meta_fd = os.open(str(meta_path), flags)
-            with os.fdopen(meta_fd, 'rb') as mstream:
-                meta_fd = None
-                meta = json.loads(mstream.read(8192))
-            if isinstance(meta, dict):
-                if isinstance(meta.get('media_type'), str):
-                    media_type = meta['media_type']
-                if isinstance(meta.get('sha256'), str) and meta['sha256'] != expected_sha:
-                    raise PermissionError('artifact_integrity_failed')
-        except FileNotFoundError:
-            pass
-        finally:
-            if meta_fd is not None:
-                os.close(meta_fd)
-        return data, expected_sha, media_type
+    def get(self, artifact_id: str) -> tuple[bytes, str, str]:
+        with self.open_verified(artifact_id) as (stream, digest, media_type, _):
+            return stream.read(), digest, media_type
 
 
 def _lookup_param(params: dict[str, Any], expr: str) -> Any:
@@ -245,6 +304,15 @@ def run_readonly_retrieval_plan(
             raise GatewayError('gateway_connection_input_invalid')
         allow_spillover = step.get('allow_artifact_spillover', True)
         continue_on_error = step.get('continue_on_error', False)
+        expected_revision = step.get('expected_contract_revision')
+        expected_instance = step.get('expected_instance_id')
+        require_complete = step.get('require_complete', False)
+        if expected_instance is not None and (not isinstance(expected_instance, str) or not 0 < len(expected_instance) <= 256):
+            raise GatewayError('gateway_connection_input_invalid')
+        if type(require_complete) is not bool:
+            raise GatewayError('gateway_connection_input_invalid')
+        if expected_revision is not None and (not isinstance(expected_revision, str) or not 0 < len(expected_revision) <= 256):
+            raise GatewayError('gateway_connection_input_invalid')
         if type(allow_spillover) is not bool or type(continue_on_error) is not bool:
             raise GatewayError('gateway_connection_input_invalid')
         invoke_doc: dict[str, Any] = {
@@ -261,6 +329,9 @@ def run_readonly_retrieval_plan(
             'required_columns': list(req_cols),
             'on_empty': on_empty,
             'continue_on_error': continue_on_error,
+            'expected_contract_revision': expected_revision,
+            'expected_instance_id': expected_instance,
+            'require_complete': require_complete,
         })
 
     started = time.monotonic()
@@ -275,6 +346,9 @@ def run_readonly_retrieval_plan(
                 registry,
                 item['invoke_doc'],
                 artifact_store=artifact_store,
+                required_columns=item['required_columns'],
+                expected_contract_revision=item['expected_contract_revision'],
+                expected_instance_id=item['expected_instance_id'],
             )
         except GatewayError as error:
             if not item['continue_on_error'] and len(validated_steps) == 1:
@@ -291,14 +365,24 @@ def run_readonly_retrieval_plan(
 
         raw_summary = invoked.get('schema_summary')
         summary_dict: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
-        actual_cols = set(summary_dict.get('columns') or [])
-        missing_cols = [col for col in item['required_columns'] if col not in actual_cols]
-        row_count = summary_dict.get('row_count')
+        validation = invoked['contract_validation']
+        missing_cols = validation['missing_columns']
+        row_count = validation['row_count']
         if missing_cols:
             step_status = 'contract_drift'
             drift_reason = 'missing_columns:' + ','.join(missing_cols)
             if overall_status == 'ok':
                 overall_status = 'drifted'
+        elif (validation['coverage'] == 'partial'
+              or (item['require_complete'] and validation['coverage'] != 'complete')):
+            step_status = 'unverified'
+            drift_reason = 'result_partial' if validation['coverage'] == 'partial' else 'result_completeness_unknown'
+            overall_status = 'failed'
+        elif ((item['required_columns'] and not validation['columns_known'])
+              or (item['on_empty'] == 'fail_step' and not validation['row_count_known'])):
+            step_status = 'unverified'
+            drift_reason = 'result_structure_unknown'
+            overall_status = 'failed'
         elif item['on_empty'] == 'fail_step' and row_count == 0:
             step_status = 'empty'
             drift_reason = None
@@ -322,10 +406,12 @@ def run_readonly_retrieval_plan(
             schema_summary=summary_dict,
             observed_at=provenance['invoked_at_utc'],
         )
-        data_handles[step_id] = handle
+        if step_status == 'ok':
+            data_handles[step_id] = handle
         step_results.append({
             'step_id': step_id,
             'status': step_status,
+            'coverage': validation['coverage'],
             **({'drift_reason': drift_reason} if drift_reason else {}),
             'connection_id': invoked['connection_id'],
             'tool_name': invoked['tool_name'],
@@ -337,7 +423,7 @@ def run_readonly_retrieval_plan(
             'result_sha256': invoked['result_sha256'],
             'provenance': provenance,
         })
-        if step_status in {'contract_drift', 'empty'} and not item['continue_on_error']:
+        if step_status != 'ok' and not item['continue_on_error']:
             break
 
     return {
