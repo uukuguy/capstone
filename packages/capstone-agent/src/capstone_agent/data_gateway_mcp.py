@@ -307,6 +307,48 @@ def _is_transient_connect_error(error):
     return bool(leaves) and all(isinstance(leaf, transient_types) for leaf in leaves)
 
 
+def readonly_coverage(output_schema, result, arguments):
+    """Check declared Result and pagination semantics, never arbitrary row cells.
+
+    An empty continuation on a later page proves only that the page is last.
+    A generic Result with opaque data alone does not certify full coverage.
+    """
+    if not isinstance(output_schema, dict) or not isinstance(result, dict):
+        return 'unknown'
+    props = output_schema.get('properties')
+    if not isinstance(props, dict):
+        return 'unknown'
+    status = props.get('status')
+    standard = (isinstance(status, dict)
+                and isinstance(status.get('enum'), list)
+                and sorted(v for v in status['enum'] if isinstance(v, str)) == ['error', 'ok', 'partial', 'unavailable']
+                and {'data', 'gaps', 'provenance'} <= props.keys())
+    if standard:
+        if result.get('status') != 'ok' or result.get('gaps'):
+            return 'partial'
+        result = result.get('data')
+        if not isinstance(result, dict):
+            return 'unknown'
+        if result.get('next_action'):
+            return 'partial'
+        schema = props['data']
+        props = schema.get('properties') if isinstance(schema, dict) else None
+        if not isinstance(props, dict):
+            return 'unknown'
+    markers = {'complete': True, 'has_more': False, 'truncated': False,
+               'next_cursor': None, 'next_offset': None}
+    declared = markers.keys() & props.keys()
+    if not declared:
+        return 'unknown'
+    if any(arguments.get(key) not in (None, '', 0) for key in ('cursor', 'offset', 'page_token')):
+        return 'partial'
+    if any(result[key] is not markers[key] for key in declared if key in result):
+        return 'partial'
+    if not declared <= result.keys() or declared == {'truncated'}:
+        return 'unknown'
+    return 'complete'
+
+
 def validate(schema, value):
     Draft202012Validator.check_schema(schema)
     Draft202012Validator(schema, registry=Registry(retrieve=_deny)).validate(value)

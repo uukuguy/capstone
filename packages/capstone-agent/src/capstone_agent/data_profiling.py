@@ -1,7 +1,7 @@
 """Domain-neutral tabular data profiling and bounded sampling over readonly gateway calls."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import math
 import re
 from typing import Any
@@ -170,21 +170,36 @@ def profile_table_data(
             ]
         col_profiles.append(entry)
 
-    active_time_col = time_column if time_column in columns else detected_time_col
+    active_time_col = time_column if time_column is not None else detected_time_col
     time_coverage = None
-    if active_time_col is not None:
+    time_coverage_limitations = []
+    if active_time_col is not None and active_time_col not in columns:
+        time_coverage_limitations.append('time_column_not_found')
+    elif active_time_col is not None:
         t_idx = columns.index(active_time_col)
-        t_vals = sorted(
-            str(row[t_idx]).strip()
-            for row in rows
-            if row[t_idx] is not None and row[t_idx] != ''
-        )
-        if t_vals:
+        t_vals = [row[t_idx] for row in rows if row[t_idx] is not None and row[t_idx] != '']
+        parsed = []
+        kinds = set()
+        for value in t_vals:
+            if not _is_temporal_str(value):
+                time_coverage_limitations.append('invalid_time_value')
+                continue
+            raw = value.strip()
+            dt = datetime.fromisoformat(raw.replace('Z', '+00:00'))
+            kind = 'date' if len(raw) == 10 else ('aware' if dt.utcoffset() is not None else 'naive')
+            kinds.add(kind)
+            parsed.append((dt.astimezone(timezone.utc) if kind == 'aware' else dt, raw))
+        if len(kinds) > 1:
+            time_coverage_limitations.append('mixed_time_types')
+        if 'naive' in kinds:
+            time_coverage_limitations.append('timezone_missing')
+        if parsed and not time_coverage_limitations:
+            parsed.sort(key=lambda item: (item[0], item[1]))
             time_coverage = {
                 'column': active_time_col,
-                'min_timestamp': t_vals[0],
-                'max_timestamp': t_vals[-1],
-                'distinct_timestamps': len(set(t_vals)),
+                'min_timestamp': parsed[0][1],
+                'max_timestamp': parsed[-1][1],
+                'distinct_timestamps': len({item[0] for item in parsed}),
             }
 
     return {
@@ -192,6 +207,8 @@ def profile_table_data(
         'column_count': len(columns),
         'key_candidates': key_candidates,
         'time_coverage': time_coverage,
+        **({'time_coverage_limitations': list(dict.fromkeys(time_coverage_limitations))}
+           if time_coverage_limitations else {}),
         'columns': col_profiles,
     }
 

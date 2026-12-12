@@ -10,7 +10,7 @@ import time
 
 from .application_capacity import CapacityExceeded, limits
 from .bounded_http_loop import run_http
-from .data_gateway_mcp import GatewayError, encode, public_failure
+from .data_gateway_mcp import GatewayError, encode, public_failure, readonly_coverage
 from .gateway_connections import GatewayConnectionRegistry
 
 
@@ -150,6 +150,9 @@ def invoke_readonly_gateway_tool(
     *,
     max_response_bytes: int | None = None,
     artifact_store=None,
+    required_columns=(),
+    expected_contract_revision=None,
+    expected_instance_id=None,
 ) -> dict:
     """Execute one fail-closed read-only gateway tool call without exposing credentials."""
     if (not isinstance(document, dict) or not {'connection_id', 'tool_name'} <= set(document)
@@ -177,11 +180,18 @@ def invoke_readonly_gateway_tool(
     timeout_ms = max(MIN_READONLY_TIMEOUT_MS, min(MAX_READONLY_TIMEOUT_MS, raw_timeout_ms))
 
     resolved_id, access, catalog, tools = _resolve_available_catalog(registry, connection_id)
+    instance = (access.publication().get('identity') or {}).get('instance_id')
+    if expected_instance_id is not None and instance != expected_instance_id:
+        raise GatewayError('gateway_instance_changed')
 
     resolved_tool = _resolve_gateway_tool(tools, str(tool_name))
     if resolved_tool is None:
         raise GatewayError('gateway_tool_not_found')
     registered_name, schema = resolved_tool
+
+    revision = _contract_revision_for(registered_name, schema, catalog)
+    if expected_contract_revision is not None and revision != expected_contract_revision:
+        raise GatewayError('gateway_contract_changed')
 
     if not _is_readonly_annotations(schema.get('annotations')):
         raise GatewayError('gateway_tool_not_readonly')
@@ -210,12 +220,55 @@ def invoke_readonly_gateway_tool(
         raise GatewayError(public_failure(error, 'gateway_call_failed_no_retry')) from None
 
     result_payload = _extract_readonly_result(raw_value)
+    exact = schema
+    if 'progressive' in catalog:
+        exact = access.client.cached_exact_contracts([registered_name], catalog).get(registered_name, schema)
+    coverage = readonly_coverage(exact.get('outputSchema'), result_payload, arguments)
+    if expected_contract_revision is not None or expected_instance_id is not None:
+        _, new_access, new_catalog, new_tools = _resolve_available_catalog(registry, connection_id, refresh=True)
+        current = _resolve_gateway_tool(new_tools, str(tool_name))
+        if (new_access.publication().get('identity') or {}).get('instance_id') != instance:
+            raise GatewayError('gateway_instance_changed')
+        if (current is None or registered_name != current[0]
+                or not _is_readonly_annotations(current[1].get('annotations'))
+                or _contract_revision_for(current[0], current[1], new_catalog) != revision):
+            raise GatewayError('gateway_contract_changed')
     try:
         encoded = encode(result_payload)
     except (TypeError, ValueError):
         raise GatewayError('gateway_output_invalid') from None
 
     summary = summarize_readonly_payload(result_payload)
+    # The bounded summary is for display only. Contract checks use original data.
+    data = result_payload.get('data') if isinstance(result_payload, dict) and isinstance(result_payload.get('data'), dict) else result_payload
+    columns = data.get('columns') if isinstance(data, dict) else None
+    rows = data.get('rows') if isinstance(data, dict) else None
+    if not isinstance(rows, list) and isinstance(data, dict):
+        rows = next((data[k] for k in ('records', 'items') if isinstance(data.get(k), list)), None)
+    actual_columns = None
+    if isinstance(columns, list) and all(isinstance(c, str) for c in columns):
+        actual_columns = set(columns)
+        if len(actual_columns) != len(columns):
+            actual_columns = None
+        elif isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict):
+                    actual_columns.intersection_update(row)
+                elif not isinstance(row, list) or len(row) != len(columns):
+                    actual_columns = None
+                    break
+    elif columns is None and isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows):
+        actual_columns = set(required_columns)
+        for row in rows:
+            actual_columns.intersection_update(row)
+    missing = [col for col in required_columns if actual_columns is not None and col not in actual_columns]
+    validation = {
+        'coverage': coverage,
+        'missing_columns': missing,
+        'columns_known': actual_columns is not None,
+        'row_count_known': isinstance(rows, list),
+        'row_count': len(rows) if isinstance(rows, list) else None,
+    }
     artifact_ref = None
     spilled = False
     if len(encoded) > inline_bound:
@@ -237,6 +290,7 @@ def invoke_readonly_gateway_tool(
         'result': None if spilled else result_payload,
         **({'artifact_ref': artifact_ref} if artifact_ref is not None else {}),
         'schema_summary': summary,
+        'contract_validation': validation,
         'result_sha256': sha256(encoded).hexdigest(),
         'provenance': {
             'connection_id': resolved_id,
@@ -244,6 +298,7 @@ def invoke_readonly_gateway_tool(
             'invoked_at_utc': invoked_at,
             'byte_length': len(encoded),
             'contract_revision': _contract_revision_for(registered_name, schema, catalog),
+            'instance_id': instance,
         },
     }
 
