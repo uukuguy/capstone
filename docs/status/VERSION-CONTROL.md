@@ -2235,6 +2235,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　`docs/application-contract-handoff-20261212` → `dev` 负责[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)、职责与恢复入口。基线 `3f62f820`。仅核验提供方文档、契约样例、控制视图与定向 CI。合入后关闭临时分支。未变更实现或部署，接收方自行安排接入。
 
+2026-12-12　C2 `feat/copilot-host` → `dev`，基线 `850e5011`。宿主定制、草稿和版本化状态通知经 70 项测试、真实模型与窄屏浏览器核对。下一步核对 macOS 门禁与合入来源。
+
 2026-12-12　C1 `fix/thread-run-continuity` → `dev` 已通过 PR #658 合入并关闭。`docs/continuity-receipt` → `dev` 以 `4c7b2c52` 为基线，负责核对 local-dev 部署来源、组件使用边界和控制图。下一步核对文档门禁。
 
 2026-12-12　`docs/session-handoff-20261212` → `dev` 负责[已确认的会话交接](RESUME-NEXT-SESSION.md)。基线 `de1c542c`。核对文档、恢复入口与控制图，定向 CI 通过并合入后关闭分支。产品及部署版本不变。

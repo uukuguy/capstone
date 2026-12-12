@@ -249,7 +249,7 @@ export class CapstoneCopilotClient {
     threadId: string,
     prompt: string,
     options: SendCopilotTurnOptions = {},
-  ): Promise<Record<string, unknown>> {
+  ) {
     const idSeed = globalThis.crypto.randomUUID().replace(/-/g, '')
     const transport = this.threadTransport()
     const { snapshot, work } = await this.resolveConversation(transport, threadId, options.signal)
@@ -276,6 +276,7 @@ export class CapstoneCopilotClient {
       throw new Error('Command receipt identity mismatch')
     if (receipt.status !== 'accepted') throw new Error(receipt.rejection ?? 'Command was not accepted')
     const attemptId = typeof receipt.target?.attempt_id === 'string' ? receipt.target.attempt_id : undefined
+    options.onAccepted?.(receipt.commandId, attemptId)
     return this.followAttempt(threadId, snapshot.lastEventSeq, attemptId, options, command.command_id, snapshot.runId)
   }
 }

@@ -112,6 +112,39 @@ local-dev 主会话区负责创建会话、提交指令和管理成果。可选�
 
 Work 是 Thread 内的任务记录，Attempt 是一次执行。指定 `workTargetId` 后，读取和发送均须匹配该任务。目标失效时检查宿主绑定。未指定目标时，组件选择普通对话，避免把其他任务的历史显示为新对话。无 Work 记录的旧会话仍可回读。
 
+#### 宿主如何定制副驾
+
+从 [copilot 入口](../packages/capstone-app/src/copilot/index.ts)选择接入层级。使用 React 面板时直接配置属性。需要自定义布局和宿主按钮时，用 `useCapstoneCopilot` 取得消息、提案及 `sendMessage`、`abort`、`refreshThreadState` 等操作。自行管理状态时使用 `CapstoneCopilotClient`。这三个入口都是源码接口，尚未独立发布。
+
+下面的宿主已取得授权会话，`clientConfig` 保存稳定的请求配置。示例中的 `closePanel`、`refreshProducts` 和 `selectedId` 由宿主提供。
+
+```tsx
+<CapstoneCopilotPanel
+  threadId={threadId}
+  clientConfig={clientConfig}
+  className="analysis-assistant"
+  title="分析助手"
+  placeholder="输入问题"
+  labels={{ send: '发送', stop: '停止接收', apply: '确认', dismiss: '忽略',
+    attempt: '执行记录', selectAttempt: '选择执行记录' }}
+  headerActions={<button type="button" onClick={closePanel}>收起</button>}
+  emptyState={<p>先选一个对象，再描述需要核对的内容。</p>}
+  appContext={{ source: 'analysis', data: { selectedId } }}
+  quickActions={[{ id: 'check', label: '起草核对请求', behavior: 'draft',
+    prompt: '请核对当前选中的对象。' }]}
+  onHostEvent={event => {
+    if (event.type === 'completed') return refreshProducts(event.threadId, event.attemptId)
+  }}
+/>
+```
+
+- **外观**　用 `.capstone-copilot.analysis-assistant { --capstone-copilot-accent: #164b75; }` 限定主题。支持同前缀的 `bg`、`surface`、`text`、`border`、`card` 和 `on-accent`。用 `renderMessageContent` 定制正文，保留状态与提案按钮。把返回内容当作不可信文本。富文本须清理后展示。
+- **交互**　快捷操作默认立即发送。`draft` 将提示词放入输入框并聚焦，用户可修改后发送。草稿使用该操作的 `workMode`，清空或发送后复位。宿主切换独立业务对象时应切换授权 Thread，必要时用 React 的 `key` 重置组件。只更新 `appContext` 不能隔离同一 Thread 的历史。提案和取数目录仍以 Thread 为范围。
+- **通知**　面板和 Hook 共用 [CopilotHostEvent](../packages/capstone-app/src/copilot/types.ts)。`capstone-copilot-event/1` 带 `threadId` 和可选的宿主目标 `workTargetId`。历史读取返回 `history_loaded` 或 `history_failed`。新提交依次通知 `sending`、`accepted` 和 `completed`，恢复正在执行的任务从 `resumed` 开始。用 `messageId` 关联本次面板交互，用完成通知的 `attemptId` 回查结果。`accepted` 带命令 ID，执行 ID 可能尚未分配。
+- **异常**　`failed` 表示客户端未能完成本次交互，`detached` 表示用户停止接收。切换会话或卸载后停止向新宿主转发旧通知。通知不含正文、工具参数或凭据，不保证交付或回放。监听器报错不触发命令重试。宿主应按执行 ID 幂等刷新，不能用通知替代授权或业务裁决。保持 `fetchImpl` 和 `headers` 引用稳定，避免宿主重绘时重置订阅。
+
+#### 传输和恢复
+
 副驾使用 Thread v2 的快照、`/commands` 和 `/events/stream`。提交回执只确认收件。按 Attempt 终态恢复正文，响应丢失时沿用同一命令身份。页面切换停止订阅。中止浏览器请求不会撤销已经接收的后台工作。
 
 读取 `GET /api/v1/threads/{thread_id}/gateway-calls` 时固定 `attempt_id` 和筛选条件。按 `next_cursor` 续读，检查 `through_event_seq` 保持不变。HTTP 409 时从首段重新读取。只有末页 `complete=true` 且 `limitations` 为空才可选取步骤。未指定 Attempt 的列表仅用于浏览。调用历史完整不代表结果集完整。
