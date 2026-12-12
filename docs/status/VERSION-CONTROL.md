@@ -2231,12 +2231,15 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | autonomous-demo-first | 历史重要demo发布 | feat/autonomous-agent | 统一研究循环与执行、结果、证据链路上线；注册用例及报告、证据回放通过 | 基本发布检查通过 |
 | dialog-demo-baseline | 历史重要demo发布 | feat/autonomous-agent | 基础图缓存、线程池创建与启动预热；新建对话提速，保留上一已验收回退基线 | 历史demo已验收 |
 
+2026-12-12　`docs/application-contract-handoff-20261212` → `dev` 负责[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)、职责与恢复入口。基线 `3f62f820`。仅核验提供方文档、契约样例、控制视图与定向 CI。合入后关闭临时分支。未变更实现或部署，接收方自行安排接入。
+
 ## PR 交付关联
 
 2026-10-13 界面更新：83f2897为最新App候选，结果采用内嵌有界面板，默认一张紧凑表格并保留失败记录；位置标记滚动/靠右显示、悬浮摘要、点击定位、离开一秒淡出。82项相关App及类型通过，实际浏览器确认非模态、工具条不跳位、标记悬浮定位。local-dev后端812a755规范重建，同镜像a26d04e043f2，端口5173/8767不变；App后续两项样式修正已热更新。指定Thread thr_98b1c23a7ce472de5dc1 OPF64.108秒终态，复用旧结果、无求解器调用；研究步骤只发开始未发完成，前端显示“未记录完成”，未伪造时长。cloud-dev仍24d9a32。下一优先级为节点耗时分析优化，三任务整体科学结论尚未验收。
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 655 | 评审实施回执 | docs/review-receipt-20261212 | dev | MERGED | 合入 3f62f820，产品来源仍为 c096cd8e。 |
 | 654 | 副驾恢复和历史样本 | fix/review-pilot-20261212 | dev | MERGED | 受检 e84b430c，合入 c096cd8e。macOS 3m32s 通过，local-dev 已按规范重建。 |
 | 653 | 授权回放与关键结论 | fix/review-replay-20261212 | dev | MERGED | 受检 a84a64a6，合入 af01c550。macOS 2m31s 通过，local-dev 已重建。 |
 | 652 | 专业指南准入 | fix/review-admission-20261212 | dev | MERGED | 受检 8512d649，合入 d2f81c8f。macOS 3m10s 通过，本地 183 项通过。 |

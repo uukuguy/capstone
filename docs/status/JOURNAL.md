@@ -9146,3 +9146,4 @@ check passed. No CI, integration or remote deployment performed.
 - 11:33 真实副驾丢弃回执并中断流。相同命令两次提交仅执行一次，从序号 2 恢复问答和文件。
 - 11:36 PR654 合入 [c096cd8e]。macOS 3m32s。已关闭来源分支。docs/review-receipt-20261212 → dev 负责实际部署回执与控制视图。
 - 11:38 规范重建 local-dev。镜像 e5e8808af8fc，API 与三个 Worker 一致。浏览器选步和重建前资源摘要复核通过。
+- 12:04 确认两项目仅按契约协同。移除跨仓恢复指令，交接业务副驾、案卷、配方及验收范围。基线 [3f62f820]。
