@@ -1548,6 +1548,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | tool-failure-reason-20261211 | 51f1d4b4 | main | 工具失败原因与历史回放 | macOS 定向检查通过，浏览器回放本机旧记录并显示源端原因和请求号 | 在截取工具结果前提取诊断，旧目录搜索回执可恢复原有原因。[PR #647](https://github.com/uukuguy/capstone/pull/647) | shared-agent |
 | review-trust-20261212 | 795aef02 | main | 副驾、提案与取数复核 | macOS 4m06s 通过，真实副驾成果与恢复通过。轨迹实例待修复 | 共享 Thread 协议和提案事务，核对来源修订与结果结构。[PR #651](https://github.com/uukuguy/capstone/pull/651) | shared-agent |
 | review-replay-20261212 | af01c550 | main | 授权回放与逐项核对 | macOS 2m31s 通过，真实网关轨迹和版本化资源回读通过 | 按来源和参数复核，保留未知覆盖和缺失签认。[PR #653](https://github.com/uukuguy/capstone/pull/653) | shared-agent |
+| copilot-host-c2 | 5d791208 | main | 副驾定制与宿主通知 | macOS 3m03s 通过，真实模型验证 | 支持快捷草稿和执行状态通知。[PR #660](https://github.com/uukuguy/capstone/pull/660) | shared-agent |
 | recovery-c1 | 4c7b2c52 | main | 副驾会话恢复隔离 | macOS 2m53s 通过，local-dev 已重建 | 校验指定任务与运行身份，断流后仅展示公开事件。[PR #658](https://github.com/uukuguy/capstone/pull/658) | shared-agent |
 | review-pilot-20261212 | c096cd8e | main | 副驾恢复与确认回查 | macOS 3m32s 通过，实际组件恢复并选择带来源的调用 | 轨迹与提案携带会话版本，丢失确认后回读裁决。[PR #654](https://github.com/uukuguy/capstone/pull/654) | shared-agent |
 | failure-diagnostics-merge-20261208 | b011110a | main | 模型失败诊断与历史记录修复合入 dev | PR #634 定向 macOS 4m34s 通过，local-dev 历史会话重放通过 | 请求超时原因入终态，历史缓存先保留工具执行记录。[PR #634](https://github.com/uukuguy/capstone/pull/634) | shared-agent |
@@ -1913,7 +1914,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | tool-failure-reason-20261211 | 历史部署 | dev | 工具结果截取前提取失败原因；历史目录搜索显示源端原因和请求号 | PR #647 合入，定向 macOS 和本地浏览器回放通过。 |
 | review-trust-20261212 | 历史部署 | dev | 副驾共享 Thread 协议与提案事务；取数验证与轨迹分页 | PR #651 合入。真实会话恢复通过，网关实例遗漏转 R3。 |
 | review-replay-20261212 | 历史部署 | dev | 授权回放与版本化资源；按行核对结论与变化 | PR #653 合入。真实轨迹来源、资源下载及摘要通过。 |
-| recovery-c1 | local-dev 部署来源 | dev | 失效任务停止回读；续流核对运行身份 | PR #658 合入。实际断流、回读与文件摘要通过。 |
+| copilot-host-c2 | local-dev 部署来源 | dev | 宿主定制面板与草稿；按会话接收执行通知 | PR #660 合入。真实工具、断流恢复和窄屏交互通过。 |
+| recovery-c1 | 历史部署 | dev | 失效任务停止回读；续流核对运行身份 | PR #658 合入。实际断流、回读与文件摘要通过。 |
 | review-pilot-20261212 | 历史部署 | dev | 轨迹与提案协商会话版本；回查丢失的业务裁决回执 | PR #654 合入。浏览器选步和真实会话断流恢复通过。 |
 | failure-diagnostics-merge-20261208 | dev 关键合入 | dev | 模型请求总时限进入失败摘要；历史回放优先保留工具记录 | PR #634 合入，定向 macOS 通过，历史接口回读两页九组工具事件。 |
 | failure-diagnostics-deployment-20261208 | local-dev 与 dky3 三泳道后端部署来源 | fix/native-failure-diagnostics | 保留模型请求总时限诊断；历史恢复优先保存工具记录 | 部署提交 7975e9ac 与 dev 合入提交 b011110a 的源码树相同；三条内网泳道回读通过。 |
@@ -2235,7 +2237,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　`docs/application-contract-handoff-20261212` → `dev` 负责[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)、职责与恢复入口。基线 `3f62f820`。仅核验提供方文档、契约样例、控制视图与定向 CI。合入后关闭临时分支。未变更实现或部署，接收方自行安排接入。
 
-2026-12-12　C2 `feat/copilot-host` → `dev`，基线 `850e5011`。宿主定制、草稿和版本化状态通知经 70 项测试、真实模型与窄屏浏览器核对。下一步核对 macOS 门禁与合入来源。
+2026-12-12　C2 `feat/copilot-host` → `dev` 经 PR #660 合入并关闭。`docs/copilot-host-receipt` → `dev` 基于 `5d791208` 记录组件验收、重建和控制图，核对文档门禁。
 
 2026-12-12　C1 `fix/thread-run-continuity` → `dev` 已通过 PR #658 合入并关闭。`docs/continuity-receipt` → `dev` 以 `4c7b2c52` 为基线，负责核对 local-dev 部署来源、组件使用边界和控制图。下一步核对文档门禁。
 
@@ -2247,6 +2249,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 660 | 嵌入组件定制与通知 | feat/copilot-host | dev | MERGED | 受检 dc01796c，合入 5d791208。macOS 3m03s 通过。 |
+| 659 | 会话恢复与部署回执 | docs/continuity-receipt | dev | MERGED | 合入 850e5011。产品版本未变。 |
 | 658 | 会话恢复隔离 | fix/thread-run-continuity | dev | MERGED | 受检 78894ea1，合入 4c7b2c52。macOS 2m53s 通过。 |
 | 657 | 会话交接 | docs/session-handoff-20261212 | dev | MERGED | 合入 89713d62。产品版本未变。 |
 | 656 | 独立应用契约交接 | docs/application-contract-handoff-20261212 | dev | MERGED | 合入 de1c542c，macOS 文档检查 41 秒通过。接收方独立评估接入。 |
@@ -2834,7 +2838,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite `4c7b2c52` | API 就绪，三个 Worker 与 API 同镜像 `d91529c5e606`，副驾测试页回读及文件复核通过 | App http://127.0.0.1:5174/，PR #658 合入后规范重建。 |
+| local-dev | 后端、Native 与 Vite `5d791208` | API 与三个 Worker 同镜像 `ed25ffa16559`，浏览器收到历史通知，文件摘要一致 | App http://127.0.0.1:5174/，PR #660 合入后规范重建。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
