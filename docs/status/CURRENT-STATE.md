@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: C3 — brief review as a working example of the optional embedded panel and host diagnostics.
+- Active work package: None. The workspace hosts an on-demand copilot with an optional brief review example. Independent distribution remains open.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture

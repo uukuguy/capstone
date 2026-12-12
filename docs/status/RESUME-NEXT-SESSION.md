@@ -1,7 +1,9 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 14:55 CST. Session remains active.
+> Updated: 2026-12-12 15:03 CST. Session remains active.
 
-C3 PR #662 已按用户意见改为随时唤起的工作台侧栏，默认直接提问，简报审读只作示例。[使用说明](../RUNBOOK.md#嵌入式副驾和重复取数)。42 项本地回归与隔离浏览器真实模型验证通过。工作区 `runs/brief-review/` 留存回执。首轮 App 检查在旧弹窗摘录用例失败。
+C3 PR #662 已合入 `62aaf996`。local-dev 规范重建，镜像 `6e08afe2bc4f`。42 项本地回归、1930 项 macOS App 测试和构建通过。隔离浏览器在 5174 验证真实模型的选段提问、收起续行、独立审读、下载和窄屏跳转。未覆盖账户登录。证据在主工作区 `runs/brief-review/`。
 
-下一步核对侧栏版本 macOS 检查，合入后重建 local-dev 并复验。浏览器采用隔离测试访问，未验收用户登录。云端及内网未变。
+[工作台副驾](../RUNBOOK.md#嵌入式副驾和重复取数)默认可直接提问。简报只是可选示例。模型把未按时办结误称为未办结，摘录保留待核实标记。未修改独立应用、云端或内网。
+
+当前没有在研实现包。下次按[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)核对实际需求，保留主会话和副驾的上下文边界。
