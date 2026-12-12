@@ -328,6 +328,7 @@ export class ThreadProjectionStore {
   private networkContextEvents: EventEnvelope[] = []
   private readonly eventSizes = new Map<number, number>()
   private loadGeneration = 0
+  private dispatching?: { generation: number; key: string; result: Promise<CommandReceipt> }
   private refreshingWorkSnapshot: number | null = null
   private readonly eventLog: EventEnvelope[] = []
   private readonly conversationArchive = new Map<number,EventEnvelope>()
@@ -902,6 +903,10 @@ export class ThreadProjectionStore {
           : existing.command.schema === 'capstone-command/2' && command.schema === 'capstone-command/2' && JSON.stringify(existing.command.target) === JSON.stringify(command.target))
         && JSON.stringify(existing.command.payload) === JSON.stringify(command.payload)
       if (!sameCommand) throw new Error('idempotency key is already bound to another command')
+      if (existing.receipt) return existing.receipt
+      if (this.dispatching?.generation === generation && this.dispatching.key === command.idempotency_key) {
+        return this.dispatching.result
+      }
     }
     if (!existing) {
       assertCapacity(this.current.pendingCommands.length+1,'receipt_count','command.pending')
@@ -909,14 +914,33 @@ export class ThreadProjectionStore {
         ...this.current,
         pendingCommands: [...this.current.pendingCommands, { command }],
       }
-      this.notify()
     }
+    // Register before notifying subscribers. A synchronous retry must join this send.
+    let start!: () => void
+    const result = new Promise<CommandReceipt>((resolve, reject) => {
+      start = () => {
+        try {
+          if (!existing) this.notify()
+          resolve(this.sendAndReconcile(command, generation))
+        } catch (error) { reject(error) }
+      }
+    })
+    this.dispatching = { generation, key: command.idempotency_key, result }
+    start()
+    try { return await result }
+    finally { if (this.dispatching?.result === result) this.dispatching = undefined }
+  }
+
+  private async sendAndReconcile(command: AnyThreadCommand, generation: number): Promise<CommandReceipt> {
     try {
       const receipt = await this.client.send(command)
-      if (generation !== this.loadGeneration) return receipt
-      if (receipt.threadId !== snapshot.threadId) throw new Error('receipt thread does not match snapshot')
+      if (receipt.threadId !== command.thread_id) throw new Error('receipt thread does not match snapshot')
       if (receipt.commandId !== command.command_id) throw new Error('receipt command does not match command')
       if (receipt.idempotencyKey !== command.idempotency_key) throw new Error('receipt idempotency key does not match command')
+      if (receipt.status !== 'rejected' && command.run_id && receipt.runId && receipt.runId !== command.run_id) {
+        throw new Error('receipt run does not match command')
+      }
+      if (generation !== this.loadGeneration || receipt.status === 'pending') return receipt
       this.current = {
         ...this.current,
         pendingCommands: this.current.pendingCommands.map((entry) => (
