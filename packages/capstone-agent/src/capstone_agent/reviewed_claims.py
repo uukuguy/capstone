@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
+import re
 
 from .data_gateway_mcp import fingerprint
 
@@ -30,7 +31,8 @@ class Claim:
 
 
 def _number(value):
-    if type(value) not in (int, float, str, Decimal) or len(str(value)) > 128:
+    if (type(value) not in (int, float, str, Decimal) or len(str(value)) > 128
+            or not re.fullmatch(r'-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', str(value))):
         raise ValueError('invalid quantity')
     result = Decimal(str(value))
     if not result.is_finite():

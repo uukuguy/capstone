@@ -168,3 +168,19 @@ def test_denied_thread_and_incomplete_trace_never_replay(scenario):
     with pytest.raises(PermissionError):
         app.candidate(*inputs)
     assert state['calls'] == []
+
+
+def test_changed_grant_during_retrieval_keeps_independent_work(scenario):
+    app, inputs, state = scenario
+    original = app.execute
+
+    def changing(doc):
+        answer = original(doc)
+        state['grants'][0] = Grant('new-scope')
+        return answer
+
+    app.execute = changing
+    run = app.replay(*inputs)
+    assert [item['status'] for item in run['steps'].values()] == ['blocked', 'blocked', 'ok']
+    assert state['calls'] == [0, 2]
+    assert 'resource' not in run['steps']['one']

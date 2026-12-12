@@ -89,7 +89,10 @@ def _source(step, open_artifact):
                 raise ValueError('changed artifact')
             yield stream
     else:
-        yield BytesIO(encode(step['result']))
+        data = encode(step['result'])
+        if sha256(data).hexdigest() != step['result_sha256']:
+            raise ValueError('changed inline result')
+        yield BytesIO(data)
 
 
 def _publish(uploads, thread, step, open_artifact):
@@ -171,7 +174,7 @@ class ReviewedRetrieval:
                 steps[key] = self._run_step(thread, spec, trace, args, upstream, previous.get(key))
             except PermissionError:
                 steps[key] = {'status': 'blocked', 'reason': 'access_or_integrity'}
-            except (GatewayError, ValueError, OSError, KeyError, TimeoutError) as exc:
+            except (ValueError, OSError, KeyError, OverflowError) as exc:
                 steps[key] = {'status': 'failed', 'reason': str(exc) if isinstance(exc, GatewayError)
                               else 'result_unavailable'}
         return {'schema': 'capstone-reviewed-run/1', 'method_sha256': version,
@@ -181,7 +184,10 @@ class ReviewedRetrieval:
 
     def _run_step(self, thread, spec, trace, args, upstream, previous):
         grant = self.resolve_grant(trace, args)
-        if not isinstance(grant, Grant) or not grant.scope_revision:
+        if (not isinstance(grant, Grant) or not isinstance(grant.scope_revision, str)
+                or not grant.scope_revision.strip()
+                or (grant.snapshot_revision is not None and (
+                    not isinstance(grant.snapshot_revision, str) or not grant.snapshot_revision.strip()))):
             raise PermissionError
         inputs = {'step_id': spec.step_id, 'arguments_sha256': fingerprint(args),
                   'scope_revision': grant.scope_revision, 'snapshot_revision': grant.snapshot_revision,
@@ -191,10 +197,13 @@ class ReviewedRetrieval:
                 and previous['input_sha256'] == key):
             ref = previous['resource']
             try:
-                if self.uploads.published(thread, ref['resource_id'], version=ref['version']) == ref:
-                    return {**previous, 'reused': True}
+                current = self.uploads.published(thread, ref['resource_id'], version=ref['version'])
             except (ValueError, FileNotFoundError, KeyError):
-                pass
+                current = None
+            if self.resolve_grant(trace, args) != grant:
+                raise PermissionError
+            if current == ref:
+                return {**previous, 'reused': True}
         request = {'step_id': spec.step_id, 'connection_id': trace['connection_id'],
                    'tool_name': trace['registered_tool_name'],
                    'expected_instance_id': trace['instance_id'],
