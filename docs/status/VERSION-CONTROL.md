@@ -1545,6 +1545,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| sgai-family-spec-v2 | 21ccf6d3 | main | SGAI 家族设计规范 v2 对齐与指南入库 | macOS App 门禁 5m29s 通过，local-dev 5174 实页 48px 顶栏/宝石青绿徽标验收通过 | 升级同源宝石青绿 Keystone 徽标、收敛 48px 暖纸顶栏、统一 28×28 双控钮、补齐跨仓令牌与 `.badge.is-*` 别名并纳管接入指南。[PR #671](https://github.com/uukuguy/capstone/pull/671) | shared-agent |
 | sgai-ui-copilot | c69d3b20 | main | SGAI 家族 UI 统一与副驾生命周期 | macOS App 门禁 2m06s 通过，local-dev 5174 实页 11 项通过 | 四波次对齐令牌与品牌、顶栏/划词召唤与清空副驾、56px 紧凑侧栏、⌘K 面板与数据导图 SVG 色彩。[PR #669](https://github.com/uukuguy/capstone/pull/669) | shared-agent |
 | tool-failure-reason-20261211 | 51f1d4b4 | main | 工具失败原因与历史回放 | macOS 定向检查通过，浏览器回放本机旧记录并显示源端原因和请求号 | 在截取工具结果前提取诊断，旧目录搜索回执可恢复原有原因。[PR #647](https://github.com/uukuguy/capstone/pull/647) | shared-agent |
 | review-trust-20261212 | 795aef02 | main | 副驾、提案与取数复核 | macOS 4m06s 通过，真实副驾成果与恢复通过。轨迹实例待修复 | 共享 Thread 协议和提案事务，核对来源修订与结果结构。[PR #651](https://github.com/uukuguy/capstone/pull/651) | shared-agent |
@@ -1915,7 +1916,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| sgai-ui-copilot | local-dev 部署来源 | dev | SGAI 家族令牌、顶栏/划词副驾与清空；56px 紧凑侧栏与数据导图 SVG 对齐 | PR #669 合入 c69d3b20。local-dev 同镜像 b2e5fce141a3，5174 Playwright 11 项实页通过。 |
+| sgai-family-spec-v2 | local-dev 部署来源 | dev | 宝石青绿同源徽标与 48px 暖纸顶栏；补齐跨仓 `--sg-*`/`.badge.is-*` 令牌与指南入库 | PR #671 合入 21ccf6d3。local-dev 同镜像 d8013637474c，5174 实页 48px 顶栏/双控钮全通。 |
+| sgai-ui-copilot | 历史部署 | dev | SGAI 家族令牌、顶栏/划词副驾与清空；56px 紧凑侧栏与数据导图 SVG 对齐 | PR #669 合入 c69d3b20。local-dev 同镜像 b2e5fce141a3，5174 Playwright 11 项实页通过。 |
 | tool-failure-reason-20261211 | 历史部署 | dev | 工具结果截取前提取失败原因；历史目录搜索显示源端原因和请求号 | PR #647 合入，定向 macOS 和本地浏览器回放通过。 |
 | review-trust-20261212 | 历史部署 | dev | 副驾共享 Thread 协议与提案事务；取数验证与轨迹分页 | PR #651 合入。真实会话恢复通过，网关实例遗漏转 R3。 |
 | review-replay-20261212 | 历史部署 | dev | 授权回放与版本化资源；按行核对结论与变化 | PR #653 合入。真实轨迹来源、资源下载及摘要通过。 |
@@ -2251,7 +2253,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　C4 设计经 PR #664 合入 `2e40a882`。feat/copilot-scenes → dev 经 PR #665 合入 `ec54c921` 并关闭。fix/copilot-action-recovery → dev 经 PR #666 合入 `271a135a` 并关闭。docs/copilot-scenes-receipt → dev 核对部署、文档与控制图。
 
-2026-12-12　PR #669 将 `feat/sgai-ui-copilot-wave-ab` 合入 `c69d3b20` 并关闭（受检 `3bf23d2c`，macOS App 门禁 2m06s 通过）。`docs/sgai-ui-copilot-receipt` → `dev` 同步 `local-dev` 规范重建（镜像 `b2e5fce141a3`）、5174 实页验收与控制图。
+2026-12-12　PR #671 将 `feat/sgai-family-spec-v2` 合入 `21ccf6d3` 并关闭（受检 `65ad3131`，macOS App 门禁 5m29s 通过），同步纳入 `docs/design/sgai-family-ui-design-guide.md`。`docs/sgai-family-spec-v2-receipt` → `dev` 记录 `local-dev` 规范重建（镜像 `d8013637474c`）、5174 实页 48px 顶栏验收与控制图。
+
+2026-12-12　PR #669 将 `feat/sgai-ui-copilot-wave-ab` 合入 `c69d3b20` 并关闭（受检 `3bf23d2c`，macOS App 门禁 2m06s 通过），PR #670 合入 `9e89309e` 记录首轮重建与验收。
 
 2026-12-12　PR #667 已合入 `bea9a429`，PR #668 已合入 `454b7ea4`。docs/copilot-handoff → dev 负责 C4 最终交接。核对恢复入口、版本和控制图，合入后关闭临时分支。
 
@@ -2267,6 +2271,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 671 | SGAI 家族设计规范 v2 对齐与指南入库 | feat/sgai-family-spec-v2 | dev | MERGED | 受检 65ad3131，合入 21ccf6d3。宝石青绿徽标、48px 顶栏、跨仓令牌、macOS 门禁 5m29s 与 5174 实页验收通过。 |
 | 669 | SGAI UI 统一规范与副驾生命周期 | feat/sgai-ui-copilot-wave-ab | dev | MERGED | 受检 3bf23d2c，合入 c69d3b20。Waves A–D、macOS 门禁 2m06s 与 5174 实页验收通过。 |
 | 666 | 副驾直接选择线路 | fix/copilot-action-recovery | dev | MERGED | 受检 a9ab4167，合入 271a135a。macOS App 1943 项及构建 6m15s 通过。 |
 | 665 | 统一副驾联动任务和电网 | feat/copilot-scenes | dev | MERGED | 受检 2af4ef46，合入 ec54c921。macOS App 1942 项及构建 4m26s 通过。 |
@@ -2863,7 +2868,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite `c69d3b20` | API 与三个 Worker 同镜像 `b2e5fce141a3`（`healthy`）。5174 实页通过 11 项 SGAI UI/副驾召唤与清空/紧凑侧栏/暗色主题/数据导图验收 | App http://127.0.0.1:5174/，PR #669 后规范重建。AuthGate 与隔离操作员验收通过。 |
+| local-dev | 后端、Native 与 Vite `21ccf6d3` | API 与三个 Worker 同镜像 `d8013637474c`（`healthy`）。5174 实页通过 48px 顶栏、宝石青绿徽标、28×28 双控钮、副驾召唤/清空与数据导图验收 | App http://127.0.0.1:5174/，PR #671 后规范重建。AuthGate 与隔离操作员验收通过。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |

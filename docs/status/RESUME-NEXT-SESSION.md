@@ -1,26 +1,26 @@
 # Next-Session Handoff
 
-> Updated: 2026-12-12 19:42 CST. End of session.
+> Updated: 2026-12-12 20:15 CST. End of session.
 
 ## 本次结论
 
-- SGAI 家族 UI 统一规范（Waves A–D）及统一副驾“召唤即出、挥之即去、清空重置”交互改造已完成实现、合入（PR #669）与 `local-dev` 规范重建及浏览器实页验收。
+- SGAI 家族 UI 统一规范（Waves A–D + 主规范 v2 增量对齐）及统一副驾“召唤即出、挥之即去、清空重置”交互改造已完成实现、合入（PR #669、PR #671）与 `local-dev` 规范重建及浏览器实页验收，并已将 `docs/design/sgai-family-ui-design-guide.md` 纳入版本库。
 - 当前无在研实施包。下一会话从统一工作清单恢复。
 
 ## 当前版本
 
 | 项目 | 状态 |
 |---|---|
-| 开发主线 | `dev` · `c69d3b20`（及随后的控制回执 PR） |
-| local-dev | `c69d3b20` |
-| API 和三个 Worker | `b2e5fce141a3` |
+| 开发主线 | `dev` · `21ccf6d3`（及随后的控制回执 PR） |
+| local-dev | `21ccf6d3` |
+| API 和三个 Worker | `d8013637474c` |
 | App | http://127.0.0.1:5174/ |
 | 项目管理模式 | managed |
 | 云端、内网、demo | 本次未更新 |
 
 开发分支与远端同步。临时实施分支已关闭。
 
-保留用户未跟踪文件 `docs/design/sgai-family-ui-design-guide.md`，未修改或提交。
+`docs/design/sgai-family-ui-design-guide.md` 已随 PR #671 纳入版本控制。
 
 ## 本次交付
 
@@ -29,6 +29,7 @@
 | #664 | `2e40a882` | 统一副驾设计 |
 | #665 | `ec54c921` | 任务执行与电网模型场景集成 |
 | #666 | `271a135a` | 手动选线与操作恢复 |
+| #671 | `21ccf6d3` | SGAI 家族设计规范 v2 对齐（宝石青绿徽标/48px 顶栏/跨仓令牌与指南入库） |
 | #669 | `c69d3b20` | SGAI 家族 UI 四波次统一与副驾生命周期（召唤/保留/清空/56px紧凑栏/数据导图SVG） |
 | #667 | `bea9a429` | 验收记录及项目控制同步 |
 
@@ -52,10 +53,10 @@
 
 ## 验证结果
 
-- Wave A+B 全量 App 1,949 项单测与构建通过；Wave C+D（含紧凑侧栏修复后）`tsc --noEmit`、`vite build` 及 5 组聚焦单测（63/63）通过。
-- PR #669 macOS App 门禁（2m06s，Run `48968091980`）通过。
-- `local-dev` 规范重建（同镜像 `b2e5fce141a3`）后，`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 校验对齐 `c69d3b20`。
-- Playwright 实页复核 11 项场景（AuthGate、1440px 56px 顶栏/深色导轨、56px 紧凑侧栏、⌘K 快捷面板、顶栏与划词召唤副驾、Escape/Alt+J 草稿保留、`清空`重置、1280px 自动紧凑与遮罩、390px 窄屏、`data-theme="dark"` 副驾主题、数据导图 SVG）全部通过，零横向溢出与零页面异常。
+- Wave A+B 全量 App 1,949 项单测与构建通过；Wave C+D 及主规范 v2 对齐后 `tsc --noEmit`、`vite build` 及 5 组聚焦单测（63/63）通过。
+- PR #669（`2m06s`，Run `48968091980`）与 PR #671（`5m29s`，Run `48971812757`）macOS App 门禁均通过。
+- `local-dev` 规范重建（同镜像 `d8013637474c`）后，`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 校验对齐 clean `21ccf6d3`。
+- Playwright 实页复核 11 项场景（AuthGate 与宝石青绿徽标、1440px 48px 顶栏/深色导轨/28×28 双控钮、56px 紧凑侧栏、⌘K 快捷面板、顶栏与划词召唤副驾、Escape/Alt+J 草稿保留、`清空`重置、1280px 自动紧凑与遮罩、390px 窄屏、`data-theme="dark"` 副驾主题、数据导图 SVG）全部通过，零横向溢出与零页面异常。
 - 之前 C4 真实模型验证（IEEE39 线路定位、任务进度、草稿转交、文件下载）继续保持。
 
 证据保存在 `runs/sgai-ui-copilot-acceptance/` 与 `runs/copilot-scenes/`。

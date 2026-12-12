@@ -9188,3 +9188,5 @@ check passed. No CI, integration or remote deployment performed.
 - 16:20 [bea9a429] PR #667 合入。用户确认 C4 最终交接稿，下一会话按统一清单恢复。
 - 19:23 [3bf23d2c] macOS App 门禁 2m06s 通过（Run 48968091980）。PR #669 合入 c69d3b20，完成 SGAI 家族 UI 四波次对齐与紧凑侧栏重叠修正。
 - 19:40 [c69d3b20] local-dev 规范重建完成，API 与三个 Worker 同镜像 b2e5fce141a3（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `c69d3b20`。5174 Playwright 11 项实页复核 AuthGate、56px 紧凑侧栏、⌘K 面板、顶栏/划词召唤副驾、状态保留、清空重置、1280px 遮罩、390px 窄屏与数据导图 SVG 全部通过（`runs/sgai-ui-copilot-acceptance/`）。
+- 20:07 [65ad3131] macOS App 门禁 5m29s 通过（Run 48971812757）。PR #671 合入 21ccf6d3，完成主规范 v2 增量对齐（宝石青绿同源徽标、48px 暖纸顶栏、28×28 双控钮、跨仓令牌）并将 `docs/design/sgai-family-ui-design-guide.md` 纳入 Git 追踪。
+- 20:14 [21ccf6d3] local-dev 规范重建完成，API 与三个 Worker 同镜像 d8013637474c（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `21ccf6d3`。5174 实页复核 48px 顶栏、宝石青绿徽标、28×28 双控钮、副驾召唤/清空及数据导图全部通过（`runs/sgai-ui-copilot-acceptance/`）。
