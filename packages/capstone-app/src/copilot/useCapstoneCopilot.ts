@@ -33,7 +33,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
 
   const client = useMemo(
     () => new CapstoneCopilotClient(clientConfig),
-    [clientConfig?.apiBaseUrl, clientConfig?.workTargetId, clientConfig?.fetchImpl, clientConfig?.headers],
+    [clientConfig?.apiBaseUrl, clientConfig?.workTargetId, clientConfig?.fetchImpl, clientConfig?.headers, clientConfig?.workspace, clientConfig?.authMode],
   )
 
   const [messages, setMessages] = useState<CopilotMessage[]>([])

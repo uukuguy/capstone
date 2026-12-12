@@ -3,17 +3,44 @@
 This document describes the public Copilot source interface in Capstone. The
 interface is available from
 [`packages/capstone-app/src/copilot/index.ts`](../../packages/capstone-app/src/copilot/index.ts).
-It is part of the private `@capstone/operator-app` project. An independently
-versioned npm package, artifact, support period and upgrade guarantee have not
+The project can build a local `@capstone/copilot` development artifact.
+No package has been published and no support period or upgrade guarantee has
 been established.
 
 ## Baseline
 
-The baseline applies to the public barrel at source revision
-`991be1d5ad52a9ff2b2cc8c4753672173848984e` and Thread protocol version 2.
-Use an exact Capstone source revision when assessing this baseline. It does not
-make private transitive imports a public interface. Independent distribution
-requires a separate package boundary, declared dependencies and release receipt.
+The source baseline starts at `991be1d5ad52a9ff2b2cc8c4753672173848984e`
+and uses Thread protocol version 2. Use the exact Capstone source revision
+that built a development artifact. Private transitive imports are not public
+interfaces. A supported release requires its own version and release receipt.
+
+## Local artifact and host scope
+
+Build and test a disposable local package from a prepared checkout:
+
+```sh
+npm --prefix packages/capstone-app run build:copilot
+npm --prefix packages/capstone-app run verify:copilot-package
+```
+
+`dist-copilot` contains an ESM entry, TypeScript declarations, and
+`style.css`. The private development manifest depends on `js-sha256` and
+declares React 19.2.8 or a compatible later React 19 as a peer. A host imports
+`@capstone/copilot` and `@capstone/copilot/style.css`. The stylesheet
+uses `--sg-*` tokens when supplied and built-in defaults otherwise.
+
+Pass `clientConfig.workspace` and `clientConfig.authMode` for an independent
+host. Supported authentication modes are `open`, `operator`, and `account`.
+Account mode sends cookies and the CSRF header. The host must supply its own
+authorization and protect credentials. A non-default workspace response must
+confirm the same workspace. Create a new client configuration when the
+workspace or authentication mode changes. With both fields omitted, the
+existing workspace application continues to use its own session state.
+
+The package check installs two disposable versions built from the same source,
+builds and type-checks an isolated host, runs its component and client, then
+upgrades and rolls back between those fixture versions. This verifies install
+mechanics. It does not establish cross-release or storage compatibility.
 
 | Surface | Baseline | Compatibility check |
 | --- | --- | --- |
@@ -82,7 +109,6 @@ resolved from its existing receipt before a host issues another business
 action. A source rollback alone does not establish that changed storage can
 be read by the older version.
 
-Publishing an independent client requires its own manifest, build artifact,
-dependency and CSS handling, compatibility matrix, migration fixtures and
-release verification. Those deliverables remain open. Provider tests do not
-constitute acceptance by a consuming application.
+Publishing an independent client requires a release version, release receipt,
+cross-version compatibility matrix and release verification. Those deliverables
+remain open. Provider tests do not constitute acceptance by a consuming application.

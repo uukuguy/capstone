@@ -90,6 +90,9 @@ export interface CapstoneCopilotClientConfig {
   headers?: Record<string, string>
   fetchImpl?: typeof fetch
   workTargetId?: string
+  /** Explicit host scope. Omit to use the workspace application's existing state. */
+  workspace?: string
+  authMode?: 'open' | 'operator' | 'account'
 }
 
 export interface SendCopilotTurnOptions {

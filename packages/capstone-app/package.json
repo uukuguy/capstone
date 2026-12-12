@@ -10,7 +10,9 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:copilot": "vite build --config vite.copilot.config.ts && tsc -p tsconfig.copilot.json && cp copilot-package.json dist-copilot/package.json && cp copilot-style.d.ts dist-copilot/style.d.ts && cp copilot-style.d.ts dist-copilot/types/copilot/CapstoneCopilotPanel.css.d.ts",
+    "verify:copilot-package": "node scripts/verify-copilot-package.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.22",

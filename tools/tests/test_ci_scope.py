@@ -9,6 +9,20 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_standalone_copilot_package_uses_the_app_gate():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = ['packages/capstone-app/' + path for path in (
+        'copilot-package.json', 'copilot-style.d.ts', 'tsconfig.copilot.json',
+        'vite.copilot.config.ts', 'scripts/verify-copilot-package.mjs',
+        'src/copilot/copilotClient.ts', '.gitignore', 'package.json',
+    )]
+    paths.extend(['tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml'])
+    assert classify_changes(paths) == 'app'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/capstone-app/scripts/unknown.mjs']) != 'app'
+
+
 def test_kernel_runner_uses_a_focused_development_gate():
     from tools.ci_scope import classify as classify_changes
 

@@ -405,7 +405,9 @@ def _app_path(path: str) -> bool:
             and location.suffix in {'.ts', '.tsx', '.css', '.json', '.svg', '.png', '.html', '.woff2'}
             or path in {'packages/capstone-app/' + name for name in
                         ('package.json', 'package-lock.json', 'pnpm-lock.yaml', 'vite.config.ts', 'tsconfig.json',
-                         'tsconfig.app.json', 'tsconfig.node.json', 'index.html')})
+                         'tsconfig.app.json', 'tsconfig.node.json', 'index.html', '.gitignore',
+                         'copilot-package.json', 'copilot-style.d.ts', 'tsconfig.copilot.json',
+                         'vite.copilot.config.ts', 'scripts/verify-copilot-package.mjs')})
 
 
 def _control_path(path: str) -> bool:
