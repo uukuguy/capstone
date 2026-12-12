@@ -9195,3 +9195,4 @@ check passed. No CI, integration or remote deployment performed.
 - 21:38 [b6723087] macOS App 门禁 2m27s 通过。PR #675 合入 ad124f7c，主工作空间 `<title>` 统一为「智能体工作台」，历史兼容入口保留「电网分析 · 智能体工作台」。
 - 21:41 [ad124f7c] local-dev 规范重建完成，API 与三个 Worker 同镜像 05e2a8134709（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `ad124f7c`，5174 Playwright 验收 `ACCEPTANCE_OK`（`document.title == "智能体工作台"`）。
 - 21:55 完成本会话 `/project-state handoff` 审阅确认，刷新 `RESUME-NEXT-SESSION.md`、`VERSION-CONTROL.md` 与 `PROJECT-OVERVIEW.html`。
+- 22:08 刷新工作台与副驾结构快照。27 个链接、CLAUDE.md 符号链接和 make doctor 通过。无活动实施包。

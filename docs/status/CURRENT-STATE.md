@@ -2,14 +2,12 @@
 
 ## Project Snapshot
 
-工作台[统一副驾](../RUNBOOK.md#嵌入式副驾和重复取数)由工作空间外壳管理。任务与电网模块使用[公开场景接口](../../packages/capstone-app/src/copilot/scenes.tsx)注册。副驾会话单独执行，正式任务由主会话提交。
-
 - Project: Capstone Agent Framework
 - Current branch: `dev`
-- Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views
+- Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: None. The workspace hosts an on-demand copilot with an optional brief review example. Independent distribution remains open.
+- Active work package: none
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
@@ -30,8 +28,11 @@
 - Thread protocol version and Work content mode are distinct: a v2 Thread can hold task-style history, continuous conversation, or both without mutating history on read.
 
 ### Workspace UI, Auth, Navigation, and Diagnostics
-- `capstone-app` keeps one shared conversation and composer, Editorial Warm Paper right-hand workbenches (`WorkbenchShell`, `WorkbenchInspectorDrawer`, `WorkspaceLayoutPresets` for 3-column/split/wide-right/fullscreen, refactored `ThreadProductsWorkspace` with multi-select ZIP bundling, dual-lens `ContextWorkbench`, `TaskPlanWorkbench` + 3-layer composer, `WorkspaceQuickPalette` `⌘K`, `GridInspectorDrawer`, and `WorkspaceStatusBanner`), application-owned workspace route navigation, managed multi-workspace switching (`WorkspaceSwitcher.tsx`), durable PostgreSQL workspace pins, deployment-revision header status (`/__capstone-build` in Vite dev, `/api/v1/deployment-version` in hosted lanes), lazy legacy routes, and request/context inspection drilldowns.
-- Multi-user authentication and workspace RBAC (`CAPSTONE_AUTH_MODE=open|operator|account`) run behind `IdentityProvider` (`LocalPasswordProvider` with scrypt, configurable `CAPSTONE_AUTH_SESSION_COOKIE_NAME`, HttpOnly SameSite=Lax SHA-256 session cookies, and CSRF headers; `ProxyHeaderIdentityProvider` reserved for intranet SSO), opt-in pre-provisioned bookmark workspace seamless login (`CAPSTONE_AUTH_SEAMLESS_WORKSPACE_USERS_JSON` -> `POST /api/v1/auth/seamless`, verifying enabled account + explicit workspace RBAC role before issuing a session cookie), additive PostgreSQL tables (`capstone_accounts`, `capstone_account_sessions`, `capstone_workspace_members`), role-gated personal/shared workspace access (`owner`/`editor`/`viewer`), `AuthGate.tsx`, `AccountMenu.tsx`, `AdminUsersModal.tsx`, member management and active-workspace preference sync in `WorkspaceSwitcher.tsx`, 403 identity + default-workspace / switch-account recovery, and read-only `viewer` enforcement. See [the deployment register](VERSION-CONTROL.md) for active revisions and access modes.
+- The [SGAI workspace](../design/sgai-family-ui-design-guide.md) shares a conversation and composer across task, resource and grid views. The browser title is `智能体工作台`. The legacy grid entry uses `电网分析 · 智能体工作台`.
+- The workspace shell scopes Copilot scenes to the user, workspace and main conversation. Task and grid views publish bounded context and available actions. The host validates proposals and requests confirmation before applying them.
+- [Copilot](../RUNBOOK.md#嵌入式副驾和重复取数) opens on demand. The first message creates a separate conversation. Dismissal preserves the draft and execution subscription. Clear resets the interaction. Users submit formal tasks in the main conversation.
+- `CAPSTONE_AUTH_MODE` selects `open`, `operator` or `account`. In account mode, the backend checks workspace membership and enforces owner, editor and viewer permissions. Optional seamless login requires an enabled account and an explicit workspace role.
+- The App reads build identity from `/__capstone-build` in local development and `/api/v1/deployment-version` in hosted environments. The [deployment register](VERSION-CONTROL.md) tracks deployed revisions and access modes.
 - Independent debug investigations provide read-only evidence references and explicit source synchronization without mutating production execution state.
 - Optional thin-context execution and trusted Harness rule replay/review are available as governed backend configurations (thin context defaults off).
 
@@ -59,7 +60,8 @@
 
 ## Open Problems (theme-level)
 
-- Authority validation gap between raw source topology readiness and valid operating electrical models (state, parameters, scenario, mapping, boundaries, and reduction).
+- Independent distribution of the embedded Copilot and end-to-end UI acceptance in `account` mode.
+- Validation of operating electrical models from raw topology, including equipment state, parameters, scenario, mapping and network boundaries.
 - End-to-end live verification coverage for real gateway data retrieval, interruption, continuation, and refresh recovery beyond unit checks and synthetic benchmarks.
 - Full GB-scale enterprise resource storage, processing, and model-context budget gates under the accepted enterprise design.
 - Secondary core-evolution architecture backlog, kept separate from active delivery order.
@@ -80,7 +82,9 @@
 
 ### Implementation Entry Points
 - `packages/capstone-agent/src/capstone_agent/thread_service.py`, `thread_work.py`, `thread_worker_capacity.py`, `native_hosted_worker.py`, `workspace_registry.py`, `workspace_http.py`, `user_auth_store.py`, `auth_providers.py`, `user_auth_http.py`: persistent Thread/Work state, lane claims, fencing, slot dispatch, user authentication, session store, and managed workspace RBAC
-- `packages/capstone-app/src/ThreadWorkAdapter.tsx`, `WorkbenchShell.tsx`, `WorkspaceLayoutPresets.tsx`, `ThreadProductsWorkspace.tsx`, `ContextWorkbench.tsx`, `TaskPlanWorkbench.tsx`, `WorkspaceQuickPalette.tsx`, `GatewayMap.tsx`, `WorkspaceSwitcher.tsx`, `AuthGate.tsx`, `AccountMenu.tsx`, `AdminUsersModal.tsx`, `AppHeader.tsx`, `threadProjectionStore.ts`, `threadViewRouting.ts`, `GridSourceWorkspace.tsx`, `networkScene.worker.ts`, `networkSceneIndex.ts`: workspace conversation state, unified warm-paper workbenches, auth gate and account controls, quick palette, Data Map, workspace switching and member management, build status, routing, and WebGL grid views
+- [App](../../packages/capstone-app/src/App.tsx) and [workspace shell](../../packages/capstone-app/src/WorkspaceNavigationFrame.tsx) own entry selection, navigation and Copilot scope.
+- [Workspace Copilot](../../packages/capstone-app/src/WorkspaceCopilot.tsx), [scene registration](../../packages/capstone-app/src/copilot/scenes.tsx) and [public exports](../../packages/capstone-app/src/copilot/index.ts) connect host views to the optional client.
+- `ThreadWorkAdapter.tsx`, `AuthGate.tsx`, `WorkspaceSwitcher.tsx`, `GatewayMap.tsx` and `GridSourceWorkspace.tsx` cover conversation state, access, workspace selection, data discovery and grid views.
 - `packages/pandapower-application/`, `packages/pandapower-domain-pack/`, `packages/pypsa-*-domain-pack/`, `packages/grid-simulator/`, `packages/pypsa-model-authority/`: professional applications, Domain Packs, and registered Authorities
 
 ## Resume Instructions
