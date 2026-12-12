@@ -37,10 +37,35 @@ confirm the same workspace. Create a new client configuration when the
 workspace or authentication mode changes. With both fields omitted, the
 existing workspace application continues to use its own session state.
 
-The package check installs two disposable versions built from the same source,
-builds and type-checks an isolated host, runs its component and client, then
-upgrades and rolls back between those fixture versions. This verifies install
-mechanics. It does not establish cross-release or storage compatibility.
+The package check builds one disposable artifact from the historical source
+`772e0c65` and one from the current source, using the current package build
+contract for each. It verifies that their JavaScript differs, then installs,
+type-checks, builds and runs a host against the historical, current and restored
+historical artifacts. The test covers their shared default-session interface,
+including a lost proposal acknowledgment and access denial. The historical
+source is a sample, not a published release. It does not support the newer
+explicit `workspace` and `authMode` options.
+
+The [two-host test](../../packages/capstone-app/src/copilot/dualHostContract.test.tsx)
+checks separate current-version workspace and account settings, lifecycle
+notifications, a repeated confirmation, permission refusal, an action failure,
+and an unresolved action after reload. Its provider and host callbacks are
+simulated. It does not establish cross-release server, persistent-data or
+third-party application compatibility.
+
+One local verification used Node 24.20.0 and npm 11.19.0 with current source
+`bda6b0028ff3fcb95c99bad176a33932ac3a1d43`. The temporary historical and
+current package archives had these SHA-256 values:
+
+- Historical `772e0c65615c99dc9085c19e56200d4fedc64915`:
+  `cd504a19934f21e5a6f84638b1f93655063b3aeefe3a1b688305470a791c7421`.
+- Current `bda6b0028ff3fcb95c99bad176a33932ac3a1d43`:
+  `4ce14ce4a5e6f14aad0872dd0d648630fc745d481dd251dce72ce172f1aae8ad`.
+
+These are disposable build receipts. Run the test again to record the hashes
+for the current toolchain and source revision. If a shallow checkout lacks the
+historical commit, the check fetches that public commit into a temporary bare
+repository without persisted credentials.
 
 | Surface | Baseline | Compatibility check |
 | --- | --- | --- |
