@@ -2241,6 +2241,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　C3 `feat/copilot-review` → `dev` 经 PR #662 合入并关闭。`docs/copilot-dock-receipt` → `dev` 以 `62aaf996` 为基线，记录侧栏验证、local-dev 版本及控制图，核对文档门禁。
 
+2026-12-12　C4 设计记录 `docs/copilot-scenes` → `dev`。PR #663 已合入 `6347d5a3`。本次只核对[统一副驾与场景模块](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md#统一副驾与场景模块)和清单，下一步核对任务结果与模型对象映射。部署不变。
+
 2026-12-12　C2 `feat/copilot-host` → `dev` 经 PR #660 合入并关闭。`docs/copilot-host-receipt` → `dev` 基于 `5d791208` 记录组件验收、重建和控制图，核对文档门禁。
 
 2026-12-12　C1 `fix/thread-run-continuity` → `dev` 已通过 PR #658 合入并关闭。`docs/continuity-receipt` → `dev` 以 `4c7b2c52` 为基线，负责核对 local-dev 部署来源、组件使用边界和控制图。下一步核对文档门禁。
