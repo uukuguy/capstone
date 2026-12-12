@@ -8,6 +8,19 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 
+def test_copilot_contract_gate_is_limited_to_test_and_packaging_evidence():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = [
+        'packages/capstone-app/scripts/verify-copilot-package.mjs',
+        'packages/capstone-app/src/copilot/dualHostContract.test.tsx',
+        'docs/guides/copilot-contract-compatibility.md',
+        'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+    ]
+    assert classify_changes(paths) == 'copilot-contract'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/capstone-app/src/copilot/copilotClient.ts']) != 'copilot-contract'
+
 
 def test_thread_gateway_diagnostics_use_a_focused_gate():
     from tools.ci_scope import classify as classify_changes

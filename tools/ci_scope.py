@@ -1130,6 +1130,16 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    copilot_contract = {
+        'packages/capstone-app/scripts/verify-copilot-package.mjs',
+        'packages/capstone-app/src/copilot/dualHostContract.test.tsx',
+    }
+    copilot_contract_allowed = copilot_contract | {
+        'docs/guides/copilot-contract-compatibility.md',
+        'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+    }
+    if set(paths) & copilot_contract and set(paths) <= copilot_contract_allowed:
+        return 'copilot-contract'
     if target == 'dev' and aligned_work_mode_paths(paths):
         return 'aligned-work-mode'
     if target == 'dev' and failure_delivery_paths(paths):
