@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: E2 (long-task recovery), V2 (claim dependencies and incremental checks), K2 (independent Copilot client).
+- Active work package: [E3, V3 and K3](../reviews/2026-12-12-evolution-scale.md) cover recovery under load, versioned data and grid scenarios, and cross-version host compatibility. E2, V2 and K2 merged through #682–#684.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
