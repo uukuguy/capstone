@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useCapstoneCopilot } from './useCapstoneCopilot'
 import type {
   CapstoneActionProposal,
@@ -28,6 +28,9 @@ export interface CapstoneCopilotPanelProps {
   renderMessageContent?: (message: Readonly<CopilotMessage>) => ReactNode
   onHostEvent?: CopilotHostListener
   threadId: string | null
+  /** For a new, keyed panel, allocate its private Thread only on first send. */
+  createThread?: () => Promise<string>
+  sendDisabled?: boolean
   title?: string
   placeholder?: string
   clientConfig?: CapstoneCopilotClientConfig
@@ -42,7 +45,7 @@ export interface CapstoneCopilotPanelProps {
 
 export function CapstoneCopilotPanel({
   className, labels, headerActions, emptyState, renderMessageContent, onHostEvent,
-  threadId,
+  threadId: suppliedThread, createThread, sendDisabled,
   title = 'Capstone Copilot',
   placeholder = 'Ask Copilot to inspect data or prepare a structured proposal...',
   clientConfig,
@@ -54,6 +57,12 @@ export function CapstoneCopilotPanel({
   onDistill,
   distillLabel = 'Solidify Verified Calls',
 }: CapstoneCopilotPanelProps) {
+  const [ownedThread, setOwnedThread] = useState<string>()
+  const threadId = suppliedThread ?? ownedThread ?? null
+  const [creating, setCreating] = useState(false)
+  const [creationError, setCreationError] = useState('')
+  const firstTurn = useRef<{prompt:string; workMode?: CopilotQuickAction['workMode']; context:CapstoneAppContext|null} | undefined>(undefined)
+  const disabled = (!threadId && !createThread) || creating
   const [draft, setDraft] = useState('')
   const input = useRef<HTMLTextAreaElement>(null)
   const [draftMode, setDraftMode] = useState<CopilotQuickAction['workMode']>()
@@ -85,7 +94,7 @@ export function CapstoneCopilotPanel({
 
   const pendingProposals = proposals.filter((item) => item.status === 'pending' || item.status === 'applying')
   const attemptIds = [...new Set(verifiedGatewayCalls.map(call => call.attempt_id).filter((id): id is string => !!id))]
-  useEffect(() => {
+  useLayoutEffect(() => {
     traceEpoch.current += 1
     setDraft('')
     setDraftMode(undefined)
@@ -95,15 +104,40 @@ export function CapstoneCopilotPanel({
     setTraceError('')
   }, [threadId, clientConfig?.workTargetId, clientConfig?.apiBaseUrl])
 
-  const handleSubmit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!draft.trim() || !threadId || streaming) {
+  useEffect(() => {
+    if (suppliedThread || !ownedThread || !firstTurn.current) return
+    const turn = firstTurn.current
+    firstTurn.current = undefined
+    void sendMessage(turn.prompt, turn.workMode, turn.context)
+  }, [ownedThread, suppliedThread, sendMessage])
+
+  const submit = async (text: string, mode?: CopilotQuickAction['workMode']) => {
+    if (!text.trim() || disabled || sendDisabled || streaming || firstTurn.current) return
+    if (!threadId && createThread) {
+      setCreating(true)
+      setCreationError('')
+      firstTurn.current = {prompt:text, workMode:mode, context:appContext}
+      try {
+        const id = await createThread()
+        if (!id) throw new Error('Missing thread')
+        setOwnedThread(id)
+      } catch {
+        firstTurn.current = undefined
+        setCreationError('无法确认会话是否已创建。请先检查会话列表。')
+      } finally {
+        setCreating(false)
+      }
       return
     }
-    const text = draft
-    setDraft('')
-    setDraftMode(undefined)
-    void sendMessage(text, draftMode)
+    if (text === draft) {
+      setDraft('')
+      setDraftMode(undefined)
+    }
+    void sendMessage(text, mode)
+  }
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    void submit(draft, draftMode)
   }
 
   return (
@@ -125,9 +159,9 @@ export function CapstoneCopilotPanel({
               key={action.id}
               type="button"
               className="capstone-copilot__quick-btn"
-              disabled={!threadId || streaming}
+              disabled={disabled || streaming}
               onClick={() => {
-                if (action.behavior !== 'draft') return void sendMessage(action.prompt, action.workMode)
+                if (action.behavior !== 'draft') return void submit(action.prompt, action.workMode)
                 setDraft(action.prompt)
                 setDraftMode(action.workMode)
                 input.current?.focus()
@@ -173,6 +207,7 @@ export function CapstoneCopilotPanel({
         ))}
       </div>
 
+      {creationError && <div role="alert">{creationError}</div>}
       {error && (
         <div role="alert" style={{ padding: '4px 12px', color: '#9c2b2e' }}>
           {error}
@@ -216,7 +251,7 @@ export function CapstoneCopilotPanel({
           className="capstone-copilot__input"
           rows={2}
           value={draft}
-          disabled={!threadId}
+          disabled={disabled}
           placeholder={placeholder}
           onChange={(e) => {
             setDraft(e.target.value)
@@ -226,7 +261,7 @@ export function CapstoneCopilotPanel({
         <button
           type="submit"
           className="capstone-copilot__btn capstone-copilot__btn--primary"
-          disabled={!threadId || streaming || !draft.trim()}
+          disabled={disabled || sendDisabled || streaming || !draft.trim()}
         >
           {labels?.send ?? 'Send'}
         </button>
