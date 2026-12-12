@@ -439,4 +439,65 @@ describe('CapstoneCopilotPanel', () => {
       expect(host.mock.calls.some(([event]) => ['detached','completed','failed'].includes(event.type))).toBe(false)
     })
   })
+
+  it('submits on Enter, skips Shift+Enter and IME composition, and supports hideHeader with Stop in composer', async () => {
+    let abortSignal: AbortSignal | undefined
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const headers = { 'Capstone-Thread-Version': '2', 'Content-Type': 'application/json' }
+      if (url.endsWith('/commands')) {
+        abortSignal = init?.signal ?? undefined
+        return await new Promise<Response>((_resolve, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true }),
+        )
+      }
+      if (url.includes('/events?') || url.includes('/proposals') || url.includes('/gateway-calls')) {
+        return new Response(JSON.stringify({ items: [], events: [], after_event_seq: 0, next_event_seq: 0, has_more: false }), { headers })
+      }
+      return new Response(JSON.stringify({
+        schema: 'capstone-thread-snapshot/2',
+        thread_id: 'thr_enter',
+        run: { run_id: 'run_one', state: 'open' },
+        active_model_context: null,
+        active_grid_page_id: null,
+        current_attempt: null,
+        last_event_seq: 0,
+        base_event_seq: 0,
+        minimum_protocol_version: 2,
+        selected_model_context_id: null,
+        task_context: null,
+        works: [],
+      }), { headers })
+    })
+
+    const { container } = render(
+      <CapstoneCopilotPanel
+        hideHeader
+        threadId="thr_enter"
+        labels={{ send: '发送', stop: '停止接收' }}
+        clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: fetchMock as typeof fetch }}
+      />,
+    )
+
+    expect(container.querySelector('.capstone-copilot__header')).toBeNull()
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: '第一行' } })
+
+    // Shift+Enter does not submit
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/commands'))).toBe(false)
+
+    // IME composition Enter does not submit
+    const imeEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    Object.defineProperty(imeEvent, 'isComposing', { value: true })
+    fireEvent(input, imeEvent)
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/commands'))).toBe(false)
+
+    // Plain Enter submits and exposes Stop in composer when hideHeader is true
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const stopBtn = await screen.findByRole('button', { name: '停止接收' })
+    expect(stopBtn.closest('.capstone-copilot__composer')).toBeTruthy()
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(abortSignal?.aborted).toBe(true))
+  })
 })

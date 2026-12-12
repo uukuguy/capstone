@@ -27,7 +27,7 @@ button, input { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 button:focus-visible, input:focus-visible, summary:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--sg-focus, var(--accent));
   outline-offset: 3px;
 }
 ::selection { background: #316b64; color: white; }
@@ -49,11 +49,13 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
 }
 .brand, .topbar-right { display: flex; align-items: center; }
 .brand { gap: 13px; min-width: 0; }
-.mark { width: 26px; height: 26px; display: grid; grid-template-columns: repeat(2, 9px);
-  grid-template-rows: repeat(2, 9px); gap: 3px; transform: rotate(-18deg); flex: none; }
-.mark i { display: block; border: 1.5px solid var(--accent); border-radius: 1px; }
-.mark i:nth-child(1) { background: var(--accent); }
-.mark i:nth-child(4) { opacity: .45; }
+.mark { width: 26px; height: 26px; flex: none; }
+svg.mark { display: block; }
+span.mark { display: grid; grid-template-columns: repeat(2, 9px);
+  grid-template-rows: repeat(2, 9px); gap: 3px; transform: rotate(-18deg); }
+span.mark i { display: block; border: 1.5px solid var(--accent); border-radius: 1px; }
+span.mark i:nth-child(1) { background: var(--accent); }
+span.mark i:nth-child(4) { opacity: .45; }
 .brand-name { font-size: 15px; font-weight: 800; letter-spacing: .21em; color: #f3f7f3; }
 .brand-divider { height: 19px; width: 1px; background: #395056; margin: 0 5px; }
 .brand-subtitle { font-size: 12px; letter-spacing: .08em; color: #aabcb9; white-space: nowrap; }
@@ -135,7 +137,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
 .run-summary { color: #aebfba; font-size: 13px; line-height: 1.8; margin: 0; }
 .run-title-glyph { width: 62px; height: 62px; border: 1px solid #285550; transform: rotate(45deg);
   display: grid; place-items: center; opacity: .8; flex: none; }
-.run-title-glyph .mark { transform: rotate(-63deg) scale(1.15); }
+.run-title-glyph span.mark { transform: rotate(-63deg) scale(1.15); }
 .context-strip { display: grid; grid-template-columns: 1fr 1.4fr; gap: 0; border-bottom: 1px solid #254044; }
 .fact { display: grid; gap: 8px; padding: 18px 21px 21px 0; min-width: 0; }
 .fact + .fact { border-left: 1px solid #254044; padding-left: 22px; }

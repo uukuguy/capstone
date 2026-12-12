@@ -133,6 +133,96 @@ describe('workspace copilot',()=>{
     await waitFor(()=>expect(send).toHaveBeenCalledOnce())
     expect(send.mock.calls[0][2]?.appContext).toBeNull()
   })
+
+  it('clears active conversation, quote, and scene overrides while keeping other sessions intact',async()=>{
+    const {props,send}=hostFixture()
+    const clearQuote=vi.fn()
+    const registry=new CopilotScenes()
+    const refs=['A','B'].map(key=>({key,label:key,data:{id:key}}))
+    function scene(index:number):CopilotScene {
+      return {id:'grid',revision:String(index),current:refs[index],resolve:key=>refs.find(item=>item.key===key),
+        authorize:()=>true,suggestions:[],actions:[],tools:[]}
+    }
+    const remove=registry.register(scene(0))
+    const view=render(<WorkspaceCopilot {...props} open registry={registry} clearQuote={clearQuote} quote="引用片段"/>)
+
+    // Pin item A and move workspace to B, send a message in slot 0
+    fireEvent.click(screen.getByText('固定'))
+    act(()=>{remove();registry.register(scene(1))})
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'第一条提问'}})
+    fireEvent.click(screen.getByText('发送'))
+    await screen.findByText('请核对分母。')
+
+    // Create slot 1 and send a message there, then switch back to slot 0 and clear slot 0
+    fireEvent.click(screen.getByText('新建'))
+    const slot1Input=screen.getAllByPlaceholderText(/直接提问/)[1]
+    const slot1Send=screen.getAllByText('发送')[1]
+    fireEvent.change(slot1Input,{target:{value:'二号会话提问'}})
+    fireEvent.click(slot1Send)
+    await waitFor(()=>expect(send).toHaveBeenCalledTimes(2))
+
+    fireEvent.change(screen.getByRole('combobox'),{target:{value:'0'}})
+    const slot0=view.container.querySelectorAll('section.workspace-ask')[0]
+    expect(slot0.textContent).toContain('第一条提问')
+    expect(slot0.textContent).toContain('已固定上下文')
+
+    fireEvent.click(screen.getByRole('button',{name:'清空副驾对话'}))
+    expect(clearQuote).toHaveBeenCalledOnce()
+    const clearedSlot0=view.container.querySelectorAll('section.workspace-ask')[0]
+    expect(clearedSlot0.textContent).not.toContain('第一条提问')
+    expect(clearedSlot0.textContent).toContain('已对接当前上下文')
+    expect(screen.queryByText('查看完整会话')).toBeNull()
+
+    // Rerender without quote, verify slot 1 still retains its own session
+    view.rerender(<WorkspaceCopilot {...props} open registry={registry} clearQuote={clearQuote} quote=""/>)
+    fireEvent.change(screen.getByRole('combobox'),{target:{value:'1'}})
+    expect(screen.getByText('查看完整会话')).toBeTruthy()
+  })
+
+  it('hides debug drawer by default, toggles it via 接入调试, and renders 5-state badges for receipts and expired offers',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const current={key:'a',label:'模型 A',data:{}}
+    const makeScene=(revision:string):CopilotScene=>({
+      id:'model',revision,current,resolve:()=>current,authorize:()=>true,
+      suggestions:[],actions:[{id:'open',label:'打开模型',permission:'navigate',run:()=>'已打开模型 A'}],tools:[],
+    })
+    const remove=registry.register(makeScene('1'))
+    send.mockImplementation(async(_id,_text,options)=>{
+      const actions=options?.appContext?.data.actions as {token:string}[]
+      return {attempt_id:'attempt_one',answer:'已过期\n[[capstone:'+actions[0].token+']]'}
+    })
+
+    render(<WorkspaceCopilot {...props} open registry={registry} clearQuote={vi.fn()} quote=""/>)
+    expect(screen.queryByText(/下次提问附带的应用上下文/)).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'接入调试'}))
+    expect(screen.getByText(/下次提问附带的应用上下文/)).toBeTruthy()
+
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'测试操作'}})
+    fireEvent.click(screen.getByText('发送'))
+    await screen.findByText('确认打开模型')
+    act(()=>{remove();registry.register(makeScene('2'))})
+    const expired=await screen.findByText('原操作已失效，请重新选择。')
+    expect(expired.className).toContain('sg-badge--gap')
+
+    fireEvent.click(screen.getByText('打开模型'))
+    const status=await screen.findByRole('status')
+    expect(status.className).toContain('sg-badge--verified')
+  })
+
+  it('resizes the dock separator via keyboard arrows and double-click reset',()=>{
+    const {props}=hostFixture()
+    const onResize=vi.fn()
+    const onResetWidth=vi.fn()
+    render(<WorkspaceCopilot {...props} open clearQuote={vi.fn()} quote="" width={420} onResize={onResize} onResetWidth={onResetWidth}/>)
+    const sep=screen.getByRole('separator',{name:'调整副驾宽度'})
+    fireEvent.keyDown(sep,{key:'ArrowLeft'})
+    expect(onResize).toHaveBeenCalledWith(436)
+    fireEvent.keyDown(sep,{key:'ArrowRight'})
+    expect(onResize).toHaveBeenCalledWith(404)
+    fireEvent.doubleClick(sep)
+    expect(onResetWidth).toHaveBeenCalledOnce()
+  })
 })
 
 describe('brief review host',()=>{

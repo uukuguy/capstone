@@ -105,3 +105,39 @@ it('filters SessionNavigation by search text and pinned filter without breaking 
   expect(screen.getByRole('link', { name: /华东省间断面核查/ })).toBeTruthy()
   expect(screen.queryByRole('link', { name: /青山变电站台账分析/ })).toBeNull()
 })
+
+it('exposes Copilot and rail compact commands and wires option ARIA selection', () => {
+  const onToggleCopilot = vi.fn()
+  const onToggleRailCompact = vi.fn()
+
+  render(
+    <WorkspaceQuickPalette
+      open
+      onClose={vi.fn()}
+      sessions={sampleSessions}
+      currentId="thr_1"
+      onToggleCopilot={onToggleCopilot}
+      copilotOpen={false}
+      onToggleRailCompact={onToggleRailCompact}
+      railCompact={false}
+    />,
+  )
+
+  const search = screen.getByRole('searchbox', { name: '搜索会话或工作台功能' })
+  const options = screen.getAllByRole('option')
+  expect(options.length).toBeGreaterThanOrEqual(4)
+  expect(options[0].getAttribute('aria-selected')).toBe('true')
+  expect(search.getAttribute('aria-activedescendant')).toBe(options[0].id)
+
+  fireEvent.keyDown(search, { key: 'ArrowDown' })
+  expect(options[1].getAttribute('aria-selected')).toBe('true')
+  expect(search.getAttribute('aria-activedescendant')).toBe(options[1].id)
+
+  fireEvent.change(search, { target: { value: '副驾' } })
+  fireEvent.click(screen.getByRole('button', { name: /唤起副驾/ }))
+  expect(onToggleCopilot).toHaveBeenCalledOnce()
+
+  fireEvent.change(search, { target: { value: '紧凑' } })
+  fireEvent.click(screen.getByRole('button', { name: /切换紧凑图标栏/ }))
+  expect(onToggleRailCompact).toHaveBeenCalledOnce()
+})

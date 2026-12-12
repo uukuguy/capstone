@@ -720,3 +720,51 @@ it("navigates metrics to objects, runs path finder & basket drafts, and switches
 
   expect(gatewayMapPage).toHaveBeenCalledTimes(1);
 });
+
+it("retains entity accent bar on focused nodes and renders midpoint semantic pills on relation jump edges", async () => {
+  const gatewayMapPage = vi.fn().mockResolvedValue({
+    nodes: [
+      {
+        id: "ot-plant",
+        kind: "object_type",
+        label: "电厂",
+        identity: ["local", "plant"],
+        source_table: "tb_plant",
+      },
+      {
+        id: "mt-0111",
+        kind: "metric_type",
+        label: "电厂量测",
+        identity: ["local", "0111"],
+        source_table: "tb_plant",
+      },
+      {
+        id: "m-out",
+        kind: "metric",
+        label: "有功出力",
+        identity: ["local", "0111", "p_out"],
+        unit: "MW",
+      },
+    ],
+    edges: [],
+    next_after: null,
+  });
+
+  const { container } = render(
+    <GatewayMap
+      transport={{ gatewayMapPage } as unknown as HttpThreadTransport}
+      thread="thr-1"
+      gateway="本机联调"
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "业务对象目录" }));
+  fireEvent.click(screen.getByRole("button", { name: "电厂" }));
+
+  const focusedNode = container.querySelector(".mm-node.selected");
+  expect(focusedNode).toBeTruthy();
+  expect(focusedNode?.querySelector(".mm-node-accent-bar")).toBeTruthy();
+
+  const edgePills = container.querySelectorAll(".mm-edge-pill");
+  expect(edgePills.length).toBeGreaterThanOrEqual(1);
+});

@@ -1,13 +1,13 @@
 .enterprise-workspace {
-  --enterprise-paper: #f4f3ed;
-  --enterprise-surface: #fffef9;
-  --enterprise-line: #d8dcd1;
-  --enterprise-accent: #284d3d;
+  --enterprise-paper: var(--sg-bg-canvas, #f5f6f3);
+  --enterprise-surface: var(--sg-bg-surface, #ffffff);
+  --enterprise-line: var(--sg-line, #d5ded8);
+  --enterprise-accent: var(--sg-accent, #1f6b54);
   background: var(--enterprise-paper);
 }
 
 .enterprise-workspace > .workspace-navigation {
-  background: #1c2923;
+  background: var(--sg-rail-bg, #101e26);
 }
 
 .enterprise-workspace .workspace-topbar {
@@ -16,7 +16,8 @@
   min-height: 56px;
   gap: 8px;
   padding: 5px 20px;
-  background: var(--enterprise-surface);
+  background: var(--sg-bg-topbar, rgba(255, 255, 255, 0.92));
+  backdrop-filter: blur(10px);
   border-bottom-color: var(--enterprise-line);
 }
 

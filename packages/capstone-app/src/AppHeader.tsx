@@ -1,14 +1,39 @@
 import type { ReactNode } from 'react'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { isAppBuildIdentity, type AppBuildIdentity } from './appBuild'
 import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } from './threadAccess'
 
-function Mark() {
-  return <span className="mark" aria-hidden="true"><i /><i /><i /><i /></span>
+export function KeystoneMark({ size = 26, className = '' }: { size?: number; className?: string }) {
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const gradId = `capstone-mark-bg-${uid}`
+  return (
+    <svg
+      className={['sg-keystone-mark', className].filter(Boolean).join(' ')}
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0F1D24" />
+          <stop offset="100%" stopColor="#17493B" />
+        </linearGradient>
+      </defs>
+      <rect x="1" y="1" width="62" height="62" rx="14" fill={`url(#${gradId})`} stroke="#6ad7c3" strokeWidth="1.5" />
+      <g transform="rotate(-18 32 32)" stroke="#6ad7c3" strokeWidth="2.6" strokeLinejoin="round">
+        <rect x="16" y="16" width="13" height="13" rx="2" fill="#6ad7c3" />
+        <rect x="35" y="16" width="13" height="13" rx="2" fill="none" />
+        <rect x="16" y="35" width="13" height="13" rx="2" fill="none" />
+        <rect x="35" y="35" width="13" height="13" rx="2" fill="none" opacity="0.55" />
+      </g>
+    </svg>
+  )
 }
 
 export function AppBrand() {
-  return <><Mark /><span className="brand-name">CAPSTONE</span></>
+  return <><KeystoneMark className="mark" /><span className="brand-name">CAPSTONE</span></>
 }
 
 type DeploymentVersion = { revision: string | null; backend: string | null; executor: string | null }
@@ -68,6 +93,53 @@ export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: stri
         href={buildCompanionLaneUrl(companion.origin, workspace, threadId)}
         title={`在${companion.label}中打开当前工作空间`}>
         {companion.label}
+      </a>
+    ))}
+  </nav>
+}
+
+export interface FamilySystemLink {
+  label: string
+  href: string
+  title?: string
+}
+
+export function parseFamilySystemLinks(raw?: string): FamilySystemLink[] {
+  if (!raw || !raw.trim()) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const valid: FamilySystemLink[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (typeof row.label !== 'string' || !row.label.trim() || typeof row.href !== 'string') continue
+      try {
+        const url = new URL(row.href)
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') continue
+      } catch {
+        continue
+      }
+      valid.push({
+        label: row.label.trim().slice(0, 32),
+        href: row.href,
+        ...(typeof row.title === 'string' && row.title.trim() ? { title: row.title.trim().slice(0, 120) } : {}),
+      })
+    }
+    return valid
+  } catch {
+    return []
+  }
+}
+
+export function FamilySystemLinks({ raw = import.meta.env.VITE_SGAI_FAMILY_LINKS_JSON }: { raw?: string }) {
+  const links = parseFamilySystemLinks(raw)
+  if (!links.length) return null
+  return <nav className="companion-lane-links family-system-links" aria-label="SGAI 兄弟系统">
+    {links.map(item => (
+      <a key={`${item.label}:${item.href}`} className="companion-lane-link" href={item.href}
+        target="_blank" rel="noopener noreferrer" title={item.title || `打开 ${item.label}`}>
+        {item.label}
       </a>
     ))}
   </nav>

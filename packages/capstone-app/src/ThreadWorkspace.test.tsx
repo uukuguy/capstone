@@ -274,3 +274,41 @@ it('uses 50/50 and 40/60 when left sidebar is collapsed and adapts when toggling
   expect(separator().getAttribute('aria-valuenow')).toBe('50')
   expect(splitHalf.getAttribute('aria-pressed')).toBe('true')
 })
+
+it('renders the topbar copilot trigger inside workspace-session-tools and toggles via shared navigation', () => {
+  const toggleCopilot = vi.fn()
+  const navigation = {
+    enterprise: true,
+    open: false,
+    toggle: vi.fn(),
+    panelId: 'nav',
+    toggleRef: { current: null },
+    gateway: undefined,
+    catalog: null,
+    refreshCatalog: vi.fn(),
+    copilot: {
+      available: true,
+      open: false,
+      toggle: toggleCopilot,
+      summon: vi.fn(),
+      triggerRef: { current: null },
+    },
+  }
+  const view = render(
+    <WorkspaceNavigationContext.Provider value={navigation}>
+      <ThreadWorkspace conversationOnly heading={<h1>会话</h1>}><p>对话</p></ThreadWorkspace>
+    </WorkspaceNavigationContext.Provider>,
+  )
+  const trigger = screen.getByRole('button', { name: '副驾' })
+  expect(trigger.closest('.workspace-session-tools')).toBeTruthy()
+  expect(trigger.getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(trigger)
+  expect(toggleCopilot).toHaveBeenCalledOnce()
+
+  view.rerender(
+    <WorkspaceNavigationContext.Provider value={{ ...navigation, copilot: { ...navigation.copilot, open: true } }}>
+      <ThreadWorkspace conversationOnly heading={<h1>会话</h1>}><p>对话</p></ThreadWorkspace>
+    </WorkspaceNavigationContext.Provider>,
+  )
+  expect(screen.getByRole('button', { name: '副驾' }).getAttribute('aria-pressed')).toBe('true')
+})

@@ -1,28 +1,28 @@
-.capstone-call-trace { --trace-text: var(--text, #172d32); --trace-secondary: var(--muted, #576c70); --trace-accent: #286b62; list-style: none; padding: 0; margin: 2px 0; font-size: var(--capstone-trace-font-size, 11px); line-height: 1.45; color: var(--trace-text); }
+.capstone-call-trace { --trace-text: var(--sg-ink, #1f332b); --trace-secondary: var(--sg-muted, #55665e); --trace-accent: var(--sg-verified-fg, #0f6f52); list-style: none; padding: 0; margin: 2px 0; font-size: var(--capstone-trace-font-size, 11px); line-height: 1.45; color: var(--trace-text); }
 .capstone-call-trace > li + li { margin-top: 3px; }
 .capstone-call-model { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; padding: 1px 0; }
 /* Blue marks the record type. The state icon still owns execution status. */
-.capstone-llm-call-heading { padding: 2px 4px; background: #edf3fb; border-radius: 4px; }
+.capstone-llm-call-heading { padding: 2px 4px; background: var(--sg-knowledge-bg, #edf2fd); border-radius: 4px; }
 .capstone-call-model strong { font-weight: 600; }
-.capstone-call-model > strong.capstone-call-model-label { color: #365272; border: 1px solid #bccde2; border-radius: 3px; padding: 0 4px; white-space: nowrap; }
-.capstone-call-tokens { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--graph-muted, #647d76); font-variant-numeric: tabular-nums; }
+.capstone-call-model > strong.capstone-call-model-label { color: var(--sg-knowledge-fg, #254b94); border: 1px solid var(--sg-knowledge-border, #c4d5f7); border-radius: 3px; padding: 0 4px; white-space: nowrap; }
+.capstone-call-tokens { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 10px; color: var(--sg-muted, #55665e); font-variant-numeric: tabular-nums; }
 .capstone-call-intent, .capstone-call-response { font-size: 11px; margin: 4px 0; max-width: 85ch; overflow-wrap: anywhere; }
-.capstone-call-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--graph-muted, #647d76); }
-.capstone-call-round[data-record-gap] { background: #fff8ea; border-radius: 4px; padding: 5px 8px; }
-.capstone-call-gap { margin: 5px 0; color: #805516; font-size: 10px; }
+.capstone-call-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sg-muted, #55665e); }
+.capstone-call-round[data-record-gap] { background: var(--sg-gap-bg, #fef4e2); border-radius: 4px; padding: 5px 8px; }
+.capstone-call-gap { margin: 5px 0; color: var(--sg-gap-fg, #94560a); font-size: 10px; }
 .capstone-call-gap > p { display: flex; align-items: center; gap: 5px; margin: 2px 0; font-weight: 500; }
 .capstone-call-gap svg { width: 12px; height: 12px; flex: none; }
 .capstone-call-gap code { display: block; overflow-wrap: anywhere; font-size: 9px; }
 .capstone-call-gap ul { padding-left: 16px; margin: 3px 0; }
-.capstone-call-round:focus-visible { outline: 2px solid #b18132; outline-offset: 2px; }
-.capstone-process-trace-warning { display: inline-flex; align-items: center; gap: 4px; border: 1px solid #dfc99f; background: #fff8ea; color: #805516; border-radius: 4px; font: inherit; font-size: 10px; padding: 2px 5px; cursor: pointer; white-space: nowrap; }
+.capstone-call-round:focus-visible { outline: 2px solid var(--sg-focus, #1f6b54); outline-offset: 2px; }
+.capstone-process-trace-warning { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--sg-gap-border, #eed29d); background: var(--sg-gap-bg, #fef4e2); color: var(--sg-gap-fg, #94560a); border-radius: 4px; font: inherit; font-size: 10px; padding: 2px 5px; cursor: pointer; white-space: nowrap; }
 .capstone-process-trace-warning > svg { width: 12px; height: 12px; flex: none; }
-.capstone-process-trace-warning:focus-visible { outline: 2px solid #b18132; outline-offset: 2px; }
-.capstone-call-model small, .capstone-call-tool small, .capstone-call-pending { color: var(--graph-muted, #647d76); font-size: 10px; }
+.capstone-process-trace-warning:focus-visible { outline: 2px solid var(--sg-focus, #1f6b54); outline-offset: 2px; }
+.capstone-call-model small, .capstone-call-tool small, .capstone-call-pending { color: var(--sg-muted, #55665e); font-size: 10px; }
 .capstone-call-duration { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.capstone-call-trace .capstone-call-duration[data-latency="noticeable"] { color: #b4232c; font-weight: 500; }
-.capstone-call-trace .capstone-call-duration[data-latency="slow"] { color: #b4232c; font-weight: 600; }
-.capstone-call-trace .capstone-call-duration[data-latency="very-slow"] { color: #8f1720; font-weight: 600; }
+.capstone-call-trace .capstone-call-duration[data-latency="noticeable"] { color: var(--sg-gap-fg, #94560a); font-weight: 500; }
+.capstone-call-trace .capstone-call-duration[data-latency="slow"] { color: var(--sg-blocked-fg, #b0312b); font-weight: 600; }
+.capstone-call-trace .capstone-call-duration[data-latency="very-slow"] { color: var(--sg-blocked-fg, #b0312b); font-weight: 600; }
 .capstone-call-batch { margin: 1px 0 0 14px; }
 .capstone-call-tool { margin: 0; padding: 1px 0; border: 0; }
 .capstone-call-trace .capstone-call-tool > summary { min-height: 0; padding: 0; line-height: 1.45; color: var(--trace-text); }
@@ -36,7 +36,7 @@
 .capstone-call-tool > summary > svg { width: 11px; height: 11px; flex: none; }
 .capstone-call-tool[open] > summary > svg { transform: rotate(90deg); }
 .capstone-call-tool strong { font-weight: 400; overflow-wrap: anywhere; }
-.capstone-call-tool > summary:focus-visible { outline: 2px solid var(--graph-accent, #3d725c); outline-offset: 2px; }
+.capstone-call-tool > summary:focus-visible { outline: 2px solid var(--sg-focus, #1f6b54); outline-offset: 2px; }
 .capstone-call-tool-detail { margin: 3px 0 5px 18px; padding: 5px 9px; border-left: 2px solid #cbd9d6; background: var(--surface, #f5f8f7); color: var(--trace-secondary); border-radius: 0 4px 4px 0; }
 .capstone-call-tool-detail p { margin: 3px 0; }
 .capstone-call-operation { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -46,7 +46,8 @@
 .capstone-call-model-icon, .capstone-call-state svg { display: block; width: 12px; height: 12px; stroke-width: 1.6; }
 .capstone-call-model-icon { color: #667085; align-self: center; }
 .capstone-call-state { display: inline-flex; align-self: center; color: var(--trace-accent); }
-.capstone-call-state.is-failed, .capstone-call-state.is-warning { color: #a04d39; }
+.capstone-call-state.is-failed { color: var(--sg-blocked-fg, #b0312b); }
+.capstone-call-state.is-warning { color: var(--sg-gap-fg, #94560a); }
 .capstone-call-state.is-running svg { animation: capstone-call-spin 1.1s linear infinite; }
 @keyframes capstone-call-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion:reduce) { .capstone-call-state.is-running svg { animation: none; } }
@@ -85,11 +86,11 @@
 .capstone-call-notice { display: flex; align-items: baseline; gap: 5px; margin: 2px 0 5px 17px; padding: 3px 7px; border-left: 2px solid; border-radius: 0 3px 3px 0; max-width: 80ch; font-size: inherit; line-height: 1.45; }
 .capstone-call-notice svg { flex: none; width: 12px; height: 12px; align-self: flex-start; margin-top: 2px; }
 .capstone-call-notice span { overflow-wrap: anywhere; }
-.capstone-call-notice.is-error { color: #873b2d; background: #fff3ef; border-color: #bf614b; }
-.capstone-tool-failure { width: calc(100% - 17px); min-width: 0; border: 0; border-left: 2px solid #bf614b; text-align: left; font-family: inherit; cursor: pointer; }
+.capstone-call-notice.is-error { color: var(--sg-blocked-fg, #b0312b); background: var(--sg-blocked-bg, #fdeceb); border-color: var(--sg-blocked-border, #f0b8b5); }
+.capstone-tool-failure { width: calc(100% - 17px); min-width: 0; border: 0; border-left: 2px solid var(--sg-blocked-fg, #b0312b); text-align: left; font-family: inherit; cursor: pointer; }
 .capstone-tool-failure:not(.is-expanded) > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .capstone-tool-failure.is-expanded > span { white-space: pre-wrap; }
-.capstone-tool-failure:focus-visible { outline: 2px solid #bf614b; outline-offset: 2px; }
-.capstone-call-notice.is-warning { color: #795514; background: #fff8e8; border-color: #bc8c35; }
+.capstone-tool-failure:focus-visible { outline: 2px solid var(--sg-focus, #1f6b54); outline-offset: 2px; }
+.capstone-call-notice.is-warning { color: var(--sg-gap-fg, #94560a); background: var(--sg-gap-bg, #fef4e2); border-color: var(--sg-gap-border, #eed29d); }
 
 .capstone-call-model strong.capstone-call-purpose { font-weight: 600; }
