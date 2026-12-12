@@ -91,78 +91,92 @@ async function readGraph(
   return graph;
 }
 
+function bezierMidpoint(path: string): { x: number; y: number } | null {
+  const m = /^M\s*([-0-9.]+)\s+([-0-9.]+)\s*C\s*([-0-9.]+)\s+([-0-9.]+)\s*,\s*([-0-9.]+)\s+([-0-9.]+)\s*,\s*([-0-9.]+)\s+([-0-9.]+)/.exec(path);
+  if (!m) return null;
+  const [, x0, y0, x1, y1, x2, y2, x3, y3] = m.map(Number);
+  return {
+    x: (x0 + 3 * x1 + 3 * x2 + x3) / 8,
+    y: (y0 + 3 * y1 + 3 * y2 + y3) / 8,
+  };
+}
+
 function nodeVisualTokens(item: PlacedNode, svgUid: string) {
   const n = item.node;
   const isMetric = n.dimension === "metric" || item.jumpStyle === "metric";
-  let fill = "#fffef9";
-  let stroke = "#c4d0c5";
+  let fill = "var(--mm-surface, #ffffff)";
+  let stroke = "var(--sg-line, #d5ded8)";
   let strokeWidth = 1.25;
   let filter = `url(#mm-shadow-card-${svgUid})`;
   let strokeDasharray: string | undefined;
-  let iconColor = "#285944";
-  let badgeFill = "#eaf1ec";
-  let badgeText = "#235542";
+  let iconColor = "var(--mm-emerald, #1f6b54)";
+  let badgeFill = "var(--mm-emerald-soft, #eaf4f0)";
+  let badgeText = "var(--mm-emerald-deep, #165240)";
   let accentBarColor: string | undefined;
 
   if (n.kind === "root") {
     fill = `url(#mm-grad-root-${svgUid})`;
-    stroke = "#3d6653";
+    stroke = "var(--mm-emerald, #1f6b54)";
     strokeWidth = 1.4;
     filter = `url(#mm-shadow-root-${svgUid})`;
-    iconColor = "#b4dec4";
-    badgeFill = "rgba(255,254,249,0.16)";
-    badgeText = "#ddf0e3";
+    iconColor = "var(--sg-brand-pulse, #6ad7c3)";
+    badgeFill = "rgba(255,255,255,0.16)";
+    badgeText = "#e4f4ee";
   } else if (n.kind === "hub") {
-    fill = "#fffef9";
-    stroke = isMetric ? "#345678" : "#284d3d";
+    fill = "var(--mm-surface, #ffffff)";
+    stroke = isMetric ? "var(--mm-slate, #254b94)" : "var(--mm-emerald, #1f6b54)";
     strokeWidth = item.isFocused ? 2 : 1.5;
-    iconColor = isMetric ? "#345678" : "#284d3d";
-    badgeFill = isMetric ? "#e7eff7" : "#e8f1eb";
-    badgeText = isMetric ? "#2a4d70" : "#235542";
+    iconColor = isMetric ? "var(--mm-slate, #254b94)" : "var(--mm-emerald, #1f6b54)";
+    badgeFill = isMetric ? "var(--mm-slate-soft, #edf2fd)" : "var(--mm-emerald-soft, #eaf4f0)";
+    badgeText = isMetric ? "var(--mm-slate, #254b94)" : "var(--mm-emerald-deep, #165240)";
     accentBarColor = iconColor;
   } else if (n.kind === "object_type") {
-    fill = item.isFocused ? "#fffef9" : "#f4f8f2";
-    stroke = item.isFocused ? "#245b47" : "#b5c6b9";
+    fill = item.isFocused ? "var(--mm-surface, #ffffff)" : "var(--sg-bg-subtle, #f3f5f1)";
+    stroke = item.isFocused ? "var(--mm-emerald, #1f6b54)" : "var(--sg-line, #d5ded8)";
     strokeWidth = item.isFocused ? 2 : 1.25;
     const hasConfirmed = (n.confirmedCount ?? 0) > 0;
     const hasCandidatesOnly = !hasConfirmed && (n.candidateCount ?? 0) > 0;
-    badgeFill = hasConfirmed ? "#e6f0e9" : hasCandidatesOnly ? "#f5efe2" : "#f1eee4";
-    badgeText = hasConfirmed ? "#235542" : "#735c31";
+    badgeFill = hasConfirmed ? "var(--mm-emerald-soft, #eaf4f0)" : hasCandidatesOnly ? "var(--mm-brass-soft, #fef4e2)" : "var(--mm-paper, #f3f5f1)";
+    badgeText = hasConfirmed ? "var(--mm-emerald-deep, #165240)" : "var(--mm-brass, #94560a)";
+    accentBarColor = hasCandidatesOnly ? "var(--mm-brass, #94560a)" : "var(--mm-emerald, #1f6b54)";
   } else if (
     n.kind === "metric_group" ||
     n.kind === "metric_unit_group" ||
     n.kind === "metric"
   ) {
-    fill = item.isFocused ? "#fffef9" : "#f4f8fc";
-    stroke = item.isFocused ? "#345678" : "#bacae0";
+    fill = item.isFocused ? "var(--mm-surface, #ffffff)" : "var(--mm-slate-soft, #edf2fd)";
+    stroke = item.isFocused ? "var(--mm-slate, #254b94)" : "var(--sg-knowledge-border, #c4d5f7)";
     strokeWidth = item.isFocused ? 2 : 1.25;
-    iconColor = "#345678";
-    badgeFill = "#e2ebf6";
-    badgeText = "#284c70";
+    iconColor = "var(--mm-slate, #254b94)";
+    badgeFill = "var(--mm-slate-soft, #edf2fd)";
+    badgeText = "var(--mm-slate, #254b94)";
+    accentBarColor = "var(--mm-slate, #254b94)";
   } else if (n.kind === "session_group") {
-    fill = item.isFocused ? "#fffef9" : "#f3f7f4";
-    stroke = item.isFocused ? "#245b47" : "#9db8a7";
+    fill = item.isFocused ? "var(--mm-surface, #ffffff)" : "var(--sg-bg-subtle, #f3f5f1)";
+    stroke = item.isFocused ? "var(--mm-emerald, #1f6b54)" : "var(--sg-accent-border, #b8d6c9)";
     strokeWidth = item.isFocused ? 2 : 1.3;
-    iconColor = "#245b47";
-    badgeFill = "#e3eee7";
-    badgeText = "#1d4939";
+    iconColor = "var(--mm-emerald, #1f6b54)";
+    badgeFill = "var(--mm-emerald-soft, #eaf4f0)";
+    badgeText = "var(--mm-emerald-deep, #165240)";
+    accentBarColor = "var(--mm-emerald-deep, #165240)";
   } else if (n.kind === "overflow") {
-    fill = "#f3f0e6";
-    stroke = "#b3a37f";
+    fill = "var(--mm-paper, #f3f5f1)";
+    stroke = "var(--sg-gap-border, #eed29d)";
     strokeWidth = 1.25;
     strokeDasharray = "4 3";
     filter = "none";
-    iconColor = "#7d6636";
+    iconColor = "var(--mm-brass, #94560a)";
   } else {
-    fill = "#fffef9";
+    fill = "var(--mm-surface, #ffffff)";
     stroke = item.isFocused
-      ? "#245b47"
+      ? "var(--mm-emerald, #1f6b54)"
       : item.isJump
-        ? "#9a712e"
-        : "#c5d2c7";
+        ? "var(--mm-brass, #94560a)"
+        : "var(--sg-line, #d5ded8)";
     strokeWidth = item.isFocused ? 2 : 1.25;
-    badgeFill = n.candidate || item.isJump ? "#f5efe2" : "#eef3ee";
-    badgeText = n.candidate || item.isJump ? "#735622" : "#355644";
+    badgeFill = n.candidate || item.isJump ? "var(--mm-brass-soft, #fef4e2)" : "var(--mm-emerald-soft, #eaf4f0)";
+    badgeText = n.candidate || item.isJump ? "var(--mm-brass, #94560a)" : "var(--mm-emerald-deep, #165240)";
+    accentBarColor = n.candidate || item.isJump ? "var(--mm-brass, #94560a)" : "var(--mm-emerald, #1f6b54)";
   }
 
   if (item.isFocused) {
@@ -1493,26 +1507,30 @@ export default function GatewayMap({
                 {layout.hierarchyEdges.map((e) => {
                   const isMetric = e.dimension === "metric";
                   const onPath = pathEdgePairs.has(`${e.source}->${e.target}`);
-                  let stroke = isMetric ? "#3a648c" : "#2f6851";
+                  let stroke = isMetric ? "#254b94" : "#1f6b54";
+                  let strokeClass = isMetric ? "mm-curve--slate" : "mm-curve--emerald";
                   let strokeWidth = 1.75;
                   let strokeOpacity = activePath && !onPath ? 0.25 : 0.9;
                   if (onPath) {
-                    stroke = "#b65a1a";
+                    stroke = "#94560a";
+                    strokeClass = "mm-curve--brass";
                     strokeWidth = 2.8;
                     strokeOpacity = 1;
                   } else if (e.onLineage) {
-                    stroke = isMetric ? "#2c5377" : "#245b47";
+                    stroke = isMetric ? "#254b94" : "#165240";
+                    strokeClass = isMetric ? "mm-curve--slate" : "mm-curve--emerald-deep";
                     strokeWidth = 2.35;
                     strokeOpacity = activePath ? 0.45 : 1;
                   } else if (!e.fromFocus) {
-                    stroke = isMetric ? "#9eb3c8" : "#aebfb4";
+                    stroke = isMetric ? "#c4d5f7" : "#d5ded8";
+                    strokeClass = isMetric ? "mm-curve--muted-slate" : "mm-curve--muted-emerald";
                     strokeWidth = 1.3;
-                    strokeOpacity = activePath ? 0.2 : 0.58;
+                    strokeOpacity = activePath ? 0.2 : 0.72;
                   }
                   return (
                     <path
                       key={`${e.source}:${e.target}`}
-                      className={`mm-curve${onPath ? " is-path-edge" : ""}`}
+                      className={`mm-curve ${strokeClass}${onPath ? " is-path-edge" : ""}`}
                       d={e.path}
                       stroke={stroke}
                       strokeWidth={strokeWidth}
@@ -1526,10 +1544,13 @@ export default function GatewayMap({
                     layout.placedMap.get(e.target)?.targetId ?? e.target;
                   const onPath = pathEdgePairs.has(`${e.source}->${targetNodeId}`);
                   const color = onPath
-                    ? "#b65a1a"
+                    ? "var(--mm-brass, #94560a)"
                     : e.style === "metric"
-                      ? "#3b6794"
-                      : "#9a712e";
+                      ? "var(--mm-slate, #254b94)"
+                      : "var(--mm-brass, #94560a)";
+                  const mid = e.relation ? bezierMidpoint(e.path) : null;
+                  const pillText = e.relation ? e.relation.slice(0, 12) : "";
+                  const pillW = pillText ? Math.max(36, pillText.length * 8 + 12) : 0;
                   return (
                     <g key={e.target}>
                       <path
@@ -1544,10 +1565,29 @@ export default function GatewayMap({
                           cx={e.toX}
                           cy={e.toY}
                           r={2.8}
-                          fill="#fffef9"
+                          fill="var(--mm-surface, #ffffff)"
                           stroke={color}
                           strokeWidth={1.4}
                         />
+                      )}
+                      {mid && pillText && (
+                        <g
+                          className="mm-edge-pill"
+                          pointerEvents="none"
+                          transform={`translate(${mid.x.toFixed(1)} ${mid.y.toFixed(1)})`}
+                        >
+                          <rect
+                            className="mm-edge-pill-bg"
+                            x={-pillW / 2}
+                            y={-8}
+                            width={pillW}
+                            height={16}
+                            rx={8}
+                          />
+                          <text className="mm-edge-pill-text" x={0} y={0.5}>
+                            {pillText}
+                          </text>
+                        </g>
                       )}
                     </g>
                   );
@@ -1576,8 +1616,8 @@ export default function GatewayMap({
                       ? `关联跳转 ${p.node.label}`
                       : p.node.label;
                   const jumpBadgeX = -Math.min(28, p.w * 0.16);
-                  const gateStroke = tokens.isMetric ? "#345678" : "#245b47";
-                  const gateFill = p.expanded ? "#fffef9" : gateStroke;
+                  const gateStroke = tokens.isMetric ? "var(--mm-slate, #254b94)" : "var(--mm-emerald, #1f6b54)";
+                  const gateFill = p.expanded ? "var(--mm-surface, #ffffff)" : gateStroke;
                   const inCurrentSession = Boolean(
                     baseIndex.nodeSessions.get(clickTargetId)?.includes(thread),
                   );
@@ -1687,6 +1727,7 @@ export default function GatewayMap({
 
                       {tokens.accentBarColor && (
                         <rect
+                          className="mm-node-accent-bar"
                           x={-halfW + 1.5}
                           y={-halfH + 6}
                           width={3.5}
@@ -1703,8 +1744,8 @@ export default function GatewayMap({
                           r={3.5}
                           fill={
                             index.gatewayInfo.available === false
-                              ? "#e07b67"
-                              : "#63d198"
+                              ? "var(--sg-blocked-fg, #b0312b)"
+                              : "var(--sg-brand-pulse, #6ad7c3)"
                           }
                         />
                       )}
@@ -1752,13 +1793,13 @@ export default function GatewayMap({
                           cx={-halfW}
                           cy={0}
                           r={3.2}
-                          fill="#fffef9"
+                          fill="var(--mm-surface, #ffffff)"
                           stroke={
                             p.onLineage
                               ? tokens.isMetric
-                                ? "#345678"
-                                : "#245b47"
-                              : "#8aa093"
+                                ? "var(--mm-slate, #254b94)"
+                                : "var(--mm-emerald, #1f6b54)"
+                              : "var(--sg-line, #d5ded8)"
                           }
                           strokeWidth={1.5}
                         />
@@ -1819,15 +1860,15 @@ export default function GatewayMap({
                             width={30}
                             height={13}
                             rx={6.5}
-                            fill={p.isFocused ? "#9a712e" : "#f4eee0"}
-                            stroke="#9a712e"
+                            fill={p.isFocused ? "var(--mm-brass, #94560a)" : "var(--mm-brass-soft, #fef4e2)"}
+                            stroke="var(--mm-brass, #94560a)"
                             strokeWidth={1}
                           />
                           <text
                             className="mm-jump-badge"
                             x={jumpBadgeX}
                             y={halfH + 0.5}
-                            fill={p.isFocused ? "#fffef9" : "#735521"}
+                            fill={p.isFocused ? "var(--sg-on-accent, #ffffff)" : "var(--mm-brass, #94560a)"}
                           >
                             ⇢ {p.jumpCount}
                           </text>

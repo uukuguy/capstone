@@ -16,10 +16,10 @@
 
 | 包 | 状态与分支 | 范围与验收边界 |
 |---|---|---|
-| Wave A：SGAI Token 底座、品牌同源与五态语义 | 进行中 · `feat/sgai-ui-copilot-wave-ab` | 新增 `sgai-tokens.css`（`--sg-*` 与 `[data-theme="dark"]`、五态 `.sg-badge--*`）；升级 `favicon.svg` 与共享 `KeystoneMark`；将 `--enterprise-*` / `--wb-*` / `--mm-*` 映射至 `--sg-*`。 |
-| Wave B：统一副驾深度视觉与交互升级 | 进行中 · `feat/sgai-ui-copilot-wave-ab` | 合并双层头栏、新增 `清空` 重置与上下文恢复、Enter 发送、默认收起调试区、场景卡片与五态回执徽章、左缘调宽、顶栏唤起与近场选区浮层、中等屏浮层与外部点击收起。 |
-| Wave C：壳层对齐与全局 `⌘K` 增强 | 待排期（queued） | 深岩青 `--sg-rail-bg` 双态侧栏（`220px ↔ 56px`）、统一 `56px` 毛玻璃顶栏、`⌘K` 完整 ARIA 语义与副驾/布局命令。 |
-| Wave D：数据导图 SVG Token 化与遗留样式收口 | 待排期（queued） | `GatewayMap.tsx` SVG 硬编码色值迁移至 `--sg-*`、焦点实体色带与连线中点胶囊、检查点/调试/认证样式与极小字号治理。 |
+| Wave A：SGAI Token 底座、品牌同源与五态语义 | 已完成（本地全量验证通过）· `feat/sgai-ui-copilot-wave-ab` | 新增 `sgai-tokens.css`（`--sg-*` 与 `[data-theme="dark"]`、五态 `.sg-badge--*`）；升级 `favicon.svg` 与共享 `KeystoneMark`；将 `--enterprise-*` / `--wb-*` / `--mm-*` 映射至 `--sg-*`。 |
+| Wave B：统一副驾深度视觉与交互升级 | 已完成（本地全量验证通过）· `feat/sgai-ui-copilot-wave-ab` | 合并双层头栏、新增 `清空` 重置与上下文恢复、Enter 发送、默认收起调试区、场景卡片与五态回执徽章、左缘调宽、顶栏唤起与近场选区浮层、中等屏浮层与外部点击收起。 |
+| Wave C：壳层对齐与全局 `⌘K` 增强 | 已完成（本地全量验证通过）· `feat/sgai-ui-copilot-wave-ab` | 深岩青 `--sg-rail-bg` 双态侧栏（`220px ↔ 56px`）、统一 `56px` 毛玻璃顶栏、可选兄弟系统入口插槽、`⌘K` `role="option"` 无障碍与副驾/紧凑栏命令。 |
+| Wave D：数据导图 SVG Token 化与遗留样式收口 | 已完成（本地全量验证通过）· `feat/sgai-ui-copilot-wave-ab` | `GatewayMap.tsx` SVG 硬编码色值迁移至 `--sg-*`、焦点实体色带与连线中点胶囊、检查点/调试/认证样式与极小字号治理。 |
 
 **C4 补充验证通过**　[PR #666](https://github.com/uukuguy/capstone/pull/666) 合入 `271a135a`。即使模型回复缺少有效操作，用户也可在侧栏选择线路、定位、恢复，无需重新提问。165 项本地回归、macOS App 1943 项及构建 6m15s 通过。已在 5174 复核两条路径。
 

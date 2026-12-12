@@ -1591,12 +1591,33 @@
   margin-left: auto;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #eceee6;
-  border: 1px solid #d4d9cc;
-  color: #5a655e;
+  background: var(--mm-paper, #f3f5f1);
+  border: 1px solid var(--mm-line, #d5ded8);
+  color: var(--mm-muted, #55665e);
   font-size: 10.5px;
   font-weight: 500;
 }
+
+.gateway-map .mm-edge-pill-bg {
+  fill: var(--mm-surface, #ffffff);
+  stroke: var(--mm-line, #d5ded8);
+  stroke-width: 1;
+}
+
+.gateway-map .mm-edge-pill-text {
+  fill: var(--mm-muted, #55665e);
+  font-size: 10px;
+  font-weight: 500;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.gateway-map .mm-curve--emerald { stroke: var(--mm-emerald, #1f6b54); }
+.gateway-map .mm-curve--emerald-deep { stroke: var(--mm-emerald-deep, #165240); }
+.gateway-map .mm-curve--slate { stroke: var(--mm-slate, #254b94); }
+.gateway-map .mm-curve--brass { stroke: var(--mm-brass, #94560a); }
+.gateway-map .mm-curve--muted-emerald { stroke: var(--sg-line, #d5ded8); }
+.gateway-map .mm-curve--muted-slate { stroke: var(--sg-knowledge-border, #c4d5f7); }
 
 @media (prefers-reduced-motion: reduce) {
   .gateway-map * {

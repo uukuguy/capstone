@@ -58,64 +58,50 @@
 
 .alignment-mode-toggle[aria-pressed='true'],
 .alignment-mode-toggle.is-active {
-  background: linear-gradient(180deg, #eaf8f1 0%, #dbf2e7 100%);
-  border-color: #16856f;
-  color: #0f4c3d;
+  background: var(--sg-accent-soft, #eaf4f0);
+  border-color: var(--sg-accent, #1f6b54);
+  color: var(--sg-accent-hover, #165240);
   font-weight: 600;
-  box-shadow:
-    0 0 0 1px rgba(22, 133, 111, 0.16),
-    0 0 12px rgba(16, 185, 129, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px var(--sg-accent-border, #b8d6c9);
 }
 
 .alignment-mode-toggle[aria-pressed='true']:hover:not(:disabled),
 .alignment-mode-toggle.is-active:hover:not(:disabled) {
-  background: linear-gradient(180deg, #e2f6ec 0%, #d2efe1 100%);
-  border-color: #0f7661;
-  color: #0c4033;
-  box-shadow:
-    0 0 0 1px rgba(15, 118, 97, 0.22),
-    0 0 15px rgba(16, 185, 129, 0.36),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  background: var(--sg-verified-bg, #e7f6f0);
+  border-color: var(--sg-accent-hover, #165240);
+  color: var(--sg-ink-strong, #13231d);
+  box-shadow: 0 0 0 2px var(--sg-focus-ring, rgba(31, 107, 84, 0.24));
 }
 
 .alignment-mode-toggle[aria-pressed='true'] .alignment-mode-toggle-icon-wrap,
 .alignment-mode-toggle.is-active .alignment-mode-toggle-icon-wrap {
-  background: radial-gradient(circle, rgba(16, 185, 129, 0.28) 0%, rgba(16, 185, 129, 0.08) 58%, transparent 76%);
+  background: var(--sg-verified-bg, #e7f6f0);
 }
 
 .alignment-mode-toggle[aria-pressed='true'] .alignment-mode-toggle-icon,
 .alignment-mode-toggle.is-active .alignment-mode-toggle-icon {
-  color: #0d9473;
+  color: var(--sg-accent, #1f6b54);
   opacity: 1;
-  filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.65));
-  transform: scale(1.08);
 }
 
 .alignment-mode-toggle-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #10b981;
-  box-shadow:
-    0 0 0 2px rgba(16, 185, 129, 0.22),
-    0 0 8px rgba(16, 185, 129, 0.9);
+  background: var(--sg-brand-pulse, #6ad7c3);
+  box-shadow: 0 0 0 2px rgba(106, 215, 195, 0.28);
   animation: alignment-toggle-pulse 2.4s ease-in-out infinite;
 }
 
 @keyframes alignment-toggle-pulse {
   0%,
   100% {
-    opacity: 0.88;
-    box-shadow:
-      0 0 0 2px rgba(16, 185, 129, 0.2),
-      0 0 7px rgba(16, 185, 129, 0.82);
+    opacity: 0.85;
+    box-shadow: 0 0 0 2px rgba(106, 215, 195, 0.22);
   }
   50% {
     opacity: 1;
-    box-shadow:
-      0 0 0 3px rgba(16, 185, 129, 0.32),
-      0 0 10px rgba(16, 185, 129, 1);
+    box-shadow: 0 0 0 3px rgba(106, 215, 195, 0.36);
   }
 }
 
@@ -140,8 +126,9 @@
 .alignment-card input:focus-visible,
 .alignment-reply-chip button:focus-visible,
 .ctx-alignment-card-delete:focus-visible {
-  outline: 2px solid var(--enterprise-accent, #284d3d);
+  outline: 2px solid var(--sg-focus, #1f6b54);
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--sg-focus-ring, rgba(31, 107, 84, 0.24));
 }
 
 @media (pointer: coarse), (max-width: 820px) {
@@ -207,13 +194,13 @@
 /* Editorial Checkpoint Card */
 .alignment-card {
   margin: 10px 0 4px;
-  border: 1px solid var(--enterprise-line, #d8dcd1);
-  border-inline-start: 3px solid var(--enterprise-accent, #284d3d);
-  border-radius: 12px;
-  background: var(--enterprise-surface, #fffef9);
-  color: #1c2923;
+  border: 1px solid var(--sg-line, #d5ded8);
+  border-inline-start: 3px solid var(--sg-accent, #1f6b54);
+  border-radius: var(--sg-radius-card, 10px);
+  background: var(--sg-bg-surface, #ffffff);
+  color: var(--sg-ink, #1f332b);
   padding: 15px 17px;
-  box-shadow: 0 1px 3px rgba(28, 41, 35, 0.04);
+  box-shadow: 0 1px 3px rgba(16, 30, 38, 0.05);
   font-family: inherit;
 }
 
@@ -247,9 +234,9 @@
   align-items: center;
   padding: 2px 9px;
   border-radius: 999px;
-  background: #f1efe6;
-  border: 1px solid #e1dccb;
-  color: #4f5952;
+  background: var(--sg-gap-bg, #fef4e2);
+  border: 1px solid var(--sg-gap-border, #eed29d);
+  color: var(--sg-gap-fg, #94560a);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -760,9 +747,9 @@
 }
 
 .ctx-alignment-card-delete:hover:not(:disabled) {
-  color: #8f2d24;
-  background: #f9ecea;
-  border-color: #e9c7c2;
+  color: var(--sg-blocked-fg, #b0312b);
+  background: var(--sg-blocked-bg, #fdeceb);
+  border-color: var(--sg-blocked-border, #f0b8b5);
 }
 
 @media (max-width: 640px) {
