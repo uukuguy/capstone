@@ -1,11 +1,11 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 CST. 评审改进 PR #651 至 #654 已合入。local-dev 运行 c096cd8e。其他部署未变。
+> Updated: 2026-12-12 CST. 已划分两个独立项目的职责。[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)由 Capstone 提供，接收方自行决定接入和验收。
 
 [实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md) · [统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) · [部署](VERSION-CONTROL.md)
 
 - 真实会话交付、断流续读、组件选步、网关观察、严格拒绝及版本化资源回读均已核对。历史抽蓄缺口和负荷统计口径保留在记录中。
-- 外部应用实际落地使用[后端接口](../guides/reviewed-retrieval.md)。试点可从系统自行保存的实际复核操作统计用时，无需用户整理任务链。禁止由技术样本推断节时或人工签认。
+- Capstone 只维护通用组件、[后端接口](../guides/reviewed-retrieval.md)和提供方测试。业务副驾、案卷、配方、业务确认、部署及效果评估归接收方。本项目不进入兄弟仓库，不访问其服务。
 
 ## 12 月 11 日交付
 
@@ -20,7 +20,7 @@
 
 ## 下一步
 
-1. 延续已有计划，在独立的 `capstone-supervision` 仓库确认当前 Capstone 依赖版本，对照 `../capstone-supervision/docs/handoffs/capstone-platform-capabilities-integration-guide.md` 从 Phase A 核对底座升级和快轨接入。
+1. 当前没有跨项目接入任务。Capstone 后续围绕会话恢复、授权执行、证据与资源版本、契约兼容性演进。接到外部需求时，以对方提供的脱敏契约样例在本仓库复现。
 2. 若下一轮处理内网错误提示，先回读 `dky3` 三条泳道的版本和就绪状态，再确定修复部署范围。验证时用失败记录核对工具行原因及请求号。
 
 ## 恢复要点

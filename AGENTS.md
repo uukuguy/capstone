@@ -39,6 +39,21 @@ semantics out of the Kernel. Do not couple one Domain Pack to another's state.
 Cross-domain model references require an explicit application grant and typed
 handoff; a public compatibility projection belongs to its application.
 
+### Independent application projects
+
+Capstone and `capstone-supervision` are independent sibling projects. Coordinate
+through [versioned contracts and handoff records](docs/handoffs/2026-12-12-capstone-supervision-contract-handoff.md).
+Keep work in this repository. Do not inspect or change the sibling repository,
+query its services, or run its application tests from a Capstone task. Use
+Capstone-owned fixtures, services and sanitized contract examples. Record
+missing consumer requirements in a handoff for the consumer to evaluate.
+
+Capstone owns generic execution, APIs, optional client components and provider
+contract tests. The consuming project owns its Copilot experience, case and
+recipe workflows, business decisions, integration, deployment and acceptance.
+Do not schedule consumer work in Capstone or claim consumer acceptance from
+provider tests.
+
 ## Development and Release Architecture
 
 Capstone has three execution lanes: local Compose plus Vite for high-frequency

@@ -2,6 +2,8 @@
 
 适用范围为受信任的应用后端。应用负责登录态、工作空间、业务口径、签认和历史回执。模型及浏览器只能提交待审选择，不能提供授权结果、历史回执、已核实数值或执行回调。下面的接口不新增公开 HTTP 路由，也不改变专业答案的保证级别。
 
+与 capstone-supervision 的协作范围见[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)。本指南说明提供方接口，具体页面、业务权限和方法发布由采用方负责。
+
 ## 从会话形成方法
 
 1. 在已授权的 Thread 里选择一次已结束的 Attempt。通过 `GET /api/v1/threads/{thread_id}/gateway-calls?attempt_id=...` 展示候选。按返回的游标续读。保存选中的调用 ID、可变顶层参数、必需列和前置步骤。只选择可重复读取的业务操作。
