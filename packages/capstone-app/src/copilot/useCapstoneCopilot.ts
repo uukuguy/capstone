@@ -5,10 +5,13 @@ import type {
   CapstoneAppContext,
   CapstoneCopilotClientConfig,
   CopilotMessage,
+  CopilotEventDetail,
+  CopilotHostListener,
   VerifiedGatewayCallTrace,
 } from './types'
 
 export interface UseCapstoneCopilotOptions {
+  onHostEvent?: CopilotHostListener
   threadId: string | null
   clientConfig?: CapstoneCopilotClientConfig
   appContext?: CapstoneAppContext | null
@@ -41,6 +44,21 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
   const epochRef = useRef(0)
   const streamAbortRef = useRef<AbortController | null>(null)
   const resolvingRef = useRef(new Set<string>())
+  const listener = useRef(options.onHostEvent)
+  useEffect(() => { listener.current = options.onHostEvent }, [options.onHostEvent])
+  const workTargetId = clientConfig?.workTargetId
+  const notify = useCallback((detail: CopilotEventDetail) => {
+    if (!threadId || !listener.current) return
+    // Host observers cannot veto a command or interrupt an accepted stream.
+    const reportFailure = () => console.warn('Copilot host notification failed', detail.type)
+    try {
+      void Promise.resolve(listener.current({
+        schema: 'capstone-copilot-event/1', threadId, workTargetId, ...detail,
+      })).catch(reportFailure)
+    } catch {
+      reportFailure()
+    }
+  }, [threadId, workTargetId])
 
   const refreshThreadState = useCallback(async () => {
     if (!threadId) {
@@ -98,11 +116,13 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
     void client.readConversation(threadId, historyController.signal).then(async history => {
       if (epochRef.current !== historyEpoch || historyController.signal.aborted) return
       setMessages(current => current.length ? current : history.messages)
+      notify({type:'history_loaded', messageCount:history.messages.length})
       if (!history.attemptId || streamAbortRef.current) return
       const attemptId = history.attemptId
       const answerId = `answer_${attemptId}`
       streamAbortRef.current = historyController
       setStreaming(true)
+      notify({type:'resumed', messageId:answerId, attemptId})
       try {
         const result = await client.followAttempt(threadId, history.cursor, attemptId, {
           signal: historyController.signal,
@@ -111,12 +131,20 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
               current.map(message => message.id === answerId ? {...message, content:message.content + delta} : message))
           },
         }, undefined, history.runId)
-        if (epochRef.current !== historyEpoch || historyController.signal.aborted) return
+        if (epochRef.current !== historyEpoch) return
+        if (historyController.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+        notify({type:'completed', messageId:answerId, attemptId})
         setMessages(current => current.map(message => message.id === answerId
           ? {...message, content:typeof result.answer === 'string' ? result.answer : message.content, status:'done'} : message))
         await refreshThreadState()
       } catch (error) {
-        if (historyController.signal.aborted || epochRef.current !== historyEpoch) return
+        if (epochRef.current !== historyEpoch) return
+        if (historyController.signal.aborted) {
+          notify({type:'detached', messageId:answerId})
+          setMessages(current => current.map(item => item.id === answerId ? {...item, status:'aborted'} : item))
+          return
+        }
+        notify({type:'failed', messageId:answerId})
         const message = error instanceof Error ? error.message : String(error)
         setError(message)
         setMessages(current => current.map(item => item.id === answerId ? {...item, status:'error', errorMessage:message} : item))
@@ -127,8 +155,10 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
         }
       }
     }).catch(error => {
-      if (!historyController.signal.aborted && epochRef.current === historyEpoch)
+      if (!historyController.signal.aborted && epochRef.current === historyEpoch) {
+        notify({type:'history_failed'})
         setError(error instanceof Error ? error.message : String(error))
+      }
     })
 
     return () => {
@@ -137,7 +167,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       streamAbortRef.current?.abort()
       streamAbortRef.current = null
     }
-  }, [threadId, refreshThreadState, client])
+  }, [threadId, refreshThreadState, client, notify])
 
   const sendMessage = useCallback(
     async (prompt: string, overrideWorkMode?: 'standard' | 'aligned') => {
@@ -145,13 +175,15 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       if (!threadId || !trimmed) {
         return
       }
-      streamAbortRef.current?.abort()
+      if (streamAbortRef.current) return
       const controller = new AbortController()
       streamAbortRef.current = controller
       const currentEpoch = epochRef.current
 
-      const userId = `u_${Date.now().toString(36)}`
-      const assistantId = `a_${Date.now().toString(36)}`
+      const turnId = crypto.randomUUID()
+      const userId = `u_${turnId}`
+      const assistantId = `a_${turnId}`
+      notify({type:'sending', messageId:assistantId})
       setMessages((prev) => [
         ...prev,
         { id: userId, role: 'user', content: trimmed, status: 'done' },
@@ -165,6 +197,10 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
           workMode: overrideWorkMode ?? workMode,
           appContext,
           signal: controller.signal,
+          onAccepted: (commandId, attemptId) => {
+            if (epochRef.current === currentEpoch && !controller.signal.aborted)
+              notify({type:'accepted', messageId:assistantId, commandId, attemptId})
+          },
           onDelta: (delta) => {
             if (epochRef.current !== currentEpoch) {
               return
@@ -194,6 +230,8 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
         if (epochRef.current !== currentEpoch) {
           return
         }
+        if (controller.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+        notify({type:'completed', messageId:assistantId, attemptId:result.attempt_id})
         const finalText = typeof result.answer === 'string' ? result.answer : undefined
         setMessages((prev) =>
           prev.map((msg) =>
@@ -206,13 +244,13 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
               : msg,
           ),
         )
-        setStreaming(false)
-        await refreshThreadState()
+        void refreshThreadState()
       } catch (err) {
         if (epochRef.current !== currentEpoch) {
           return
         }
-        const aborted = err instanceof DOMException && err.name === 'AbortError'
+        const aborted = controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')
+        notify({type:aborted ? 'detached' : 'failed', messageId:assistantId})
         const messageText = err instanceof Error ? err.message : String(err)
         if (!aborted) {
           setError(messageText)
@@ -224,10 +262,14 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
               : msg,
           ),
         )
-        setStreaming(false)
+      } finally {
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null
+          setStreaming(false)
+        }
       }
     },
-    [threadId, client, workMode, appContext, refreshThreadState],
+    [threadId, client, workMode, appContext, refreshThreadState, notify],
   )
 
   const handleResolveProposal = useCallback(

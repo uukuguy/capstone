@@ -1,15 +1,32 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useCapstoneCopilot } from './useCapstoneCopilot'
 import type {
   CapstoneActionProposal,
   CapstoneAppContext,
   CapstoneCopilotClientConfig,
   CopilotQuickAction,
+  CopilotMessage,
+  CopilotHostListener,
   VerifiedGatewayCallTrace,
 } from './types'
 import './CapstoneCopilotPanel.css'
 
+export interface CopilotLabels {
+  send: string
+  stop: string
+  apply: string
+  dismiss: string
+  attempt: string
+  selectAttempt: string
+}
+
 export interface CapstoneCopilotPanelProps {
+  className?: string
+  labels?: Partial<CopilotLabels>
+  headerActions?: ReactNode
+  emptyState?: ReactNode
+  renderMessageContent?: (message: Readonly<CopilotMessage>) => ReactNode
+  onHostEvent?: CopilotHostListener
   threadId: string | null
   title?: string
   placeholder?: string
@@ -24,6 +41,7 @@ export interface CapstoneCopilotPanelProps {
 }
 
 export function CapstoneCopilotPanel({
+  className, labels, headerActions, emptyState, renderMessageContent, onHostEvent,
   threadId,
   title = 'Capstone Copilot',
   placeholder = 'Ask Copilot to inspect data or prepare a structured proposal...',
@@ -37,6 +55,8 @@ export function CapstoneCopilotPanel({
   distillLabel = 'Solidify Verified Calls',
 }: CapstoneCopilotPanelProps) {
   const [draft, setDraft] = useState('')
+  const input = useRef<HTMLTextAreaElement>(null)
+  const [draftMode, setDraftMode] = useState<CopilotQuickAction['workMode']>()
   const [attemptId, setAttemptId] = useState('')
   const [selectedCalls, setSelectedCalls] = useState<VerifiedGatewayCallTrace[]>([])
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -54,6 +74,7 @@ export function CapstoneCopilotPanel({
     dismissProposal,
     loadAttemptCalls,
   } = useCapstoneCopilot({
+    onHostEvent,
     threadId,
     clientConfig,
     appContext,
@@ -67,6 +88,7 @@ export function CapstoneCopilotPanel({
   useEffect(() => {
     traceEpoch.current += 1
     setDraft('')
+    setDraftMode(undefined)
     setAttemptId('')
     setSelectedCalls([])
     setSelectedIds([])
@@ -80,16 +102,18 @@ export function CapstoneCopilotPanel({
     }
     const text = draft
     setDraft('')
-    void sendMessage(text)
+    setDraftMode(undefined)
+    void sendMessage(text, draftMode)
   }
 
   return (
-    <aside className="capstone-copilot" aria-label={title}>
+    <aside className={['capstone-copilot', className].filter(Boolean).join(' ')} aria-label={title}>
       <div className="capstone-copilot__header">
         <span className="capstone-copilot__title">{title}</span>
+        {headerActions}
         {streaming && (
           <button type="button" className="capstone-copilot__btn" onClick={abort}>
-            Stop
+            {labels?.stop ?? 'Stop'}
           </button>
         )}
       </div>
@@ -102,7 +126,12 @@ export function CapstoneCopilotPanel({
               type="button"
               className="capstone-copilot__quick-btn"
               disabled={!threadId || streaming}
-              onClick={() => void sendMessage(action.prompt, action.workMode)}
+              onClick={() => {
+                if (action.behavior !== 'draft') return void sendMessage(action.prompt, action.workMode)
+                setDraft(action.prompt)
+                setDraftMode(action.workMode)
+                input.current?.focus()
+              }}
             >
               {action.label}
             </button>
@@ -111,9 +140,10 @@ export function CapstoneCopilotPanel({
       )}
 
       <div className="capstone-copilot__messages" role="log" aria-live="polite">
+        {!messages.length && !pendingProposals.length && !error && emptyState}
         {messages.map((msg) => (
           <div key={msg.id} className={`capstone-copilot__msg capstone-copilot__msg--${msg.role}`}>
-            <div>{msg.content || (msg.status === 'streaming' ? '...' : '')}</div>
+            <div>{renderMessageContent ? renderMessageContent(msg) : msg.content || (msg.status === 'streaming' ? '...' : '')}</div>
             {msg.errorMessage && <div role="alert">{msg.errorMessage}</div>}
           </div>
         ))}
@@ -128,7 +158,7 @@ export function CapstoneCopilotPanel({
                 className="capstone-copilot__btn capstone-copilot__btn--primary"
                 onClick={() => void applyProposal(proposal)}
               >
-                Apply
+                {labels?.apply ?? 'Apply'}
               </button>
               <button
                 type="button"
@@ -136,7 +166,7 @@ export function CapstoneCopilotPanel({
                 disabled={proposal.status === 'applying'}
                 onClick={() => void dismissProposal(proposal)}
               >
-                Dismiss
+                {labels?.dismiss ?? 'Dismiss'}
               </button>
             </div>
           </div>
@@ -152,7 +182,7 @@ export function CapstoneCopilotPanel({
 
       {verifiedGatewayCalls.length > 0 && onDistill && (
         <div className="capstone-copilot__distill">
-          <label>Attempt
+          <label>{labels?.attempt ?? 'Attempt'}
             <select value={attemptId} onChange={(event) => {
               const id = event.target.value
               const epoch = ++traceEpoch.current
@@ -163,7 +193,7 @@ export function CapstoneCopilotPanel({
                 if (traceEpoch.current === epoch) setTraceError(error instanceof Error ? error.message : String(error))
               })
             }}>
-              <option value="">Select an attempt</option>
+              <option value="">{labels?.selectAttempt ?? 'Select an attempt'}</option>
               {attemptIds.map(id => <option key={id} value={id}>{id}</option>)}
             </select>
           </label>
@@ -181,19 +211,24 @@ export function CapstoneCopilotPanel({
       )}
       <form className="capstone-copilot__composer" onSubmit={handleSubmit}>
         <textarea
+          ref={input}
+          aria-label={placeholder}
           className="capstone-copilot__input"
           rows={2}
           value={draft}
           disabled={!threadId}
           placeholder={placeholder}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            if (!e.target.value.trim()) setDraftMode(undefined)
+          }}
         />
         <button
           type="submit"
           className="capstone-copilot__btn capstone-copilot__btn--primary"
           disabled={!threadId || streaming || !draft.trim()}
         >
-          Send
+          {labels?.send ?? 'Send'}
         </button>
       </form>
     </aside>

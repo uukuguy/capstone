@@ -97,6 +97,7 @@ describe('CapstoneCopilotPanel', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
   it('resumes the current attempt from the saved cursor without repeating its prior text', async () => {
+    const host = vi.fn()
     const event = (seq: number, event_type: string, payload: object) => ({event_id:`evt_${seq}`,event_seq:seq,event_type,event_version:1,thread_id:'thr_case_1',run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',payload})
     const streamUrls: string[] = []
     const fetcher = vi.fn(async (input: RequestInfo | URL) => {
@@ -118,8 +119,10 @@ describe('CapstoneCopilotPanel', () => {
       }, {headers})
       return Response.json({schema:'capstone-thread-snapshot/2',thread_id:'thr_case_1',run:{run_id:'run_one',state:'open'},active_model_context:null,active_grid_page_id:null,current_attempt:{turn_id:'turn_one',attempt_id:'attempt_one',phase:'running',target_model_context_id:null,runtime_mode:'capstone',work_id:null},last_event_seq:2,base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}, {headers})
     })
-    render(<CapstoneCopilotPanel threadId="thr_case_1" clientConfig={{fetchImpl:fetcher as typeof fetch}} />)
+    render(<CapstoneCopilotPanel threadId="thr_case_1" onHostEvent={host} clientConfig={{fetchImpl:fetcher as typeof fetch}} />)
     expect(await screen.findByText('past next')).toBeTruthy()
+    expect(host.mock.calls.map(([event]) => event.type)).toEqual(['history_loaded','resumed','completed'])
+    expect(host.mock.calls[2][0]).toMatchObject({attemptId:'attempt_one',threadId:'thr_case_1'})
     expect(streamUrls).toHaveLength(2)
     expect(streamUrls.every(url => url.includes('after=2'))).toBe(true)
   })
@@ -215,7 +218,41 @@ describe('CapstoneCopilotPanel', () => {
     expect((screen.getByText('Solidify Verified Calls') as HTMLButtonElement).disabled).toBe(true)
     expect(onDistill).not.toHaveBeenCalled()
   })
+  it('customizes the panel and lets the host prepare a draft without sending it', async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) =>
+      Response.json(String(input).endsWith('/thr_host')
+        ? {schema:'capstone-thread-snapshot/2',thread_id:'thr_host',run:{run_id:'run_one',state:'open'},
+          active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:0,
+          base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}
+        : {items:[]}, {headers:{'Capstone-Thread-Version':'2'}}))
+    const host = vi.fn()
+    const close = vi.fn()
+    const props = {threadId:'thr_host',clientConfig:{fetchImpl},className:'host-theme',
+      headerActions:<button onClick={close}>收起</button>,emptyState:<p>选择一个对象</p>,
+      labels:{send:'发送'},quickActions:[{id:'draft',label:'起草',prompt:'检查所选对象',behavior:'draft' as const}]}
+    const page = render(<CapstoneCopilotPanel {...props} onHostEvent={host}/>)
+    await waitFor(() => expect(host).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('complementary').classList.contains('host-theme')).toBe(true)
+    expect(screen.getByText('选择一个对象')).toBeTruthy()
+    fireEvent.click(screen.getByText('收起'))
+    expect(close).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByText('起草'))
+    expect(document.activeElement).toBe(screen.getByRole('textbox'))
+    expect(screen.getByDisplayValue('检查所选对象')).toBeTruthy()
+    expect(screen.getByText('发送')).toBeTruthy()
+    page.rerender(<CapstoneCopilotPanel {...props} onHostEvent={vi.fn()}/>)
+    expect(fetchImpl.mock.calls.every(([url]) => !String(url).includes('/commands'))).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    page.rerender(<CapstoneCopilotPanel {...props} threadId={null}/>)
+    expect(screen.queryByDisplayValue('检查所选对象')).toBeNull()
+  })
+
   it('submits app_context + work_mode, resolves proposals, and triggers distill callback', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = vi.fn(event => {
+      if (event.type === 'sending') throw new Error('observer failed')
+      if (event.type === 'accepted') return Promise.reject(new Error('async observer failed'))
+    })
     const commandBodies: string[] = []
     let lost = true
     let acceptedCommand = ''
@@ -274,6 +311,8 @@ describe('CapstoneCopilotPanel', () => {
         threadId="thr_case_1"
         clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: (async (...args: Parameters<typeof fetch>) => { const response = await fetchMock(...args); response.headers.set("Capstone-Thread-Version", "2"); return response }) as typeof fetch }}
         appContext={{ source: 'host-workbench', summary: 'Case 1 active', data: { active_id: 'case-1' } }}
+        onHostEvent={host}
+        renderMessageContent={message => <strong data-testid={message.role}>{message.content}</strong>}
         workMode="aligned"
         onApplyProposal={onApplyProposal}
         onDistill={onDistill}
@@ -307,9 +346,45 @@ describe('CapstoneCopilotPanel', () => {
     })
     expect(commandBodies).toHaveLength(2)
     expect(commandBodies[0]).toBe(commandBodies[1])
+    expect(screen.getByTestId('assistant').textContent).toBe('Checked station S1 safely.')
+    const events = host.mock.calls.map(([event]) => event)
+    expect(events.map(event => event.type)).toEqual(['history_loaded','sending','accepted','completed'])
+    expect(events[2].commandId).toBe(acceptedCommand)
+    expect(events[3]).toEqual({schema:'capstone-copilot-event/1',type:'completed',threadId:'thr_case_1',
+      messageId:events[1].messageId,attemptId:'attempt_one'})
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['stop', 'reject'])('reports %s without claiming backend cancellation or completion', async action => {
+    const host = vi.fn()
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const headers = {'Capstone-Thread-Version':'2'}
+      if (url.endsWith('/commands')) {
+        if (action === 'reject') return Response.json({}, {status:403,headers})
+        return new Promise<Response>((_,reject) => init?.signal?.addEventListener('abort',
+          () => reject(new DOMException('Aborted','AbortError'))))
+      }
+      return Response.json(url.endsWith('/thr_host')
+        ? {schema:'capstone-thread-snapshot/2',thread_id:'thr_host',run:{run_id:'run_one',state:'open'},
+          active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:0,
+          base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}
+        : {items:[]}, {headers})
+    })
+    render(<CapstoneCopilotPanel threadId="thr_host" clientConfig={{fetchImpl}} onHostEvent={host}
+      labels={{stop:'停止接收'}} quickActions={[{id:'query',label:'查询',prompt:'private input'}]}/>)
+    await waitFor(() => expect(host).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByText('查询'))
+    await waitFor(() => expect(fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/commands'))).toBe(true))
+    if (action === 'stop') fireEvent.click(screen.getByText('停止接收'))
+    await waitFor(() => expect(host.mock.calls.map(([event]) => event.type)).toEqual([
+      'history_loaded','sending',action === 'stop' ? 'detached' : 'failed',
+    ]))
+    expect(JSON.stringify(host.mock.calls)).not.toContain('private input')
   })
 
   it('aborts in-flight stream and clears stale state immediately on threadId switch', async () => {
+    const host = vi.fn()
     let capturedSignal: AbortSignal | undefined
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -340,6 +415,7 @@ describe('CapstoneCopilotPanel', () => {
           </button>
           <CapstoneCopilotPanel
             threadId={tid}
+            onHostEvent={host}
             clientConfig={{ apiBaseUrl: 'http://host.local', fetchImpl: (async (...args: Parameters<typeof fetch>) => { const response = await fetchMock(...args); response.headers.set("Capstone-Thread-Version", "2"); return response }) as typeof fetch }}
           />
         </div>
@@ -359,6 +435,8 @@ describe('CapstoneCopilotPanel', () => {
     expect(capturedSignal?.aborted).toBe(true)
     await waitFor(() => {
       expect(screen.queryByText('Prompt for Case A')).toBeNull()
+      expect(host.mock.calls.some(([event]) => event.threadId === 'thr_b' && event.type === 'history_failed')).toBe(true)
+      expect(host.mock.calls.some(([event]) => ['detached','completed','failed'].includes(event.type))).toBe(false)
     })
   })
 })

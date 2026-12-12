@@ -54,8 +54,25 @@ export interface CopilotQuickAction {
   id: string
   label: string
   prompt: string
+  behavior?: 'send' | 'draft'
   workMode?: 'standard' | 'aligned'
 }
+
+export type CopilotHostEvent = {
+  schema: 'capstone-copilot-event/1'
+  threadId: string
+  workTargetId?: string
+} & CopilotEventDetail
+
+export type CopilotEventDetail =
+  | { type: 'history_loaded'; messageCount: number }
+  | { type: 'history_failed' }
+  | { type: 'sending'; messageId: string }
+  | { type: 'accepted'; messageId: string; commandId: string; attemptId?: string }
+  | { type: 'resumed' | 'completed'; messageId: string; attemptId: string }
+  | { type: 'failed' | 'detached'; messageId: string }
+
+export type CopilotHostListener = (event: CopilotHostEvent) => void | Promise<void>
 
 export interface CopilotMessage {
   id: string
@@ -74,6 +91,7 @@ export interface CapstoneCopilotClientConfig {
 }
 
 export interface SendCopilotTurnOptions {
+  onAccepted?: (commandId: string, attemptId?: string) => void
   workMode?: 'standard' | 'aligned'
   appContext?: CapstoneAppContext | null
   signal?: AbortSignal

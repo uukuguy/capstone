@@ -5,6 +5,8 @@
   --capstone-copilot-accent: #284d3d;
   --capstone-copilot-text: #1c2420;
   --capstone-copilot-muted: #5b6660;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -16,6 +18,8 @@
 
 .capstone-copilot__header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
@@ -41,7 +45,7 @@
   padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid var(--capstone-copilot-border);
-  background: #ffffff;
+  background: var(--capstone-copilot-card, #ffffff);
   color: var(--capstone-copilot-text);
   cursor: pointer;
   font-size: 12px;
@@ -49,7 +53,7 @@
 
 .capstone-copilot__btn--primary {
   background: var(--capstone-copilot-accent);
-  color: #ffffff;
+  color: var(--capstone-copilot-on-accent, #ffffff);
   border-color: var(--capstone-copilot-accent);
 }
 
@@ -66,7 +70,7 @@
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--capstone-copilot-border);
-  background: #ffffff;
+  background: var(--capstone-copilot-card, #ffffff);
   white-space: pre-wrap;
 }
 
@@ -91,6 +95,7 @@
 }
 
 .capstone-copilot__distill {
+  flex-wrap: wrap;
   margin: 0 12px 8px;
   padding: 8px 10px;
   border-radius: 8px;
@@ -111,10 +116,23 @@
 }
 
 .capstone-copilot__input {
+  min-width: 0;
+  background: var(--capstone-copilot-card, #fff);
+  color: inherit;
   flex: 1;
   resize: none;
   border: 1px solid var(--capstone-copilot-border);
   border-radius: 6px;
   padding: 6px 8px;
   font: inherit;
+}
+
+.capstone-copilot__distill label,
+.capstone-copilot__distill select {
+  max-width: 100%;
+}
+
+.capstone-copilot__proposal-actions,
+.capstone-copilot__composer {
+  flex-wrap: wrap;
 }

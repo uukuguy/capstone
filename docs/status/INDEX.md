@@ -1,3 +1,5 @@
+2026-12-12　副驾宿主定制与通信见[运行手册](../RUNBOOK.md#嵌入式副驾和重复取数)和[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)。
+
 2026-12-12　PR #658 的 local-dev 来源见[版本台账](VERSION-CONTROL.md)，主会话与嵌入组件的区别见[运行手册](../RUNBOOK.md#嵌入式副驾和重复取数)。
 
 2026-12-12　C1 会话恢复隔离见[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)与[分支台账](VERSION-CONTROL.md)。
