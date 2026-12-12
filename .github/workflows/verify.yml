@@ -496,6 +496,17 @@ jobs:
         if: steps.scope.outputs.gate == 'app'
         timeout-minutes: 5
         run: make test-capstone-app build-capstone-app
+      - name: Verify the standalone Copilot package in a clean host
+        if: steps.scope.outputs.gate == 'app'
+        timeout-minutes: 3
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- packages/capstone-app/)
+          if grep -Eq '/(src/copilot/|src/thread(HttpTransport|Access|Protocol|WorkProtocol)\.ts$|[^/]*copilot[^/]*$|package(-lock)?\.json$)' <<< "$changed"; then
+            npm --prefix packages/capstone-app run verify:copilot-package
+          fi
       - name: Verify Instruction context observations
         if: steps.scope.outputs.gate == 'context-observation'
         timeout-minutes: 5
