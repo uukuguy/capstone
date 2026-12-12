@@ -1,4 +1,4 @@
-2026-12-12　统一副驾实现与[工作台接入说明](../RUNBOOK.md#嵌入式副驾和重复取数)进入集成，依据[场景设计](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md#统一副驾与场景模块)。
+2026-12-12　统一副驾已合入，见[接入说明](../RUNBOOK.md#嵌入式副驾和重复取数)和[部署来源](VERSION-CONTROL.md)。
 
 2026-12-12　PR #662 工作台副驾已合入，local-dev 版本与实页记录见[版本台账](VERSION-CONTROL.md)。
 

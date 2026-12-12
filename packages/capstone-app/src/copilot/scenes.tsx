@@ -31,6 +31,8 @@ export interface CopilotScene {
   authorize: (permission: string) => boolean
   actions: CopilotAction[]
   render?: (reference: CopilotReference) => ReactNode
+  /** Optional host-owned object picker. Selection alone does not execute an action. */
+  picker?: ReactNode
 }
 
 export interface CopilotReceipt {
