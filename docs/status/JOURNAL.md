@@ -9151,3 +9151,4 @@ check passed. No CI, integration or remote deployment performed.
 - 12:07 PR #656 合入 [de1c542c]，明确契约分工。macOS 文档检查 41 秒通过，来源分支已关闭。
 - 12:48 复核 local-dev 就绪，产品版本 [c096cd8e]，工作区与 origin/dev 同步。
 - 12:52 用户确认会话交接稿。后续聚焦 Capstone，按统一清单选择工作包。
+- 12:53 [feb65814] 保存会话交接，明确恢复范围。全文、链接、doctor 及控制图来源核对通过。
