@@ -9192,3 +9192,6 @@ check passed. No CI, integration or remote deployment performed.
 - 20:14 [21ccf6d3] local-dev 规范重建完成，API 与三个 Worker 同镜像 d8013637474c（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `21ccf6d3`。5174 实页复核 48px 顶栏、宝石青绿徽标、28×28 双控钮、副驾召唤/清空及数据导图全部通过（`runs/sgai-ui-copilot-acceptance/`）。
 - 21:18 [c1a988dd] macOS App 全量 196 文件（1,953 用例）及构建 5m30s 通过（Run 48978390074）。PR #673 合入 77f810dc，交付 SGAI 三段分层品牌头（加粗「智能体工作台」15.5px + `-webkit-text-stroke: 0.38px`）、56px 紧凑居中与 `<页面> · 智能体工作台` 标题规范。
 - 21:23 [77f810dc] local-dev 规范重建完成，API 与三个 Worker 同镜像 998d99a9ab48（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `77f810dc`。5174 Playwright 实页复核三段分层品牌头、26×26 双控钮、48px 顶栏、56px 紧凑居中、`<页面> · 智能体工作台` 标题、副驾召唤/清空与数据导图 SVG 全部通过（`runs/sgai-ui-copilot-acceptance/`）。
+- 21:38 [b6723087] macOS App 门禁 2m27s 通过。PR #675 合入 ad124f7c，主工作空间 `<title>` 统一为「智能体工作台」，历史兼容入口保留「电网分析 · 智能体工作台」。
+- 21:41 [ad124f7c] local-dev 规范重建完成，API 与三个 Worker 同镜像 05e2a8134709（healthy），`:5174/__capstone-build` 与 `:8767/api/v1/deployment-version` 均校验对齐 clean `ad124f7c`，5174 Playwright 验收 `ACCEPTANCE_OK`（`document.title == "智能体工作台"`）。
+- 21:55 完成本会话 `/project-state handoff` 审阅确认，刷新 `RESUME-NEXT-SESSION.md`、`VERSION-CONTROL.md` 与 `PROJECT-OVERVIEW.html`。
