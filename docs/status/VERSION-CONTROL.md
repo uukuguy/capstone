@@ -2237,7 +2237,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　`docs/application-contract-handoff-20261212` → `dev` 负责[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)、职责与恢复入口。基线 `3f62f820`。仅核验提供方文档、契约样例、控制视图与定向 CI。合入后关闭临时分支。未变更实现或部署，接收方自行安排接入。
 
-2026-12-12　C3 `feat/copilot-review` → `dev` 基于 `d0fa5816`。简报审读经 40 项测试、真实模型与浏览器隔离访问复核。下一步核对 App 门禁及合入版本。
+2026-12-12　C3 `feat/copilot-review` → `dev` 基于 `d0fa5816`。副驾从弹窗改为随时唤起的侧栏。42 项回归、真实提问、收起保留与窄屏复核通过。PR #662 首轮 App 门禁的草稿时序已调整，待复核。
 
 2026-12-12　C2 `feat/copilot-host` → `dev` 经 PR #660 合入并关闭。`docs/copilot-host-receipt` → `dev` 基于 `5d791208` 记录组件验收、重建和控制图，核对文档门禁。
 

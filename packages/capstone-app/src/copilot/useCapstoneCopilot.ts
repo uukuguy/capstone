@@ -170,7 +170,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
   }, [threadId, refreshThreadState, client, notify])
 
   const sendMessage = useCallback(
-    async (prompt: string, overrideWorkMode?: 'standard' | 'aligned') => {
+    async (prompt: string, overrideWorkMode?: 'standard' | 'aligned', submittedContext = appContext) => {
       const trimmed = prompt.trim()
       if (!threadId || !trimmed) {
         return
@@ -195,7 +195,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       try {
         const result = await client.sendTurn(threadId, trimmed, {
           workMode: overrideWorkMode ?? workMode,
-          appContext,
+          appContext: submittedContext,
           signal: controller.signal,
           onAccepted: (commandId, attemptId) => {
             if (epochRef.current === currentEpoch && !controller.signal.aborted)

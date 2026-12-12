@@ -1,5 +1,5 @@
 import {lazy,Suspense,useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
-import {BookOpenCheck, X} from 'lucide-react'
+import {Sparkles, X} from 'lucide-react'
 import {authLogout} from './authClient'
 import AccountMenu from './AccountMenu'
 import AuthGate from './AuthGate'
@@ -20,7 +20,7 @@ import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
-const BriefReview = lazy(() => import('./BriefReview'))
+const WorkspaceCopilot = lazy(() => import('./WorkspaceCopilot'))
 
 /** The navigation lifetime is the workspace lifetime, never a retained Thread. */
 export default function WorkspaceNavigationFrame({namespace,currentId,children,enterprise=false}:{namespace:string;currentId:string;children:ReactNode;enterprise?:boolean}){
@@ -40,6 +40,10 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [reviewOpen,setReviewOpen]=useState(false)
   const [reviewLoaded,setReviewLoaded]=useState(false)
+  const [quote,setQuote]=useState('')
+  const [selection,setSelection]=useState('')
+  const contentRef=useRef<HTMLDivElement>(null)
+  const launcher=useRef<HTMLButtonElement>(null)
   const [auth,setAuth]=useState<AuthSessionInfo>(()=>getAuthSession())
   const [accessReady,setAccessReady]=useState(false)
   const [activeWorkspace,setActiveWorkspace]=useState<WorkspaceRecord|undefined>(undefined)
@@ -148,6 +152,46 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   },[])
   const roleReady=auth.mode!=='account'||workspaceRoleLoaded
   const canReview=transport && !forbidden && roleReady && activeWorkspace?.my_role!=='viewer'
+  const summon=useCallback((text='')=>{
+    if(text) setQuote(text)
+    setReviewLoaded(true)
+    setReviewOpen(true)
+    setSelection('')
+  },[])
+  const fold=useCallback(()=>{
+    setReviewOpen(false)
+    requestAnimationFrame(()=>launcher.current?.focus({preventScroll:true}))
+  },[])
+  useEffect(()=>{
+    setSelection('')
+    setQuote('')
+    setReviewLoaded(false)
+    setReviewOpen(false)
+  },[currentId,workspace,auth.user?.user_id])
+  useEffect(()=>{
+    if(!canReview) return
+    const selectedText=()=>{
+      const range=window.getSelection()
+      if(!range?.rangeCount || range.isCollapsed || !contentRef.current?.contains(range.getRangeAt(0).commonAncestorContainer)) return ''
+      return range.toString().trim()
+    }
+    const changed=()=>setSelection(selectedText())
+    const shortcut=(event:KeyboardEvent)=>{
+      if(event.defaultPrevented||event.isComposing||document.querySelector('dialog[open]'))return
+      if(event.altKey&&!event.ctrlKey&&!event.metaKey&&event.code==='KeyJ'){
+        event.preventDefault()
+        const text=selectedText()
+        if(reviewOpen&&!text)fold()
+        else summon(text)
+      }else if(event.key==='Escape'&&reviewOpen&&!paletteOpen)fold()
+    }
+    document.addEventListener('selectionchange',changed)
+    window.addEventListener('keydown',shortcut)
+    return ()=>{
+      document.removeEventListener('selectionchange',changed)
+      window.removeEventListener('keydown',shortcut)
+    }
+  },[canReview,reviewOpen,paletteOpen,summon,fold])
   const reviewConfig=useMemo(()=>{
     const token=auth.mode==='operator' ? sessionStorage.getItem('capstone.thread.operatorToken') : null
     return {apiBaseUrl:origin, headers:token ? {Authorization:'Bearer '+token} : undefined}
@@ -162,17 +206,13 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   }
   const recoveryTarget=auth.user?.default_workspace||auth.user?.personal_workspace||'enterprise'
   return <WorkspaceNavigationContext.Provider value={context}>
-    <div ref={shell} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`} as CSSProperties}>
+    <div ref={shell} data-copilot-open={!!canReview&&reviewOpen} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`} as CSSProperties}>
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
         <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
           <SessionNewPopover onCreated={navigateSession}/>
-          {canReview&&<button type="button" className="workspace-review-entry" aria-haspopup="dialog"
-            onClick={()=>{setReviewLoaded(true);setReviewOpen(true)}}>
-            <BookOpenCheck size={17} aria-hidden="true"/>简报审读<span>副驾示例</span>
-          </button>}
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}
           <SessionNavigation persistent items={sessions?.threads??[]} currentId={currentId} storageKey={namespace} actions={actions} onOpenQuickPalette={()=>setPaletteOpen(true)}/>
         </nav>
@@ -182,9 +222,14 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
           <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></div>
         </footer>
       </aside>
-      {reviewLoaded&&canReview&&transport&&<Suspense fallback={<span role="status">正在载入简报审读…</span>}>
-        <BriefReview key={JSON.stringify([workspace,auth.user?.user_id])} open={reviewOpen}
-          onClose={()=>setReviewOpen(false)} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
+      {canReview&&(!reviewOpen||selection)&&<button ref={launcher} type="button" className="workspace-copilot-launch"
+        title="唤起副驾 · Alt + J" aria-keyshortcuts="Alt+J"
+        onMouseDown={event=>event.preventDefault()} onClick={()=>summon(selection)}>
+        <Sparkles size={17} aria-hidden="true"/>{selection?'问副驾':'副驾'}
+      </button>}
+      {reviewLoaded&&canReview&&transport&&<Suspense fallback={<span className="workspace-copilot-launch" role="status">正在唤起副驾…</span>}>
+        <WorkspaceCopilot key={JSON.stringify([workspace,auth.user?.user_id,currentId])} open={reviewOpen}
+          quote={quote} clearQuote={()=>setQuote('')} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
           onOpenSession={navigateSession}/>
       </Suspense>}
       <WorkspaceQuickPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} sessions={sessions?.threads??[]} currentId={currentId}/>
@@ -193,7 +238,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();dragging.current=true;event.currentTarget.setPointerCapture?.(event.pointerId)}}
         onPointerMove={event=>{if(dragging.current)resize(event.clientX-(shell.current?.getBoundingClientRect().left??0))}}
         onPointerUp={event=>{dragging.current=false;event.currentTarget.releasePointerCapture?.(event.pointerId)}} onPointerCancel={()=>{dragging.current=false}}/>}
-      <div className="workspace-route-content">
+      <div ref={contentRef} className="workspace-route-content">
         {forbidden ? (
           <section className="workspace-forbidden-recovery" role="alert">
             <h2>无法访问当前工作空间</h2>

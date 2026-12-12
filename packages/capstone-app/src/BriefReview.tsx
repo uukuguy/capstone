@@ -1,7 +1,7 @@
-import {useEffect, useRef, useState} from 'react'
+import {useRef, useState} from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import {ArrowRight, BookOpenCheck, Check, Code2, FileText, NotebookPen, X} from 'lucide-react'
+import {ArrowRight, Code2, FileText, NotebookPen} from 'lucide-react'
 import {CapstoneCopilotPanel, type CapstoneAppContext, type CapstoneCopilotClientConfig, type CopilotHostEvent} from './copilot'
 import type {HttpThreadTransport} from './threadHttpTransport'
 import './briefReview.css'
@@ -20,8 +20,7 @@ const statusText:Record<CopilotHostEvent['type'],string> = {
   history_loaded:'会话已连接',history_failed:'历史读取失败',sending:'正在发送',accepted:'已接收，正在执行',
   resumed:'正在续读',completed:'已完成',failed:'交互失败',detached:'已停止接收',
 }
-type Props = {
-  open:boolean
+export type BriefReviewProps = {
   onClose:()=>void
   transport:Pick<HttpThreadTransport,'createSession'>
   config:CapstoneCopilotClientConfig
@@ -31,8 +30,7 @@ type Props = {
 type Review = {threadId:string; context:CapstoneAppContext}
 type Tab = 'material'|'notes'|'debug'
 
-export default function BriefReview({open,onClose,transport,config,onCreated,onOpenSession}:Props) {
-  const dialog=useRef<HTMLDialogElement>(null)
+export default function BriefReview({onClose,transport,config,onCreated,onOpenSession}:BriefReviewProps) {
   const [tab,setTab]=useState<Tab>('material')
   const [showAssistant,setShowAssistant]=useState(false)
   const [custom,setCustom]=useState<string|null>(null)
@@ -57,12 +55,6 @@ export default function BriefReview({open,onClose,transport,config,onCreated,onO
   const locked=creating||!!session
   const last=events.at(-1)
   const busy=last&&['sending','accepted','resumed'].includes(last.type)
-  useEffect(()=>{
-    const node=dialog.current
-    if (!node || !open) return
-    node.showModal()
-    return ()=>node.close()
-  },[open])
   function changeMaterial(value:string|null) {
     setCustom(value)
     setSelected(value===null?[0,1]:[0])
@@ -112,12 +104,7 @@ export default function BriefReview({open,onClose,transport,config,onCreated,onO
   function record(event:CopilotHostEvent) {
     if (event.threadId===session?.threadId) setEvents(history=>[...history.slice(-39),event])
   }
-  return <dialog ref={dialog} className="brief-review" aria-labelledby="brief-title"
-    onCancel={event=>{event.preventDefault();onClose()}}>
-    <header className="brief-top">
-      <BookOpenCheck size={22} aria-hidden="true"/><h2 id="brief-title">简报审读</h2><span>副驾集成示例</span>
-      <button className="brief-close" aria-label="关闭简报审读" onClick={onClose}><X size={19}/></button>
-    </header>
+  return <section className="brief-review" aria-label="简报审读示例">
     <div className="brief-body" data-assistant={showAssistant}>
       <section className="brief-source">
         <nav aria-label="审读工具">
@@ -179,7 +166,7 @@ export default function BriefReview({open,onClose,transport,config,onCreated,onO
         </footer>}
       </section>
       <section className="brief-assistant" aria-label="副驾区域">
-        {session&&open?<CapstoneCopilotPanel key={session.threadId+':'+connection}
+        {session&&<CapstoneCopilotPanel key={session.threadId+':'+connection}
           threadId={session.threadId} clientConfig={config} appContext={session.context} workMode="standard"
           title="审读副驾" placeholder="追问所选段落中的数字或表述" quickActions={actions}
           labels={{send:'发送',stop:'停止接收',apply:'确认',dismiss:'忽略',attempt:'执行记录',selectAttempt:'选择执行记录'}}
@@ -193,14 +180,8 @@ export default function BriefReview({open,onClose,transport,config,onCreated,onO
             :message.content||(message.status==='streaming'?'正在处理…':'')}
             {message.role==='assistant'&&message.status==='done'&&message.content&&
               <div><button onClick={()=>excerpt(message.content)}>摘入笔记</button></div>}</>}
-          onHostEvent={record}/>:
-          <div className="brief-intro">
-            <BookOpenCheck size={32} strokeWidth={1.4}/><h3>对照原文，核实结论</h3>
-            <p>{custom===null?'试着核对这份简报中的办结率、环比变化和目标达成情况。':'检查所选段落中的数字、依据和结论，保留需要回查的事项。'}</p>
-            <ol><li>选段后，创建独立审读会话。</li><li>编辑问题并发送，调用当前工作空间的模型。</li><li>摘录有用的回答，整理成审读笔记。</li></ol>
-            <p>会话会保存在工作空间。选段前后可在「接入调试」查看上下文和通知。</p>
-          </div>}
+          onHostEvent={record}/>}
       </section>
     </div>
-  </dialog>
+  </section>
 }
