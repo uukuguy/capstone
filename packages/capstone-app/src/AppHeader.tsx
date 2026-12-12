@@ -5,28 +5,36 @@ import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } fro
 
 export function KeystoneMark({ size = 26, className = '' }: { size?: number; className?: string }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const gradId = `capstone-mark-bg-${uid}`
+  const bgId = `capstone-mark-bg-${uid}`
+  const rimId = `capstone-mark-rim-${uid}`
   return (
     <svg
       className={['sg-keystone-mark', className].filter(Boolean).join(' ')}
       width={size}
       height={size}
       viewBox="0 0 64 64"
+      fill="none"
       aria-hidden="true"
       focusable="false"
     >
       <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#0F1D24" />
-          <stop offset="100%" stopColor="#17493B" />
+        <linearGradient id={bgId} x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#165965" />
+          <stop offset="52%" stopColor="#16686B" />
+          <stop offset="100%" stopColor="#1B7D6E" />
+        </linearGradient>
+        <linearGradient id={rimId} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#8BE5D4" stopOpacity="0.62" />
+          <stop offset="100%" stopColor="#8BE5D4" stopOpacity="0.22" />
         </linearGradient>
       </defs>
-      <rect x="1" y="1" width="62" height="62" rx="14" fill={`url(#${gradId})`} stroke="#6ad7c3" strokeWidth="1.5" />
-      <g transform="rotate(-18 32 32)" stroke="#6ad7c3" strokeWidth="2.6" strokeLinejoin="round">
-        <rect x="16" y="16" width="13" height="13" rx="2" fill="#6ad7c3" />
-        <rect x="35" y="16" width="13" height="13" rx="2" fill="none" />
-        <rect x="16" y="35" width="13" height="13" rx="2" fill="none" />
-        <rect x="35" y="35" width="13" height="13" rx="2" fill="none" opacity="0.55" />
+      <rect x="1" y="1" width="62" height="62" rx="14" fill={`url(#${bgId})`} />
+      <rect x="1.25" y="1.25" width="61.5" height="61.5" rx="13.5" stroke={`url(#${rimId})`} strokeWidth="1.6" />
+      <g transform="rotate(-16 32 32)" stroke="#FFFEF9" strokeWidth="2.6" strokeLinejoin="round">
+        <rect x="17" y="17" width="12" height="12" rx="2.4" fill="#7CEAD6" stroke="#7CEAD6" />
+        <rect x="35" y="17" width="12" height="12" rx="2.4" fill="none" />
+        <rect x="17" y="35" width="12" height="12" rx="2.4" fill="none" />
+        <rect x="35" y="35" width="12" height="12" rx="2.4" fill="none" strokeOpacity="0.58" />
       </g>
     </svg>
   )

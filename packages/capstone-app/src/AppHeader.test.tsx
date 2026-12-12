@@ -96,6 +96,10 @@ it('renders KeystoneMark SVG inside AppBrand and PageHeader with aria-hidden="tr
   const svg = container.querySelector('svg.sg-keystone-mark')
   expect(svg).toBeTruthy()
   expect(svg?.getAttribute('aria-hidden')).toBe('true')
+  const stops = Array.from(svg?.querySelectorAll('stop') ?? []).map(node => node.getAttribute('stop-color'))
+  expect(stops).toContain('#165965')
+  expect(stops).toContain('#1B7D6E')
+  expect(svg?.querySelector('g rect[fill="#7CEAD6"]')).toBeTruthy()
   cleanup()
 
   const page = render(<PageHeader />)
