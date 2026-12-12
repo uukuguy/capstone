@@ -1212,6 +1212,13 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         '.github/workflows/verify.yml',
     }:
         return 'thread-validation'
+    answer_policy = 'packages/pandapower-domain-pack/src/pandapower_domain/answer_admission.py'
+    if answer_policy in paths and all(path in {
+        answer_policy, 'packages/pandapower-domain-pack/tests/test_answer_policy.py',
+        'packages/pandapower-application/tests/e2e/test_answer_admission.py',
+        '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+    } or path.startswith('docs/') for path in paths):
+        return 'pandapower-result-contract'
     pandapower_result_sources = {
         'packages/pandapower-domain-pack/src/pandapower_domain/network_annotations.py',
         'packages/pandapower-domain-pack/src/pandapower_domain/tool_service.py',
