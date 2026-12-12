@@ -1,7 +1,6 @@
 # Three-line development coordination
 
-Status: application branches created for preparation; shared foundation is not yet
-ready for dependent application implementation. dev is the active implementation line.
+Historical coordination record. The [current worklist](2026-10-16-enterprise-unified-execution.md) defines Capstone delivery and acceptance. The branch sequence below records the original scope.
 
 ## Sequence and visible delivery
 
