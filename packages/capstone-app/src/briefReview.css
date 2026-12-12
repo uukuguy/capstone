@@ -1,3 +1,13 @@
+.dock-scenes { padding:8px 12px; background:#f5f8f5; max-height:26dvh; overflow:auto; border-bottom:1px solid var(--line) }
+.copilot-grid-picker select { max-width:100%; min-width:0; color:inherit }
+.copilot-grid-picker:not(:empty) { padding:6px 10px; font-size:13px; overflow:hidden }
+.dock-scenes textarea { display:block; width:100%; min-height:60px; font:inherit; resize:vertical }
+.dock-scenes button { margin:2px; font-size:12px }
+.dock-scenes small { display:block; color:#475d56 }
+.dock-reference strong small { font-weight:400; text-overflow:ellipsis; overflow:hidden }
+.dock-reference { display:flex; align-items:center; gap:4px }
+.dock-reference strong { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px }
+.dock-bar select { min-width:0; color:inherit; border:0; background:transparent; font:inherit }
 .workspace-copilot {
   --line:#dbe1d9; --ink:#223b31; --green:#265e49;
   position:fixed; inset:0 0 0 auto; z-index:112; width:min(100vw,var(--dock-width));

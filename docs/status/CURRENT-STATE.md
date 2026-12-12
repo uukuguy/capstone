@@ -2,6 +2,8 @@
 
 ## Project Snapshot
 
+工作台[统一副驾](../RUNBOOK.md#嵌入式副驾和重复取数)由工作空间外壳管理。任务与电网模块使用[公开场景接口](../../packages/capstone-app/src/copilot/scenes.tsx)注册。副驾会话单独执行，正式任务由主会话提交。
+
 - Project: Capstone Agent Framework
 - Current branch: `dev`
 - Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views

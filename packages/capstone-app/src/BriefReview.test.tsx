@@ -2,7 +2,8 @@ import {afterEach,describe,it,expect,vi} from 'vitest'
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import BriefReview from './BriefReview'
 import WorkspaceCopilot from './WorkspaceCopilot'
-import {CapstoneCopilotClient} from './copilot'
+import {CapstoneCopilotClient,CopilotScenes,type CopilotScene} from './copilot'
+import {act} from '@testing-library/react'
 
 afterEach(()=>{
   cleanup()
@@ -26,6 +27,63 @@ function setup(){
 }
 
 describe('workspace copilot',()=>{
+  it('offers a live host action only after an explicit user confirmation',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const current={key:'a',label:'模型 A',data:{}}
+    const run=vi.fn(()=>'已显示模型 A')
+    registry.register({id:'model',revision:'1',current,resolve:()=>current,authorize:()=>true,
+      suggestions:[],actions:[{id:'open',label:'打开模型',permission:'navigate',run}],tools:[]})
+    send.mockImplementation(async(_id,_text,options)=>{
+      const actions=options?.appContext?.data.actions as {token:string}[]
+      return {attempt_id:'attempt_one',answer:'请确认\n[[capstone:'+actions[0].token+']]'}
+    })
+    render(<WorkspaceCopilot {...props} open registry={registry} quote="" clearQuote={vi.fn()}/>)
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'显示模型'}})
+    fireEvent.click(screen.getByText('发送'))
+    const confirm=await screen.findByText('确认打开模型')
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toBe('已显示模型 A'))
+    expect(run).toHaveBeenCalledOnce()
+    expect(screen.queryByText('确认打开模型')).toBeNull()
+  })
+  it('restores only scoped thread identifiers and never persists quoted content',async()=>{
+    const {props,createSession,send}=hostFixture()
+    const dock={...props,open:true,clearQuote:vi.fn(),quote:'private quotation',sessionScope:'account1/thread1'}
+    const first=render(<WorkspaceCopilot {...dock}/>)
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'说明'}})
+    fireEvent.click(screen.getByText('发送'))
+    await waitFor(()=>expect(send).toHaveBeenCalledOnce())
+    first.unmount()
+    expect(sessionStorage.getItem('capstone.copilot.account1/thread1')).toBe('["thr_review"]')
+    const next=render(<WorkspaceCopilot {...dock}/>)
+    expect(await screen.findByText('查看完整会话')).toBeTruthy()
+    expect(createSession).toHaveBeenCalledOnce()
+    next.unmount()
+    render(<WorkspaceCopilot {...dock} sessionScope="account2/thread1"/>)
+    expect(screen.queryByText('查看完整会话')).toBeNull()
+    sessionStorage.clear()
+  })
+  it('keeps a pinned object across selection changes and sends only the remaining references',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const refs=['A','B','任务'].map(key=>({key,label:key,data:{id:key}}))
+    function scene(id:string,index:number):CopilotScene {
+      return {id,revision:String(index),current:refs[index],resolve:key=>refs.find(item=>item.key===key),
+        authorize:()=>true,suggestions:[],actions:[],tools:[]}
+    }
+    const remove=registry.register(scene('grid',0))
+    render(<WorkspaceCopilot {...props} registry={registry} open clearQuote={vi.fn()} quote=""/>)
+    fireEvent.click(screen.getByText('固定'))
+    act(()=>{remove();registry.register(scene('grid',1));registry.register(scene('task',2))})
+    expect(screen.getByText('当前选择 · B')).toBeTruthy()
+    fireEvent.click(screen.getAllByText('移除')[1])
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'解释'}})
+    fireEvent.click(screen.getByText('发送'))
+    await waitFor(()=>expect(send).toHaveBeenCalledOnce())
+    expect(send.mock.calls[0][2]?.appContext?.data.references).toEqual([{scene:'grid',key:'A',label:'A',id:'A'}])
+  })
   it('keeps a draft across folds and creates a private conversation only on submit',async()=>{
     const {props,createSession,send}=hostFixture()
     const dock={...props,clearQuote:vi.fn(),quote:'选中的原文'}
@@ -41,9 +99,10 @@ describe('workspace copilot',()=>{
     expect(send).toHaveBeenCalledOnce()
     expect(send.mock.calls[0][2]?.appContext?.data).toEqual({text:'选中的原文'})
     expect(createSession).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByText('简报审读示例'))
-    expect(screen.getByText('开始审读')).toBeTruthy()
-    fireEvent.click(screen.getByText('随手问'))
+    expect(screen.queryByText('简报审读示例')).toBeNull()
+    fireEvent.click(screen.getByText('新建'))
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('1')
+    fireEvent.change(screen.getByRole('combobox'),{target:{value:'0'}})
     expect(screen.getByText('请核对分母。')).toBeTruthy()
   })
 

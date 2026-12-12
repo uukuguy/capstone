@@ -1,3 +1,4 @@
+import {commandKey} from '../commandKey'
 import { HttpThreadTransport, ThreadTransportError } from '../threadHttpTransport'
 import { waitForRetry } from '../httpRetry'
 import { buildSendMessageCommand, parseWorkSnapshot } from '../threadWorkProtocol'
@@ -250,7 +251,7 @@ export class CapstoneCopilotClient {
     prompt: string,
     options: SendCopilotTurnOptions = {},
   ) {
-    const idSeed = globalThis.crypto.randomUUID().replace(/-/g, '')
+    const idSeed = commandKey()
     const transport = this.threadTransport()
     const { snapshot, work } = await this.resolveConversation(transport, threadId, options.signal)
     const command = buildSendMessageCommand(threadId, snapshot.runId, `cmd_${idSeed}`,

@@ -17,6 +17,7 @@ import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
 import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
+import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
@@ -152,6 +153,8 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   },[])
   const roleReady=auth.mode!=='account'||workspaceRoleLoaded
   const canReview=transport && !forbidden && roleReady && activeWorkspace?.my_role!=='viewer'
+  const copilotScope=JSON.stringify([namespace,workspace,auth.user?.user_id,currentId])
+  const registry=useMemo(()=>new CopilotScenes(),[copilotScope,canReview])
   const summon=useCallback((text='')=>{
     if(text) setQuote(text)
     setReviewLoaded(true)
@@ -228,7 +231,8 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <Sparkles size={17} aria-hidden="true"/>{selection?'问副驾':'副驾'}
       </button>}
       {reviewLoaded&&canReview&&transport&&<Suspense fallback={<span className="workspace-copilot-launch" role="status">正在唤起副驾…</span>}>
-        <WorkspaceCopilot key={JSON.stringify([workspace,auth.user?.user_id,currentId])} open={reviewOpen}
+        <WorkspaceCopilot key={copilotScope} registry={registry} open={reviewOpen}
+          sessionScope={auth.user?.user_id?copilotScope:undefined}
           quote={quote} clearQuote={()=>setQuote('')} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
           onOpenSession={navigateSession}/>
       </Suspense>}
@@ -255,7 +259,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
               )}
             </div>
           </section>
-        ) : children}
+        ) : <CopilotSceneContext.Provider value={canReview?registry:null}>{children}</CopilotSceneContext.Provider>}
       </div>
     </div>
   </WorkspaceNavigationContext.Provider>

@@ -1,3 +1,6 @@
+import {usePublishCopilotScene} from './copilot/scenes'
+import {taskScene} from './workspaceScenes'
+import {useCopilotGrid} from './useCopilotGrid'
 import GatewayMap from './GatewayMap'
 import {notifyWorkspace} from './workspaceEvents'
 import type { DebugProgressReport } from './threadHttpTransport'
@@ -1143,7 +1146,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         if(!mounted.current||generation!==locationGeneration.current)return
       }
       if(!mounted.current||generation!==locationGeneration.current)return
-      if(found()){markManualView();setInstructionLocation({attemptId,nonce:generation});if(!keepPanel)setProductsOpen(false)}
+      if(found()){markManualView();setInstructionLocation({attemptId,nonce:generation});if(!keepPanel)setProductsOpen(false);return true}
       else setNotice('原指令尚未加载，可继续读取更早的历史。')
     }catch(cause){rethrowDebugCapacity(cause);if(mounted.current&&generation===locationGeneration.current)setError('原指令暂时无法定位，请重试。')}
   }
@@ -1205,11 +1208,21 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if(mounted.current&&generation===modelPageGeneration.current)setModelViewIssue('该历史模型没有可验证的电气拓扑，请重新连接后重试。')
     }
   }
+  const taskAttempt=selectedWork?.latestAttemptId||latestInstructionAttempt
+  const taskRun=snapshot?.runId??professional?.run.runId
+  const scope=taskAttempt&&taskRun?{threadId:currentId,attemptId:taskAttempt,runId:taskRun}:null
+  const authorized=()=>mounted.current&&!readOnlyViewer&&isWorkspaceActive(transport.workspaceName)
+    &&store.state.connection==='live'&&!store.state.resyncRequired
+  const grid=useCopilotGrid(professional,taskAttempt,historicalModel?null:currentModelView,authorized,()=>{
+    markManualView();setResourceView('model');setProductsOpen(true)
+  })
   const formalModelPanel=professional&&activeModelPage&&viewedModelPage?<>
+    {grid.picker}
     {modelGridPages.length>1&&<label>电气拓扑视图<select aria-label="电气拓扑视图" value={viewedModelPage} onChange={event=>void selectModelPage(event.target.value)}>
       {modelGridPages.map(page=><option key={page.pageId} value={page.pageId}>{projection.catalog?.models.find(model=>model.modelId===page.context.modelId)?.displayName||page.context.modelId}{page.context.id===professional.activeModelContext.id?' · 当前模型':' · 历史只读'}</option>)}
     </select></label>}
     <ThreadModelPane snapshot={professional} activePage={activeModelPage} viewedPage={viewedModelPage}
+      paneRef={grid.pane} focusedElementId={grid.elementId} resultProjection={grid.projection}
       gridPages={modelGridPages} workingPages={store.modelWorkingPages} isHistorical={historicalModel}
       projectionEventSeq={projection.eventSeq} previewDiagram={null} networkView={currentModelView}
       instructionLabel={displayedModelTask?'已保存任务图层':'模型基础拓扑'} networkTaskId={displayedModelTask?.attemptId}
@@ -1375,6 +1388,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     if(!trimmed)return
     setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
   },[])
+  usePublishCopilotScene(scope&&projection.connection==='live'?taskScene(scope,selectedWork,store.publicEvents,
+    professional?.resultProjections??[],async()=>!!await locateInstruction(scope.attemptId),authorized,
+    recovery||viewingLegacy||pendingMessage||missionPending?undefined:draftFromGatewayMap,
+    currentAttempt?.attemptId===scope.attemptId?currentAttempt.phase:undefined):null)
   const contextViews=contextPanel?[
     {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession} onDraftPrompt={draftFromGatewayMap}/>:null},
     {id:'instruction-context',label:'上下文',content:<ContextWorkbench lens={contextLens} onLensChange={setContextLens} catalog={inputCatalog} draft={observedInputDraft} onDraftChange={nativeChat?applyContextDraftChange:undefined} onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined} onOpenProductRef={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}} composerDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} alignmentCards={nativeChat&&!viewingLegacy&&inputCatalog?.alignment_mode?.enabled?{enabled:true,list:async()=>(await transport.listAlignmentCards(currentId)).cards,remove:async cardId=>{await transport.deleteAlignmentCard(currentId,cardId)}}:undefined} taskContext={taskContextPanel} modelContext={contextPanel}/>,description:'查看任务组装输入与模型请求上下文。'},

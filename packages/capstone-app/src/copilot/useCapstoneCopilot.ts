@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {randomUuid} from '../commandKey'
 import { CapstoneCopilotClient } from './copilotClient'
 import type {
   CapstoneActionProposal,
@@ -180,14 +181,16 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       streamAbortRef.current = controller
       const currentEpoch = epochRef.current
 
-      const turnId = crypto.randomUUID()
+      const turnId = randomUuid()
       const userId = `u_${turnId}`
       const assistantId = `a_${turnId}`
       notify({type:'sending', messageId:assistantId})
       setMessages((prev) => [
         ...prev,
         { id: userId, role: 'user', content: trimmed, status: 'done' },
-        { id: assistantId, role: 'assistant', content: '', status: 'streaming' },
+        { id: assistantId, role: 'assistant', content: '', status: 'streaming',
+          offeredActions: Array.isArray(submittedContext?.data.actions)
+            ? submittedContext.data.actions.flatMap(item=>typeof item?.token==='string'?[item.token]:[]) : [] },
       ])
       setStreaming(true)
       setError(null)

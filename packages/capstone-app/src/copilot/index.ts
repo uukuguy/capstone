@@ -1,3 +1,5 @@
+export * from './scenes'
+export * from './actionOffers'
 export { CapstoneCopilotClient } from './copilotClient'
 export { CapstoneCopilotPanel } from './CapstoneCopilotPanel'
 export type { CapstoneCopilotPanelProps, CopilotLabels } from './CapstoneCopilotPanel'
