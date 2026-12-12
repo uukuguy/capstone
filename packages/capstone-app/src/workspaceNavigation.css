@@ -86,8 +86,9 @@
 .workspace-catalog-status { position: absolute; inset-inline: 18px; bottom: 88px; padding: 8px; border-radius: 6px; background: var(--sg-rail-hover, #182c37); font-size: 11px; }
 .workspace-rail-compact-toggle {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 10px;
+  right: 42px;
+  z-index: 2;
   display: none;
   place-items: center;
   width: 28px;
@@ -103,13 +104,16 @@
 .workspace-rail-compact-toggle:focus-visible { outline: 2px solid var(--sg-brand-pulse, #6ad7c3); outline-offset: 2px; }
 @media (min-width: 1101px) {
   .workspace-rail-compact-toggle { display: grid; }
+  .workspace-brand > div { padding-right: 54px; }
   .workspace-route-frame.is-navigation-compact.is-navigation-open { grid-template-columns: 56px minmax(0, 1fr); }
   .workspace-route-frame.is-navigation-compact .workspace-navigation {
     padding: 44px 6px 12px;
     gap: 12px;
     align-items: center;
   }
+  .workspace-route-frame.is-navigation-compact .workspace-navigation-close { display: none; }
   .workspace-route-frame.is-navigation-compact .workspace-rail-compact-toggle { right: 50%; transform: translateX(50%); }
+  .workspace-route-frame.is-navigation-compact .workspace-brand > div { padding-right: 0; }
   .workspace-route-frame.is-navigation-compact .workspace-brand {
     padding: 0;
     width: 100%;
@@ -121,8 +125,9 @@
   .workspace-route-frame.is-navigation-compact .workspace-switcher,
   .workspace-route-frame.is-navigation-compact .nav-search-wrap,
   .workspace-route-frame.is-navigation-compact .nav-filter-pills,
-  .workspace-route-frame.is-navigation-compact .session-section-heading,
+  .workspace-route-frame.is-navigation-compact .thread-session-navigation .session-navigation-scroll h2.session-section-heading,
   .workspace-route-frame.is-navigation-compact .session-row-actions,
+  .workspace-route-frame.is-navigation-compact .session-navigation-actions,
   .workspace-route-frame.is-navigation-compact .session-archive-entry,
   .workspace-route-frame.is-navigation-compact .workspace-navigation-gateway,
   .workspace-route-frame.is-navigation-compact .workspace-navfoot-meta,
