@@ -85,7 +85,7 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
   const dock=useRef<HTMLElement>(null)
   const context=quote||attached.length?{schema:'capstone-app-context/1' as const,
     source:attached.length?'capstone.workspace':'capstone.workspace-selection',
-    ...(attached.length?{summary:'references 中的主任务与副驾自身执行相互独立。进度只依据所引用的执行编号、状态与公开事件。可选界面操作见 actions。仅当用户明确要求操作且目标唯一时，在回复末行添加 [[capstone:操作的token]]，将操作的token替换为列表中完整的20位值。用户确认前不能声称已操作。没有匹配依据或存在歧义时请说明，不猜测。候选列表可能不完整。'}:{}),
+    ...(attached.length?{summary:'references 中的主任务与副驾自身执行相互独立。进度只依据所引用的执行编号、状态与公开事件。可选界面操作见 actions。仅当用户明确要求操作且目标唯一时，将 [[capstone:操作的token]] 作为正式回答正文内的最后一行，使用列表中完整的20位值。保持原有回答格式，正文结束标签之后不得输出任何字符。用户确认前不能声称已操作。没有匹配依据或存在歧义时请说明，不猜测。候选列表可能不完整。'}:{}),
     data:{...(quote?{text:quote}:{}),...(attached.length?{references:attached}:{}),
       ...(offers.length?{actions:offers.map(({token,action})=>({token,label:action.label}))}:{})}}:null
   const oversized=context&&new TextEncoder().encode(JSON.stringify(context)).length>16384
@@ -114,6 +114,7 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
               <button onClick={()=>update({excluded:[...choice.excluded,reference.key]})}>移除</button>
             </div>:<button onClick={follow}>{choice.pin?'固定项不可用，跟随当前':'重新附带'} · {scene.current.label}</button>}
             {choice.pin&&reference&&choice.pin!==scene.current.key&&<small>当前选择 · {scene.current.label}</small>}
+            {reference&&!choice.pin&&scene.picker}
             {reference?.key===scene.current.key&&scene.actions.filter(action=>!action.candidate&&scene.authorize(action.permission)).map(action=>
               <button key={action.id} disabled={busy} onClick={()=>action.input?
                 setHandoff({scene,id:action.id,text:''}):void invoke(scene,action.id)}>{action.label}</button>)}

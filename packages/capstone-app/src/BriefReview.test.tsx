@@ -27,6 +27,25 @@ function setup(){
 }
 
 describe('workspace copilot',()=>{
+  it('keeps host controls available when a reply contains no valid action',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const current={key:'a',label:'模型 A',data:{}}
+    const run=vi.fn(()=>'已显示模型 A')
+    registry.register({id:'model',revision:'1',current,resolve:()=>current,authorize:()=>true,
+      picker:<select aria-label="选择对象"><option>模型 A</option></select>,
+      suggestions:[],actions:[{id:'open',label:'打开模型',permission:'navigate',run}],tools:[]})
+    send.mockResolvedValue({attempt_id:'attempt_one',answer:'答复格式异常，无法确认正式正文。'})
+    render(<WorkspaceCopilot {...props} open registry={registry} quote="" clearQuote={vi.fn()}/>)
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'显示模型'}})
+    fireEvent.click(screen.getByText('发送'))
+    await screen.findByText(/答复格式异常/)
+    expect(run).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('选择对象')).toBeTruthy()
+    fireEvent.click(screen.getByText('打开模型'))
+    await waitFor(()=>expect(run).toHaveBeenCalledOnce())
+    expect(send).toHaveBeenCalledOnce()
+  })
   it('offers a live host action only after an explicit user confirmation',async()=>{
     const {props,send}=hostFixture()
     const registry=new CopilotScenes()

@@ -47,13 +47,19 @@ export function useCopilotGrid(snapshot:ThreadSnapshot|null|undefined,attemptId:
     {reference.data.matchedLines!==undefined&&<small>{!attemptId?'当前模型':lines.length?
       lines.length+' 条候选线路，请指定编号或在拓扑中选择':'没有匹配当前版本的线路结果'}</small>}
   </span>
-  usePublishCopilotScene(scene)
-  const picker=scene&&<div className="copilot-grid-picker">
-    {lines.length?<label>任务结果线路<select aria-label="任务结果线路" value={chosen?.key??''}
+  function linePicker(inDock:boolean){
+    return <select aria-label={inDock?'副驾选择结果线路':'任务结果线路'} value={chosen?.key??''}
       onChange={event=>{setChoice(event.target.value);setFocus('')}}>
       {lines.length>1&&<option value="">请选择线路</option>}
-      {lines.map(item=><option key={item.key} value={item.key}>{item.label} · {String(item.data.resultRef)}</option>)}
-    </select></label>:attemptId?<small>当前任务没有可匹配此模型版本的线路结果。</small>:null}
+      {lines.map(item=><option key={item.key} value={item.key} title={String(item.data.resultRef)}>
+        {item.label} · 来源 {String(item.data.resultRef).slice(-8)}
+      </option>)}
+    </select>
+  }
+  if(scene&&lines.length>1)scene.picker=linePicker(true)
+  usePublishCopilotScene(scene)
+  const picker=scene&&<div className="copilot-grid-picker">
+    {lines.length?<label>任务结果线路{linePicker(false)}</label>:attemptId?<small>当前任务没有可匹配此模型版本的线路结果。</small>:null}
   </div>
   return {picker,pane,elementId:focused?String(focused.data.elementId):undefined,
     projection:focused?snapshot?.resultProjections?.find(item=>item.resultRef===focused.data.resultRef
