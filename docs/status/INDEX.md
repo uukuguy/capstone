@@ -1,3 +1,5 @@
+2026-12-12　[实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md)包括真实会话、版本化资源及两个专题的技术验证。
+
 2026-12-12　[取数方法复用与结论核对](../guides/reviewed-retrieval.md)说明应用签认、授权、结果转存与失效规则。
 
 2026-12-12　评审改进进入[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)。R1 合入、R2 专业准入与 R3 回放分支见[分支台账](VERSION-CONTROL.md#全部分支进展)。

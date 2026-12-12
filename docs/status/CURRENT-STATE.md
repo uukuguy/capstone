@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: R3 — scoped replay and claim review. R2 merged in d2f81c8f. Test the new frozen gateway binding on local-dev after integration.
+- Active work package: R4 — real host and embedded panel verification. [Implementation record](../reviews/2026-12-12-capstone-review-implementation.md). R3 merged in af01c550.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
