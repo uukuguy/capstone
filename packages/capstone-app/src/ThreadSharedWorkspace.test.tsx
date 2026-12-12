@@ -33,7 +33,7 @@ it('selects an exact historical product in the shared professional workspace and
 it('names the workspace at the application boundary without changing the professional title', () => {
   window.history.replaceState({},'', '/?workspace=enterprise&thread-fixture=idle-ieee39')
   const view=render(<App />)
-  expect(document.title).toBe('企业工作台 · 智能体工作台')
+  expect(document.title).toBe('智能体工作台')
   view.unmount()
   window.history.replaceState({},'', '/?thread-fixture=idle-ieee39')
   render(<App />)

@@ -51,7 +51,7 @@ export default function App({ clientFactory }: Props) {
     }
   },[legacyEnterpriseEntry,defaultWorkspace])
   useEffect(()=>{if(enterpriseWorkspace&&!workspaceError&&!defaultWorkspace)rememberWorkspaceName(workspaceName)},[enterpriseWorkspace,workspaceError,defaultWorkspace,workspaceName])
-  useEffect(()=>{document.title=enterpriseWorkspace ? '企业工作台 · 智能体工作台' : '电网分析 · 智能体工作台'},[enterpriseWorkspace])
+  useEffect(()=>{document.title=enterpriseWorkspace ? '智能体工作台' : '电网分析 · 智能体工作台'},[enterpriseWorkspace])
   const fixtureRoute = params?.get('thread-fixture')
   if(workspaceError)return <main role="alert">{workspaceError}</main>
   if(legacyEnterpriseEntry)return <main role="status">正在打开工作空间…</main>
