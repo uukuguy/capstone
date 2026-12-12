@@ -13,6 +13,36 @@ from capstone_agent.thread_worker import run_pending_attempt, serve_thread_attem
 from capstone_agent.turn_router import DefaultTurnRouter, FakeDecisionRouter
 
 
+def test_native_contact_write_failure_does_not_starve_other_attempts(caplog):
+    from hashlib import sha256
+    from capstone_agent.native_owner_recovery import observe_lost_contact
+
+    def candidate(attempt):
+        return {'attempt_id': attempt, 'binding': {
+            'task_id': 'pi-' + sha256((attempt + '\0conversation').encode()).hexdigest(),
+            'parent_attempt_id': attempt, 'executor_identity': {'engine': 'pi'},
+        }}
+
+    failed, independent = candidate('attempt_failed'), candidate('attempt_independent')
+    observed = []
+
+    def record(item, status):
+        observed.append((item['attempt_id'], status))
+        if item is failed:
+            raise OSError('private storage details')
+        return True
+
+    service = SimpleNamespace(
+        native_recovery_candidates=lambda: [failed, independent],
+        record_native_recovery_observation=record,
+    )
+    executor = SimpleNamespace(observe_terminal_task=lambda *_: SimpleNamespace(status='completed'))
+    assert observe_lost_contact(service, executor) == 1
+    assert observed == [('attempt_failed', 'completed'), ('attempt_independent', 'completed')]
+    assert 'attempt_failed' in caplog.text and 'OSError' in caplog.text
+    assert 'private storage details' not in caplog.text
+
+
 def test_native_worker_recovers_saved_delivery_before_settling_mission_review(monkeypatch):
     from capstone_agent import mission_continuation, native_owner_recovery, thread_worker
 
