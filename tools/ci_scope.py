@@ -1041,6 +1041,8 @@ def failure_delivery_paths(paths: list[str]) -> bool:
 EXTERNAL_PLATFORM_ANCHOR = 'packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py'
 EXTERNAL_PLATFORM_ANCHORS = frozenset({
     EXTERNAL_PLATFORM_ANCHOR,
+    'packages/capstone-agent/src/capstone_agent/reviewed_retrieval.py',
+    'packages/capstone-agent/src/capstone_agent/reviewed_claims.py',
     'packages/capstone-agent/src/capstone_agent/action_proposals.py',
 })
 EXTERNAL_PLATFORM_FILES = {
@@ -1051,6 +1053,7 @@ EXTERNAL_PLATFORM_FILES = {
         'test_gateway_trace_pages.py',
         'test_readonly_artifact_lifecycle.py',
         'test_review_gateway_validation.py',
+        'test_reviewed_retrieval.py',
         'test_review_profile_time.py',
     )),
     EXTERNAL_PLATFORM_ANCHOR,
@@ -1069,6 +1072,8 @@ EXTERNAL_PLATFORM_FILES = {
         'domain_tool_client.py',
         'domain_tool_grant.py',
         'gateway_connections_runtime.py',
+        'reviewed_retrieval.py',
+        'reviewed_claims.py',
         'general_pi_server.py',
         'grid_source_http.py',
         'host_api.py',

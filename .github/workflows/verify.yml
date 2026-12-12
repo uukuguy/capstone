@@ -753,6 +753,8 @@ jobs:
             packages/capstone-agent/src/capstone_agent/domain_tool_grant.py \
             packages/capstone-agent/src/capstone_agent/gateway_connections_runtime.py \
             packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py \
+            packages/capstone-agent/src/capstone_agent/reviewed_retrieval.py \
+            packages/capstone-agent/src/capstone_agent/reviewed_claims.py \
             packages/capstone-agent/src/capstone_agent/general_pi_server.py \
             packages/capstone-agent/src/capstone_agent/grid_source_http.py \
             packages/capstone-agent/src/capstone_agent/host_api.py \
@@ -772,6 +774,7 @@ jobs:
             packages/capstone-agent/tests/test_gateway_trace_pages.py \
             packages/capstone-agent/tests/test_readonly_artifact_lifecycle.py \
             packages/capstone-agent/tests/test_review_gateway_validation.py \
+            packages/capstone-agent/tests/test_reviewed_retrieval.py \
             packages/capstone-agent/tests/test_review_profile_time.py \
             packages/capstone-agent/tests/test_data_gateway_mcp.py \
             packages/capstone-agent/tests/test_p0_exploration_capabilities.py \

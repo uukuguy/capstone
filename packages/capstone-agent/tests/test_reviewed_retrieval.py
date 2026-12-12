@@ -9,6 +9,7 @@ from capstone_agent.artifacts import MemoryObjectStore
 from capstone_agent.data_gateway_mcp import fingerprint
 from capstone_agent.gateway_retrieval_plan import ReadonlyArtifactStore, run_readonly_retrieval_plan
 from capstone_agent.reviewed_retrieval import Grant, ReviewedRetrieval, Selection, _publish
+from capstone_agent.reviewed_claims import Claim, compare_claims, review_claims
 from capstone_agent.thread_resources import ResourceUploads
 from test_enterprise_normal_chat import chat_store
 from capstone_agent.thread_service import PostgresThreadService
@@ -125,3 +126,45 @@ def test_verified_spill_promotes_once_and_survives_eviction(tmp_path, chat_store
     store.put(b'evict')
     assert _publish(uploads, thread, entry, store.open_verified) == saved
     assert b''.join(uploads.read(thread, saved['resource_id'], version=saved['version'])) == data
+
+
+def test_approved_claims_diffs_and_drafts(scenario):
+    app, inputs, state = scenario
+    run = app.replay(*inputs)
+    specs = [Claim('m', 'one', 'a', 'old', 'MW', 'value'),
+             Claim('equal', 'two', 'b', 'old', 'MW', 'value', 'above', '20'),
+             Claim('rank', 'three', 'a', 'old', 'MW', 'value', 'rank_desc'),
+             Claim('tie', 'three', 'b', 'old', 'MW', 'value', 'rank_desc')]
+
+    def check(receipt, budget=2048):
+        return review_claims(app.uploads, receipt, approved_claims=lambda _: specs, max_bytes=budget)
+
+    report = check(run)
+    assert report['status'] == 'ready'
+    assert [v['result'] for v in report['claims'].values()] == ['10', False, 3, 1]
+    assert report['claims']['tie']['row_index'] == 1
+    assert not compare_claims(report, check(app.replay(*inputs, prior=run)))
+    state['grants'][0] = Grant('v2', 'v2')
+    revised = check(app.replay(*inputs, prior=run))
+    assert set(compare_claims(report, revised)) == {'m', 'equal'}
+    assert check(run, 2)['claims']['m']['reason'] == 'partition_required'
+    bad = deepcopy(run)
+    bad['steps']['one']['resource']['sha256'] = 'a' * 64
+    bad['steps']['two']['observation_only'] = True
+    bad['steps']['three']['coverage'] = 'partial'
+    assert all(c['status'] == 'draft' for c in check(bad)['claims'].values())
+    with pytest.raises(PermissionError):
+        check({**run, 'approval': None})
+    specs.append(Claim('unknown', 'three', 'a', 'old', 'MWh', 'value'))
+    assert check(run)['claims']['unknown']['status'] == 'draft'
+
+
+def test_denied_thread_and_incomplete_trace_never_replay(scenario):
+    app, inputs, state = scenario
+    app.service.events[1].payload['gateway_trace_incomplete'] = True
+    with pytest.raises(ValueError, match='incomplete selection'):
+        app.replay(*inputs)
+    app.authorize = lambda *_: False
+    with pytest.raises(PermissionError):
+        app.candidate(*inputs)
+    assert state['calls'] == []
