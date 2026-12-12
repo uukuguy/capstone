@@ -14,7 +14,7 @@ export interface CapstoneActionProposal {
   payload: Record<string, unknown>
   provenance_refs: string[]
   requires_confirmation: boolean
-  status: 'pending' | 'applied' | 'dismissed'
+  status: 'pending' | 'applying' | 'applied' | 'dismissed'
   attempt_id?: string | null
   task_id?: string | null
   created_at?: string | null
@@ -23,6 +23,8 @@ export interface CapstoneActionProposal {
 }
 
 export interface VerifiedGatewayCallTrace {
+  event_seq?: number
+  trace_index?: number
   tool_call_id: string
   attempt_id?: string | null
   task_id?: string | null

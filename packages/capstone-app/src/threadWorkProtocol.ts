@@ -97,7 +97,7 @@ export type WorkSnapshot = {
   professionalSnapshot?: ThreadSnapshot
   toDocument: () => Record<string, unknown>
 }
-type WorkInputPayload = {text:string;source_attempt_id?:string;task_handoff?:TaskHandoff} & Partial<InputSubmission>
+type WorkInputPayload = {text:string;source_attempt_id?:string;task_handoff?:TaskHandoff;app_context?:{schema:'capstone-app-context/1';source:string;summary?:string;data:Record<string,unknown>}} & Partial<InputSubmission>
 type QueuedInputPayload = WorkInputPayload & {mode?:'interrupt'}
 
 export type WorkCommand = {
