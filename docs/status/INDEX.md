@@ -1,4 +1,4 @@
-2026-12-12　统一副驾已合入，见[接入说明](../RUNBOOK.md#嵌入式副驾和重复取数)和[部署来源](VERSION-CONTROL.md)。
+2026-12-12　统一副驾与手动线路选择已合入，见[接入说明](../RUNBOOK.md#嵌入式副驾和重复取数)和[部署来源](VERSION-CONTROL.md)。
 
 2026-12-12　PR #662 工作台副驾已合入，local-dev 版本与实页记录见[版本台账](VERSION-CONTROL.md)。
 

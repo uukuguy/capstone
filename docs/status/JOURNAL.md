@@ -9183,3 +9183,5 @@ check passed. No CI, integration or remote deployment performed.
 - 16:06 [2af4ef46] macOS App 1942 项及构建 4m26s 通过。PR #665 合入 ec54c921。代理环境正常。
 - 16:06 [ec54c921] local-dev 规范重建，同镜像 ca60d5c5ef2c。5174 隔离实页复核真实任务状态、确认定位、草稿与窄屏。
 - 16:06 [ec54c921] 首次模型回复格式异常，未执行操作。新会话通过。补充独立线路选择，5197 手动恢复和模型确认均通过。
+- 16:15 [a9ab4167] macOS App 1943 项及构建 6m15s 通过。PR #666 合入 271a135a。
+- 16:15 [271a135a] local-dev 规范重建，同镜像 1b5b4ffdb13d。5174 隔离实页复核真实任务、直接选线、确认定位、草稿与窄屏。
