@@ -87,7 +87,7 @@
 .workspace-rail-compact-toggle {
   position: absolute;
   top: 10px;
-  right: 42px;
+  right: 40px;
   z-index: 2;
   display: none;
   place-items: center;
@@ -104,7 +104,7 @@
 .workspace-rail-compact-toggle:focus-visible { outline: 2px solid var(--sg-brand-pulse, #6ad7c3); outline-offset: 2px; }
 @media (min-width: 1101px) {
   .workspace-rail-compact-toggle { display: grid; }
-  .workspace-brand > div { padding-right: 54px; }
+  .workspace-brand > div { padding-right: 60px; }
   .workspace-route-frame.is-navigation-compact.is-navigation-open { grid-template-columns: 56px minmax(0, 1fr); }
   .workspace-route-frame.is-navigation-compact .workspace-navigation {
     padding: 44px 6px 12px;

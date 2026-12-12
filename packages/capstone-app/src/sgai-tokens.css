@@ -3,17 +3,26 @@
 :root {
   /* Family shared canvas & surfaces */
   --sg-bg-canvas: #f5f6f3;
+  --sg-bg-stage: #f6f5ef;
   --sg-bg-surface: #ffffff;
   --sg-bg-subtle: #f3f5f1;
-  --sg-bg-topbar: rgba(255, 255, 255, 0.92);
+  --sg-bg-sunken: #eceee6;
+  --sg-bg-topbar: rgba(253, 253, 249, 0.94);
 
   /* Family shared deep slate-teal rail */
+  --sg-rail-w: 224px;
+  --sg-rail-compact-w: 56px;
   --sg-rail-bg: #101e26;
   --sg-rail-hover: #182c37;
   --sg-rail-active: #1f3947;
+  --sg-rail-bg-hover: var(--sg-rail-hover);
+  --sg-rail-bg-active: var(--sg-rail-active);
   --sg-rail-border: rgba(255, 255, 255, 0.12);
   --sg-rail-text: #d7e4e8;
   --sg-rail-muted: #93aab4;
+  --sg-rail-ink: var(--sg-rail-text);
+  --sg-rail-ink-muted: var(--sg-rail-muted);
+  --sg-rail-ink-strong: #f3f7f5;
   --sg-brand-pulse: #6ad7c3;
 
   /* CAPSTONE brand accent (Forest Emerald) */
@@ -26,18 +35,31 @@
   /* Ink & borders */
   --sg-ink-strong: #13231d;
   --sg-ink: #1f332b;
+  --sg-ink-secondary: #374a42;
   --sg-muted: #55665e;
+  --sg-ink-muted: var(--sg-muted);
   --sg-line: #d5ded8;
   --sg-line-soft: #e4ebe6;
+  --sg-border: var(--sg-line);
+  --sg-border-strong: #c2cbc0;
 
-  /* Focus, geometry & elevation */
+  /* Focus, geometry, elevation & motion */
   --sg-focus: #1f6b54;
   --sg-focus-ring: rgba(31, 107, 84, 0.24);
-  --sg-radius-card: 10px;
+  --sg-radius-sm: 6px;
+  --sg-radius-md: 10px;
+  --sg-radius-lg: 14px;
+  --sg-radius-card: var(--sg-radius-md);
   --sg-radius-control: 8px;
   --sg-radius-pill: 999px;
+  --sg-shadow-sm: 0 1px 2px rgba(16, 30, 38, 0.04);
+  --sg-shadow-md: 0 4px 14px rgba(16, 30, 38, 0.06);
+  --sg-shadow-lg: 0 18px 48px rgba(16, 30, 38, 0.16);
   --sg-shadow-panel: 0 12px 32px rgba(16, 30, 38, 0.12);
   --sg-shadow-float: 0 8px 24px rgba(16, 30, 38, 0.16);
+  --sg-ease: cubic-bezier(0.2, 0, 0, 1);
+  --sg-dur-fast: 140ms;
+  --sg-dur-base: 200ms;
 
   /* Typography */
   --sg-font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -67,16 +89,23 @@
 
 [data-theme="dark"] {
   --sg-bg-canvas: #0b1418;
+  --sg-bg-stage: #0d181d;
   --sg-bg-surface: #101e24;
   --sg-bg-subtle: #15252c;
-  --sg-bg-topbar: rgba(16, 30, 36, 0.92);
+  --sg-bg-sunken: #0c191e;
+  --sg-bg-topbar: rgba(12, 24, 29, 0.92);
 
   --sg-rail-bg: #081116;
   --sg-rail-hover: #122129;
   --sg-rail-active: #192f3b;
+  --sg-rail-bg-hover: var(--sg-rail-hover);
+  --sg-rail-bg-active: var(--sg-rail-active);
   --sg-rail-border: rgba(255, 255, 255, 0.1);
   --sg-rail-text: #dce8ec;
   --sg-rail-muted: #8ea5b0;
+  --sg-rail-ink: var(--sg-rail-text);
+  --sg-rail-ink-muted: var(--sg-rail-muted);
+  --sg-rail-ink-strong: #f3f7f5;
   --sg-brand-pulse: #6ad7c3;
 
   --sg-accent: #3ea888;
@@ -87,9 +116,13 @@
 
   --sg-ink-strong: #edf4f1;
   --sg-ink: #d4e1dc;
+  --sg-ink-secondary: #a4b6be;
   --sg-muted: #93a7a0;
+  --sg-ink-muted: var(--sg-muted);
   --sg-line: #23383e;
   --sg-line-soft: #1b2d33;
+  --sg-border: var(--sg-line);
+  --sg-border-strong: #2f4c56;
 
   --sg-focus: #6ad7c3;
   --sg-focus-ring: rgba(106, 215, 195, 0.28);
@@ -118,7 +151,12 @@
 }
 
 /* Shared 5-state cognitive safety badge primitives */
-.sg-badge {
+.sg-badge,
+.badge.is-verified,
+.badge.is-knowledge,
+.badge.is-synthetic,
+.badge.is-gap,
+.badge.is-blocked {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -133,31 +171,36 @@
   white-space: nowrap;
 }
 
-.sg-badge--verified {
+.sg-badge--verified,
+.badge.is-verified {
   color: var(--sg-verified-fg);
   background: var(--sg-verified-bg);
   border-color: var(--sg-verified-border);
 }
 
-.sg-badge--knowledge-only {
+.sg-badge--knowledge-only,
+.badge.is-knowledge {
   color: var(--sg-knowledge-fg);
   background: var(--sg-knowledge-bg);
   border-color: var(--sg-knowledge-border);
 }
 
-.sg-badge--synthetic {
+.sg-badge--synthetic,
+.badge.is-synthetic {
   color: var(--sg-synthetic-fg);
   background: var(--sg-synthetic-bg);
   border-color: var(--sg-synthetic-border);
 }
 
-.sg-badge--gap {
+.sg-badge--gap,
+.badge.is-gap {
   color: var(--sg-gap-fg);
   background: var(--sg-gap-bg);
   border-color: var(--sg-gap-border);
 }
 
-.sg-badge--blocked {
+.sg-badge--blocked,
+.badge.is-blocked {
   color: var(--sg-blocked-fg);
   background: var(--sg-blocked-bg);
   border-color: var(--sg-blocked-border);

@@ -13,10 +13,10 @@
 .enterprise-workspace .workspace-topbar {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
-  min-height: 56px;
+  min-height: 48px;
   gap: 8px;
-  padding: 5px 20px;
-  background: var(--sg-bg-topbar, rgba(255, 255, 255, 0.92));
+  padding: 4px 20px;
+  background: var(--sg-bg-topbar, rgba(253, 253, 249, 0.94));
   backdrop-filter: blur(10px);
   border-bottom-color: var(--enterprise-line);
 }
