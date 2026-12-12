@@ -1,3 +1,5 @@
+2026-12-12　[会话交接](RESUME-NEXT-SESSION.md)汇总 PR #650 至 #656、项目边界与下一次恢复步骤。见[版本台账](VERSION-CONTROL.md#pr-交付关联)。
+
 2026-12-12　[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)划分 Capstone 通用能力与 capstone-supervision 的业务副驾、案卷、配方及验收责任。双方独立排期。
 
 2026-12-12　[实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md)包括真实会话、版本化资源及两个专题的技术验证。PR #651 至 #654 已合入。
