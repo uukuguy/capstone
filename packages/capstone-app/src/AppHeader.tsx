@@ -44,6 +44,23 @@ export function AppBrand() {
   return <><KeystoneMark className="mark" /><span className="brand-name">CAPSTONE</span></>
 }
 
+export function RailBrandHead({ controls, status }: { controls?: ReactNode; status?: ReactNode }) {
+  return (
+    <div className="workspace-brand rail-head">
+      <div className="rail-bar">
+        <span className="rail-eyebrow">SGAI</span>
+        {controls && <div className="rail-bar-actions">{controls}</div>}
+      </div>
+      <div className="brand-row">
+        <KeystoneMark size={28} className="mark" />
+        <span className="brand-name">智能体工作台</span>
+        {status}
+      </div>
+      <span className="brand-sub">CAPSTONE · AGENT WORKBENCH</span>
+    </div>
+  )
+}
+
 type DeploymentVersion = { revision: string | null; backend: string | null; executor: string | null }
 
 function isDeploymentVersion(value: unknown): value is DeploymentVersion {

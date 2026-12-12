@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AppBrand, AppVersion, CompanionLaneSwitcher, FamilySystemLinks, PageHeader } from './AppHeader'
+import { AppBrand, AppVersion, CompanionLaneSwitcher, FamilySystemLinks, PageHeader, RailBrandHead } from './AppHeader'
 import type { AppEnvironment } from './appBuild'
 import { readThreadAccess, resetThreadLaneInfo } from './threadAccess'
 
@@ -104,6 +104,20 @@ it('renders KeystoneMark SVG inside AppBrand and PageHeader with aria-hidden="tr
 
   const page = render(<PageHeader />)
   expect(page.container.querySelector('svg.sg-keystone-mark.mark')).toBeTruthy()
+})
+
+it('renders unified SGAI three-tier RailBrandHead with Chinese title and English subtitle', () => {
+  const { container } = render(
+    <RailBrandHead controls={<button type="button">ctrl</button>} status={<span data-testid="lamp" />} />,
+  )
+  expect(container.querySelector('.rail-eyebrow')?.textContent).toBe('SGAI')
+  expect(container.querySelector('.brand-row .brand-name')?.textContent).toBe('智能体工作台')
+  expect(container.querySelector('.brand-sub')?.textContent).toBe('CAPSTONE · AGENT WORKBENCH')
+  const mark = container.querySelector('.brand-row svg.sg-keystone-mark')
+  expect(mark?.getAttribute('width')).toBe('28')
+  expect(mark?.getAttribute('height')).toBe('28')
+  expect(container.querySelector('.rail-bar-actions button')?.textContent).toBe('ctrl')
+  expect(screen.getByTestId('lamp')).toBeTruthy()
 })
 
 it('renders only safe HTTP/HTTPS links in FamilySystemLinks', () => {

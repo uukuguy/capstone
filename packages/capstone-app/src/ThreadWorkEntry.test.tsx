@@ -187,7 +187,7 @@ it('does not insert a late professional history response into a different Thread
 })
 
 it('opens and restores a model-free work without preparing grid workers or submitting on refresh', async () => {
-  document.title = 'Capstone · 电网分析工作台'
+  document.title = '电网分析 · 智能体工作台'
   const snapshot = { schema: 'capstone-thread-snapshot/2', thread_id: 'thr_work',
     run: { run_id: 'run_work', state: 'open' }, active_model_context: null,
     active_grid_page_id: null, current_attempt: null, last_event_seq: 0, base_event_seq: 0,
@@ -200,7 +200,7 @@ it('opens and restores a model-free work without preparing grid workers or submi
   })
   vi.stubGlobal('fetch', fetcher)
   const first = render(<ThreadLiveEntry threadId="new" mode="work" />)
-  expect(document.title).toBe('Capstone · 企业任务工作台')
+  expect(document.title).toBe('企业任务 · 智能体工作台')
   fireEvent.click(await screen.findByRole('button', { name: '新建任务会话' }))
   await waitFor(() => expect((screen.getByRole('button', { name: '保存任务' }) as HTMLButtonElement).disabled).toBe(true))
   await screen.findByRole('button', { name: '刷新任务' })
@@ -211,7 +211,7 @@ it('opens and restores a model-free work without preparing grid workers or submi
   expect(fetcher.mock.calls.some(([url]) => String(url).includes('workbench-preparation'))).toBe(false)
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
   first.unmount()
-  expect(document.title).toBe('Capstone · 电网分析工作台')
+  expect(document.title).toBe('电网分析 · 智能体工作台')
   render(<ThreadLiveEntry threadId="thr_work" mode="work" />)
   await waitFor(() => expect(screen.getByRole('textbox', { name: '任务目标' })).toBeTruthy())
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)

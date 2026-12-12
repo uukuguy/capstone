@@ -59,7 +59,10 @@ CAPSTONE 的 `workbenchChrome.css` 与 `gatewayMap.css` 已经非常接近家族
 </svg>
 ```
 
-`AppHeader.tsx` 中的 `KeystoneMark` 与 `favicon.svg` 保持完全同源；左侧品牌头排版遵循家族双语锁标规范：首行 `.brand-row` 预留 `padding-right: 58px` 给 `26×26px` 双控钮，放置 `26×26px` 徽标 + 主标题（英文品牌名 `CAPSTONE` 使用 `15px` `font-weight: 800; letter-spacing: 0.16em`，兄弟中文产品名「应用知识网关」「数据网关」「调度监管智能体」使用 `14px` `font-weight: 700; letter-spacing: 0.03em; white-space: nowrap`）+ 次行满宽 `10.5–11px` 副标题（`letter-spacing: 0.08em–0.12em`）。
+`AppHeader.tsx` 中的 `KeystoneMark` 与 `favicon.svg` 保持完全同源；左侧品牌头升级为全家族统一的**三段分层品牌头**（通栏 `1px` 底线，`WORKSPACE` 工作区切换条独立置于底线下方）：
+1. **顶行 `.rail-bar`**（`26px` 高）：左 `SGAI` 家族眉标（`10px; font-weight: 700; letter-spacing: 0.22em; color: rgba(147, 170, 180, 0.56)`），右双控钮（`26×26px` `PanelLeftClose/Open` + `×`）；
+2. **中行 `.brand-row`**（`196px` 全宽无遮挡）：`28×28px` 徽标 + 统一中文主标题 **`智能体工作台`**（`15.5px; font-weight: 800; font-synthesis-weight: auto; letter-spacing: 0.04em; white-space: nowrap; color: #ffffff; -webkit-text-stroke: 0.38px currentColor`，浏览器 `<title>` 为 `<页面> · 智能体工作台`）；
+3. **底行 `.brand-sub`**：满宽纯英文大写副标 **`CAPSTONE · AGENT WORKBENCH`**（`10px; font-weight: 600; letter-spacing: 0.08em`）；`56px` 紧凑态隐藏 `SGAI`、关闭钮与文字，仅纵向居中保留 `[◧]` 与 `28×28px` 徽标。
 
 ---
 

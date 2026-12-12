@@ -216,7 +216,7 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
   useEffect(() => {
     if (recoveryOnly) return
     const previousTitle = document.title
-    document.title = 'Capstone · 企业任务工作台'
+    document.title = '企业任务 · 智能体工作台'
     return () => { document.title = previousTitle }
   }, [recoveryOnly])
   const [token, setToken] = useState(readToken)
