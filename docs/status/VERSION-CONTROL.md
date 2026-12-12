@@ -1408,7 +1408,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 工作台副驾 | PR #678 合入 `2b8bf1f3`。同一工作空间内切换会话保留面板开关，隔离草稿和引用。local-dev 实页通过。 | 按统一清单评估后续工作包 |
+| dev | 执行连续性、可复核结果与通用契约 | PR #680/#681 合入 `772e0c65`。local-dev 真实回执、事件和网关复核见[基础验收](../reviews/2026-12-12-evolution-foundation.md)。 | 核对深化阶段的长任务、结论更新和独立制品 |
+| fix/evolution-e2 | E2 → dev | PR #683，1790b42d，失联检查写入隔离。 | 核对故障恢复与实际交付 |
+| feat/evolution-v2 | V2 → dev | PR #684，2d787387，结论依赖与增量复核。 | 核对版本失效与真实对照 |
+| feat/evolution-k2 | K2 → dev | PR #682，857194dd，独立副驾制品与宿主配置。 | 核对安装和回退 |
 
 ## 功能包前沿
 
@@ -1545,6 +1548,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| evolution-foundation | 772e0c65 | main | 三条演进主线的基础验证 | 真实回执一次执行，网关覆盖及公开接口复核通过 | 执行身份和恢复、逐步授权与来源复核、公开宿主兼容。[验收](../reviews/2026-12-12-evolution-foundation.md) | shared-agent |
 | copilot-visibility | 2b8bf1f3 | main | 切换会话保留副驾开关 | macOS App 6m27s 通过，local-dev 实页通过 | 工作空间保存开关，主会话隔离草稿与引用。[PR #678](https://github.com/uukuguy/capstone/pull/678) | shared-agent |
 | sgai-tab-title | ad124f7c | main | 页签标题统一为「智能体工作台」 | macOS App 门禁 2m27s 通过，local-dev 5174 实页 `document.title` 验收通过 | 主工作空间与 `index.html` 浏览器 `<title>` 统一为「智能体工作台」，消除「工作台」重复；历史兼容入口保留「电网分析 · 智能体工作台」。[PR #675](https://github.com/uukuguy/capstone/pull/675) | shared-agent |
 | sgai-three-tier-brand | 77f810dc | main | SGAI 三段分层品牌头与中文主标题体系 | macOS App 全量 196 项门禁 5m30s 通过，local-dev 5174 实页三段式品牌头与加粗主标题全通 | 启用 `RailBrandHead` 三段分层品牌头（`SGAI` + 26×26 双控钮、28×28 徽标 + 加粗「智能体工作台」、英文副标 `CAPSTONE · AGENT WORKBENCH`），56px 紧凑居中与 `<页面> · 智能体工作台` 标题统一。[PR #673](https://github.com/uukuguy/capstone/pull/673) | shared-agent |
@@ -1919,7 +1923,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| copilot-visibility | local-dev 部署来源 | dev | 切换主会话保持副驾打开或收起；草稿和选段按会话隔离 | PR #678 合入 2b8bf1f3。本机实页验证通过。 |
+| evolution-foundation | local-dev 部署来源 | dev | 指令重试复用身份，失效来源阻止复核；公开副驾契约与断流恢复 | PR #680/#681 合入，5174 真实历史恢复通过。 |
+| copilot-visibility | 历史部署 | dev | 切换主会话保持副驾打开或收起；草稿和选段按会话隔离 | PR #678 合入 2b8bf1f3。本机实页验证通过。 |
 | sgai-tab-title | 历史部署 | dev | 主工作空间页签标题统一为「智能体工作台」；历史兼容入口保留「电网分析 · 智能体工作台」 | PR #675 合入 ad124f7c。macOS 2m27s 通过，local-dev 同镜像 05e2a8134709 实页通过。 |
 | sgai-three-tier-brand | 历史部署 | dev | 三段分层品牌头与加粗「智能体工作台」；统一 `<页面> · 智能体工作台` 标签页标题 | PR #673 合入 77f810dc。macOS 196 项全通，local-dev 同镜像 998d99a9ab48 实页通过。 |
 | sgai-family-spec-v2 | 历史部署 | dev | 宝石青绿同源徽标与 48px 暖纸顶栏；补齐跨仓 `--sg-*`/`.badge.is-*` 令牌与指南入库 | PR #671 合入 21ccf6d3。local-dev 同镜像 d8013637474c，5174 实页 48px 顶栏/双控钮全通。 |
@@ -2281,6 +2286,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 681 | E1、K1 | fix/evolution-e1 | dev | MERGED | 受检 79f05909，含 feat/evolution-k1，合入 772e0c65，macOS 4m41s 通过。 |
+| 680 | V1 | fix/evolution-v1 | dev | MERGED | 受检 4093e516，合入 edc256f0，macOS 5m48s 通过。 |
+| 679 | 副驾验收 | docs/copilot-visibility-receipt | dev | MERGED | 991be1d5 记录 PR #678。 |
 | 678 | 工作台副驾 | fix/copilot-visibility | dev | MERGED | 受检 30ef6e8f，合入 2b8bf1f3。36 项定向测试、类型检查、macOS App 和本机切换检查通过。 |
 | 677 | 结构快照 | docs/refresh-state-1212 | dev | MERGED | 1a801401，工作台与副驾职责。 |
 | 676 | 会话交接 | docs/sgai-session-handoff-20261212 | dev | MERGED | 489ccca9，记录 PR #675 本机验收。 |
@@ -2884,7 +2892,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite `2b8bf1f3` | API 与三个 Worker 同镜像 `c0a00b731bf6`，就绪检查通过。 | App http://127.0.0.1:5174/，PR #678 重建后用隔离操作员会话复核副驾开关与草稿隔离。 |
+| local-dev | 后端、Native 与 Vite `772e0c65` | API 与三个 Worker 同镜像 `5089322c6fff`，就绪通过。 | App http://127.0.0.1:5174/，第三条事件断流后从原水位恢复，答案与账本一致。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
