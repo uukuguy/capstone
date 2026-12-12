@@ -11,26 +11,26 @@
 }
 
 .wb-root {
-  --wb-ink: #1f332b;
-  --wb-ink-strong: #15251e;
-  --wb-muted: #55645c;
-  --wb-paper: #f4f3ed;
-  --wb-canvas: #f6f5ef;
-  --wb-surface: #fffef9;
-  --wb-line: #d6dcd0;
-  --wb-line-soft: #e4e8de;
-  --wb-emerald: #245b47;
-  --wb-emerald-deep: #1d392d;
-  --wb-emerald-soft: #eaf1ec;
-  --wb-slate: #345678;
-  --wb-slate-soft: #eaf0f7;
-  --wb-brass: #8a6220;
-  --wb-brass-soft: #f5efe2;
-  --wb-danger: #9e3628;
-  --wb-danger-soft: #fbeee9;
-  --wb-focus: #9a712e;
-  --wb-font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --wb-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wb-ink: var(--sg-ink, #1f332b);
+  --wb-ink-strong: var(--sg-ink-strong, #13231d);
+  --wb-muted: var(--sg-muted, #55665e);
+  --wb-paper: var(--sg-bg-subtle, #f3f5f1);
+  --wb-canvas: var(--sg-bg-canvas, #f5f6f3);
+  --wb-surface: var(--sg-bg-surface, #ffffff);
+  --wb-line: var(--sg-line, #d5ded8);
+  --wb-line-soft: var(--sg-line-soft, #e4ebe6);
+  --wb-emerald: var(--sg-accent, #1f6b54);
+  --wb-emerald-deep: var(--sg-accent-hover, #165240);
+  --wb-emerald-soft: var(--sg-accent-soft, #eaf4f0);
+  --wb-slate: var(--sg-knowledge-fg, #254b94);
+  --wb-slate-soft: var(--sg-knowledge-bg, #edf2fd);
+  --wb-brass: var(--sg-gap-fg, #94560a);
+  --wb-brass-soft: var(--sg-gap-bg, #fef4e2);
+  --wb-danger: var(--sg-blocked-fg, #b0312b);
+  --wb-danger-soft: var(--sg-blocked-bg, #fdeceb);
+  --wb-focus: var(--sg-focus, #1f6b54);
+  --wb-font-sans: var(--sg-font-sans, Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  --wb-font-mono: var(--sg-font-mono, "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
 
   flex: 1;
   height: 100%;

@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AppVersion, CompanionLaneSwitcher, PageHeader } from './AppHeader'
+import { AppBrand, AppVersion, CompanionLaneSwitcher, PageHeader } from './AppHeader'
 import type { AppEnvironment } from './appBuild'
 import { readThreadAccess, resetThreadLaneInfo } from './threadAccess'
 
@@ -89,4 +89,15 @@ it('refreshes live local-dev build identity in development mode', async () => {
   vi.stubGlobal('fetch', fetcher)
   render(<PageHeader />)
   await waitFor(() => expect(screen.getByLabelText('App 版本').textContent).toBe('local-dev · v1.1.0 · ffffffff'))
+})
+
+it('renders KeystoneMark SVG inside AppBrand and PageHeader with aria-hidden="true"', () => {
+  const { container } = render(<AppBrand />)
+  const svg = container.querySelector('svg.sg-keystone-mark')
+  expect(svg).toBeTruthy()
+  expect(svg?.getAttribute('aria-hidden')).toBe('true')
+  cleanup()
+
+  const page = render(<PageHeader />)
+  expect(page.container.querySelector('svg.sg-keystone-mark.mark')).toBeTruthy()
 })

@@ -3,6 +3,7 @@ import {fetchWithReadRetry} from './httpRetry'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
+import './sgai-tokens.css'
 import './styles.css'
 import './styles-light.css'
 

@@ -22,6 +22,7 @@ export interface CopilotLabels {
 
 export interface CapstoneCopilotPanelProps {
   className?: string
+  hideHeader?: boolean
   labels?: Partial<CopilotLabels>
   headerActions?: ReactNode
   emptyState?: ReactNode
@@ -44,7 +45,7 @@ export interface CapstoneCopilotPanelProps {
 }
 
 export function CapstoneCopilotPanel({
-  className, labels, headerActions, emptyState, renderMessageContent, onHostEvent,
+  className, hideHeader = false, labels, headerActions, emptyState, renderMessageContent, onHostEvent,
   threadId: suppliedThread, createThread, sendDisabled,
   title = 'Capstone Copilot',
   placeholder = 'Ask Copilot to inspect data or prepare a structured proposal...',
@@ -142,15 +143,17 @@ export function CapstoneCopilotPanel({
 
   return (
     <aside className={['capstone-copilot', className].filter(Boolean).join(' ')} aria-label={title}>
-      <div className="capstone-copilot__header">
-        <span className="capstone-copilot__title">{title}</span>
-        {headerActions}
-        {streaming && (
-          <button type="button" className="capstone-copilot__btn" onClick={abort}>
-            {labels?.stop ?? 'Stop'}
-          </button>
-        )}
-      </div>
+      {!hideHeader && (
+        <div className="capstone-copilot__header">
+          <span className="capstone-copilot__title">{title}</span>
+          {headerActions}
+          {streaming && (
+            <button type="button" className="capstone-copilot__btn" onClick={abort}>
+              {labels?.stop ?? 'Stop'}
+            </button>
+          )}
+        </div>
+      )}
 
       {quickActions.length > 0 && (
         <div className="capstone-copilot__quick-actions">
@@ -177,8 +180,17 @@ export function CapstoneCopilotPanel({
         {!messages.length && !pendingProposals.length && !error && emptyState}
         {messages.map((msg) => (
           <div key={msg.id} className={`capstone-copilot__msg capstone-copilot__msg--${msg.role}`}>
-            <div>{renderMessageContent ? renderMessageContent(msg) : msg.content || (msg.status === 'streaming' ? '...' : '')}</div>
-            {msg.errorMessage && <div role="alert">{msg.errorMessage}</div>}
+            <div>
+              {renderMessageContent
+                ? renderMessageContent(msg)
+                : msg.content || (msg.status === 'streaming' ? (
+                  <span className="capstone-copilot__streaming">
+                    <span className="capstone-copilot__streaming-dot" aria-hidden="true" />
+                    正在处理…
+                  </span>
+                ) : '')}
+            </div>
+            {msg.errorMessage && <div className="capstone-copilot__error" role="alert">{msg.errorMessage}</div>}
           </div>
         ))}
 
@@ -207,9 +219,9 @@ export function CapstoneCopilotPanel({
         ))}
       </div>
 
-      {creationError && <div role="alert">{creationError}</div>}
+      {creationError && <div className="capstone-copilot__error" role="alert">{creationError}</div>}
       {error && (
-        <div role="alert" style={{ padding: '4px 12px', color: '#9c2b2e' }}>
+        <div className="capstone-copilot__error" role="alert">
           {error}
         </div>
       )}
@@ -257,7 +269,25 @@ export function CapstoneCopilotPanel({
             setDraft(e.target.value)
             if (!e.target.value.trim()) setDraftMode(undefined)
           }}
+          onKeyDown={(e) => {
+            if (
+              e.key === 'Enter' &&
+              !e.shiftKey &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              !e.altKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault()
+              void submit(draft, draftMode)
+            }
+          }}
         />
+        {hideHeader && streaming && (
+          <button type="button" className="capstone-copilot__btn" onClick={abort}>
+            {labels?.stop ?? 'Stop'}
+          </button>
+        )}
         <button
           type="submit"
           className="capstone-copilot__btn capstone-copilot__btn--primary"

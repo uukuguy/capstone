@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0d171b"/>
-  <g fill="none" stroke="#8de0d0" stroke-width="3">
-    <path d="M15 17l13-4 4 13-13 4zM36 12l11-3 3 11-11 3zM12 39l11-3 3 11-11 3zM34 36l15-4 4 15-15 4z"/>
+  <defs>
+    <linearGradient id="capstone-favicon-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F1D24"/>
+      <stop offset="100%" stop-color="#17493B"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#capstone-favicon-bg)" stroke="#6ad7c3" stroke-width="1.5"/>
+  <g transform="rotate(-18 32 32)" stroke="#6ad7c3" stroke-width="2.6" stroke-linejoin="round">
+    <rect x="16" y="16" width="13" height="13" rx="2" fill="#6ad7c3"/>
+    <rect x="35" y="16" width="13" height="13" rx="2" fill="none"/>
+    <rect x="16" y="35" width="13" height="13" rx="2" fill="none"/>
+    <rect x="35" y="35" width="13" height="13" rx="2" fill="none" opacity="0.55"/>
   </g>
 </svg>

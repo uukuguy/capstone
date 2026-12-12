@@ -10,6 +10,17 @@
 | 授权与可复核结果 | 失效授权、来源漂移、未知覆盖均有明确结果。精确资源版本可复查，未知依赖扩大重算范围。 |
 | 通用契约演进 | 以本仓库测试和脱敏样例说明兼容性。破坏性变更先约定迁移与回退方式。 |
 
+### SGAI 家族 UI 统一与副驾体验升级（Wave A–D）
+
+参照 `docs/design/sgai-family-ui-design-guide.md` 与家族设计体系收敛前端样式与副驾交互，按四波推进（目标分支 `dev`）：
+
+| 包 | 状态与分支 | 范围与验收边界 |
+|---|---|---|
+| Wave A：SGAI Token 底座、品牌同源与五态语义 | 进行中 · `feat/sgai-ui-copilot-wave-ab` | 新增 `sgai-tokens.css`（`--sg-*` 与 `[data-theme="dark"]`、五态 `.sg-badge--*`）；升级 `favicon.svg` 与共享 `KeystoneMark`；将 `--enterprise-*` / `--wb-*` / `--mm-*` 映射至 `--sg-*`。 |
+| Wave B：统一副驾深度视觉与交互升级 | 进行中 · `feat/sgai-ui-copilot-wave-ab` | 合并双层头栏、新增 `清空` 重置与上下文恢复、Enter 发送、默认收起调试区、场景卡片与五态回执徽章、左缘调宽、顶栏唤起与近场选区浮层、中等屏浮层与外部点击收起。 |
+| Wave C：壳层对齐与全局 `⌘K` 增强 | 待排期（queued） | 深岩青 `--sg-rail-bg` 双态侧栏（`220px ↔ 56px`）、统一 `56px` 毛玻璃顶栏、`⌘K` 完整 ARIA 语义与副驾/布局命令。 |
+| Wave D：数据导图 SVG Token 化与遗留样式收口 | 待排期（queued） | `GatewayMap.tsx` SVG 硬编码色值迁移至 `--sg-*`、焦点实体色带与连线中点胶囊、检查点/调试/认证样式与极小字号治理。 |
+
 **C4 补充验证通过**　[PR #666](https://github.com/uukuguy/capstone/pull/666) 合入 `271a135a`。即使模型回复缺少有效操作，用户也可在侧栏选择线路、定位、恢复，无需重新提问。165 项本地回归、macOS App 1943 项及构建 6m15s 通过。已在 5174 复核两条路径。
 
 **C4 统一副驾已合入**　[PR #665](https://github.com/uukuguy/capstone/pull/665) 合入 `ec54c921`。任务和电网模块共享侧栏，支持固定引用、明确确认、操作回执和独立会话。164 项本地回归、macOS App 1942 项及构建 4m26s 通过。local-dev 已规范重建，隔离实页验证任务进度和线路定位。[接入方式](../../RUNBOOK.md#嵌入式副驾和重复取数)。

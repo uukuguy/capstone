@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { AppBrand, PageHeader, WorkspaceBuildStatus } from './AppHeader'
-import { Menu, PanelRight, X } from 'lucide-react'
+import { Menu, PanelRight, Sparkles, X } from 'lucide-react'
 import WorkspaceProducts, { type WorkspaceProductView } from './WorkspaceProducts'
 import WorkspaceLayoutPresets, { detectActiveLayoutPreset, LAYOUT_PRESETS, resolvePresetShare, type LayoutPresetId } from './WorkspaceLayoutPresets'
 import NetworkAccessLamp from './NetworkAccessLamp'
@@ -106,6 +106,20 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
   const headingBar=<div className={conversationOnly ? 'workspace-workhead' : 'thread-workspace-heading'}>{heading}
     <div className="workspace-session-tools" role="group" aria-label="会话工具">
     {!expanded && workspaceActions}
+    {sharedNavigation?.copilot?.available && (
+      <button
+        ref={sharedNavigation.copilot.triggerRef}
+        type="button"
+        className="thread-control-button workspace-copilot-topbar-btn"
+        aria-pressed={sharedNavigation.copilot.open}
+        aria-keyshortcuts="Alt+J"
+        title="副驾 · Alt + J"
+        onClick={sharedNavigation.copilot.toggle}
+      >
+        <Sparkles size={15} aria-hidden="true" />
+        <span>副驾</span>
+      </button>
+    )}
     {resourcePanel && !hideResourceToggle && <button ref={resourceToggle} type="button" className="thread-control-button thread-resource-toggle" aria-expanded={resourcePanelOpen}
       aria-label={conversationOnly ? (resourcePanelOpen ? '收起展示区' : '打开展示区') : `查看${resourceLabel}`} title={conversationOnly ? (resourcePanelOpen ? '收起展示区' : '打开展示区') : resourceLabel} aria-controls={resourcePanelId} onClick={() => { setExpanded(false); onResourcePanelOpenChange?.(!resourcePanelOpen) }}><PanelRight size={16} aria-hidden="true"/>{!conversationOnly && <span>{resourceLabel==='成果'?'任务成果':resourceLabel}</span>}</button>}
     </div>

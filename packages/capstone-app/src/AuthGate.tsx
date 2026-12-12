@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { KeyRound, LogIn, ShieldCheck } from 'lucide-react'
+import { LogIn, ShieldCheck } from 'lucide-react'
+import { KeystoneMark } from './AppHeader'
 import { AuthApiError, authBootstrap, authLogin } from './authClient'
 import type { AuthUser } from './threadAccess'
 import { rotateStorageNamespace } from './threadSessionState'
@@ -76,9 +77,7 @@ export default function AuthGate({
     <main className="auth-gate-shell">
       <section className="auth-gate-card" aria-label={bootstrapRequired ? '初始化管理员账号' : '登录 Capstone 工作台'}>
         <div className="auth-gate-brand">
-          <span className="auth-gate-mark" aria-hidden="true">
-            {bootstrapRequired ? <ShieldCheck size={18} /> : <KeyRound size={18} />}
-          </span>
+          <KeystoneMark size={34} className="auth-gate-keystone" />
           <div>
             <span className="auth-gate-eyebrow">CAPSTONE / WORKSPACE AUTH</span>
             <h1>{bootstrapRequired ? '初始化管理员账号' : '登录工作台'}</h1>

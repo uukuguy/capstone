@@ -4,6 +4,14 @@ import type {WorkspaceMemberRole} from './threadHttpTransport'
 import type {GatewayConnectionStatus} from './threadInput'
 import type {ThreadListPage} from './threadManagement'
 
+export type WorkspaceCopilotControl={
+  available:boolean
+  open:boolean
+  toggle:()=>void
+  summon:(quote?:string)=>void
+  triggerRef:RefObject<HTMLButtonElement|null>
+}
+
 export type WorkspaceNavigationState={
   enterprise?:boolean
   open:boolean
@@ -17,6 +25,7 @@ export type WorkspaceNavigationState={
   myRole?:WorkspaceMemberRole
   roleReady?:boolean
   authUser?:AuthUser|null
+  copilot?:WorkspaceCopilotControl
 }
 export const WorkspaceNavigationContext=createContext<WorkspaceNavigationState|null>(null)
 export const useWorkspaceNavigation=()=>useContext(WorkspaceNavigationContext)

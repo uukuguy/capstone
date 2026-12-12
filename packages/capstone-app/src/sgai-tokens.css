@@ -1,0 +1,184 @@
+/* SGAI Family Unified Design Tokens — CAPSTONE (Forest Emerald · Precision Grid Instrument) */
+
+:root {
+  /* Family shared canvas & surfaces */
+  --sg-bg-canvas: #f5f6f3;
+  --sg-bg-surface: #ffffff;
+  --sg-bg-subtle: #f3f5f1;
+  --sg-bg-topbar: rgba(255, 255, 255, 0.92);
+
+  /* Family shared deep slate-teal rail */
+  --sg-rail-bg: #101e26;
+  --sg-rail-hover: #182c37;
+  --sg-rail-active: #1f3947;
+  --sg-rail-border: rgba(255, 255, 255, 0.12);
+  --sg-rail-text: #d7e4e8;
+  --sg-rail-muted: #93aab4;
+  --sg-brand-pulse: #6ad7c3;
+
+  /* CAPSTONE brand accent (Forest Emerald) */
+  --sg-accent: #1f6b54;
+  --sg-accent-hover: #165240;
+  --sg-accent-soft: #eaf4f0;
+  --sg-accent-border: #b8d6c9;
+  --sg-on-accent: #ffffff;
+
+  /* Ink & borders */
+  --sg-ink-strong: #13231d;
+  --sg-ink: #1f332b;
+  --sg-muted: #55665e;
+  --sg-line: #d5ded8;
+  --sg-line-soft: #e4ebe6;
+
+  /* Focus, geometry & elevation */
+  --sg-focus: #1f6b54;
+  --sg-focus-ring: rgba(31, 107, 84, 0.24);
+  --sg-radius-card: 10px;
+  --sg-radius-control: 8px;
+  --sg-radius-pill: 999px;
+  --sg-shadow-panel: 0 12px 32px rgba(16, 30, 38, 0.12);
+  --sg-shadow-float: 0 8px 24px rgba(16, 30, 38, 0.16);
+
+  /* Typography */
+  --sg-font-sans: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --sg-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 5-state cognitive safety semantics */
+  --sg-verified-fg: #0f6f52;
+  --sg-verified-bg: #e7f6f0;
+  --sg-verified-border: #b5e1cf;
+
+  --sg-knowledge-fg: #254b94;
+  --sg-knowledge-bg: #edf2fd;
+  --sg-knowledge-border: #c4d5f7;
+
+  --sg-synthetic-fg: #5d40a4;
+  --sg-synthetic-bg: #f3effc;
+  --sg-synthetic-border: #d5c7f4;
+
+  --sg-gap-fg: #94560a;
+  --sg-gap-bg: #fef4e2;
+  --sg-gap-border: #eed29d;
+
+  --sg-blocked-fg: #b0312b;
+  --sg-blocked-bg: #fdeceb;
+  --sg-blocked-border: #f0b8b5;
+}
+
+[data-theme="dark"] {
+  --sg-bg-canvas: #0b1418;
+  --sg-bg-surface: #101e24;
+  --sg-bg-subtle: #15252c;
+  --sg-bg-topbar: rgba(16, 30, 36, 0.92);
+
+  --sg-rail-bg: #081116;
+  --sg-rail-hover: #122129;
+  --sg-rail-active: #192f3b;
+  --sg-rail-border: rgba(255, 255, 255, 0.1);
+  --sg-rail-text: #dce8ec;
+  --sg-rail-muted: #8ea5b0;
+  --sg-brand-pulse: #6ad7c3;
+
+  --sg-accent: #3ea888;
+  --sg-accent-hover: #52be9d;
+  --sg-accent-soft: rgba(62, 168, 136, 0.16);
+  --sg-accent-border: rgba(106, 215, 195, 0.36);
+  --sg-on-accent: #071914;
+
+  --sg-ink-strong: #edf4f1;
+  --sg-ink: #d4e1dc;
+  --sg-muted: #93a7a0;
+  --sg-line: #23383e;
+  --sg-line-soft: #1b2d33;
+
+  --sg-focus: #6ad7c3;
+  --sg-focus-ring: rgba(106, 215, 195, 0.28);
+  --sg-shadow-panel: 0 14px 36px rgba(0, 0, 0, 0.42);
+  --sg-shadow-float: 0 10px 28px rgba(0, 0, 0, 0.48);
+
+  --sg-verified-fg: #6ad7c3;
+  --sg-verified-bg: rgba(15, 111, 82, 0.24);
+  --sg-verified-border: rgba(106, 215, 195, 0.35);
+
+  --sg-knowledge-fg: #90b4f8;
+  --sg-knowledge-bg: rgba(37, 75, 148, 0.26);
+  --sg-knowledge-border: rgba(144, 180, 248, 0.35);
+
+  --sg-synthetic-fg: #c2a9fa;
+  --sg-synthetic-bg: rgba(93, 64, 164, 0.26);
+  --sg-synthetic-border: rgba(194, 169, 250, 0.35);
+
+  --sg-gap-fg: #f3bc63;
+  --sg-gap-bg: rgba(148, 86, 10, 0.28);
+  --sg-gap-border: rgba(243, 188, 99, 0.36);
+
+  --sg-blocked-fg: #f6938c;
+  --sg-blocked-bg: rgba(176, 49, 43, 0.28);
+  --sg-blocked-border: rgba(246, 147, 140, 0.36);
+}
+
+/* Shared 5-state cognitive safety badge primitives */
+.sg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--sg-radius-pill);
+  border: 1px solid var(--sg-line);
+  background: var(--sg-bg-subtle);
+  color: var(--sg-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.sg-badge--verified {
+  color: var(--sg-verified-fg);
+  background: var(--sg-verified-bg);
+  border-color: var(--sg-verified-border);
+}
+
+.sg-badge--knowledge-only {
+  color: var(--sg-knowledge-fg);
+  background: var(--sg-knowledge-bg);
+  border-color: var(--sg-knowledge-border);
+}
+
+.sg-badge--synthetic {
+  color: var(--sg-synthetic-fg);
+  background: var(--sg-synthetic-bg);
+  border-color: var(--sg-synthetic-border);
+}
+
+.sg-badge--gap {
+  color: var(--sg-gap-fg);
+  background: var(--sg-gap-bg);
+  border-color: var(--sg-gap-border);
+}
+
+.sg-badge--blocked {
+  color: var(--sg-blocked-fg);
+  background: var(--sg-blocked-bg);
+  border-color: var(--sg-blocked-border);
+}
+
+.sg-focus-ring:focus-visible {
+  outline: 2px solid var(--sg-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--sg-focus-ring);
+}
+
+.sg-keystone-mark {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-badge,
+  .sg-focus-ring {
+    transition: none !important;
+    animation: none !important;
+  }
+}
