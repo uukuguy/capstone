@@ -2233,6 +2233,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 652 | 专业指南准入 | fix/review-admission-20261212 | dev | MERGED | 受检 8512d649，合入 d2f81c8f。macOS 3m10s 通过，本地 183 项通过。 |
 | 651 | 副驾、提案与取数复核 | fix/review-trust-20261212 | dev | MERGED | 受检 524d346b，合入 795aef02。macOS 通过，本地已重建。 |
 | 650 | 设计与代码评审 | docs/capstone-review-20261212 | dev | MERGED | 合入 59fb1c3f。 |
 | 647 | 工具失败原因与历史回放 | fix/actionable-tool-failures | dev | MERGED | 合入 `51f1d4b4`（受检 `e1e91d4e`，macOS 定向步骤 1m19s）。真实旧目录搜索收据在浏览器中显示原始原因和请求号。 |
@@ -2585,8 +2586,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| fix/review-admission-20261212 | R2 → dev | 专业答案准入，基线 795aef02 | 混合指南与发现回归通过，完成 macOS 定向检查 | shared-agent |
-| fix/review-replay-20261212 | R3 → dev | 冻结来源、签认回放与逐项复核，基线 795aef02 | 复测真实轨迹、版本化资源和增量对照，见[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) | shared-agent |
+| fix/review-replay-20261212 | R3 → dev | 冻结来源、精确契约、[授权回放及结论核对](../guides/reviewed-retrieval.md)，基线 d2f81c8f | 两种存储 14 项通过，合入后按[清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)复测真实会话，保留未签认边界 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |

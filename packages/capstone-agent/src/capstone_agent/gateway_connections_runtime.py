@@ -377,7 +377,21 @@ def inspect_gateway_tools(registry, document) -> dict:
                 'required_output_fields': _checked_field_list(item.get('required_output_fields')),
             })
 
-    resolved_id, _access, catalog, tools = _resolve_available_catalog(registry, connection_id, refresh=refresh)
+    resolved_id, access, catalog, tools = _resolve_available_catalog(registry, connection_id, refresh=refresh)
+    instance = (access.publication().get('identity') or {}).get('instance_id')
+    # Listing the catalog must not expand all progressive contracts. Resolve
+    # only explicitly named tools and contracts needed for field checks.
+    if 'progressive' in catalog:
+        requested = list(tool_names or []) if include_schemas else []
+        requested.extend(e['tool_name'] for e in expected_tools
+                         if e['required_input_fields'] or e['required_output_fields'])
+        names = list(dict.fromkeys(pair[0] for name in requested
+                                   if (pair := _resolve_gateway_tool(tools, name)) is not None))
+        if names:
+            tools = dict(tools)
+            for start in range(0, len(names), limits.tool_active_count):
+                batch = names[start:start + limits.tool_active_count]
+                tools.update(run_http(access.client.exact_contracts(batch, catalog)))
 
     inspected: list[dict] = []
     missing_tools: list[str] = []
@@ -446,6 +460,7 @@ def inspect_gateway_tools(registry, document) -> dict:
     return {
         'ok': True,
         'connection_id': resolved_id,
+        'instance_id': instance,
         'catalog_revision': catalog.get('revision'),
         'inspected_at_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'tools': inspected,

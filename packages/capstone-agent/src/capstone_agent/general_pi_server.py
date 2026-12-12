@@ -1,7 +1,7 @@
 """Private general Pi control service, separate from professional workers."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -589,6 +589,16 @@ def _execution_reserved(item: dict) -> bool:
         return True
     failure = (item.get('result') or {}).get('failure') or {}
     return failure.get('code') == 'native_process_cleanup_unconfirmed'
+
+
+def _trace_source(context: Mapping | None) -> dict[str, str]:
+    """Use the immutable task admission, never the current workspace selection."""
+    binding = (context or {}).get('gateway_binding')
+    if isinstance(binding, Mapping):
+        connection, instance = binding.get('connection_id'), binding.get('instance_id')
+        if isinstance(connection, str) and connection and isinstance(instance, str) and instance:
+            return {'connection_id': connection, 'instance_id': instance}
+    return {}
 
 
 class GeneralPiHost:
@@ -1536,9 +1546,7 @@ class GeneralPiHost:
                 result = event.get('result', {})
                 details = result.get('details', {}) if isinstance(result, dict) else {}
                 gateway_obj = getattr(self._run, 'task_gateways', {}).get(request.task_id, getattr(self._run, 'gateway', None))
-                binding_meta = (request.native_context or {}).get('gateway_binding')
-                conn_id = binding_meta.get('connection_id') if isinstance(binding_meta, dict) else None
-                inst_id = binding_meta.get('instance_id') if isinstance(binding_meta, dict) else None
+                source = _trace_source(request.native_context)
                 if admitted_gateway_tool(payload['tool_name']):
                     extra_trace = None
                     if payload.get('is_error') is not True:
@@ -1557,11 +1565,7 @@ class GeneralPiHost:
                     if callable(trace_fn) and isinstance(payload.get('tool_call_id'), str):
                         extra_trace = trace_fn(request.task_id, payload['tool_call_id'])
                         if isinstance(extra_trace, dict):
-                            extra_trace = {
-                                **extra_trace,
-                                **({'connection_id': conn_id} if conn_id else {}),
-                                **({'instance_id': inst_id} if inst_id else {}),
-                            }
+                            extra_trace = {**extra_trace, **source}
                     if payload.get('is_error') is not True or extra_trace is not None:
                         payload = {
                             **payload,
@@ -1575,11 +1579,7 @@ class GeneralPiHost:
                     if isinstance(drained, list) and drained:
                         has_pending = getattr(gateway_obj, 'has_pending_call_traces', None)
                         enriched = [
-                            {
-                                **item,
-                                **({'connection_id': conn_id} if conn_id else {}),
-                                **({'instance_id': inst_id} if inst_id else {}),
-                            }
+                            {**item, **source}
                             for item in drained
                             if isinstance(item, dict)
                         ]

@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: R2 — professional answer assurance. R1 merged in 795aef02. R3 must preserve the frozen source identity before replay.
+- Active work package: R3 — scoped replay and claim review. R2 merged in d2f81c8f. Test the new frozen gateway binding on local-dev after integration.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
