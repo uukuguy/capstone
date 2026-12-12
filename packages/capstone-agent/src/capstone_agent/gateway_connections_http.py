@@ -260,6 +260,10 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             return await run_in_threadpool(session_snapshot, thread_id)
         except PiHTTPFailure as error:
             raise _failure(error.diagnostic.get('protocol_code')) from None
+        except HTTPException:
+            raise
+        except Exception:
+            raise _failure('gateway_connections_unavailable') from None
 
     @app.post('/api/v1/threads/{thread_id}/gateways/select')
     async def select_thread_gateway(thread_id: str, request: Request):
@@ -291,6 +295,10 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             return await run_in_threadpool(select)
         except PiHTTPFailure as error:
             raise _failure(error.diagnostic.get('protocol_code')) from None
+        except HTTPException:
+            raise
+        except Exception:
+            raise _failure('gateway_connections_unavailable') from None
 
     @app.post('/api/v1/threads/{thread_id}/gateways/refresh')
     @app.post('/api/v1/threads/{thread_id}/gateways/reload')
@@ -301,3 +309,7 @@ def register_gateway_connection_routes(app, *, executor_provider, authorize, can
             return await run_in_threadpool(session_snapshot, thread_id, refresh=True)
         except PiHTTPFailure as error:
             raise _failure(error.diagnostic.get('protocol_code')) from None
+        except HTTPException:
+            raise
+        except Exception:
+            raise _failure('gateway_connections_unavailable') from None

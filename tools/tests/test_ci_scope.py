@@ -22,6 +22,16 @@ def test_copilot_contract_gate_is_limited_to_test_and_packaging_evidence():
     assert classify_changes(paths + ['packages/capstone-app/src/copilot/copilotClient.ts']) != 'copilot-contract'
 
 
+def test_thread_gateway_diagnostics_use_a_focused_gate():
+    from tools.ci_scope import classify as classify_changes
+    paths = ['packages/capstone-agent/src/capstone_agent/gateway_connections_http.py',
+             'packages/capstone-agent/tests/test_thread_gateway_http.py',
+             'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml']
+    assert classify_changes(paths) == 'gateway-session'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths + ['packages/grid-simulator/pyproject.toml']) != 'gateway-session'
+
+
 def test_standalone_copilot_package_uses_the_app_gate():
     from tools.ci_scope import classify as classify_changes
 

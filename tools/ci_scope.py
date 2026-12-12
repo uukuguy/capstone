@@ -1524,6 +1524,11 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'demo-access'
     hosted_gateway_policy = {source + 'host_api.py', source + 'gateway_connections_http.py',
                              agent + 'tests/test_thread_gateway_http.py'}
+    session_gateway = {source + 'gateway_connections_http.py', agent + 'tests/test_thread_gateway_http.py'}
+    if session_gateway.issubset(paths) and all(
+            path in session_gateway | {agent + 'tests/test_gateway_connections_http.py'}
+            or _control_path(path) for path in paths):
+        return 'gateway-session'
     if hosted_gateway_policy.issubset(paths) and all(
             path in hosted_gateway_policy | {'.github/workflows/verify.yml', 'tools/ci_scope.py',
                 agent + 'tests/test_gateway_connections_http.py'}
