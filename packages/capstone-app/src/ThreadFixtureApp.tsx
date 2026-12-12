@@ -189,7 +189,9 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
     if(!store.state.snapshot)setLoading(true); setError(null); setVersionFailure(false); setNotice(null)
     void (async () => {
       try {
-        if(!preparedStore||reload>0)await store.load(threadId)
+        if(!preparedStore||reload>0)await store.load(threadId,abort.signal)
+        if (!active) return
+        store.startBindings(abort.signal)
         for (const entry of store.state.pendingCommands) {
           if (!entry.receipt && ['send_auto', 'send_ordinary', 'send_professional'].includes(entry.command.kind)) composerCommands.current.add(entry.command.command_id)
         }

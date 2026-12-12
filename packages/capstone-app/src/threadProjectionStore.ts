@@ -174,11 +174,12 @@ async function readSnapshotEvents(
   client: CapstoneThreadClient,
   snapshot: Pick<ThreadSnapshot, 'threadId' | 'baseEventSeq' | 'lastEventSeq'>,
   intern: (event: EventEnvelope) => EventEnvelope = (event) => event,
+  signal?: AbortSignal,
 ): Promise<EventEnvelope[]> {
   const events: EventEnvelope[] = []
   let cursor = snapshot.baseEventSeq
   while (cursor < snapshot.lastEventSeq) {
-    const page = await client.readAfter(snapshot.threadId, cursor)
+    const page = await client.readAfter(snapshot.threadId, cursor, signal)
     if (page.threadId !== snapshot.threadId) throw new Error('event page thread does not match snapshot')
     for (const event of page.events) {
       // `readAfter` may observe events appended after the snapshot was
@@ -338,6 +339,8 @@ export class ThreadProjectionStore {
   private readonly conversationDiagnosticSizes = new Map<number,number>()
   private conversationDiagnosticBytes = 0
   private conversationHistoryComplete = false
+  // This cursor follows archived messages, not the independently evicted raw event window.
+  private conversationBefore?: number
   private readonly resultDelivery = new ResultProjectionDelivery()
   private readonly networkDiagrams = new Map<string, NetworkDiagram>()
   private readonly sharedDiagrams = new Map<string, NetworkDiagram>()
@@ -348,7 +351,7 @@ export class ThreadProjectionStore {
   private readonly listeners = new Set<() => void>()
 
   constructor(private readonly client: CapstoneThreadClient, private readonly storageKey?: string,
-    private readonly options: { protocolVersion?: '1' | '2' } = {}) {}
+    private readonly options: { protocolVersion?: '1' | '2'; progressive?: boolean } = {}) {}
 
   private get ledger() { return this.current.workSnapshot ?? this.current.snapshot }
 
@@ -418,15 +421,28 @@ export class ThreadProjectionStore {
   async restoreConversationHistory(signal?:AbortSignal):Promise<void> {
     const ledger=this.ledger,generation=this.loadGeneration
     if(!ledger||!this.client.supportsHistory||this.conversationHistoryComplete)return
-    let cursor=ledger.lastEventSeq+1
+    let cursor=this.conversationBefore ?? ledger.lastEventSeq+1
+    let pages=1
     while(!signal?.aborted&&generation===this.loadGeneration){
       const page=await this.client.history(ledger.threadId,cursor,signal)
       if(signal?.aborted||generation!==this.loadGeneration)return
-      this.retainConversation(page.events)
+      if(page.hasMore&&page.nextBeforeEventSeq>=cursor)throw new Error('历史消息游标未前进')
+      // Preserve the same bounded tool / diagram window as the eager reader.
+      // If a live event or manual navigation moved the window, only add bodies.
+      if (this.options.progressive && this.olderHistoryCursor === cursor &&
+          !this.current.historyLoading && this.current.historyAtLatest &&
+          pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(this.eventLog)) {
+        this.prependHistory(page, true)
+        if (this.current.snapshot) this.replayNetworkWindow(this.current.snapshot)
+        this.trimProjectionCaches()
+      } else {
+        this.retainConversation(page.events)
+      }
+      pages++
+      this.conversationHistoryComplete=!page.hasMore
+      this.conversationBefore=cursor=page.nextBeforeEventSeq
       this.notify()
-      if(!page.hasMore){this.conversationHistoryComplete=true;this.notify();return}
-      if(page.nextBeforeEventSeq>=cursor)throw new Error('历史消息游标未前进')
-      cursor=page.nextBeforeEventSeq
+      if(!page.hasMore)return
     }
   }
 
@@ -519,7 +535,41 @@ export class ThreadProjectionStore {
     for (const listener of this.listeners) listener()
   }
 
-  async load(threadId: string): Promise<void> {
+  /** Optional views must not hold the workspace entry or one another open. */
+  startBindings(signal: AbortSignal): void {
+    const ledger = this.ledger
+    if (!this.options.progressive || !ledger || signal.aborted) return
+    const generation = this.loadGeneration
+    const current = () => !signal.aborted && generation === this.loadGeneration
+    const timer = setTimeout(() => {
+      if (!current()) return
+      if (!this.current.catalog) {
+        void this.client.catalog(ledger.threadId, signal).then(catalog => {
+          if (!current()) return
+          this.current = { ...this.current, catalog }
+          this.notify()
+        }).catch(rethrowDebugCapacity)
+      }
+      const snapshot = this.current.snapshot
+      if (!snapshot) return
+      // V2 restores the selected professional context in ThreadWorkAdapter.
+      if (this.options.protocolVersion === '2') return
+      void this.refreshModels(signal).catch(rethrowDebugCapacity)
+      const contextId = snapshot.activeModelContext.id
+      if (!this.client.supportsHistory || this.current.networkView) return
+      void this.client.networkContextEvents(ledger.threadId, contextId, signal).then(seeds => {
+        const active = this.current.snapshot
+        if (!current() || active?.activeModelContext.id !== contextId || !seeds.length) return
+        this.networkContextEvents = seeds
+        this.replayNetworkWindow(active)
+        this.trimProjectionCaches()
+        this.notify()
+      }).catch(rethrowDebugCapacity)
+    }, 0)
+    signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+  }
+
+  async load(threadId: string, signal?: AbortSignal, initialSnapshot?: unknown): Promise<void> {
     this.previews.clear()
     const generation = ++this.loadGeneration
     const sameThread = this.loadedThreadId === threadId
@@ -537,36 +587,40 @@ export class ThreadProjectionStore {
     }
     this.notify()
     try {
-      const representation = this.options.protocolVersion === '2' ? await this.client.loadWork(threadId) : await this.client.load(threadId)
+      const representation = initialSnapshot === undefined
+        ? (this.options.protocolVersion === '2' ? await this.client.loadWork(threadId, signal) : await this.client.load(threadId, signal))
+        : (this.options.protocolVersion === '2' && initialSnapshot && typeof initialSnapshot === 'object'
+            && 'schema' in initialSnapshot && initialSnapshot.schema === 'capstone-thread-snapshot/2'
+          ? parseWorkSnapshot(initialSnapshot) : parseThreadSnapshot(initialSnapshot))
       const workSnapshot = 'works' in representation ? representation : null
       const snapshot = workSnapshot ? workSnapshot.professionalSnapshot ?? null : representation as ThreadSnapshot
       const ledger = workSnapshot ?? snapshot!
-      if (generation !== this.loadGeneration) return
+      if (generation !== this.loadGeneration || signal?.aborted) return
+      if (ledger.threadId !== threadId) throw new Error('会话快照身份不一致')
       this.resultDelivery.clear()
       let catalog: ThreadCatalog | null = null
       try {
-        catalog = await this.client.catalog(threadId)
+        if (!this.options.progressive) catalog = await this.client.catalog(threadId, signal)
       } catch (error) {
       if(error instanceof CapacityError)throw error
         // A legacy API may not expose the optional catalog yet. The active
         // snapshot remains authoritative and the Thread stays usable.
       }
       const connection = this.client.connectionState
-      // A snapshot with an un-compacted history must restore that history
-      // before the UI becomes live. Otherwise the model state would look
-      // current while the conversation is silently truncated.
+      // Start with the newest verified page. The workspace can display it while
+      // earlier conversation pages are restored without moving the live cursor.
       let restoredDiagrams = new Map<string, NetworkDiagram>()
       let history: Awaited<ReturnType<CapstoneThreadClient['history']>> | null = null
       let restoredEvents: EventEnvelope[] | null = null
       if (this.client.supportsHistory) {
         try {
-          history = await this.client.history(threadId, ledger.lastEventSeq + 1)
+          history = await this.client.history(threadId, ledger.lastEventSeq + 1, signal)
           if (generation !== this.loadGeneration) return
           restoredEvents = history.events.map((event) => this.internDiagramEvent(event, restoredDiagrams))
           let pages = 1
-          while (history.hasMore && pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(restoredEvents)) {
+          while (!this.options.progressive && history.hasMore && pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(restoredEvents)) {
             try {
-              const page = await this.client.history(threadId, history.nextBeforeEventSeq)
+              const page = await this.client.history(threadId, history.nextBeforeEventSeq, signal)
               if (generation !== this.loadGeneration) return
               const pageDiagrams = new Map(restoredDiagrams)
               const incoming = page.events.map((event) => this.internDiagramEvent(event, pageDiagrams))
@@ -584,16 +638,18 @@ export class ThreadProjectionStore {
           if (!(cause && typeof cause === 'object' && 'status' in cause && cause.status === 404)) throw cause
         }
       }
-      restoredEvents = restoredEvents ?? await readSnapshotEvents(this.client, ledger, (event) => this.internDiagramEvent(event, restoredDiagrams))
+      restoredEvents = restoredEvents ?? await readSnapshotEvents(this.client, ledger, (event) => this.internDiagramEvent(event, restoredDiagrams), signal)
       let networkSeeds: EventEnvelope[] = []
-      if (history && snapshot) {
+      if (history && snapshot && !this.options.progressive) {
         try { networkSeeds = await this.client.networkContextEvents(threadId, snapshot.activeModelContext.id) }
         catch (error) {
       if(error instanceof CapacityError)throw error /* A missing network projection cannot substitute a different Context. */ }
       }
       // StrictMode and reconnects can overlap loads. A superseded response
       // must not replace the live cursor or erase events already received.
-      if (generation !== this.loadGeneration) return
+      if (generation !== this.loadGeneration || signal?.aborted) return
+      this.conversationBefore = history?.nextBeforeEventSeq
+      this.conversationHistoryComplete = !history?.hasMore
       this.olderHistoryCursor = history?.hasMore ? history.nextBeforeEventSeq : null
       this.networkContextEvents = networkSeeds
       this.sharedDiagrams.clear()
@@ -628,7 +684,7 @@ export class ThreadProjectionStore {
       this.trimProjectionCaches()
       this.notify()
       this.loadedThreadId = threadId
-      if (this.options.protocolVersion !== '2') await this.refreshModels()
+      if (this.options.protocolVersion !== '2' && !this.options.progressive) await this.refreshModels()
     } catch (error) {
       rethrowDebugCapacity(error)
       if (generation !== this.loadGeneration) return
@@ -692,16 +748,16 @@ export class ThreadProjectionStore {
     }
   }
 
-  async refreshModels(): Promise<void> {
+  async refreshModels(signal?: AbortSignal): Promise<void> {
     const snapshot = this.current.snapshot
     const generation = this.loadGeneration
     if (!snapshot) return
-    let workspace = await this.client.models(snapshot.threadId)
-    if (generation !== this.loadGeneration) return
+    let workspace = await this.client.models(snapshot.threadId, signal)
+    if (generation !== this.loadGeneration || signal?.aborted) return
     if (workspace === null) { this.current = { ...this.current, modelWorkspace: null }; return }
     if (workspace.eventSeq > this.current.eventSeq) await this.catchUpThrough(workspace.eventSeq)
-    if (workspace.eventSeq < this.current.eventSeq) workspace = await this.client.models(snapshot.threadId)
-    if (generation !== this.loadGeneration || !workspace) return
+    if (workspace.eventSeq < this.current.eventSeq) workspace = await this.client.models(snapshot.threadId, signal)
+    if (generation !== this.loadGeneration || signal?.aborted || !workspace) return
     if (workspace.eventSeq > this.current.eventSeq) await this.catchUpThrough(workspace.eventSeq)
     const active = this.current.snapshot?.activeModelContext
     const entry = workspace.models.find((item) => item.entryId === workspace.currentEntryId)
@@ -820,6 +876,25 @@ export class ThreadProjectionStore {
     }
   }
 
+  private prependHistory(page: Awaited<ReturnType<CapstoneThreadClient['history']>>, keepLatest: boolean): void {
+    const diagrams = new Map(this.sharedDiagrams)
+    const incoming = page.events.map(event => this.internDiagramEvent(event, diagrams))
+    const merged = mergeHistoryEvents(this.eventLog, incoming)
+    this.sharedDiagrams.clear()
+    for (const [key, diagram] of diagrams) this.sharedDiagrams.set(key, diagram)
+    this.eventLog.length = 0
+    this.eventLog.push(...merged)
+    this.olderHistoryCursor = page.hasMore ? page.nextBeforeEventSeq : null
+    this.current = { ...this.current, hasOlderHistory: page.hasMore }
+    this.trimHistory(keepLatest)
+  }
+
+  private replayNetworkWindow(snapshot: ThreadSnapshot): void {
+    for (const event of this.eventLog) this.applyGridPageHistory(event, snapshot)
+    const events = mergeHistoryEvents(this.networkContextEvents, this.eventLog)
+    for (const event of events) this.applyNetworkProjection(event, snapshot, this.admittedNetworkRefs(events, event))
+  }
+
   async loadOlderHistory(): Promise<void> {
     const snapshot = this.ledger
     const cursor = this.olderHistoryCursor
@@ -829,17 +904,7 @@ export class ThreadProjectionStore {
     try {
       const page = await this.client.history(snapshot.threadId, cursor)
       if (generation !== this.loadGeneration) return
-      const existing = [...this.eventLog]
-      const diagrams = new Map(this.sharedDiagrams)
-      const incoming = page.events.map((event) => this.internDiagramEvent(event, diagrams))
-      const merged = mergeHistoryEvents(existing, incoming)
-      this.sharedDiagrams.clear()
-      for (const [key, diagram] of diagrams) this.sharedDiagrams.set(key, diagram)
-      this.eventLog.length = 0
-      this.eventLog.push(...merged)
-      this.olderHistoryCursor = page.hasMore ? page.nextBeforeEventSeq : null
-      this.current = { ...this.current, hasOlderHistory: page.hasMore }
-      this.trimHistory(false)
+      this.prependHistory(page, false)
       if (this.current.snapshot) {
       const liveSnapshot = this.current.snapshot!
       try {
@@ -848,10 +913,7 @@ export class ThreadProjectionStore {
         if (this.current.snapshot?.activeModelContext.id === liveSnapshot.activeModelContext.id) this.networkContextEvents = seeds
       } catch (error) {
       if(error instanceof CapacityError)throw error /* Preserve the verified view if its projection read is unavailable. */ }
-      const currentSnapshot = this.current.snapshot!
-      for (const event of this.eventLog) this.applyGridPageHistory(event, currentSnapshot)
-      const networkEvents = [...new Map([...this.networkContextEvents, ...this.eventLog].map((event) => [event.eventSeq, event])).values()].sort((a, b) => a.eventSeq - b.eventSeq)
-      for (const event of networkEvents) this.applyNetworkProjection(event, currentSnapshot, this.admittedNetworkRefs(networkEvents, event))
+      this.replayNetworkWindow(this.current.snapshot!)
       }
       this.trimProjectionCaches()
     } finally {

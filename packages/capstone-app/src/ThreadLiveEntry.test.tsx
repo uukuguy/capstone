@@ -7,6 +7,8 @@ import { threadUiFixture } from './threadUiFixtures'
 import {navigateSession} from './sessionNavigationState'
 import {setMemorySessionLimit} from './workspaceSessionCache'
 import {resetAuthSession} from './threadAccess'
+import {storageNamespace} from './threadSessionState'
+import {restoreCatalogSession,removeCatalogSession} from './sessionCatalog'
 
 afterEach(() => {
   cleanup()
@@ -124,6 +126,40 @@ describe('ThreadLiveEntry', () => {
     expect(fetcher.mock.calls.filter(([url, init]) => String(url) === '/api/v1/threads' && init?.method === 'POST')).toHaveLength(1)
     clock.mockRestore()
   },15000)
+  it('uses the workspace protocol hint without probing an unsupported version first',async()=>{
+    const namespace=storageNamespace(''), threadId='thr_known_v2'
+    restoreCatalogSession(namespace,{threadId,minimumProtocolVersion:2,createdAt:'2026-12-12',lastEventSeq:1,archived:false,modelId:null,implementationFamily:null})
+    const versions:string[]=[]
+    vi.stubGlobal('fetch',vi.fn(async(url:string|URL,init?:RequestInit)=>{
+      if(String(url).endsWith('/thread-access'))return Response.json({schema:'capstone-thread-access/1',mode:'open'})
+      if(String(url).endsWith('/threads/'+threadId))versions.push(new Headers(init?.headers).get('Capstone-Thread-Version')??'1')
+      return new Response('',{status:403})
+    }))
+    try {
+      render(<ThreadLiveEntry threadId={threadId} presentation="workspace"/>)
+      await waitFor(()=>expect(versions.length).toBeGreaterThan(0))
+      expect(versions).toEqual(['2'])
+    } finally { cleanup();removeCatalogSession(namespace,threadId) }
+  })
+
+  it('opens the workspace while the thread catalog, model list and topology are pending',async()=>{
+    const pending=new Promise<Response>(()=>{})
+    const fetcher=vi.fn(async(url:string|URL)=>{
+      const path=String(url)
+      if(path.endsWith('/thread-access'))return Response.json({schema:'capstone-thread-access/1',mode:'open'})
+      if(path.endsWith('/threads/thr_demo_39'))return Response.json(snapshot)
+      if(path.includes('/history?'))return Response.json({schema:'capstone-thread-history/1',thread_id:'thr_demo_39',before_event_seq:1,next_before_event_seq:1,has_more:false,events:[]})
+      if(path.includes('/events?'))return Response.json({schema:'capstone-thread-events/1',thread_id:'thr_demo_39',after_event_seq:0,next_event_seq:0,has_more:false,events:[]})
+      if(path.endsWith('/catalog')||path.endsWith('/models')||path.includes('/network')||path.includes('/events/stream'))return pending
+      return new Response('',{status:404})
+    })
+    vi.stubGlobal('fetch',fetcher)
+    render(<ThreadLiveEntry threadId="thr_demo_39" presentation="workspace"/>)
+    await screen.findByRole('textbox',{name:'Thread 指令'})
+    await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>String(url).endsWith('/catalog'))).toBe(true))
+    expect(fetcher.mock.calls.filter(([url])=>String(url).endsWith('/threads/thr_demo_39'))).toHaveLength(1)
+  })
+
   it('opens conversation content while the independent catalog request is pending',async()=>{
     let releaseCatalog!:(response:Response)=>void
     const catalog=new Promise<Response>(resolve=>{releaseCatalog=resolve})
