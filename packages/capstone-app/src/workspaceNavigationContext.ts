@@ -17,6 +17,8 @@ export type WorkspaceNavigationState={
   open:boolean
   setOpen?:(open:boolean)=>void
   toggle:()=>void
+  compact?:boolean
+  toggleCompact?:()=>void
   panelId:string
   toggleRef:RefObject<HTMLButtonElement|null>
   gateway:GatewayConnectionStatus|undefined

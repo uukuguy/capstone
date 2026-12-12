@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Command, CornerDownLeft, FolderCheck, Layers, ListChecks, Network, Search, X } from 'lucide-react'
+import { Command, CornerDownLeft, FolderCheck, Layers, ListChecks, Network, PanelLeft, Search, Sparkles, X } from 'lucide-react'
 import { navigateSession, sessionName, type SessionNavItem } from './sessionNavigationState'
 import './wave4Workbench.css'
 
@@ -18,7 +18,7 @@ const DEFAULT_ACTIONS: readonly WorkbenchJumpAction[] = [
   { id: 'jump-gateway-map', label: '打开数据导图', view: 'gateway-map', hint: '右侧工作台' },
 ]
 
-/** Keyboard-accessible Cmd+K quick palette for switching sessions and workbench tabs. */
+/** Keyboard-accessible Cmd+K quick palette for switching sessions, workbench tabs, and shell actions. */
 export default function WorkspaceQuickPalette({
   open,
   onClose,
@@ -26,6 +26,10 @@ export default function WorkspaceQuickPalette({
   currentId,
   onSelectSession = navigateSession,
   onJumpWorkbench = view => window.dispatchEvent(new CustomEvent('capstone-workbench-jump', { detail: { view } })),
+  onToggleCopilot,
+  copilotOpen = false,
+  onToggleRailCompact,
+  railCompact = false,
 }: {
   open: boolean
   onClose: () => void
@@ -33,7 +37,12 @@ export default function WorkspaceQuickPalette({
   currentId?: string
   onSelectSession?: (threadId: string) => void
   onJumpWorkbench?: (view: string) => void
+  onToggleCopilot?: () => void
+  copilotOpen?: boolean
+  onToggleRailCompact?: () => void
+  railCompact?: boolean
 }) {
+  const listboxId = useId()
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -75,6 +84,36 @@ export default function WorkspaceQuickPalette({
         },
       }))
 
+    const shellCommands = [
+      ...(onToggleCopilot
+        ? [{
+            key: 'cmd:copilot',
+            kind: 'copilot' as const,
+            label: copilotOpen ? '收起副驾' : '唤起副驾',
+            keywords: 'copilot 副驾 问副驾 alt+j',
+            meta: 'Alt + J',
+            run: () => {
+              onClose()
+              returnFocusRef.current = null
+              onToggleCopilot()
+            },
+          }]
+        : []),
+      ...(onToggleRailCompact
+        ? [{
+            key: 'cmd:rail-compact',
+            kind: 'rail' as const,
+            label: railCompact ? '展开导航栏' : '切换紧凑图标栏',
+            keywords: 'sidebar rail 导航 侧栏 紧凑 展开 56px',
+            meta: '左侧栏',
+            run: () => {
+              onToggleRailCompact()
+              handleClose()
+            },
+          }]
+        : []),
+    ].filter(cmd => !q || `${cmd.label} ${cmd.keywords}`.toLowerCase().includes(q))
+
     const matchedActions = DEFAULT_ACTIONS
       .filter(action => !q || `${action.label} ${action.view}`.toLowerCase().includes(q))
       .map(action => ({
@@ -89,15 +128,18 @@ export default function WorkspaceQuickPalette({
         },
       }))
 
-    return [...matchedSessions, ...matchedActions]
-  }, [sessions, currentId, query, onSelectSession, onJumpWorkbench])
+    return [...matchedSessions, ...shellCommands, ...matchedActions]
+  }, [sessions, currentId, query, onSelectSession, onJumpWorkbench, onToggleCopilot, copilotOpen, onToggleRailCompact, railCompact, onClose])
 
   if (!open) return null
 
   const boundedIndex = entries.length > 0 ? Math.min(activeIndex, entries.length - 1) : 0
+  const activeOptionId = entries.length > 0 ? `${listboxId}-opt-${boundedIndex}` : undefined
 
   const renderIcon = (item: (typeof entries)[number]) => {
     if (item.kind === 'session') return <Command size={13} aria-hidden="true" />
+    if (item.kind === 'copilot') return <Sparkles size={13} aria-hidden="true" />
+    if (item.kind === 'rail') return <PanelLeft size={13} aria-hidden="true" />
     if (item.view === 'task-plan') return <ListChecks size={13} aria-hidden="true" />
     if (item.view === 'instruction-context') return <Layers size={13} aria-hidden="true" />
     if (item.view === 'products') return <FolderCheck size={13} aria-hidden="true" />
@@ -130,7 +172,9 @@ export default function WorkspaceQuickPalette({
             ref={inputRef}
             type="search"
             aria-label="搜索会话或工作台功能"
-            placeholder="搜索会话标题、ID 或工作台标签（如：任务计划、上下文）…"
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            placeholder="搜索会话标题、ID、副驾或工作台标签（如：任务计划、副驾）…"
             value={query}
             onChange={event => {
               setQuery(event.target.value)
@@ -158,24 +202,30 @@ export default function WorkspaceQuickPalette({
           </button>
         </div>
 
-        <div className="wb-palette-list" role="listbox" aria-label="快捷跳转结果">
+        <div id={listboxId} className="wb-palette-list" role="listbox" aria-label="快捷跳转结果">
           {entries.length === 0 ? (
             <p className="wb-palette-empty">未找到匹配的会话或工作台页面。</p>
           ) : (
             entries.map((item, idx) => (
-              <button
+              <div
                 key={item.key}
-                type="button"
-                className={`wb-palette-item${idx === boundedIndex ? ' is-active' : ''}`}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onClick={() => item.run()}
+                id={`${listboxId}-opt-${idx}`}
+                role="option"
+                aria-selected={idx === boundedIndex}
               >
-                <span className="wb-palette-item-main">
-                  {renderIcon(item)}
-                  <span>{item.label}</span>
-                </span>
-                <span className="wb-palette-item-meta">{item.meta}</span>
-              </button>
+                <button
+                  type="button"
+                  className={`wb-palette-item${idx === boundedIndex ? ' is-active' : ''}`}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => item.run()}
+                >
+                  <span className="wb-palette-item-main">
+                    {renderIcon(item)}
+                    <span>{item.label}</span>
+                  </span>
+                  <span className="wb-palette-item-meta">{item.meta}</span>
+                </button>
+              </div>
             ))
           )}
         </div>

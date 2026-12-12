@@ -7,7 +7,7 @@
 }
 
 .enterprise-workspace > .workspace-navigation {
-  background: #1c2923;
+  background: var(--sg-rail-bg, #101e26);
 }
 
 .enterprise-workspace .workspace-topbar {

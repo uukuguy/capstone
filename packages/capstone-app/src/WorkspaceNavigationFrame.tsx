@@ -1,9 +1,9 @@
 import {lazy,Suspense,useCallback,useEffect,useId,useMemo,useRef,useState,type CSSProperties,type ReactNode} from 'react'
-import {Sparkles, X} from 'lucide-react'
+import {PanelLeftClose, PanelLeftOpen, Sparkles, X} from 'lucide-react'
 import {authLogout} from './authClient'
 import AccountMenu from './AccountMenu'
 import AuthGate from './AuthGate'
-import {AppBrand,CompanionLaneSwitcher,WorkspaceBuildStatus} from './AppHeader'
+import {AppBrand,CompanionLaneSwitcher,FamilySystemLinks,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
@@ -35,6 +35,19 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     try{const n=Number(localStorage.getItem(`${layoutStorage}.navigation-width`));if(n>=180&&n<=360)return n}catch{/* Use default width. */}
     return 224
   })
+  const [compact,setCompact]=useState(()=>{
+    try{return localStorage.getItem(`${layoutStorage}.navigation-compact`)==='true'}catch{/* Use expanded rail default. */}
+    return false
+  })
+  const autoCompactedByCopilot=useRef(false)
+  const toggleCompact=useCallback(()=>{
+    autoCompactedByCopilot.current=false
+    setCompact(previous=>{
+      const next=!previous
+      try{localStorage.setItem(`${layoutStorage}.navigation-compact`,String(next))}catch{/* Keep live compact state. */}
+      return next
+    })
+  },[layoutStorage])
   const [copilotWidth,setCopilotWidth]=useState(()=>{
     try{const n=Number(localStorage.getItem(`${layoutStorage}.copilot-width`));if(n>=360&&n<=600)return n}catch{/* Use default width. */}
     return 420
@@ -169,13 +182,21 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const registry=useMemo(()=>new CopilotScenes(),[copilotScope,canReview])
   const summon=useCallback((text='')=>{
     if(text) setQuote(text)
+    if(typeof window!=='undefined'&&window.innerWidth>=1001&&window.innerWidth<=1360&&open&&!compact){
+      autoCompactedByCopilot.current=true
+      setCompact(true)
+    }
     setReviewLoaded(true)
     setReviewOpen(true)
     setSelection('')
     setSelectionAnchor(null)
-  },[])
+  },[open,compact])
   const fold=useCallback(()=>{
     setReviewOpen(false)
+    if(autoCompactedByCopilot.current){
+      autoCompactedByCopilot.current=false
+      setCompact(false)
+    }
     requestAnimationFrame(()=>(copilotTriggerRef.current??launcher.current)?.focus({preventScroll:true}))
   },[])
   const toggleCopilot=useCallback(()=>{
@@ -243,15 +264,16 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     summon,
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,activeWorkspace?.my_role,roleReady,auth.user,copilotControl])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
   const recoveryTarget=auth.user?.default_workspace||auth.user?.personal_workspace||'enterprise'
   return <WorkspaceNavigationContext.Provider value={context}>
-    <div ref={shell} data-copilot-open={canReview&&reviewOpen} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}`} style={{'--navigation-width':`${width}px`,'--dock-width':`${copilotWidth}px`} as CSSProperties}>
+    <div ref={shell} data-copilot-open={canReview&&reviewOpen} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}${open&&compact?' is-navigation-compact':''}`} style={{'--navigation-width':`${compact?56:width}px`,'--dock-width':`${copilotWidth}px`} as CSSProperties}>
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
+        {open&&<button type="button" className="workspace-rail-compact-toggle" aria-label={compact?'展开导航栏':'切换紧凑图标栏'} aria-pressed={compact} title={compact?'展开导航栏 (220px)':'切换紧凑图标栏 (56px)'} onClick={toggleCompact}>{compact?<PanelLeftOpen size={15} aria-hidden="true"/>:<PanelLeftClose size={15} aria-hidden="true"/>}</button>}
         {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
         <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
@@ -262,7 +284,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         <footer className="workspace-navfoot">
           {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
           <div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div>
-          <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><WorkspaceBuildStatus/></div>
+          <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><FamilySystemLinks/><WorkspaceBuildStatus/></div>
         </footer>
       </aside>
       {canReview&&selection&&<button ref={launcher} type="button"
@@ -280,8 +302,17 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
           quote={quote} clearQuote={()=>setQuote('')} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
           onOpenSession={navigateSession}/>
       </Suspense>}
-      <WorkspaceQuickPalette open={paletteOpen} onClose={()=>setPaletteOpen(false)} sessions={sessions?.threads??[]} currentId={currentId}/>
-      {open&&<div className="workspace-navigation-separator" role="separator" aria-label="调整会话栏宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={180} aria-valuemax={360} aria-valuenow={width}
+      <WorkspaceQuickPalette
+        open={paletteOpen}
+        onClose={()=>setPaletteOpen(false)}
+        sessions={sessions?.threads??[]}
+        currentId={currentId}
+        onToggleCopilot={canReview?toggleCopilot:undefined}
+        copilotOpen={reviewOpen}
+        onToggleRailCompact={open?toggleCompact:undefined}
+        railCompact={compact}
+      />
+      {open&&!compact&&<div className="workspace-navigation-separator" role="separator" aria-label="调整会话栏宽度" aria-orientation="vertical" tabIndex={0} aria-valuemin={180} aria-valuemax={360} aria-valuenow={width}
         onDoubleClick={()=>resize(224)} onKeyDown={event=>{const delta=event.key==='ArrowLeft'?-8:event.key==='ArrowRight'?8:0;if(delta||event.key==='Home'||event.key==='End'){event.preventDefault();resize(event.key==='Home'?180:event.key==='End'?360:width+delta)}}}
         onPointerDown={event=>{if(event.button!==0)return;event.preventDefault();dragging.current=true;event.currentTarget.setPointerCapture?.(event.pointerId)}}
         onPointerMove={event=>{if(dragging.current)resize(event.clientX-(shell.current?.getBoundingClientRect().left??0))}}

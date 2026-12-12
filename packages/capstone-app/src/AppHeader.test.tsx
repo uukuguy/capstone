@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AppBrand, AppVersion, CompanionLaneSwitcher, PageHeader } from './AppHeader'
+import { AppBrand, AppVersion, CompanionLaneSwitcher, FamilySystemLinks, PageHeader } from './AppHeader'
 import type { AppEnvironment } from './appBuild'
 import { readThreadAccess, resetThreadLaneInfo } from './threadAccess'
 
@@ -100,4 +100,21 @@ it('renders KeystoneMark SVG inside AppBrand and PageHeader with aria-hidden="tr
 
   const page = render(<PageHeader />)
   expect(page.container.querySelector('svg.sg-keystone-mark.mark')).toBeTruthy()
+})
+
+it('renders only safe HTTP/HTTPS links in FamilySystemLinks', () => {
+  const { container } = render(<FamilySystemLinks raw="" />)
+  expect(container.firstChild).toBeNull()
+
+  const payload = JSON.stringify([
+    { label: 'AKG 知识图谱', href: 'https://akg.example.com', title: '打开 AKG' },
+    { label: '非法脚本', href: 'javascript:alert(1)' },
+    { label: 'Data Gateway', href: 'http://127.0.0.1:8080/gateway' },
+  ])
+  render(<FamilySystemLinks raw={payload} />)
+  const nav = screen.getByRole('navigation', { name: 'SGAI 兄弟系统' })
+  expect(nav).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'AKG 知识图谱' }).getAttribute('href')).toBe('https://akg.example.com')
+  expect(screen.getByRole('link', { name: 'Data Gateway' }).getAttribute('href')).toBe('http://127.0.0.1:8080/gateway')
+  expect(screen.queryByRole('link', { name: '非法脚本' })).toBeNull()
 })

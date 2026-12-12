@@ -98,6 +98,53 @@ export function CompanionLaneSwitcher({ workspace, threadId }: { workspace: stri
   </nav>
 }
 
+export interface FamilySystemLink {
+  label: string
+  href: string
+  title?: string
+}
+
+export function parseFamilySystemLinks(raw?: string): FamilySystemLink[] {
+  if (!raw || !raw.trim()) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const valid: FamilySystemLink[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      if (typeof row.label !== 'string' || !row.label.trim() || typeof row.href !== 'string') continue
+      try {
+        const url = new URL(row.href)
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') continue
+      } catch {
+        continue
+      }
+      valid.push({
+        label: row.label.trim().slice(0, 32),
+        href: row.href,
+        ...(typeof row.title === 'string' && row.title.trim() ? { title: row.title.trim().slice(0, 120) } : {}),
+      })
+    }
+    return valid
+  } catch {
+    return []
+  }
+}
+
+export function FamilySystemLinks({ raw = import.meta.env.VITE_SGAI_FAMILY_LINKS_JSON }: { raw?: string }) {
+  const links = parseFamilySystemLinks(raw)
+  if (!links.length) return null
+  return <nav className="companion-lane-links family-system-links" aria-label="SGAI 兄弟系统">
+    {links.map(item => (
+      <a key={`${item.label}:${item.href}`} className="companion-lane-link" href={item.href}
+        target="_blank" rel="noopener noreferrer" title={item.title || `打开 ${item.label}`}>
+        {item.label}
+      </a>
+    ))}
+  </nav>
+}
+
 export function PageHeader({ className = '', showThreadEntry = true, actions, subtitle = '电网分析工作台' }: { className?: string; showThreadEntry?: boolean; actions?: ReactNode; subtitle?: string }) {
   const projectLink = <a className="project-link" href="https://github.com/uukuguy/capstone"
       target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 查看 CAPSTONE 项目源代码" title="在 GitHub 查看 CAPSTONE 项目源代码">
