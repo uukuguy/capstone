@@ -1,7 +1,7 @@
 import { HttpThreadTransport, ThreadTransportError } from '../threadHttpTransport'
 import { waitForRetry } from '../httpRetry'
 import { buildSendMessageCommand, parseWorkSnapshot } from '../threadWorkProtocol'
-import { parseCommandReceipt, parseEventPage } from '../threadProtocol'
+import { parseCommandReceipt, parseEventPage, ThreadProtocolError } from '../threadProtocol'
 import { isAccountAuthMode } from '../threadAccess'
 import { currentWorkspaceName } from '../workspaceName'
 import type {
@@ -65,19 +65,32 @@ export class CapstoneCopilotClient {
     return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', THREAD_VERSION)
   }
 
+  private async resolveConversation(transport: HttpThreadTransport, threadId: string, signal?: AbortSignal) {
+    const snapshot = parseWorkSnapshot(await transport.getSnapshot(threadId, signal))
+    if (snapshot.threadId !== threadId) throw new ThreadProtocolError('Snapshot thread identity mismatch')
+    const target = this.config.workTargetId
+    const work = target !== undefined
+      ? snapshot.works.find(item => item.workId === target)
+      : snapshot.works.find(item => item.conversationMode && !item.goalMode)
+    if (target !== undefined && !work) throw new ThreadProtocolError('Selected work is unavailable')
+    return { snapshot, work }
+  }
+
   async readConversation(threadId: string, signal?: AbortSignal) {
     const transport = this.threadTransport()
-    const snapshot = parseWorkSnapshot(await transport.getSnapshot(threadId, signal))
-    const work = this.config.workTargetId
-      ? snapshot.works.find(item => item.workId === this.config.workTargetId)
-      : snapshot.works.find(item => item.conversationMode && !item.goalMode)
+    const { snapshot, work } = await this.resolveConversation(transport, threadId, signal)
     const messages: import('./types').CopilotMessage[] = []
+    // A new conversation must not inherit the history of task or Goal work.
+    // Snapshots without any Work records still support unbound legacy turns.
+    if (!work && snapshot.works.length > 0)
+      return { messages, cursor: snapshot.lastEventSeq, attemptId: undefined, runId: snapshot.runId }
     const attempts = new Map<string, import('./types').CopilotMessage>()
     let cursor = snapshot.baseEventSeq
     while (cursor < snapshot.lastEventSeq) {
       const page = parseEventPage(await transport.readEvents(threadId, cursor, signal), cursor)
       if (page.threadId !== threadId || page.nextEventSeq <= cursor) throw new Error('Invalid history cursor')
       for (const event of page.events) {
+        if (event.runId !== snapshot.runId) throw new ThreadProtocolError('History run identity mismatch')
         if (event.eventSeq > snapshot.lastEventSeq || event.visibility !== 'public' || !event.attemptId) continue
         if (event.eventType === 'command_accepted') {
           if (work && event.payload.work_id !== work.workId) continue
@@ -106,7 +119,7 @@ export class CapstoneCopilotClient {
     if (active && !attempts.has(active)) {
       messages.push({id:`answer_${active}`, role:'assistant', content:'', status:'streaming'})
     }
-    return { messages, cursor: snapshot.lastEventSeq, attemptId: active }
+    return { messages, cursor: snapshot.lastEventSeq, attemptId: active, runId: snapshot.runId }
   }
 
   async readMessages(threadId: string, signal?: AbortSignal) {
@@ -114,14 +127,17 @@ export class CapstoneCopilotClient {
   }
 
   async followAttempt(threadId: string, cursor: number, initialAttemptId: string | undefined,
-    options: SendCopilotTurnOptions = {}, commandId?: string) {
+    options: SendCopilotTurnOptions = {}, commandId?: string, expectedRunId?: string) {
     const transport = this.threadTransport()
     let attemptId = initialAttemptId
     let disconnected = 0
     while (!options.signal?.aborted) {
       try {
         for await (const event of transport.streamEvents(threadId, cursor, options.signal)) {
+          if (expectedRunId !== undefined && event.runId !== expectedRunId)
+            throw new ThreadProtocolError('Stream run identity mismatch')
           cursor = event.eventSeq
+          if (event.visibility !== 'public') continue
           if (!attemptId && event.eventType === 'command_accepted' && event.payload.command_id === commandId)
             attemptId = event.attemptId
           if (!attemptId || event.attemptId !== attemptId) continue
@@ -134,7 +150,7 @@ export class CapstoneCopilotClient {
         }
         if (++disconnected > 3) throw new Error('Event stream disconnected')
       } catch (error) {
-        if (options.signal?.aborted || (error instanceof Error && error.message.startsWith('Attempt '))) throw error
+        if (options.signal?.aborted || error instanceof ThreadProtocolError || (error instanceof Error && error.message.startsWith('Attempt '))) throw error
         if (error instanceof ThreadTransportError && error.status >= 400 && error.status < 500) throw error
         if (++disconnected > 3) throw error
       }
@@ -236,11 +252,7 @@ export class CapstoneCopilotClient {
   ): Promise<Record<string, unknown>> {
     const idSeed = globalThis.crypto.randomUUID().replace(/-/g, '')
     const transport = this.threadTransport()
-    const snapshot = parseWorkSnapshot(await transport.getSnapshot(threadId, options.signal))
-    const work = this.config.workTargetId
-      ? snapshot.works.find(item => item.workId === this.config.workTargetId)
-      : snapshot.works.find(item => item.conversationMode && !item.goalMode)
-    if (this.config.workTargetId && !work) throw new Error('Selected work is unavailable')
+    const { snapshot, work } = await this.resolveConversation(transport, threadId, options.signal)
     const command = buildSendMessageCommand(threadId, snapshot.runId, `cmd_${idSeed}`,
       `idem_${idSeed}`, work?.workId ?? 'new', work?.revision ?? 0, prompt)
     command.payload = {
@@ -259,10 +271,11 @@ export class CapstoneCopilotClient {
       response = await transport.sendWorkCommand(command, options.signal)
     }
     const receipt = parseCommandReceipt(response)
-    if (receipt.commandId !== command.command_id || receipt.idempotencyKey !== command.idempotency_key || receipt.threadId !== threadId)
+    if (receipt.commandId !== command.command_id || receipt.idempotencyKey !== command.idempotency_key
+      || receipt.threadId !== threadId || (receipt.runId !== undefined && receipt.runId !== snapshot.runId))
       throw new Error('Command receipt identity mismatch')
     if (receipt.status !== 'accepted') throw new Error(receipt.rejection ?? 'Command was not accepted')
     const attemptId = typeof receipt.target?.attempt_id === 'string' ? receipt.target.attempt_id : undefined
-    return this.followAttempt(threadId, snapshot.lastEventSeq, attemptId, options, command.command_id)
+    return this.followAttempt(threadId, snapshot.lastEventSeq, attemptId, options, command.command_id, snapshot.runId)
   }
 }

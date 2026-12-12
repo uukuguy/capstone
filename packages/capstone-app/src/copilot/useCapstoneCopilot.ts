@@ -110,7 +110,7 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
             if (epochRef.current === historyEpoch) setMessages(current =>
               current.map(message => message.id === answerId ? {...message, content:message.content + delta} : message))
           },
-        })
+        }, undefined, history.runId)
         if (epochRef.current !== historyEpoch || historyController.signal.aborted) return
         setMessages(current => current.map(message => message.id === answerId
           ? {...message, content:typeof result.answer === 'string' ? result.answer : message.content, status:'done'} : message))

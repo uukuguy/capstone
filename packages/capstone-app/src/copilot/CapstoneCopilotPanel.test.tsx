@@ -107,7 +107,9 @@ describe('CapstoneCopilotPanel', () => {
         streamUrls.push(url)
         const events = streamUrls.length === 1
           ? [event(2,'assistant_text_delta',{text:'past'})]
-          : [event(2,'assistant_text_delta',{text:'past'}),event(3,'assistant_text_delta',{text:' next'}),event(4,'attempt_completed',{answer:'past next'})]
+          : [event(2,'assistant_text_delta',{text:'past'}),
+            {...event(3,'attempt_completed',{answer:'private'}),visibility:'diagnostic'},
+            event(4,'assistant_text_delta',{text:' next'}),event(5,'attempt_completed',{answer:'past next'})]
         return new Response(events.map(value => `data: ${JSON.stringify(value)}\n\n`).join(''), {headers:{...headers,'content-type':'text/event-stream'}})
       }
       if (url.includes('/events?')) return Response.json({
@@ -120,6 +122,68 @@ describe('CapstoneCopilotPanel', () => {
     expect(await screen.findByText('past next')).toBeTruthy()
     expect(streamUrls).toHaveLength(2)
     expect(streamUrls.every(url => url.includes('after=2'))).toBe(true)
+  })
+  it.each([
+    ['thr_case_1', 'work_missing', 'Selected work is unavailable'],
+    ['thr_other', undefined, 'Snapshot thread identity mismatch'],
+  ] as const)('stops before history or submission for snapshot %s and target %s', async (thread_id, workTargetId, error) => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL) => Response.json({
+      schema:'capstone-thread-snapshot/2', thread_id, run:{run_id:'run_one',state:'open'},
+      active_model_context:null, active_grid_page_id:null, current_attempt:null, last_event_seq:0,
+      base_event_seq:0, minimum_protocol_version:2, selected_model_context_id:null, task_context:null, works:[],
+    }, {headers:{'Capstone-Thread-Version':'2'}}))
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher, workTargetId})
+    await expect(client.readMessages('thr_case_1')).rejects.toThrow(error)
+    await expect(client.sendTurn('thr_case_1', 'hello')).rejects.toThrow(error)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+  it.each(['history', 'receipt', 'stream'])('rejects a different run in the %s without reconnecting', async stage => {
+    const headers = {'Capstone-Thread-Version':'2'}
+    const event = {event_id:'evt_1',event_seq:1,event_type:'attempt_completed',event_version:1,
+      thread_id:'thr_case_1',run_id:'run_other',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',
+      visibility:'public',payload:{answer:'other answer'}}
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/events/stream')) return new Response(`data: ${JSON.stringify(event)}\n\n`,
+        {headers:{...headers,'content-type':'text/event-stream'}})
+      if (url.includes('/events?')) return Response.json({schema:'capstone-thread-events/1',
+        thread_id:event.thread_id,after_event_seq:0,next_event_seq:1,has_more:false,events:[event]}, {headers})
+      if (url.endsWith('/commands')) {
+        const {thread_id,command_id,idempotency_key} = JSON.parse(String(init?.body))
+        return Response.json({schema:'capstone-command-receipt/1',thread_id,command_id,idempotency_key,
+          run_id:stage === 'receipt' ? 'run_other' : 'run_one',status:'accepted',target:{attempt_id:'attempt_one'}}, {headers})
+      }
+      return Response.json({schema:'capstone-thread-snapshot/2',thread_id:event.thread_id,run:{run_id:'run_one',state:'open'},
+        active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:stage === 'history' ? 1 : 0,
+        base_event_seq:0,minimum_protocol_version:2,selected_model_context_id:null,task_context:null,works:[]}, {headers})
+    })
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher})
+    const onEvent = vi.fn()
+    const result = stage === 'history' ? client.readMessages(event.thread_id) : client.sendTurn(event.thread_id,'hello',{onEvent})
+    await expect(result).rejects.toThrow(/identity mismatch/)
+    expect(onEvent).not.toHaveBeenCalled()
+    expect(fetcher).toHaveBeenCalledTimes(stage === 'stream' ? 3 : 2)
+  })
+  it('keeps task-only history out of a new conversation and allows an explicit task', async () => {
+    const thread_id = 'thr_case_1', work_id = 'work_one'
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const body = String(input).includes('/events?') ? {
+        schema:'capstone-thread-events/1',thread_id,after_event_seq:0,next_event_seq:1,has_more:false,
+        events:[{event_id:'evt_1',event_seq:1,event_type:'command_accepted',event_version:1,thread_id,
+          run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',
+          payload:{work_id,kind:'send_auto',payload:{text:'task input'}}}],
+      } : {schema:'capstone-thread-snapshot/2',thread_id,run:{run_id:'run_one',state:'open'},
+        active_model_context:null,active_grid_page_id:null,current_attempt:null,last_event_seq:1,base_event_seq:0,
+        minimum_protocol_version:2,selected_model_context_id:null,task_context:null,
+        works:[{work_id,goal:'task',goal_revision:1,revision:1,status:'ready',blocked_reason:null,messages:['task input'],
+          task_context:{binding:{thread_id,work_id},goal_revision:1,model_contexts:[],resource_refs:[]}}]}
+      return Response.json(body,{headers:{'Capstone-Thread-Version':'2'}})
+    })
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher})
+    expect(await client.readMessages(thread_id)).toEqual([])
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    const selected = new CapstoneCopilotClient({fetchImpl:fetcher,workTargetId:work_id})
+    expect((await selected.readMessages(thread_id))[0].content).toBe('task input')
   })
   it('restores an admitted conversation and the final answer from history', async () => {
     const event = (seq: number, event_type: string, payload: object) => ({event_id:`evt_${seq}`,event_seq:seq,event_type,event_version:1,thread_id:'thr_case_1',run_id:'run_one',attempt_id:'attempt_one',occurred_at:'2026-12-10T00:00:00Z',visibility:'public',payload})

@@ -2233,6 +2233,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　`docs/application-contract-handoff-20261212` → `dev` 负责[应用契约交接单](../handoffs/2026-12-12-capstone-supervision-contract-handoff.md)、职责与恢复入口。基线 `3f62f820`。仅核验提供方文档、契约样例、控制视图与定向 CI。合入后关闭临时分支。未变更实现或部署，接收方自行安排接入。
 
+2026-12-12　C1 会话恢复隔离由 `fix/thread-run-continuity` → `dev` 负责，基线 `89713d62`。67 项定向测试、类型检查、真实断流恢复和浏览器回读通过。下一步核对 macOS 门禁和合入版本。
+
 2026-12-12　`docs/session-handoff-20261212` → `dev` 负责[已确认的会话交接](RESUME-NEXT-SESSION.md)。基线 `de1c542c`。核对文档、恢复入口与控制图，定向 CI 通过并合入后关闭分支。产品及部署版本不变。
 
 ## PR 交付关联
