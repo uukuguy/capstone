@@ -33,7 +33,8 @@ run = runner.replay(*source, parameters={"series": {"window": new_window}},
                     prior=private_ledger_previous_run)
 report = review_claims(resource_uploads, run,
                        approved_claims=reauthorize_and_load_definitions,
-                       max_bytes=processing_budget)
+                       max_bytes=processing_budget,
+                       prior=private_ledger_previous_report)
 changes = compare_claims(previous_authorized_report, report)
 ```
 
@@ -47,7 +48,7 @@ changes = compare_claims(previous_authorized_report, report)
 | `execute(document)` | 调用[只读取数计划](../../packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py)或者已注册的私有控制服务。禁止使用客户端指定的地址。 |
 | `open_artifact(id)` | 使用同一授权存储的 open_verified 上下文或等价的校验流，提供流、摘要、媒体类型和长度。跨服务实现需按块读取。 |
 | `uploads` | 使用 [ResourceUploads](../../packages/capstone-agent/src/capstone_agent/thread_resources.py)。分块转存后校验 SHA-256，返回 Thread 内的资源 ID 和精确版本。 |
-| `approved_claims(run)` | 再次核对来源授权与签认。按方法版本和本轮输入读取已批准的 [Claim](../../packages/capstone-agent/src/capstone_agent/reviewed_claims.py) 列表。只能使用服务端回执。 |
+| `approved_claims(run)` | 在每次调用时核对当前来源授权与签认。按方法版本和本轮输入读取已批准的 [Claim](../../packages/capstone-agent/src/capstone_agent/reviewed_claims.py) 列表。只能使用服务端回执。复核期间可能多次调用。 |
 
 同一次回放可能多次调用 `authorize`、`review` 和 `resolve_grant`。宿主实现应在每次调用时读取当前授权、签认和来源修订，并能重复查询。适配器在步骤执行、旧资源复用和结果发布的边界重新核对，并在返回前按依赖顺序复查成功步骤的来源。Thread 权限或签认失效时，本次回放不会返回已签认回执。单个来源的授权或快照变化只阻止受影响步骤及其依赖，其他获准步骤可以继续。
 
@@ -59,6 +60,9 @@ changes = compare_claims(previous_authorized_report, report)
 - 只有方法、签认、授权范围、稳定快照、依赖、参数和已发布资源均匹配才复用。未知快照重新读取。依赖不明时应用应省略 prior 并全量执行。禁止直接使用浏览器传回的 prior 或 report。
 - 部分失败时，保存成功步骤及其引用，依赖项显示受阻。恢复时传入服务器保存的同一范围回执。未知覆盖只允许 observation_only 留作观察。它不能签发数值、阈值或排名。
 - 结论按对象、时间窗、单位和字段定位。阈值使用严格大于，降序名次为比当前值大的对象数加一。同值并列。结果卡片直接显示 result、source_value、row_index、resource 和方法摘要。自由文本不能提升保证级别。缺行、单位冲突、重复对象、失效摘要或预算不足均保留草稿。
+- `prior` 只能取自宿主重新授权的私有报告台账。结论复核总是读取并验证当前资源和完整窗口。目标值和阈值结论依赖目标行及窗口的完整性检查，排名依赖整个窗口。方法、签认、授权范围、参数、前置依赖、结论定义或相关数据变化时重新计算。缺少依赖身份时不复用。返回的 `evaluation` 区分复用和重新计算的结论；全部结论绑定当前资源，即使结果值不变，证据版本变化也会显示在比较中。
+- 本适配器不修改历史报告。宿主在新报告失败或仍为草稿时保留上次有效版本和诊断，并按自身授权规则提供历史回查。方法的批准、撤销、有效期和版本台账由宿主负责。
+- 草稿不代表已核实结果。比较时，未解决的草稿保持待复核，即使两次草稿的文字相同。方法版本变化单独显示，步骤输入摘要不匹配时不得引用该步骤的资源作为已核实证据。
 - 变更比较区分新增、删除、方法变更、值变化、证据变化和待复核。展示版本独立保存。更新前比较受影响的卡片和完整重算结果。完整性前提仍取决于来源对所选范围的声明与应用对适用范围的批准。
 
 ## 验证边界
