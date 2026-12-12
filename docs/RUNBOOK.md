@@ -108,6 +108,10 @@ HTTP 服务只监听 loopback，首次启动在忽略的 `.capstone-agent/` 状�
 
 ### 嵌入式副驾和重复取数
 
+local-dev 主会话区负责创建会话、提交指令和管理成果。可选的 [CapstoneCopilotPanel](../packages/capstone-app/src/copilot/CapstoneCopilotPanel.tsx) 由宿主页面嵌入，主工作台没有独立的副驾入口。宿主提供 Thread 身份，按需提供应用上下文和提案处理回调。两者共用执行服务。
+
+Work 是 Thread 内的任务记录，Attempt 是一次执行。指定 `workTargetId` 后，读取和发送均须匹配该任务。目标失效时检查宿主绑定。未指定目标时，组件选择普通对话，避免把其他任务的历史显示为新对话。无 Work 记录的旧会话仍可回读。
+
 副驾使用 Thread v2 的快照、`/commands` 和 `/events/stream`。提交回执只确认收件。按 Attempt 终态恢复正文，响应丢失时沿用同一命令身份。页面切换停止订阅。中止浏览器请求不会撤销已经接收的后台工作。
 
 读取 `GET /api/v1/threads/{thread_id}/gateway-calls` 时固定 `attempt_id` 和筛选条件。按 `next_cursor` 续读，检查 `through_event_seq` 保持不变。HTTP 409 时从首段重新读取。只有末页 `complete=true` 且 `limitations` 为空才可选取步骤。未指定 Attempt 的列表仅用于浏览。调用历史完整不代表结果集完整。
