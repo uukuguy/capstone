@@ -3,7 +3,7 @@ import {PanelLeftClose, PanelLeftOpen, Sparkles, X} from 'lucide-react'
 import {authLogout} from './authClient'
 import AccountMenu from './AccountMenu'
 import AuthGate from './AuthGate'
-import {AppBrand,CompanionLaneSwitcher,FamilySystemLinks,WorkspaceBuildStatus} from './AppHeader'
+import {CompanionLaneSwitcher,FamilySystemLinks,RailBrandHead,WorkspaceBuildStatus} from './AppHeader'
 import NetworkAccessLamp from './NetworkAccessLamp'
 import SessionNavigation,{navigateSession} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
@@ -273,9 +273,11 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     <div ref={shell} data-copilot-open={canReview&&reviewOpen} className={`thread-app-shell thread-conversation-workspace workspace-route-frame${enterprise?' enterprise-workspace':''}${open?' is-navigation-open':''}${open&&compact?' is-navigation-compact':''}`} style={{'--navigation-width':`${compact?56:width}px`,'--dock-width':`${copilotWidth}px`} as CSSProperties}>
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
-        {open&&<button type="button" className="workspace-rail-compact-toggle" aria-label={compact?'展开导航栏':'切换紧凑图标栏'} aria-pressed={compact} title={compact?'展开导航栏 (220px)':'切换紧凑图标栏 (56px)'} onClick={toggleCompact}>{compact?<PanelLeftOpen size={15} aria-hidden="true"/>:<PanelLeftClose size={15} aria-hidden="true"/>}</button>}
-        {open&&<button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={18} aria-hidden="true"/></button>}
-        <div className="workspace-brand"><div><AppBrand/><NetworkAccessLamp/></div><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
+        <RailBrandHead
+          controls={open ? (<><button type="button" className="workspace-rail-compact-toggle" aria-label={compact?'展开导航栏':'切换紧凑图标栏'} aria-pressed={compact} title={compact?'展开导航栏 (224px)':'切换紧凑图标栏 (56px)'} onClick={toggleCompact}>{compact?<PanelLeftOpen size={15} aria-hidden="true"/>:<PanelLeftClose size={15} aria-hidden="true"/>}</button><button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={16} aria-hidden="true"/></button></>) : undefined}
+          status={<NetworkAccessLamp/>}
+        />
+        <div className="workspace-rail-workspace"><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>
         <nav className="thread-session-navigation" aria-label="任务会话">
           <SessionNewPopover onCreated={navigateSession}/>
           {error&&<p className="workspace-catalog-status" role="status">会话列表暂不可用，当前会话仍可使用。</p>}

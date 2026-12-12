@@ -33,11 +33,11 @@ it('selects an exact historical product in the shared professional workspace and
 it('names the workspace at the application boundary without changing the professional title', () => {
   window.history.replaceState({},'', '/?workspace=enterprise&thread-fixture=idle-ieee39')
   const view=render(<App />)
-  expect(document.title).toBe('Capstone · 企业工作台')
+  expect(document.title).toBe('企业工作台 · 智能体工作台')
   view.unmount()
   window.history.replaceState({},'', '/?thread-fixture=idle-ieee39')
   render(<App />)
-  expect(document.title).toBe('Capstone · 电网分析工作台')
+  expect(document.title).toBe('电网分析 · 智能体工作台')
 })
 
 it('opens the first newly delivered persisted result and does not reopen after the user closes it', async () => {

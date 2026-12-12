@@ -85,17 +85,14 @@
 .workspace-route-frame > .workspace-navigation { position: relative; }
 .workspace-catalog-status { position: absolute; inset-inline: 18px; bottom: 88px; padding: 8px; border-radius: 6px; background: var(--sg-rail-hover, #182c37); font-size: 11px; }
 .workspace-rail-compact-toggle {
-  position: absolute;
-  top: 10px;
-  right: 40px;
-  z-index: 2;
+  position: static;
   display: none;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 1px solid var(--sg-rail-border, rgba(255, 255, 255, 0.14));
-  border-radius: var(--sg-radius-control, 8px);
+  border-radius: var(--sg-radius-sm, 6px);
   background: transparent;
   color: var(--sg-rail-text, #d7e4e8);
   cursor: pointer;
@@ -104,24 +101,36 @@
 .workspace-rail-compact-toggle:focus-visible { outline: 2px solid var(--sg-brand-pulse, #6ad7c3); outline-offset: 2px; }
 @media (min-width: 1101px) {
   .workspace-rail-compact-toggle { display: grid; }
-  .workspace-brand > div { padding-right: 60px; }
   .workspace-route-frame.is-navigation-compact.is-navigation-open { grid-template-columns: 56px minmax(0, 1fr); }
   .workspace-route-frame.is-navigation-compact .workspace-navigation {
-    padding: 44px 6px 12px;
+    padding: 12px 6px 12px;
     gap: 12px;
     align-items: center;
   }
   .workspace-route-frame.is-navigation-compact .workspace-navigation-close { display: none; }
-  .workspace-route-frame.is-navigation-compact .workspace-rail-compact-toggle { right: 50%; transform: translateX(50%); }
-  .workspace-route-frame.is-navigation-compact .workspace-brand > div { padding-right: 0; }
-  .workspace-route-frame.is-navigation-compact .workspace-brand {
-    padding: 0;
-    width: 100%;
+  .workspace-route-frame.is-navigation-compact .workspace-brand.rail-head {
+    margin: 0 -6px;
+    padding: 0 6px 12px;
+    width: calc(100% + 12px);
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
   }
+  .workspace-route-frame.is-navigation-compact .rail-bar {
+    justify-content: center;
+    margin-bottom: 0;
+    width: 100%;
+  }
+  .workspace-route-frame.is-navigation-compact .brand-row {
+    justify-content: center;
+    gap: 0;
+  }
+  .workspace-route-frame.is-navigation-compact .rail-eyebrow,
   .workspace-route-frame.is-navigation-compact .workspace-brand .brand-name,
+  .workspace-route-frame.is-navigation-compact .workspace-brand .brand-sub,
   .workspace-route-frame.is-navigation-compact .workspace-brand .network-access-lamp,
+  .workspace-route-frame.is-navigation-compact .workspace-rail-workspace,
   .workspace-route-frame.is-navigation-compact .workspace-switcher,
   .workspace-route-frame.is-navigation-compact .nav-search-wrap,
   .workspace-route-frame.is-navigation-compact .nav-filter-pills,

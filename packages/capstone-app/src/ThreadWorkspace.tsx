@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { AppBrand, PageHeader, WorkspaceBuildStatus } from './AppHeader'
+import { PageHeader, RailBrandHead, WorkspaceBuildStatus } from './AppHeader'
 import { Menu, PanelRight, Sparkles, X } from 'lucide-react'
 import WorkspaceProducts, { type WorkspaceProductView } from './WorkspaceProducts'
 import WorkspaceLayoutPresets, { detectActiveLayoutPreset, LAYOUT_PRESETS, resolvePresetShare, type LayoutPresetId } from './WorkspaceLayoutPresets'
@@ -154,8 +154,11 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
       {!sharedNavigation&&<>
       {navigationOpen && <button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={closeNavigation} />}
       <aside id={navigationPanelId} className="workspace-navigation" hidden={!navigationOpen} aria-label="工作空间导航">
-        {navigationOpen && <button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={closeNavigation}><X size={18} aria-hidden="true" /></button>}
-        <div className="workspace-brand"><div><AppBrand /><NetworkAccessLamp /></div><span className="workspace-identity"><small>WORKSPACE</small><strong title={currentWorkspaceName()}>{currentWorkspaceName()}</strong></span></div>
+        <RailBrandHead
+          controls={navigationOpen ? <button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={closeNavigation}><X size={16} aria-hidden="true" /></button> : undefined}
+          status={<NetworkAccessLamp />}
+        />
+        <div className="workspace-rail-workspace"><span className="workspace-identity"><small>WORKSPACE</small><strong title={currentWorkspaceName()}>{currentWorkspaceName()}</strong></span></div>
         {sidebar}
         <footer className="workspace-navfoot">{navigationFooter}<WorkspaceBuildStatus /></footer>
       </aside>
