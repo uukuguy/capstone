@@ -5,6 +5,43 @@ from capstone_agent.gateway_retrieval_plan import run_readonly_retrieval_plan
 from test_p1_p2_capabilities import _PlanAccess, _PlanRegistry, _plan_tools
 
 
+def test_trace_reads_only_the_immutable_task_binding():
+    from capstone_agent.pi_delegation import _freeze
+    from capstone_agent.general_pi_server import _trace_source
+
+    source = {'connection_id': 'c', 'instance_id': 'instance'}
+    context = _freeze({'gateway_binding': {**source, 'catalog_revision': 'rev'}})
+    assert _trace_source(context) == source
+    assert _trace_source(None) == {}
+    assert _trace_source({'gateway_binding': {'connection_id': 'c'}}) == {}
+
+
+def test_inspect_resolves_only_selected_progressive_contracts():
+    from capstone_agent.gateway_connections_runtime import inspect_gateway_tools
+
+    access = _PlanAccess('demo', _plan_tools(), lambda *_: pytest.fail('no invocation'))
+    access.catalog['progressive'] = {}
+    calls = []
+
+    async def exact(names, catalog):
+        calls.append(names)
+        return {name: {**catalog['tools'][name], 'inputSchema': {'properties': {'window': {}}}}
+                for name in names}
+
+    access.client.exact_contracts = exact
+    registry = _PlanRegistry({'demo': access})
+    inspect_gateway_tools(registry, {'connection_id': 'demo'})
+    assert not calls
+    result = inspect_gateway_tools(registry, {
+        'connection_id': 'demo', 'tool_names': ['query_rows'],
+        'expected_tools': [{'tool_name': 'query_rows', 'required_input_fields': ['window']}],
+    })
+    assert calls == [['gw_query_rows']]
+    assert result['instance_id'] == 'inst-plan-1'
+    assert 'window' in result['tools'][0]['input_schema']['properties']
+    assert not result['has_drift']
+
+
 def run(payload, **options):
     access = _PlanAccess('demo', _plan_tools(), lambda *_: {'structuredContent': payload})
     step = {'step_id': 's', 'connection_id': 'demo', 'tool_name': 'query_rows', **options}
