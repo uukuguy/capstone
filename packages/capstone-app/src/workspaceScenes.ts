@@ -9,9 +9,15 @@ export type TaskScope = {
   attemptId:string
 }
 
+const statusLabels=new Map([
+  ['completed','已完成'],['failed','失败'],['cancelled','已取消'],['interrupted','已中断'],
+  ['queued','排队中'],['running','执行中'],['blocked','已阻塞'],['waiting','等待中'],
+  ['created','已创建'],['accepted','已接收'],['committing','正在保存'],
+])
+
 export function taskScene(scope:TaskScope, work:WorkRecord|undefined, events:readonly EventEnvelope[],
   results:readonly ResultProjection[], locate:()=>Promise<boolean>, authorize:()=>boolean,
-  appendDraft?:(text:string)=>void):CopilotScene {
+  appendDraft?:(text:string)=>void,phase?:string):CopilotScene {
   const visible=events.filter(event=>event.visibility==='public' && event.threadId===scope.threadId
     && event.runId===scope.runId && event.attemptId===scope.attemptId)
   const recent=visible.slice(-10)
@@ -26,8 +32,10 @@ export function taskScene(scope:TaskScope, work:WorkRecord|undefined, events:rea
   })
   const terminal=visible.reverse().find(event=>['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType))
   const key=JSON.stringify([scope.threadId,scope.runId,scope.attemptId])
-  const current={key,label:'任务 · '+(work?.goal.slice(0,60)||scope.attemptId.slice(-8)),data:{
-    ...scope,workId:work?.workId,status:work?.status??terminal?.eventType,goal:work?.goal.slice(0,600),
+  const status=terminal?.eventType.slice('attempt_'.length)??phase??work?.status
+  const caption=statusLabels.get(status??'')??'状态待核实'
+  const current={key,label:'主任务 · '+caption+' · '+(work?.goal.slice(0,60)||scope.attemptId.slice(-8)),data:{
+    ...scope,workId:work?.workId,status,workStatus:work?.status,goal:work?.goal.slice(0,600),
     recentTools:toolSteps.slice(-6),failedTools:toolSteps.filter(step=>step.status==='failed').slice(-3),
     blocked:work?.blockedReason?.slice(0,250),
     events:recent.map(event=>({seq:event.eventSeq,type:event.eventType,time:event.occurredAt})),
@@ -45,10 +53,11 @@ export function taskScene(scope:TaskScope, work:WorkRecord|undefined, events:rea
       appendDraft(text)
       return '已追加到主会话草稿，请核对后发送。'
     }})
+  const subject='仅分析随附 references 中的主任务执行 '+scope.attemptId+'。以该引用的状态和公开事件为准。副驾自身运行状态、工具和历史属于独立会话，不能用于判断主任务进度。引用不匹配或缺失时请说明。'
   return {id:'task',current,revision:JSON.stringify([key,work?.revision]),resolve:id=>id===key?current:undefined,authorize,
     tools:[],suggestions:[
-      {id:'progress',behavior:'draft',label:'执行进度',prompt:'根据附带的任务状态和公开事件说明进度。请区分已完成和仍在处理的工作。'},
-      {id:'diagnose',behavior:'draft',label:'检查阻塞',prompt:'哪些步骤有失败或等待记录？请说明已知影响和还需核实的信息。'},
+      {id:'progress',behavior:'draft',label:'执行进度',prompt:subject+'请先报告该执行的登记状态，再简述已完成和待核实的工作。'},
+      {id:'diagnose',behavior:'draft',label:'检查阻塞',prompt:subject+'哪些步骤有失败或等待记录？请说明已知影响和还需核实的信息。'},
     ],actions}
 }
 

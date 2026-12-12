@@ -27,6 +27,27 @@ function setup(){
 }
 
 describe('workspace copilot',()=>{
+  it('offers a live host action only after an explicit user confirmation',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const current={key:'a',label:'模型 A',data:{}}
+    const run=vi.fn(()=>'已显示模型 A')
+    registry.register({id:'model',revision:'1',current,resolve:()=>current,authorize:()=>true,
+      suggestions:[],actions:[{id:'open',label:'打开模型',permission:'navigate',run}],tools:[]})
+    send.mockImplementation(async(_id,_text,options)=>{
+      const actions=options?.appContext?.data.actions as {token:string}[]
+      return {attempt_id:'attempt_one',answer:'请确认\n[[capstone:'+actions[0].token+']]'}
+    })
+    render(<WorkspaceCopilot {...props} open registry={registry} quote="" clearQuote={vi.fn()}/>)
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'显示模型'}})
+    fireEvent.click(screen.getByText('发送'))
+    const confirm=await screen.findByText('确认打开模型')
+    expect(run).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await waitFor(()=>expect(screen.getByRole('status').textContent).toBe('已显示模型 A'))
+    expect(run).toHaveBeenCalledOnce()
+    expect(screen.queryByText('确认打开模型')).toBeNull()
+  })
   it('restores only scoped thread identifiers and never persists quoted content',async()=>{
     const {props,createSession,send}=hostFixture()
     const dock={...props,open:true,clearQuote:vi.fn(),quote:'private quotation',sessionScope:'account1/thread1'}

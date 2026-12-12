@@ -13,6 +13,15 @@ const result:ResultProjection={...scope,turnId:'turn_one',resultId:'one',resultR
   summary:[],tables:[],elementRefs:[{elementKind:'line',elementId:'line:1'}]}
 
 describe('workspace copilot references',()=>{
+  it('labels the referenced execution from its own ledger and scopes progress questions to it',()=>{
+    const completion:EventEnvelope={...scope,eventId:'evt',eventVersion:1,eventType:'attempt_completed',
+      occurredAt:'now',visibility:'public',payload:{},eventSeq:17}
+    const scene=taskScene(scope,undefined,[completion,{...completion,attemptId:'unrelated',eventType:'attempt_failed'}],
+      [],async()=>true,()=>true)
+    expect(scene.current.label).toContain('主任务 · 已完成')
+    expect(scene.current.data.status).toBe('completed')
+    expect(scene.suggestions.every(item=>item.prompt.includes(scope.attemptId))).toBe(true)
+  })
   it('accepts only exact line identities with a matching diagram and authority lineage',()=>{
     const refs=lineReferences(scope,context,view,[result])
     expect(refs).toHaveLength(1)

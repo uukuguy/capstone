@@ -85,7 +85,7 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
   const dock=useRef<HTMLElement>(null)
   const context=quote||attached.length?{schema:'capstone-app-context/1' as const,
     source:attached.length?'capstone.workspace':'capstone.workspace-selection',
-    ...(offers.length?{summary:'可选界面操作见 actions。仅当用户明确要求操作且目标唯一时，在回复末行添加 [[capstone:操作的token]]，将操作的token替换为列表中完整的20位值。用户确认前不能声称已操作。没有匹配依据或存在歧义时请说明，不猜测。候选列表可能不完整。'}:{}),
+    ...(attached.length?{summary:'references 中的主任务与副驾自身执行相互独立。进度只依据所引用的执行编号、状态与公开事件。可选界面操作见 actions。仅当用户明确要求操作且目标唯一时，在回复末行添加 [[capstone:操作的token]]，将操作的token替换为列表中完整的20位值。用户确认前不能声称已操作。没有匹配依据或存在歧义时请说明，不猜测。候选列表可能不完整。'}:{}),
     data:{...(quote?{text:quote}:{}),...(attached.length?{references:attached}:{}),
       ...(offers.length?{actions:offers.map(({token,action})=>({token,label:action.label}))}:{})}}:null
   const oversized=context&&new TextEncoder().encode(JSON.stringify(context)).length>16384

@@ -427,7 +427,8 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
     const stillCurrent=()=>generation===taskReturnGeneration.current&&canAssist()
       &&store.state.snapshot?.threadId===snapshot.threadId
     return !!await locateTaskInstruction(copilotAttempt,stillCurrent,generation)
-  },canAssist,text=>setCopilotDraft(previous=>({text,nonce:(previous?.nonce??0)+1}))):null)
+  },canAssist,text=>setCopilotDraft(previous=>({text,nonce:(previous?.nonce??0)+1})),
+    snapshot.currentAttempt?.attemptId===copilotAttempt?snapshot.currentAttempt.phase:undefined):null)
   const autoProductScope=useRef<string|undefined>(undefined)
   useEffect(()=>{
     const attempt=snapshot?.currentAttempt
