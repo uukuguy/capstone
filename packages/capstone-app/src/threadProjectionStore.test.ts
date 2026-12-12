@@ -703,6 +703,46 @@ it('preserves the unresolved exact request when the pending receipt budget is fu
 })
 
 describe('ThreadProjectionStore', () => {
+  it('shares an in-flight request only for the exact command and reuses its final receipt', async () => {
+    const transport=createFixtureTransport(idleFixture)
+    const sendCommand=vi.fn(transport.sendCommand)
+    const store=new ThreadProjectionStore(new CapstoneThreadClient({...transport,sendCommand}))
+    await store.load('thr_demo_39')
+    const first=store.dispatch(command())
+    const duplicate=store.dispatch(command())
+    await expect(store.dispatch({...command(),payload:{attempt_id:'other'}})).rejects.toThrow('already bound')
+    const receipt=await first
+    expect((await duplicate).toDocument()).toEqual(receipt.toDocument())
+    expect((await store.dispatch(command())).toDocument()).toEqual(receipt.toDocument())
+    expect(sendCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains a provisional receipt across refresh until the exact retry resolves', async () => {
+    const transport=createFixtureTransport(idleFixture)
+    const sendCommand=vi.fn(transport.sendCommand)
+    sendCommand.mockResolvedValueOnce({...await transport.sendCommand(command()) as object,status:'pending'})
+    const client=new CapstoneThreadClient({...transport,sendCommand})
+    const store=new ThreadProjectionStore(client,'pending-refresh')
+    await store.load('thr_demo_39')
+    await expect(store.dispatch(command())).resolves.toMatchObject({status:'pending'})
+    const refreshed=new ThreadProjectionStore(client,'pending-refresh')
+    await refreshed.load('thr_demo_39')
+    expect(refreshed.state.pendingCommands).toEqual([{command:command()}])
+    await expect(refreshed.dispatch({...command(),idempotency_key:'idem_other'})).rejects.toThrow('unresolved')
+    await expect(refreshed.dispatch(command())).resolves.toMatchObject({status:'accepted'})
+    expect(sendCommand).toHaveBeenCalledTimes(2)
+    expect(sessionStorage.getItem('pending-refresh.commands')).toBeNull()
+  })
+
+  it('rejects a receipt for a different run and retains the request for verification', async () => {
+    const transport=createFixtureTransport(idleFixture)
+    const sendCommand=vi.fn(transport.sendCommand)
+    sendCommand.mockResolvedValueOnce({...await transport.sendCommand(command()) as object,run_id:'run_other'})
+    const store=new ThreadProjectionStore(new CapstoneThreadClient({...transport,sendCommand}))
+    await store.load('thr_demo_39')
+    await expect(store.dispatch(command())).rejects.toThrow('receipt run')
+    expect(store.state.pendingCommands).toEqual([{command:command()}])
+  })
   it('preserves the loaded snapshot and cursor when a newer server requires an upgrade', async () => {
     let reads = 0
     const sendCommand = vi.fn()

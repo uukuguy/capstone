@@ -208,6 +208,10 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
           for (const entry of store.state.pendingCommands.filter((item) => !item.receipt)) {
             const receipt = await store.dispatch(entry.command)
             if (!active) return
+            if (receipt.status === 'pending') {
+              addSystemNotice('原请求仍在处理中，请稍后再核对。', 'info', `receipt-${entry.command.command_id}`, undefined, 'reconnect')
+              continue
+            }
             if (receipt.status === 'accepted') {
               if (entry.command.schema === 'capstone-command/1' && composerCommands.current.has(entry.command.command_id)
                   && ['send_auto', 'send_ordinary', 'send_professional'].includes(entry.command.kind)
@@ -503,6 +507,11 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
             && !['created', 'running', 'waiting_step', 'blocked'].includes(caseStatus || '')) {
           receipt = await store.dispatch(makeCommand())
         }
+      }
+      if (receipt.status === 'pending') {
+        addSystemNotice('请求仍在处理中，请稍后再核对。', 'info', `receipt-${receipt.commandId}`, undefined, 'reconnect')
+        sync()
+        return receipt
       }
       const receiptNotice = receipt.status === 'accepted'
         ? successNotice || '操作已提交。'

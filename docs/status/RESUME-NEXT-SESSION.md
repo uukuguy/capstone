@@ -1,6 +1,6 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 22:31 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-12 22:44 CST. **Session remains active — not a final handoff.**
 
 ## 已核实
 
@@ -10,4 +10,4 @@
 
 ## 恢复
 
-核对 `git status -sb`、`git log -3 --oneline` 与[版本台账](VERSION-CONTROL.md)。[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)中三条演进方向已明确，后续工作包与依赖尚未排全。当前无活动实施包。独立分发仍待决策。
+[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)管理三条主线九个工作包。E1、V1、K1 分别在 `fix/evolution-e1`、`fix/evolution-v1`、`feat/evolution-k1` 验证主会话重试、动态撤权与公共接口兼容。先核对各分支状态、定向回归和真实验收缺口。三个包均未关闭。

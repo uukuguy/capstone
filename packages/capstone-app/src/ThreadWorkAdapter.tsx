@@ -869,6 +869,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     try {
       const receipt = await store.dispatch(pendingCommand)
       if (!mounted.current) return
+      if (receipt.status === 'pending') {
+        setNotice('原请求仍在处理中，请稍后再核对。')
+        return
+      }
       setNotice(receipt.status === 'rejected' ? '原对话请求未获接收，请核对历史记录。' : '原对话请求已确认。')
       await store.refreshWorkSnapshot()
     } catch (cause) {
