@@ -43,6 +43,20 @@ const VERIFIED_TRACE: VerifiedGatewayCallTrace = {
 }
 
 describe('CapstoneCopilotPanel', () => {
+  it('negotiates Thread v2 when restoring traces and reading or resolving proposals', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const version = new Headers(init?.headers).get('Capstone-Thread-Version')
+      if (version !== '2') return Response.json({error:'protocol_upgrade_required'}, {status:409})
+      return Response.json({items:[], proposal:PENDING_PROPOSAL})
+    })
+    const client = new CapstoneCopilotClient({fetchImpl:fetcher as typeof fetch})
+    await client.fetchGatewayCalls('thr_case_1')
+    await client.fetchGatewayCalls('thr_case_1', {attemptId:'attempt_one'})
+    await client.fetchProposals('thr_case_1')
+    await client.resolveProposal('thr_case_1', PENDING_PROPOSAL.proposal_id, 'applying')
+    expect(fetcher).toHaveBeenCalledTimes(4)
+  })
+
   it('uses account cookies and CSRF protection for proposal resolution', async () => {
     setAuthSession({mode:'account',authenticated:true,bootstrapRequired:false,authProviders:[],user:null})
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>

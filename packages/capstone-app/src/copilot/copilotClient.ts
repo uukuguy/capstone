@@ -11,6 +11,8 @@ import type {
   VerifiedGatewayCallTrace,
 } from './types'
 
+const THREAD_VERSION = '2'
+
 function buildUrl(base: string | undefined, path: string): string {
   const trimmed = (base ?? '').replace(/\/+$/, '')
   return `${trimmed}${path}`
@@ -50,6 +52,7 @@ export class CapstoneCopilotClient {
         ...(workspace === 'enterprise' ? {} : {'Capstone-Workspace': encodeURIComponent(workspace)}),
         ...(isAccountAuthMode() ? {'X-Capstone-CSRF': '1'} : {}),
         ...Object.fromEntries(new Headers(init.headers).entries()),
+        ...(path.startsWith('/api/v1/threads/') ? {'capstone-thread-version': THREAD_VERSION} : {}),
       },
     })
   }
@@ -59,7 +62,7 @@ export class CapstoneCopilotClient {
     const fetcher: typeof fetch = (input, init) => configuredFetch(input, {
       ...init, headers: { ...this.config.headers, ...Object.fromEntries(new Headers(init?.headers).entries()) },
     })
-    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', '2')
+    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', THREAD_VERSION)
   }
 
   async readConversation(threadId: string, signal?: AbortSignal) {

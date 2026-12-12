@@ -1041,6 +1041,7 @@ def failure_delivery_paths(paths: list[str]) -> bool:
 EXTERNAL_PLATFORM_ANCHOR = 'packages/capstone-agent/src/capstone_agent/gateway_retrieval_plan.py'
 EXTERNAL_PLATFORM_ANCHORS = frozenset({
     EXTERNAL_PLATFORM_ANCHOR,
+    'packages/capstone-app/src/copilot/copilotClient.ts',
     'packages/capstone-agent/src/capstone_agent/reviewed_retrieval.py',
     'packages/capstone-agent/src/capstone_agent/reviewed_claims.py',
     'packages/capstone-agent/src/capstone_agent/action_proposals.py',
