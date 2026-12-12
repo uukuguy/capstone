@@ -1,0 +1,24 @@
+{
+  "name": "@capstone/copilot",
+  "version": "0.0.0-development",
+  "private": true,
+  "type": "module",
+  "files": ["index.js", "style.css", "style.d.ts", "types"],
+  "exports": {
+    ".": {
+      "types": "./types/copilot/index.d.ts",
+      "import": "./index.js"
+    },
+    "./style.css": {
+      "types": "./style.d.ts",
+      "default": "./style.css"
+    }
+  },
+  "sideEffects": ["*.css"],
+  "dependencies": {
+    "js-sha256": "1.0.0"
+  },
+  "peerDependencies": {
+    "react": "^19.2.8"
+  }
+}

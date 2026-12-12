@@ -103,7 +103,7 @@ export function CapstoneCopilotPanel({
     setSelectedCalls([])
     setSelectedIds([])
     setTraceError('')
-  }, [threadId, clientConfig?.workTargetId, clientConfig?.apiBaseUrl])
+  }, [threadId, clientConfig?.workTargetId, clientConfig?.apiBaseUrl, clientConfig?.workspace, clientConfig?.authMode])
 
   useEffect(() => {
     if (suppliedThread || !ownedThread || !firstTurn.current) return

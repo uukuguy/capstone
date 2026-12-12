@@ -29,6 +29,55 @@ const hostProps: CapstoneCopilotPanelProps = {
 }
 
 describe('published Copilot source contract', () => {
+  it('isolates explicitly configured hosts across direct and Thread transport requests', async () => {
+    const requests: {workspace: string|null; csrf: string|null; credentials: RequestCredentials|undefined}[] = []
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const headers = new Headers(init?.headers)
+      const workspace = headers.get('Capstone-Workspace')
+      requests.push({workspace, csrf:headers.get('X-Capstone-CSRF'),credentials:init?.credentials})
+      const body = String(_input).includes('/proposals') ? {items:[],has_more:false} : fixture.snapshot
+      return Response.json(body,{headers:{'Capstone-Thread-Version':'2','Capstone-Workspace':workspace ?? 'enterprise'}})
+    }
+    const first = new CapstoneCopilotClient({workspace:'team-a',authMode:'account',fetchImpl,
+      headers:{'capstone-workspace':'other','x-capstone-csrf':'wrong'}})
+    const second = new CapstoneCopilotClient({workspace:'team-b',authMode:'open',fetchImpl})
+    await first.fetchProposals('thr_contract')
+    await second.fetchProposals('thr_contract')
+    await first.readConversation('thr_contract')
+    await second.readConversation('thr_contract')
+    expect(requests).toEqual([
+      {workspace:'team-a',csrf:'1',credentials:'include'},
+      {workspace:'team-b',csrf:null,credentials:'omit'},
+      {workspace:'team-a',csrf:'1',credentials:'include'},
+      {workspace:'team-b',csrf:null,credentials:'omit'},
+    ])
+  })
+
+  it('rejects a response scoped to another workspace', async () => {
+    const fetchImpl: typeof fetch = async () => Response.json(
+      {items:[],has_more:false}, {headers:{'Capstone-Workspace':'other'}})
+    await expect(new CapstoneCopilotClient({workspace:'team-a',authMode:'account',fetchImpl})
+      .fetchProposals('thr_contract')).rejects.toThrow('Workspace response')
+  })
+
+  it('rejects invalid explicit scope before sending a request', () => {
+    expect(()=>new CapstoneCopilotClient({workspace:'\u0000'})).toThrow()
+    expect(()=>new CapstoneCopilotClient({authMode:'unknown' as 'open'})).toThrow()
+  })
+
+  it('reports explicit account expiry without resetting the workspace application', async () => {
+    const expired = vi.fn()
+    window.addEventListener('capstone-auth-expired',expired)
+    try {
+      const fetchImpl: typeof fetch = async () => Response.json({error:'expired'}, {status:401})
+      await expect(new CapstoneCopilotClient({workspace:'team-a',authMode:'account',fetchImpl})
+        .readConversation('thr_contract')).rejects.toThrow()
+      expect(expired).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('capstone-auth-expired',expired)
+    }
+  })
+
   it('rejects an unknown snapshot schema before writing a command', async () => {
     const fetchImpl = vi.fn(async () => Response.json(
       {...fixture.snapshot, schema:'capstone-thread-snapshot/99'},

@@ -4,7 +4,7 @@ import { waitForRetry } from '../httpRetry'
 import { buildSendMessageCommand, parseWorkSnapshot } from '../threadWorkProtocol'
 import { parseCommandReceipt, parseEventPage, ThreadProtocolError } from '../threadProtocol'
 import { isAccountAuthMode } from '../threadAccess'
-import { currentWorkspaceName } from '../workspaceName'
+import { currentWorkspaceName, normalizeWorkspaceName } from '../workspaceName'
 import type {
   CapstoneActionProposal,
   CapstoneCopilotClientConfig,
@@ -39,31 +39,62 @@ export class CapstoneCopilotClient {
   private readonly config: CapstoneCopilotClientConfig
 
   constructor(config: CapstoneCopilotClientConfig = {}) {
-    this.config = config
+    if (config.authMode !== undefined && !['open','operator','account'].includes(config.authMode))
+      throw new Error('Invalid authentication mode')
+    this.config = {...config, workspace: config.workspace === undefined ? undefined : normalizeWorkspaceName(config.workspace)}
   }
 
-  private doFetch(path: string, init: RequestInit): Promise<Response> {
+  private async doFetch(path: string, init: RequestInit): Promise<Response> {
     const impl = this.config.fetchImpl ?? globalThis.fetch
-    const workspace = currentWorkspaceName()
-    return impl(buildUrl(this.config.apiBaseUrl, path), {
+    const workspace = this.config.workspace ?? currentWorkspaceName()
+    const account = this.config.authMode === undefined ? isAccountAuthMode() : this.config.authMode === 'account'
+    const headers = new Headers(init.headers)
+    if (workspace !== 'enterprise') headers.set('Capstone-Workspace', encodeURIComponent(workspace))
+    else headers.delete('Capstone-Workspace')
+    if (account) headers.set('X-Capstone-CSRF', '1')
+    else headers.delete('X-Capstone-CSRF')
+    if (path.startsWith('/api/v1/threads/')) headers.set('capstone-thread-version', THREAD_VERSION)
+    const requestHeaders = Object.fromEntries(headers.entries())
+    if (account) {
+      delete requestHeaders['x-capstone-csrf']
+      requestHeaders['X-Capstone-CSRF'] = '1'
+    }
+    const response = await impl(buildUrl(this.config.apiBaseUrl, path), {
       ...init,
-      credentials: isAccountAuthMode() ? 'include' : 'omit',
+      credentials: account ? 'include' : 'omit',
       cache: 'no-store',
-      headers: {
-        ...(workspace === 'enterprise' ? {} : {'Capstone-Workspace': encodeURIComponent(workspace)}),
-        ...(isAccountAuthMode() ? {'X-Capstone-CSRF': '1'} : {}),
-        ...Object.fromEntries(new Headers(init.headers).entries()),
-        ...(path.startsWith('/api/v1/threads/') ? {'capstone-thread-version': THREAD_VERSION} : {}),
-      },
+      headers: requestHeaders,
     })
+    if (path.startsWith('/api/v1/threads/') && response.ok && workspace !== 'enterprise') {
+      let matches = false
+      try { matches = normalizeWorkspaceName(decodeURIComponent(response.headers.get('Capstone-Workspace') ?? '')) === workspace }
+      catch { /* Reject missing or invalid scope. */ }
+      if (!matches) {
+        await response.body?.cancel().catch(()=>undefined)
+        throw new ThreadTransportError(409, 'Workspace response does not match the requested scope')
+      }
+    }
+    return response
   }
 
   private threadTransport(): HttpThreadTransport {
     const configuredFetch = this.config.fetchImpl ?? globalThis.fetch
-    const fetcher: typeof fetch = (input, init) => configuredFetch(input, {
-      ...init, headers: { ...this.config.headers, ...Object.fromEntries(new Headers(init?.headers).entries()) },
-    })
-    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', THREAD_VERSION)
+    const fetcher: typeof fetch = (input, init) => {
+      const headers = new Headers(this.config.headers)
+      for (const [key,value] of new Headers(init?.headers)) headers.set(key,value)
+      // Scope and authentication are selected by the host configuration.
+      if (this.config.workspace !== undefined) {
+        if (this.config.workspace === 'enterprise') headers.delete('Capstone-Workspace')
+        else headers.set('Capstone-Workspace',encodeURIComponent(this.config.workspace))
+      }
+      if (this.config.authMode !== undefined) {
+        if (this.config.authMode === 'account') headers.set('X-Capstone-CSRF','1')
+        else headers.delete('X-Capstone-CSRF')
+      }
+      return configuredFetch(input, {...init,headers})
+    }
+    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', THREAD_VERSION,
+      this.config.workspace, this.config.authMode === undefined ? undefined : this.config.authMode === 'account')
   }
 
   private async resolveConversation(transport: HttpThreadTransport, threadId: string, signal?: AbortSignal) {

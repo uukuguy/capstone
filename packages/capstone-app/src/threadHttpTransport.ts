@@ -107,8 +107,10 @@ export function isProtocolUpgradeRequired(error: unknown): boolean {
     && error.body.error === 'protocol_upgrade_required'
 }
 
-function responseError(status: number, body?: unknown): ThreadTransportError|CapacityError {
-  if(status===401&&isAccountAuthMode()&&typeof window!=='undefined'){
+function responseError(status: number, body?: unknown, accountMode?: boolean): ThreadTransportError|CapacityError {
+  // Explicit hosts own their authentication state. Only the legacy workspace
+  // session may trigger the application's global expiry event.
+  if(status===401&&accountMode===undefined&&isAccountAuthMode()&&typeof window!=='undefined'){
     window.dispatchEvent(new CustomEvent('capstone-auth-expired'))
   }
   const capacity=parseCapacityFailure(body&&typeof body==='object'&&'detail' in body?body.detail:undefined)
@@ -235,7 +237,7 @@ export class HttpThreadTransport implements ThreadTransport {
   private readonly resourcePath: string
   private gridThreadId?:string
   forThread(threadId:string){
-    const scoped=new HttpThreadTransport(this.base,this.token,this.fetcher,this.resourcePath,this.protocolVersion,this.workspaceName)
+    const scoped=new HttpThreadTransport(this.base,this.token,this.fetcher,this.resourcePath,this.protocolVersion,this.workspaceName,this.accountMode)
     scoped.gridThreadId=threadId
     return scoped
   }
@@ -353,6 +355,7 @@ export class HttpThreadTransport implements ThreadTransport {
     resourcePath = '/api/v1/threads',
     private readonly protocolVersion: '1' | '2' = '1',
     workspaceName = currentWorkspaceName(),
+    private readonly accountMode?: boolean,
   ) {
     // Browser fetch requires its Window receiver, including direct file reads.
     this.fetcher = fetcher.bind(globalThis)
@@ -548,10 +551,10 @@ export class HttpThreadTransport implements ThreadTransport {
   async manageResource(operation:string,document:Record<string,unknown>){return this.managedResourceRequest(`/api/v1/managed-resources/operations/${encodeURIComponent(operation)}`,{method:'POST',body:JSON.stringify(document)})}
 
   private get requestCredentials(): RequestCredentials {
-    return isAccountAuthMode() ? 'include' : 'omit'
+    return (this.accountMode ?? isAccountAuthMode()) ? 'include' : 'omit'
   }
   private get csrfHeaders(): Record<string, string> {
-    return isAccountAuthMode() ? { 'X-Capstone-CSRF': '1' } : {}
+    return (this.accountMode ?? isAccountAuthMode()) ? { 'X-Capstone-CSRF': '1' } : {}
   }
 
   private async request(path: string, init: RequestInit = {}, maximumBytes=applicationCapacity('event_page_bytes'),capacityKey:CapacityKey='event_page_bytes',threadVersion=true): Promise<unknown> {
@@ -580,7 +583,7 @@ export class HttpThreadTransport implements ThreadTransport {
       if (!response.ok) throw new ThreadTransportError(response.status, `Thread 服务请求失败（${response.status}）。`)
       throw new ThreadTransportError(response.status, 'Thread 响应不是有效 JSON。')
     }
-    if (!response.ok) throw responseError(response.status, body)
+    if (!response.ok) throw responseError(response.status, body, this.accountMode)
     return body
   }
 
@@ -597,7 +600,7 @@ export class HttpThreadTransport implements ThreadTransport {
       const text = await response.text()
       let body: unknown
       try { body = JSON.parse(text) as unknown } catch { body = undefined }
-      throw responseError(response.status, body)
+      throw responseError(response.status, body, this.accountMode)
     }
     return response
   }
@@ -822,7 +825,7 @@ export class HttpThreadTransport implements ThreadTransport {
       const text = await response.text()
       let body: unknown
       try { body = JSON.parse(text) as unknown } catch { body = undefined }
-      throw responseError(response.status, body)
+      throw responseError(response.status, body, this.accountMode)
     }
     const disposition = response.headers.get('content-disposition') || ''
     const match = disposition.match(/filename="([^"]+)"/)
