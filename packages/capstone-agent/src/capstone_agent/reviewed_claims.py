@@ -6,6 +6,7 @@ application code supplies a run receipt and retrieves approved definitions.
 from __future__ import annotations
 
 from copy import deepcopy
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -143,7 +144,8 @@ def _valid_input(step, step_id):
         return False
 
 
-def review_claims(uploads, run, *, approved_claims, max_bytes, prior=None):
+def review_claims(uploads, run: dict, *, approved_claims: Callable[[dict], Iterable[Claim] | None],
+                  max_bytes: int, prior: dict | None = None):
     """Reauthorize and retrieve the exact claim specs for this method/run.
 
     A human-readable explanation cannot supply any result or verification flag.
@@ -153,19 +155,20 @@ def review_claims(uploads, run, *, approved_claims, max_bytes, prior=None):
     prior = deepcopy(prior)
     if not run.get('approval') or type(max_bytes) is not int or max_bytes <= 0:
         raise PermissionError('approved run and processing budget required')
-    specs = tuple(deepcopy(approved_claims(deepcopy(run)) or ()))
+    specs = deepcopy(tuple(approved_claims(deepcopy(run)) or ()))
     if not specs or len({c.claim_id for c in specs}) != len(specs):
         raise ValueError('missing or duplicate claim definitions')
     def reauthorize():
         if tuple(approved_claims(deepcopy(run)) or ()) != specs:
             raise PermissionError('claim approval changed')
 
-    same_scope = (isinstance(prior, dict) and prior.get('schema') == 'capstone-claim-review/1'
-                  and prior.get('thread_id') == run['thread_id']
-                  and prior.get('method_sha256') == run['method_sha256']
-                  and prior.get('approval') == run['approval']
-                  and isinstance(prior.get('claims'), dict))
-    previous = prior['claims'] if same_scope else {}
+    previous = {}
+    if (isinstance(prior, dict) and prior.get('schema') == 'capstone-claim-review/1'
+            and prior.get('thread_id') == run['thread_id']
+            and prior.get('method_sha256') == run['method_sha256']
+            and prior.get('approval') == run['approval']
+            and isinstance(prior.get('claims'), dict)):
+        previous = prior['claims']
     report = {}
     reused, checked = [], []
     for step_id in dict.fromkeys(c.step_id for c in specs):
