@@ -11,6 +11,8 @@ import type {
   VerifiedGatewayCallTrace,
 } from './types'
 
+const THREAD_VERSION = '2'
+
 function buildUrl(base: string | undefined, path: string): string {
   const trimmed = (base ?? '').replace(/\/+$/, '')
   return `${trimmed}${path}`
@@ -50,6 +52,7 @@ export class CapstoneCopilotClient {
         ...(workspace === 'enterprise' ? {} : {'Capstone-Workspace': encodeURIComponent(workspace)}),
         ...(isAccountAuthMode() ? {'X-Capstone-CSRF': '1'} : {}),
         ...Object.fromEntries(new Headers(init.headers).entries()),
+        ...(path.startsWith('/api/v1/threads/') ? {'capstone-thread-version': THREAD_VERSION} : {}),
       },
     })
   }
@@ -59,7 +62,7 @@ export class CapstoneCopilotClient {
     const fetcher: typeof fetch = (input, init) => configuredFetch(input, {
       ...init, headers: { ...this.config.headers, ...Object.fromEntries(new Headers(init?.headers).entries()) },
     })
-    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', '2')
+    return new HttpThreadTransport(this.config.apiBaseUrl ?? '', '', fetcher, '/api/v1/threads', THREAD_VERSION)
   }
 
   async readConversation(threadId: string, signal?: AbortSignal) {
@@ -199,16 +202,31 @@ export class CapstoneCopilotClient {
     status: 'applying' | 'applied' | 'dismissed',
     note?: string,
   ): Promise<CapstoneActionProposal> {
-    const response = await this.doFetch(
-      `/api/v1/threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
-      {
-        method: 'POST',
-        headers: mergeHeaders(this.config),
-        body: JSON.stringify(note ? { status, note } : { status }),
-      },
-    )
-    const body = await readJson<{ proposal: CapstoneActionProposal }>(response)
-    return body.proposal
+    let recoverable = true
+    try {
+      const response = await this.doFetch(
+        `/api/v1/threads/${encodeURIComponent(threadId)}/proposals/${encodeURIComponent(proposalId)}/resolve`,
+        {
+          method: 'POST',
+          headers: mergeHeaders(this.config),
+          body: JSON.stringify(note ? { status, note } : { status }),
+        },
+      )
+      recoverable = response.ok || response.status === 409 || response.status >= 500
+      const body = await readJson<{ proposal: CapstoneActionProposal }>(response)
+      if (body.proposal?.proposal_id !== proposalId || body.proposal.status !== status)
+        throw new Error('Proposal acknowledgment mismatch')
+      return body.proposal
+    } catch (failure) {
+      // The host may have committed before the response was lost. Read its
+      // decision once. Never retry the business action to discover its state.
+      if (!recoverable) throw failure
+      const page = await this.fetchProposals(threadId, {status:'all'}).catch(() => null)
+      const saved = page?.items.find(item => item.proposal_id === proposalId)
+      if (saved && (saved.status === (status === 'applying' ? 'applied' : status)))
+        return saved
+      throw failure
+    }
   }
 
   async sendTurn(

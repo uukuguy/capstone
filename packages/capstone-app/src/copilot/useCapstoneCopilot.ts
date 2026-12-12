@@ -235,27 +235,35 @@ export function useCapstoneCopilot(options: UseCapstoneCopilotOptions) {
       if (!threadId) {
         return
       }
-      if (resolvingRef.current.has(proposal.proposal_id)) return
-      resolvingRef.current.add(proposal.proposal_id)
       const currentEpoch = epochRef.current
+      const key = `${currentEpoch}:${proposal.proposal_id}`
+      if (resolvingRef.current.has(key)) return
+      resolvingRef.current.add(key)
       let updated: CapstoneActionProposal
       try {
         if (status === 'applied') {
           if (!onApplyProposal) throw new Error('No proposal handler is available')
           const reserved = await client.resolveProposal(threadId, proposal.proposal_id, 'applying', note)
           if (epochRef.current !== currentEpoch) return
-          if (reserved.proposal_id !== proposal.proposal_id || reserved.status !== 'applying')
+          if (reserved.proposal_id !== proposal.proposal_id)
             throw new Error('Proposal reservation mismatch')
-          setProposals((prev) => prev.map((item) => item.proposal_id === proposal.proposal_id ? reserved : item))
-          await onApplyProposal(reserved, `${threadId}:${proposal.proposal_id}`)
+          if (reserved.status === 'applied') {
+            updated = reserved
+          } else {
+            if (reserved.status !== 'applying') throw new Error('Proposal reservation mismatch')
+            setProposals((prev) => prev.map((item) => item.proposal_id === proposal.proposal_id ? reserved : item))
+            await onApplyProposal(reserved, `${threadId}:${proposal.proposal_id}`)
+            updated = await client.resolveProposal(threadId, proposal.proposal_id, status, note)
+          }
+        } else {
+          updated = await client.resolveProposal(threadId, proposal.proposal_id, status, note)
+          if (onDismissProposal && epochRef.current === currentEpoch) await onDismissProposal(updated)
         }
-        updated = await client.resolveProposal(threadId, proposal.proposal_id, status, note)
-        if (status === 'dismissed' && onDismissProposal) await onDismissProposal(updated)
       } catch (error) {
         if (epochRef.current === currentEpoch) setError(error instanceof Error ? error.message : String(error))
         return
       } finally {
-        resolvingRef.current.delete(proposal.proposal_id)
+        resolvingRef.current.delete(key)
       }
       if (epochRef.current !== currentEpoch) return
       setProposals((prev) =>

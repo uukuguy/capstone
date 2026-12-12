@@ -1,12 +1,11 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 11:21 CST. R2 经 PR #652 合入 d2f81c8f。R3 已完成本地代码检查，合入后重建 local-dev 复测。
+> Updated: 2026-12-12 11:31 CST. R3 已合入 af01c550，local-dev 真实网关回放与资源下载通过。R4 修复浏览器独立请求的版本头和提案确认回读。
 
-[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) · [评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md) · [部署](VERSION-CONTROL.md)
+[实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md) · [统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) · [部署](VERSION-CONTROL.md)
 
-- 真实模型会话 thr_9b9805b69d8ccd1fa8ce 通过工具执行、刷新恢复与文件摘要核验。
-- 网关会话 thr_d263aa2827bd35264163 取数成功，单条轨迹缺失实例身份。R3 已修复冻结绑定的读取，需创建新会话复测。禁止用当前连接回填历史身份。实际分类工具仅声明通用 data，不能保证全集完整。
-- [R3 后端接入](../guides/reviewed-retrieval.md)在内存和 PostgreSQL 验证了 14 项。R4 需取得授权脱敏样本与人工签认，旧技术记录只用于对照。
+- R4 候选实际组件恢复和选步通过，30 项 App 检查、147 项范围检查通过。合入后重建 local-dev，复测并更新来源。
+- 本次由系统自行核对两组历史资料。没有要求用户准备样本。缺口保持未知，技术对照不用于宣称人工节时。
 
 ## 12 月 11 日交付
 
