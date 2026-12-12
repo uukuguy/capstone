@@ -31,6 +31,14 @@ def test_current_turn_verified_guide_preserves_informational_answer() -> None:
     assert policy.admit(replace(request, authority_attempted=True)).mode == "limited"
     assert policy.admit(replace(request, guide_reads=(("contingency-analysis", "0" * 64),))).mode == "limited"
 
+    discovery = replace(request, observed_capabilities=("analysis.operation.list", "analysis.operation.describe"))
+    assert policy.admit(discovery).assurance == "guide_access_verified"
+    assert policy.admit(replace(discovery, failed_capabilities=("powerflow.ac",))).mode == "limited"
+    model_read = replace(discovery, authority_attempted=True, observed_capabilities=("model.dataset.query",))
+    assert policy.admit(model_read).assurance == "deterministic_information"
+    assert policy.admit(replace(discovery, result_refs=("result:sha256:" + "a" * 64,))).assurance == "lineage_verified"
+    assert policy.admit(replace(discovery, answer_output="result:sha256:" + "b" * 64)).mode == "limited"
+
 
 @pytest.mark.parametrize(
     "category",

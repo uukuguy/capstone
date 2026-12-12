@@ -1546,6 +1546,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
 | tool-failure-reason-20261211 | 51f1d4b4 | main | 工具失败原因与历史回放 | macOS 定向检查通过，浏览器回放本机旧记录并显示源端原因和请求号 | 在截取工具结果前提取诊断，旧目录搜索回执可恢复原有原因。[PR #647](https://github.com/uukuguy/capstone/pull/647) | shared-agent |
+| review-trust-20261212 | 795aef02 | main | 副驾、提案与取数复核 | macOS 4m06s 通过，真实副驾成果与恢复通过。轨迹实例待修复 | 共享 Thread 协议和提案事务，核对来源修订与结果结构。[PR #651](https://github.com/uukuguy/capstone/pull/651) | shared-agent |
 | failure-diagnostics-merge-20261208 | b011110a | main | 模型失败诊断与历史记录修复合入 dev | PR #634 定向 macOS 4m34s 通过，local-dev 历史会话重放通过 | 请求超时原因入终态，历史缓存先保留工具执行记录。[PR #634](https://github.com/uukuguy/capstone/pull/634) | shared-agent |
 | failure-diagnostics-deployment-20261208 | 7975e9ac | feature | 模型超时诊断与历史工具记录 | PR #634 定向 macOS 检查通过；local-dev 与 dky3 三泳道源码核对通过 | 保留请求超时原因，历史恢复优先保留工具记录。[环境台账](#环境台账) | shared-agent |
 | workspace-auth-cookie-isolation-20261206 | dc372e6a | main | 跨端口 Cookie 隔离、403 切号与空间持久化 | PR #620 macOS CI（4m10s）、local-dev 及 dky3 三泳道同上下文 Playwright 全通 | 可配置 `CAPSTONE_AUTH_SESSION_COOKIE_NAME`、403 显示当前登录账号与一键切号、切换空间持久化 `default_workspace`。 | workspace-user-auth |
@@ -1906,7 +1907,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| tool-failure-reason-20261211 | local-dev 部署来源 | dev | 工具结果截取前提取失败原因；历史目录搜索显示源端原因和请求号 | PR #647 合入，定向 macOS 和本地浏览器回放通过。 |
+| tool-failure-reason-20261211 | 历史部署 | dev | 工具结果截取前提取失败原因；历史目录搜索显示源端原因和请求号 | PR #647 合入，定向 macOS 和本地浏览器回放通过。 |
+| review-trust-20261212 | local-dev 部署来源 | dev | 副驾共享 Thread 协议与提案事务；取数验证与轨迹分页 | PR #651 合入。真实会话恢复通过，网关实例遗漏转 R3。 |
 | failure-diagnostics-merge-20261208 | dev 关键合入 | dev | 模型请求总时限进入失败摘要；历史回放优先保留工具记录 | PR #634 合入，定向 macOS 通过，历史接口回读两页九组工具事件。 |
 | failure-diagnostics-deployment-20261208 | local-dev 与 dky3 三泳道后端部署来源 | fix/native-failure-diagnostics | 保留模型请求总时限诊断；历史恢复优先保存工具记录 | 部署提交 7975e9ac 与 dev 合入提交 b011110a 的源码树相同；三条内网泳道回读通过。 |
 | workspace-auth-cookie-isolation-20261206 | 当前 dev、local-dev 与 dky3 三泳道来源 | dev | 隔离同主机多端口会话 Cookie；403 显示当前登录账号与切换账号按钮并保持切换工作空间 | PR #620 合入 `dc372e6a`；同上下文实测 `:5176`/`:5175`/`:5173` Cookie 零串号与登出重登空间恢复通过。 |
@@ -2231,6 +2233,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 651 | 副驾、提案与取数复核 | fix/review-trust-20261212 | dev | MERGED | 受检 524d346b，合入 795aef02。macOS 通过，本地已重建。 |
+| 650 | 设计与代码评审 | docs/capstone-review-20261212 | dev | MERGED | 合入 59fb1c3f。 |
 | 647 | 工具失败原因与历史回放 | fix/actionable-tool-failures | dev | MERGED | 合入 `51f1d4b4`（受检 `e1e91d4e`，macOS 定向步骤 1m19s）。真实旧目录搜索收据在浏览器中显示原始原因和请求号。 |
 | 620 | 跨端口 Cookie 隔离、403 一键切号与工作空间持久化 | feat/auth-cookie-and-workspace-persistence-20261206 | dev | MERGED | 合入 `dc372e6a`（受检 `b883ac5a`，macOS `shared-workspace-lanes` 4m10s 通过；24 项后端单测、Pyright 0 错误、金丝雀守卫 OK、前端 29 项单测与生产构建全通）。 |
 | 619 | 控制状态与全景对齐工作空间清理及 account 全量上线 | docs/account-rollout-20261206 | dev | MERGED | 合入 `e936bdbf`；同步 `5bbeb4cc` 与四环境验收状态。 |
@@ -2581,8 +2585,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| fix/review-trust-20261212 | R1 → dev | 外部应用可信执行，基线 59fb1c3f | 按[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)核对真实宿主、提案、取数与轨迹，定向 CI 后合入 | shared-agent |
-| docs/capstone-review-20261212 | 评审文档 → dev | [设计、实现与产品演进评审](../reviews/2026-12-12-capstone-design-code-and-strategy-review.md)，基线 `dd284370`，保留复现条件和未决问题 | 文档链接、软链接、doctor 和定向 CI 通过后合入并关闭分支。产品改动另行决策。 | shared-agent |
+| fix/review-admission-20261212 | R2 → dev | 专业答案准入，基线 795aef02 | 混合指南与发现回归通过，完成 macOS 定向检查 | shared-agent |
+| fix/review-replay-20261212 | R3 → dev | 冻结来源、签认回放与逐项复核，基线 795aef02 | 复测真实轨迹、版本化资源和增量对照，见[工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |
@@ -2811,7 +2815,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite `51f1d4b4` | API 就绪；API 与 Worker 同镜像 `af43d81c34fc`；历史工具失败浏览器回放通过 | App http://127.0.0.1:5174/；PR #647 合入后规范重建。 |
+| local-dev | 后端、Native 与 Vite `795aef02` | API 就绪，API 与 Worker 同镜像 `1488b9e8fa4c`，真实副驾文件与恢复通过 | App http://127.0.0.1:5174/，PR #651 合入后规范重建。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `7975e9ac` | 各泳道首页、健康与版本回读通过；API 与 Worker 同镜像；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-7975e9ac/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
