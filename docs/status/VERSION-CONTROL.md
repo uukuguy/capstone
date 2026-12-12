@@ -2249,6 +2249,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 2026-12-12　C4 设计经 PR #664 合入 `2e40a882`。feat/copilot-scenes → dev 经 PR #665 合入 `ec54c921` 并关闭。fix/copilot-action-recovery → dev 经 PR #666 合入 `271a135a` 并关闭。docs/copilot-scenes-receipt → dev 核对部署、文档与控制图。
 
+2026-12-12　PR #667 已合入 `bea9a429`。docs/copilot-handoff → dev 负责 C4 最终交接。核对恢复入口、版本和控制图，合入后关闭临时分支。
+
 2026-12-12　C2 `feat/copilot-host` → `dev` 经 PR #660 合入并关闭。`docs/copilot-host-receipt` → `dev` 基于 `5d791208` 记录组件验收、重建和控制图，核对文档门禁。
 
 2026-12-12　C1 `fix/thread-run-continuity` → `dev` 已通过 PR #658 合入并关闭。`docs/continuity-receipt` → `dev` 以 `4c7b2c52` 为基线，负责核对 local-dev 部署来源、组件使用边界和控制图。下一步核对文档门禁。
