@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous task context, three-tier execution (ordinary instructions, Goals, Missions), streamed enterprise resources, bounded diagnosis, governed gateway data access, and large grid views
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: R4 — real host and embedded panel verification. [Implementation record](../reviews/2026-12-12-capstone-review-implementation.md). R3 merged in af01c550.
+- Active work package: No open implementation branch for the [review improvements](../reviews/2026-12-12-capstone-review-implementation.md). Business adoption and measured analyst time remain separate from local technical verification.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
@@ -40,6 +40,8 @@
 - Native Thread workers use bounded process-local attempt slots over PostgreSQL leases; waiting unleased tasks cancel immediately while running cancellations preserve cleanup, fencing, and verified sibling files.
 
 ### Gateway Data Access, Tool Composition, and Grid Views
+
+- The [reviewed retrieval adapter](../guides/reviewed-retrieval.md) re-reads selected calls for an authorized Attempt. Its host application supplies approval and current grants. Scope and snapshot changes invalidate reuse. Versioned Thread resources support deterministic claim checks and change reports. Unknown coverage cannot certify a table.
 - Gateway discovery uses metadata summaries, on-demand exact schemas, catalog-admitted event provenance, paginated batch exports, host-call-bound response-loss projections, and runtime-consumed verified slice-view coverage with auto-catalog refresh and BM25F tool discovery.
 - Shared gateway state lives in PostgreSQL: `gateway_registry_pg.py` manages global default connections and first-access per-thread gateway locking (`thread_gateway.py`), while `gateway_map_pg.py` stores workspace/connection/instance-partitioned discovery maps across execution lanes.
 - The Data Map (`gateway_discovery_map.py`, `GatewayMap.tsx`) consumes provider-agnostic `gateway-directory-facts/1` (`provenance.directory_facts`) and on-open `gateway://directory-facts/v1` MCP resource bootstrap (preserving `epri-catalog` and `run_slice_view` `source_refs` compatibility), with multi-lens (`catalog`/`topology`/`session`/`ego`), shortest-path discovery, unit-grouped metrics, multi-receipt provenance, and bounded candidate sampling.

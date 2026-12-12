@@ -1,11 +1,11 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-12 11:31 CST. R3 已合入 af01c550，local-dev 真实网关回放与资源下载通过。R4 修复浏览器独立请求的版本头和提案确认回读。
+> Updated: 2026-12-12 CST. 评审改进 PR #651 至 #654 已合入。local-dev 运行 c096cd8e。其他部署未变。
 
 [实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md) · [统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) · [部署](VERSION-CONTROL.md)
 
-- R4 候选实际组件恢复和选步通过，30 项 App 检查、147 项范围检查通过。合入后重建 local-dev，复测并更新来源。
-- 本次由系统自行核对两组历史资料。没有要求用户准备样本。缺口保持未知，技术对照不用于宣称人工节时。
+- 真实会话交付、断流续读、组件选步、网关观察、严格拒绝及版本化资源回读均已核对。历史抽蓄缺口和负荷统计口径保留在记录中。
+- 外部应用实际落地使用[后端接口](../guides/reviewed-retrieval.md)。试点可从系统自行保存的实际复核操作统计用时，无需用户整理任务链。禁止由技术样本推断节时或人工签认。
 
 ## 12 月 11 日交付
 

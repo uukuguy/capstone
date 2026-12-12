@@ -1,4 +1,4 @@
-2026-12-12　[实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md)包括真实会话、版本化资源及两个专题的技术验证。
+2026-12-12　[实施与试点记录](../reviews/2026-12-12-capstone-review-implementation.md)包括真实会话、版本化资源及两个专题的技术验证。PR #651 至 #654 已合入。
 
 2026-12-12　[取数方法复用与结论核对](../guides/reviewed-retrieval.md)说明应用签认、授权、结果转存与失效规则。
 
