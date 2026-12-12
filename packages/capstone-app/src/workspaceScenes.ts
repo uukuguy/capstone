@@ -12,11 +12,23 @@ export type TaskScope = {
 export function taskScene(scope:TaskScope, work:WorkRecord|undefined, events:readonly EventEnvelope[],
   results:readonly ResultProjection[], locate:()=>Promise<boolean>, authorize:()=>boolean,
   appendDraft?:(text:string)=>void):CopilotScene {
-  const recent=events.filter(event=>event.visibility==='public' && event.threadId===scope.threadId
-    && event.runId===scope.runId && event.attemptId===scope.attemptId).slice(-10)
+  const visible=events.filter(event=>event.visibility==='public' && event.threadId===scope.threadId
+    && event.runId===scope.runId && event.attemptId===scope.attemptId)
+  const recent=visible.slice(-10)
+  const toolSteps=visible.flatMap(event=>{
+    const payload=event.payload
+    const native=event.eventType==='runtime_event'&&payload.native_type==='tool_execution_end'
+    if(!native&&event.eventType!=='tool_completed')return []
+    const name=native?payload.tool_name:payload.capability
+    const ok=native?(typeof payload.is_error==='boolean'?!payload.is_error:undefined):payload.ok
+    return [{seq:event.eventSeq,name:typeof name==='string'?name.slice(0,96):undefined,
+      status:ok===true?'ok':ok===false?'failed':'unknown'}]
+  })
+  const terminal=visible.reverse().find(event=>['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType))
   const key=JSON.stringify([scope.threadId,scope.runId,scope.attemptId])
-  const current={key,label:'任务 · '+(work?.goal.slice(0,60)||scope.attemptId),data:{
-    ...scope,workId:work?.workId,status:work?.status,goal:work?.goal.slice(0,600),
+  const current={key,label:'任务 · '+(work?.goal.slice(0,60)||scope.attemptId.slice(-8)),data:{
+    ...scope,workId:work?.workId,status:work?.status??terminal?.eventType,goal:work?.goal.slice(0,600),
+    recentTools:toolSteps.slice(-6),failedTools:toolSteps.filter(step=>step.status==='failed').slice(-3),
     blocked:work?.blockedReason?.slice(0,250),
     events:recent.map(event=>({seq:event.eventSeq,type:event.eventType,time:event.occurredAt})),
     results:results.filter(item=>belongsTo(item,scope)).slice(-5).map(item=>({
@@ -66,7 +78,7 @@ export function lineReferences(scope:TaskScope, context:ModelContextSnapshot, vi
       if(!line)continue
       const value=values.get(id)
       const key=JSON.stringify([scope.threadId,scope.runId,scope.attemptId,context.id,context.modelRevision,result.resultRef,id])
-      matches.push({key,label:[line.label,id,value===undefined?'':String(value)+' '+overlay?.unit].filter(Boolean).join(' · '),
+      matches.push({key,label:[line.label,id,value===undefined?'':Number(value.toFixed(3))+' '+overlay?.unit].filter(Boolean).join(' · '),
         data:{...scope,modelId:context.modelId,modelRevision:context.modelRevision,contextId:context.id,
           elementId:id,kind:line.kind,from:line.from_bus,to:line.to_bus,resultRef:result.resultRef,
           evidence:result.evidenceRefs.slice(0,3),metric:overlay?.metric,value,unit:overlay?.unit}})

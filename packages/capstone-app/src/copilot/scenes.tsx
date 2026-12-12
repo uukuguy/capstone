@@ -1,4 +1,5 @@
 import {createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode} from 'react'
+import {commandKey} from '../commandKey'
 import type {CopilotQuickAction} from './types'
 
 /** References include their owner and revision. Only host-admitted projections belong here. */
@@ -12,6 +13,8 @@ export interface CopilotAction {
   id: string
   label: string
   permission: string
+  /** Candidate choices appear on demand in the answer, outside the toolbar. */
+  candidate?: string
   /** All inputs come from the current host. Never dispatch model-supplied code. */
   input?: 'confirmed-draft'
   run: (requestId: string, draft?: string) => Promise<string> | string
@@ -60,18 +63,20 @@ export class CopilotScenes {
     }
   }
   async invoke(source: CopilotScene, id: string, draft?: string): Promise<CopilotReceipt> {
-    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-      byte => byte.toString(16).padStart(2, '0')).join('')
+    const requestId = commandKey()
     const base = {schema: 'capstone-copilot-receipt/1' as const, requestId, scene: source.id, action: id}
     const current = () => this.scenes.find(item => item.id === source.id && item.revision === source.revision)
     const unavailable: CopilotReceipt = {...base, status:'unavailable', message:'目标或权限已变化，请重新选择。'}
     try {
       const scene = current()
       const action = scene?.actions.find(item => item.id === id)
-      if (!scene || !action || !scene.authorize(action.permission)) return unavailable
+      const original = source.actions.find(item=>item.id===id)
+      if (!scene || !action || !original || original.candidate!==action.candidate ||
+        original.permission!==action.permission || original.input!==action.input ||
+        !scene.authorize('read') || !scene.authorize(action.permission)) return unavailable
       if (action.input && !draft?.trim()) return unavailable
       const message = await (action.input ? action.run(requestId,draft!.trim()) : action.run(requestId))
-      if (!current()?.authorize(action.permission)) return unavailable
+      if (!current()?.authorize('read') || !current()?.authorize(action.permission)) return unavailable
       return {...base, status:'applied', message}
     } catch {
       return {...base, status:'failed', message:'未能确认操作结果，请检查当前视图。'}

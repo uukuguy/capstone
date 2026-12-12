@@ -27,6 +27,23 @@ function setup(){
 }
 
 describe('workspace copilot',()=>{
+  it('restores only scoped thread identifiers and never persists quoted content',async()=>{
+    const {props,createSession,send}=hostFixture()
+    const dock={...props,open:true,clearQuote:vi.fn(),quote:'private quotation',sessionScope:'account1/thread1'}
+    const first=render(<WorkspaceCopilot {...dock}/>)
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'说明'}})
+    fireEvent.click(screen.getByText('发送'))
+    await waitFor(()=>expect(send).toHaveBeenCalledOnce())
+    first.unmount()
+    expect(sessionStorage.getItem('capstone.copilot.account1/thread1')).toBe('["thr_review"]')
+    const next=render(<WorkspaceCopilot {...dock}/>)
+    expect(await screen.findByText('查看完整会话')).toBeTruthy()
+    expect(createSession).toHaveBeenCalledOnce()
+    next.unmount()
+    render(<WorkspaceCopilot {...dock} sessionScope="account2/thread1"/>)
+    expect(screen.queryByText('查看完整会话')).toBeNull()
+    sessionStorage.clear()
+  })
   it('keeps a pinned object across selection changes and sends only the remaining references',async()=>{
     const {props,send}=hostFixture()
     const registry=new CopilotScenes()

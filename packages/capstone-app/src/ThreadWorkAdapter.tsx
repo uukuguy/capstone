@@ -1211,7 +1211,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const taskAttempt=selectedWork?.latestAttemptId||latestInstructionAttempt
   const taskRun=snapshot?.runId??professional?.run.runId
   const scope=taskAttempt&&taskRun?{threadId:currentId,attemptId:taskAttempt,runId:taskRun}:null
-  const authorized=()=>mounted.current&&!readOnlyViewer&&isWorkspaceActive(transport.workspaceName)&&store.state.connection==='live'
+  const authorized=()=>mounted.current&&!readOnlyViewer&&isWorkspaceActive(transport.workspaceName)
+    &&store.state.connection==='live'&&!store.state.resyncRequired
   const grid=useCopilotGrid(professional,taskAttempt,historicalModel?null:currentModelView,authorized,()=>{
     markManualView();setResourceView('model');setProductsOpen(true)
   })

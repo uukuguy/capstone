@@ -232,6 +232,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
       </button>}
       {reviewLoaded&&canReview&&transport&&<Suspense fallback={<span className="workspace-copilot-launch" role="status">正在唤起副驾…</span>}>
         <WorkspaceCopilot key={copilotScope} registry={registry} open={reviewOpen}
+          sessionScope={auth.user?.user_id?copilotScope:undefined}
           quote={quote} clearQuote={()=>setQuote('')} onClose={fold} transport={transport} config={reviewConfig} onCreated={refreshCatalog}
           onOpenSession={navigateSession}/>
       </Suspense>}

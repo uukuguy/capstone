@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from 'vitest'
 import {CopilotScenes, resolveScene, type CopilotScene} from './scenes'
+import {actionOffers,parseActionOffer} from './actionOffers'
 
 function moduleFor(id:string, revision='1'):CopilotScene {
   const refs = ['a','b'].map(key=>({key,label:key,data:{id,key}}))
@@ -9,6 +10,24 @@ function moduleFor(id:string, revision='1'):CopilotScene {
 }
 
 describe('host scene registration',()=>{
+  it('accepts only a submitted offer and refuses a candidate rebound to the same action id',async()=>{
+    const host=new CopilotScenes(),scene=moduleFor('grid')
+    scene.actions[0].candidate='line:1'
+    const remove=host.register(scene)
+    const [{token}]=actionOffers([{scene,reference:scene.current}])
+    const content='等待确认\n[[capstone:'+token+']]'
+    expect(parseActionOffer(content,[token])).toEqual({token,text:'等待确认'})
+    expect(parseActionOffer(content,[])).toBeNull()
+    expect(parseActionOffer(content+' extra',[token])).toBeNull()
+    expect(actionOffers([{scene}])).toEqual([])
+    remove()
+    const next=moduleFor('grid')
+    next.actions[0].candidate='line:2'
+    host.register(next)
+    expect(actionOffers([{scene:next,reference:next.current}])[0].token).not.toBe(token)
+    expect((await host.invoke(scene,'open')).status).toBe('unavailable')
+    expect(next.actions[0].run).not.toHaveBeenCalled()
+  })
   it('isolates independent registries and unregisters only the departing module',()=>{
     const host=new CopilotScenes(),other=new CopilotScenes()
     const notify=vi.fn(),unsubscribe=host.subscribe(notify)

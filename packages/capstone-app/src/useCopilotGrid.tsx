@@ -28,17 +28,25 @@ export function useCopilotGrid(snapshot:ThreadSnapshot|null|undefined,attemptId:
     actions.push({id:'open',permission:'navigate',label:'打开电气拓扑',run:async()=>{
       open();await confirm();return '已打开当前模型。'
     }})
-    if(chosen)actions.push({id:'highlight',permission:'navigate',label:'高亮线路',run:async()=>{
-      open();setFocus(chosen.key)
-      await confirm(String(chosen.data.elementId))
-      return '已高亮 '+chosen.label
-    }})
+    const highlight=async(item:typeof lines[number])=>{
+      open();setFocus(item.key)
+      await confirm(String(item.data.elementId))
+      return '已高亮 '+item.label
+    }
+    if(chosen)actions.push({id:'highlight',permission:'navigate',label:'高亮线路',run:()=>highlight(chosen)})
+    else lines.slice(0,48).forEach((item,index)=>actions.push({
+      id:'line-'+index,permission:'navigate',candidate:item.key,
+      label:'高亮 '+item.label,run:()=>highlight(item),
+    }))
     if(focused)actions.push({id:'restore',permission:'navigate',label:'恢复原图层',run:async()=>{
       setFocus('');open();await confirm();return '已恢复原图层。'
     }})
   }
   const scene=snapshot&&view?gridScene(snapshot.activeModelContext,view,lines,chosen?.key??'',actions,authorize):null
-  if(scene)scene.render=reference=><span title={reference.label}>{reference.label}</span>
+  if(scene)scene.render=reference=><span title={reference.label}>{reference.label}
+    {reference.data.matchedLines!==undefined&&<small>{!attemptId?'当前模型':lines.length?
+      lines.length+' 条候选线路，请指定编号或在拓扑中选择':'没有匹配当前版本的线路结果'}</small>}
+  </span>
   usePublishCopilotScene(scene)
   const picker=scene&&<div className="copilot-grid-picker">
     {lines.length?<label>任务结果线路<select aria-label="任务结果线路" value={chosen?.key??''}

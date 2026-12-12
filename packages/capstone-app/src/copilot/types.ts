@@ -75,6 +75,8 @@ export type CopilotEventDetail =
 export type CopilotHostListener = (event: CopilotHostEvent) => void | Promise<void>
 
 export interface CopilotMessage {
+  /** Only the host can attach this offer set to a live answer. Never replay from generated text. */
+  offeredActions?: readonly string[]
   id: string
   role: 'user' | 'assistant'
   content: string

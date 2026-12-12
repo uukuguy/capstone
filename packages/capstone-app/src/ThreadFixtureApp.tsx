@@ -416,7 +416,7 @@ export default function ThreadFixtureApp({ fixtureId, client, threadId: requeste
   const displayedResultProjection = focusedElementId ? focusedProjection : activeResultProjection
   const [copilotDraft,setCopilotDraft]=useState<{text:string;nonce:number}>()
   const copilotAttempt=selectedNetworkTask?.attemptId??snapshot?.currentAttempt?.attemptId??currentModelTaskId
-  const canAssist=()=>!!workspace&&!readOnly&&store.state.connection==='live'&&!store.state.resyncRequired
+  const canAssist=()=>!!workspace&&!readOnly&&!activity.paused&&store.state.connection==='live'&&!store.state.resyncRequired
   const grid=useCopilotGrid(workspace?snapshot:null,copilotAttempt,activeNetworkView,canAssist,()=>{
     setResourceView('model');setResourcePanelOpen(true)
   },focusedElementId)
