@@ -6,6 +6,85 @@ from capstone_agent.gateway_connections_http import register_gateway_connection_
 from test_thread_gateway import empty_service, message, publication
 
 
+@pytest.mark.parametrize('path,method,body', [
+    ('', 'get', None), ('/select', 'post', {'id': 'local'}),
+    ('/refresh', 'post', {}), ('/reload', 'post', {}),
+])
+def test_thread_gateway_without_native_executor_is_bounded_and_authorized(path, method, body):
+    service, thread = empty_service()
+    accesses = []
+    def authorize(request):
+        if request.headers.get('Authorization') != 'Bearer allowed':
+            raise HTTPException(403, 'not permitted')
+    def executor():
+        accesses.append('executor')
+        return None
+    app = FastAPI()
+    register_gateway_connection_routes(app, executor_provider=executor, authorize=authorize,
+        can_manage_registry=lambda _: True, thread_service=service)
+    url = '/api/v1/threads/' + thread + '/gateways' + path
+    with TestClient(app) as client:
+        request = getattr(client, method)
+        kwargs = {'json': body} if method == 'post' else {}
+        assert request(url, **kwargs).status_code == 403
+        assert accesses == []
+        response = request(url, headers={'Authorization': 'Bearer allowed'}, **kwargs)
+        assert response.status_code == 503
+        assert response.json()['detail']['code'] == 'gateway_connections_unavailable'
+        assert service.read_thread_gateway(thread) is None
+
+
+@pytest.mark.parametrize('path,method,body', [
+    ('', 'get', None), ('/select', 'post', {'id': 'local'}),
+    ('/refresh', 'post', {}), ('/reload', 'post', {}),
+])
+def test_thread_gateway_unexpected_executor_failure_is_sanitized(path, method, body):
+    service, thread = empty_service()
+    def executor():
+        raise RuntimeError('private gateway connection detail')
+    app = FastAPI()
+    register_gateway_connection_routes(app, executor_provider=executor, authorize=lambda _: None,
+        can_manage_registry=lambda _: True, thread_service=service)
+    url = '/api/v1/threads/' + thread + '/gateways' + path
+    with TestClient(app) as client:
+        kwargs = {'json': body} if method == 'post' else {}
+        response = getattr(client, method)(url, **kwargs)
+        assert response.status_code == 503
+        assert response.json()['detail']['code'] == 'gateway_connections_unavailable'
+        assert 'private gateway connection detail' not in response.text
+
+
+def test_host_gateway_unavailable_still_requires_operator_authorization():
+    from capstone_agent.host_api import create_host_app
+    from test_thread_http_api import _Ledger, WorkerRegistry
+    service, thread = empty_service()
+    app = create_host_app(_Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
+        allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'},
+        thread_open_access=False, thread_service=service, native_artifact_executor=None)
+    url = '/api/v1/threads/' + thread + '/gateways'
+    with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version':'2'}) as client:
+        assert client.get(url).status_code in (401, 403)
+        response = client.get(url, headers={'Authorization':'Bearer hosted-secret'})
+        assert response.status_code == 503
+        assert response.json()['detail']['code'] == 'gateway_connections_unavailable'
+
+
+def test_account_gateway_without_executor_returns_unavailable_after_login():
+    from test_user_auth_http import _make_account_app
+    app, _, _, _ = _make_account_app(bootstrap_secret='init-secret')
+    url = '/api/v1/threads/thr_auth_seed/gateways'
+    with TestClient(app) as client:
+        assert client.get(url).status_code == 401
+        response = client.post('/api/v1/auth/bootstrap', json={
+            'username':'admin', 'display_name':'Admin', 'password':'AdminPass123!',
+            'bootstrap_secret':'init-secret',
+        })
+        assert response.status_code == 201
+        response = client.get(url, headers={'Capstone-Thread-Version':'2'})
+        assert response.status_code == 503
+        assert response.json()['detail']['code'] == 'gateway_connections_unavailable'
+
+
 @pytest.mark.parametrize('stage,may_manage', [('local', True), ('cloud-development', False), ('user-trial', False)])
 def test_open_thread_selection_scopes_hosted_anonymous_default_changes(monkeypatch, stage, may_manage):
     from capstone_agent.host_api import create_host_app
