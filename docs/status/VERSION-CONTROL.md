@@ -1,3 +1,5 @@
+2026-12-13 [PR #693](https://github.com/uukuguy/capstone/pull/693) 合入 `dev` `305d870d`（macOS `app` 门禁 6m14s 通过），完成 SGAI 家族左栏品牌头对齐与浏览器页签标题 `<部署标签>` 更新。`local-dev`（`:5174`）及 `192.168.72.66` 三泳道（`dky3-dev :5176`、`dky3-canary :5175`、`dky3-stable :5173`）App 容器已渐进滚动更新至 `305d870d`（`linux/amd64` 镜像 `09aca5d1fbdc`/`d6a3b38e5027`/`938cb70d709b`），后端与 Native 保持未变的 `b318786b`；全端实测返回 `<title>智能体工作台 · <部署标签></title>`、`/health/ready` 200 与未登录 `/api/v1/workspaces` 401，回退备份 `runtime.env.bak-before-app-305d870d` 已保留。详见 `runs/dky3-305d870d/verification.txt`。
+
 2026-12-13 `local-dev` 与内网 `192.168.72.66` 三通道（`dky3-dev :5176`、`dky3-canary :5175`、`dky3-stable :5173`）已统一部署 `dev` 精确提交 `b318786b`（包含 PR #689 多轮会话渐进打开与 #690/#691 交接基线；`canary_compatibility_guard` 通过）。`local-dev`（API 与三 Worker 同镜像 `15612297b376`、`general-pi` `fa2c970cadaf`）及 `dky3-*` 三泳道（`linux/amd64` 后端同镜像 `b2468a13a2ea`、Native `307d234e5104`、App `b0f4b37e51dd`/`ae733dc06410`/`98d6a0356ecd`）均通过 `/health/ready`、`/api/v1/deployment-version`、未登录 `/api/v1/workspaces` 401 鉴权隔离、`dky3-profiles-3ad95e65.json`（`Qwen4-35B-A3B` 262144）及 `dky3-dev` 真实短任务产物回读（`thr_e51a26a57bcffb0aeb11`），保留 `capstone-dky3-store`（12 工作空间 / 89 会话）及 `runtime.env.bak-before-b318786b` 回退备份。详见 `runs/dky3-b318786b/verification.txt`。
 
 2026-12-06 跨端口会话 Cookie 隔离、无权限页面「切换账号」及工作空间跨登出持久化经 [PR #620](https://github.com/uukuguy/capstone/pull/620) 合入 dev `dc372e6a`（受检提交 `b883ac5a`，macOS `shared-workspace-lanes` 门禁 4m10s 通过；[PR #619](https://github.com/uukuguy/capstone/pull/619) 已先同步 `5bbeb4cc` 控制基线）。新增可配置 `CAPSTONE_AUTH_SESSION_COOKIE_NAME`（经 `compose.yaml` 与 `deploy/intranet/lane-compose.yaml` 透传），在同 IP 多端口部署中分别使用 `capstone_session_dky3_dev`（`dky3-dev :5176`）与 `capstone_session_dky3_store`（`dky3-canary :5175` / `dky3-stable :5173`）彻底消除登录态互相覆盖；在 403 无权访问页增加 `当前登录：<display_name>（<username>）` 与一键「切换账号」按钮；在 `WorkspaceSwitcher` 切换或创建未归档空间时同步调用 `PATCH /api/v1/auth/preferences` 写入 `default_workspace` 并在根路径 `/` 恢复，使登出重登录后自动回到原工作空间。全部四个环境已更新运行 `dc372e6a`：`local-dev`（镜像 `d2c4fec7eae6`）及同浏览器上下文 `dky3-dev :5176` + `dky3-canary :5175` + `dky3-stable :5173`（后端 `056d907b57f1`、App `0d90e6b01709`/`c729682a3b42`/`9cc5d9f2f2fe`，General Pi 沿用 `27c92fca`）全部通过跨端口 Cookie 隔离、无感接入、`403` 切号与登出重登工作空间保持端到端验证。
@@ -1543,6 +1545,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| sgai-rail-brand-title-20261213 | 305d870d | main | SGAI 品牌头对齐与部署页签标题 | macOS App 门禁通过；local-dev 与 dky3 三泳道 App 已更新 | 统一左栏品牌头尺寸与按钮样式，浏览器页签显示「智能体工作台 · <部署标签>」。[PR #693](https://github.com/uukuguy/capstone/pull/693) | shared-agent |
 | dky3-rollout-20261213 | b318786b | main | local-dev 与 dky3 三泳道对齐部署 | local-dev、dky3-dev/canary/stable 均就绪，dev 实测产物通过 | 对齐部署多轮会话渐进打开、演进交付基线与交接记录，保留共享库及回退备份。[交接](RESUME-NEXT-SESSION.md) | shared-agent |
 | thread-open | b32738c2 | main | 多轮会话优先显示最近消息 | macOS 通过，第二页挂起时可见首屏 | 复用快照，按游标补齐历史。目录、模型和调试状态独立加载。[实测](../reviews/2026-12-13-thread-open.md) | shared-agent |
 | evolution-scale | da2d86e1 | main | 账户故障隔离和双宿主回退 | macOS 通过，账户实页复核通过 | 会话网关缺少执行器时保留鉴权边界，旧版客户端恢复真实回执。[验证](../reviews/2026-12-12-evolution-scale.md) | shared-agent |
@@ -1922,7 +1925,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| dky3-rollout-20261213 | local-dev 与 dky3 三泳道部署来源 | dev | local-dev（:5174）与 dky3 三泳道（:5176/:5175/:5173）统一部署 b318786b；保留共享库、account 鉴权与 Qwen4 8016 配置 | 就绪、版本回读、401 鉴权隔离与 dky3-dev 真实产物哈希通过。 |
+| sgai-rail-brand-title-20261213 | local-dev 与 dky3 三泳道 App 来源 | dev | 对齐左栏品牌头排版、28×28 徽标与紧凑居中；浏览器页签标题显示部署标签 | PR #693 合入 305d870d；5174 与 dky3 三泳道 App 已更新并验证标题与 401 鉴权。 |
+| dky3-rollout-20261213 | 历史部署（后端/Native 在用） | dev | local-dev（:5174）与 dky3 三泳道（:5176/:5175/:5173）统一部署 b318786b；保留共享库、account 鉴权与 Qwen4 8016 配置 | 就绪、版本回读、401 鉴权隔离与 dky3-dev 真实产物哈希通过。 |
 | thread-open | 历史部署 | dev | 首屏只等最近一页历史；后台补齐历史和可选绑定 | PR #689 合入。 |
 | evolution-scale | 历史部署 | dev | 账户切换和网关不可用诊断；双宿主升级、回退和历史恢复 | PR #686、#687 合入。 |
 | evolution-second | 历史部署 | dev | 隔离失联检查失败，按依赖复核结论；副驾可从独立制品安装 | PR #682–#684 合入，开发门禁通过。 |
@@ -2902,9 +2906,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 后端、Native 与 Vite 构建来源 `b318786b` | API 与三个 Worker 同镜像 `15612297b376`、`general-pi` `fa2c970cadaf`。 | App http://127.0.0.1:5174/，部署验证见本机 `runs/dky3-b318786b/verification.txt`。 |
+| local-dev | App `305d870d`，后端与 Native `b318786b` | API 与三个 Worker 同镜像 `15612297b376`、`general-pi` `fa2c970cadaf`，Vite `305d870d`。 | App http://127.0.0.1:5174/，部署验证见本机 `runs/dky3-305d870d/verification.txt`。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | 三条泳道 App、API、Worker 和 Native 源码 `b318786b` | 各泳道首页、健康、版本回读与未登录 401 隔离通过；后端同镜像 `b2468a13a2ea`、Native `307d234e5104`；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；App `b0f4b37e51dd`/`ae733dc06410`/`98d6a0356ecd`；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-b318786b/verification.txt`。 |
+| dky3-dev | 三条泳道 App `305d870d`，后端与 Native `b318786b` | 各泳道首页标题（`智能体工作台 · dky3-*`）、健康、版本回读与未登录 401 隔离通过；后端同镜像 `b2468a13a2ea`、Native `307d234e5104`；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；App `09aca5d1fbdc`/`d6a3b38e5027`/`938cb70d709b`；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-305d870d/verification.txt`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
