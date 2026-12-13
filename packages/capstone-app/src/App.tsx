@@ -1,4 +1,5 @@
 import {lazy, Suspense, useEffect, useState} from 'react'
+import {formatWorkspaceTitle} from './appBuild'
 import type {CapstoneClient} from './api'
 import ThreadFixtureApp from './LazyThreadFixtureApp'
 import ThreadLiveEntry from './ThreadLiveEntry'
@@ -51,7 +52,7 @@ export default function App({ clientFactory }: Props) {
     }
   },[legacyEnterpriseEntry,defaultWorkspace])
   useEffect(()=>{if(enterpriseWorkspace&&!workspaceError&&!defaultWorkspace)rememberWorkspaceName(workspaceName)},[enterpriseWorkspace,workspaceError,defaultWorkspace,workspaceName])
-  useEffect(()=>{document.title=enterpriseWorkspace ? '智能体工作台' : '电网分析 · 智能体工作台'},[enterpriseWorkspace])
+  useEffect(()=>{document.title=formatWorkspaceTitle(__CAPSTONE_BUILD__,{prefix:enterpriseWorkspace?undefined:'电网分析',isProd:import.meta.env.PROD})},[enterpriseWorkspace])
   const fixtureRoute = params?.get('thread-fixture')
   if(workspaceError)return <main role="alert">{workspaceError}</main>
   if(legacyEnterpriseEntry)return <main role="status">正在打开工作空间…</main>

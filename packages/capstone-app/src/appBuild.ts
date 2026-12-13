@@ -7,6 +7,20 @@ export interface AppBuildIdentity {
   environment: AppEnvironment | null
 }
 
+export function deploymentLabel(build: Pick<AppBuildIdentity, 'environment'>, isProd = false): string | null {
+  if (!build.environment) return null
+  return build.environment === 'local-dev' && isProd ? 'user-local' : build.environment
+}
+
+export function formatWorkspaceTitle(
+  build: Pick<AppBuildIdentity, 'environment'>,
+  { prefix, isProd = false }: { prefix?: string; isProd?: boolean } = {},
+): string {
+  const base = prefix ? `${prefix} · 智能体工作台` : '智能体工作台'
+  const label = deploymentLabel(build, isProd)
+  return label ? `${base} · ${label}` : base
+}
+
 export function isAppBuildIdentity(value: unknown): value is AppBuildIdentity {
   if (!value || typeof value !== 'object') return false
   const build = value as Record<string, unknown>

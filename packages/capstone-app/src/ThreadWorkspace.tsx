@@ -155,7 +155,7 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
       {navigationOpen && <button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={closeNavigation} />}
       <aside id={navigationPanelId} className="workspace-navigation" hidden={!navigationOpen} aria-label="工作空间导航">
         <RailBrandHead
-          controls={navigationOpen ? <button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={closeNavigation}><X size={16} aria-hidden="true" /></button> : undefined}
+          controls={navigationOpen ? <button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={closeNavigation}><X size={15} aria-hidden="true" /></button> : undefined}
           status={<NetworkAccessLamp />}
         />
         <div className="workspace-rail-workspace"><span className="workspace-identity"><small>WORKSPACE</small><strong title={currentWorkspaceName()}>{currentWorkspaceName()}</strong></span></div>

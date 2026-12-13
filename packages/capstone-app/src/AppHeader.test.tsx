@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AppBrand, AppVersion, CompanionLaneSwitcher, FamilySystemLinks, PageHeader, RailBrandHead } from './AppHeader'
-import type { AppEnvironment } from './appBuild'
+import { deploymentLabel, formatWorkspaceTitle, type AppEnvironment } from './appBuild'
 import { readThreadAccess, resetThreadLaneInfo } from './threadAccess'
 
 afterEach(() => { cleanup(); resetThreadLaneInfo(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
@@ -135,4 +135,19 @@ it('renders only safe HTTP/HTTPS links in FamilySystemLinks', () => {
   expect(screen.getByRole('link', { name: 'AKG 知识图谱' }).getAttribute('href')).toBe('https://akg.example.com')
   expect(screen.getByRole('link', { name: 'Data Gateway' }).getAttribute('href')).toBe('http://127.0.0.1:8080/gateway')
   expect(screen.queryByRole('link', { name: '非法脚本' })).toBeNull()
+})
+
+it('formats browser tab titles with deployment labels and legacy prefixes', () => {
+  expect(deploymentLabel({ environment: 'local-dev' }, false)).toBe('local-dev')
+  expect(deploymentLabel({ environment: 'local-dev' }, true)).toBe('user-local')
+  expect(deploymentLabel({ environment: null }, false)).toBeNull()
+
+  expect(formatWorkspaceTitle({ environment: 'local-dev' }, { isProd: false })).toBe('智能体工作台 · local-dev')
+  expect(formatWorkspaceTitle({ environment: 'local-dev' }, { isProd: true })).toBe('智能体工作台 · user-local')
+  for (const env of ['dky3-dev', 'dky3-canary', 'dky3-stable', 'cloud-dev', 'cloud-demo'] as const) {
+    expect(formatWorkspaceTitle({ environment: env })).toBe(`智能体工作台 · ${env}`)
+  }
+  expect(formatWorkspaceTitle({ environment: null })).toBe('智能体工作台')
+  expect(formatWorkspaceTitle({ environment: 'dky3-stable' }, { prefix: '电网分析' })).toBe('电网分析 · 智能体工作台 · dky3-stable')
+  expect(formatWorkspaceTitle({ environment: null }, { prefix: '企业任务' })).toBe('企业任务 · 智能体工作台')
 })
