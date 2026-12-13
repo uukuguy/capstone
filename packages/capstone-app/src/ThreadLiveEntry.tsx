@@ -1,4 +1,5 @@
 import {applicationCapacity} from './applicationCapacity'
+import { formatWorkspaceTitle } from './appBuild'
 import { Activity, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ThreadFixtureApp from './LazyThreadFixtureApp'
 import { CapstoneThreadClient } from './threadClient'
@@ -222,7 +223,7 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
   useEffect(() => {
     if (recoveryOnly) return
     const previousTitle = document.title
-    document.title = '企业任务 · 智能体工作台'
+    document.title = formatWorkspaceTitle(__CAPSTONE_BUILD__, { prefix: '企业任务', isProd: import.meta.env.PROD })
     return () => { document.title = previousTitle }
   }, [recoveryOnly])
   const [token, setToken] = useState(readToken)

@@ -277,7 +277,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
       {open&&<button type="button" className="workspace-navigation-backdrop" aria-label="关闭会话导航遮罩" tabIndex={-1} onClick={close}/>}
       <aside id={panelId} className="workspace-navigation" hidden={!open} aria-label="工作空间导航">
         <RailBrandHead
-          controls={open ? (<><button type="button" className="workspace-rail-compact-toggle" aria-label={compact?'展开导航栏':'切换紧凑图标栏'} aria-pressed={compact} title={compact?'展开导航栏 (224px)':'切换紧凑图标栏 (56px)'} onClick={toggleCompact}>{compact?<PanelLeftOpen size={15} aria-hidden="true"/>:<PanelLeftClose size={15} aria-hidden="true"/>}</button><button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={16} aria-hidden="true"/></button></>) : undefined}
+          controls={open ? (<><button type="button" className="workspace-rail-compact-toggle" aria-label={compact?'展开导航栏':'切换紧凑图标栏'} aria-pressed={compact} title={compact?'展开导航栏 (224px)':'切换紧凑图标栏 (56px)'} onClick={toggleCompact}>{compact?<PanelLeftOpen size={15} aria-hidden="true"/>:<PanelLeftClose size={15} aria-hidden="true"/>}</button><button type="button" className="workspace-navigation-close" aria-label="收起会话导航" onClick={close}><X size={15} aria-hidden="true"/></button></>) : undefined}
           status={<NetworkAccessLamp/>}
         />
         <div className="workspace-rail-workspace"><WorkspaceSwitcher transport={transport} currentWorkspace={workspace} authUser={auth.user} apiOrigin={origin} onActiveWorkspaceChange={handleActiveWorkspaceChange}/></div>

@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { isLocalContextRead } from './src/dev/localContextAccess'
 import { localBuildIdentity } from './src/dev/localBuildIdentity'
-import type { AppEnvironment } from './src/appBuild'
+import { formatWorkspaceTitle, type AppEnvironment } from './src/appBuild'
 
 // Release archives carry a non-secret source receipt. Local development reads Git.
 function buildRevision() {
@@ -103,10 +103,14 @@ export default defineConfig(({ mode }) => {
       })
     },
   }
+  const identity = buildIdentity(env, mode === 'development')
   return {
-    define: { __CAPSTONE_BUILD__: JSON.stringify(buildIdentity(env, mode === 'development')) },
+    define: { __CAPSTONE_BUILD__: JSON.stringify(identity) },
     plugins: [react(), {
       name: 'capstone-local-build-identity',
+      transformIndexHtml(html) {
+        return html.replace(/<title>[^<]*<\/title>/, `<title>${formatWorkspaceTitle(identity, { isProd: mode === 'production' })}</title>`)
+      },
       configureServer(server) {
         server.middlewares.use('/__capstone-build', (_request, response) => {
           response.setHeader('Content-Type', 'application/json')

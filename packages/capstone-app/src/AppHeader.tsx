@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
-import { isAppBuildIdentity, type AppBuildIdentity } from './appBuild'
+import { deploymentLabel, isAppBuildIdentity, type AppBuildIdentity } from './appBuild'
 import { buildCompanionLaneUrl, getThreadLaneInfo, subscribeThreadLaneInfo } from './threadAccess'
 
 export function KeystoneMark({ size = 26, className = '' }: { size?: number; className?: string }) {
@@ -71,9 +71,7 @@ function isDeploymentVersion(value: unknown): value is DeploymentVersion {
 }
 
 export function AppVersion({ build, deployment }: { build: AppBuildIdentity; deployment?: DeploymentVersion }) {
-  const environment = build.environment === 'local-dev' && import.meta.env.PROD
-    ? 'user-local'
-    : build.environment ?? '环境未配置'
+  const environment = deploymentLabel(build, import.meta.env.PROD) ?? '环境未配置'
   const sourceRevision = build.repositoryRevision || build.revision
   const localDevFallback = environment === 'local-dev' && sourceRevision
     ? `${sourceRevision.slice(0, 8)}${build.dirty ? ' *' : ''}`

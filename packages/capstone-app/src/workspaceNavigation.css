@@ -90,14 +90,15 @@
   place-items: center;
   width: 26px;
   height: 26px;
+  flex: none;
   padding: 0;
-  border: 1px solid var(--sg-rail-border, rgba(255, 255, 255, 0.14));
-  border-radius: var(--sg-radius-sm, 6px);
+  border: 1px solid var(--sg-rail-border, rgba(255, 255, 255, 0.12));
+  border-radius: 7px;
   background: transparent;
-  color: var(--sg-rail-text, #d7e4e8);
+  color: var(--sg-rail-ink-muted, #93aab4);
   cursor: pointer;
 }
-.workspace-rail-compact-toggle:hover { background: var(--sg-rail-hover, #182c37); border-color: var(--sg-brand-pulse, #6ad7c3); }
+.workspace-rail-compact-toggle:hover { background: var(--sg-rail-bg-hover, #182c37); border-color: var(--sg-brand-pulse, #6ad7c3); color: var(--sg-rail-ink-strong, #f3f7f5); }
 .workspace-rail-compact-toggle:focus-visible { outline: 2px solid var(--sg-brand-pulse, #6ad7c3); outline-offset: 2px; }
 @media (min-width: 1101px) {
   .workspace-rail-compact-toggle { display: grid; }
@@ -109,13 +110,13 @@
   }
   .workspace-route-frame.is-navigation-compact .workspace-navigation-close { display: none; }
   .workspace-route-frame.is-navigation-compact .workspace-brand.rail-head {
-    margin: 0 -6px;
-    padding: 0 6px 12px;
+    margin: -12px -6px 0;
+    padding: 10px 6px 12px;
     width: calc(100% + 12px);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
   .workspace-route-frame.is-navigation-compact .rail-bar {
     justify-content: center;
@@ -129,6 +130,7 @@
   .workspace-route-frame.is-navigation-compact .rail-eyebrow,
   .workspace-route-frame.is-navigation-compact .workspace-brand .brand-name,
   .workspace-route-frame.is-navigation-compact .workspace-brand .brand-sub,
+  .workspace-route-frame.is-navigation-compact .workspace-brand .network-access-control,
   .workspace-route-frame.is-navigation-compact .workspace-brand .network-access-lamp,
   .workspace-route-frame.is-navigation-compact .workspace-rail-workspace,
   .workspace-route-frame.is-navigation-compact .workspace-switcher,
