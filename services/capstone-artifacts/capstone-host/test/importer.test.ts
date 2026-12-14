@@ -298,3 +298,95 @@ test('ensureArtifactInCatalog closes cached rooms before backfilling empty folde
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('importPptxIntoSlides preserves theme colors, layout chrome, ellipse geometry, table CSS, and version backfill rules', async () => {
+  const pptx = buildZip({
+    'ppt/theme/theme1.xml':
+      '<a:theme><a:themeElements><a:clrScheme name="Office">' +
+      '<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>' +
+      '<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>' +
+      '<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>' +
+      '<a:accent1><a:srgbClr val="4472C4"/></a:accent1></a:clrScheme></a:themeElements></a:theme>',
+    'ppt/presentation.xml':
+      '<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>',
+    'ppt/_rels/presentation.xml.rels':
+      '<Relationships><Relationship Id="rId2" Target="slides/slide1.xml"/></Relationships>',
+    'ppt/slideLayouts/slideLayout1.xml':
+      '<p:sldLayout><p:cSld><p:spTree>' +
+      '<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="3" name="Line"/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="928253"/><a:ext cx="12192000" cy="0"/></a:xfrm><a:ln w="9525"><a:solidFill><a:srgbClr val="2D6F6B"/></a:solidFill></a:ln></p:spPr></p:cxnSp>' +
+      '<p:pic><p:nvPicPr><p:cNvPr id="4" name="Logo"/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"><a:alphaModFix amt="10000"/></a:blip></p:blipFill><p:spPr><a:xfrm><a:off x="177800" y="111223"/><a:ext cx="719772" cy="707928"/></a:xfrm></p:spPr></p:pic>' +
+      '<p:sp><p:nvSpPr><p:cNvPr id="5" name="SldNum"/><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="11000000" y="6500000"/><a:ext cx="500000" cy="200000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>IGNORE_PH</a:t></a:r></p:txBody></p:sp>' +
+      '</p:spTree></p:cSld></p:sldLayout>',
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels':
+      '<Relationships><Relationship Id="rId2" Target="../media/LOGO1.GIF"/></Relationships>',
+    'ppt/media/LOGO1.GIF': PNG_1X1,
+    'ppt/slides/_rels/slide1.xml.rels':
+      '<Relationships><Relationship Id="rId1" Target="../slideLayouts/slideLayout1.xml"/></Relationships>',
+    'ppt/slides/slide1.xml':
+      '<p:sld><p:cSld><p:spTree>' +
+      // Title using defRPr only + outerShdw black that must NOT override bg1 white text
+      '<p:sp><p:spPr><a:xfrm><a:off x="609600" y="400000"/><a:ext cx="6000000" cy="700000"/></a:xfrm><a:solidFill><a:srgbClr val="008A80"/></a:solidFill></p:spPr>' +
+      '<p:txBody><a:bodyPr anchor="ctr" lIns="0" rIns="0" tIns="0" bIns="0"/><a:p><a:pPr algn="ctr"><a:spcAft><a:spcPts val="0"/></a:spcAft><a:defRPr sz="3400" b="1"><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst><a:outerShdw><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></a:defRPr></a:pPr><a:r><a:t>电网运行总结</a:t></a:r></a:p></p:txBody></p:sp>' +
+      // Ellipse badge with border + lumMod tint card background
+      '<p:sp><p:spPr><a:xfrm><a:off x="6096000" y="1500000"/><a:ext cx="647700" cy="647700"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val="bg1"><a:lumMod val="95000"/></a:schemeClr></a:solidFill><a:ln w="38100"><a:solidFill><a:srgbClr val="157666"/></a:solidFill></a:ln></p:spPr>' +
+      '<p:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="2800" b="1"><a:solidFill><a:srgbClr val="008A80"/></a:solidFill></a:rPr><a:t>一</a:t></a:r></a:p></p:txBody></p:sp>' +
+      // Table with custom cell fill + white header text, zero unsupported attributes
+      '<p:graphicFrame><a:xfrm><a:off x="731520" y="2500000"/><a:ext cx="10698480" cy="1200000"/></a:xfrm><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:pPr><a:defRPr sz="1400" b="1"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:defRPr></a:pPr><a:r><a:t>年份</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="064E41"/></a:solidFill></a:tcPr></a:tc></a:tr><a:tr><a:tc><a:txBody><a:p><a:r><a:t>2026</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>' +
+      '</p:spTree></p:cSld></p:sld>',
+  });
+
+  const dir = mkdtempSync(join(tmpdir(), 'oa-import-fidelity-'));
+  try {
+    // Seed a v1 deck with only agent/system revisions -> should be upgraded by v2 backfill
+    mkdirSync(join(dir, 'project/slides'), { recursive: true });
+    mkdirSync(join(dir, 'history'), { recursive: true });
+    writeFileSync(join(dir, 'project/deck.json'), JSON.stringify({ v: 5, order: ['s-01'] }));
+    writeFileSync(join(dir, 'project/slides/s-01.html'), '<section id="s-01"><p>old</p></section>');
+    writeFileSync(join(dir, 'history/index.json'), JSON.stringify({ format: 1, versions: [{ n: 1, author: { kind: 'system' } }, { n: 2, author: { kind: 'agent' } }] }));
+
+    const upgraded = await importProductIntoArtifact(dir, {
+      id: 'art_fid1',
+      type: 'slides',
+      title: '保真度测试',
+      fileName: 'fid.pptx',
+      contentBytes: pptx,
+      overwriteIfEmpty: true,
+    });
+    assert.equal(upgraded.imported, true);
+
+    const html = readFileSync(join(dir, 'project/slides/s-01.html'), 'utf8');
+    // Layout chrome rendered (divider line + opacity logo) & placeholder skipped
+    assert.match(html, /background:#2d6f6b/);
+    assert.match(html, /opacity:0\.1/);
+    assert.doesNotMatch(html, /IGNORE_PH/);
+    // defRPr font-size & white schemeClr preserved without outerShdw #000000 leak, no font-size on <span>
+    assert.match(html, /font-size:68px;line-height:1\.2;color:#ffffff;font-weight:700;text-align:center">电网运行总结<\/p>/);
+    assert.doesNotMatch(html, /<span[^>]*font-size/);
+    // Ellipse geometry + lumMod #f2f2f2 fill + border + center flex
+    assert.match(html, /background:#f2f2f2;border:6px solid #157666;border-radius:50%/);
+    assert.match(html, /display:flex;flex-direction:column;justify-content:center/);
+    // Compliant table styles
+    assert.match(html, /<table style="width:100%;font-size:28px;border:1px solid #d5ded8">/);
+    assert.doesNotMatch(html, /border-collapse/);
+    assert.match(html, /<th style="padding:10px 14px;background:#064e41;color:#ffffff;text-align:left;font-weight:700">年份<\/th>/);
+    const blobs = readdirSync(join(dir, '_blobs'));
+    assert.equal(blobs.length, 1);
+
+    // Person-edited v1 deck must never be overwritten by backfill
+    writeFileSync(join(dir, 'project/deck.json'), JSON.stringify({ v: 5, order: ['s-01'] }));
+    writeFileSync(join(dir, 'history/index.json'), JSON.stringify({ format: 1, versions: [{ n: 1, author: { kind: 'person' } }] }));
+    writeFileSync(join(dir, 'project/slides/s-01.html'), '<section id="s-01"><p>Manual Edit</p></section>');
+    const protectedRes = await importProductIntoArtifact(dir, {
+      id: 'art_fid1',
+      type: 'slides',
+      title: '保真度测试',
+      fileName: 'fid.pptx',
+      contentBytes: pptx,
+      overwriteIfEmpty: true,
+    });
+    assert.equal(protectedRes.imported, false);
+    assert.match(readFileSync(join(dir, 'project/slides/s-01.html'), 'utf8'), /Manual Edit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
