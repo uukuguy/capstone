@@ -1,11 +1,20 @@
 .dock-scenes {
   padding: 10px 12px;
   background: var(--sg-bg-subtle, #f3f5f1);
-  max-height: 30dvh;
-  overflow: auto;
+  max-height: 36dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
   border-bottom: 1px solid var(--sg-line, #d5ded8);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+
+.dock-scenes.is-collapsed {
+  padding: 6px 12px;
+  max-height: none;
+  overflow: visible;
+  gap: 6px;
 }
 
 .dock-context-bar {
@@ -13,6 +22,35 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+
+.dock-context-bar .sg-badge {
+  flex: none;
+}
+
+.dock-context-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sg-muted, #55665e);
+}
+
+.workspace-copilot .dock-context-toggle {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.dock-scene-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
 }
 
 .dock-scene-card {
@@ -21,7 +59,9 @@
   border: 1px solid var(--sg-line, #d5ded8);
   background: var(--sg-bg-surface, #ffffff);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 
 .dock-scene-drift {
@@ -117,6 +157,13 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+}
+
+.dock-reference button {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 8px;
 }
 
 .dock-reference strong {
