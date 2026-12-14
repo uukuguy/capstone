@@ -43,7 +43,11 @@ async function run(): Promise<void> {
 
   if (isolation.mode === 'pure-ip') {
     const contentServer = createServer(
-      createZeroCookieContentHandler(host.rooms, { appOrigin: isolation.appOrigin, allowInlinePageScript: true }),
+      createZeroCookieContentHandler(host.rooms, {
+        appOrigin: isolation.appOrigin,
+        allowedOrigins: isolation.allowedOrigins,
+        allowInlinePageScript: true,
+      }),
     );
     await new Promise<void>((resolve) => contentServer.listen(isolation.contentPort, nodeEnv.bind, resolve));
     console.log(`capstone-artifacts pure-ip zero-cookie content port listening on ${nodeEnv.bind}:${isolation.contentPort}`);

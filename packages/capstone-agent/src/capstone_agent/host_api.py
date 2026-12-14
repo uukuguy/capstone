@@ -299,6 +299,7 @@ def create_host_app(
             "/api/v1/auth/logout",
             "/api/v1/auth/bootstrap",
             "/api/v1/auth/seamless",
+            "/api/internal/artifacts/tool",
         } or (
             public_demo and request.url.path == "/api/v1/demo-credential"
         ):

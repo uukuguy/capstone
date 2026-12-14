@@ -219,3 +219,15 @@ def test_markdown_inline_images_and_internal_control_tool_auth_and_collision_gua
     )
     assert pub.status_code == 200
     assert pub.json()['revision']['revision'] == 1
+
+
+def test_capstone_workspace_header_accepted_alongside_x_capstone_workspace(tmp_path):
+    client, _ = _make_client(tmp_path, {('ws_alpha', 'usr_editor'): 'editor'})
+    headers = {'x-test-user': 'usr_editor', 'capstone-workspace': 'ws_alpha'}
+    res = client.post(
+        '/api/v1/threads/thr_ws/artifacts',
+        headers=headers,
+        json={'artifact_type': 'docs', 'title': '空间头测试', 'origin_channel': 'human'},
+    )
+    assert res.status_code == 201
+    assert res.json()['artifact']['workspace_id'] == 'ws_alpha'

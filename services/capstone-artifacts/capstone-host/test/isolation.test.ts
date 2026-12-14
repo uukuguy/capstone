@@ -145,3 +145,19 @@ test('all 9 artifact types are declared and embed bridge enforces origin, schema
     anchorLabel: 'section-2',
   });
 });
+
+test('multi-origin CAPSTONE_APP_ORIGIN splits primary appOrigin and emits space-separated frame-ancestors without commas', () => {
+  const iso = resolveIsolationMode({
+    CAPSTONE_APP_ORIGIN: 'http://127.0.0.1:5174, http://localhost:5174 , http://192.168.1.5:5174',
+  });
+  assert.equal(iso.mode, 'pure-ip');
+  assert.equal(iso.appOrigin, 'http://127.0.0.1:5174');
+  assert.deepEqual(iso.allowedOrigins, [
+    'http://127.0.0.1:5174',
+    'http://localhost:5174',
+    'http://192.168.1.5:5174',
+  ]);
+  const csp = buildZeroEgressCsp({ appOrigin: iso.appOrigin, allowedOrigins: iso.allowedOrigins });
+  assert.match(csp, /frame-ancestors 'self' http:\/\/127\.0\.0\.1:5174 http:\/\/localhost:5174 http:\/\/192\.168\.1\.5:5174/);
+  assert.doesNotMatch(csp, /,/);
+});
