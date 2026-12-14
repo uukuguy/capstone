@@ -6,7 +6,7 @@
 
 - **设计规范**：[capstone-artifacts 设计规范](../specs/2026-12-14-capstone-artifacts-design.md)
 - **M1 实施计划**：[capstone-artifacts M1 实施计划](2026-12-14-capstone-artifacts-m1.md)
-- **负责范围与目的地**：`capstone-artifacts` / `capstone-agent` / `capstone-app`；目标分支 `dev`；当前状态 **M1 已就绪待实施（分支 `feat/capstone-artifacts-m1`）**
+- **负责范围与目的地**：`capstone-artifacts` / `capstone-agent` / `capstone-app`；目标分支 `dev`；**M1 已合入 `dev`**（[PR #696](https://github.com/uukuguy/capstone/pull/696)，`f80d471c`，macOS `capstone-artifacts` 门禁 `Run 49242250854` 3m21s 通过，Docker `4900`/`4901` 隔离实测通过；`local-dev` 与 `dky3-*` 未部署变更）；当前激活 **M2 推进中（分支 `feat/capstone-artifacts-m2`）**
 
 | 里程碑 | 范围与重点 | 关闭所需证据 |
 |---|---|---|

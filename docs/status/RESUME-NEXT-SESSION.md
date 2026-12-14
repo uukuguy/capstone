@@ -1,100 +1,39 @@
-# Next-Session Handoff
+# Live Session Checkpoint
 
-> Updated: 2026-12-13 02:03 CST
+> Updated: 2026-12-14 16:25 CST. M1 merged into `dev` via PR #696; advancing into M2 on branch `feat/capstone-artifacts-m2`.
 
-## 一、当前状态
+## TL;DR
 
-- 三条演进主线的九个工作包已完成既定阶段交付。
-- 多轮会话打开性能第一轮优化已完成，仍需进一步降低首屏耗时。
-- 下一阶段优先继续会话性能优化，保持现有架构及产品交互约定。
+- **`capstone-artifacts` Design & M1 Plan** merged into `dev` at `fc0a96c4` (PR #695, macOS `docs` CI 56s passed).
+- **`capstone-artifacts` M1 Foundation & Isolation** merged into `dev` at `f80d471c` (PR #696, macOS `capstone-artifacts` CI `Run 49242250854` 3m21s passed, `verify_capstone_artifacts_m1.sh` and Docker `4900`/`4901` smoke verified).
+- **Deployments unchanged**: `local-dev` (`:5174`, backend/Native `b318786b`, App `305d870d`) and `192.168.72.66` (`dky3-dev :5176`, `dky3-canary :5175`, `dky3-stable :5173`) were not redeployed in M1.
+- **Active next step**: Implement M2 (`docs/superpowers/plans/2026-12-14-capstone-artifacts-m2.md`) in isolated worktree `.worktrees/capstone-artifacts-m2` (`feat/capstone-artifacts-m2`).
 
-## 二、版本与环境
+## Versions and Runtime
 
-| 项目 | 状态 |
+| Item | State |
 |---|---|
-| dev HEAD | `1b5908fd` |
-| local-dev | `b32738c2` |
-| API / Worker 镜像 | `beba826e9d40` |
-| 本地入口 | http://127.0.0.1:5174/ |
-| Git 工作区 | 干净，与 origin/dev 同步 |
-| 临时开发分支 | 已关闭 |
-| 云端及演示环境 | 未变更 |
+| `dev` / `origin/dev` HEAD | `f80d471c` (prior to M1 closeout control sync PR) |
+| `local-dev` (`http://127.0.0.1:5174/`) | Ready (`execution_lane: default`), backend/executor `b318786b`, App build `305d870d` (artifacts M1 not yet deployed) |
+| `192.168.72.66` (`dky3-dev :5176`, `dky3-canary :5175`, `dky3-stable :5173`) | App `305d870d`, backend/Native `b318786b`, rollback backups `runtime.env.bak-before-b318786b` and `runtime.env.bak-before-app-305d870d` kept |
+| Cloud and demo stages | Unchanged |
 
-## 三、本次交付
+## Delivered Since Last Handoff (`305d870d..f80d471c`)
 
-### 三条演进主线
+- `fc0a96c4` (PR #695): merged `docs/superpowers/specs/2026-12-14-capstone-artifacts-design.md`, `docs/superpowers/plans/2026-12-14-capstone-artifacts-m1.md`, and top-level registration in `2026-10-16-enterprise-unified-execution.md`.
+- `f80d471c` (PR #696): merged M1 (`services/capstone-artifacts/` vendored Apache-2.0 `open-artifacts` `@ 44d2bc7828b0dbbde7090afa3d6ab5f49dd596f8`, pure-IP zero-Cookie port `4901` isolation + strict CSP, contract-compliant `capstone-auth-plugin.mjs`, additive PG/SQLite `ArtifactStore`, HMAC ticket/HTTP routes, `ArtifactStudioWorkspace` coexistence tab, Compose + `canary_compatibility_guard` + focused `capstone-artifacts` CI).
 
-执行连续性、可复核结果、通用契约均已完成基础及深化阶段的既定工作包。
+## Next Steps (Immediate, Action-Level)
 
-- [基础验收记录](../reviews/2026-12-12-evolution-foundation.md)
-- [深化与规模验证](../reviews/2026-12-12-evolution-scale.md)
-- [统一实施清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
+1. Merge M1 closeout control sync PR (`docs/capstone-artifacts-m1-closeout-20261214`) into `dev`.
+2. Create isolated worktree `.worktrees/capstone-artifacts-m2` on `feat/capstone-artifacts-m2` and implement M2:
+   - All 9 artifact types enabled (`slides`, `design`, `design-system`, `whiteboard`, `sheets`, `data`, `docs`, `motion`, `page`) + typed `postMessage` embed bridge.
+   - `ArtifactCopilotScene.tsx` (`artifact-editor` scene with Single Focus Chip + Three Outcome Cards) and State B smart 3-column collapse (`< 1600px`).
+   - Deterministic semantic title extraction & multi-turn same-filename guard (`explicit_artifact_id`), HTML single-file `page` ingestion, `.md` intranet local image resolver & offline export inlining, `成果 -> 制品工坊` one-click conversion (`POST .../from-product`), `publish` / `revisions` / `export` / `dispatch-comments`, and `general-pi` `capstone-artifacts` skill.
+3. Advance after M2 into M3 (authoritative `reviewed-retrieval` & `pandapower`/`pypsa` read-only injection, Sources staleness badge, GB-scale bounded slices) and M4 (`local-dev` + `dky3-*` rollout & replacing legacy `成果` tab).
 
-长期吞吐、外部发行和业务签认仍保留各自的验收边界。
+## Invariants to Preserve
 
-### 会话打开性能
-
-PR #689 已合入，PR #690 已完成验证记录及项目状态同步。
-
-- 复用已验证的会话快照。
-- 首屏只等待最近一页历史。
-- 后台按游标补齐旧消息。
-- 六类可选后台请求独立加载。
-- 隔离切换会话后的迟到响应。
-
-216 项定向测试及 macOS CI 通过。
-
-[多轮会话打开验证记录](../reviews/2026-12-13-thread-open.md)
-
-## 四、尚未解决的问题
-
-高负载下实测结果如下。
-
-| 场景 | 首屏 | 完整恢复 |
-|---|---:|---:|
-| 正常打开 | 7.10 秒 | 30.54 秒 |
-| 六类后台请求持续挂起 | 7.70 秒 | 29.33 秒 |
-
-两个场景均恢复全部 8 条消息，顺序一致。
-
-已验证可选绑定不会阻塞首屏。绝对打开耗时仍偏高，尚未证实稳定的提速幅度。
-
-## 五、下一步工作
-
-继续第二轮会话打开性能优化。
-
-1. 分段测量协议协商、快照读取、历史查询、数据解析和 React 渲染耗时。
-2. 检查重复请求、重复状态投影及不必要的组件重渲染。
-3. 评估进一步缩小首屏历史读取量的可行性。
-4. 分别在正常负载和高负载下进行多次对照测试。
-5. 验证首屏可用性、完整恢复、消息顺序和会话切换隔离。
-
-优先检查以下文件。
-
-- `packages/capstone-app/src/ThreadLiveEntry.tsx`
-- `packages/capstone-app/src/threadProjectionStore.ts`
-- `packages/capstone-app/src/ThreadWorkAdapter.tsx`
-- `packages/capstone-app/src/threadHttpTransport.ts`
-
-## 六、需要保持的约定
-
-- 副驾打开与关闭状态在同一工作空间全局保持，切换主会话时不重置。
-- 副驾内容和引用按主会话隔离。
-- 单个可选子项加载失败或缓慢，不得阻塞会话打开。
-- 保留附件发送校验、权限校验及证据完整性。
-- 不使用固定等待时间判断历史是否恢复完整。
-- 不将单次性能测量作为稳定性能结论。
-
-## 七、恢复命令
-
-```bash
-git status -sb
-git log --oneline -5
-
-curl -fsS http://127.0.0.1:5174/health/ready
-curl -fsS http://127.0.0.1:5174/api/v1/deployment-version
-
-ls -lh runs/thread-open/
-```
-
-本地性能测试脚本及请求时间线保存在 `runs/thread-open/`，属于忽略的本地验证资料。
+- Keep legacy `成果` tab (`ThreadProductsWorkspace.tsx`) 100% functional alongside `制品工坊` until M4 acceptance.
+- Keep `3th-party/open-artifacts/` untouched; never modify sibling repositories (`capstone-supervision`, `data-gateway`).
+- Never pass `allow-same-origin` on untrusted artifact `<iframe sandbox>` in pure-IP mode or mint/leak secrets into browser logs.
