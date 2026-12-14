@@ -211,4 +211,101 @@ describe('ArtifactStudioWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开主会话' }))
     expect(shell?.className).not.toContain('is-artifacts-copilot-focus')
   })
+
+  it('shows staleness badge in header and opens ArtifactSourcesDrawer with rebind support', async () => {
+    const listSources = vi.fn(async () => ({
+      schema: 'capstone-artifact-sources/1',
+      artifact_id: 'art_src_1',
+      edit_layer_trust: 'human_or_copilot_edited' as const,
+      has_stale_sources: true,
+      stale_count: 1,
+      sources: [
+        {
+          source_id: 'src_1',
+          kind: 'grid_authority' as const,
+          trust: 'verified' as const,
+          editable: false as const,
+          immutable_fingerprint: 'aabbccddeeff001122334455',
+          display_label: 'IEEE39 基态潮流',
+          model_id: 'ieee39',
+          model_revision: 'rev_1',
+          result_id: 'res_1',
+          evidence_refs: ['ev_1'],
+          freshness: 'stale' as const,
+          stale_reason: '电网模型修订已更新',
+          latest_ref: 'rev_2',
+        },
+      ],
+    }))
+    const rebindSource = vi.fn(async () => ({
+      artifact: {
+        artifact_id: 'art_src_1',
+        workspace_id: 'enterprise',
+        thread_id: 'thr_src',
+        folder_id: null,
+        artifact_type: 'page' as const,
+        title: '专题报告',
+        source_file_name: 'report.html',
+        origin_channel: 'human' as const,
+        lifecycle_state: 'draft' as const,
+        pinned: false,
+        working_revision: 2,
+        latest_published_rev: 0,
+        pending_comment_count: 0,
+        updated_at: '2026-12-14T09:00:00Z',
+      },
+      source: {
+        source_id: 'src_2',
+        kind: 'grid_authority' as const,
+        trust: 'verified' as const,
+        editable: false as const,
+        immutable_fingerprint: 'ffeeddccbbaa',
+        display_label: 'IEEE39 基态潮流',
+        model_id: 'ieee39',
+        model_revision: 'rev_2',
+        result_id: 'res_1',
+        freshness: 'current' as const,
+      },
+    }))
+    const client: ArtifactStudioClient = {
+      listArtifacts: vi.fn(async () => [
+        {
+          artifact_id: 'art_src_1',
+          workspace_id: 'enterprise',
+          thread_id: 'thr_src',
+          folder_id: null,
+          artifact_type: 'page' as const,
+          title: '专题报告',
+          source_file_name: 'report.html',
+          origin_channel: 'human' as const,
+          lifecycle_state: 'draft' as const,
+          pinned: false,
+          working_revision: 1,
+          latest_published_rev: 0,
+          pending_comment_count: 0,
+          updated_at: '2026-12-14T08:00:00Z',
+        },
+      ]),
+      listFolders: vi.fn(async () => []),
+      createArtifact: vi.fn(),
+      issueSessionToken: vi.fn(async () => ({
+        artifact_id: 'art_src_1',
+        role: 'editor' as const,
+        token: 'tok',
+        embed_url: '/artifacts-ui/a/art_src_1?embed=capstone&ask=0',
+        expires_in_seconds: 600,
+      })),
+      listSources,
+      rebindSource,
+    }
+
+    render(<ArtifactStudioWorkspace client={client} workspaceId="enterprise" threadId="thr_src" active />)
+    const sourcesBtn = await screen.findByRole('button', { name: /数据来源 \(1\)/ })
+    expect(sourcesBtn.textContent).toContain('上游数据已更新')
+
+    fireEvent.click(sourcesBtn)
+    expect(await screen.findByRole('complementary', { name: '制品权威数据来源' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /重绑最新数据/ }))
+    await waitFor(() => expect(rebindSource).toHaveBeenCalledTimes(1))
+  })
 })

@@ -80,6 +80,61 @@ export interface CommentDispatchReceipt {
   draft_prompt: string
 }
 
+export interface ArtifactBoundedSlice {
+  total_bytes?: number
+  slice_bytes?: number
+  total_rows?: number
+  slice_rows?: number
+  truncated?: boolean
+  pointer_only?: boolean
+  columns?: string[]
+  summary?: unknown
+}
+
+export interface ArtifactVerifiedSource {
+  source_id: string
+  kind: 'reviewed_retrieval' | 'grid_authority' | 'enterprise_resource' | 'product_ref'
+  trust: 'verified'
+  editable: false
+  immutable_fingerprint: string
+  display_label: string
+  model_id?: string
+  model_revision?: string
+  result_id?: string
+  evidence_refs?: string[]
+  resource_id?: string | null
+  version?: string | number | null
+  digest?: string | null
+  product_id?: string | null
+  bounded_slice?: ArtifactBoundedSlice
+  freshness?: 'current' | 'stale' | 'unknown'
+  stale_reason?: string
+  latest_ref?: string
+  supersedes_source_id?: string
+  previous_fingerprint?: string
+  captured_at?: string
+}
+
+export interface ArtifactSourcesReport {
+  schema: string
+  artifact_id: string
+  edit_layer_trust: 'human_or_copilot_edited'
+  has_stale_sources: boolean
+  stale_count: number
+  sources: ArtifactVerifiedSource[]
+}
+
+export interface InjectSourcePayload {
+  kind: 'reviewed_retrieval' | 'grid_authority' | 'enterprise_resource' | 'product_ref'
+  source: Record<string, unknown>
+}
+
+export interface RebindSourcePayload {
+  previous_source_id: string
+  kind: 'reviewed_retrieval' | 'grid_authority' | 'enterprise_resource' | 'product_ref'
+  source: Record<string, unknown>
+}
+
 export interface ArtifactStudioClient {
   listArtifacts: (threadId: string, signal?: AbortSignal) => Promise<InteractiveArtifactRecord[]>
   listFolders: (workspaceId: string, signal?: AbortSignal) => Promise<ArtifactFolderRecord[]>
@@ -126,6 +181,9 @@ export interface ArtifactStudioClient {
   createFolder?: (workspaceId: string, input: { name: string; parent_folder_id?: string | null; pinned?: boolean }) => Promise<ArtifactFolderRecord>
   updateFolder?: (workspaceId: string, folderId: string, input: { name?: string; parent_folder_id?: string | null; pinned?: boolean }) => Promise<ArtifactFolderRecord>
   deleteFolder?: (workspaceId: string, folderId: string) => Promise<void>
+  listSources?: (threadId: string, artifactId: string, signal?: AbortSignal) => Promise<ArtifactSourcesReport>
+  injectSource?: (threadId: string, artifactId: string, payload: InjectSourcePayload) => Promise<{ artifact: InteractiveArtifactRecord; source: ArtifactVerifiedSource }>
+  rebindSource?: (threadId: string, artifactId: string, payload: RebindSourcePayload) => Promise<{ artifact: InteractiveArtifactRecord; source: ArtifactVerifiedSource }>
 }
 
 export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'enterprise'): ArtifactStudioClient {
@@ -254,6 +312,35 @@ export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'e
         credentials: 'include',
       })
       if (!res.ok) throw new Error(`deleteFolder failed: ${res.status}`)
+    },
+    async listSources(threadId, artifactId, signal) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/sources`, {
+        headers: headers(),
+        signal,
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`listSources failed: ${res.status}`)
+      return await res.json() as ArtifactSourcesReport
+    },
+    async injectSource(threadId, artifactId, payload) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/sources/inject`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`injectSource failed: ${res.status}`)
+      return await res.json() as { artifact: InteractiveArtifactRecord; source: ArtifactVerifiedSource }
+    },
+    async rebindSource(threadId, artifactId, payload) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/sources/rebind`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`rebindSource failed: ${res.status}`)
+      return await res.json() as { artifact: InteractiveArtifactRecord; source: ArtifactVerifiedSource }
     },
   }
 }

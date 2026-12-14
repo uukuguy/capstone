@@ -109,7 +109,11 @@ export function ArtifactCopilotOutcomeCard({
   )
 }
 
-function toCopilotReference(artifact: InteractiveArtifactRecord, anchorLabel?: string): CopilotReference {
+function toCopilotReference(
+  artifact: InteractiveArtifactRecord,
+  anchorLabel?: string,
+  sourceSummary?: { hasStaleSources?: boolean; verifiedSourceCount?: number },
+): CopilotReference {
   const versionText = artifact.latest_published_rev > 0 ? `v${artifact.latest_published_rev}` : `草稿 rev ${artifact.working_revision}`
   return {
     key: artifact.artifact_id,
@@ -123,6 +127,8 @@ function toCopilotReference(artifact: InteractiveArtifactRecord, anchorLabel?: s
       lifecycle_state: artifact.lifecycle_state,
       ...(artifact.source_file_name ? { source_file_name: artifact.source_file_name } : {}),
       ...(anchorLabel ? { active_anchor: anchorLabel } : {}),
+      ...(sourceSummary?.verifiedSourceCount !== undefined ? { verified_source_count: sourceSummary.verifiedSourceCount } : {}),
+      ...(sourceSummary?.hasStaleSources !== undefined ? { has_stale_sources: sourceSummary.hasStaleSources } : {}),
     },
   }
 }
@@ -133,6 +139,8 @@ export function useArtifactCopilotScene({
   selected,
   role,
   anchorLabel,
+  hasStaleSources,
+  verifiedSourceCount,
   onSelectArtifact,
   onCreateArtifact,
   onPublishSelected,
@@ -143,6 +151,8 @@ export function useArtifactCopilotScene({
   selected: InteractiveArtifactRecord | null
   role: 'owner' | 'editor' | 'viewer'
   anchorLabel?: string
+  hasStaleSources?: boolean
+  verifiedSourceCount?: number
   onSelectArtifact: (artifact: InteractiveArtifactRecord) => void
   onCreateArtifact: (type: ArtifactType) => Promise<InteractiveArtifactRecord>
   onPublishSelected: () => Promise<number | void>
@@ -153,14 +163,15 @@ export function useArtifactCopilotScene({
   const scene = useMemo<CopilotScene | null>(() => {
     if (!active || !selected) return null
     const canWrite = role !== 'viewer' && selected.lifecycle_state !== 'locked' && selected.lifecycle_state !== 'trashed'
-    const current = toCopilotReference(selected, anchorLabel)
+    const summary = { hasStaleSources, verifiedSourceCount }
+    const current = toCopilotReference(selected, anchorLabel, summary)
     return {
       id: 'artifact-editor',
-      revision: `${selected.artifact_id}:${selected.working_revision}:${selected.latest_published_rev}:${selected.lifecycle_state}:${anchorLabel || ''}:${role}`,
+      revision: `${selected.artifact_id}:${selected.working_revision}:${selected.latest_published_rev}:${selected.lifecycle_state}:${anchorLabel || ''}:${role}:${String(hasStaleSources)}:${verifiedSourceCount ?? 0}`,
       current,
       resolve: key => {
         const match = artifacts.find(item => item.artifact_id === key)
-        return match ? toCopilotReference(match, key === selected.artifact_id ? anchorLabel : undefined) : undefined
+        return match ? toCopilotReference(match, key === selected.artifact_id ? anchorLabel : undefined, key === selected.artifact_id ? summary : undefined) : undefined
       },
       suggestions: [
         { id: 'polish-layout', label: '优化排版与结构', prompt: `请围绕当前聚焦制品《${selected.title}》优化排版、层级与重点摘要。` },
@@ -243,6 +254,8 @@ export function useArtifactCopilotScene({
     selected?.title,
     selected?.artifact_type,
     anchorLabel,
+    hasStaleSources,
+    verifiedSourceCount,
     role,
     artifactsKey,
   ])

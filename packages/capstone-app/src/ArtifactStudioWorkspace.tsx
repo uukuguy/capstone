@@ -1,11 +1,13 @@
 import { useContext, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Check, History, Plus, RotateCcw, Send, Sparkles } from 'lucide-react'
+import { ArrowDownToLine, Check, Database, History, Plus, RotateCcw, Send, Sparkles } from 'lucide-react'
 import { ArtifactDirectoryView } from './ArtifactDirectoryView'
 import { ARTIFACT_TYPE_LABELS, useArtifactCopilotScene } from './ArtifactCopilotScene'
+import { ArtifactSourcesDrawer } from './ArtifactSourcesDrawer'
 import type {
   ArtifactFolderRecord,
   ArtifactRevisionRecord,
   ArtifactSessionToken,
+  ArtifactSourcesReport,
   ArtifactStudioClient,
   ArtifactType,
   InteractiveArtifactRecord,
@@ -52,6 +54,8 @@ export default function ArtifactStudioWorkspace({
   const [session, setSession] = useState<ArtifactSessionToken | null>(null)
   const [revisions, setRevisions] = useState<ArtifactRevisionRecord[]>([])
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [sourcesReport, setSourcesReport] = useState<ArtifactSourcesReport | null>(null)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   const [newType, setNewType] = useState<ArtifactType>('page')
   const [activeAnchor, setActiveAnchor] = useState<string | undefined>(undefined)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
@@ -79,6 +83,8 @@ export default function ArtifactStudioWorkspace({
     setSession(null)
     setRevisions([])
     setHistoryOpen(false)
+    setSourcesReport(null)
+    setSourcesOpen(false)
     setActiveAnchor(undefined)
     setError(null)
     if (!active || !threadId || threadId === 'new') return
@@ -112,6 +118,18 @@ export default function ArtifactStudioWorkspace({
     void client.issueSessionToken(threadId, selected.artifact_id, controller.signal)
       .then(tok => { if (!controller.signal.aborted) setSession(tok) })
       .catch(() => { if (!controller.signal.aborted) setSession(null) })
+    return () => controller.abort()
+  }, [active, client, selected?.artifact_id, selected?.working_revision, threadId])
+
+  useEffect(() => {
+    if (!active || !selected || !client.listSources) {
+      setSourcesReport(null)
+      return
+    }
+    const controller = new AbortController()
+    void client.listSources(threadId, selected.artifact_id, controller.signal)
+      .then(report => { if (!controller.signal.aborted) setSourcesReport(report) })
+      .catch(() => { if (!controller.signal.aborted) setSourcesReport(null) })
     return () => controller.abort()
   }, [active, client, selected?.artifact_id, selected?.working_revision, threadId])
 
@@ -168,6 +186,8 @@ export default function ArtifactStudioWorkspace({
     selected,
     role,
     anchorLabel: activeAnchor,
+    hasStaleSources: sourcesReport?.has_stale_sources,
+    verifiedSourceCount: sourcesReport?.sources.length,
     onSelectArtifact: setSelected,
     onCreateArtifact: handleCreateArtifact,
     onPublishSelected: handlePublishSelected,
@@ -211,6 +231,20 @@ export default function ArtifactStudioWorkspace({
           {selected && !readOnly && client.publishArtifact && (
             <button type="button" className="wb-btn" onClick={() => void handlePublishSelected()}>
               <Check size={13} aria-hidden="true" /> 保存发布
+            </button>
+          )}
+          {selected && client.listSources && (
+            <button
+              type="button"
+              className="wb-btn"
+              aria-expanded={sourcesOpen}
+              onClick={() => setSourcesOpen(open => !open)}
+            >
+              <Database size={13} aria-hidden="true" /> 数据来源
+              {sourcesReport ? ` (${sourcesReport.sources.length})` : ''}
+              {sourcesReport?.has_stale_sources && (
+                <span className="sg-badge sg-badge--gap">上游数据已更新</span>
+              )}
             </button>
           )}
           {selected && client.listRevisions && (
@@ -325,6 +359,28 @@ export default function ArtifactStudioWorkspace({
           await refreshPool()
         } : undefined}
       />
+
+      {sourcesOpen && selected && sourcesReport && (
+        <ArtifactSourcesDrawer
+          report={sourcesReport}
+          artifactTitle={selected.title}
+          readOnly={readOnly}
+          onRebind={client.rebindSource ? async src => {
+            await client.rebindSource!(threadId, selected.artifact_id, {
+              previous_source_id: src.source_id,
+              kind: src.kind,
+              source: {
+                ...(src.model_id ? { schema: 'capstone-result-projection/1.0', model_id: src.model_id, model_revision: src.latest_ref || src.model_revision, result_id: src.result_id, evidence_refs: src.evidence_refs || [] } : {}),
+                ...(src.resource_id ? { resource_id: src.resource_id, version: src.latest_ref || src.version, digest: src.digest, display_label: src.display_label } : {}),
+              },
+            })
+            await refreshPool(selected.artifact_id)
+            if (client.listSources) setSourcesReport(await client.listSources(threadId, selected.artifact_id))
+            setStatusMessage(`已重绑来源「${src.display_label}」`)
+          } : undefined}
+          onEscalateRecalculate={onSendToMainThread}
+        />
+      )}
 
       {historyOpen && selected && (
         <aside className="wb-card" aria-label="制品发布版本历史">
