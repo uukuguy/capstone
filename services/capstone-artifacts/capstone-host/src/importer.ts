@@ -167,28 +167,44 @@ function resolveRelTarget(relsDir: string, target: string): string {
   return normalizeZipPath(posix.join(relsDir, target));
 }
 
-type ZipReadersMap = Map<string, () => Buffer>;
-
-function indexZipEntries(bytes: Uint8Array): { map: ZipReadersMap } {
-  const rawMap = readZip(bytes, MAX_ZIP_ENTRY_BYTES);
-  const map: ZipReadersMap = new Map();
-  for (const [name, reader] of rawMap.entries()) {
-    map.set(normalizeZipPath(name), reader);
-  }
-  return { map };
+interface ZipReadersIndex {
+  exact: Map<string, () => Buffer>;
+  lower: Map<string, () => Buffer>;
 }
 
-function readZipEntryBytes(_bytes: Uint8Array, map: ZipReadersMap, path: string): Uint8Array | null {
-  const reader = map.get(normalizeZipPath(path));
+function indexZipEntries(bytes: Uint8Array): { map: ZipReadersIndex } {
+  const rawMap = readZip(bytes, MAX_ZIP_ENTRY_BYTES);
+  const exact = new Map<string, () => Buffer>();
+  const lower = new Map<string, () => Buffer>();
+  for (const [name, reader] of rawMap.entries()) {
+    const norm = normalizeZipPath(name);
+    exact.set(norm, reader);
+    lower.set(norm.toLowerCase(), reader);
+  }
+  return { map: { exact, lower } };
+}
+
+function hasZipEntry(map: ZipReadersIndex, path: string): boolean {
+  const norm = normalizeZipPath(path);
+  return map.exact.has(norm) || map.lower.has(norm.toLowerCase());
+}
+
+function listZipPaths(map: ZipReadersIndex): string[] {
+  return [...map.exact.keys()];
+}
+
+function readZipEntryBytes(_bytes: Uint8Array, map: ZipReadersIndex, path: string): Uint8Array | null {
+  const norm = normalizeZipPath(path);
+  const reader = map.exact.get(norm) ?? map.lower.get(norm.toLowerCase());
   return reader ? reader() : null;
 }
 
-function readZipEntryText(bytes: Uint8Array, map: ZipReadersMap, path: string): string | null {
+function readZipEntryText(bytes: Uint8Array, map: ZipReadersIndex, path: string): string | null {
   const buf = readZipEntryBytes(bytes, map, path);
   return buf ? Buffer.from(buf).toString('utf8') : null;
 }
 
-function parseRelsMap(bytes: Uint8Array, map: ZipReadersMap, relsPath: string, baseDir: string): Map<string, string> {
+function parseRelsMap(bytes: Uint8Array, map: ZipReadersIndex, relsPath: string, baseDir: string): Map<string, string> {
   const relsXml = readZipEntryText(bytes, map, relsPath);
   const rels = new Map<string, string>();
   if (!relsXml) return rels;
@@ -324,7 +340,7 @@ export function parseXlsxWorkbook(bytes: Uint8Array): Array<{ name: string; rows
     }
   }
   if (sheetTargets.length === 0) {
-    const fallbackSheets = [...map.keys()]
+    const fallbackSheets = listZipPaths(map)
       .filter((key) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(key))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     fallbackSheets.forEach((path, idx) => sheetTargets.push({ name: `Sheet${idx + 1}`, path }));
@@ -380,6 +396,8 @@ export function parseXlsxWorkbook(bytes: Uint8Array): Array<{ name: string; rows
   return parsedSheets.length > 0 ? parsedSheets : [{ name: 'Sheet1', rows: [['(空)']] }];
 }
 
+const PPTX_IMPORTER_VERSION = 2;
+
 interface SlideBox {
   left: number;
   top: number;
@@ -402,6 +420,8 @@ interface PptxSlideRender {
   flowFallbackBlocks: string[];
 }
 
+type ThemeColors = Record<string, string>;
+
 const SLIDE_BLOB_EXT: Record<string, string> = {
   '.png': 'png',
   '.jpg': 'jpg',
@@ -411,10 +431,129 @@ const SLIDE_BLOB_EXT: Record<string, string> = {
   '.svg': 'svg',
 };
 
-function parseColorAttr(node: XmlNode | undefined): string | null {
-  const srgb = collectByTag(node, 'srgbClr')[0]?.attrs.val;
-  if (srgb && /^[0-9a-f]{6}$/i.test(srgb)) return `#${srgb.toLowerCase()}`;
+const PRESET_COLOR_HEX: Record<string, string> = {
+  white: '#ffffff',
+  black: '#000000',
+  red: '#ff0000',
+  green: '#008000',
+  blue: '#0000ff',
+  yellow: '#ffff00',
+  gray: '#808080',
+  grey: '#808080',
+  silver: '#c0c0c0',
+  navy: '#000080',
+  teal: '#008080',
+};
+
+function clampByte(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  return `#${[clampByte(r), clampByte(g), clampByte(b)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function applyColorTransforms(hex: string, colorNode: XmlNode): string {
+  let r = Number.parseInt(hex.slice(1, 3), 16);
+  let g = Number.parseInt(hex.slice(3, 5), 16);
+  let b = Number.parseInt(hex.slice(5, 7), 16);
+  for (const mod of colorNode.children) {
+    const val = Number.parseFloat(mod.attrs.val || '');
+    if (!Number.isFinite(val)) continue;
+    const f = val / 100000;
+    if (mod.tag === 'lumMod') {
+      r *= f;
+      g *= f;
+      b *= f;
+    } else if (mod.tag === 'lumOff') {
+      r += 255 * f;
+      g += 255 * f;
+      b += 255 * f;
+    } else if (mod.tag === 'tint') {
+      r = r * f + 255 * (1 - f);
+      g = g * f + 255 * (1 - f);
+      b = b * f + 255 * (1 - f);
+    } else if (mod.tag === 'shade') {
+      r *= f;
+      g *= f;
+      b *= f;
+    }
+  }
+  return rgbToHex(r, g, b);
+}
+
+function parseColorSpec(node: XmlNode | undefined, theme: ThemeColors): string | null {
+  if (!node) return null;
+  for (const child of node.children) {
+    let base: string | null = null;
+    if (child.tag === 'srgbClr' && child.attrs.val && /^[0-9a-f]{6}$/i.test(child.attrs.val)) {
+      base = `#${child.attrs.val.toLowerCase()}`;
+    } else if (child.tag === 'sysClr' && child.attrs.lastClr && /^[0-9a-f]{6}$/i.test(child.attrs.lastClr)) {
+      base = `#${child.attrs.lastClr.toLowerCase()}`;
+    } else if (child.tag === 'prstClr' && child.attrs.val) {
+      base = PRESET_COLOR_HEX[child.attrs.val.toLowerCase()] ?? null;
+    } else if (child.tag === 'schemeClr' && child.attrs.val) {
+      base = theme[child.attrs.val] ?? theme[child.attrs.val.toLowerCase()] ?? null;
+    }
+    if (base) {
+      return child.children.length > 0 ? applyColorTransforms(base, child) : base;
+    }
+  }
   return null;
+}
+
+/** Resolve direct `<a:solidFill>` color (never reads `<a:effectLst>` / `<a:outerShdw>` descendants). */
+function resolveSolidFillColor(parentNode: XmlNode | undefined, theme: ThemeColors): string | null {
+  const solid = findChild(parentNode, 'solidFill');
+  return solid ? parseColorSpec(solid, theme) : null;
+}
+
+function parseThemeColors(bytes: Uint8Array, map: ZipReadersIndex): ThemeColors {
+  const theme: ThemeColors = {
+    dk1: '#000000',
+    lt1: '#ffffff',
+    dk2: '#44546a',
+    lt2: '#e7e6e6',
+    bg1: '#ffffff',
+    tx1: '#000000',
+    bg2: '#e7e6e6',
+    tx2: '#44546a',
+    accent1: '#4472c4',
+    accent2: '#ed7d31',
+    accent3: '#a5a5a5',
+    accent4: '#ffc000',
+    accent5: '#5b9bd5',
+    accent6: '#70ad47',
+    hlink: '#0563c1',
+    folHlink: '#954f72',
+  };
+  const themePath = listZipPaths(map).find((k) => /^ppt\/theme\/theme\d+\.xml$/i.test(k));
+  const themeXml = themePath ? readZipEntryText(bytes, map, themePath) : null;
+  if (themeXml) {
+    const clrScheme = collectByTag(parseXml(themeXml), 'clrScheme')[0];
+    if (clrScheme) {
+      for (const slot of clrScheme.children) {
+        const resolved = parseColorSpec(slot, theme);
+        if (resolved) theme[slot.tag] = resolved;
+      }
+      theme.bg1 = theme.lt1;
+      theme.tx1 = theme.dk1;
+      theme.bg2 = theme.lt2;
+      theme.tx2 = theme.dk2;
+    }
+  }
+  const masterPath = listZipPaths(map).find((k) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/i.test(k));
+  const masterXml = masterPath ? readZipEntryText(bytes, map, masterPath) : null;
+  if (masterXml) {
+    const clrMap = collectByTag(parseXml(masterXml), 'clrMap')[0];
+    if (clrMap) {
+      for (const logical of ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink']) {
+        const mapped = clrMap.attrs[logical];
+        if (mapped && theme[mapped]) theme[logical] = theme[mapped]!;
+      }
+    }
+  }
+  return theme;
 }
 
 function readLocalTransform(xfrmParent: XmlNode | undefined): {
@@ -426,6 +565,9 @@ function readLocalTransform(xfrmParent: XmlNode | undefined): {
   chY: number;
   chCx: number;
   chCy: number;
+  rot: number;
+  flipH: boolean;
+  flipV: boolean;
 } | null {
   const xfrm = collectByTag(xfrmParent, 'xfrm')[0];
   if (!xfrm) return null;
@@ -442,7 +584,10 @@ function readLocalTransform(xfrmParent: XmlNode | undefined): {
   const chY = chOff ? Number.parseFloat(chOff.attrs.y || String(y)) || 0 : y;
   const chCx = chExt ? Number.parseFloat(chExt.attrs.cx || String(cx)) || cx : cx;
   const chCy = chExt ? Number.parseFloat(chExt.attrs.cy || String(cy)) || cy : cy;
-  return { x, y, cx, cy, chX, chY, chCx, chCy };
+  const rot = Number.parseInt(xfrm.attrs.rot || '0', 10) || 0;
+  const flipH = xfrm.attrs.flipH === '1' || xfrm.attrs.flipH === 'true';
+  const flipV = xfrm.attrs.flipV === '1' || xfrm.attrs.flipV === 'true';
+  return { x, y, cx, cy, chX, chY, chCx, chCy, rot, flipH, flipV };
 }
 
 function mapBoxToCanvas(
@@ -464,13 +609,53 @@ function mapBoxToCanvas(
   return { left, top, width, height };
 }
 
+interface TextStyleSpec {
+  sizePx?: number;
+  bold?: boolean;
+  italic?: boolean;
+  color?: string;
+}
+
+function readRPrSpec(node: XmlNode | undefined, scaleY: number, theme: ThemeColors): TextStyleSpec {
+  if (!node) return {};
+  const sz = Number.parseInt(node.attrs.sz || '', 10);
+  const sizePx = Number.isFinite(sz) && sz > 0
+    ? Math.max(12, Math.min(144, Math.round((sz / 100) * scaleY * 12700)))
+    : undefined;
+  const bold = node.attrs.b === '1' || node.attrs.b === 'true' ? true : node.attrs.b === '0' ? false : undefined;
+  const italic = node.attrs.i === '1' || node.attrs.i === 'true' ? true : node.attrs.i === '0' ? false : undefined;
+  const color = resolveSolidFillColor(node, theme) ?? undefined;
+  return { sizePx, bold, italic, color };
+}
+
+function mergeStyleSpecs(...specs: TextStyleSpec[]): TextStyleSpec {
+  const out: TextStyleSpec = {};
+  for (const s of specs) {
+    if (s.sizePx !== undefined) out.sizePx = s.sizePx;
+    if (s.bold !== undefined) out.bold = s.bold;
+    if (s.italic !== undefined) out.italic = s.italic;
+    if (s.color !== undefined) out.color = s.color;
+  }
+  return out;
+}
+
+function listStyleDefRPr(lstStyle: XmlNode | undefined, levelIdx: number): XmlNode | undefined {
+  if (!lstStyle) return undefined;
+  const lvlTag = `lvl${levelIdx + 1}pPr`;
+  const lvlNode = findChild(lstStyle, lvlTag);
+  const defNode = findChild(lstStyle, 'defPPr');
+  return findChild(lvlNode, 'defRPr') ?? findChild(defNode, 'defRPr');
+}
+
 function extractParagraphsHtml(
   txBody: XmlNode,
   scaleY: number,
   phType: string | undefined,
+  theme: ThemeColors,
 ): { html: string; plainLines: string[] } {
   const parts: string[] = [];
   const plainLines: string[] = [];
+  const lstStyle = findChild(txBody, 'lstStyle');
   let inList = false;
 
   const closeList = () => {
@@ -482,84 +667,255 @@ function extractParagraphsHtml(
 
   for (const p of findChildren(txBody, 'p')) {
     const pPr = findChild(p, 'pPr');
+    const lvl = Number.parseInt(pPr?.attrs.lvl || '0', 10) || 0;
     const isBullet = Boolean(findChild(pPr, 'buChar') || findChild(pPr, 'buAutoNum'));
     const algn = pPr?.attrs.algn;
     const alignCss = algn === 'ctr' ? 'text-align:center;' : algn === 'r' ? 'text-align:right;' : '';
-    const runsHtml: string[] = [];
+    const spcPctVal = Number.parseInt(findChild(findChild(pPr, 'lnSpc'), 'spcPct')?.attrs.val || '', 10);
+    const lineHeight = Number.isFinite(spcPctVal) && spcPctVal > 50000 && spcPctVal <= 300000
+      ? +(spcPctVal / 100000).toFixed(2)
+      : 1.2;
+    const spcAftPts = Number.parseInt(findChild(findChild(pPr, 'spcAft'), 'spcPts')?.attrs.val || '', 10);
+    const marginBottomPx = Number.isFinite(spcAftPts) && spcAftPts > 0
+      ? Math.max(0, Math.round((spcAftPts / 100) * scaleY * 12700))
+      : 0;
+    const spcBefPts = Number.parseInt(findChild(findChild(pPr, 'spcBef'), 'spcPts')?.attrs.val || '', 10);
+    const marginTopPx = Number.isFinite(spcBefPts) && spcBefPts > 0
+      ? Math.max(0, Math.round((spcBefPts / 100) * scaleY * 12700))
+      : 0;
+
+    const lstSpec = readRPrSpec(listStyleDefRPr(lstStyle, lvl), scaleY, theme);
+    const defSpec = readRPrSpec(findChild(pPr, 'defRPr'), scaleY, theme);
+    const endSpec = readRPrSpec(findChild(p, 'endParaRPr'), scaleY, theme);
+    const pBaseSpec = mergeStyleSpecs(lstSpec, defSpec, endSpec);
+
+    const parsedRuns: Array<{ text: string; spec: TextStyleSpec }> = [];
     const plainRuns: string[] = [];
-    let leadSizePx: number | null = null;
 
     for (const child of p.children) {
       if (child.tag === 'br') {
+        parsedRuns.push({ text: ' ', spec: pBaseSpec });
         plainRuns.push(' ');
         continue;
       }
       if (child.tag !== 'r' && child.tag !== 'fld') continue;
-      const tNode = findChild(child, 't');
-      const text = tNode?.text ?? '';
+      const text = findChild(child, 't')?.text ?? '';
       if (!text) continue;
       plainRuns.push(text);
-      const rPr = findChild(child, 'rPr');
-      const sz = Number.parseInt(rPr?.attrs.sz || '', 10);
-      const sizePx = Number.isFinite(sz) && sz > 0 ? Math.max(14, Math.min(128, Math.round((sz / 100) * scaleY * 12700))) : null;
-      if (leadSizePx === null && sizePx !== null) leadSizePx = sizePx;
-      const color = parseColorAttr(rPr);
-      const bold = rPr?.attrs.b === '1' || rPr?.attrs.b === 'true';
-      const italic = rPr?.attrs.i === '1' || rPr?.attrs.i === 'true';
-      const spanStyles: string[] = [];
-      if (sizePx) spanStyles.push(`font-size:${sizePx}px`);
-      if (color) spanStyles.push(`color:${color}`);
-      if (bold) spanStyles.push('font-weight:700');
-      if (italic) spanStyles.push('font-style:italic');
-      const escaped = escapeHtml(text);
-      runsHtml.push(spanStyles.length > 0 ? `<span style="${spanStyles.join(';')}">${escaped}</span>` : escaped);
+      const runSpec = mergeStyleSpecs(pBaseSpec, readRPrSpec(findChild(child, 'rPr'), scaleY, theme));
+      parsedRuns.push({ text, spec: runSpec });
     }
 
     const lineText = plainRuns.join('').trim();
     if (!lineText) continue;
     plainLines.push(lineText);
 
-    const defFontPx = phType === 'ctrTitle' || phType === 'title' ? 48 : phType === 'subTitle' ? 30 : 24;
-    const finalSize = leadSizePx ?? defFontPx;
+    const firstSpec = parsedRuns[0]?.spec ?? pBaseSpec;
+    const defFontPx = phType === 'ctrTitle' || phType === 'title' ? 54 : phType === 'subTitle' ? 34 : 28;
+    const blockSizePx = firstSpec.sizePx ?? pBaseSpec.sizePx ?? defFontPx;
+    const blockColor = firstSpec.color ?? pBaseSpec.color;
+    const blockBold = firstSpec.bold ?? pBaseSpec.bold;
+    const blockItalic = firstSpec.italic ?? pBaseSpec.italic;
+
+    // Emit allowed inline marks only when a run differs from the block style (never emit font-size on <span>).
+    const runsHtml = parsedRuns.map(({ text, spec }) => {
+      let inner = escapeHtml(text);
+      if (spec.color && spec.color !== blockColor) {
+        inner = `<span style="color:${spec.color}">${inner}</span>`;
+      }
+      if (spec.bold && !blockBold) {
+        inner = `<b>${inner}</b>`;
+      }
+      if (spec.italic && !blockItalic) {
+        inner = `<i>${inner}</i>`;
+      }
+      return inner;
+    });
+
+    const blockStyles = [
+      `margin:${marginTopPx}px 0 ${marginBottomPx}px 0`,
+      `font-size:${blockSizePx}px`,
+      `line-height:${lineHeight}`,
+    ];
+    if (blockColor) blockStyles.push(`color:${blockColor}`);
+    if (blockBold) blockStyles.push('font-weight:700');
+    if (blockItalic) blockStyles.push('font-style:italic');
+    if (alignCss) blockStyles.push(alignCss.replace(/;$/, ''));
+
     if (isBullet) {
       if (!inList) {
-        parts.push(`<ul style="margin:0;padding-left:28px;font-size:${finalSize}px;line-height:1.35">`);
+        parts.push(`<ul style="margin:0;padding-left:32px;font-size:${blockSizePx}px;line-height:${lineHeight}${blockColor ? `;color:${blockColor}` : ''}">`);
         inList = true;
       }
       parts.push(`<li style="${alignCss}">${runsHtml.join('')}</li>`);
     } else {
       closeList();
       const tag = phType === 'ctrTitle' || phType === 'title' ? 'h2' : 'p';
-      const baseStyle = `margin:0 0 6px 0;font-size:${finalSize}px;line-height:1.3;${alignCss}`;
-      parts.push(`<${tag} style="${baseStyle}">${runsHtml.join('')}</${tag}>`);
+      parts.push(`<${tag} style="${blockStyles.join(';')}">${runsHtml.join('')}</${tag}>`);
     }
   }
   closeList();
   return { html: parts.join('\n'), plainLines };
 }
 
-function buildTableHtml(tblNode: XmlNode): { html: string; rowsCount: number } {
+function buildTableHtml(tblNode: XmlNode, scaleY: number, theme: ThemeColors): { html: string; rowsCount: number } {
   const trNodes = findChildren(tblNode, 'tr').slice(0, 100);
   if (trNodes.length === 0) return { html: '', rowsCount: 0 };
+
+  let tableFontPx = 26;
   const rowsHtml: string[] = [];
   trNodes.forEach((tr, rIdx) => {
     const cells = findChildren(tr, 'tc').slice(0, 64);
     if (cells.length === 0) return;
     const tag = rIdx === 0 ? 'th' : 'td';
-    const cellStyle = rIdx === 0
-      ? 'border:1px solid #d5ded8;padding:6px 10px;background:#eef3f0;font-size:18px;font-weight:600;text-align:left'
-      : 'border:1px solid #d5ded8;padding:6px 10px;background:#ffffff;font-size:17px;text-align:left';
     const cellsHtml = cells.map((tc) => {
+      const tcPr = findChild(tc, 'tcPr');
+      const cellFill = resolveSolidFillColor(tcPr, theme) ?? (rIdx === 0 ? '#eef3f0' : '#ffffff');
+      const txBody = findChild(tc, 'txBody');
+      const firstP = findChild(txBody, 'p');
+      const pPr = findChild(firstP, 'pPr');
+      const algn = pPr?.attrs.algn;
+      const align = algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : 'left';
+      const firstRun = findChild(firstP, 'r');
+      const spec = mergeStyleSpecs(
+        readRPrSpec(findChild(pPr, 'defRPr'), scaleY, theme),
+        readRPrSpec(findChild(firstRun, 'rPr'), scaleY, theme),
+      );
+      if (rIdx === 0 && spec.sizePx) {
+        tableFontPx = Math.max(16, Math.min(34, spec.sizePx));
+      }
+      const textColor = spec.color ?? (rIdx === 0 && cellFill !== '#eef3f0' ? '#ffffff' : '#172b3b');
+      const weightCss = spec.bold || rIdx === 0 ? ';font-weight:700' : '';
       const txt = collectByTag(tc, 't').map((t) => t.text).join(' ').trim();
+      const cellStyle = `padding:10px 14px;background:${cellFill};color:${textColor};text-align:${align}${weightCss}`;
       return `<${tag} style="${cellStyle}">${escapeHtml(txt || ' ')}</${tag}>`;
     });
     rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`);
   });
   if (rowsHtml.length === 0) return { html: '', rowsCount: 0 };
   return {
-    html: `<table style="border-collapse:collapse;width:100%">\n${rowsHtml.join('\n')}\n</table>`,
+    html: `<table style="width:100%;font-size:${tableFontPx}px;border:1px solid #d5ded8">\n${rowsHtml.join('\n')}\n</table>`,
     rowsCount: rowsHtml.length,
   };
+}
+
+function buildClipPolygonCss(
+  spPr: XmlNode | undefined,
+  local: { rot: number; flipH: boolean; flipV: boolean },
+): string | null {
+  const custGeom = findChild(spPr, 'custGeom');
+  const pathNode = collectByTag(custGeom, 'path')[0];
+  if (!pathNode) return null;
+  const w = Number.parseFloat(pathNode.attrs.w || '0');
+  const h = Number.parseFloat(pathNode.attrs.h || '0');
+  if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) return null;
+
+  const rawPts: Array<{ x: number; y: number }> = [];
+  for (const cmd of pathNode.children) {
+    if (cmd.tag === 'moveTo' || cmd.tag === 'lnTo') {
+      const pt = findChild(cmd, 'pt');
+      if (pt) {
+        const x = Number.parseFloat(pt.attrs.x || '');
+        const y = Number.parseFloat(pt.attrs.y || '');
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          rawPts.push({ x, y });
+        }
+      }
+    }
+  }
+  if (rawPts.length < 3 || rawPts.length > 64) return null;
+  // Deduplicate closing vertex when identical to first point.
+  const pts = rawPts.length > 3 && rawPts[rawPts.length - 1]!.x === rawPts[0]!.x && rawPts[rawPts.length - 1]!.y === rawPts[0]!.y
+    ? rawPts.slice(0, -1)
+    : rawPts;
+  if (pts.length < 3) return null;
+
+  const rotSteps = Math.round(local.rot / 5400000) % 4;
+  const formatted = pts.map(({ x, y }) => {
+    let nx = x / w;
+    let ny = y / h;
+    if (local.flipH) nx = 1 - nx;
+    if (local.flipV) ny = 1 - ny;
+    if (rotSteps === 1) {
+      const ox = nx;
+      nx = 1 - ny;
+      ny = ox;
+    } else if (rotSteps === 2) {
+      nx = 1 - nx;
+      ny = 1 - ny;
+    } else if (rotSteps === 3) {
+      const ox = nx;
+      nx = ny;
+      ny = 1 - ox;
+    }
+    return `${+(nx * 100).toFixed(2)}% ${+(ny * 100).toFixed(2)}%`;
+  });
+  return `polygon(${formatted.join(', ')})`;
+}
+
+function readBorderCss(spPr: XmlNode | undefined, scaleY: number, theme: ThemeColors): string | null {
+  const ln = findChild(spPr, 'ln');
+  if (!ln || findChild(ln, 'noFill')) return null;
+  const color = resolveSolidFillColor(ln, theme);
+  if (!color) return null;
+  const wEmu = Number.parseInt(ln.attrs.w || '12700', 10) || 12700;
+  const px = Math.max(1, Math.min(12, Math.round(wEmu * scaleY)));
+  return `${px}px solid ${color}`;
+}
+
+function readRadiusCss(spPr: XmlNode | undefined, box: SlideBox): string | null {
+  const prstGeom = findChild(spPr, 'prstGeom');
+  const prst = prstGeom?.attrs.prst;
+  if (prst === 'ellipse') return '50%';
+  if (prst === 'roundRect') {
+    const gd = collectByTag(prstGeom, 'gd').find((node) => node.attrs.name === 'adj');
+    const match = /val\s+(\d+)/i.exec(gd?.attrs.fmla || '');
+    if (match) {
+      const val = Number.parseInt(match[1]!, 10);
+      if (val === 0) return null;
+      const radiusPx = Math.max(2, Math.round(Math.min(box.width, box.height) * (val / 100000)));
+      return `${radiusPx}px`;
+    }
+    return '10px';
+  }
+  return null;
+}
+
+function readPaddingAndAnchorCss(
+  txBody: XmlNode | undefined,
+  hasBoxPaint: boolean,
+  isEllipse: boolean,
+  scaleX: number,
+  scaleY: number,
+): { paddingCss: string; flexCss: string; anchor: 't' | 'ctr' | 'b' } {
+  const bodyPr = findChild(txBody, 'bodyPr');
+  const anchorRaw = bodyPr?.attrs.anchor;
+  const anchor: 't' | 'ctr' | 'b' = anchorRaw === 'ctr' ? 'ctr' : anchorRaw === 'b' ? 'b' : 't';
+  let flexCss = '';
+  if (anchor === 'ctr') flexCss = ';display:flex;flex-direction:column;justify-content:center';
+  else if (anchor === 'b') flexCss = ';display:flex;flex-direction:column;justify-content:end';
+
+  if (isEllipse) {
+    return { paddingCss: '', flexCss, anchor };
+  }
+  const hasExplicitIns = Boolean(
+    bodyPr && (bodyPr.attrs.lIns !== undefined || bodyPr.attrs.rIns !== undefined || bodyPr.attrs.tIns !== undefined || bodyPr.attrs.bIns !== undefined),
+  );
+  if (!hasExplicitIns && !hasBoxPaint) {
+    return { paddingCss: '', flexCss, anchor };
+  }
+  const defH = hasBoxPaint ? 91440 : 0;
+  const defV = hasBoxPaint ? 45720 : 0;
+  const readIns = (raw: string | undefined, def: number, scale: number) => {
+    const val = raw !== undefined ? Number.parseInt(raw, 10) : def;
+    return Number.isFinite(val) && val > 0 ? Math.min(48, Math.round(val * scale)) : 0;
+  };
+  const l = readIns(bodyPr?.attrs.lIns, defH, scaleX);
+  const r = readIns(bodyPr?.attrs.rIns, defH, scaleX);
+  const t = readIns(bodyPr?.attrs.tIns, defV, scaleY);
+  const b = readIns(bodyPr?.attrs.bIns, defV, scaleY);
+  const paddingCss = l || r || t || b ? `;padding:${t}px ${r}px ${b}px ${l}px` : '';
+  return { paddingCss, flexCss, anchor };
 }
 
 function chunkPinnedChildren(elements: string[], canvasW: number, canvasH: number): string[] {
@@ -574,7 +930,7 @@ function chunkPinnedChildren(elements: string[], canvasW: number, canvasH: numbe
   return out;
 }
 
-/** Extract slides, images, tables, and styled text from a `.pptx` buffer into Slides project format. */
+/** Extract slides, theme colors, layout chrome, images, tables, and styled text from a `.pptx` buffer. */
 export async function importPptxIntoSlides(
   root: string,
   title: string,
@@ -582,6 +938,7 @@ export async function importPptxIntoSlides(
   deps: ImporterDeps = {},
 ): Promise<{ slideCount: number; size: '16:9' | '4:3'; blobCount: number }> {
   const { map } = indexZipEntries(bytes);
+  const theme = parseThemeColors(bytes, map);
   const presXml = readZipEntryText(bytes, map, 'ppt/presentation.xml');
   let deckCx = 12192000;
   let deckCy = 6858000;
@@ -600,11 +957,11 @@ export async function importPptxIntoSlides(
     for (const sldId of collectByTag(presTree, 'sldId')) {
       const rid = sldId.attrs['r:id'];
       const target = rid ? rels.get(rid) : undefined;
-      if (target && map.has(target)) slidePaths.push(target);
+      if (target && hasZipEntry(map, target)) slidePaths.push(target);
     }
   }
   if (slidePaths.length === 0) {
-    const found = [...map.keys()]
+    const found = listZipPaths(map)
       .filter((key) => /^ppt\/slides\/slide\d+\.xml$/i.test(key))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     slidePaths.push(...found);
@@ -647,11 +1004,10 @@ export async function importPptxIntoSlides(
     const slideBase = posix.basename(slidePath);
     const rels = parseRelsMap(bytes, map, `${slideDir}/_rels/${slideBase}.rels`, slideDir);
 
-    const bgHex = parseColorAttr(findChild(findChild(slideTree, 'sld') ?? slideTree.children[0], 'cSld')
-      ? findChild(findChild(findChild(slideTree, 'sld') ?? slideTree.children[0], 'cSld'), 'bg')
-      : undefined) ?? '#ffffff';
+    const sldRoot = findChild(slideTree, 'sld') ?? slideTree.children[0];
+    const cSld = findChild(sldRoot, 'cSld');
+    const bgHex = resolveSolidFillColor(findChild(findChild(cSld, 'bg'), 'bgPr'), theme) ?? '#ffffff';
 
-    const spTree = collectByTag(slideTree, 'spTree')[0];
     const renderData: PptxSlideRender = {
       id: slideId,
       titleText: '',
@@ -660,7 +1016,12 @@ export async function importPptxIntoSlides(
       flowFallbackBlocks: [],
     };
 
-    const walkTree = async (container: XmlNode | undefined, ctx: TransformCtx): Promise<void> => {
+    const walkTree = async (
+      container: XmlNode | undefined,
+      ctx: TransformCtx,
+      activeRels: Map<string, string>,
+      layoutOnly: boolean,
+    ): Promise<void> => {
       if (!container) return;
       for (const child of container.children) {
         if (child.tag === 'grpSp') {
@@ -675,41 +1036,76 @@ export async function importPptxIntoSlides(
               scaleX: grpScaleX,
               scaleY: grpScaleY,
             };
-            await walkTree(child, nextCtx);
+            await walkTree(child, nextCtx, activeRels, layoutOnly);
           } else {
-            await walkTree(child, ctx);
+            await walkTree(child, ctx, activeRels, layoutOnly);
+          }
+          continue;
+        }
+
+        if (child.tag === 'cxnSp') {
+          const nvPr = findChild(findChild(child, 'nvCxnSpPr'), 'nvPr');
+          if (layoutOnly && collectByTag(nvPr, 'ph').length > 0) continue;
+          const spPr = findChild(child, 'spPr');
+          const local = readLocalTransform(spPr);
+          const ln = findChild(spPr, 'ln');
+          const lnColor = ln && !findChild(ln, 'noFill') ? resolveSolidFillColor(ln, theme) : null;
+          if (local && lnColor && (local.cx > 0 || local.cy > 0)) {
+            const wEmu = Number.parseInt(ln?.attrs.w || '12700', 10) || 12700;
+            const thickPx = Math.max(2, Math.min(16, Math.round(wEmu * ctx.scaleY)));
+            const left = Math.max(0, Math.round(ctx.offX + local.x * ctx.scaleX));
+            const top = Math.max(0, Math.round(ctx.offY + local.y * ctx.scaleY));
+            const width = Math.max(thickPx, Math.min(canvasW - left, Math.round(local.cx * ctx.scaleX) || thickPx));
+            const height = Math.max(thickPx, Math.min(canvasH - top, Math.round(local.cy * ctx.scaleY) || thickPx));
+            renderData.positionedBlocks.push(
+              `<div style="position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px;background:${lnColor}"></div>`,
+            );
           }
           continue;
         }
 
         if (child.tag === 'pic') {
+          const nvPr = findChild(findChild(child, 'nvPicPr'), 'nvPr');
+          if (layoutOnly && collectByTag(nvPr, 'ph').length > 0) continue;
           const spPr = findChild(child, 'spPr');
           const local = readLocalTransform(spPr);
           const box = local ? mapBoxToCanvas(local, ctx, canvasW, canvasH) : null;
-          const blip = collectByTag(child, 'blip')[0];
+          const blipFill = findChild(child, 'blipFill');
+          const blip = findChild(blipFill, 'blip') ?? collectByTag(child, 'blip')[0];
           const rid = blip?.attrs['r:embed'] || blip?.attrs['r:link'];
-          const mediaPath = rid ? rels.get(rid) : undefined;
+          const mediaPath = rid ? activeRels.get(rid) : undefined;
           const mediaBytes = mediaPath ? readZipEntryBytes(bytes, map, mediaPath) : null;
           if (box && mediaBytes && mediaPath) {
             const blobRef = await storeBlob(mediaBytes, extname(mediaPath));
             if (blobRef) {
+              const alphaAmt = Number.parseInt(collectByTag(blip, 'alphaModFix')[0]?.attrs.amt || '', 10);
+              const opacityCss = Number.isFinite(alphaAmt) && alphaAmt > 0 && alphaAmt < 100000
+                ? `;opacity:${+(alphaAmt / 100000).toFixed(3)}`
+                : '';
+              const srcRect = findChild(blipFill, 'srcRect');
+              const hasCrop = Boolean(srcRect && Object.keys(srcRect.attrs).length > 0);
+              const fitMode = hasCrop || box.width >= canvasW * 0.95 ? 'cover' : 'contain';
               renderData.positionedBlocks.push(
-                `<div style="position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px"><img src="${blobRef}" alt="" style="width:${box.width}px;height:${box.height}px;object-fit:contain"></div>`,
+                `<div style="position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px${opacityCss}"><img src="${blobRef}" alt="" style="width:${box.width}px;height:${box.height}px;object-fit:${fitMode}"></div>`,
               );
-              renderData.flowFallbackBlocks.push(
-                `<img src="${blobRef}" alt="" style="width:640px;height:360px;object-fit:contain">`,
-              );
+              if (!layoutOnly) {
+                renderData.flowFallbackBlocks.push(
+                  `<img src="${blobRef}" alt="" style="width:640px;height:360px;object-fit:contain">`,
+                );
+              }
             }
           }
           continue;
         }
 
         if (child.tag === 'graphicFrame') {
+          const nvPr = findChild(findChild(child, 'nvGraphicFramePr'), 'nvPr');
+          if (layoutOnly && collectByTag(nvPr, 'ph').length > 0) continue;
           const local = readLocalTransform(child);
           const box = local ? mapBoxToCanvas(local, ctx, canvasW, canvasH) : null;
           const tblNode = collectByTag(child, 'tbl')[0];
           if (tblNode) {
-            const { html } = buildTableHtml(tblNode);
+            const { html } = buildTableHtml(tblNode, ctx.scaleY, theme);
             if (html) {
               if (box) {
                 renderData.positionedBlocks.push(
@@ -723,34 +1119,87 @@ export async function importPptxIntoSlides(
         }
 
         if (child.tag === 'sp') {
+          const nvSpPr = findChild(child, 'nvSpPr');
+          const phNode = collectByTag(findChild(nvSpPr, 'nvPr'), 'ph')[0];
+          if (layoutOnly && phNode) continue;
+          const phType = phNode?.attrs.type;
           const spPr = findChild(child, 'spPr');
           const local = readLocalTransform(spPr);
           const box = local ? mapBoxToCanvas(local, ctx, canvasW, canvasH) : null;
-          const phType = collectByTag(findChild(child, 'nvSpPr'), 'ph')[0]?.attrs.type;
-          const fillHex = parseColorAttr(findChild(spPr, 'solidFill'));
+          const fillHex = resolveSolidFillColor(spPr, theme);
+          const borderCss = readBorderCss(spPr, ctx.scaleY, theme);
+          const radiusCss = box ? readRadiusCss(spPr, box) : null;
+          const clipCss = local ? buildClipPolygonCss(spPr, local) : null;
+          const isEllipse = findChild(spPr, 'prstGeom')?.attrs.prst === 'ellipse';
           const txBody = findChild(child, 'txBody');
-          const extracted = txBody ? extractParagraphsHtml(txBody, ctx.scaleY, phType) : { html: '', plainLines: [] };
-          if (!renderData.titleText && extracted.plainLines.length > 0 && (phType === 'ctrTitle' || phType === 'title' || renderData.flowFallbackBlocks.length === 0)) {
+          const extracted = txBody
+            ? extractParagraphsHtml(txBody, ctx.scaleY, phType, theme)
+            : { html: '', plainLines: [] };
+
+          if (!layoutOnly && !renderData.titleText && extracted.plainLines.length > 0 && (phType === 'ctrTitle' || phType === 'title' || renderData.flowFallbackBlocks.length === 0)) {
             renderData.titleText = extracted.plainLines[0]!;
           }
-          if (extracted.html) {
-            if (box) {
-              const bgCss = fillHex ? `;background:${fillHex};padding:10px 14px` : '';
-              renderData.positionedBlocks.push(
-                `<div style="position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px${bgCss}">\n${extracted.html}\n</div>`,
-              );
-            }
-            renderData.flowFallbackBlocks.push(extracted.html);
-          } else if (fillHex && box && box.width * box.height < canvasW * canvasH * 0.9) {
+
+          if (extracted.html && box) {
+            const hasPaint = Boolean(fillHex || borderCss);
+            const { paddingCss, flexCss, anchor } = readPaddingAndAnchorCss(txBody, hasPaint, isEllipse, ctx.scaleX, ctx.scaleY);
+            const useFixedHeight = hasPaint || anchor !== 't';
+            const styleParts = [
+              'position:absolute',
+              `left:${box.left}px`,
+              `top:${box.top}px`,
+              `width:${box.width}px`,
+            ];
+            if (useFixedHeight) styleParts.push(`height:${box.height}px`);
+            if (fillHex) styleParts.push(`background:${fillHex}`);
+            if (borderCss) styleParts.push(`border:${borderCss}`);
+            if (radiusCss) styleParts.push(`border-radius:${radiusCss}`);
+            if (clipCss) styleParts.push(`clip-path:${clipCss}`);
             renderData.positionedBlocks.push(
-              `<div style="position:absolute;left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px;background:${fillHex}"></div>`,
+              `<div style="${styleParts.join(';')}${paddingCss}${flexCss}">\n${extracted.html}\n</div>`,
             );
+            if (!layoutOnly) {
+              renderData.flowFallbackBlocks.push(extracted.html);
+            }
+          } else if (extracted.html && !layoutOnly) {
+            renderData.flowFallbackBlocks.push(extracted.html);
+          } else if ((fillHex || borderCss) && box && (box.width * box.height < canvasW * canvasH * 0.9 || Boolean(clipCss))) {
+            const styleParts = [
+              'position:absolute',
+              `left:${box.left}px`,
+              `top:${box.top}px`,
+              `width:${box.width}px`,
+              `height:${box.height}px`,
+            ];
+            if (fillHex) styleParts.push(`background:${fillHex}`);
+            if (borderCss) styleParts.push(`border:${borderCss}`);
+            if (radiusCss) styleParts.push(`border-radius:${radiusCss}`);
+            if (clipCss) styleParts.push(`clip-path:${clipCss}`);
+            renderData.positionedBlocks.push(`<div style="${styleParts.join(';')}"></div>`);
           }
         }
       }
     };
 
-    await walkTree(spTree, { offX: 0, offY: 0, scaleX: baseScaleX, scaleY: baseScaleY });
+    const identityCtx: TransformCtx = { offX: 0, offY: 0, scaleX: baseScaleX, scaleY: baseScaleY };
+
+    // 1. Render non-placeholder decorative chrome from linked slideLayout behind slide shapes.
+    const layoutPath = [...rels.values()].find((target) => /^ppt\/slideLayouts\/slideLayout\d+\.xml$/i.test(target));
+    if (layoutPath) {
+      const layoutXml = readZipEntryText(bytes, map, layoutPath);
+      if (layoutXml) {
+        const layoutTree = parseXml(layoutXml);
+        const layoutDir = posix.dirname(layoutPath);
+        const layoutBase = posix.basename(layoutPath);
+        const layoutRels = parseRelsMap(bytes, map, `${layoutDir}/_rels/${layoutBase}.rels`, layoutDir);
+        const layoutSpTree = collectByTag(layoutTree, 'spTree')[0];
+        await walkTree(layoutSpTree, identityCtx, layoutRels, true);
+      }
+    }
+
+    // 2. Render the slide's own shapes, charts, tables, and text boxes on top.
+    const spTree = collectByTag(slideTree, 'spTree')[0];
+    await walkTree(spTree, identityCtx, rels, false);
 
     const sectionChildren = chunkPinnedChildren(renderData.positionedBlocks, canvasW, canvasH);
     let finalHtml = `<section id="${slideId}" style="background:${bgHex};color:#1a1a1a">\n${sectionChildren.join('\n')}\n</section>\n`;
@@ -779,6 +1228,7 @@ export async function importPptxIntoSlides(
   }
   const deckJson = {
     v: 5,
+    capstoneImporterVersion: PPTX_IMPORTER_VERSION,
     createdOnFiles: { v: 1, at: new Date().toISOString() },
     lists: 'css',
     format: { v: 1, shared: ['project/deck.css'] },
@@ -912,8 +1362,32 @@ export async function importProductIntoArtifact(
     const deckJsonPath = join(root, 'project/deck.json');
     if (overwriteIfEmpty && existsSync(deckJsonPath)) {
       try {
-        const parsed = JSON.parse(readFileSync(deckJsonPath, 'utf8')) as { order?: unknown[] };
-        if (Array.isArray(parsed.order) && parsed.order.length > 0) {
+        const parsed = JSON.parse(readFileSync(deckJsonPath, 'utf8')) as {
+          order?: unknown[];
+          capstoneImporterVersion?: number;
+        };
+        const hasSlides = Array.isArray(parsed.order) && parsed.order.length > 0;
+        const version = typeof parsed.capstoneImporterVersion === 'number' ? parsed.capstoneImporterVersion : 0;
+        let userEdited = false;
+        const historyPath = join(root, 'history/index.json');
+        if (existsSync(historyPath)) {
+          try {
+            const hist = JSON.parse(readFileSync(historyPath, 'utf8')) as {
+              versions?: Array<{ author?: { kind?: string } }>;
+            } | unknown[];
+            const versions = Array.isArray(hist)
+              ? hist
+              : Array.isArray(hist?.versions)
+                ? hist.versions
+                : [];
+            userEdited = versions.some(
+              (entry) => Boolean(entry && typeof entry === 'object' && (entry as { author?: { kind?: string } }).author?.kind === 'person'),
+            );
+          } catch {
+            userEdited = false;
+          }
+        }
+        if (hasSlides && (version >= PPTX_IMPORTER_VERSION || userEdited)) {
           return { imported: false, kind: 'slides' };
         }
       } catch {
