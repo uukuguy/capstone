@@ -1319,9 +1319,19 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-workspace-separator { cursor: col-resize; touch-action: none; background: #e8ece4; border-inline: 2px solid #f8f8f4; }
 .thread-workspace-separator:hover { background: #94ad9b; }
 .thread-workspace-separator:focus-visible { outline: 2px solid #245b47; outline-offset: -2px; background: #b4c9b8; }
-.thread-conversation-workspace.is-resource-expanded .thread-chat-pane, .thread-conversation-workspace.is-resource-expanded .thread-workspace-separator { display: none; }
-.thread-conversation-workspace.is-resource-expanded .thread-app-columns { display: block; }
-.thread-conversation-workspace.is-resource-expanded .thread-resource-panel { height: 100%; }
+.thread-conversation-workspace.is-resource-expanded .thread-chat-pane, .thread-conversation-workspace.is-resource-expanded .thread-workspace-separator,
+.thread-conversation-workspace.is-artifacts-copilot-focus .thread-chat-pane, .thread-conversation-workspace.is-artifacts-copilot-focus .thread-workspace-separator { display: none; }
+.thread-conversation-workspace.is-resource-expanded .thread-app-columns,
+.thread-conversation-workspace.is-artifacts-copilot-focus .thread-app-columns { display: block; }
+.thread-conversation-workspace.is-resource-expanded .thread-resource-panel,
+.thread-conversation-workspace.is-artifacts-copilot-focus .thread-resource-panel { height: 100%; }
+.capstone-artifacts-studio { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 520px; }
+.capstone-artifacts-studio iframe { flex: 1; min-height: 360px; }
+.capstone-artifacts-full-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.capstone-artifacts-filters, .capstone-artifacts-breadcrumbs, .capstone-artifacts-folder-create, .capstone-artifacts-item-actions, .capstone-artifact-outcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.capstone-artifact-focus-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.capstone-artifact-focus-anchor { color: var(--sg-muted, #55665e); font-size: 11px; }
+.capstone-artifact-copilot-picker { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin-top: 4px; }
 .thread-resource-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: #eeeee7; border-left: 1px solid #dde1d9; }
 .workspace-artifactbar { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px; min-height: 54px; border-bottom: 1px solid var(--sg-line, #d5ded8); background: var(--sg-bg-surface, #ffffff); }
 .workspace-product-tabs, .workspace-product-tools { display: flex; align-items: center; gap: 6px; }

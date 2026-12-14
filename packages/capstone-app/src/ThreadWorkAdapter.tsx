@@ -54,7 +54,7 @@ import {sessionManagement} from './sessionManagement'
 import {useSessionCatalog,mergeSessionPage} from './sessionCatalog'
 import {readWorkspacePanels} from './workspaceEntry'
 import ThreadProductsWorkspace,{type ProductRequest} from './ThreadProductsWorkspace'
-import type {ContextProductRef} from './threadProducts'
+import type {ContextProductRef, ProductEntry} from './threadProducts'
 import AnswerDetailSheet from './AnswerDetailSheet'
 import AttemptRecordPanel from './AttemptRecordPanel'
 import SessionNewPopover from './SessionNewPopover'
@@ -1182,6 +1182,61 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   }
   const startReason = selectedWork?.startUnavailableReason || selectedWork?.blockedReason
   const terminalRevision=Math.max(0,...store.publicEvents.filter(event=>['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted','native_artifact_published','delivery_published'].includes(event.eventType)).map(event=>event.eventSeq))
+  const artifactsEnabled = useSyncExternalStore(subscribeThreadLaneInfo, isArtifactsEnabled, isArtifactsEnabled)
+  const artifactWorkspace = currentWorkspaceName()
+  const artifactClient = useMemo(
+    () => createHttpArtifactStudioClient(import.meta.env.VITE_API_ORIGIN || '', artifactWorkspace),
+    [artifactWorkspace],
+  )
+  const [pendingArtifactId, setPendingArtifactId] = useState<string | null>(null)
+  useEffect(() => { setPendingArtifactId(null) }, [currentId])
+  const openProductInArtifacts = useCallback(async (entry: ProductEntry) => {
+    if (!artifactClient.createFromProduct) return
+    const fileName = (typeof entry.source.file_name === 'string' && entry.source.file_name) || entry.title
+    let textContent: string | undefined
+    try {
+      const resolved = await client.resolveProduct(entry.ref)
+      if (resolved.bytes && resolved.bytes.byteLength <= 1024 * 1024) {
+        const media = entry.media_type?.split(';')[0].trim().toLowerCase() || ''
+        if (media.startsWith('text/') || media === 'application/json' || /\.(html?|md|markdown|csv|json|txt)$/i.test(fileName)) {
+          textContent = new TextDecoder('utf-8').decode(resolved.bytes)
+        }
+      }
+    } catch {/* Proceed with metadata-only conversion if raw preview bytes fail. */}
+    const created = await artifactClient.createFromProduct(currentId, {
+      file_name: fileName,
+      title: entry.title,
+      content: textContent,
+      product_ref: entry.ref as unknown as Record<string, unknown>,
+    })
+    markManualView()
+    setPendingArtifactId(created.artifact.artifact_id)
+    setResourceView('artifacts')
+    setProductsOpen(true)
+  }, [artifactClient, client, currentId])
+  const draftFromGatewayMap=useCallback((promptText:string)=>{
+    const trimmed=promptText.trim()
+    if(!trimmed)return
+    setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
+  },[])
+  const artifactsView = artifactsEnabled ? {
+    id: 'artifacts',
+    label: '制品工坊',
+    description: '交互式制品编辑、目录管理与版本发布。',
+    content: (
+      <Suspense fallback={<div className="thread-loading">正在加载制品工坊…</div>}>
+        <ArtifactStudioWorkspace
+          client={artifactClient}
+          workspaceId={artifactWorkspace}
+          threadId={currentId}
+          active={resourceView === 'artifacts' && productsOpen}
+          selectArtifactId={pendingArtifactId}
+          onSendToCopilot={quote => sharedNavigation?.copilot?.summon(quote)}
+          onSendToMainThread={draftFromGatewayMap}
+        />
+      </Suspense>
+    ),
+  } : null
   const processPanel=<ProcessProductWorkspace client={client} threadId={currentId} revision={terminalRevision} onReference={setProcessReference} onLocate={attemptId=>void locateInstruction(attemptId)} />
   const filesPanel=<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>
   const productsPanel=<ThreadProductsWorkspace key={currentId} client={client} threadId={currentId} workId={selectedWork?.workId} revision={terminalRevision} requested={requestedProduct} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedProduct(undefined)}}
@@ -1204,28 +1259,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }}
     onReference={(entry,excerpt,local,row)=>setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',...(excerpt?{excerpt}:{}),...(local?{local_selection:local}:{}),...(row?{row_selection:row}:{})},nonce:Date.now()})}
     onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}} onPublishedDelivery={()=>{notifyWorkspace('capstone-session-renamed')}} onLocate={attemptId=>void locateInstruction(attemptId)} onBrowse={entry=>{if(entry.ref.attempt_id!==latestInstructionAttempt)markManualView();else setRequestedProduct(undefined)}} onInspect={setInspectedProductAttempt}
+    onOpenInArtifacts={artifactsEnabled ? entry => { void openProductInArtifacts(entry) } : undefined}
     fallback={<><details open={requestedProduct?.origin==='native_file'}><summary>指令文件</summary>{filesPanel}</details><details><summary>任务交付</summary><TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision}/></details><details><summary>过程记录</summary>{processPanel}</details></>}/>
-  const artifactsEnabled = useSyncExternalStore(subscribeThreadLaneInfo, isArtifactsEnabled, isArtifactsEnabled)
-  const artifactWorkspace = currentWorkspaceName()
-  const artifactClient = useMemo(
-    () => createHttpArtifactStudioClient(import.meta.env.VITE_API_ORIGIN || '', artifactWorkspace),
-    [artifactWorkspace],
-  )
-  const artifactsView = artifactsEnabled ? {
-    id: 'artifacts',
-    label: '制品工坊',
-    description: '交互式制品编辑、目录管理与版本发布。',
-    content: (
-      <Suspense fallback={<div className="thread-loading">正在加载制品工坊…</div>}>
-        <ArtifactStudioWorkspace
-          client={artifactClient}
-          workspaceId={artifactWorkspace}
-          threadId={currentId}
-          active={resourceView === 'artifacts' && productsOpen}
-        />
-      </Suspense>
-    ),
-  } : null
   const materials=inputCatalog?.materials||[]
   const remainingMaterialBytes=Math.max(0,applicationCapacity('inline_material_bytes')-materials.reduce((sum,item)=>sum+(item.size_bytes||0),0))
   const activeModelPage=professional?.activeGridPageId
@@ -1434,11 +1469,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }catch{/* Navigation still proceeds if storage is unavailable. */}
     navigateSession(targetThread)
   },[currentId,namespace])
-  const draftFromGatewayMap=useCallback((promptText:string)=>{
-    const trimmed=promptText.trim()
-    if(!trimmed)return
-    setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
-  },[])
   usePublishCopilotScene(scope&&projection.connection==='live'?taskScene(scope,selectedWork,store.publicEvents,
     professional?.resultProjections??[],async()=>!!await locateInstruction(scope.attemptId),authorized,
     recovery||viewingLegacy||pendingMessage||missionPending?undefined:draftFromGatewayMap,

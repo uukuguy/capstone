@@ -79,14 +79,43 @@ export function htmlPreviewDocument(text:string) {
   return '<!doctype html>'+document.documentElement.outerHTML
 }
 
+export type ResolvedMarkdownImage =
+  | { kind: 'allowed'; src: string }
+  | { kind: 'blocked-external' }
+  | { kind: 'unresolved' }
+
+export function resolveMarkdownImageSrc(
+  src: string | undefined,
+  localImages?: Readonly<Record<string, string>>,
+): ResolvedMarkdownImage {
+  const trimmed = src?.trim()
+  if (!trimmed) return { kind: 'unresolved' }
+  if (/^(?:https?:|\/\/|javascript:|vbscript:|file:)/i.test(trimmed)) {
+    return { kind: 'blocked-external' }
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return { kind: 'allowed', src: trimmed }
+  }
+  if (!localImages) return { kind: 'unresolved' }
+  const normalized = trimmed.replace(/^\.\//, '').replace(/^\/+/, '')
+  const baseName = normalized.split('/').pop() || normalized
+  const direct = localImages[trimmed] ?? localImages[normalized] ?? localImages[`./${normalized}`] ?? localImages[baseName]
+  return direct ? { kind: 'allowed', src: direct } : { kind: 'unresolved' }
+}
+
 /** Shared rendering for authenticated, verified persisted file bytes. */
-export function NativeFileContent({name,media,url,text,textUnavailable,previewSize}:{name:string;media:string;url?:string;text?:string;textUnavailable?:boolean;previewSize?:number}) {
+export function NativeFileContent({name,media,url,text,textUnavailable,previewSize,localImageUrls}:{name:string;media:string;url?:string;text?:string;textUnavailable?:boolean;previewSize?:number;localImageUrls?:Readonly<Record<string,string>>}) {
   if(previewSize!==undefined)observeCapacity(previewSize,'preview_bytes','artifact.preview')
   const oversized=previewSize!==undefined&&previewSize>applicationCapacity('preview_bytes')
   const csv=tableMedia(media)&&text!==undefined&&!textUnavailable?csvMarkdown(text,media==='text/tab-separated-values'?'\t':',',oversized):undefined;
   return <div className="native-artifact-preview">{oversized&&!csv?<p>此文件超过内置预览容量（{applicationCapacity('preview_bytes')} 字节），可下载完整文件。</p>:textUnavailable?<p>此文件无法按 UTF-8 文本预览，可下载后查看。</p>
     :media==='text/html'?<iframe title={`HTML 预览：${name}`} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlPreviewDocument(text||'')}/>
-    :media==='text/markdown'?<div className="capstone-chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:({alt})=><span>{alt?`图片引用：${alt}`:'外部图片引用'}</span>,a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{text||''}</ReactMarkdown></div>
+    :media==='text/markdown'?<div className="capstone-chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{img:({src,alt})=>{
+      const resolved=resolveMarkdownImageSrc(src,localImageUrls)
+      if(resolved.kind==='allowed')return <img src={resolved.src} alt={alt||''} loading="lazy"/>
+      if(resolved.kind==='blocked-external')return <span data-blocked-external-image="true">{alt?`已拦截外部图片：${alt}`:'已拦截外部图片'}</span>
+      return <span>{alt?`图片引用：${alt}`:'外部图片引用'}</span>
+    },a:({href,children})=><a href={href} target="_blank" rel="noopener noreferrer">{children}</a>}}>{text||''}</ReactMarkdown></div>
     :csv?<><p>预览 {csv.records} 条记录 · {csv.columns} 列{csv.truncated?' · 下载可查看完整表格':''}</p>{csv.markdown&&<div className="capstone-chat-markdown capstone-chat-table-scroll native-csv-preview"><ReactMarkdown remarkPlugins={[remarkGfm]}>{csv.markdown}</ReactMarkdown></div>}</>
     :text!==undefined&&codeLanguage(name,media)?<Suspense fallback={<p>正在渲染代码…</p>}><CodePreview key={name} name={name} text={text}/></Suspense>
     :text!==undefined?<pre>{text}</pre>

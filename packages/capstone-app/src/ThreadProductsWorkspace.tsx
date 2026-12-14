@@ -152,6 +152,7 @@ export default function ThreadProductsWorkspace({
   onBrowse,
   onFocusElement,
   onPublishedDelivery,
+  onOpenInArtifacts,
   fallback,
 }: {
   client: ProductClient
@@ -171,6 +172,7 @@ export default function ThreadProductsWorkspace({
   onLocate?: (attemptId: string) => void
   onInspect?: (attemptId: string) => void
   onPublishedDelivery?: () => void
+  onOpenInArtifacts?: (entry: ProductEntry) => void
   fallback?: ReactNode
   onBrowse?: (entry: ProductEntry) => void
   onFocusElement?: (projection: ResultProjection, elementId: string) => boolean | void
@@ -421,6 +423,59 @@ export default function ThreadProductsWorkspace({
     () => (current?.items || []).filter(item => !instructionScope || item.ref.attempt_id === instructionScope.attemptId && item.ref.origin !== 'process_record'),
     [current?.items, instructionScope],
   )
+  const [localImageUrls, setLocalImageUrls] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (!view || previewMedia !== 'text/markdown') {
+      setLocalImageUrls({})
+      return
+    }
+    const siblings = scopedItems.filter(item => {
+      const name = (typeof item.source.file_name === 'string' && item.source.file_name) || item.title
+      const media = nativePreviewMedia(name, item.media_type)
+      return item.ref.thread_id === threadId && media.startsWith('image/') && item.capabilities.read
+    })
+    if (siblings.length === 0) {
+      setLocalImageUrls({})
+      return
+    }
+    const controller = new AbortController()
+    const created: string[] = []
+    void Promise.all(
+      siblings.slice(0, 12).map(async item => {
+        try {
+          const itemKey = productRefKey(item.ref)
+          const res = await client.resolveProduct(item.ref, controller.signal)
+          if (controller.signal.aborted || !res.bytes) return null
+          const name = (typeof item.source.file_name === 'string' && item.source.file_name) || item.title
+          const media = nativePreviewMedia(name, item.media_type)
+          const blobUrl = sessionObjectUrl(sessionUrls, 'product', itemKey, res.bytes, media)
+          if (!sessionUrls) created.push(blobUrl)
+          return { name, title: item.title, resourceId: typeof item.source.resource_id === 'string' ? item.source.resource_id : undefined, blobUrl }
+        } catch {
+          return null
+        }
+      }),
+    ).then(entries => {
+      if (controller.signal.aborted) return
+      const next: Record<string, string> = {}
+      for (const entry of entries) {
+        if (!entry) continue
+        const cleanName = entry.name.replace(/^\.\//, '').replace(/^\/+/, '')
+        const baseName = cleanName.split('/').pop() || cleanName
+        next[entry.name] = entry.blobUrl
+        next[cleanName] = entry.blobUrl
+        next[`./${cleanName}`] = entry.blobUrl
+        next[baseName] = entry.blobUrl
+        next[entry.title] = entry.blobUrl
+        if (entry.resourceId) next[entry.resourceId] = entry.blobUrl
+      }
+      setLocalImageUrls(next)
+    })
+    return () => {
+      controller.abort()
+      for (const url of created) URL.revokeObjectURL(url)
+    }
+  }, [client, previewMedia, scopedItems, sessionUrls, threadId, viewKey])
   const filteredItems = useMemo(() => filterProductEntries(scopedItems, search, filter), [scopedItems, search, filter])
 
   const selectedBundleEntries = useMemo(
@@ -580,6 +635,7 @@ export default function ThreadProductsWorkspace({
           url={url}
           onReference={onReference}
           onLocate={onLocate}
+          onOpenInArtifacts={onOpenInArtifacts}
         />
       ) : undefined}
       inspectorOpen={Boolean(view && inspectorOpen)}
@@ -630,6 +686,7 @@ export default function ThreadProductsWorkspace({
             projection={view.projection}
             record={view.record}
             viewKey={viewKey}
+            localImageUrls={localImageUrls}
             rowSelection={onReference && client.supportsResultRows && client.readResultRows && client.prepareResultRows
               ? { client: client as RowClient, ref: view.entry.ref, onSelect: row => onReference(view.entry, undefined, undefined, row) }
               : undefined}

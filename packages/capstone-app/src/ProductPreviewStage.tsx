@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type RefObject } from 'react'
-import { ArrowDownToLine, ArrowUpRight, Layers, LocateFixed, PanelLeftClose, PanelLeftOpen, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpRight, Layers, LocateFixed, PanelLeftClose, PanelLeftOpen, Sparkles, ZoomIn, ZoomOut } from 'lucide-react'
 import { applicationCapacity } from './applicationCapacity'
 import { ResultProjectionCard } from './CapstoneAssistantThread'
 import { NativeFileContent } from './NativeArtifactsWorkspace'
@@ -39,6 +39,13 @@ export function productSelectionReason(reason: string | null): string {
           : '此项暂不可引用。'
 }
 
+function isArtifactConvertible(entry: ProductEntry): boolean {
+  const name = (typeof entry.source.file_name === 'string' && entry.source.file_name) || entry.title
+  if (/\.(html?|md|markdown|csv|xlsx|pptx|docx)$/i.test(name)) return true
+  const media = entry.media_type?.split(';')[0].trim().toLowerCase()
+  return Boolean(media && (media === 'text/html' || media === 'text/markdown' || media === 'text/csv' || media.includes('presentationml') || media.includes('spreadsheetml') || media.includes('wordprocessingml')))
+}
+
 export function ProductPreviewHeader({
   entry,
   statusLabel,
@@ -51,6 +58,7 @@ export function ProductPreviewHeader({
   url,
   onReference,
   onLocate,
+  onOpenInArtifacts,
 }: {
   entry: ProductEntry
   statusLabel: string
@@ -63,6 +71,7 @@ export function ProductPreviewHeader({
   url?: string
   onReference?: (entry: ProductEntry, excerpt?: { max_bytes: number }) => void
   onLocate?: (attemptId: string) => void
+  onOpenInArtifacts?: (entry: ProductEntry) => void
 }) {
   const downloadHref = url || undefined
   const downloadName = typeof entry.source.file_name === 'string' && entry.source.file_name ? entry.source.file_name : entry.title
@@ -144,6 +153,18 @@ export function ProductPreviewHeader({
             <span className="wb-btn-label">定位</span>
           </button>
         )}
+        {onOpenInArtifacts && isArtifactConvertible(entry) && (
+          <button
+            type="button"
+            className="wb-btn wb-doc-btn"
+            aria-label="在制品工坊中编辑"
+            title="在制品工坊中编辑"
+            onClick={() => onOpenInArtifacts(entry)}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span className="wb-btn-label">在制品工坊中编辑</span>
+          </button>
+        )}
         <button
           ref={drawerButtonRef}
           type="button"
@@ -176,6 +197,7 @@ export function ProductPreviewBody({
   viewKey = '',
   rowSelection,
   onFocusElement,
+  localImageUrls,
 }: {
   entry: ProductEntry
   fileName: string
@@ -189,6 +211,7 @@ export function ProductPreviewBody({
   viewKey?: string
   rowSelection?: { client: RowClient; ref: ProductEntry['ref']; onSelect: (row: ResultRowSelection) => void }
   onFocusElement?: (projection: ResultProjection, elementId: string) => boolean | void
+  localImageUrls?: Readonly<Record<string, string>>
 }) {
   const proseHostRef = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(100)
@@ -225,7 +248,7 @@ export function ProductPreviewBody({
             <button type="button" className="wb-btn" aria-label="重置缩放" onClick={() => setZoom(100)}>适应</button>
           </div>
           <div className="wb-prod-zoom-frame" style={{ width: `${zoom}%`, margin: '0 auto' }}>
-            <NativeFileContent previewSize={bytes.byteLength} name={fileName} media={previewMedia} url={url} text={text} textUnavailable={textUnavailable} />
+            <NativeFileContent previewSize={bytes.byteLength} name={fileName} media={previewMedia} url={url} text={text} textUnavailable={textUnavailable} localImageUrls={localImageUrls} />
           </div>
         </div>
       )}
@@ -247,7 +270,7 @@ export function ProductPreviewBody({
               </nav>
             </details>
           )}
-          <NativeFileContent previewSize={bytes.byteLength} name={fileName} media={previewMedia} url={url} text={text} textUnavailable={textUnavailable} />
+          <NativeFileContent previewSize={bytes.byteLength} name={fileName} media={previewMedia} url={url} text={text} textUnavailable={textUnavailable} localImageUrls={localImageUrls} />
         </div>
       )}
       {bytes && !isImage && !isMarkdown && (
