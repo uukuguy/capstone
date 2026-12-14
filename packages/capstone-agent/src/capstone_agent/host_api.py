@@ -400,7 +400,12 @@ def create_host_app(
                     upgrade = False
                     if thread_resource and not demo_authorized and thread_version == '1' and thread_service is not None:
                         parts = request.url.path.split('/')
-                        if len(parts) >= 5 and parts[4] and not (request.method == 'POST' and parts[-1] == 'commands'):
+                        if (
+                            len(parts) >= 5
+                            and parts[4]
+                            and not (request.method == 'POST' and parts[-1] == 'commands')
+                            and not (request.method == 'GET' and '/artifacts/' in request.url.path and parts[-1] == 'export')
+                        ):
                             try:
                                 upgrade = (await asyncio.to_thread(thread_service.snapshot, parts[4])).minimum_protocol_version > 1
                             except ThreadNotFound:
