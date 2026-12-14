@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import test from 'node:test';
+import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
+import { injectCapstoneEmbed } from '../src/embed-shell.ts';
+
+test('resolveIsolationMode selects pure-ip by default and dual-domain when content origin is configured', () => {
+  const pureIp = resolveIsolationMode({
+    CAPSTONE_APP_ORIGIN: 'http://192.168.72.66:5173',
+    CAPSTONE_ARTIFACTS_CONTENT_PORT: '4901',
+  });
+  assert.equal(pureIp.mode, 'pure-ip');
+  assert.equal(pureIp.contentPort, 4901);
+
+  const dualDomain = resolveIsolationMode({
+    CAPSTONE_APP_ORIGIN: 'https://capstone.intra',
+    CAPSTONE_ARTIFACTS_CONTENT_ORIGIN: 'https://{id}.artifacts-content.intra',
+  });
+  assert.equal(dualDomain.mode, 'dual-domain');
+  assert.equal(dualDomain.contentOrigin, 'https://{id}.artifacts-content.intra');
+});
+
+test('buildZeroEgressCsp forbids external network, external images, and arbitrary frame ancestors', () => {
+  const csp = buildZeroEgressCsp({ appOrigin: 'http://192.168.72.66:5173', allowInlinePageScript: false });
+  assert.match(csp, /default-src 'self' data: blob:/);
+  assert.match(csp, /img-src 'self' data: blob:/);
+  assert.match(csp, /font-src 'self' data:/);
+  assert.match(csp, /connect-src 'self'/);
+  assert.match(csp, /frame-ancestors 'self' http:\/\/192\.168\.72\.66:5173/);
+  assert.doesNotMatch(csp, /\*/);
+});
+
+test('zero-Cookie content handler strips incoming Cookie, drops Set-Cookie, and injects CSP', () => {
+  let seenCookie: string | undefined = 'unchanged';
+  const headers: Record<string, string> = {};
+  const fakeReq = {
+    headers: { host: '192.168.72.66:4901', cookie: 'capstone_session_dky3_store=secret' },
+    url: '/a/art_123/index.html',
+  } as unknown as IncomingMessage;
+  const fakeRes = Object.assign(new EventEmitter(), {
+    setHeader(name: string, value: string) { headers[name.toLowerCase()] = String(value); return this; },
+    appendHeader(name: string, value: string) { headers[name.toLowerCase()] = String(value); return this; },
+    removeHeader(name: string) { delete headers[name.toLowerCase()]; },
+    writeHead(status: number, extra?: Record<string, string>) {
+      if (extra) for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = String(v);
+      return this;
+    },
+  }) as unknown as ServerResponse;
+
+  const handler = createZeroCookieContentHandler(
+    {
+      handle(req, res) {
+        seenCookie = req.headers.cookie;
+        res.setHeader('Set-Cookie', 'evil=1');
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+      },
+    },
+    { appOrigin: 'http://192.168.72.66:5173' },
+  );
+  handler(fakeReq, fakeRes);
+  assert.equal(seenCookie, undefined);
+  assert.equal(headers['set-cookie'], undefined);
+  assert.match(headers['content-security-policy'], /connect-src 'self'/);
+});
+
+test('injectCapstoneEmbed hides native chrome/Ask and injects SGAI CSS tokens when embed=capstone', () => {
+  const html = '<!doctype html><html><head></head><body><div id="root"></div></body></html>';
+  const trimmed = injectCapstoneEmbed(html, { embed: true, appOrigin: 'http://127.0.0.1:5174' });
+  assert.match(trimmed, /--sg-bg-surface:\s*#ffffff/);
+  assert.match(trimmed, /--sg-accent:\s*#1f6b54/);
+  assert.match(trimmed, /capstone-embed-style/);
+  assert.match(trimmed, /data-capstone-embed="true"/);
+
+  const untouched = injectCapstoneEmbed(html, { embed: false, appOrigin: 'http://127.0.0.1:5174' });
+  assert.equal(untouched, html);
+});

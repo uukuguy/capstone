@@ -1,0 +1,9 @@
+{
+  "name": "@capstone/artifacts-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "capstone-artifacts-host": "./src/main.ts"
+  }
+}
