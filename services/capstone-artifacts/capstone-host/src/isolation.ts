@@ -74,9 +74,41 @@ export function createZeroCookieContentHandler(
   options: { appOrigin: string; allowedOrigins?: readonly string[]; allowInlinePageScript?: boolean },
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const csp = buildZeroEgressCsp(options);
+  const allowedOriginSet = new Set(
+    (options.allowedOrigins && options.allowedOrigins.length > 0 ? options.allowedOrigins : [options.appOrigin])
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean),
+  );
   return (req, res) => {
     delete req.headers.cookie;
     withoutCookies(res);
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const reflectedOrigin = reqOrigin && allowedOriginSet.has(reqOrigin.toLowerCase()) ? reqOrigin : '';
+    if (reflectedOrigin) {
+      const origSetHeader = res.setHeader.bind(res);
+      res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+        if (name.toLowerCase() === 'access-control-allow-origin') {
+          return origSetHeader(name, reflectedOrigin);
+        }
+        return origSetHeader(name, value);
+      }) as ServerResponse['setHeader'];
+      const origWriteHead = res.writeHead.bind(res) as (status: number, ...rest: unknown[]) => ServerResponse;
+      res.writeHead = ((status: number, ...rest: unknown[]) => {
+        res.setHeader('Access-Control-Allow-Origin', reflectedOrigin);
+        res.setHeader('Vary', 'Origin');
+        const last = rest.length - 1;
+        if (last >= 0 && rest[last] && typeof rest[last] === 'object' && !Array.isArray(rest[last])) {
+          const obj = { ...(rest[last] as Record<string, unknown>) };
+          for (const k of Object.keys(obj)) {
+            if (k.toLowerCase() === 'access-control-allow-origin') {
+              obj[k] = reflectedOrigin;
+            }
+          }
+          rest[last] = obj;
+        }
+        return origWriteHead(status, ...rest);
+      }) as ServerResponse['writeHead'];
+    }
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');

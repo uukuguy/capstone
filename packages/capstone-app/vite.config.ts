@@ -124,15 +124,32 @@ export default defineConfig(({ mode }) => {
       port: 5174,
       strictPort: true,
       fs: { deny:['.env','.env.*','*.{crt,pem}','**/.git/**','**/*.env',localEnvironmentFile] },
-      proxy: {
-        '/api': localApiProxy,
-        '/health': localApiProxy,
-        '/artifacts-ui': {
-          target: env.CAPSTONE_ARTIFACTS_PROXY_TARGET || 'http://127.0.0.1:4900',
-          changeOrigin: true,
-          rewrite: path => path.replace(/^\/artifacts-ui/, ''),
-        },
-      },
+      proxy: (() => {
+        const artifactsProxyTarget = env.CAPSTONE_ARTIFACTS_PROXY_TARGET || 'http://127.0.0.1:4900'
+        return {
+          '^/api/open-artifacts\\.': {
+            target: artifactsProxyTarget,
+            changeOrigin: false,
+            ws: true,
+          },
+          '/_open-artifacts': {
+            target: artifactsProxyTarget,
+            changeOrigin: false,
+          },
+          '/__open-artifacts': {
+            target: artifactsProxyTarget,
+            changeOrigin: false,
+          },
+          '/artifacts-ui': {
+            target: artifactsProxyTarget,
+            changeOrigin: false,
+            ws: true,
+            rewrite: path => path.replace(/^\/artifacts-ui/, ''),
+          },
+          '/api': localApiProxy,
+          '/health': localApiProxy,
+        }
+      })(),
     },
   }
 })

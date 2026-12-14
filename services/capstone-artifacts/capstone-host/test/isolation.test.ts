@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import test from 'node:test';
+import { isAllowedGatewayHost, rewriteEmbedResponseHeaders } from '../src/gateway.ts';
 import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
@@ -160,4 +161,33 @@ test('multi-origin CAPSTONE_APP_ORIGIN splits primary appOrigin and emits space-
   const csp = buildZeroEgressCsp({ appOrigin: iso.appOrigin, allowedOrigins: iso.allowedOrigins });
   assert.match(csp, /frame-ancestors 'self' http:\/\/127\.0\.0\.1:5174 http:\/\/localhost:5174 http:\/\/192\.168\.1\.5:5174/);
   assert.doesNotMatch(csp, /,/);
+});
+
+test('gateway host validation accepts allowedOrigins plus loopback proxy host and rejects stray hosts', () => {
+  const allowed = ['http://localhost:5174', 'http://127.0.0.1:5174', 'http://192.168.100.161:5174'];
+  assert.equal(isAllowedGatewayHost('localhost:5174', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('127.0.0.1:5174', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('192.168.100.161:5174', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('127.0.0.1:4900', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('artifacts:4900', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('artifacts-dev:4900', allowed, 4900), true);
+  assert.equal(isAllowedGatewayHost('evil.example:5174', allowed, 4900), false);
+  assert.equal(isAllowedGatewayHost(undefined, allowed, 4900), false);
+});
+
+test('rewriteEmbedResponseHeaders strips X-Frame-Options, widens frame-ancestors, and strips external img-src https:', () => {
+  const headers = rewriteEmbedResponseHeaders(
+    {
+      'x-frame-options': 'DENY',
+      'content-security-policy':
+        "default-src 'self'; img-src 'self' data: blob: https: http://art_1.content.localhost:4901; frame-ancestors 'none'; base-uri 'none'",
+      'content-type': 'text/html; charset=utf-8',
+    },
+    { allowedOrigins: ['http://localhost:5174', 'http://127.0.0.1:5174'] },
+  );
+  assert.equal(headers['x-frame-options'], undefined);
+  const csp = String(headers['content-security-policy']);
+  assert.match(csp, /frame-ancestors 'self' http:\/\/localhost:5174 http:\/\/127\.0\.0\.1:5174/);
+  assert.doesNotMatch(csp, /img-src[^;]*\bhttps:/);
+  assert.match(csp, /img-src 'self' data: blob: http:\/\/art_1\.content\.localhost:4901/);
 });

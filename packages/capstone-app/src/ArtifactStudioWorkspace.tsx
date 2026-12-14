@@ -397,12 +397,13 @@ export default function ArtifactStudioWorkspace({
         </aside>
       )}
 
+      {/* Trusted Open Artifacts Shell needs allow-same-origin for ES modules/cookies; untrusted artifact HTML stays isolated inside the nested zero-Cookie :4901 frame. */}
       {session && (
         <iframe
           ref={iframeRef}
           title={selected?.title || '制品编辑器'}
           src={session.embed_url}
-          sandbox="allow-scripts allow-forms allow-downloads"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
           style={{ width: '100%', height: '100%', border: 0, pointerEvents: isSplitterDragging ? 'none' : 'auto' }}
         />
       )}
