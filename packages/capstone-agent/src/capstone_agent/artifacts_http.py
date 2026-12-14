@@ -242,6 +242,16 @@ def register_artifacts_routes(
             raise _err(404, 'artifact_not_found', '目标制品不存在。') from exc
         except (ValueError, ArtifactLifecycleError) as exc:
             raise _err(400, 'artifact_invalid', str(exc)) from exc
+        raw_content = body.get('content')
+        if isinstance(raw_content, str) and raw_content.strip():
+            await run_in_threadpool(
+                bridge.ensure_remote_artifact,
+                artifact_id=created['artifact_id'],
+                artifact_type=created['artifact_type'],
+                title=created['title'],
+                owner_user=user_id,
+                content=raw_content,
+            )
         status = 200 if created.get('revised') else 201
         return JSONResponse({'schema': 'capstone-artifact/1', 'artifact': created}, status_code=status)
 
@@ -289,7 +299,12 @@ def register_artifacts_routes(
             'artifact_id': artifact_id,
             'role': role,
             'token': token,
-            'embed_url': bridge.embed_url(artifact_id=artifact_id, token=token),
+            'embed_url': bridge.embed_url(
+                artifact_id=artifact_id,
+                token=token,
+                artifact_type=found.get('artifact_type'),
+                title=found.get('title'),
+            ),
             'expires_in_seconds': 600,
         }
 
@@ -418,6 +433,15 @@ def register_artifacts_routes(
             content=raw_content,
             source_refs=source_refs,
         )
+        if isinstance(raw_content, str) and raw_content.strip():
+            await run_in_threadpool(
+                bridge.ensure_remote_artifact,
+                artifact_id=created['artifact_id'],
+                artifact_type=created['artifact_type'],
+                title=created['title'],
+                owner_user=user_id,
+                content=raw_content,
+            )
         return JSONResponse(
             {
                 'schema': 'capstone-artifact/1',

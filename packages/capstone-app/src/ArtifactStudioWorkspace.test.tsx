@@ -73,7 +73,7 @@ describe('ArtifactStudioWorkspace', () => {
 
     view.rerender(<ArtifactStudioWorkspace client={client} workspaceId="enterprise" threadId="thr_a" active={true} />)
     await waitFor(() => expect(screen.getByTitle('报告-thr_a')).toBeTruthy())
-    expect(screen.getByTitle('报告-thr_a').getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-downloads')
+    expect(screen.getByTitle('报告-thr_a').getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-downloads')
 
     // Compact view folds intermediate .md files under 过程与中间文件
     expect(screen.getByText('过程与中间文件 (1)')).toBeTruthy()

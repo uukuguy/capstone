@@ -11,6 +11,8 @@ import re
 import time
 from typing import Any, Callable
 import uuid
+import urllib.parse
+import urllib.request
 import zipfile
 
 
@@ -220,5 +222,58 @@ class ArtifactsBridge:
             secret=self.token_secret,
         )
 
-    def embed_url(self, *, artifact_id: str, token: str) -> str:
-        return f'/artifacts-ui/a/{artifact_id}?embed=capstone&ask=0&cap_token={token}'
+    def embed_url(
+        self,
+        *,
+        artifact_id: str,
+        token: str,
+        artifact_type: str | None = None,
+        title: str | None = None,
+    ) -> str:
+        params: dict[str, str] = {
+            'embed': 'capstone',
+            'ask': '0',
+            'cap_token': token,
+        }
+        if artifact_type:
+            params['type'] = artifact_type
+        if title:
+            params['title'] = title
+        return f'/artifacts-ui/a/{artifact_id}?{urllib.parse.urlencode(params)}'
+
+    def ensure_remote_artifact(
+        self,
+        *,
+        artifact_id: str,
+        artifact_type: str,
+        title: str,
+        owner_user: str,
+        content: str | None = None,
+    ) -> bool:
+        """Best-effort sync of newly created artifact metadata/content into Open Artifacts host catalog."""
+        if not self.artifacts_origin or not self.control_token:
+            return False
+        payload = json.dumps(
+            {
+                'artifact_id': artifact_id,
+                'artifact_type': artifact_type,
+                'title': title,
+                'owner_user': owner_user,
+                **({'content': content} if content else {}),
+            },
+            ensure_ascii=False,
+        ).encode('utf-8')
+        req = urllib.request.Request(
+            f'{self.artifacts_origin}/__capstone/artifacts/ensure',
+            data=payload,
+            method='POST',
+            headers={
+                'Content-Type': 'application/json',
+                'X-Capstone-Artifacts-Control-Token': self.control_token,
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                return 200 <= resp.status < 300
+        except Exception:
+            return False
