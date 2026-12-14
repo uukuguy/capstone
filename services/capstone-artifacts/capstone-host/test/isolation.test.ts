@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createCapstoneGatewayServer, isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
-import { buildZeroEgressCsp, createZeroCookieContentHandler, createZeroCookieUpgradeHandler, resolveIsolationMode } from '../src/isolation.ts';
+import { buildZeroEgressCsp, createZeroCookieContentHandler, createZeroCookieUpgradeHandler, enforceContentCsp, resolveIsolationMode } from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
   CAPSTONE_EMBED_SCHEMA,
@@ -430,4 +430,25 @@ test('content and upgrade handlers normalize allowlisted secondary Origin for up
   );
   assert.equal(seenUpgradeOrigin, 'https://evil.example');
   assert.equal(seenUpgradeCookie, undefined);
+});
+
+test('resolveIsolationMode picks non-localhost origin to enable pure-ip page runtime and enforces merged frame-ancestors', () => {
+  const mixed = resolveIsolationMode({
+    CAPSTONE_APP_ORIGIN: 'http://localhost:5174,http://127.0.0.1:5174',
+  });
+  assert.equal(mixed.appOrigin, 'http://127.0.0.1:5174');
+  assert.equal(mixed.contentSameSite, false);
+
+  const onlyLocalhost = resolveIsolationMode({
+    CAPSTONE_APP_ORIGIN: 'http://localhost:5174',
+  });
+  assert.equal(onlyLocalhost.appOrigin, 'http://localhost:5174');
+  assert.equal(onlyLocalhost.contentSameSite, true);
+
+  const mergedCsp = enforceContentCsp(
+    "default-src 'self'; frame-ancestors http://art-1.content.localhost:4901; object-src 'none'",
+    "default-src 'none'",
+    ['http://127.0.0.1:5174', 'http://localhost:5174'],
+  );
+  assert.match(mergedCsp, /frame-ancestors 'self' http:\/\/127\.0\.0\.1:5174 http:\/\/localhost:5174 http:\/\/art-1\.content\.localhost:4901/);
 });

@@ -30,7 +30,7 @@ async function run(): Promise<void> {
     OA_ASSETS_DIR: process.env.OA_ASSETS_DIR || join(upstreamRoot, 'dist/server'),
     OA_APP_ORIGIN: isolation.appOrigin,
     OA_CONTENT_ORIGIN: isolation.contentOrigin,
-    OA_CONTENT_SAME_SITE: process.env.OA_CONTENT_SAME_SITE || (isolation.mode === 'pure-ip' ? 'true' : 'false'),
+    OA_CONTENT_SAME_SITE: process.env.OA_CONTENT_SAME_SITE || (isolation.contentSameSite ? 'true' : 'false'),
     OA_AUTH: '[]',
     OA_SIGNUP: process.env.OA_SIGNUP || 'open',
     OA_PUBLIC_ACCESS: 'false',

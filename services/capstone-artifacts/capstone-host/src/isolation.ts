@@ -8,6 +8,23 @@ export interface IsolationConfig {
   allowedOrigins: string[];
   contentOrigin: string;
   contentPort: number;
+  contentSameSite: boolean;
+}
+
+function hostnameOf(origin: string): string {
+  try {
+    return new URL(origin).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function isSameRegistrableSite(originA: string, originB: string): boolean {
+  const hostA = hostnameOf(originA);
+  const hostB = hostnameOf(originB);
+  if (!hostA || !hostB) return false;
+  const site = (host: string): string => (host === 'localhost' || host.endsWith('.localhost') ? 'localhost' : host);
+  return site(hostA) === site(hostB);
 }
 
 function parseAllowedOrigins(raw: string | undefined): string[] {
@@ -20,25 +37,32 @@ function parseAllowedOrigins(raw: string | undefined): string[] {
 
 export function resolveIsolationMode(env: Record<string, string | undefined>): IsolationConfig {
   const allowedOrigins = parseAllowedOrigins(env.CAPSTONE_APP_ORIGIN);
-  const appOrigin = allowedOrigins[0];
   const explicitContentOrigin = env.CAPSTONE_ARTIFACTS_CONTENT_ORIGIN?.trim() || '';
   const contentPort = Number.parseInt(env.CAPSTONE_ARTIFACTS_CONTENT_PORT || '4901', 10) || 4901;
 
   if (explicitContentOrigin) {
+    const appOrigin = allowedOrigins[0];
+    const sampleContent = explicitContentOrigin.replace('{id}', 'art-0000000000');
     return {
       mode: 'dual-domain',
       appOrigin,
       allowedOrigins,
       contentOrigin: explicitContentOrigin,
       contentPort,
+      contentSameSite: isSameRegistrableSite(appOrigin, sampleContent),
     };
   }
+  const contentOrigin = `http://{id}.content.localhost:${contentPort}`;
+  const sampleContent = contentOrigin.replace('{id}', 'art-0000000000');
+  const preferred =
+    allowedOrigins.find((origin) => !isSameRegistrableSite(origin, sampleContent)) || allowedOrigins[0];
   return {
     mode: 'pure-ip',
-    appOrigin,
+    appOrigin: preferred,
     allowedOrigins,
-    contentOrigin: 'http://{id}.content.localhost:4901',
+    contentOrigin,
     contentPort,
+    contentSameSite: isSameRegistrableSite(preferred, sampleContent),
   };
 }
 
@@ -77,10 +101,10 @@ export function enforceContentCsp(
 ): string {
   const trimmedRaw = (rawCsp || '').trim();
   if (!trimmedRaw) return fallbackCsp;
-  const frameAncestors = [
+  const baseAncestors = [
     "'self'",
     ...Array.from(new Set(allowedOrigins.map((item) => item.trim()).filter(Boolean))),
-  ].join(' ');
+  ];
   let sawFrameAncestors = false;
   const directives = trimmedRaw
     .split(';')
@@ -89,7 +113,12 @@ export function enforceContentCsp(
       if (!part) return '';
       if (/^frame-ancestors\b/i.test(part)) {
         sawFrameAncestors = true;
-        return `frame-ancestors ${frameAncestors}`;
+        const existingTokens = part
+          .split(/\s+/)
+          .slice(1)
+          .filter((token) => token && token.toLowerCase() !== "'none'");
+        const merged = Array.from(new Set([...baseAncestors, ...existingTokens]));
+        return `frame-ancestors ${merged.join(' ')}`;
       }
       if (/^img-src\b/i.test(part)) {
         return part
@@ -101,7 +130,7 @@ export function enforceContentCsp(
     })
     .filter(Boolean);
   if (!sawFrameAncestors) {
-    directives.push(`frame-ancestors ${frameAncestors}`);
+    directives.push(`frame-ancestors ${baseAncestors.join(' ')}`);
   }
   return directives.join('; ');
 }
