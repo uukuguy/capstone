@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handleContent, withoutCookies } from '../../upstream/packages/host/src/node/content.ts';
+import type { Duplex } from 'node:stream';
+import { handleContent, upgradeContent, withoutCookies } from '../../upstream/packages/host/src/node/content.ts';
 
 export interface IsolationConfig {
   mode: 'pure-ip' | 'dual-domain';
@@ -120,6 +121,9 @@ export function createZeroCookieContentHandler(
     withoutCookies(res);
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const reflectedOrigin = reqOrigin && allowedOriginSet.has(reqOrigin.toLowerCase()) ? reqOrigin : '';
+    if (reflectedOrigin) {
+      req.headers.origin = options.appOrigin;
+    }
 
     const origSetHeader = res.setHeader.bind(res);
     res.setHeader = ((name: string, value: number | string | readonly string[]) => {
@@ -170,5 +174,24 @@ export function createZeroCookieContentHandler(
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     handleContent(rooms, req, res, false);
+  };
+}
+
+export function createZeroCookieUpgradeHandler(
+  rooms: { upgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => void },
+  options: { appOrigin: string; allowedOrigins?: readonly string[] },
+): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
+  const allowedList =
+    options.allowedOrigins && options.allowedOrigins.length > 0
+      ? options.allowedOrigins
+      : [options.appOrigin];
+  const allowedOriginSet = new Set(allowedList.map((item) => item.trim().toLowerCase()).filter(Boolean));
+  return (req, socket, head) => {
+    delete req.headers.cookie;
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (reqOrigin && allowedOriginSet.has(reqOrigin.toLowerCase())) {
+      req.headers.origin = options.appOrigin;
+    }
+    upgradeContent(rooms, req, socket, head);
   };
 }

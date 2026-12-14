@@ -2,13 +2,12 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startHost } from '../../upstream/packages/host/src/node/host.ts';
-import { upgradeContent } from '../../upstream/packages/host/src/node/content.ts';
 import { scaffoldArtifact } from '../../upstream/packages/host/src/node/mcp.ts';
 import { parseNodeEnv } from '../../upstream/packages/host/src/node/env.ts';
 import { parseConfig } from '../../upstream/packages/host/src/core/config.ts';
 import { uiDirOf } from '../../upstream/packages/host/src/node/static.ts';
 import { createCapstoneGatewayServer } from './gateway.ts';
-import { createZeroCookieContentHandler, resolveIsolationMode } from './isolation.ts';
+import { createZeroCookieContentHandler, createZeroCookieUpgradeHandler, resolveIsolationMode } from './isolation.ts';
 
 async function run(): Promise<void> {
   const isolation = resolveIsolationMode(process.env);
@@ -74,9 +73,13 @@ async function run(): Promise<void> {
         allowInlinePageScript: true,
       }),
     );
-    contentServer.on('upgrade', (req, socket, head) => {
-      upgradeContent(host.rooms, req, socket, head);
-    });
+    contentServer.on(
+      'upgrade',
+      createZeroCookieUpgradeHandler(host.rooms, {
+        appOrigin: isolation.appOrigin,
+        allowedOrigins: isolation.allowedOrigins,
+      }),
+    );
     await new Promise<void>((resolve) => contentServer.listen(isolation.contentPort, externalBind, resolve));
     console.log(`capstone-artifacts pure-ip zero-cookie content port listening on ${externalBind}:${isolation.contentPort}`);
   }

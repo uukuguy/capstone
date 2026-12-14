@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createCapstoneGatewayServer, isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
-import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
+import { buildZeroEgressCsp, createZeroCookieContentHandler, createZeroCookieUpgradeHandler, resolveIsolationMode } from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
   CAPSTONE_EMBED_SCHEMA,
@@ -359,4 +361,73 @@ test('createZeroCookieContentHandler rewrites rooms writeHead single-origin CSP 
     headers['content-security-policy'],
     /frame-ancestors 'self' http:\/\/localhost:5174 http:\/\/127\.0\.0\.1:5174 http:\/\/192\.168\.100\.161:5174/,
   );
+});
+
+test('content and upgrade handlers normalize allowlisted secondary Origin for upstream while reflecting CORS and leaving untrusted Origins untouched', () => {
+  let seenHandleOrigin: string | undefined;
+  const headers: Record<string, string> = {};
+  const fakeRes = Object.assign(new EventEmitter(), {
+    getHeader(name: string) {
+      return headers[name.toLowerCase()];
+    },
+    setHeader(name: string, value: string) {
+      headers[name.toLowerCase()] = String(value);
+      return this;
+    },
+    appendHeader(name: string, value: string) {
+      headers[name.toLowerCase()] = String(value);
+      return this;
+    },
+    removeHeader(name: string) {
+      delete headers[name.toLowerCase()];
+    },
+    writeHead(_status: number, extra?: Record<string, string>) {
+      if (extra) for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = String(v);
+      return this;
+    },
+  }) as unknown as ServerResponse;
+
+  const opts = {
+    appOrigin: 'http://localhost:5174',
+    allowedOrigins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
+  };
+  const contentHandler = createZeroCookieContentHandler(
+    {
+      handle(req, res) {
+        seenHandleOrigin = req.headers.origin;
+        res.writeHead(200, { 'Access-Control-Allow-Origin': String(req.headers.origin || '') });
+      },
+    },
+    opts,
+  );
+  contentHandler({ headers: { origin: 'http://127.0.0.1:5174' }, url: '/design/v1/_api/presence' } as unknown as IncomingMessage, fakeRes);
+  assert.equal(seenHandleOrigin, 'http://localhost:5174');
+  assert.equal(headers['access-control-allow-origin'], 'http://127.0.0.1:5174');
+
+  let seenUpgradeOrigin: string | undefined;
+  let seenUpgradeCookie: string | undefined = 'still-set';
+  const upgradeHandler = createZeroCookieUpgradeHandler(
+    {
+      upgrade(req) {
+        seenUpgradeOrigin = req.headers.origin;
+        seenUpgradeCookie = req.headers.cookie;
+      },
+    },
+    opts,
+  );
+  upgradeHandler(
+    { headers: { origin: 'http://127.0.0.1:5174', cookie: 'oa_session=secret' } } as unknown as IncomingMessage,
+    {} as Duplex,
+    Buffer.alloc(0),
+  );
+  assert.equal(seenUpgradeOrigin, 'http://localhost:5174');
+  assert.equal(seenUpgradeCookie, undefined);
+
+  upgradeHandler(
+    { headers: { origin: 'https://evil.example', cookie: 'oa_session=secret' } } as unknown as IncomingMessage,
+    {} as Duplex,
+    Buffer.alloc(0),
+  );
+  assert.equal(seenUpgradeOrigin, 'https://evil.example');
+  assert.equal(seenUpgradeCookie, undefined);
 });
