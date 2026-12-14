@@ -571,6 +571,41 @@ class ArtifactStore:
             ]
         return items
 
+    def find_artifact_by_product_ref(
+        self,
+        workspace_id: str,
+        thread_id: str,
+        *,
+        product_id: str,
+        digest: str | None = None,
+        artifact_type: str | None = None,
+    ) -> dict[str, Any] | None:
+        target_product = (product_id or '').strip()
+        if not target_product:
+            return None
+        target_digest = (digest or '').strip() or None
+        items = self.list_artifacts(
+            workspace_id,
+            thread_id=thread_id,
+            artifact_type=artifact_type,
+        )
+        for item in items:
+            refs = item.get('source_refs_json') or []
+            if not isinstance(refs, list):
+                continue
+            for entry in refs:
+                if not isinstance(entry, dict) or entry.get('kind') != 'product_ref':
+                    continue
+                ref = entry.get('ref')
+                if not isinstance(ref, dict):
+                    continue
+                if str(ref.get('product_id') or '').strip() != target_product:
+                    continue
+                if target_digest and str(ref.get('digest') or '').strip() != target_digest:
+                    continue
+                return item
+        return None
+
     def list_revisions(self, workspace_id: str, artifact_id: str) -> list[dict[str, Any]]:
         art = self.get_artifact(workspace_id, artifact_id)
         if art is None:

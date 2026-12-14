@@ -249,21 +249,29 @@ class ArtifactsBridge:
         artifact_type: str,
         title: str,
         owner_user: str,
+        file_name: str | None = None,
         content: str | None = None,
+        content_bytes: bytes | None = None,
+        overwrite_if_empty: bool = False,
     ) -> bool:
         """Best-effort sync of newly created artifact metadata/content into Open Artifacts host catalog."""
         if not self.artifacts_origin or not self.control_token:
             return False
-        payload = json.dumps(
-            {
-                'artifact_id': artifact_id,
-                'artifact_type': artifact_type,
-                'title': title,
-                'owner_user': owner_user,
-                **({'content': content} if content else {}),
-            },
-            ensure_ascii=False,
-        ).encode('utf-8')
+        body: dict[str, Any] = {
+            'artifact_id': artifact_id,
+            'artifact_type': artifact_type,
+            'title': title,
+            'owner_user': owner_user,
+        }
+        if file_name:
+            body['file_name'] = file_name
+        if overwrite_if_empty:
+            body['overwrite_if_empty'] = True
+        if content_bytes is not None and 0 < len(content_bytes) <= 32 * 1024 * 1024:
+            body['content_base64'] = base64.b64encode(content_bytes).decode('ascii')
+        elif content:
+            body['content'] = content
+        payload = json.dumps(body, ensure_ascii=False).encode('utf-8')
         req = urllib.request.Request(
             f'{self.artifacts_origin}/__capstone/artifacts/ensure',
             data=payload,
@@ -274,7 +282,7 @@ class ArtifactsBridge:
             },
         )
         try:
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
+            with urllib.request.urlopen(req, timeout=30.0) as resp:
                 return 200 <= resp.status < 300
         except Exception:
             return False

@@ -16,7 +16,7 @@ echo "[2/6] Plugin RBAC & zero-egress guard tests..."
 node --test services/capstone-artifacts/capstone-plugin/capstone-auth-plugin.test.mjs
 
 echo "[3/6] Pure-IP isolation, CSP & M2/M3 embed bridge tests..."
-node --test services/capstone-artifacts/capstone-host/test/isolation.test.ts
+node --test services/capstone-artifacts/capstone-host/test/isolation.test.ts services/capstone-artifacts/capstone-host/test/importer.test.ts
 
 echo "[4/6] Agent ArtifactStore, HTTP M2/M3 routes, authoritative sources & canary compatibility..."
 PYTHONPATH=packages/capstone-agent/src:. $PYTEST_BIN \

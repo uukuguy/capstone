@@ -28,12 +28,12 @@ class _FakeWorkspaceStore:
         return 'owner' if is_admin else self._roles.get((workspace_id, user_id))
 
 
-def _make_client(tmp_path, roles, enabled=True, local_images=None):
+def _make_client(tmp_path, roles, enabled=True, local_images=None, product_resolver=None, bridge=None):
     app = FastAPI()
     store = ArtifactStore(sqlite_path=str(tmp_path / 'art_http.db'))
     store.initialize()
     secret = 'test-artifacts-secret-at-least-32-chars!!'
-    bridge = ArtifactsBridge(
+    active_bridge = bridge or ArtifactsBridge(
         artifacts_origin='http://artifacts:4900',
         control_token='ctrl-secret',
         token_secret=secret,
@@ -53,11 +53,12 @@ def _make_client(tmp_path, roles, enabled=True, local_images=None):
     register_artifacts_routes(
         app,
         artifact_store=store,
-        bridge=bridge,
+        bridge=active_bridge,
         workspace_store=ws_store,
         authorize=authorize,
         enabled_fn=lambda: enabled,
         local_image_resolver=resolver,
+        product_resolver=product_resolver,
     )
     return TestClient(app), secret
 
@@ -231,3 +232,77 @@ def test_capstone_workspace_header_accepted_alongside_x_capstone_workspace(tmp_p
     )
     assert res.status_code == 201
     assert res.json()['artifact']['workspace_id'] == 'ws_alpha'
+
+
+def test_from_product_resolves_binary_and_deduplicates_with_backfill(tmp_path):
+    ensure_calls: list[dict] = []
+
+    class _RecordingBridge(ArtifactsBridge):
+        def ensure_remote_artifact(self, **kwargs):
+            ensure_calls.append(kwargs)
+            return True
+
+    bridge = _RecordingBridge(
+        artifacts_origin='http://artifacts:4900',
+        control_token='ctrl-secret',
+        token_secret='test-artifacts-secret-at-least-32-chars!!',
+    )
+    sample_pptx = b'PK\x03\x04FAKE_PPTX_BYTES'
+    sample_pdf = b'%PDF-1.4\nFAKE_PDF'
+
+    def resolve_bytes(thread_id: str, ref: dict) -> bytes | None:
+        if ref.get('product_id') == 'prod_pptx':
+            return sample_pptx
+        if ref.get('product_id') == 'prod_pdf':
+            return sample_pdf
+        return None
+
+    client, _ = _make_client(
+        tmp_path,
+        {('enterprise', 'usr_editor'): 'editor'},
+        product_resolver=resolve_bytes,
+        bridge=bridge,
+    )
+    headers = {'x-test-user': 'usr_editor', 'x-capstone-workspace': 'enterprise'}
+    pptx_ref = {'schema': 'capstone-product-ref/1', 'origin': 'native_file', 'product_id': 'prod_pptx', 'digest': 'sha_1'}
+
+    first = client.post(
+        '/api/v1/threads/thr_prod/artifacts/from-product',
+        headers=headers,
+        json={'file_name': '总结.pptx', 'title': '电网总结.pptx', 'product_ref': pptx_ref},
+    )
+    assert first.status_code == 201
+    first_art = first.json()['artifact']
+    assert first.json()['reused'] is False
+    assert first_art['artifact_type'] == 'slides'
+    assert len(ensure_calls) == 1
+    assert ensure_calls[0]['content_bytes'] == sample_pptx
+    assert ensure_calls[0]['file_name'] == '总结.pptx'
+    assert ensure_calls[0]['overwrite_if_empty'] is False
+
+    # Re-opening the same product_ref reuses the artifact (no '第2轮' duplicate) and sets overwrite_if_empty=True
+    second = client.post(
+        '/api/v1/threads/thr_prod/artifacts/from-product',
+        headers=headers,
+        json={'file_name': '总结.pptx', 'title': '电网总结.pptx', 'product_ref': pptx_ref},
+    )
+    assert second.status_code == 200
+    assert second.json()['reused'] is True
+    assert second.json()['artifact']['artifact_id'] == first_art['artifact_id']
+    assert len(ensure_calls) == 2
+    assert ensure_calls[1]['overwrite_if_empty'] is True
+    assert ensure_calls[1]['content_bytes'] == sample_pptx
+
+    # PDF resolves cleanly as docs
+    pdf_res = client.post(
+        '/api/v1/threads/thr_prod/artifacts/from-product',
+        headers=headers,
+        json={
+            'file_name': '分析报告.pdf',
+            'title': '分析报告.pdf',
+            'product_ref': {'schema': 'capstone-product-ref/1', 'origin': 'native_file', 'product_id': 'prod_pdf', 'digest': 'sha_2'},
+        },
+    )
+    assert pdf_res.status_code == 201
+    assert pdf_res.json()['artifact']['artifact_type'] == 'docs'
+    assert ensure_calls[2]['content_bytes'] == sample_pdf

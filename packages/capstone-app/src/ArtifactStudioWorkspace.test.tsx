@@ -308,4 +308,112 @@ describe('ArtifactStudioWorkspace', () => {
     fireEvent.click(screen.getByRole('button', { name: /重绑最新数据/ }))
     await waitFor(() => expect(rebindSource).toHaveBeenCalledTimes(1))
   })
+
+  it('supports .pdf conversion button, busy/error states, and selectArtifactNonce refresh without duplicate list fetches', async () => {
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL() { return 'blob:pdf-preview' }
+      static revokeObjectURL() {}
+    })
+    const ref = parseProductRef({
+      schema: 'capstone-product-ref/1',
+      thread_id: 'thr_pdf',
+      product_id: 'pdf_1',
+      origin: 'native_file',
+      scope: 'instruction',
+      event_seq: 1,
+      revision: null,
+      digest: 'b'.repeat(64),
+      work_id: 'work_1',
+      attempt_id: 'att_1',
+      producer_attempt_id: 'att_1',
+    })
+    const pdfEntry: ProductEntry = {
+      ref,
+      title: 'report.pdf',
+      media_type: 'application/pdf',
+      byte_size: 2048,
+      source_status: 'completed',
+      created_at: '2026-12-14T00:00:00Z',
+      download_url: null,
+      source: { file_name: 'report.pdf', attempt_id: 'att_1' },
+      dependencies: [],
+      presentation: { kind: 'native_file' },
+      capabilities: { read: true, select: true },
+      selection_unavailable_reason: null,
+      historical_only: true,
+    }
+    const productClient = {
+      productIndex: vi.fn().mockResolvedValue({ products: [pdfEntry], hasMore: false, nextCursor: null }),
+      resolveProduct: vi.fn().mockResolvedValue({ entry: pdfEntry, bytes: new TextEncoder().encode('%PDF-1.4'), projection: null, record: null }),
+    }
+    render(
+      <ThreadProductsWorkspace
+        client={productClient}
+        threadId="thr_pdf"
+        revision={1}
+        onOpenInArtifacts={vi.fn()}
+        openingInArtifacts
+        artifactOpenError="转入失败：后端不可用"
+      />,
+    )
+    const busyBtn = await screen.findByRole('button', { name: '正在转入制品工坊' }) as HTMLButtonElement
+    expect(busyBtn.disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('转入失败：后端不可用')
+
+    const makeArtifact = (id: string, title: string) => ({
+      artifact_id: id,
+      workspace_id: 'enterprise',
+      thread_id: 'thr_sel',
+      folder_id: null,
+      artifact_type: 'slides' as const,
+      title,
+      source_file_name: `${title}.pptx`,
+      origin_channel: 'human' as const,
+      lifecycle_state: 'draft' as const,
+      pinned: false,
+      working_revision: 1,
+      latest_published_rev: 0,
+      pending_comment_count: 0,
+      updated_at: '2026-12-14T10:00:00Z',
+    })
+    const listArtifacts = vi.fn(async () => [makeArtifact('art_first', '第一个'), makeArtifact('art_target', '国网汇报')])
+    const issueSessionToken = vi.fn(async (_tid: string, aid: string) => ({
+      artifact_id: aid,
+      role: 'editor' as const,
+      token: `tok_${aid}`,
+      embed_url: `/artifacts-ui/a/${aid}?embed=capstone&ask=0`,
+      expires_in_seconds: 600,
+    }))
+    const studioClient: ArtifactStudioClient = {
+      listArtifacts,
+      listFolders: vi.fn(async () => []),
+      createArtifact: vi.fn(),
+      issueSessionToken,
+    }
+    const { rerender } = render(
+      <ArtifactStudioWorkspace
+        client={studioClient}
+        workspaceId="enterprise"
+        threadId="thr_sel"
+        active
+        selectArtifactId="art_target"
+        selectArtifactNonce={1}
+      />,
+    )
+    await waitFor(() => expect(issueSessionToken).toHaveBeenCalledWith('thr_sel', 'art_target', expect.anything()))
+    expect(listArtifacts).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ArtifactStudioWorkspace
+        client={studioClient}
+        workspaceId="enterprise"
+        threadId="thr_sel"
+        active
+        selectArtifactId="art_target"
+        selectArtifactNonce={2}
+      />,
+    )
+    await waitFor(() => expect(listArtifacts).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(issueSessionToken).toHaveBeenCalledTimes(2))
+  })
 })

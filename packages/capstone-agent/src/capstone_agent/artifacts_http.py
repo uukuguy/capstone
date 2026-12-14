@@ -35,7 +35,9 @@ _EXTENSION_TYPE_MAP: dict[str, str] = {
     '.htm': 'page',
     '.md': 'docs',
     '.markdown': 'docs',
+    '.txt': 'docs',
     '.docx': 'docs',
+    '.pdf': 'docs',
     '.csv': 'sheets',
     '.tsv': 'sheets',
     '.xlsx': 'sheets',
@@ -104,6 +106,7 @@ def register_artifacts_routes(
     authorize: Callable[[Request], Any],
     enabled_fn: Callable[[], bool],
     local_image_resolver: Callable[[str, str, str], tuple[bytes, str] | None] | None = None,
+    product_resolver: Callable[[str, dict[str, Any]], bytes | None] | None = None,
 ) -> None:
     def _ensure_enabled() -> None:
         if not enabled_fn():
@@ -416,39 +419,78 @@ def register_artifacts_routes(
             artifact_type = _map_product_artifact_type(file_name, body.get('artifact_type'))
         except ValueError as exc:
             raise _err(400, 'artifact_invalid', str(exc)) from exc
+
+        product_ref = body.get('product_ref')
         raw_content = body.get('content')
+        raw_bytes: bytes | None = None
+        if isinstance(product_ref, dict) and product_resolver is not None:
+            try:
+                resolved = await run_in_threadpool(product_resolver, thread_id, product_ref)
+                if isinstance(resolved, (bytes, bytearray)) and len(resolved) > 0:
+                    raw_bytes = bytes(resolved)
+            except (ValueError, KeyError):
+                raw_bytes = None
+
+        if raw_content is None and raw_bytes is not None and artifact_type == 'page':
+            raw_content = raw_bytes.decode('utf-8', errors='replace')
+
         html_check = inspect_html_self_contained(raw_content) if raw_content and artifact_type == 'page' else None
-        source_refs = list(body.get('source_refs') or [])
-        if body.get('product_ref') is not None:
-            source_refs.append({'kind': 'product_ref', 'trust': 'verified', 'ref': body['product_ref']})
-        created = await run_in_threadpool(
-            artifact_store.create_or_revise_artifact,
-            workspace_id=ws,
-            thread_id=thread_id,
-            artifact_type=artifact_type,
-            title=body.get('title'),
-            source_file_name=file_name,
-            origin_channel='human',
-            created_by=user_id,
-            content=raw_content,
-            source_refs=source_refs,
-        )
-        if isinstance(raw_content, str) and raw_content.strip():
+
+        existing: dict[str, Any] | None = None
+        if isinstance(product_ref, dict):
+            pid = str(product_ref.get('product_id') or '').strip()
+            pdigest = str(product_ref.get('digest') or '').strip() or None
+            if pid:
+                existing = await run_in_threadpool(
+                    artifact_store.find_artifact_by_product_ref,
+                    ws,
+                    thread_id,
+                    product_id=pid,
+                    digest=pdigest,
+                    artifact_type=artifact_type,
+                )
+
+        if existing is not None:
+            target_artifact = existing
+            reused = True
+        else:
+            source_refs = list(body.get('source_refs') or [])
+            if product_ref is not None:
+                source_refs.append({'kind': 'product_ref', 'trust': 'verified', 'ref': product_ref})
+            target_artifact = await run_in_threadpool(
+                artifact_store.create_or_revise_artifact,
+                workspace_id=ws,
+                thread_id=thread_id,
+                artifact_type=artifact_type,
+                title=body.get('title'),
+                source_file_name=file_name,
+                origin_channel='human',
+                created_by=user_id,
+                content=raw_content,
+                source_refs=source_refs,
+            )
+            reused = False
+
+        if (isinstance(raw_content, str) and raw_content.strip()) or (raw_bytes is not None and len(raw_bytes) > 0):
             await run_in_threadpool(
                 bridge.ensure_remote_artifact,
-                artifact_id=created['artifact_id'],
-                artifact_type=created['artifact_type'],
-                title=created['title'],
+                artifact_id=target_artifact['artifact_id'],
+                artifact_type=target_artifact['artifact_type'],
+                title=target_artifact['title'],
                 owner_user=user_id,
-                content=raw_content,
+                file_name=str(file_name) if file_name else None,
+                content=raw_content if isinstance(raw_content, str) else None,
+                content_bytes=raw_bytes,
+                overwrite_if_empty=reused,
             )
         return JSONResponse(
             {
                 'schema': 'capstone-artifact/1',
-                'artifact': created,
+                'artifact': target_artifact,
+                'reused': reused,
                 'self_contained_check': html_check,
             },
-            status_code=201,
+            status_code=200 if reused else 201,
         )
 
     @app.post('/api/v1/threads/{thread_id}/artifacts/{artifact_id}/dispatch-comments')
