@@ -9220,3 +9220,7 @@ check passed. No CI, integration or remote deployment performed.
 - 03:59 [1b5908fd] #690 合入，实页复核六个来源及 34 条边。用户确认交接，下一步分段测量首屏耗时。
 - 15:52 [b318786b] 完成 local-dev（:5174，镜像 15612297b376）与 192.168.72.66 三通道 dky3-dev（:5176）/dky3-canary（:5175）/dky3-stable（:5173，amd64 后端 b2468a13a2ea、Native 307d234e5104）渐进更新部署；全端就绪、401 鉴权隔离与 dky3-dev 真实产物下载通过，保留共享库 12 工作空间/89 会话及回退备份。
 - 16:21 [305d870d] PR #693 合入，更新 local-dev（:5174）与 dky3-dev（:5176）/dky3-canary（:5175）/dky3-stable（:5173）App 至 305d870d（SGAI 左栏品牌头对齐 + 页签标题含部署标签）；全端标题、就绪与 401 鉴权通过，保留后端/Native b318786b 及回退备份。
+
+## 2026-12-14
+
+- 15:46 完成 capstone-artifacts 设计规范与 M1 实施计划，准备文档 PR 合入 dev 并启动 M1 实施
