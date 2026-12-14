@@ -373,7 +373,11 @@ def create_host_app(
                                 {'error': 'workspace_forbidden', 'message': '您无权访问此工作空间。'},
                                 status_code=403,
                             )
-                        elif ws_role == 'viewer' and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+                        elif (
+                            ws_role == 'viewer'
+                            and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}
+                            and not (request.method == 'POST' and '/artifacts/' in path and path.endswith('/session-token'))
+                        ):
                             scope_error = JSONResponse(
                                 {'error': 'workspace_read_only', 'message': '当前工作空间为只读权限，无法执行修改操作。'},
                                 status_code=403,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime
 import html as html_lib
 import json
 from pathlib import Path
@@ -832,12 +833,22 @@ class ArtifactStore:
             return self._normalize_revision(dict(rev_row))
 
     @staticmethod
+    def _stringify_datetimes(row: dict[str, Any]) -> dict[str, Any]:
+        for key in ('created_at', 'updated_at', 'trashed_at', 'published_at'):
+            val = row.get(key)
+            if isinstance(val, datetime):
+                row[key] = val.isoformat()
+        return row
+
+    @staticmethod
     def _normalize_folder(row: dict[str, Any]) -> dict[str, Any]:
+        ArtifactStore._stringify_datetimes(row)
         row['pinned'] = bool(row.get('pinned'))
         return row
 
     @staticmethod
     def _normalize_revision(row: dict[str, Any]) -> dict[str, Any]:
+        ArtifactStore._stringify_datetimes(row)
         if isinstance(row.get('source_refs_json'), str):
             row['source_refs_json'] = json.loads(row['source_refs_json'])
         if isinstance(row.get('product_ref_json'), str):
@@ -846,6 +857,7 @@ class ArtifactStore:
 
     @staticmethod
     def _normalize(row: dict[str, Any]) -> dict[str, Any]:
+        ArtifactStore._stringify_datetimes(row)
         row['pinned'] = bool(row.get('pinned'))
         if isinstance(row.get('source_refs_json'), str):
             row['source_refs_json'] = json.loads(row['source_refs_json'])

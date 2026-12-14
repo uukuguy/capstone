@@ -189,6 +189,7 @@ export interface ArtifactStudioClient {
 export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'enterprise'): ArtifactStudioClient {
   const headers = (extra?: Record<string, string>) => ({
     'Content-Type': 'application/json',
+    'Capstone-Thread-Version': '2',
     'Capstone-Workspace': workspaceId,
     'X-Capstone-Workspace': workspaceId,
     'X-Capstone-CSRF': '1',

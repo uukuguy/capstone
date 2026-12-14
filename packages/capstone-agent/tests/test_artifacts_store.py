@@ -172,3 +172,34 @@ def test_lifecycle_transitions_revisions_and_locked_guard(tmp_path):
         store.bump_working_revision('enterprise', art['artifact_id'])
     store.transition_lifecycle('enterprise', art['artifact_id'], 'published', 'usr_1')
     assert store.bump_working_revision('enterprise', art['artifact_id'])['working_revision'] == 2
+
+
+def test_normalize_serializes_pg_datetimes_to_iso_strings():
+    from datetime import datetime, timezone
+    import json
+
+    now = datetime(2026, 12, 14, 10, 0, 0, tzinfo=timezone.utc)
+    artifact_row = ArtifactStore._normalize({
+        'artifact_id': 'art_pg',
+        'pinned': 1,
+        'source_refs_json': '[]',
+        'latest_published_product_ref_json': None,
+        'created_at': now,
+        'updated_at': now,
+        'trashed_at': None,
+    })
+    folder_row = ArtifactStore._normalize_folder({
+        'folder_id': 'fld_pg',
+        'pinned': 0,
+        'created_at': now,
+        'updated_at': now,
+    })
+    rev_row = ArtifactStore._normalize_revision({
+        'artifact_id': 'art_pg',
+        'revision': 1,
+        'source_refs_json': '[]',
+        'product_ref_json': '{}',
+        'published_at': now,
+    })
+    dumped = json.dumps({'artifact': artifact_row, 'folder': folder_row, 'revision': rev_row})
+    assert '2026-12-14T10:00:00+00:00' in dumped
