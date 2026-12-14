@@ -1,3 +1,5 @@
+2026-12-14 `capstone-artifacts` M1 底座与安全闭环经 [PR #696](https://github.com/uukuguy/capstone/pull/696) 合入 `dev` `f80d471c`（先前 [PR #695](https://github.com/uukuguy/capstone/pull/695) 已将设计规范与 M1 实施计划合入 `dev` `fc0a96c4`，macOS `docs` 门禁 56s 通过）。macOS 聚焦 `capstone-artifacts` CI（`Run 49242250854`）3m21s 通过，`verify_capstone_artifacts_m1.sh`（Node/Pytest/Vitest 43 项/TypeScript/`canary_compatibility_guard`）及 `capstone-artifacts:m1-smoke` 离线 Docker 镜像 `4900` 健康检查、`4901` 零 Cookie + 严格零外联 CSP 实测通过。本次交付仅合入 `dev`，`local-dev`（`:5174`，App `305d870d`、后端 `b318786b`）与 `192.168.72.66` 三泳道（`dky3-dev`/`dky3-canary`/`dky3-stable`）均未部署变更，后续推进 M2（全 9 类能力、`artifact-editor` 副驾一体、HTML 单文件与 `.md` 本地图片渲染）。
+
 2026-12-13 [PR #693](https://github.com/uukuguy/capstone/pull/693) 合入 `dev` `305d870d`（macOS `app` 门禁 6m14s 通过），完成 SGAI 家族左栏品牌头对齐与浏览器页签标题 `<部署标签>` 更新。`local-dev`（`:5174`）及 `192.168.72.66` 三泳道（`dky3-dev :5176`、`dky3-canary :5175`、`dky3-stable :5173`）App 容器已渐进滚动更新至 `305d870d`（`linux/amd64` 镜像 `09aca5d1fbdc`/`d6a3b38e5027`/`938cb70d709b`），后端与 Native 保持未变的 `b318786b`；全端实测返回 `<title>智能体工作台 · <部署标签></title>`、`/health/ready` 200 与未登录 `/api/v1/workspaces` 401，回退备份 `runtime.env.bak-before-app-305d870d` 已保留。详见 `runs/dky3-305d870d/verification.txt`。
 
 2026-12-13 `local-dev` 与内网 `192.168.72.66` 三通道（`dky3-dev :5176`、`dky3-canary :5175`、`dky3-stable :5173`）已统一部署 `dev` 精确提交 `b318786b`（包含 PR #689 多轮会话渐进打开与 #690/#691 交接基线；`canary_compatibility_guard` 通过）。`local-dev`（API 与三 Worker 同镜像 `15612297b376`、`general-pi` `fa2c970cadaf`）及 `dky3-*` 三泳道（`linux/amd64` 后端同镜像 `b2468a13a2ea`、Native `307d234e5104`、App `b0f4b37e51dd`/`ae733dc06410`/`98d6a0356ecd`）均通过 `/health/ready`、`/api/v1/deployment-version`、未登录 `/api/v1/workspaces` 401 鉴权隔离、`dky3-profiles-3ad95e65.json`（`Qwen4-35B-A3B` 262144）及 `dky3-dev` 真实短任务产物回读（`thr_e51a26a57bcffb0aeb11`），保留 `capstone-dky3-store`（12 工作空间 / 89 会话）及 `runtime.env.bak-before-b318786b` 回退备份。详见 `runs/dky3-b318786b/verification.txt`。
@@ -1416,6 +1418,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 功能包 | 阶段 | 状态 | 交付内容 | 来源 | 下一步 | 对比起点 | 新增或更新 | 交付记录 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| capstone-artifacts | Capstone Artifacts 内网交互制品底座 | 1 | M1 已合入 dev（PR #696），未部署 | 上游固化、纯 IP 零 Cookie 隔离、零外联 CSP、RBAC 票据插件、增量 PG/S3 桥及共存期「制品工坊」分页 | f80d471c | 推进 M2（全 9 类能力、artifact-editor 副驾一体、HTML 一等成品与 .md 本地图片渲染） | dev fc0a96c4 | PR #696 合入并通过 macOS 门禁与离线 Docker 4900/4901 实测 | [设计](../superpowers/specs/2026-12-14-capstone-artifacts-design.md) · [M1 计划](../superpowers/plans/2026-12-14-capstone-artifacts-m1.md) |
 | workspace-user-auth | 工作空间归属与用户登录 | 1 | 已合入 dev，local-dev 与 dky3 三泳道运行 dc372e6a 全量验证通过 | `CAPSTONE_AUTH_MODE` 三模式、按通道可配置会话 Cookie（`CAPSTONE_AUTH_SESSION_COOKIE_NAME`）、RBAC 成员管理、`/?workspace=` 书签无感接入、`403` 身份展示与一键切换账号及工作空间跨登出持久化 | dc372e6a | 按需接入内网 SSO 代理与用户自助改密/邀请流程 | dev 5bbeb4cc | PR #616/#618/#620 合入并完成四环境全链路 Chrome E2E 验收 | [设计](../superpowers/specs/2026-12-06-workspace-user-auth-design.md) |
 | enterprise-workbench-ui | 企业工作台全界面统一重构（Waves 1–4） | 1 | 已合入 dev，local-dev 重建与实页验收通过 | 暖纸共享工作台壳、一键布局预设、成果工作台与有界 ZIP 打包、双视角上下文与单条 Token 估算、TaskPlan 与三层减噪输入区、左栏检索/⌘K 与电网图套壳、协议头对齐 | 0e6bda4f | 已演进为 `83194d2b`；内网 dky3 升级待单独确认 | dev 27c92fca | PR #610–#614 合入并完成 local-dev 1440/1280/390 实页验收 | [设计](../superpowers/specs/2026-12-05-enterprise-workbench-ui-design.md) · [Wave 1 计划](../superpowers/plans/2026-12-05-enterprise-workbench-wave1-products.md) |
 | shared-workspace-lanes | 共享工作空间与双泳道灰度隔离 | 1 | 已合入 dev，local-dev 与三区共享存储双泳道就绪 | `execution_lane` 隔离、PG 数据导图/网关注册表与首调锁定、受管工作空间切换、内网双泳道 Compose 与 SQL 兼容守卫 | 94ae0415 | 叠加用户账号与工作空间权限边界 | dev 4b47e2ef | PR #594–#601 合入并上线 `192.168.72.66` | [台账](#pr-交付关联) |
@@ -1519,6 +1522,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| capstone-artifacts-m1-20261214 | PR #696 合入 capstone-artifacts M1 内网安全底座、增量表桥、共存「制品工坊」与专属 CI 门禁 |
 | failure-diagnostics-merge-20261208 | PR #634 合入模型总时限诊断和历史工具记录恢复，local-dev 真实历史重放通过 |
 | workspace-user-auth-merge-20261206 | PR #616 合入用户账号、Cookie 会话与工作空间 RBAC，隔离 account E2E 与 local-dev `3a924c8dc65f` 验收通过 |
 | enterprise-workbench-merge-20261206 | PR #610–#614 合入企业工作台 Waves 1–4、协议对齐及 local-dev `bb441e20b968` 验收 |
@@ -1545,6 +1549,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| capstone-artifacts-m1-20261214 | f80d471c | main | capstone-artifacts M1 底座与安全闭环 | macOS capstone-artifacts 门禁 3m21s 通过；Docker 4900/4901 实测通过；未部署 | 上游固化、纯 IP 零 Cookie 隔离与零外联 CSP、RBAC 票据插件、增量 PG/S3 桥及共存期「制品工坊」分页。[PR #696](https://github.com/uukuguy/capstone/pull/696) | capstone-artifacts |
 | sgai-rail-brand-title-20261213 | 305d870d | main | SGAI 品牌头对齐与部署页签标题 | macOS App 门禁通过；local-dev 与 dky3 三泳道 App 已更新 | 统一左栏品牌头尺寸与按钮样式，浏览器页签显示「智能体工作台 · <部署标签>」。[PR #693](https://github.com/uukuguy/capstone/pull/693) | shared-agent |
 | dky3-rollout-20261213 | b318786b | main | local-dev 与 dky3 三泳道对齐部署 | local-dev、dky3-dev/canary/stable 均就绪，dev 实测产物通过 | 对齐部署多轮会话渐进打开、演进交付基线与交接记录，保留共享库及回退备份。[交接](RESUME-NEXT-SESSION.md) | shared-agent |
 | thread-open | b32738c2 | main | 多轮会话优先显示最近消息 | macOS 通过，第二页挂起时可见首屏 | 复用快照，按游标补齐历史。目录、模型和调试状态独立加载。[实测](../reviews/2026-12-13-thread-open.md) | shared-agent |
