@@ -94,6 +94,23 @@ export function buildZeroEgressCsp(options: {
   ].join('; ');
 }
 
+/** Derive the immediate artifact page origin for a `--<opaque>` sandboxed inner frame host. */
+export function parentPageOriginOf(hostHeader: string | undefined, appOrigin: string): string | null {
+  const host = (hostHeader || '').trim().toLowerCase();
+  const match = /^([a-z0-9-]+)--[a-z0-9]+\.([a-z0-9.-]+(?::\d+)?)$/.exec(host);
+  if (!match) return null;
+  let protocol = 'http:';
+  try {
+    const parsedProtocol = new URL(appOrigin).protocol;
+    if (parsedProtocol === 'https:' || parsedProtocol === 'http:') {
+      protocol = parsedProtocol;
+    }
+  } catch {
+    // Keep http: fallback.
+  }
+  return `${protocol}//${match[1]}.${match[2]}`;
+}
+
 export function enforceContentCsp(
   rawCsp: string | undefined,
   fallbackCsp: string,
@@ -148,6 +165,11 @@ export function createZeroCookieContentHandler(
   return (req, res) => {
     delete req.headers.cookie;
     withoutCookies(res);
+    const parentOrigin = parentPageOriginOf(req.headers.host, options.appOrigin);
+    const requestAllowedOrigins = parentOrigin ? [...allowedList, parentOrigin] : allowedList;
+    const requestFallbackCsp = parentOrigin
+      ? buildZeroEgressCsp({ ...options, allowedOrigins: requestAllowedOrigins })
+      : csp;
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const reflectedOrigin = reqOrigin && allowedOriginSet.has(reqOrigin.toLowerCase()) ? reqOrigin : '';
     if (reflectedOrigin) {
@@ -159,7 +181,7 @@ export function createZeroCookieContentHandler(
       const lower = name.toLowerCase();
       if (lower === 'content-security-policy') {
         const text = Array.isArray(value) ? value.join('; ') : String(value);
-        return origSetHeader(name, enforceContentCsp(text, csp, allowedList));
+        return origSetHeader(name, enforceContentCsp(text, requestFallbackCsp, requestAllowedOrigins));
       }
       if (reflectedOrigin && lower === 'access-control-allow-origin') {
         return origSetHeader(name, reflectedOrigin);
@@ -174,8 +196,8 @@ export function createZeroCookieContentHandler(
         'Content-Security-Policy',
         enforceContentCsp(
           Array.isArray(currentCsp) ? currentCsp.join('; ') : currentCsp ? String(currentCsp) : undefined,
-          csp,
-          allowedList,
+          requestFallbackCsp,
+          requestAllowedOrigins,
         ),
       );
       if (reflectedOrigin) {
@@ -189,7 +211,11 @@ export function createZeroCookieContentHandler(
           const lower = k.toLowerCase();
           if (lower === 'content-security-policy') {
             const v = obj[k];
-            obj[k] = enforceContentCsp(Array.isArray(v) ? v.join('; ') : String(v), csp, allowedList);
+            obj[k] = enforceContentCsp(
+              Array.isArray(v) ? v.join('; ') : String(v),
+              requestFallbackCsp,
+              requestAllowedOrigins,
+            );
           } else if (reflectedOrigin && lower === 'access-control-allow-origin') {
             obj[k] = reflectedOrigin;
           }
@@ -199,7 +225,7 @@ export function createZeroCookieContentHandler(
       return origWriteHead(status, ...rest);
     }) as ServerResponse['writeHead'];
 
-    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('Content-Security-Policy', requestFallbackCsp);
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     handleContent(rooms, req, res, false);

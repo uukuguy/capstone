@@ -9,7 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createCapstoneGatewayServer, isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
-import { buildZeroEgressCsp, createZeroCookieContentHandler, createZeroCookieUpgradeHandler, enforceContentCsp, resolveIsolationMode } from '../src/isolation.ts';
+import {
+  buildZeroEgressCsp,
+  createZeroCookieContentHandler,
+  createZeroCookieUpgradeHandler,
+  enforceContentCsp,
+  parentPageOriginOf,
+  resolveIsolationMode,
+} from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
   CAPSTONE_EMBED_SCHEMA,
@@ -451,4 +458,70 @@ test('resolveIsolationMode picks non-localhost origin to enable pure-ip page run
     ['http://127.0.0.1:5174', 'http://localhost:5174'],
   );
   assert.match(mergedCsp, /frame-ancestors 'self' http:\/\/127\.0\.0\.1:5174 http:\/\/localhost:5174 http:\/\/art-1\.content\.localhost:4901/);
+});
+
+test('parentPageOriginOf derives immediate page parent origin without wildcards and preserves zero-cookie CSP on nested frames', () => {
+  assert.equal(
+    parentPageOriginOf('art-abc--7ae5gmdk.content.localhost:4901', 'http://127.0.0.1:5174'),
+    'http://art-abc.content.localhost:4901',
+  );
+  assert.equal(parentPageOriginOf('art-abc.content.localhost:4901', 'http://127.0.0.1:5174'), null);
+
+  const emitted: Record<string, string> = {};
+  const handler = createZeroCookieContentHandler(
+    {
+      handle: (_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': 'text/html',
+          'Set-Cookie': 'oa_session=leak',
+          'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'",
+        });
+        res.end('<p>nested</p>');
+      },
+    },
+    {
+      appOrigin: 'http://127.0.0.1:5174',
+      allowedOrigins: ['http://127.0.0.1:5174', 'http://localhost:5174'],
+    },
+  );
+  const req = {
+    url: '/_f/74a1e31ccc8c/',
+    headers: {
+      host: 'art-abc--7ae5gmdk.content.localhost:4901',
+      cookie: 'oa_session=secret',
+    },
+  } as unknown as IncomingMessage;
+  const res = Object.assign(new EventEmitter(), {
+    getHeader: (name: string) => emitted[name.toLowerCase()],
+    setHeader(name: string, val: unknown) {
+      emitted[name.toLowerCase()] = Array.isArray(val) ? val.join('; ') : String(val);
+      return this;
+    },
+    appendHeader(name: string, val: unknown) {
+      emitted[name.toLowerCase()] = Array.isArray(val) ? val.join('; ') : String(val);
+      return this;
+    },
+    removeHeader(name: string) {
+      delete emitted[name.toLowerCase()];
+    },
+    writeHead(_status: number, headers?: Record<string, unknown>) {
+      if (headers) {
+        for (const [k, v] of Object.entries(headers)) {
+          emitted[k.toLowerCase()] = Array.isArray(v) ? v.join('; ') : String(v);
+        }
+      }
+      return this;
+    },
+    end() {
+      return this;
+    },
+  }) as unknown as ServerResponse;
+
+  handler(req, res);
+  assert.equal(emitted['set-cookie'], undefined);
+  assert.doesNotMatch(emitted['content-security-policy'], /\*/);
+  assert.match(
+    emitted['content-security-policy'],
+    /frame-ancestors 'self' http:\/\/127\.0\.0\.1:5174 http:\/\/localhost:5174 http:\/\/art-abc\.content\.localhost:4901/,
+  );
 });
