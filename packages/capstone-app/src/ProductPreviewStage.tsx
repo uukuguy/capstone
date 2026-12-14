@@ -41,9 +41,20 @@ export function productSelectionReason(reason: string | null): string {
 
 function isArtifactConvertible(entry: ProductEntry): boolean {
   const name = (typeof entry.source.file_name === 'string' && entry.source.file_name) || entry.title
-  if (/\.(html?|md|markdown|csv|xlsx|pptx|docx)$/i.test(name)) return true
+  if (/\.(html?|md|markdown|csv|tsv|xlsx|pptx|docx|pdf)$/i.test(name)) return true
   const media = entry.media_type?.split(';')[0].trim().toLowerCase()
-  return Boolean(media && (media === 'text/html' || media === 'text/markdown' || media === 'text/csv' || media.includes('presentationml') || media.includes('spreadsheetml') || media.includes('wordprocessingml')))
+  return Boolean(
+    media && (
+      media === 'text/html'
+      || media === 'text/markdown'
+      || media === 'text/csv'
+      || media === 'text/tab-separated-values'
+      || media === 'application/pdf'
+      || media.includes('presentationml')
+      || media.includes('spreadsheetml')
+      || media.includes('wordprocessingml')
+    ),
+  )
 }
 
 export function ProductPreviewHeader({
@@ -59,6 +70,8 @@ export function ProductPreviewHeader({
   onReference,
   onLocate,
   onOpenInArtifacts,
+  openingInArtifacts = false,
+  artifactOpenError = null,
 }: {
   entry: ProductEntry
   statusLabel: string
@@ -72,6 +85,8 @@ export function ProductPreviewHeader({
   onReference?: (entry: ProductEntry, excerpt?: { max_bytes: number }) => void
   onLocate?: (attemptId: string) => void
   onOpenInArtifacts?: (entry: ProductEntry) => void
+  openingInArtifacts?: boolean
+  artifactOpenError?: string | null
 }) {
   const downloadHref = url || undefined
   const downloadName = typeof entry.source.file_name === 'string' && entry.source.file_name ? entry.source.file_name : entry.title
@@ -81,6 +96,7 @@ export function ProductPreviewHeader({
     : undefined
 
   return (
+    <>
     <div className="wb-prod-dochead">
       <div className="wb-prod-dochead-left">
         <button
@@ -157,12 +173,13 @@ export function ProductPreviewHeader({
           <button
             type="button"
             className="wb-btn wb-doc-btn"
-            aria-label="在制品工坊中编辑"
+            aria-label={openingInArtifacts ? '正在转入制品工坊' : '在制品工坊中编辑'}
             title="在制品工坊中编辑"
+            disabled={openingInArtifacts}
             onClick={() => onOpenInArtifacts(entry)}
           >
             <Sparkles size={13} aria-hidden="true" />
-            <span className="wb-btn-label">在制品工坊中编辑</span>
+            <span className="wb-btn-label">{openingInArtifacts ? '正在转入制品工坊…' : '在制品工坊中编辑'}</span>
           </button>
         )}
         <button
@@ -181,6 +198,12 @@ export function ProductPreviewHeader({
         </button>
       </div>
     </div>
+    {artifactOpenError ? (
+      <p className="wb-prod-status" role="alert" style={{ margin: '6px 0 0', color: 'var(--wb-danger, #b42318)' }}>
+        {artifactOpenError}
+      </p>
+    ) : null}
+    </>
   )
 }
 

@@ -153,6 +153,8 @@ export default function ThreadProductsWorkspace({
   onFocusElement,
   onPublishedDelivery,
   onOpenInArtifacts,
+  openingInArtifacts = false,
+  artifactOpenError = null,
   fallback,
 }: {
   client: ProductClient
@@ -173,6 +175,8 @@ export default function ThreadProductsWorkspace({
   onInspect?: (attemptId: string) => void
   onPublishedDelivery?: () => void
   onOpenInArtifacts?: (entry: ProductEntry) => void
+  openingInArtifacts?: boolean
+  artifactOpenError?: string | null
   fallback?: ReactNode
   onBrowse?: (entry: ProductEntry) => void
   onFocusElement?: (projection: ResultProjection, elementId: string) => boolean | void
@@ -636,6 +640,8 @@ export default function ThreadProductsWorkspace({
           onReference={onReference}
           onLocate={onLocate}
           onOpenInArtifacts={onOpenInArtifacts}
+          openingInArtifacts={openingInArtifacts}
+          artifactOpenError={artifactOpenError}
         />
       ) : undefined}
       inspectorOpen={Boolean(view && inspectorOpen)}

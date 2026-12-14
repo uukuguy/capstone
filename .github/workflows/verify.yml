@@ -475,7 +475,7 @@ jobs:
         run: |
           node --test services/capstone-artifacts/scripts/verify-upstream.test.mjs
           node --test services/capstone-artifacts/capstone-plugin/capstone-auth-plugin.test.mjs
-          node --test services/capstone-artifacts/capstone-host/test/isolation.test.ts
+          node --test services/capstone-artifacts/capstone-host/test/isolation.test.ts services/capstone-artifacts/capstone-host/test/importer.test.ts
           PYTHONPATH=packages/capstone-agent/src uv run --project packages/capstone-agent python -m pytest packages/capstone-agent/tests/test_artifacts_store.py packages/capstone-agent/tests/test_artifacts_http.py packages/capstone-agent/tests/test_artifacts_sources.py tools/tests/test_artifacts_ci_scope.py -q
           python3 deploy/canary_compatibility_guard.py
           npm ci --prefix packages/capstone-app --no-audit --no-fund

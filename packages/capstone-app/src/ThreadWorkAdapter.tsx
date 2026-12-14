@@ -1188,32 +1188,49 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     () => createHttpArtifactStudioClient(import.meta.env.VITE_API_ORIGIN || '', artifactWorkspace),
     [artifactWorkspace],
   )
-  const [pendingArtifactId, setPendingArtifactId] = useState<string | null>(null)
-  useEffect(() => { setPendingArtifactId(null) }, [currentId])
+  const [pendingArtifactRequest, setPendingArtifactRequest] = useState<{ artifactId: string; nonce: number } | null>(null)
+  const [convertingProduct, setConvertingProduct] = useState(false)
+  const [artifactConvertError, setArtifactConvertError] = useState<string | null>(null)
+  useEffect(() => {
+    setPendingArtifactRequest(null)
+    setConvertingProduct(false)
+    setArtifactConvertError(null)
+  }, [currentId])
   const openProductInArtifacts = useCallback(async (entry: ProductEntry) => {
-    if (!artifactClient.createFromProduct) return
+    if (!artifactClient.createFromProduct || convertingProduct) return
     const fileName = (typeof entry.source.file_name === 'string' && entry.source.file_name) || entry.title
+    setConvertingProduct(true)
+    setArtifactConvertError(null)
     let textContent: string | undefined
     try {
-      const resolved = await client.resolveProduct(entry.ref)
-      if (resolved.bytes && resolved.bytes.byteLength <= 1024 * 1024) {
-        const media = entry.media_type?.split(';')[0].trim().toLowerCase() || ''
-        if (media.startsWith('text/') || media === 'application/json' || /\.(html?|md|markdown|csv|json|txt)$/i.test(fileName)) {
-          textContent = new TextDecoder('utf-8').decode(resolved.bytes)
-        }
+      const origin = entry.ref.origin
+      if (origin !== 'native_file' && origin !== 'task_delivery') {
+        try {
+          const resolved = await client.resolveProduct(entry.ref)
+          if (resolved.bytes && resolved.bytes.byteLength <= 1024 * 1024) {
+            const media = entry.media_type?.split(';')[0].trim().toLowerCase() || ''
+            if (media.startsWith('text/') || media === 'application/json' || /\.(html?|md|markdown|csv|tsv|json|txt)$/i.test(fileName)) {
+              textContent = new TextDecoder('utf-8').decode(resolved.bytes)
+            }
+          }
+        } catch {/* Backend product_resolver still resolves verified refs when available. */}
       }
-    } catch {/* Proceed with metadata-only conversion if raw preview bytes fail. */}
-    const created = await artifactClient.createFromProduct(currentId, {
-      file_name: fileName,
-      title: entry.title,
-      content: textContent,
-      product_ref: entry.ref as unknown as Record<string, unknown>,
-    })
-    markManualView()
-    setPendingArtifactId(created.artifact.artifact_id)
-    setResourceView('artifacts')
-    setProductsOpen(true)
-  }, [artifactClient, client, currentId])
+      const created = await artifactClient.createFromProduct(currentId, {
+        file_name: fileName,
+        title: entry.title,
+        content: textContent,
+        product_ref: entry.ref as unknown as Record<string, unknown>,
+      })
+      markManualView()
+      setPendingArtifactRequest({ artifactId: created.artifact.artifact_id, nonce: Date.now() })
+      setResourceView('artifacts')
+      setProductsOpen(true)
+    } catch (err: unknown) {
+      setArtifactConvertError(err instanceof Error ? err.message : '转入制品工坊失败，请重试。')
+    } finally {
+      setConvertingProduct(false)
+    }
+  }, [artifactClient, client, convertingProduct, currentId])
   const draftFromGatewayMap=useCallback((promptText:string)=>{
     const trimmed=promptText.trim()
     if(!trimmed)return
@@ -1230,7 +1247,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
           workspaceId={artifactWorkspace}
           threadId={currentId}
           active={resourceView === 'artifacts' && productsOpen}
-          selectArtifactId={pendingArtifactId}
+          selectArtifactId={pendingArtifactRequest?.artifactId ?? null}
+          selectArtifactNonce={pendingArtifactRequest?.nonce}
           onSendToCopilot={quote => sharedNavigation?.copilot?.summon(quote)}
           onSendToMainThread={draftFromGatewayMap}
         />
@@ -1260,6 +1278,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     onReference={(entry,excerpt,local,row)=>setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',...(excerpt?{excerpt}:{}),...(local?{local_selection:local}:{}),...(row?{row_selection:row}:{})},nonce:Date.now()})}
     onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}} onPublishedDelivery={()=>{notifyWorkspace('capstone-session-renamed')}} onLocate={attemptId=>void locateInstruction(attemptId)} onBrowse={entry=>{if(entry.ref.attempt_id!==latestInstructionAttempt)markManualView();else setRequestedProduct(undefined)}} onInspect={setInspectedProductAttempt}
     onOpenInArtifacts={artifactsEnabled ? entry => { void openProductInArtifacts(entry) } : undefined}
+    openingInArtifacts={convertingProduct}
+    artifactOpenError={artifactConvertError}
     fallback={<><details open={requestedProduct?.origin==='native_file'}><summary>指令文件</summary>{filesPanel}</details><details><summary>任务交付</summary><TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision}/></details><details><summary>过程记录</summary>{processPanel}</details></>}/>
   const materials=inputCatalog?.materials||[]
   const remainingMaterialBytes=Math.max(0,applicationCapacity('inline_material_bytes')-materials.reduce((sum,item)=>sum+(item.size_bytes||0),0))

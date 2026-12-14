@@ -5,12 +5,13 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { connect as netConnect } from 'node:net';
 import { join } from 'node:path';
 import { ALL_ARTIFACT_TYPES, injectCapstoneEmbed } from './embed-shell.ts';
+import { importProductIntoArtifact } from './importer.ts';
 import { verifyCapstoneToken } from '../../capstone-plugin/capstone-auth-plugin.mjs';
 
 const ARTIFACT_ID = /^art_[0-9a-z]{10,40}$/;
 
 const VALID_TYPE_SET = new Set<string>(ALL_ARTIFACT_TYPES);
-const MAX_ENSURE_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_ENSURE_BODY_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TITLE = '未命名制品';
 
 export interface GatewayHostAdapter {
@@ -21,6 +22,7 @@ export interface GatewayHostAdapter {
   };
   rooms: {
     rootOf: (id: string) => string;
+    internal?: (route: string, init?: { method?: string; query?: Record<string, string>; body?: unknown }) => Promise<Response>;
   };
   scaffold?: (root: string, input: { id: string; type: string; title: string }) => Promise<void>;
 }
@@ -30,7 +32,10 @@ export interface EnsureArtifactInput {
   type: string;
   title: string;
   ownerUser: string;
+  fileName?: string;
   content?: string;
+  contentBase64?: string;
+  overwriteIfEmpty?: boolean;
 }
 
 export interface GatewayOptions {
@@ -148,7 +153,7 @@ export function rewriteEmbedResponseHeaders(
 export async function ensureArtifactInCatalog(
   host: GatewayHostAdapter,
   input: EnsureArtifactInput,
-): Promise<void> {
+): Promise<{ imported: boolean }> {
   if (!ARTIFACT_ID.test(input.id)) {
     throw new Error(`Invalid artifact_id: ${input.id}`);
   }
@@ -156,8 +161,9 @@ export async function ensureArtifactInCatalog(
   const title = (input.title || '').trim().slice(0, 200) || DEFAULT_TITLE;
   const ownerUser = (input.ownerUser || '').trim() || 'capstone-operator';
   const root = host.rooms.rootOf(input.id);
+  const alreadyExisted = existsSync(root);
 
-  if (!existsSync(root)) {
+  if (!alreadyExisted) {
     try {
       if (host.scaffold) {
         await host.scaffold(root, { id: input.id, type, title });
@@ -170,12 +176,30 @@ export async function ensureArtifactInCatalog(
     }
   }
 
-  if (type === 'page') {
+  let contentBytes: Uint8Array | undefined;
+  if (typeof input.contentBase64 === 'string' && input.contentBase64.length > 0) {
+    contentBytes = Buffer.from(input.contentBase64, 'base64');
+  }
+  const hasPayload = Boolean((contentBytes && contentBytes.byteLength > 0) || (typeof input.content === 'string' && input.content.trim()));
+
+  let imported = false;
+  if (hasPayload) {
+    if (alreadyExisted) {
+      await host.rooms.internal?.('close', { method: 'POST', body: { id: input.id } }).catch(() => {});
+    }
+    const res = await importProductIntoArtifact(root, {
+      id: input.id,
+      type,
+      title,
+      fileName: input.fileName,
+      content: input.content,
+      contentBytes,
+      overwriteIfEmpty: input.overwriteIfEmpty,
+    });
+    imported = res.imported;
+  } else if (type === 'page') {
     const htmlPath = join(root, 'index.html');
-    if (typeof input.content === 'string' && input.content.trim()) {
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      await writeFile(htmlPath, input.content, 'utf8');
-    } else if (!existsSync(htmlPath)) {
+    if (!existsSync(htmlPath)) {
       await mkdir(root, { recursive: true, mode: 0o700 });
       const safeTitle = title.replace(/[<>&"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch] || ch));
       const starterHtml = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><style>body{margin:0;padding:32px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f3;color:#1f332b}.card{max-width:760px;margin:0 auto;padding:24px 28px;background:#fff;border:1px solid #d5ded8;border-radius:10px}h1{margin:0 0 10px;font-size:20px;color:#13231d}p{margin:0;color:#55665e;line-height:1.6}</style></head><body><main class="card"><h1>${safeTitle}</h1><p>空白 HTML 交互页已就绪。可在右侧副驾或主会话中基于此制品继续生成与编辑内容。</p></main></body></html>\n`;
@@ -192,6 +216,7 @@ export async function ensureArtifactInCatalog(
       ownerUser,
     });
   }
+  return { imported };
 }
 
 async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
@@ -239,14 +264,17 @@ export function createCapstoneGatewayServer(options: GatewayOptions): Server {
       }
       try {
         const body = await readJsonBody(req, MAX_ENSURE_BODY_BYTES);
-        await ensureArtifactInCatalog(options.host, {
+        const ensureResult = await ensureArtifactInCatalog(options.host, {
           id: String(body.artifact_id || '').trim(),
           type: String(body.artifact_type || 'docs').trim(),
           title: String(body.title || DEFAULT_TITLE),
           ownerUser: String(body.owner_user || 'capstone-operator'),
+          fileName: typeof body.file_name === 'string' ? body.file_name : undefined,
           content: typeof body.content === 'string' ? body.content : undefined,
+          contentBase64: typeof body.content_base64 === 'string' ? body.content_base64 : undefined,
+          overwriteIfEmpty: body.overwrite_if_empty === true,
         });
-        writeJson(res, 200, { ok: true });
+        writeJson(res, 200, { ok: true, imported: ensureResult.imported });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'ensure_failed';
         writeJson(res, msg === 'payload_too_large' ? 413 : 400, { code: 'bad_request', message: msg });

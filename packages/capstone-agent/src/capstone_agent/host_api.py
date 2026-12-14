@@ -1108,6 +1108,33 @@ def create_host_app(
                 token_secret=os.environ.get('CAPSTONE_ARTIFACTS_TOKEN_SECRET', 'local-dev-artifacts-secret-32-chars!!'),
                 lane=os.environ.get('CAPSTONE_EXECUTION_LANE', 'default'),
             )
+            def _resolve_product_bytes(tid: str, ref: dict[str, Any]) -> bytes | None:
+                import base64
+                from .thread_products import checked_ref, resolve_product
+
+                objects = None if artifacts is None else artifacts.store
+                origin = checked_ref(ref).get('origin')
+                if origin in {'native_file', 'task_delivery'}:
+                    resolved_bytes = resolve_product(
+                        thread_service,
+                        objects,
+                        tid,
+                        ref,
+                        executor=native_artifact_executor,
+                        binary=True,
+                    )
+                    return bytes(resolved_bytes) if isinstance(resolved_bytes, (bytes, bytearray)) else None
+                resolved = resolve_product(
+                    thread_service,
+                    objects,
+                    tid,
+                    ref,
+                    executor=native_artifact_executor,
+                    binary=False,
+                )
+                b64 = resolved.get('content_base64') if isinstance(resolved, dict) else None
+                return base64.b64decode(b64) if isinstance(b64, str) and b64 else None
+
             register_artifacts_routes(
                 app,
                 artifact_store=resolved_artifact_store,
@@ -1115,6 +1142,7 @@ def create_host_app(
                 workspace_store=resolved_workspace_store,
                 authorize=require_private_thread,
                 enabled_fn=lambda: os.environ.get('CAPSTONE_ARTIFACTS_ENABLED', '0') == '1',
+                product_resolver=_resolve_product_bytes,
             )
         resolved_gateway_registry_store = gateway_registry_store
         if resolved_gateway_registry_store is None and isinstance(thread_dsn, str) and thread_dsn:

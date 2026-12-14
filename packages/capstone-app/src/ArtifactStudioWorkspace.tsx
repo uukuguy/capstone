@@ -34,6 +34,7 @@ export default function ArtifactStudioWorkspace({
   active,
   draggingSplitter,
   selectArtifactId,
+  selectArtifactNonce,
   onSendToCopilot,
   onSendToMainThread,
 }: {
@@ -43,6 +44,7 @@ export default function ArtifactStudioWorkspace({
   active: boolean
   draggingSplitter?: boolean
   selectArtifactId?: string | null
+  selectArtifactNonce?: number
   onSendToCopilot?: (quoteText: string) => void
   onSendToMainThread?: (draftText: string) => void
 }) {
@@ -67,6 +69,7 @@ export default function ArtifactStudioWorkspace({
   const [error, setError] = useState<string | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const undoTimerRef = useRef<number | undefined>(undefined)
+  const scopeRef = useRef<{ scope: string; client: ArtifactStudioClient | null }>({ scope: '', client: null })
 
   const refreshPool = async (preferredId?: string | null, signal?: AbortSignal) => {
     const [items, folderList] = await Promise.all([
@@ -95,15 +98,19 @@ export default function ArtifactStudioWorkspace({
   }
 
   useEffect(() => {
-    setArtifacts([])
-    setSelected(null)
-    setSession(null)
-    setRevisions([])
-    setHistoryOpen(false)
-    setSourcesReport(null)
-    setSourcesOpen(false)
-    setActiveAnchor(undefined)
-    setError(null)
+    const scopeKey = `${workspaceId}::${threadId}`
+    if (scopeRef.current.scope !== scopeKey || scopeRef.current.client !== client) {
+      scopeRef.current = { scope: scopeKey, client }
+      setArtifacts([])
+      setSelected(null)
+      setSession(null)
+      setRevisions([])
+      setHistoryOpen(false)
+      setSourcesReport(null)
+      setSourcesOpen(false)
+      setActiveAnchor(undefined)
+      setError(null)
+    }
     if (!active || !threadId || threadId === 'new') return
 
     const controller = new AbortController()
@@ -112,19 +119,7 @@ export default function ArtifactStudioWorkspace({
     })
 
     return () => controller.abort()
-  }, [active, client, threadId, workspaceId])
-
-  useEffect(() => {
-    if (!active || !selectArtifactId) return
-    const existing = artifacts.find(item => item.artifact_id === selectArtifactId)
-    if (existing) {
-      setSelected(existing)
-      return
-    }
-    if (threadId && threadId !== 'new') {
-      void refreshPool(selectArtifactId).catch(() => {})
-    }
-  }, [selectArtifactId, active])
+  }, [active, client, threadId, workspaceId, selectArtifactId, selectArtifactNonce])
 
   useEffect(() => {
     if (!active || !selected) {
@@ -141,7 +136,7 @@ export default function ArtifactStudioWorkspace({
         }
       })
     return () => controller.abort()
-  }, [active, client, selected?.artifact_id, selected?.working_revision, threadId])
+  }, [active, client, selected?.artifact_id, selected?.working_revision, selectArtifactNonce, threadId])
 
   useEffect(() => {
     if (!active || !selected || !client.listSources) {
