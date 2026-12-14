@@ -25,6 +25,7 @@ test('plugin passes upstream @openartifactsai/host-plugin/contract checkPlugin',
   const checked = checkPlugin(plugin, 'capstone-auth-plugin.mjs');
   assert.deepEqual(checked.errors, []);
   assert.notEqual(checked.plugin, null);
+  assert.equal(plugin.auth.recheck, false);
 });
 
 test('verifyCapstoneToken accepts valid HMAC token and rejects tampered or expired tokens', () => {

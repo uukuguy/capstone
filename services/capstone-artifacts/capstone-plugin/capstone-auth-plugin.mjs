@@ -80,6 +80,7 @@ export default {
     expectedLane: { type: 'string', required: false },
   },
   auth: {
+    recheck: false,
     async authenticate({ request }, ctx) {
       const token = extractToken(request);
       if (!token) return null;
