@@ -14,8 +14,12 @@ async function run(): Promise<void> {
   const tokenSecret = process.env.CAPSTONE_ARTIFACTS_TOKEN_SECRET || 'local-dev-artifacts-secret-32-chars!!';
   const expectedLane = process.env.CAPSTONE_EXECUTION_LANE || 'default';
 
+  const upstreamRoot = join(import.meta.dirname, '../../upstream');
   const env = {
     ...process.env,
+    CAPSTONE_ARTIFACTS_TOKEN_SECRET: tokenSecret,
+    OA_UI_DIR: process.env.OA_UI_DIR || join(upstreamRoot, 'dist/daemon'),
+    OA_ASSETS_DIR: process.env.OA_ASSETS_DIR || join(upstreamRoot, 'dist/server'),
     OA_APP_ORIGIN: process.env.OA_APP_ORIGIN || isolation.appOrigin,
     OA_CONTENT_ORIGIN: isolation.contentOrigin,
     OA_CONTENT_SAME_SITE: process.env.OA_CONTENT_SAME_SITE || (isolation.mode === 'pure-ip' ? 'true' : 'false'),
@@ -33,7 +37,7 @@ async function run(): Promise<void> {
     env: nodeEnv,
     uiDir: uiDirOf(env),
     trustProxy: true,
-    plugins: [{ id: 'capstone-auth', plugin: pluginMod.default, config: { tokenSecret, expectedLane } }],
+    plugins: [{ entry: { use: pluginPath, config: { tokenSecret: { env: 'CAPSTONE_ARTIFACTS_TOKEN_SECRET' }, expectedLane } }, plugin: pluginMod.default }],
     pluginEnv: env,
   });
 

@@ -497,6 +497,7 @@ def create_host_app(
             "execution_lane": execution_lane,
             "companion_lanes": [dict(entry) for entry in companion_lanes],
             "default_workspace": default_ws,
+            "artifacts_enabled": os.environ.get("CAPSTONE_ARTIFACTS_ENABLED", "0") == "1",
             "capacity": current_capacity().to_document(),
         }
 

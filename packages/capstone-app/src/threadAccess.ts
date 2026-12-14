@@ -32,9 +32,10 @@ export interface ThreadLaneInfo {
   executionLane: string
   companionLanes: readonly CompanionLane[]
   defaultWorkspace?: string
+  artifactsEnabled?: boolean
 }
 
-const defaultLaneInfo: ThreadLaneInfo = { executionLane: 'default', companionLanes: [] }
+const defaultLaneInfo: ThreadLaneInfo = { executionLane: 'default', companionLanes: [], artifactsEnabled: false }
 let currentLaneInfo: ThreadLaneInfo = defaultLaneInfo
 const laneListeners = new Set<() => void>()
 
@@ -129,6 +130,7 @@ function parseCompanionLanes(raw: unknown): CompanionLane[] {
 function updateLaneInfo(next: ThreadLaneInfo) {
   if (currentLaneInfo.executionLane === next.executionLane
       && currentLaneInfo.defaultWorkspace === next.defaultWorkspace
+      && Boolean(currentLaneInfo.artifactsEnabled) === Boolean(next.artifactsEnabled)
       && currentLaneInfo.companionLanes.length === next.companionLanes.length
       && currentLaneInfo.companionLanes.every((item, idx) =>
         item.lane === next.companionLanes[idx].lane
@@ -142,6 +144,10 @@ function updateLaneInfo(next: ThreadLaneInfo) {
 
 export function getThreadLaneInfo(): ThreadLaneInfo {
   return currentLaneInfo
+}
+
+export function isArtifactsEnabled(): boolean {
+  return currentLaneInfo.artifactsEnabled === true
 }
 
 export function subscribeThreadLaneInfo(listener: () => void): () => void {
@@ -264,6 +270,11 @@ export async function readThreadAccess(apiOrigin: string, signal: AbortSignal): 
     authProviders,
     user,
   })
-  updateLaneInfo({ executionLane, companionLanes, ...(defaultWorkspace ? { defaultWorkspace } : {}) })
+  updateLaneInfo({
+    executionLane,
+    companionLanes,
+    artifactsEnabled: record.artifacts_enabled === true,
+    ...(defaultWorkspace ? { defaultWorkspace } : {}),
+  })
   return body.mode
 }

@@ -1134,6 +1134,7 @@ CAPSTONE_ARTIFACTS_ALLOWED_FILES = CAPSTONE_ARTIFACTS_ANCHOR_FILES | {
     'packages/capstone-app/src/ArtifactDirectoryView.tsx',
     'packages/capstone-app/src/ArtifactStudioWorkspace.test.tsx',
     'packages/capstone-app/src/ThreadWorkAdapter.tsx',
+    'packages/capstone-app/src/threadAccess.ts',
     'packages/capstone-app/vite.config.ts',
     'compose.yaml',
     'deploy/intranet/lane-compose.yaml',

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import test from 'node:test';
+import { checkPlugin } from '../upstream/packages/host-plugin/src/contract.ts';
 import plugin, { verifyCapstoneToken } from './capstone-auth-plugin.mjs';
 
 const SECRET = 'test-artifacts-secret-at-least-32-chars!!';
@@ -19,6 +20,12 @@ function makeCtx(logs = []) {
     now: () => new Date('2026-12-14T16:00:00Z'),
   };
 }
+
+test('plugin passes upstream @openartifactsai/host-plugin/contract checkPlugin', () => {
+  const checked = checkPlugin(plugin, 'capstone-auth-plugin.mjs');
+  assert.deepEqual(checked.errors, []);
+  assert.notEqual(checked.plugin, null);
+});
 
 test('verifyCapstoneToken accepts valid HMAC token and rejects tampered or expired tokens', () => {
   const nowSec = Math.floor(Date.parse('2026-12-14T16:00:00Z') / 1000);
@@ -65,7 +72,7 @@ test('auth.authenticate extracts token from Authorization Bearer or X-Capstone-A
   const req = new Request('http://artifacts.internal/api/open', {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const identity = await plugin['auth.authenticate']({ request: req }, makeCtx());
+  const identity = await plugin.auth.authenticate({ request: req }, makeCtx());
   assert.equal(identity?.subject, 'usr_bob');
   assert.deepEqual(identity?.groups, ['ws:ws_grid', 'role:viewer', 'artifact:art_01']);
 
@@ -82,7 +89,7 @@ test('auth.authenticate extracts token from Authorization Bearer or X-Capstone-A
   const badReq = new Request('http://artifacts.internal/api/open', {
     headers: { 'X-Capstone-Artifact-Token': wrongLane },
   });
-  assert.equal(await plugin['auth.authenticate']({ request: badReq }, makeCtx()), null);
+  assert.equal(await plugin.auth.authenticate({ request: badReq }, makeCtx()), null);
 });
 
 test('authz.role maps workspace role strictly and denies viewer writes', async () => {
@@ -110,23 +117,23 @@ test('authz.role maps workspace role strictly and denies viewer writes', async (
     groups: ['plugin:capstone-auth:role:owner', 'plugin:capstone-auth:artifact:art_OTHER'],
   };
 
-  assert.equal(await plugin['authz.role']({ principal: viewerPrincipal, artifact }, ctx), 'viewer');
-  assert.equal(await plugin['authz.role']({ principal: editorPrincipal, artifact }, ctx), 'editor');
-  assert.equal(await plugin['authz.role']({ principal: mismatchPrincipal, artifact }, ctx), null);
+  assert.equal(await plugin.authz.role({ principal: viewerPrincipal, artifact }, ctx), 'viewer');
+  assert.equal(await plugin.authz.role({ principal: editorPrincipal, artifact }, ctx), 'editor');
+  assert.equal(await plugin.authz.role({ principal: mismatchPrincipal, artifact }, ctx), null);
 });
 
 test('guard blocks public sharing, external import, browser MCP, native Ask, and external URLs', async () => {
   const ctx = makeCtx();
   for (const action of ['share.change', 'link.publish', 'link.connect', 'type.publish', 'mcp.connect', 'agent.ask', 'folder.share', 'folder.publish']) {
     const decision = await plugin.guard({ action, principal: { kind: 'anonymous' } }, ctx);
-    assert.equal(decision.allow, false, `${action} must be blocked`);
+    assert.equal(typeof decision?.deny, 'string', `${action} must be denied`);
   }
-  const extImport = await plugin.guard({ action: 'artifact.import', input: { url: 'https://claude.ai/share/123' } }, ctx);
-  assert.equal(extImport.allow, false);
+  const extImport = await plugin.guard({ action: 'artifact.import', detail: { url: 'https://claude.ai/share/123' } }, ctx);
+  assert.equal(typeof extImport?.deny, 'string');
   const localCreate = await plugin.guard({ action: 'artifact.create', principal: { kind: 'user', id: 'u2', name: 'E', siteRole: 'member', groups: ['plugin:capstone-auth:role:editor'] } }, ctx);
-  assert.equal(localCreate.allow, true);
+  assert.equal(localCreate, undefined);
   const viewerCreate = await plugin.guard({ action: 'artifact.create', principal: { kind: 'user', id: 'u1', name: 'V', siteRole: 'member', groups: ['plugin:capstone-auth:role:viewer'] } }, ctx);
-  assert.equal(viewerCreate.allow, false);
+  assert.equal(typeof viewerCreate?.deny, 'string');
 });
 
 test('audit hooks log events without leaking tokens or secrets', async () => {

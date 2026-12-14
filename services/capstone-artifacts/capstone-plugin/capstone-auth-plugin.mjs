@@ -73,49 +73,53 @@ function parseGroupValue(groups, prefix) {
 export default {
   id: 'capstone-auth',
   apiVersion: 1,
-  configSchema: {
-    fields: [
-      { name: 'tokenSecret', type: 'secret', required: true },
-      { name: 'expectedLane', type: 'string', required: false },
-    ],
+  name: 'Capstone Workspace RBAC Auth',
+  version: '0.1.0',
+  config: {
+    tokenSecret: { type: 'secret', required: true },
+    expectedLane: { type: 'string', required: false },
   },
-  async 'auth.authenticate'({ request }, ctx) {
-    const token = extractToken(request);
-    if (!token) return null;
-    const nowSec = Math.floor(ctx.now().getTime() / 1000);
-    const claims = verifyCapstoneToken(token, ctx.config.tokenSecret, nowSec);
-    if (!claims) return null;
-    if (ctx.config.expectedLane && claims.lane && claims.lane !== ctx.config.expectedLane) return null;
-    return {
-      subject: claims.sub,
-      name: claims.sub,
-      groups: [`ws:${claims.workspace_id}`, `role:${claims.role}`, `artifact:${claims.artifact_id}`],
-    };
+  auth: {
+    async authenticate({ request }, ctx) {
+      const token = extractToken(request);
+      if (!token) return null;
+      const nowSec = Math.floor(ctx.now().getTime() / 1000);
+      const claims = verifyCapstoneToken(token, ctx.config.tokenSecret, nowSec);
+      if (!claims) return null;
+      if (ctx.config.expectedLane && claims.lane && claims.lane !== ctx.config.expectedLane) return null;
+      return {
+        subject: claims.sub,
+        name: claims.sub,
+        groups: [`ws:${claims.workspace_id}`, `role:${claims.role}`, `artifact:${claims.artifact_id}`],
+      };
+    },
   },
-  async 'authz.role'({ principal, artifact }, _ctx) {
-    if (!principal || principal.kind !== 'user') return null;
-    const boundArtifact = parseGroupValue(principal.groups, 'artifact:');
-    if (boundArtifact && boundArtifact !== '*' && boundArtifact !== artifact.id) return null;
-    const role = parseGroupValue(principal.groups, 'role:');
-    return VALID_ROLES.has(role) ? role : null;
+  authz: {
+    async role({ principal, artifact }, _ctx) {
+      if (!principal || principal.kind !== 'user') return null;
+      const boundArtifact = parseGroupValue(principal.groups, 'artifact:');
+      if (boundArtifact && boundArtifact !== '*' && boundArtifact !== artifact.id) return null;
+      const role = parseGroupValue(principal.groups, 'role:');
+      return VALID_ROLES.has(role) ? role : null;
+    },
   },
-  async guard({ action, principal, input }, _ctx) {
+  async guard({ action, principal, detail }, _ctx) {
     if (BLOCKED_ACTIONS.has(action)) {
-      return { allow: false, reason: `Intranet zero-egress policy blocks ${action}.` };
+      return { deny: `Intranet zero-egress policy blocks ${action}.` };
     }
     if (action === 'artifact.import') {
-      const sourceUrl = typeof input?.url === 'string' ? input.url : '';
+      const sourceUrl = typeof detail?.url === 'string' ? detail.url : '';
       if (/^https?:\/\//i.test(sourceUrl)) {
-        return { allow: false, reason: 'External URL import is forbidden in intranet mode.' };
+        return { deny: 'External URL import is forbidden in intranet mode.' };
       }
     }
     if (WRITE_ACTIONS.has(action)) {
       const role = principal?.kind === 'user' ? parseGroupValue(principal.groups, 'role:') : null;
       if (role !== 'owner' && role !== 'editor') {
-        return { allow: false, reason: 'Write actions require owner or editor workspace role.' };
+        return { deny: 'Write actions require owner or editor workspace role.' };
       }
     }
-    return { allow: true };
+    return undefined;
   },
   on: {
     'artifact.created': (event, ctx) => ctx.log(JSON.stringify({ event: 'artifact.created', actor: event.by?.id, artifactId: event.artifact?.id, type: event.artifact?.type })),

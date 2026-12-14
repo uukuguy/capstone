@@ -25,7 +25,12 @@ import {instructionProductScopesFromEvents,type InstructionProductScope} from '.
 import {isWorkspaceActive} from './workspaceName'
 import { applicationCapacity,rethrowDebugCapacity } from './applicationCapacity'
 import { buildAlignmentCardCandidate, buildAlignmentReplyText, parseCheckpointFence, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
-import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { isArtifactsEnabled, subscribeThreadLaneInfo } from './threadAccess'
+import { currentWorkspaceName } from './workspaceName'
+import { createHttpArtifactStudioClient } from './artifactStudioClient'
+
+const ArtifactStudioWorkspace = lazy(() => import('./ArtifactStudioWorkspace'))
 import { MessageNotSentError } from '@assistant-ui/react'
 import { Bug, ChevronDown, Clock3, Layers, Plus, RefreshCw } from 'lucide-react'
 import ThreadWorkspace from './ThreadWorkspace'
@@ -1200,6 +1205,27 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     onReference={(entry,excerpt,local,row)=>setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',...(excerpt?{excerpt}:{}),...(local?{local_selection:local}:{}),...(row?{row_selection:row}:{})},nonce:Date.now()})}
     onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}} onPublishedDelivery={()=>{notifyWorkspace('capstone-session-renamed')}} onLocate={attemptId=>void locateInstruction(attemptId)} onBrowse={entry=>{if(entry.ref.attempt_id!==latestInstructionAttempt)markManualView();else setRequestedProduct(undefined)}} onInspect={setInspectedProductAttempt}
     fallback={<><details open={requestedProduct?.origin==='native_file'}><summary>指令文件</summary>{filesPanel}</details><details><summary>任务交付</summary><TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision}/></details><details><summary>过程记录</summary>{processPanel}</details></>}/>
+  const artifactsEnabled = useSyncExternalStore(subscribeThreadLaneInfo, isArtifactsEnabled, isArtifactsEnabled)
+  const artifactWorkspace = currentWorkspaceName()
+  const artifactClient = useMemo(
+    () => createHttpArtifactStudioClient(import.meta.env.VITE_API_ORIGIN || '', artifactWorkspace),
+    [artifactWorkspace],
+  )
+  const artifactsView = artifactsEnabled ? {
+    id: 'artifacts',
+    label: '制品工坊',
+    description: '交互式制品编辑、目录管理与版本发布。',
+    content: (
+      <Suspense fallback={<div className="thread-loading">正在加载制品工坊…</div>}>
+        <ArtifactStudioWorkspace
+          client={artifactClient}
+          workspaceId={artifactWorkspace}
+          threadId={currentId}
+          active={resourceView === 'artifacts' && productsOpen}
+        />
+      </Suspense>
+    ),
+  } : null
   const materials=inputCatalog?.materials||[]
   const remainingMaterialBytes=Math.max(0,applicationCapacity('inline_material_bytes')-materials.reduce((sum,item)=>sum+(item.size_bytes||0),0))
   const activeModelPage=professional?.activeGridPageId
@@ -1444,6 +1470,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
+      artifactsView,
       debugView,
     })}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}
