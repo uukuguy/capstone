@@ -110,7 +110,13 @@ def register_artifacts_routes(
             raise _err(404, 'artifacts_disabled', '制品工坊功能尚未启用。')
 
     def _workspace_id(request: Request, explicit: str | None = None) -> str:
-        return (explicit or request.headers.get('x-capstone-workspace') or 'enterprise').strip()
+        return (
+            explicit
+            or getattr(request.state, 'workspace_name', None)
+            or request.headers.get('capstone-workspace')
+            or request.headers.get('x-capstone-workspace')
+            or 'enterprise'
+        ).strip()
 
     def _require_role(request: Request, workspace_id: str, allowed: set[str]) -> tuple[str, str]:
         principal = getattr(request.state, 'principal', None)

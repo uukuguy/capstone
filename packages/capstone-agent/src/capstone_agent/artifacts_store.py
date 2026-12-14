@@ -229,6 +229,7 @@ class ArtifactStore:
     def initialize(self) -> None:
         with self._connect() as conn:
             if self.dsn:
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext('capstone-artifacts-schema/1'))")
                 conn.execute(ADDITIVE_PG_DDL)
             else:
                 conn.executescript(SQLITE_DDL)
