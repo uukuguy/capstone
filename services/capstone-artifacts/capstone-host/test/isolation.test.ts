@@ -307,3 +307,56 @@ test('createCapstoneGatewayServer bumps access generation, strips oa_session on 
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('createZeroCookieContentHandler rewrites rooms writeHead single-origin CSP to multi-origin frame-ancestors and preserves zero Set-Cookie', () => {
+  const headers: Record<string, string> = {};
+  const fakeReq = {
+    headers: { host: 'art-1.content.localhost:4901', origin: 'http://127.0.0.1:5174', cookie: 'secret=1' },
+    url: '/design/v1.tok/',
+  } as unknown as IncomingMessage;
+  const fakeRes = Object.assign(new EventEmitter(), {
+    getHeader(name: string) {
+      return headers[name.toLowerCase()];
+    },
+    setHeader(name: string, value: string) {
+      headers[name.toLowerCase()] = String(value);
+      return this;
+    },
+    appendHeader(name: string, value: string) {
+      headers[name.toLowerCase()] = String(value);
+      return this;
+    },
+    removeHeader(name: string) {
+      delete headers[name.toLowerCase()];
+    },
+    writeHead(_status: number, extra?: Record<string, string>) {
+      if (extra) for (const [k, v] of Object.entries(extra)) headers[k.toLowerCase()] = String(v);
+      return this;
+    },
+  }) as unknown as ServerResponse;
+
+  const handler = createZeroCookieContentHandler(
+    {
+      handle(_req, res) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "frame-ancestors 'self' http://localhost:5174; object-src 'none'",
+          'Access-Control-Allow-Origin': 'http://localhost:5174',
+          'Set-Cookie': 'oa_session=leak',
+        });
+      },
+    },
+    {
+      appOrigin: 'http://localhost:5174',
+      allowedOrigins: ['http://localhost:5174', 'http://127.0.0.1:5174', 'http://192.168.100.161:5174'],
+    },
+  );
+  handler(fakeReq, fakeRes);
+  assert.equal(headers['set-cookie'], undefined);
+  assert.equal(headers['access-control-allow-origin'], 'http://127.0.0.1:5174');
+  assert.match(headers['content-security-policy'], /object-src 'none'/);
+  assert.match(
+    headers['content-security-policy'],
+    /frame-ancestors 'self' http:\/\/localhost:5174 http:\/\/127\.0\.0\.1:5174 http:\/\/192\.168\.100\.161:5174/,
+  );
+});

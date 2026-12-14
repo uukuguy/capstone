@@ -170,9 +170,17 @@ export async function ensureArtifactInCatalog(
     }
   }
 
-  if (type === 'page' && typeof input.content === 'string' && input.content.trim()) {
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    await writeFile(join(root, 'index.html'), input.content, 'utf8');
+  if (type === 'page') {
+    const htmlPath = join(root, 'index.html');
+    if (typeof input.content === 'string' && input.content.trim()) {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      await writeFile(htmlPath, input.content, 'utf8');
+    } else if (!existsSync(htmlPath)) {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const safeTitle = title.replace(/[<>&"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[ch] || ch));
+      const starterHtml = `<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><style>body{margin:0;padding:32px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f3;color:#1f332b}.card{max-width:760px;margin:0 auto;padding:24px 28px;background:#fff;border:1px solid #d5ded8;border-radius:10px}h1{margin:0 0 10px;font-size:20px;color:#13231d}p{margin:0;color:#55665e;line-height:1.6}</style></head><body><main class="card"><h1>${safeTitle}</h1><p>空白 HTML 交互页已就绪。可在右侧副驾或主会话中基于此制品继续生成与编辑内容。</p></main></body></html>\n`;
+      await writeFile(htmlPath, starterHtml, 'utf8');
+    }
   }
 
   const existing = await host.catalog.getArtifact(input.id);

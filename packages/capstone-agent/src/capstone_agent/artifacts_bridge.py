@@ -233,6 +233,7 @@ class ArtifactsBridge:
         params: dict[str, str] = {
             'embed': 'capstone',
             'ask': '0',
+            'toolbar': '0',
             'cap_token': token,
         }
         if artifact_type:

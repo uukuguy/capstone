@@ -1325,10 +1325,26 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-conversation-workspace.is-artifacts-copilot-focus .thread-app-columns { display: block; }
 .thread-conversation-workspace.is-resource-expanded .thread-resource-panel,
 .thread-conversation-workspace.is-artifacts-copilot-focus .thread-resource-panel { height: 100%; }
-.capstone-artifacts-studio { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 520px; }
-.capstone-artifacts-studio iframe { flex: 1; min-height: 360px; }
+.capstone-artifacts-studio-host { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.workspace-product-paper:has(> .capstone-artifacts-studio-host) { height: 100%; min-height: 0; padding: 0; border: 0; box-shadow: none; }
+.capstone-artifacts-studio .wb-stage { padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #fff; }
+.capstone-artifacts-dochead { width: 100%; }
+.capstone-artifacts-iframe { flex: 1; width: 100%; height: 100%; min-height: 360px; border: 0; background: #fff; display: block; }
+.capstone-artifacts-rail-create { display: flex; align-items: center; gap: 6px; width: 100%; }
+.capstone-artifacts-select, .capstone-artifacts-input { height: 29px; min-width: 0; padding: 0 8px; border: 1px solid var(--wb-line, #d5ded8); border-radius: 6px; background: #fff; color: var(--wb-ink-strong, #13231d); font-size: 11.5px; }
+.capstone-artifacts-rail-create .capstone-artifacts-select { flex: 1; }
 .capstone-artifacts-full-controls { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .capstone-artifacts-filters, .capstone-artifacts-breadcrumbs, .capstone-artifacts-folder-create, .capstone-artifacts-item-actions, .capstone-artifact-outcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.capstone-artifacts-folder-create .capstone-artifacts-input { flex: 1; }
+.capstone-artifacts-item-meta { flex-wrap: wrap; }
+.capstone-artifacts-mode-btn { height: 29px; flex: none; padding: 0 8px; }
+.capstone-artifacts-md-fold { margin-top: 8px; border-top: 1px solid var(--wb-line-soft, #e4ebe6); padding-top: 8px; font-size: 11.5px; color: var(--wb-muted, #55665e); }
+.capstone-artifacts-md-fold summary { cursor: pointer; padding: 4px; font-weight: 600; }
+.capstone-artifacts-promote-btn { flex: none; padding: 3px 7px; font-size: 11px; }
+.capstone-artifacts-banner { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--wb-line-soft, #e4ebe6); background: #fafaf4; font-size: 12px; }
+.capstone-artifacts-error { margin: 0; color: var(--wb-danger, #b0312b); font-weight: 500; }
+.capstone-artifacts-undo { display: flex; align-items: center; gap: 8px; }
+.capstone-artifacts-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color: var(--wb-muted, #55665e); font-size: 13px; }
 .capstone-artifact-focus-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .capstone-artifact-focus-anchor { color: var(--sg-muted, #55665e); font-size: 11px; }
 .capstone-artifact-copilot-picker { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin-top: 4px; }

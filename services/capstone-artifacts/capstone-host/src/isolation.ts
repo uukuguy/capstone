@@ -69,46 +69,103 @@ export function buildZeroEgressCsp(options: {
   ].join('; ');
 }
 
+export function enforceContentCsp(
+  rawCsp: string | undefined,
+  fallbackCsp: string,
+  allowedOrigins: readonly string[],
+): string {
+  const trimmedRaw = (rawCsp || '').trim();
+  if (!trimmedRaw) return fallbackCsp;
+  const frameAncestors = [
+    "'self'",
+    ...Array.from(new Set(allowedOrigins.map((item) => item.trim()).filter(Boolean))),
+  ].join(' ');
+  let sawFrameAncestors = false;
+  const directives = trimmedRaw
+    .split(';')
+    .map((directive) => {
+      const part = directive.trim();
+      if (!part) return '';
+      if (/^frame-ancestors\b/i.test(part)) {
+        sawFrameAncestors = true;
+        return `frame-ancestors ${frameAncestors}`;
+      }
+      if (/^img-src\b/i.test(part)) {
+        return part
+          .split(/\s+/)
+          .filter((token) => token !== 'https:' && token !== 'http:')
+          .join(' ');
+      }
+      return part;
+    })
+    .filter(Boolean);
+  if (!sawFrameAncestors) {
+    directives.push(`frame-ancestors ${frameAncestors}`);
+  }
+  return directives.join('; ');
+}
+
 export function createZeroCookieContentHandler(
   rooms: { handle: (req: IncomingMessage, res: ServerResponse) => void },
   options: { appOrigin: string; allowedOrigins?: readonly string[]; allowInlinePageScript?: boolean },
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const csp = buildZeroEgressCsp(options);
-  const allowedOriginSet = new Set(
-    (options.allowedOrigins && options.allowedOrigins.length > 0 ? options.allowedOrigins : [options.appOrigin])
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean),
-  );
+  const allowedList =
+    options.allowedOrigins && options.allowedOrigins.length > 0
+      ? options.allowedOrigins
+      : [options.appOrigin];
+  const allowedOriginSet = new Set(allowedList.map((item) => item.trim().toLowerCase()).filter(Boolean));
   return (req, res) => {
     delete req.headers.cookie;
     withoutCookies(res);
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const reflectedOrigin = reqOrigin && allowedOriginSet.has(reqOrigin.toLowerCase()) ? reqOrigin : '';
-    if (reflectedOrigin) {
-      const origSetHeader = res.setHeader.bind(res);
-      res.setHeader = ((name: string, value: number | string | readonly string[]) => {
-        if (name.toLowerCase() === 'access-control-allow-origin') {
-          return origSetHeader(name, reflectedOrigin);
-        }
-        return origSetHeader(name, value);
-      }) as ServerResponse['setHeader'];
-      const origWriteHead = res.writeHead.bind(res) as (status: number, ...rest: unknown[]) => ServerResponse;
-      res.writeHead = ((status: number, ...rest: unknown[]) => {
-        res.setHeader('Access-Control-Allow-Origin', reflectedOrigin);
-        res.setHeader('Vary', 'Origin');
-        const last = rest.length - 1;
-        if (last >= 0 && rest[last] && typeof rest[last] === 'object' && !Array.isArray(rest[last])) {
-          const obj = { ...(rest[last] as Record<string, unknown>) };
-          for (const k of Object.keys(obj)) {
-            if (k.toLowerCase() === 'access-control-allow-origin') {
-              obj[k] = reflectedOrigin;
-            }
+
+    const origSetHeader = res.setHeader.bind(res);
+    res.setHeader = ((name: string, value: number | string | readonly string[]) => {
+      const lower = name.toLowerCase();
+      if (lower === 'content-security-policy') {
+        const text = Array.isArray(value) ? value.join('; ') : String(value);
+        return origSetHeader(name, enforceContentCsp(text, csp, allowedList));
+      }
+      if (reflectedOrigin && lower === 'access-control-allow-origin') {
+        return origSetHeader(name, reflectedOrigin);
+      }
+      return origSetHeader(name, value);
+    }) as ServerResponse['setHeader'];
+
+    const origWriteHead = res.writeHead.bind(res) as (status: number, ...rest: unknown[]) => ServerResponse;
+    res.writeHead = ((status: number, ...rest: unknown[]) => {
+      const currentCsp = typeof res.getHeader === 'function' ? res.getHeader('content-security-policy') : undefined;
+      origSetHeader(
+        'Content-Security-Policy',
+        enforceContentCsp(
+          Array.isArray(currentCsp) ? currentCsp.join('; ') : currentCsp ? String(currentCsp) : undefined,
+          csp,
+          allowedList,
+        ),
+      );
+      if (reflectedOrigin) {
+        origSetHeader('Access-Control-Allow-Origin', reflectedOrigin);
+        origSetHeader('Vary', 'Origin');
+      }
+      const last = rest.length - 1;
+      if (last >= 0 && rest[last] && typeof rest[last] === 'object' && !Array.isArray(rest[last])) {
+        const obj = { ...(rest[last] as Record<string, unknown>) };
+        for (const k of Object.keys(obj)) {
+          const lower = k.toLowerCase();
+          if (lower === 'content-security-policy') {
+            const v = obj[k];
+            obj[k] = enforceContentCsp(Array.isArray(v) ? v.join('; ') : String(v), csp, allowedList);
+          } else if (reflectedOrigin && lower === 'access-control-allow-origin') {
+            obj[k] = reflectedOrigin;
           }
-          rest[last] = obj;
         }
-        return origWriteHead(status, ...rest);
-      }) as ServerResponse['writeHead'];
-    }
+        rest[last] = obj;
+      }
+      return origWriteHead(status, ...rest);
+    }) as ServerResponse['writeHead'];
+
     res.setHeader('Content-Security-Policy', csp);
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');

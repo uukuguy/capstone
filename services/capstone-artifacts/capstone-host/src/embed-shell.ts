@@ -38,6 +38,8 @@ const CAPSTONE_EMBED_STYLE = `<style id="capstone-embed-style">
   --surface: #f5f6f3;
   --accent: #1f6b54;
 }
+header[aria-label="顶栏"],
+header[aria-label="Top bar"],
 [data-testid="shell-home-link"],
 [data-testid="shell-account-menu"],
 [data-testid="shell-share-button"],
