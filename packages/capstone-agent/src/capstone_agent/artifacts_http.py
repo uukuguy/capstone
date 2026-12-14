@@ -18,6 +18,13 @@ from .artifacts_bridge import (
     pack_artifact_bundle,
     sanitize_html_external_refs,
 )
+from .artifacts_sources import (
+    SourceImmutabilityError,
+    SourceValidationError,
+    build_verified_grid_source,
+    build_verified_retrieval_source,
+    evaluate_sources_freshness,
+)
 from .artifacts_store import ArtifactLifecycleError, FolderDepthExceeded, VALID_TYPES
 
 MAX_BODY_BYTES = 16384
@@ -54,6 +61,29 @@ async def _read_json(request: Request, *, max_bytes: int = MAX_BODY_BYTES) -> di
     if not isinstance(parsed, dict):
         raise _err(400, 'artifacts_invalid_json', '请求 JSON 必须为对象。')
     return parsed
+
+
+def _parse_json_mapping(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError as exc:
+        raise _err(400, 'artifact_sources_invalid_query', '来源校验映射参数 JSON 无效。') from exc
+    if not isinstance(parsed, dict):
+        raise _err(400, 'artifact_sources_invalid_query', '来源校验映射参数必须为对象。')
+    return parsed
+
+
+def _build_verified_source_record(body: dict[str, Any]) -> dict[str, Any]:
+    kind = str(body.get('kind') or 'reviewed_retrieval').strip()
+    source_payload = body.get('source') if isinstance(body.get('source'), dict) else body
+    try:
+        if kind == 'grid_authority':
+            return build_verified_grid_source(source_payload)
+        return build_verified_retrieval_source({**source_payload, 'kind': kind})
+    except SourceValidationError as exc:
+        raise _err(400, 'artifact_source_invalid', str(exc)) from exc
 
 
 def _map_product_artifact_type(file_name: str | None, requested_type: str | None) -> str:
@@ -418,6 +448,92 @@ def register_artifacts_routes(
             'draft_prompt': draft_prompt,
         }
 
+    @app.get('/api/v1/threads/{thread_id}/artifacts/{artifact_id}/sources')
+    async def get_artifact_sources(
+        thread_id: str,
+        artifact_id: str,
+        request: Request,
+        model_revisions: str | None = None,
+        resource_versions: str | None = None,
+        product_digests: str | None = None,
+    ):
+        _ensure_enabled()
+        authorize(request)
+        ws = _workspace_id(request)
+        _require_role(request, ws, {'owner', 'editor', 'viewer'})
+        found = await run_in_threadpool(artifact_store.get_artifact, ws, artifact_id)
+        if found is None or found['thread_id'] != thread_id:
+            raise _err(404, 'artifact_not_found', '制品不存在。')
+        model_map = _parse_json_mapping(model_revisions or request.headers.get('x-capstone-model-revisions'))
+        resource_map = _parse_json_mapping(resource_versions or request.headers.get('x-capstone-resource-versions'))
+        digest_map = _parse_json_mapping(product_digests or request.headers.get('x-capstone-product-digests'))
+        report = evaluate_sources_freshness(
+            found.get('source_refs_json') or [],
+            current_model_revisions={str(k): str(v) for k, v in model_map.items()},
+            current_resource_versions=resource_map,
+            current_product_digests={str(k): str(v) for k, v in digest_map.items()},
+        )
+        return {
+            'schema': 'capstone-artifact-sources/1',
+            'artifact_id': artifact_id,
+            'edit_layer_trust': 'human_or_copilot_edited',
+            **report,
+        }
+
+    @app.post('/api/v1/threads/{thread_id}/artifacts/{artifact_id}/sources/inject')
+    async def inject_artifact_source(thread_id: str, artifact_id: str, request: Request):
+        _ensure_enabled()
+        authorize(request)
+        ws = _workspace_id(request)
+        _require_role(request, ws, {'owner', 'editor'})
+        found = await run_in_threadpool(artifact_store.get_artifact, ws, artifact_id)
+        if found is None or found['thread_id'] != thread_id:
+            raise _err(404, 'artifact_not_found', '制品不存在。')
+        body = await _read_json(request, max_bytes=MAX_CONTENT_BODY_BYTES)
+        source_record = _build_verified_source_record(body)
+        try:
+            updated = await run_in_threadpool(artifact_store.bind_verified_source, ws, artifact_id, source_record)
+        except KeyError as exc:
+            raise _err(404, 'artifact_not_found', '制品不存在。') from exc
+        except ArtifactLifecycleError as exc:
+            raise _err(400, 'artifact_source_bind_invalid', str(exc)) from exc
+        return JSONResponse(
+            {'schema': 'capstone-artifact-source-injected/1', 'artifact': updated, 'source': source_record},
+            status_code=201,
+        )
+
+    @app.post('/api/v1/threads/{thread_id}/artifacts/{artifact_id}/sources/rebind')
+    async def rebind_artifact_source(thread_id: str, artifact_id: str, request: Request):
+        _ensure_enabled()
+        authorize(request)
+        ws = _workspace_id(request)
+        _require_role(request, ws, {'owner', 'editor'})
+        found = await run_in_threadpool(artifact_store.get_artifact, ws, artifact_id)
+        if found is None or found['thread_id'] != thread_id:
+            raise _err(404, 'artifact_not_found', '制品不存在。')
+        body = await _read_json(request, max_bytes=MAX_CONTENT_BODY_BYTES)
+        prev_id = str(body.get('previous_source_id') or '').strip()
+        if not prev_id:
+            raise _err(400, 'artifact_source_missing_previous', '重绑必须指定 previous_source_id。')
+        source_record = _build_verified_source_record(body)
+        try:
+            updated = await run_in_threadpool(
+                artifact_store.rebind_verified_source,
+                ws,
+                artifact_id,
+                previous_source_id=prev_id,
+                new_source_record=source_record,
+            )
+        except KeyError as exc:
+            raise _err(404, 'artifact_source_not_found', '待重绑来源不存在。') from exc
+        except ArtifactLifecycleError as exc:
+            raise _err(400, 'artifact_source_rebind_invalid', str(exc)) from exc
+        rebound_src = next(
+            (s for s in (updated.get('source_refs_json') or []) if isinstance(s, dict) and s.get('source_id') == source_record['source_id']),
+            source_record,
+        )
+        return {'schema': 'capstone-artifact-source-rebound/1', 'artifact': updated, 'source': rebound_src}
+
     @app.get('/api/v1/workspaces/{workspace_id}/artifacts')
     async def list_workspace_artifacts(
         workspace_id: str,
@@ -532,7 +648,7 @@ def register_artifacts_routes(
                 )
             except KeyError as exc:
                 raise _err(404, 'artifact_not_found', '目标制品不存在。') from exc
-            except (ValueError, ArtifactLifecycleError) as exc:
+            except (ValueError, ArtifactLifecycleError, SourceImmutabilityError) as exc:
                 raise _err(400, 'artifact_invalid', str(exc)) from exc
             return {'schema': 'capstone-artifact-tool-result/1', 'action': action, 'artifact': created}
 
@@ -602,4 +718,19 @@ def register_artifacts_routes(
             except ArtifactLifecycleError as exc:
                 raise _err(400, 'artifact_publish_invalid', str(exc)) from exc
             return {'schema': 'capstone-artifact-tool-result/1', 'action': action, 'revision': rev, 'product_ref': product_ref, 'blocked_external_refs': blocked}
+        if action == 'sources':
+            report = evaluate_sources_freshness(
+                found.get('source_refs_json') or [],
+                current_model_revisions={str(k): str(v) for k, v in (body.get('model_revisions') or {}).items()},
+                current_resource_versions=body.get('resource_versions') or {},
+                current_product_digests={str(k): str(v) for k, v in (body.get('product_digests') or {}).items()},
+            )
+            return {'schema': 'capstone-artifact-tool-result/1', 'action': action, 'artifact_id': target_id, **report}
+        if action == 'inject_source':
+            source_record = _build_verified_source_record(body)
+            try:
+                updated = await run_in_threadpool(artifact_store.bind_verified_source, ws, target_id, source_record)
+            except ArtifactLifecycleError as exc:
+                raise _err(400, 'artifact_source_bind_invalid', str(exc)) from exc
+            return {'schema': 'capstone-artifact-tool-result/1', 'action': action, 'artifact': updated, 'source': source_record}
         raise _err(400, 'artifacts_tool_unknown_action', f'不支持的制品工具操作: {action}')

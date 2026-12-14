@@ -11,6 +11,8 @@ import sqlite3
 from typing import Any
 import uuid
 
+from .artifacts_sources import SourceImmutabilityError, verify_verified_sources_preserved
+
 MAX_FOLDER_DEPTH = 8
 MAX_FOLDER_NAME_LEN = 200
 VALID_TYPES = ('slides', 'design', 'design-system', 'whiteboard', 'sheets', 'data', 'docs', 'motion', 'page')
@@ -452,7 +454,7 @@ class ArtifactStore:
         if explicit_artifact_id:
             with self._connect() as conn:
                 row = conn.execute(
-                    f"""SELECT lifecycle_state, working_revision, thread_id
+                    f"""SELECT lifecycle_state, working_revision, thread_id, source_refs_json
                         FROM capstone_interactive_artifacts
                         WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
                     (workspace_id, explicit_artifact_id),
@@ -461,6 +463,13 @@ class ArtifactStore:
                     raise KeyError('Artifact not found')
                 if row['lifecycle_state'] in ('locked', 'trashed'):
                     raise ArtifactLifecycleError(f"Cannot edit artifact in state {row['lifecycle_state']}")
+                existing_refs = (
+                    json.loads(row['source_refs_json'])
+                    if isinstance(row['source_refs_json'], str)
+                    else list(row['source_refs_json'] or [])
+                )
+                if source_refs is not None:
+                    verify_verified_sources_preserved(existing_refs, source_refs)
                 next_rev = int(row['working_revision']) + 1
                 updates = [
                     f'working_revision = {self._ph}',
@@ -585,6 +594,88 @@ class ArtifactStore:
             conn.execute(
                 f"UPDATE capstone_interactive_artifacts SET working_revision = {self._ph}, lifecycle_state = 'draft', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}",
                 (next_rev, workspace_id, artifact_id),
+            )
+            return self._normalize(dict(conn.execute(
+                f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
+                (artifact_id,),
+            ).fetchone()))
+
+    def bind_verified_source(self, workspace_id: str, artifact_id: str, source_record: dict[str, Any]) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                f"""SELECT lifecycle_state, working_revision, source_refs_json
+                    FROM capstone_interactive_artifacts
+                    WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                (workspace_id, artifact_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError('Artifact not found')
+            if row['lifecycle_state'] in ('locked', 'trashed'):
+                raise ArtifactLifecycleError(f"Cannot bind source in state {row['lifecycle_state']}")
+            existing_refs = (
+                json.loads(row['source_refs_json'])
+                if isinstance(row['source_refs_json'], str)
+                else list(row['source_refs_json'] or [])
+            )
+            updated_refs = [*existing_refs, source_record]
+            next_rev = int(row['working_revision']) + 1
+            conn.execute(
+                f"""UPDATE capstone_interactive_artifacts
+                    SET source_refs_json = {self._ph}, working_revision = {self._ph},
+                        lifecycle_state = 'draft', updated_at = CURRENT_TIMESTAMP
+                    WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                (json.dumps(updated_refs, ensure_ascii=False), next_rev, workspace_id, artifact_id),
+            )
+            return self._normalize(dict(conn.execute(
+                f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
+                (artifact_id,),
+            ).fetchone()))
+
+    def rebind_verified_source(
+        self,
+        workspace_id: str,
+        artifact_id: str,
+        *,
+        previous_source_id: str,
+        new_source_record: dict[str, Any],
+    ) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                f"""SELECT lifecycle_state, working_revision, source_refs_json
+                    FROM capstone_interactive_artifacts
+                    WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                (workspace_id, artifact_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError('Artifact not found')
+            if row['lifecycle_state'] in ('locked', 'trashed'):
+                raise ArtifactLifecycleError(f"Cannot rebind source in state {row['lifecycle_state']}")
+            existing_refs = (
+                json.loads(row['source_refs_json'])
+                if isinstance(row['source_refs_json'], str)
+                else list(row['source_refs_json'] or [])
+            )
+            replaced = False
+            updated_refs: list[dict[str, Any]] = []
+            for item in existing_refs:
+                if isinstance(item, dict) and item.get('source_id') == previous_source_id:
+                    rebound = dict(new_source_record)
+                    rebound['supersedes_source_id'] = previous_source_id
+                    if item.get('immutable_fingerprint'):
+                        rebound['previous_fingerprint'] = item['immutable_fingerprint']
+                    updated_refs.append(rebound)
+                    replaced = True
+                else:
+                    updated_refs.append(item)
+            if not replaced:
+                raise KeyError(f'Source not found: {previous_source_id}')
+            next_rev = int(row['working_revision']) + 1
+            conn.execute(
+                f"""UPDATE capstone_interactive_artifacts
+                    SET source_refs_json = {self._ph}, working_revision = {self._ph},
+                        lifecycle_state = 'draft', updated_at = CURRENT_TIMESTAMP
+                    WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                (json.dumps(updated_refs, ensure_ascii=False), next_rev, workspace_id, artifact_id),
             )
             return self._normalize(dict(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
