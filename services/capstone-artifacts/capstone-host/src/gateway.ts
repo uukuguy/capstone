@@ -17,6 +17,7 @@ export interface GatewayHostAdapter {
   catalog: {
     getArtifact: (id: string) => Promise<unknown>;
     createArtifact: (input: { id?: string; type: string; title: string; ownerUser: string }) => Promise<unknown>;
+    bumpAccessGeneration?: () => Promise<void>;
   };
   rooms: {
     rootOf: (id: string) => string;
@@ -273,6 +274,7 @@ export function createCapstoneGatewayServer(options: GatewayOptions): Server {
             title: parsedUrl.searchParams.get('title') || DEFAULT_TITLE,
             ownerUser: claims.sub,
           });
+          await options.host.catalog.bumpAccessGeneration?.();
         } catch {
           // Upstream still handles unauthorized/invalid IDs safely.
         }

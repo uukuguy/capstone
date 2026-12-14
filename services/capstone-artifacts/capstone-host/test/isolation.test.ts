@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
+import { createCapstoneGatewayServer, isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
 import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
@@ -199,4 +203,107 @@ test('stripSessionCookies removes oa_session and __Host-oa_session while keeping
     stripSessionCookies('capstone_theme=warm; oa_session=abc; __Host-oa_session=def; foo=bar'),
     'capstone_theme=warm; foo=bar',
   );
+});
+
+test('createCapstoneGatewayServer bumps access generation, strips oa_session on verified cap_token load, and injects embed shell', async () => {
+  const secret = 'test-gateway-secret-32-chars-minimum!';
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'oa-gw-test-'));
+  let bumpCalls = 0;
+  let seenUpstreamHost = '';
+  let seenUpstreamCookie: string | undefined;
+
+  const upstream = createServer((req, res) => {
+    seenUpstreamHost = String(req.headers.host || '');
+    seenUpstreamCookie = req.headers.cookie;
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https:; frame-ancestors 'none'",
+    });
+    res.end('<!doctype html><html><head></head><body><div id="root"></div></body></html>');
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+  const upstreamAddr = upstream.address();
+  assert.ok(upstreamAddr && typeof upstreamAddr === 'object');
+
+  const gateway = createCapstoneGatewayServer({
+    host: {
+      catalog: {
+        getArtifact: async () => ({ id: 'art_1234567890' }),
+        createArtifact: async () => ({ id: 'art_1234567890' }),
+        bumpAccessGeneration: async () => {
+          bumpCalls += 1;
+        },
+      },
+      rooms: {
+        rootOf: (id) => join(tmpRoot, id),
+      },
+    },
+    appOrigin: 'http://localhost:5174',
+    allowedOrigins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
+    internalPort: upstreamAddr.port,
+    externalPort: 4900,
+    tokenSecret: secret,
+    controlToken: 'ctrl_secret',
+  });
+  await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  const gwAddr = gateway.address();
+  assert.ok(gwAddr && typeof gwAddr === 'object');
+
+  try {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const body = Buffer.from(
+      JSON.stringify({
+        sub: 'usr_1',
+        workspace_id: 'enterprise',
+        thread_id: 'thr_1',
+        artifact_id: 'art_1234567890',
+        role: 'owner',
+        lane: 'default',
+        exp: Math.floor(Date.now() / 1000) + 300,
+        jti: 'jti_test',
+      }),
+    ).toString('base64url');
+    const sig = createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url');
+    const token = `${header}.${body}.${sig}`;
+
+    const res = await new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: '127.0.0.1',
+          port: gwAddr.port,
+          method: 'GET',
+          path: `/a/art_1234567890?embed=capstone&cap_token=${token}`,
+          headers: {
+            Host: '127.0.0.1:5174',
+            Cookie: 'capstone_theme=warm; oa_session=stale_cookie',
+          },
+        },
+        (incoming) => {
+          const chunks: Buffer[] = [];
+          incoming.on('data', (chunk: Buffer) => chunks.push(chunk));
+          incoming.on('end', () => {
+            resolve({
+              status: incoming.statusCode || 0,
+              headers: incoming.headers,
+              body: Buffer.concat(chunks).toString('utf8'),
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['x-frame-options'], undefined);
+    assert.match(String(res.headers['content-security-policy'] || ''), /frame-ancestors 'self' http:\/\/localhost:5174 http:\/\/127\.0\.0\.1:5174/);
+    assert.match(res.body, /data-capstone-embed="true"/);
+    assert.equal(bumpCalls, 1);
+    assert.equal(seenUpstreamHost, 'localhost:5174');
+    assert.equal(seenUpstreamCookie, 'capstone_theme=warm');
+  } finally {
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
