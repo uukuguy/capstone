@@ -41,6 +41,7 @@ describe('workspace copilot',()=>{
     fireEvent.click(screen.getByText('发送'))
     await screen.findByText(/答复格式异常/)
     expect(run).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '展开' }))
     expect(screen.getByLabelText('选择对象')).toBeTruthy()
     fireEvent.click(screen.getByText('打开模型'))
     await waitFor(()=>expect(run).toHaveBeenCalledOnce())
@@ -94,6 +95,7 @@ describe('workspace copilot',()=>{
     }
     const remove=registry.register(scene('grid',0))
     render(<WorkspaceCopilot {...props} registry={registry} open clearQuote={vi.fn()} quote=""/>)
+    fireEvent.click(screen.getByRole('button', { name: '展开' }))
     fireEvent.click(screen.getByText('固定'))
     act(()=>{remove();registry.register(scene('grid',1));registry.register(scene('task',2))})
     expect(screen.getByText('当前选择 · B')).toBeTruthy()
@@ -147,6 +149,7 @@ describe('workspace copilot',()=>{
     const view=render(<WorkspaceCopilot {...props} open registry={registry} clearQuote={clearQuote} quote="引用片段"/>)
 
     // Pin item A and move workspace to B, send a message in slot 0
+    fireEvent.click(screen.getByRole('button', { name: '展开' }))
     fireEvent.click(screen.getByText('固定'))
     act(()=>{remove();registry.register(scene(1))})
     fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'第一条提问'}})
@@ -205,9 +208,69 @@ describe('workspace copilot',()=>{
     const expired=await screen.findByText('原操作已失效，请重新选择。')
     expect(expired.className).toContain('sg-badge--gap')
 
+    fireEvent.click(screen.getByRole('button', { name: '展开' }))
     fireEvent.click(screen.getByText('打开模型'))
     const status=await screen.findByRole('status')
     expect(status.className).toContain('sg-badge--verified')
+  })
+
+  it('collapses scene cards and quick-action chips by default while keeping summary, handoff, receipts, and quote actions available',async()=>{
+    const {props,send}=hostFixture()
+    const registry=new CopilotScenes()
+    const current={key:'art_1',label:'长文档 · demo-dialog.md (草稿 rev 1)',data:{artifact_id:'art_1'}}
+    registry.register({
+      id:'artifact-editor',
+      revision:'1',
+      current,
+      resolve:()=>current,
+      authorize:()=>true,
+      picker:<select aria-label="切换副驾聚焦制品"><option value="art_1">demo-dialog.md</option></select>,
+      suggestions:[
+        {id:'polish-layout',label:'优化排版与结构',prompt:'优化排版'},
+      ],
+      actions:[
+        {id:'create-artifact',label:'在当前会话新建制品',permission:'write',run:()=>'已新建演示稿'},
+        {id:'escalate-main-thread',label:'转交主会话重算/补数',permission:'read',input:'confirmed-draft',run:()=>'已转交主会话'},
+      ],
+      tools:[],
+    })
+    send.mockResolvedValue({attempt_id:'attempt_one',answer:'建议先核对第 2 节口径。'})
+    const clearQuote=vi.fn()
+    const view=render(<WorkspaceCopilot {...props} open registry={registry} clearQuote={clearQuote} quote=""/>)
+
+    const toggle=screen.getByRole('button',{name:'展开'})
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('已对接当前上下文')).toBeTruthy()
+    expect(screen.getByText('长文档 · demo-dialog.md (草稿 rev 1)')).toBeTruthy()
+    expect(screen.queryByLabelText('切换副驾聚焦制品')).toBeNull()
+    expect(screen.queryByText('在当前会话新建制品')).toBeNull()
+    expect(screen.queryByText('优化排版与结构')).toBeNull()
+
+    // Expand context drawer and verify cards + quick actions become visible, then trigger an action receipt
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByLabelText('切换副驾聚焦制品')).toBeTruthy()
+    expect(screen.getByText('在当前会话新建制品')).toBeTruthy()
+    expect(screen.getByText('优化排版与结构')).toBeTruthy()
+    fireEvent.click(screen.getByText('在当前会话新建制品'))
+    expect((await screen.findByRole('status')).textContent).toBe('已新建演示稿')
+
+    // Collapse again: receipt stays visible; assistant message handoff draft composer stays accessible
+    fireEvent.click(screen.getByRole('button',{name:'收起'}))
+    expect(screen.queryByLabelText('切换副驾聚焦制品')).toBeNull()
+    expect(screen.queryByText('优化排版与结构')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('已新建演示稿')
+
+    fireEvent.change(screen.getByPlaceholderText(/直接提问/),{target:{value:'怎么修改？'}})
+    fireEvent.click(screen.getByText('发送'))
+    const handoffBtn=await screen.findByText('编辑后转交主会话')
+    fireEvent.click(handoffBtn)
+    expect((screen.getByLabelText(/补充指令 · 仅追加到主会话草稿/) as HTMLTextAreaElement).value).toBe('建议先核对第 2 节口径。')
+
+    // When quote is active, quote quick actions remain visible even with context collapsed
+    view.rerender(<WorkspaceCopilot {...props} open registry={registry} clearQuote={clearQuote} quote="选中段落原文"/>)
+    expect(screen.getByText('解释选段')).toBeTruthy()
+    expect(screen.getByText('检查依据')).toBeTruthy()
   })
 
   it('resizes the dock separator via keyboard arrows and double-click reset',()=>{

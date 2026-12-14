@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState,type CSSProperties} from 'react'
-import {ChevronRight, Code2, RotateCcw, Sparkles, X} from 'lucide-react'
+import {useEffect,useId,useRef,useState,type CSSProperties} from 'react'
+import {ChevronDown, ChevronRight, ChevronUp, Code2, RotateCcw, Sparkles, X} from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {BriefReviewProps} from './BriefReview'
@@ -163,6 +163,15 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
     &&scene.actions.some(action=>action.input==='confirmed-draft'&&scene.authorize(action.permission)))
   const draftAction=draftTarget?.scene.actions.find(action=>action.input==='confirmed-draft'&&draftTarget.scene.authorize(action.permission))
   const [resolved,setResolved]=useState<Record<string,CopilotReceipt>>({})
+  const [contextOpen,setContextOpen]=useState(false)
+  const contextPanelId=useId()
+  const contextSummary=attached.length?attached.map(item=>item.label).join(' · '):'已排除当前上下文'
+  const sceneQuickActions=items.flatMap(({scene,reference})=>
+    reference?scene.suggestions.map(item=>({...item,id:scene.id+'.'+item.id})):[])
+  const panelQuickActions=quote
+    ?[{id:'explain',label:'解释选段',behavior:'draft' as const,prompt:'请用通俗的语言解释引用中的关键内容。'},
+      {id:'verify',label:'检查依据',behavior:'draft' as const,prompt:'请核对引用中的数字和结论，指出缺少的依据。'}]
+    :(contextOpen?sceneQuickActions:[])
   async function invoke(scene:CopilotScene,id:string,draft?:string,messageId?:string){
     setBusy(true)
     try {
@@ -193,34 +202,46 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
     return response.thread_id
   }
   return <section ref={dock} className="workspace-ask" hidden={!visible}>
-      {!!items.length&&<div className="dock-scenes" aria-label="随问题发送的上下文">
+      {!!items.length&&<div className={contextOpen?'dock-scenes':'dock-scenes is-collapsed'} aria-label="随问题发送的上下文">
         <div className="dock-context-bar">
           <span className={`sg-badge ${hasPinned?'sg-badge--knowledge-only':'sg-badge--verified'}`}>
             {hasPinned?'已固定上下文':'已对接当前上下文'}
           </span>
+          <span className="dock-context-summary" title={contextSummary}>{contextSummary}</span>
+          <button
+            type="button"
+            className="dock-context-toggle"
+            aria-expanded={contextOpen}
+            aria-controls={contextPanelId}
+            onClick={()=>setContextOpen(previous=>!previous)}
+          >
+            {contextOpen?<><ChevronUp size={14} aria-hidden="true"/>收起</>:<><ChevronDown size={14} aria-hidden="true"/>展开</>}
+          </button>
         </div>
-        {items.map(({scene,reference})=>{
-          const choice=choices[scene.id]??{excluded:[]}
-          const update=(next:SceneChoice)=>setChoices({...choices,[scene.id]:next})
-          const follow=()=>update({excluded:choice.excluded.filter(key=>key!==scene.current.key)})
-          const directActions=reference?.key===scene.current.key
-            ?scene.actions.filter(action=>!action.candidate&&scene.authorize(action.permission))
-            :[]
-          return <div key={scene.id} className="dock-scene-card">
-            {reference?<div className="dock-reference">
-              <strong>{scene.render?.(reference)??reference.label}</strong>
-              <button type="button" onClick={()=>choice.pin?follow():update({...choice,pin:reference.key})}>{choice.pin?'取消固定':'固定'}</button>
-              <button type="button" onClick={()=>update({excluded:[...choice.excluded,reference.key]})}>移除</button>
-            </div>:<button type="button" onClick={follow}>{choice.pin?'固定项不可用，跟随当前':'重新附带'} · {scene.current.label}</button>}
-            {choice.pin&&reference&&choice.pin!==scene.current.key&&<small className="dock-scene-drift">当前选择 · {scene.current.label}</small>}
-            {reference&&!choice.pin&&scene.picker}
-            {!!directActions.length&&<div className="dock-scene-actions">
-              {directActions.map(action=>
-                <button key={action.id} type="button" disabled={busy} onClick={()=>action.input?
-                  setHandoff({scene,id:action.id,text:''}):void invoke(scene,action.id)}>{action.label}</button>)}
-            </div>}
-          </div>
-        })}
+        {contextOpen&&<div id={contextPanelId} className="dock-scene-list">
+          {items.map(({scene,reference})=>{
+            const choice=choices[scene.id]??{excluded:[]}
+            const update=(next:SceneChoice)=>setChoices({...choices,[scene.id]:next})
+            const follow=()=>update({excluded:choice.excluded.filter(key=>key!==scene.current.key)})
+            const directActions=reference?.key===scene.current.key
+              ?scene.actions.filter(action=>!action.candidate&&scene.authorize(action.permission))
+              :[]
+            return <div key={scene.id} className="dock-scene-card">
+              {reference?<div className="dock-reference">
+                <strong>{scene.render?.(reference)??reference.label}</strong>
+                <button type="button" onClick={()=>choice.pin?follow():update({...choice,pin:reference.key})}>{choice.pin?'取消固定':'固定'}</button>
+                <button type="button" onClick={()=>update({excluded:[...choice.excluded,reference.key]})}>移除</button>
+              </div>:<button type="button" onClick={follow}>{choice.pin?'固定项不可用，跟随当前':'重新附带'} · {scene.current.label}</button>}
+              {choice.pin&&reference&&choice.pin!==scene.current.key&&<small className="dock-scene-drift">当前选择 · {scene.current.label}</small>}
+              {reference&&!choice.pin&&scene.picker}
+              {!!directActions.length&&<div className="dock-scene-actions">
+                {directActions.map(action=>
+                  <button key={action.id} type="button" disabled={busy} onClick={()=>action.input?
+                    setHandoff({scene,id:action.id,text:''}):void invoke(scene,action.id)}>{action.label}</button>)}
+              </div>}
+            </div>
+          })}
+        </div>}
         {handoff&&<div className="dock-handoff">
           <label>补充指令 · 仅追加到主会话草稿
             <textarea autoFocus value={handoff.text} onChange={event=>setHandoff({...handoff,text:event.target.value})}/>
@@ -249,9 +270,7 @@ function Conversation({open,visible,quote,clearQuote,registry,thread,created,ini
             <p>直接输入问题就能开始，按 Enter 发送、Shift + Enter 换行。选中工作台文字可带入原文。</p>
             <p>首次发送时创建独立会话；点顶部「清空」可重置当前对话并重新对接上下文。</p>
           </div>}
-          quickActions={quote?[{id:'explain',label:'解释选段',behavior:'draft',prompt:'请用通俗的语言解释引用中的关键内容。'},
-            {id:'verify',label:'检查依据',behavior:'draft',prompt:'请核对引用中的数字和结论，指出缺少的依据。'}]:
-            items.flatMap(({scene,reference})=>reference?scene.suggestions.map(item=>({...item,id:scene.id+'.'+item.id})):[])}
+          quickActions={panelQuickActions}
           renderMessageContent={message=>{
             if(message.role!=='assistant'||message.status!=='done'){
               return message.content||(message.status==='streaming'?(
