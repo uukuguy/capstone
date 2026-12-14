@@ -7,7 +7,8 @@
 - **设计规范**：[capstone-artifacts 设计规范](../specs/2026-12-14-capstone-artifacts-design.md)
 - **M1 实施计划**：[capstone-artifacts M1 实施计划](2026-12-14-capstone-artifacts-m1.md)
 - **M2 实施计划**：[capstone-artifacts M2 实施计划](2026-12-14-capstone-artifacts-m2.md)
-- **负责范围与目的地**：`capstone-artifacts` / `capstone-agent` / `capstone-app`；目标分支 `dev`；**M1（PR #696，`f80d471c`）与 M2（PR #698，`82c9bd94`，macOS `capstone-artifacts` 门禁 `Run 49245895028` 3m15s 通过，13 项 Node / 9 项 Pytest / 81 项前端 Vitest / 174 项路由治理通过）均已合入 `dev`，未部署变更**；当前激活 **M3 推进中（分支 `feat/capstone-artifacts-m3`）**
+- **M3 实施计划**：[capstone-artifacts M3 实施计划](2026-12-14-capstone-artifacts-m3.md)
+- **负责范围与目的地**：`capstone-artifacts` / `capstone-agent` / `capstone-app`；目标分支 `dev`；**M1（PR #696，`f80d471c`）、M2（PR #698，`82c9bd94`）与 M3（PR #700，`78dc96af`，macOS `capstone-artifacts` 门禁 `Run 49248593366` 4m21s 通过，13 项 Node / 12 项 Pytest / 83 项前端 Vitest / 174 项路由治理通过）均已合入 `dev`，未部署变更**；**M4 待用户确认后启动 `local-dev` / `dky3-*` 上线验证与旧「成果」分页替换**
 
 | 里程碑 | 范围与重点 | 关闭所需证据 |
 |---|---|---|
