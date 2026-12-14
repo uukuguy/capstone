@@ -1,0 +1,92 @@
+{
+  "name": "claude-code",
+  "title": "Claude Code",
+  "agentName": "Claude",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${CLAUDE_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "claude-code"
+    ]
+  },
+  "sessionEnv": "CLAUDE_CODE_SESSION_ID",
+  "skillsDir": "~/.claude/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "markers": [
+    "CLAUDECODE",
+    "CLAUDE_CODE_SESSION_ID"
+  ],
+  "hookDialect": "claude-code",
+  "sessionInfo": "claude-code",
+  "generate": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_CLAUDE_BIN}",
+      "claude"
+    ],
+    "args": [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--include-partial-messages",
+      "--verbose",
+      "--tools",
+      "",
+      "--settings",
+      "{\"disableAllHooks\":true}",
+      "--system-prompt",
+      "${system}",
+      [
+        "--model",
+        "${model}"
+      ],
+      [
+        "--effort",
+        "${effort}"
+      ],
+      "--max-turns",
+      "1",
+      "--no-session-persistence",
+      "--strict-mcp-config"
+    ],
+    "input": "stdin",
+    "output": "claude-stream-json",
+    "models": {
+      "quick": "haiku",
+      "default": "sonnet",
+      "complex": "opus"
+    },
+    "isolation": "no-tools",
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "knownModels": [
+      "haiku",
+      "sonnet",
+      "opus",
+      "fable"
+    ]
+  },
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

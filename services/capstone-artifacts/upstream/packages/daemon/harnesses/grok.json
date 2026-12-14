@@ -1,0 +1,40 @@
+{
+  "name": "grok",
+  "title": "Grok Build",
+  "agentName": "Grok",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${GROK_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "grok"
+    ]
+  },
+  "sessionEnv": "GROK_SESSION_ID",
+  "skillsDir": "~/.grok/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "wakesIdle": false,
+  "markers": [
+    "GROK_AGENT",
+    "GROK_SESSION_ID"
+  ],
+  "hookDialect": "grok",
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

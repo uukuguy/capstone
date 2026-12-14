@@ -1,0 +1,21 @@
+{
+  "name": "@openartifactsai/harness-kit",
+  "version": "0.27.0",
+  "private": true,
+  "type": "module",
+  "description": "The SDK an agent app uses to integrate Open Artifacts: find or start the local daemon, hold a Harness API connection that reconnects, register the tools, take comment wakes and page opens, and follow the artifacts its sessions make.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts",
+    "./embed": "./src/embed/index.ts",
+    "./legacy": "./src/legacy.ts"
+  },
+  "dependencies": {
+    "@openartifactsai/protocol": "0.27.0"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "license": "Apache-2.0"
+}

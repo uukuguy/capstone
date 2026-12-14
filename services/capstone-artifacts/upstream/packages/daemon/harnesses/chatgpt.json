@@ -1,0 +1,18 @@
+{
+  "name": "chatgpt",
+  "title": "ChatGPT",
+  "agentName": "ChatGPT",
+  "level": "L1",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "wake": [
+    "inbox"
+  ],
+  "wakesIdle": false,
+  "caps": {
+    "tools": "mcp"
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

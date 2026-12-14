@@ -1,0 +1,58 @@
+{
+  "name": "dsh-open-artifacts",
+  "version": "0.27.0",
+  "description": "Open Artifacts in DeepSeek Harness: the Artifact, ArtifactData and ArtifactComments tools, comments on artifact pages waking the session that owns them, the Open Artifacts page in the sidebar listing the open-artifacts library, artifacts the agent opens shown in the session's Browser, and /open-artifacts <type> to make a new one.",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "vendor",
+    "scripts/open-artifacts.mjs",
+    "skills",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.ts"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0-0",
+    "node": ">=22.18"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@openartifactsai/harness-kit": "0.27.0",
+    "@openartifactsai/library-page": "0.27.0",
+    "@openartifactsai/protocol": "0.27.0",
+    "@openartifactsai/ui": "0.27.0"
+  }
+}

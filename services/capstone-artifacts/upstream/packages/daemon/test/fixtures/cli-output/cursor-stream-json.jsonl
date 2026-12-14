@@ -1,0 +1,12 @@
+{"type":"system","subtype":"init","apiKeySource":"login","cwd":"/tmp/open-artifacts-cli-redacted","session_id":"00000000-0000-4000-8000-000000000000","model":"Auto","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply with the single word: ok"}]},"session_id":"00000000-0000-4000-8000-000000000000"}
+{"type":"thinking","subtype":"delta","text":"The","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671294}
+{"type":"thinking","subtype":"delta","text":" user","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671346}
+{"type":"thinking","subtype":"delta","text":" wants","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671461}
+{"type":"thinking","subtype":"delta","text":" me","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671532}
+{"type":"thinking","subtype":"delta","text":" to","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671581}
+{"type":"thinking","subtype":"delta","text":" reply with a single word: \"ok\".","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671827}
+{"type":"thinking","subtype":"completed","session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671827}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"00000000-0000-4000-8000-000000000000","timestamp_ms":1795901671828}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"session_id":"00000000-0000-4000-8000-000000000000"}
+{"type":"result","subtype":"success","duration_ms":1909,"duration_api_ms":1909,"is_error":false,"result":"ok","session_id":"00000000-0000-4000-8000-000000000000","request_id":"00000000-0000-4000-8000-000000000000","usage":{"inputTokens":15255,"outputTokens":29,"cacheReadTokens":4224,"cacheWriteTokens":0,"reasoningTokens":28}}

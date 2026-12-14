@@ -1,0 +1,30 @@
+{
+  "name": "orca",
+  "title": "Orca",
+  "agentName": "Agent",
+  "level": "L1",
+  "entry": "mcp",
+  "plugin": "open-artifacts-orca",
+  "mcp": {
+    "command": "open-artifacts",
+    "args": [
+      "mcp",
+      "--harness",
+      "orca",
+      "--session-env",
+      "ORCA_PANE_KEY"
+    ]
+  },
+  "wake": [
+    "live",
+    "inbox"
+  ],
+  "open": "browser",
+  "caps": {
+    "tools": "mcp",
+    "wake": {}
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}
