@@ -1084,6 +1084,27 @@ def create_host_app(
                 auth_store=resolved_user_auth_store,
             )
         thread_dsn = getattr(thread_service, 'dsn', None)
+        if isinstance(thread_dsn, str) and thread_dsn:
+            from .artifacts_bridge import ArtifactsBridge
+            from .artifacts_http import register_artifacts_routes
+            from .artifacts_store import ArtifactStore
+
+            resolved_artifact_store = ArtifactStore(dsn=thread_dsn)
+            resolved_artifact_store.initialize()
+            artifacts_bridge = ArtifactsBridge(
+                artifacts_origin=os.environ.get('CAPSTONE_ARTIFACTS_ORIGIN', 'http://artifacts:4900'),
+                control_token=os.environ.get('CAPSTONE_ARTIFACTS_CONTROL_TOKEN', ''),
+                token_secret=os.environ.get('CAPSTONE_ARTIFACTS_TOKEN_SECRET', 'local-dev-artifacts-secret-32-chars!!'),
+                lane=os.environ.get('CAPSTONE_EXECUTION_LANE', 'default'),
+            )
+            register_artifacts_routes(
+                app,
+                artifact_store=resolved_artifact_store,
+                bridge=artifacts_bridge,
+                workspace_store=resolved_workspace_store,
+                authorize=require_private_thread,
+                enabled_fn=lambda: os.environ.get('CAPSTONE_ARTIFACTS_ENABLED', '0') == '1',
+            )
         resolved_gateway_registry_store = gateway_registry_store
         if resolved_gateway_registry_store is None and isinstance(thread_dsn, str) and thread_dsn:
             from .gateway_registry_pg import PostgresGatewayRegistryStore
