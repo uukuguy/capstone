@@ -1127,11 +1127,15 @@ CAPSTONE_ARTIFACTS_ANCHOR_FILES = {
     'packages/capstone-app/src/ArtifactStudioWorkspace.tsx',
 }
 CAPSTONE_ARTIFACTS_ALLOWED_FILES = CAPSTONE_ARTIFACTS_ANCHOR_FILES | {
+    'packages/capstone-agent/src/capstone_agent/artifacts_sources.py',
     'packages/capstone-agent/src/capstone_agent/host_api.py',
     'packages/capstone-agent/tests/test_artifacts_store.py',
     'packages/capstone-agent/tests/test_artifacts_http.py',
+    'packages/capstone-agent/tests/test_artifacts_sources.py',
     'packages/capstone-app/src/artifactStudioClient.ts',
     'packages/capstone-app/src/ArtifactDirectoryView.tsx',
+    'packages/capstone-app/src/ArtifactSourcesDrawer.tsx',
+    'packages/capstone-app/src/ArtifactSourcesDrawer.test.tsx',
     'packages/capstone-app/src/ArtifactCopilotScene.tsx',
     'packages/capstone-app/src/ArtifactCopilotScene.test.tsx',
     'packages/capstone-app/src/ArtifactStudioWorkspace.test.tsx',
@@ -1149,6 +1153,7 @@ CAPSTONE_ARTIFACTS_ALLOWED_FILES = CAPSTONE_ARTIFACTS_ANCHOR_FILES | {
     'deploy/intranet/lane-compose.yaml',
     'scripts/verify_capstone_artifacts_m1.sh',
     'scripts/verify_capstone_artifacts_m2.sh',
+    'scripts/verify_capstone_artifacts_m3.sh',
     'tools/tests/test_artifacts_ci_scope.py',
     'tools/ci_scope.py',
     'tools/tests/test_ci_scope.py',
