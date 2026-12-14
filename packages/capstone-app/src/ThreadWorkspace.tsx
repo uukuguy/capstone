@@ -7,6 +7,7 @@ import NetworkAccessLamp from './NetworkAccessLamp'
 import {readWorkspacePanels,saveWorkspacePanels} from './workspaceEntry'
 import {useSessionViewState,useSessionReadingPositions} from './workspaceSessionCache'
 import {ResourceFullscreenContext} from './resourceFullscreen'
+import {SplitterDraggingContext} from './splitterDraggingContext'
 import {currentWorkspaceName} from './workspaceName'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
 
@@ -54,6 +55,19 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
     try { const saved=Number(localStorage.getItem(shareStorage)); if (saved>=25 && saved<=70) return saved } catch { /* Use the default split. */ }
     return defaultShare
   })
+  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 1600 : window.innerWidth))
+  const [forceMainThreadOpen, setForceMainThreadOpen] = useState(false)
+  const [isDraggingSplitter, setIsDraggingSplitter] = useState(false)
+  const copilotOpen = Boolean(sharedNavigation?.copilot?.open)
+  useEffect(() => {
+    if (!copilotOpen || selectedResourceView !== 'artifacts') setForceMainThreadOpen(false)
+  }, [copilotOpen, selectedResourceView])
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+  const artifactsCopilotFocus = Boolean(resourcePanel && resourcePanelOpen && selectedResourceView === 'artifacts' && copilotOpen && viewportWidth < 1600 && !forceMainThreadOpen)
   const columns = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const [containerWidth,setContainerWidth]=useState(0)
@@ -135,20 +149,23 @@ export default function ThreadWorkspace({ preparation, sidebar, heading, childre
             const delta=event.key==='ArrowLeft' ? -2 : event.key==='ArrowRight' ? 2 : 0
             if (delta || event.key==='Home' || event.key==='End') { event.preventDefault(); resize(event.key==='Home' ? 25 : event.key==='End' ? 70 : effectiveShare+delta) }
           }}
-          onPointerDown={event => { if (event.button!==0) return; event.preventDefault(); event.stopPropagation(); dragging.current=true; event.currentTarget.setPointerCapture?.(event.pointerId) }}
+          onPointerDown={event => { if (event.button!==0) return; event.preventDefault(); event.stopPropagation(); dragging.current=true; setIsDraggingSplitter(true); event.currentTarget.setPointerCapture?.(event.pointerId) }}
           onPointerMove={event => { if (!dragging.current) return; event.preventDefault(); event.stopPropagation(); const bounds=columns.current?.getBoundingClientRect(); if (bounds?.width) resize((event.clientX-bounds.left)/bounds.width*100) }}
-          onPointerUp={event => { dragging.current=false; event.stopPropagation(); event.currentTarget.releasePointerCapture?.(event.pointerId) }}
-          onPointerCancel={()=>{dragging.current=false}} />}
+          onPointerUp={event => { dragging.current=false; setIsDraggingSplitter(false); event.stopPropagation(); event.currentTarget.releasePointerCapture?.(event.pointerId) }}
+          onPointerCancel={()=>{dragging.current=false; setIsDraggingSplitter(false)}} />}
       {resourcePanel && <aside id={resourcePanelId} className="thread-resource-panel" hidden={!resourcePanelOpen} aria-label={resourceLabel}
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); closeResource() } }}>
-        <ResourceFullscreenContext.Provider value={expanded}><WorkspaceProducts views={resourceViews || [{id:'resource',label:resourceLabel,content:resourcePanel}]} selectedId={selectedResourceView} onSelect={onResourceViewChange}
+        <ResourceFullscreenContext.Provider value={expanded}><SplitterDraggingContext.Provider value={isDraggingSplitter}><WorkspaceProducts views={resourceViews || [{id:'resource',label:resourceLabel,content:resourcePanel}]} selectedId={selectedResourceView} onSelect={onResourceViewChange}
           actions={<>
+            {artifactsCopilotFocus && (
+              <button type="button" className="wb-btn" onClick={() => setForceMainThreadOpen(true)}>展开主会话</button>
+            )}
             <WorkspaceLayoutPresets activePreset={activePreset} onSelectPreset={applyLayoutPreset} />
             <button type="button" className="workspace-product-icon" aria-label={`关闭${resourceLabel}`} title={`关闭${resourceLabel}`} onClick={closeResource}><X aria-hidden="true" /></button>
-          </>} /></ResourceFullscreenContext.Provider>
+          </>} /></SplitterDraggingContext.Provider></ResourceFullscreenContext.Provider>
       </aside>}
     </div> : null
-  return <div ref={shell} style={{'--navigation-width':`${navigationWidth}px`}as CSSProperties} className={`thread-app-shell${conversationOnly ? ' thread-conversation-workspace' : ''}${navigationOpen&&!sharedNavigation ? ' is-navigation-open' : ''}${resourcePanel && resourcePanelOpen ? ' has-resource-panel' : ''}${expanded ? ' is-resource-expanded' : ''}`}>
+  return <div ref={shell} style={{'--navigation-width':`${navigationWidth}px`}as CSSProperties} className={`thread-app-shell${conversationOnly ? ' thread-conversation-workspace' : ''}${navigationOpen&&!sharedNavigation ? ' is-navigation-open' : ''}${resourcePanel && resourcePanelOpen ? ' has-resource-panel' : ''}${expanded ? ' is-resource-expanded' : ''}${artifactsCopilotFocus ? ' is-artifacts-copilot-focus' : ''}`}>
     {preparation}
     {conversationOnly ? <>
       {!sharedNavigation&&<>

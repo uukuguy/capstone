@@ -1,4 +1,13 @@
-export type ArtifactType = 'slides' | 'design' | 'design-system' | 'whiteboard' | 'sheets' | 'data' | 'docs' | 'motion' | 'page'
+export type ArtifactType =
+  | 'slides'
+  | 'design'
+  | 'design-system'
+  | 'whiteboard'
+  | 'sheets'
+  | 'data'
+  | 'docs'
+  | 'motion'
+  | 'page'
 
 export interface InteractiveArtifactRecord {
   artifact_id: string
@@ -15,6 +24,7 @@ export interface InteractiveArtifactRecord {
   latest_published_rev: number
   pending_comment_count: number
   updated_at: string
+  revised?: boolean
 }
 
 export interface ArtifactFolderRecord {
@@ -33,11 +43,89 @@ export interface ArtifactSessionToken {
   expires_in_seconds: number
 }
 
+export interface ArtifactRevisionRecord {
+  artifact_id: string
+  revision: number
+  note: string
+  bundle_s3_key: string
+  bundle_digest: string
+  export_format: string | null
+  export_s3_key: string | null
+  export_digest: string | null
+  product_ref_json: Record<string, unknown> | null
+  published_by: string
+  published_at: string
+}
+
+export interface FromProductRequest {
+  file_name?: string
+  artifact_type?: ArtifactType
+  title?: string
+  content?: string
+  product_ref?: Record<string, unknown>
+}
+
+export interface CommentDispatchPayload {
+  target: 'copilot' | 'main_thread'
+  anchors: string[]
+  instruction: string
+}
+
+export interface CommentDispatchReceipt {
+  schema: string
+  target: 'copilot' | 'main_thread'
+  artifact_id: string
+  working_revision: number
+  anchors: string[]
+  draft_prompt: string
+}
+
 export interface ArtifactStudioClient {
   listArtifacts: (threadId: string, signal?: AbortSignal) => Promise<InteractiveArtifactRecord[]>
   listFolders: (workspaceId: string, signal?: AbortSignal) => Promise<ArtifactFolderRecord[]>
-  createArtifact: (threadId: string, input: { artifact_type: ArtifactType; title: string; origin_channel: 'human' | 'copilot' }) => Promise<InteractiveArtifactRecord>
+  createArtifact: (
+    threadId: string,
+    input: {
+      artifact_type: ArtifactType
+      title?: string
+      source_file_name?: string
+      origin_channel: 'human' | 'copilot'
+      folder_id?: string | null
+      explicit_artifact_id?: string
+      content?: string
+    },
+  ) => Promise<InteractiveArtifactRecord>
   issueSessionToken: (threadId: string, artifactId: string, signal?: AbortSignal) => Promise<ArtifactSessionToken>
+  updateArtifact?: (
+    threadId: string,
+    artifactId: string,
+    patch: {
+      title?: string
+      folder_id?: string | null
+      pinned?: boolean
+      lifecycle_state?: InteractiveArtifactRecord['lifecycle_state']
+      restore?: boolean
+    },
+  ) => Promise<InteractiveArtifactRecord>
+  publishArtifact?: (
+    threadId: string,
+    artifactId: string,
+    input?: { note?: string; export_format?: 'oa.zip' | 'html' | 'md'; content?: string },
+  ) => Promise<{ revision: ArtifactRevisionRecord; product_ref: Record<string, unknown> }>
+  listRevisions?: (threadId: string, artifactId: string, signal?: AbortSignal) => Promise<ArtifactRevisionRecord[]>
+  exportArtifactUrl?: (threadId: string, artifactId: string, format?: 'oa.zip' | 'html' | 'md') => string
+  createFromProduct?: (
+    threadId: string,
+    input: FromProductRequest,
+  ) => Promise<{ artifact: InteractiveArtifactRecord; self_contained_check?: { self_contained: boolean; blocked_external_refs: string[] } | null }>
+  dispatchComments?: (
+    threadId: string,
+    artifactId: string,
+    payload: CommentDispatchPayload,
+  ) => Promise<CommentDispatchReceipt>
+  createFolder?: (workspaceId: string, input: { name: string; parent_folder_id?: string | null; pinned?: boolean }) => Promise<ArtifactFolderRecord>
+  updateFolder?: (workspaceId: string, folderId: string, input: { name?: string; parent_folder_id?: string | null; pinned?: boolean }) => Promise<ArtifactFolderRecord>
+  deleteFolder?: (workspaceId: string, folderId: string) => Promise<void>
 }
 
 export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'enterprise'): ArtifactStudioClient {
@@ -70,6 +158,17 @@ export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'e
       const data = await res.json() as { artifact: InteractiveArtifactRecord }
       return data.artifact
     },
+    async updateArtifact(threadId, artifactId, patch) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify(patch),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`updateArtifact failed: ${res.status}`)
+      const data = await res.json() as { artifact: InteractiveArtifactRecord }
+      return data.artifact
+    },
     async issueSessionToken(threadId, artifactId, signal) {
       const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/session-token`, {
         method: 'POST',
@@ -79,6 +178,82 @@ export function createHttpArtifactStudioClient(baseOrigin = '', workspaceId = 'e
       })
       if (!res.ok) throw new Error(`issueSessionToken failed: ${res.status}`)
       return await res.json() as ArtifactSessionToken
+    },
+    async publishArtifact(threadId, artifactId, input = {}) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/publish`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(input),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`publishArtifact failed: ${res.status}`)
+      return await res.json() as { revision: ArtifactRevisionRecord; product_ref: Record<string, unknown> }
+    },
+    async listRevisions(threadId, artifactId, signal) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/revisions`, {
+        headers: headers(),
+        signal,
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`listRevisions failed: ${res.status}`)
+      const data = await res.json() as { revisions: ArtifactRevisionRecord[] }
+      return data.revisions
+    },
+    exportArtifactUrl(threadId, artifactId, format = 'oa.zip') {
+      return `${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/export?format=${encodeURIComponent(format)}`
+    },
+    async createFromProduct(threadId, input) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/from-product`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(input),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`createFromProduct failed: ${res.status}`)
+      return await res.json() as {
+        artifact: InteractiveArtifactRecord
+        self_contained_check?: { self_contained: boolean; blocked_external_refs: string[] } | null
+      }
+    },
+    async dispatchComments(threadId, artifactId, payload) {
+      const res = await fetch(`${baseOrigin}/api/v1/threads/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/dispatch-comments`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(payload),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`dispatchComments failed: ${res.status}`)
+      return await res.json() as CommentDispatchReceipt
+    },
+    async createFolder(ws, input) {
+      const res = await fetch(`${baseOrigin}/api/v1/workspaces/${encodeURIComponent(ws)}/artifact-folders`, {
+        method: 'POST',
+        headers: headers(),
+        body: JSON.stringify(input),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`createFolder failed: ${res.status}`)
+      const data = await res.json() as { folder: ArtifactFolderRecord }
+      return data.folder
+    },
+    async updateFolder(ws, folderId, input) {
+      const res = await fetch(`${baseOrigin}/api/v1/workspaces/${encodeURIComponent(ws)}/artifact-folders/${encodeURIComponent(folderId)}`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify(input),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`updateFolder failed: ${res.status}`)
+      const data = await res.json() as { folder: ArtifactFolderRecord }
+      return data.folder
+    },
+    async deleteFolder(ws, folderId) {
+      const res = await fetch(`${baseOrigin}/api/v1/workspaces/${encodeURIComponent(ws)}/artifact-folders/${encodeURIComponent(folderId)}`, {
+        method: 'DELETE',
+        headers: headers(),
+        credentials: 'include',
+      })
+      if (!res.ok) throw new Error(`deleteFolder failed: ${res.status}`)
     },
   }
 }

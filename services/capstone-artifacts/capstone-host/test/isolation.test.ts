@@ -3,7 +3,13 @@ import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import test from 'node:test';
 import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
-import { injectCapstoneEmbed } from '../src/embed-shell.ts';
+import {
+  ALL_ARTIFACT_TYPES,
+  CAPSTONE_EMBED_SCHEMA,
+  createHostCommand,
+  injectCapstoneEmbed,
+  parseEmbedMessage,
+} from '../src/embed-shell.ts';
 
 test('resolveIsolationMode selects pure-ip by default and dual-domain when content origin is configured', () => {
   const pureIp = resolveIsolationMode({
@@ -74,4 +80,68 @@ test('injectCapstoneEmbed hides native chrome/Ask and injects SGAI CSS tokens wh
 
   const untouched = injectCapstoneEmbed(html, { embed: false, appOrigin: 'http://127.0.0.1:5174' });
   assert.equal(untouched, html);
+});
+
+test('all 9 artifact types are declared and embed bridge enforces origin, schema, and no Ask escalation', () => {
+  assert.deepEqual([...ALL_ARTIFACT_TYPES], [
+    'slides',
+    'design',
+    'design-system',
+    'whiteboard',
+    'sheets',
+    'data',
+    'docs',
+    'motion',
+    'page',
+  ]);
+
+  const valid = parseEmbedMessage(
+    {
+      schema: CAPSTONE_EMBED_SCHEMA,
+      type: 'artifact:comment-dispatch',
+      artifactId: 'art_1',
+      anchorLabel: '第3页·母线越限表',
+      selectionText: 'Bus 12 voltage 0.91 pu',
+      workingRevision: 4,
+    },
+    'http://127.0.0.1:5174',
+    'http://127.0.0.1:5174',
+  );
+  assert.ok(valid);
+  assert.equal(valid.type, 'artifact:comment-dispatch');
+  assert.equal(valid.anchorLabel, '第3页·母线越限表');
+  assert.equal(valid.workingRevision, 4);
+
+  assert.equal(
+    parseEmbedMessage(
+      { schema: CAPSTONE_EMBED_SCHEMA, type: 'artifact:saved', artifactId: 'art_1' },
+      'https://evil.example',
+      'http://127.0.0.1:5174',
+    ),
+    null,
+  );
+  assert.equal(
+    parseEmbedMessage(
+      { schema: CAPSTONE_EMBED_SCHEMA, type: 'artifact:selection', artifactId: 'art_1', action: 'ask' },
+      'http://127.0.0.1:5174',
+      'http://127.0.0.1:5174',
+    ),
+    null,
+  );
+  assert.equal(
+    parseEmbedMessage(
+      { schema: CAPSTONE_EMBED_SCHEMA, type: 'artifact:selection', artifactId: 'art_1', externalUrl: 'https://x.com' },
+      'http://127.0.0.1:5174',
+      'http://127.0.0.1:5174',
+    ),
+    null,
+  );
+
+  const cmd = createHostCommand('artifact:locate', { artifactId: 'art_1', anchorLabel: 'section-2' });
+  assert.deepEqual(cmd, {
+    schema: CAPSTONE_EMBED_SCHEMA,
+    type: 'artifact:locate',
+    artifactId: 'art_1',
+    anchorLabel: 'section-2',
+  });
 });

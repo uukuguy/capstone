@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import html as html_lib
 import json
+from pathlib import Path
+import re
 import sqlite3
 from typing import Any
 import uuid
@@ -132,6 +135,61 @@ CREATE TABLE IF NOT EXISTS capstone_artifact_revisions (
 );
 """
 
+_HTML_TITLE_RE = re.compile(r'<title[^>]*>(.*?)</title>', re.IGNORECASE | re.DOTALL)
+_HTML_H1_RE = re.compile(r'<h1[^>]*>(.*?)</h1>', re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r'<[^>]+>')
+_MD_H1_RE = re.compile(r'^#\s+(.+?)\s*#*\s*$')
+
+
+def _clean_title(text: str | None) -> str:
+    if not text:
+        return ''
+    return ' '.join(text.split()).strip()[:200]
+
+
+def extract_semantic_title(
+    content: str | None,
+    source_file_name: str | None,
+    fallback_title: str | None,
+) -> str:
+    """Deterministically extract a readable artifact title from HTML, Markdown, fallback, or filename."""
+    if content:
+        for pattern in (_HTML_TITLE_RE, _HTML_H1_RE):
+            match = pattern.search(content)
+            if match:
+                stripped = _HTML_TAG_RE.sub(' ', html_lib.unescape(match.group(1)))
+                cleaned = _clean_title(stripped)
+                if cleaned:
+                    return cleaned
+
+        in_fence = False
+        for line in content.splitlines():
+            stripped_line = line.strip()
+            if stripped_line.startswith('```') or stripped_line.startswith('~~~'):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            md_match = _MD_H1_RE.match(stripped_line)
+            if md_match:
+                cleaned = _clean_title(md_match.group(1))
+                if cleaned:
+                    return cleaned
+
+    cleaned_fallback = _clean_title(fallback_title)
+    if cleaned_fallback:
+        return cleaned_fallback
+
+    if source_file_name:
+        stem = _clean_title(Path(source_file_name).stem)
+        if stem:
+            return stem
+        cleaned_name = _clean_title(source_file_name)
+        if cleaned_name:
+            return cleaned_name
+
+    return '未命名制品'
+
 
 class FolderDepthExceeded(ValueError):
     pass
@@ -173,12 +231,19 @@ class ArtifactStore:
             else:
                 conn.executescript(SQLITE_DDL)
 
-    def _folder_depth(self, conn, workspace_id: str, parent_folder_id: str | None) -> int:
+    def _folder_depth(
+        self,
+        conn,
+        workspace_id: str,
+        parent_folder_id: str | None,
+        *,
+        forbid_ancestor_id: str | None = None,
+    ) -> int:
         depth = 0
         current = parent_folder_id
         seen: set[str] = set()
         while current is not None:
-            if current in seen:
+            if current == forbid_ancestor_id or current in seen:
                 raise FolderDepthExceeded('Cycle detected in folder hierarchy')
             seen.add(current)
             row = conn.execute(
@@ -191,6 +256,15 @@ class ArtifactStore:
             current = row['parent_folder_id']
         return depth
 
+    def _subtree_height(self, conn, workspace_id: str, folder_id: str) -> int:
+        children = conn.execute(
+            f'SELECT folder_id FROM capstone_artifact_folders WHERE workspace_id = {self._ph} AND parent_folder_id = {self._ph}',
+            (workspace_id, folder_id),
+        ).fetchall()
+        if not children:
+            return 1
+        return 1 + max(self._subtree_height(conn, workspace_id, row['folder_id']) for row in children)
+
     def create_folder(
         self,
         workspace_id: str,
@@ -200,7 +274,7 @@ class ArtifactStore:
         parent_folder_id: str | None = None,
         pinned: bool = False,
     ) -> dict[str, Any]:
-        cleaned = ' '.join(name.split()).strip()
+        cleaned = _clean_title(name)
         if not cleaned or len(cleaned) > MAX_FOLDER_NAME_LEN:
             raise ValueError('Folder name must be 1..200 characters')
         folder_id = f'fld_{uuid.uuid4().hex[:20]}'
@@ -218,7 +292,60 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_folders WHERE folder_id = {self._ph}',
                 (folder_id,),
             ).fetchone()
-            return dict(row)
+            return self._normalize_folder(dict(row))
+
+    def update_folder(
+        self,
+        workspace_id: str,
+        folder_id: str,
+        *,
+        name: str | None = None,
+        parent_folder_id: str | None = ...,
+        pinned: bool | None = None,
+    ) -> dict[str, Any]:
+        with self._connect() as conn:
+            current = conn.execute(
+                f'SELECT * FROM capstone_artifact_folders WHERE workspace_id = {self._ph} AND folder_id = {self._ph}',
+                (workspace_id, folder_id),
+            ).fetchone()
+            if current is None:
+                raise KeyError('Folder not found')
+            updates: list[str] = []
+            params: list[Any] = []
+            if name is not None:
+                cleaned = _clean_title(name)
+                if not cleaned or len(cleaned) > MAX_FOLDER_NAME_LEN:
+                    raise ValueError('Folder name must be 1..200 characters')
+                updates.append(f'name = {self._ph}')
+                params.append(cleaned)
+            if parent_folder_id is not ...:
+                parent_depth = self._folder_depth(
+                    conn,
+                    workspace_id,
+                    parent_folder_id,
+                    forbid_ancestor_id=folder_id,
+                )
+                height = self._subtree_height(conn, workspace_id, folder_id)
+                if parent_depth + height > MAX_FOLDER_DEPTH:
+                    raise FolderDepthExceeded(f'Folder depth exceeds {MAX_FOLDER_DEPTH}')
+                updates.append(f'parent_folder_id = {self._ph}')
+                params.append(parent_folder_id)
+            if pinned is not None:
+                updates.append(f'pinned = {self._ph}')
+                params.append(bool(pinned) if self.dsn else int(bool(pinned)))
+            if not updates:
+                return self._normalize_folder(dict(current))
+            updates.append('updated_at = CURRENT_TIMESTAMP')
+            params.extend([workspace_id, folder_id])
+            conn.execute(
+                f"UPDATE capstone_artifact_folders SET {', '.join(updates)} WHERE workspace_id = {self._ph} AND folder_id = {self._ph}",
+                tuple(params),
+            )
+            row = conn.execute(
+                f'SELECT * FROM capstone_artifact_folders WHERE workspace_id = {self._ph} AND folder_id = {self._ph}',
+                (workspace_id, folder_id),
+            ).fetchone()
+            return self._normalize_folder(dict(row))
 
     def list_folders(self, workspace_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
@@ -226,7 +353,7 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_folders WHERE workspace_id = {self._ph} ORDER BY pinned DESC, sort_order ASC, name ASC',
                 (workspace_id,),
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [self._normalize_folder(dict(r)) for r in rows]
 
     def delete_folder(self, workspace_id: str, folder_id: str) -> None:
         with self._connect() as conn:
@@ -284,7 +411,7 @@ class ArtifactStore:
             raise ValueError(f'Unsupported origin_channel: {origin_channel}')
         artifact_id = f'art_{uuid.uuid4().hex[:20]}'
         draft_s3_prefix = f'artifacts-drafts/{workspace_id}/{artifact_id}/'
-        base_title = ' '.join(title.split()).strip()[:200] or '未命名制品'
+        base_title = _clean_title(title) or '未命名制品'
         refs_json = json.dumps(source_refs or [], ensure_ascii=False)
         with self._connect() as conn:
             final_title = self._disambiguate_title(conn, workspace_id, thread_id, base_title)
@@ -304,6 +431,81 @@ class ArtifactStore:
                 (artifact_id,),
             ).fetchone()))
 
+    def create_or_revise_artifact(
+        self,
+        *,
+        workspace_id: str,
+        thread_id: str,
+        artifact_type: str,
+        origin_channel: str,
+        created_by: str,
+        title: str | None = None,
+        source_file_name: str | None = None,
+        explicit_artifact_id: str | None = None,
+        content: str | None = None,
+        folder_id: str | None = None,
+        origin_attempt_id: str | None = None,
+        origin_copilot_thread_id: str | None = None,
+        source_refs: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Revise an existing artifact only when explicit_artifact_id is provided; otherwise always create a new artifact."""
+        if explicit_artifact_id:
+            with self._connect() as conn:
+                row = conn.execute(
+                    f"""SELECT lifecycle_state, working_revision, thread_id
+                        FROM capstone_interactive_artifacts
+                        WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                    (workspace_id, explicit_artifact_id),
+                ).fetchone()
+                if row is None or row['thread_id'] != thread_id:
+                    raise KeyError('Artifact not found')
+                if row['lifecycle_state'] in ('locked', 'trashed'):
+                    raise ArtifactLifecycleError(f"Cannot edit artifact in state {row['lifecycle_state']}")
+                next_rev = int(row['working_revision']) + 1
+                updates = [
+                    f'working_revision = {self._ph}',
+                    "lifecycle_state = 'draft'",
+                    'updated_at = CURRENT_TIMESTAMP',
+                ]
+                params: list[Any] = [next_rev]
+                if source_refs is not None:
+                    updates.append(f'source_refs_json = {self._ph}')
+                    params.append(json.dumps(source_refs, ensure_ascii=False))
+                params.extend([workspace_id, explicit_artifact_id])
+                conn.execute(
+                    f"""UPDATE capstone_interactive_artifacts
+                        SET {', '.join(updates)}
+                        WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}""",
+                    tuple(params),
+                )
+                updated = self._normalize(dict(conn.execute(
+                    f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
+                    (explicit_artifact_id,),
+                ).fetchone()))
+                updated['revised'] = True
+                return updated
+
+        cleaned_explicit = _clean_title(title)
+        if not cleaned_explicit or cleaned_explicit in ('未命名制品', _clean_title(source_file_name)):
+            effective_title = extract_semantic_title(content, source_file_name, cleaned_explicit or None)
+        else:
+            effective_title = cleaned_explicit
+        created = self.create_artifact(
+            workspace_id=workspace_id,
+            thread_id=thread_id,
+            artifact_type=artifact_type,
+            title=effective_title,
+            source_file_name=source_file_name,
+            origin_channel=origin_channel,
+            created_by=created_by,
+            folder_id=folder_id,
+            origin_attempt_id=origin_attempt_id,
+            origin_copilot_thread_id=origin_copilot_thread_id,
+            source_refs=source_refs,
+        )
+        created['revised'] = False
+        return created
+
     def get_artifact(self, workspace_id: str, artifact_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -312,21 +514,62 @@ class ArtifactStore:
             ).fetchone()
             return self._normalize(dict(row)) if row else None
 
-    def list_artifacts(self, workspace_id: str, *, thread_id: str | None = None, include_trashed: bool = False) -> list[dict[str, Any]]:
+    def list_artifacts(
+        self,
+        workspace_id: str,
+        *,
+        thread_id: str | None = None,
+        include_trashed: bool = False,
+        artifact_type: str | None = None,
+        origin_channel: str | None = None,
+        lifecycle_state: str | None = None,
+        folder_id: str | None = None,
+        query: str | None = None,
+    ) -> list[dict[str, Any]]:
         clauses = [f'workspace_id = {self._ph}']
         params: list[Any] = [workspace_id]
         if thread_id is not None:
             clauses.append(f'thread_id = {self._ph}')
             params.append(thread_id)
-        if not include_trashed:
+        if lifecycle_state:
+            clauses.append(f'lifecycle_state = {self._ph}')
+            params.append(lifecycle_state)
+        elif not include_trashed:
             clauses.append("lifecycle_state != 'trashed'")
+        if artifact_type:
+            clauses.append(f'artifact_type = {self._ph}')
+            params.append(artifact_type)
+        if origin_channel:
+            clauses.append(f'origin_channel = {self._ph}')
+            params.append(origin_channel)
+        search_q = (query or '').strip().lower()
+        if folder_id is not None and not search_q:
+            clauses.append(f'folder_id = {self._ph}')
+            params.append(folder_id)
         where_sql = ' AND '.join(clauses)
         with self._connect() as conn:
             rows = conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE {where_sql} ORDER BY pinned DESC, updated_at DESC',
                 tuple(params),
             ).fetchall()
-            return [self._normalize(dict(r)) for r in rows]
+            items = [self._normalize(dict(r)) for r in rows]
+        if search_q:
+            items = [
+                item for item in items
+                if search_q in item['title'].lower() or search_q in (item.get('source_file_name') or '').lower()
+            ]
+        return items
+
+    def list_revisions(self, workspace_id: str, artifact_id: str) -> list[dict[str, Any]]:
+        art = self.get_artifact(workspace_id, artifact_id)
+        if art is None:
+            raise KeyError('Artifact not found')
+        with self._connect() as conn:
+            rows = conn.execute(
+                f'SELECT * FROM capstone_artifact_revisions WHERE artifact_id = {self._ph} ORDER BY revision DESC',
+                (artifact_id,),
+            ).fetchall()
+            return [self._normalize_revision(dict(r)) for r in rows]
 
     def bump_working_revision(self, workspace_id: str, artifact_id: str) -> dict[str, Any]:
         with self._connect() as conn:
@@ -358,9 +601,47 @@ class ArtifactStore:
             ).fetchone()
             if row is None:
                 raise KeyError('Artifact not found')
+            trashed_sql = 'CURRENT_TIMESTAMP' if next_state == 'trashed' else 'NULL'
             conn.execute(
-                f'UPDATE capstone_interactive_artifacts SET lifecycle_state = {self._ph}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
+                f'UPDATE capstone_interactive_artifacts SET lifecycle_state = {self._ph}, trashed_at = {trashed_sql}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
                 (next_state, workspace_id, artifact_id),
+            )
+            return self._normalize(dict(conn.execute(
+                f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
+                (artifact_id,),
+            ).fetchone()))
+
+    def restore_trashed(self, workspace_id: str, artifact_id: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                f'SELECT lifecycle_state FROM capstone_interactive_artifacts WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
+                (workspace_id, artifact_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError('Artifact not found')
+            if row['lifecycle_state'] != 'trashed':
+                raise ArtifactLifecycleError('Only trashed artifacts can be restored')
+            conn.execute(
+                f"UPDATE capstone_interactive_artifacts SET lifecycle_state = 'draft', trashed_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}",
+                (workspace_id, artifact_id),
+            )
+            return self._normalize(dict(conn.execute(
+                f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
+                (artifact_id,),
+            ).fetchone()))
+
+    def set_pending_comment_count(self, workspace_id: str, artifact_id: str, count: int) -> dict[str, Any]:
+        safe_count = max(0, int(count))
+        with self._connect() as conn:
+            row = conn.execute(
+                f'SELECT artifact_id FROM capstone_interactive_artifacts WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
+                (workspace_id, artifact_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError('Artifact not found')
+            conn.execute(
+                f'UPDATE capstone_interactive_artifacts SET pending_comment_count = {self._ph}, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = {self._ph} AND artifact_id = {self._ph}',
+                (safe_count, workspace_id, artifact_id),
             )
             return self._normalize(dict(conn.execute(
                 f'SELECT * FROM capstone_interactive_artifacts WHERE artifact_id = {self._ph}',
@@ -379,7 +660,7 @@ class ArtifactStore:
         updates: list[str] = []
         params: list[Any] = []
         if title is not None:
-            cleaned = ' '.join(title.split()).strip()[:200]
+            cleaned = _clean_title(title)
             if not cleaned:
                 raise ValueError('Title cannot be empty')
             updates.append(f'title = {self._ph}')
@@ -441,7 +722,9 @@ class ArtifactStore:
                     VALUES ({self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph}, {self._ph})""",
                 (
                     artifact_id, next_rev, note, bundle_s3_key, bundle_digest,
-                    export_format, export_s3_key, export_digest, product_ref_json, art['source_refs_json'] if isinstance(art['source_refs_json'], str) else json.dumps(art['source_refs_json']), published_by,
+                    export_format, export_s3_key, export_digest, product_ref_json,
+                    art['source_refs_json'] if isinstance(art['source_refs_json'], str) else json.dumps(art['source_refs_json']),
+                    published_by,
                 ),
             )
             conn.execute(
@@ -454,7 +737,20 @@ class ArtifactStore:
                 f'SELECT * FROM capstone_artifact_revisions WHERE artifact_id = {self._ph} AND revision = {self._ph}',
                 (artifact_id, next_rev),
             ).fetchone()
-            return dict(rev_row)
+            return self._normalize_revision(dict(rev_row))
+
+    @staticmethod
+    def _normalize_folder(row: dict[str, Any]) -> dict[str, Any]:
+        row['pinned'] = bool(row.get('pinned'))
+        return row
+
+    @staticmethod
+    def _normalize_revision(row: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(row.get('source_refs_json'), str):
+            row['source_refs_json'] = json.loads(row['source_refs_json'])
+        if isinstance(row.get('product_ref_json'), str):
+            row['product_ref_json'] = json.loads(row['product_ref_json'])
+        return row
 
     @staticmethod
     def _normalize(row: dict[str, Any]) -> dict[str, Any]:

@@ -479,7 +479,7 @@ jobs:
           PYTHONPATH=packages/capstone-agent/src uv run --project packages/capstone-agent python -m pytest packages/capstone-agent/tests/test_artifacts_store.py packages/capstone-agent/tests/test_artifacts_http.py tools/tests/test_artifacts_ci_scope.py -q
           python3 deploy/canary_compatibility_guard.py
           npm ci --prefix packages/capstone-app --no-audit --no-fund
-          npm --prefix packages/capstone-app test -- ArtifactStudioWorkspace.test.tsx ThreadProductsWorkspace.test.tsx
+          npm --prefix packages/capstone-app test -- ArtifactStudioWorkspace.test.tsx ArtifactCopilotScene.test.tsx ThreadProductsWorkspace.test.tsx NativeArtifactsWorkspace.test.tsx ProductPreviewStage.test.tsx ThreadWorkspace.test.tsx ThreadWorkAdapter.tabs.test.tsx
           npm --prefix packages/capstone-app run check
       - name: Verify presentation renderer and delivery
         if: steps.scope.outputs.gate == 'presentation-renderer'
