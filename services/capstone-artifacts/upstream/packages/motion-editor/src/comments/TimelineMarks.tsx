@@ -1,0 +1,137 @@
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { COMMENT_TARGET } from '@openartifactsai/editor-kit/react';
+import { cn } from '@openartifactsai/ui';
+import { partIndexAt } from '../layers/stretch.ts';
+import { selectParts, useFilm } from '../stores/film.ts';
+import { formatPlaybackTime } from '../transport/time-format.ts';
+import { timelineMark, type TimelineMark } from './anchor-place.ts';
+import { filmComments, useComments } from './comments.ts';
+import { groupMarks, hiddenCount, nextPage, type MarkGroup } from './mark-groups.ts';
+import * as words from './words.ts';
+import { useVersions } from '../versions/store.ts';
+import { shownInView } from './view.ts';
+
+/** Moments closer than this many pixels on the track are gathered. */
+const CROWD_PX = 10;
+
+/** The track's width in pixels, as it changes; measured from when the marks' box is put on the page. */
+function useTrackWidth(): [(node: HTMLSpanElement | null) => void, number] {
+  const [node, setNode] = useState<HTMLSpanElement | null>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (node === null) return;
+    const observer = new ResizeObserver(() => setWidth(node.getBoundingClientRect().width));
+    observer.observe(node);
+    setWidth(node.getBoundingClientRect().width);
+    return () => observer.disconnect();
+  }, [node]);
+  return [setNode, width];
+}
+
+const NO_MARKS: readonly TimelineMark[] = [];
+
+/** The marks shown for a film of `total` seconds, in time order (none while comments are not available). */
+export function useShownMarks(total: number): readonly TimelineMark[] {
+  const available = useComments((s) => s.available);
+  const threads = useComments((s) => s.threads);
+  const showResolved = useComments((s) => s.showResolved);
+  const clock = useFilm((s) => s.clock);
+  const view = useVersions((s) => s.view);
+  return useMemo(() => {
+    if (!available) return NO_MARKS;
+    return threads
+      .filter((thread) => (showResolved || thread.status === 'open') && shownInView(filmComments.anchorOf(thread), view))
+      .map((thread) => timelineMark(thread.id, filmComments.anchorOf(thread), clock, total))
+      .filter((mark): mark is TimelineMark => mark !== null)
+      .sort((a, b) => a.from - b.from);
+  }, [available, threads, showResolved, clock, total, view]);
+}
+
+const ROW_CLASSES = {
+  track: { box: 'pointer-events-none absolute inset-0', mark: '-top-1 h-1.5 min-w-1.5', more: '-top-2.5' },
+  ruler: { box: 'pointer-events-none absolute inset-x-0 top-0 h-5', mark: 'top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2', more: 'top-0.5' },
+} as const;
+
+/**
+ * Each open thread's mark; a press shows the thread. On the scrub track a moment is a dot and a stretch a bar; on the
+ * ruler (the film strip's) every mark is a pin at its start, and the ruler's times step aside for them.
+ */
+export function TimelineMarks({ total, row = 'track' }: { total: number; row?: 'track' | 'ruler' }): ReactElement | null {
+  const threads = useComments((s) => s.threads);
+  const active = useComments((s) => s.active);
+  const ordered = useShownMarks(total);
+  const parts = useFilm(selectParts);
+  const [ref, width] = useTrackWidth();
+  const [pages, setPages] = useState<ReadonlyMap<string, number>>(new Map());
+  const classes = ROW_CLASSES[row];
+  const pin = row === 'ruler';
+  const groups = useMemo(
+    () => groupMarks(ordered.map((mark) => ({ id: mark.id, x: mark.from * width, range: mark.to !== null })), CROWD_PX, pages),
+    [ordered, width, pages],
+  );
+  if (ordered.length === 0) return null;
+  const show = (id: string): void => {
+    const thread = useComments.getState().threads.find((t) => t.id === id);
+    if (thread !== undefined) filmComments.show(thread);
+  };
+  const turn = (group: MarkGroup, page: number): void => setPages((known) => new Map(known).set(group.key, page));
+  const label = (mark: TimelineMark): string => {
+    const number = ordered.indexOf(mark) + 1;
+    const thread = threads.find((t) => t.id === mark.id);
+    const resolved = thread?.status === 'resolved';
+    const at = mark.from * total;
+    if (mark.to !== null) return words.commentOnStretch(number, formatPlaybackTime(at), formatPlaybackTime(mark.to * total), resolved);
+    const part = partIndexAt(parts, at);
+    const anchor = thread === undefined ? null : filmComments.anchorOf(thread);
+    const drawn = anchor !== null && anchor.kind === 'point' && anchor.ink !== undefined;
+    return words.commentNumberAt(number, formatPlaybackTime(at), part >= 0 ? (parts[part]?.label ?? '') : '', resolved, drawn);
+  };
+  return (
+    <span ref={ref} className={classes.box} data-video-comment-marks={row}>
+      {groups.map((group) => {
+        const hidden = hiddenCount(group);
+        const last = ordered.find((mark) => mark.id === group.shown[group.shown.length - 1]);
+        const near = formatPlaybackTime((ordered.find((mark) => mark.id === group.key)?.from ?? 0) * total);
+        return (
+          <span key={group.key} className="contents">
+            {group.shown.map((id) => {
+              const mark = ordered.find((each) => each.id === id);
+              if (mark === undefined) return null;
+              return (
+                <button
+                  key={mark.id}
+                  type="button"
+                  aria-label={label(mark)}
+                  data-active={mark.id === active ? '' : undefined}
+                  className={cn('pointer-events-auto absolute rounded-full opacity-80 hover:opacity-100 data-[active]:opacity-100', classes.mark)}
+                  style={{ backgroundColor: COMMENT_TARGET, left: `${mark.from * 100}%`, width: mark.to === null || pin ? undefined : `${Math.max(0, mark.to - mark.from) * 100}%` }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => show(mark.id)}
+                />
+              );
+            })}
+            {hidden > 0 && last !== undefined ? (
+              <button
+                type="button"
+                aria-label={group.page === group.pages - 1 ? words.firstCommentsNear(near) : words.moreCommentsNear(hidden, near)}
+                className={cn('pointer-events-auto absolute ml-2 h-4 rounded-full px-1 text-[10px] leading-4 font-medium text-white tabular-nums', classes.more)}
+                style={{ backgroundColor: COMMENT_TARGET, left: `${last.from * 100}%` }}
+                data-video-comment-more=""
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => turn(group, nextPage(group))}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape' && group.page !== 0) {
+                    event.stopPropagation();
+                    turn(group, 0);
+                  }
+                }}
+              >
+                {words.plusCount(hidden)}
+              </button>
+            ) : null}
+          </span>
+        );
+      })}
+    </span>
+  );
+}

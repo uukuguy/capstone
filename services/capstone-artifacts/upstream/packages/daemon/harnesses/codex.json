@@ -1,0 +1,99 @@
+{
+  "name": "codex",
+  "title": "Codex",
+  "agentName": "Codex",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "codex"
+    ]
+  },
+  "sessionEnv": "CODEX_THREAD_ID",
+  "skillsDir": "~/.agents/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "markers": [
+    "CODEX_THREAD_ID"
+  ],
+  "hookDialect": "claude-code",
+  "sessionWorkspace": "codex-rollout",
+  "sessionInfo": "codex",
+  "nudge": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_CODEX_BIN}",
+      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+      "codex"
+    ],
+    "args": [
+      "queue",
+      "--thread",
+      "${session}",
+      "--message",
+      "${text}"
+    ]
+  },
+  "generate": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_CODEX_BIN}",
+      "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+      "codex"
+    ],
+    "args": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--skip-git-repo-check",
+      "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
+      "--color",
+      "never",
+      [
+        "--model",
+        "${model}"
+      ],
+      [
+        "-c",
+        "model_reasoning_effort=\"${effort}\""
+      ],
+      "-"
+    ],
+    "input": "stdin",
+    "output": "codex-jsonl",
+    "isolation": "read-only",
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "listModels": {
+      "args": [
+        "debug",
+        "models"
+      ],
+      "output": "codex-models"
+    }
+  },
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

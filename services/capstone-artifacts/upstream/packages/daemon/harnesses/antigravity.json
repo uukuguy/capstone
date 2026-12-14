@@ -1,0 +1,119 @@
+{
+  "name": "antigravity",
+  "title": "Antigravity",
+  "agentName": "Antigravity",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "antigravity"
+    ]
+  },
+  "sessionEnv": "ANTIGRAVITY_CONVERSATION_ID",
+  "skillsDir": "~/.gemini/config/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "markers": [
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_CONVERSATION_ID"
+  ],
+  "hookDialect": "antigravity",
+  "sessionInfo": "antigravity",
+  "nudge": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}",
+      "~/.gemini/antigravity/bin/agentapi",
+      [
+        "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
+        "agentapi"
+      ]
+    ],
+    "args": [
+      "send-message",
+      "${session}",
+      "${text}"
+    ],
+    "envFile": {
+      "dir": "~/.gemini/antigravity/daemon",
+      "pattern": "^hub_\\d+\\.json$",
+      "pid": "pid"
+    },
+    "env": {
+      "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:${file.httpPort}",
+      "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}"
+    }
+  },
+  "start": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_ANTIGRAVITY_AGENTAPI}",
+      "~/.gemini/antigravity/bin/agentapi",
+      [
+        "/Applications/Antigravity.app/Contents/Resources/bin/language_server",
+        "agentapi"
+      ]
+    ],
+    "args": [
+      "new-conversation",
+      [
+        "--model=${model}"
+      ],
+      [
+        "--title=${title}"
+      ],
+      "--",
+      "${text}"
+    ],
+    "envFile": {
+      "dir": "~/.gemini/antigravity/daemon",
+      "pattern": "^hub_\\d+\\.json$",
+      "pid": "pid"
+    },
+    "env": {
+      "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:${file.httpPort}",
+      "ANTIGRAVITY_CSRF_TOKEN": "${file.csrfToken}"
+    },
+    "session": "response.newConversation.conversationId",
+    "modelsFrom": {
+      "url": "http://127.0.0.1:${file.httpPort}/exa.language_server_pb.LanguageServerService/GetAvailableModels",
+      "headers": {
+        "Connect-Protocol-Version": "1",
+        "x-codeium-csrf-token": "${file.csrfToken}"
+      },
+      "ids": "response.agentModelSorts.*.groups.*.modelIds.*",
+      "label": "response.models.${id}.displayName"
+    },
+    "models": [
+      {
+        "id": "flash_lite",
+        "label": "Flash Lite"
+      },
+      {
+        "id": "flash",
+        "label": "Flash"
+      },
+      {
+        "id": "pro",
+        "label": "Pro"
+      }
+    ]
+  },
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  },
+  "rules": "When showing an artifact page in the Antigravity app, open view_url in the built-in Browser pane by default: invoke the `browser` subagent (`invoke_subagent` with TypeName \"browser\", Model \"flash\" if available) to navigate to view_url and finish immediately once the page loads, leaving the tab open (idle) for the person. Do not use ShowArtifact in place of the built-in browser (ShowArtifact only renders an inline card inside the conversation steps and does not open the Browser pane). Only when you have no `browser` subagent (such as in the `agy` CLI) or the built-in browser cannot open view_url, call `Artifact {action: \"open\", url}` once instead."
+}

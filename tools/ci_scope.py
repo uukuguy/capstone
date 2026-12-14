@@ -1119,6 +1119,52 @@ def external_platform_paths(paths: list[str]) -> bool:
         for path in paths))
 
 
+CAPSTONE_ARTIFACTS_ANCHOR_PREFIX = 'services/capstone-artifacts/'
+CAPSTONE_ARTIFACTS_ANCHOR_FILES = {
+    'packages/capstone-agent/src/capstone_agent/artifacts_store.py',
+    'packages/capstone-agent/src/capstone_agent/artifacts_bridge.py',
+    'packages/capstone-agent/src/capstone_agent/artifacts_http.py',
+    'packages/capstone-app/src/ArtifactStudioWorkspace.tsx',
+}
+CAPSTONE_ARTIFACTS_ALLOWED_FILES = CAPSTONE_ARTIFACTS_ANCHOR_FILES | {
+    'packages/capstone-agent/src/capstone_agent/host_api.py',
+    'packages/capstone-agent/tests/test_artifacts_store.py',
+    'packages/capstone-agent/tests/test_artifacts_http.py',
+    'packages/capstone-app/src/artifactStudioClient.ts',
+    'packages/capstone-app/src/ArtifactDirectoryView.tsx',
+    'packages/capstone-app/src/ArtifactStudioWorkspace.test.tsx',
+    'packages/capstone-app/src/ThreadWorkAdapter.tsx',
+    'packages/capstone-app/src/threadAccess.ts',
+    'packages/capstone-app/vite.config.ts',
+    'compose.yaml',
+    'deploy/intranet/lane-compose.yaml',
+    'scripts/verify_capstone_artifacts_m1.sh',
+    'tools/tests/test_artifacts_ci_scope.py',
+    'tools/ci_scope.py',
+    'tools/tests/test_ci_scope.py',
+    '.github/workflows/verify.yml',
+}
+
+
+def capstone_artifacts_paths(paths: list[str]) -> bool:
+    has_anchor = any(
+        path.startswith(CAPSTONE_ARTIFACTS_ANCHOR_PREFIX) or path in CAPSTONE_ARTIFACTS_ANCHOR_FILES
+        for path in paths
+    )
+    if not has_anchor:
+        return False
+    return all(
+        '..' not in PurePosixPath(path).parts
+        and (
+            path.startswith(CAPSTONE_ARTIFACTS_ANCHOR_PREFIX)
+            or path in CAPSTONE_ARTIFACTS_ALLOWED_FILES
+            or path in DOC_FILES
+            or _control_path(path)
+        )
+        for path in paths
+    )
+
+
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
@@ -1146,6 +1192,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'failure-delivery'
     if target == 'dev' and external_platform_paths(paths):
         return 'external-platform'
+    if target == 'dev' and capstone_artifacts_paths(paths):
+        return 'capstone-artifacts'
     map_owner = 'packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py'
     map_scope = {
         map_owner, 'deploy/general-pi.Dockerfile', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',

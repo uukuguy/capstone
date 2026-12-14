@@ -1,0 +1,35 @@
+{
+  "name": "devin",
+  "title": "Devin",
+  "agentName": "Devin",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "devin"
+    ]
+  },
+  "skillsDir": "~/.config/devin/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "wakesIdle": false,
+  "hookDialect": "claude-code",
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

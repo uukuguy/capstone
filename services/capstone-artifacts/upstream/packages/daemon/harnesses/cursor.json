@@ -1,0 +1,65 @@
+{
+  "name": "cursor",
+  "title": "Cursor",
+  "agentName": "Cursor",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${CURSOR_PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "cursor"
+    ]
+  },
+  "skillsDir": "~/.cursor/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "wakesIdle": false,
+  "hookDialect": "cursor",
+  "generate": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_CURSOR_BIN}",
+      "cursor-agent",
+      "~/.local/bin/cursor-agent"
+    ],
+    "args": [
+      "-p",
+      "--mode",
+      "ask",
+      "--output-format",
+      "stream-json",
+      "--stream-partial-output",
+      "--trust",
+      [
+        "--model",
+        "${model}"
+      ],
+      "${prompt}"
+    ],
+    "input": "arg",
+    "output": "cursor-stream-json",
+    "isolation": "read-only",
+    "listModels": {
+      "args": [
+        "--list-models"
+      ],
+      "output": "cursor-models"
+    }
+  },
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

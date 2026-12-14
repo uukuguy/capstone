@@ -52,6 +52,11 @@ x-lane-host-environment: &lane-host-environment
   AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set lane runtime env}
   AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set lane runtime env}
   AWS_DEFAULT_REGION: us-east-1
+  CAPSTONE_ARTIFACTS_ENABLED: ${CAPSTONE_ARTIFACTS_ENABLED:-0}
+  CAPSTONE_ARTIFACTS_ORIGIN: ${CAPSTONE_ARTIFACTS_ORIGIN:-http://artifacts-${CAPSTONE_EXECUTION_LANE}:4900}
+  CAPSTONE_ARTIFACTS_CONTROL_TOKEN: ${CAPSTONE_ARTIFACTS_CONTROL_TOKEN:-}
+  CAPSTONE_ARTIFACTS_TOKEN_SECRET: ${CAPSTONE_ARTIFACTS_TOKEN_SECRET:-}
+  CAPSTONE_ARTIFACTS_CONTENT_ORIGIN: ${CAPSTONE_ARTIFACTS_CONTENT_ORIGIN:-}
   PORT: "8766"
 
 x-lane-host-service: &lane-host-service
@@ -218,6 +223,29 @@ services:
       timeout: 5s
       retries: 12
 
+  artifacts:
+    profiles: [artifacts]
+    image: ${CAPSTONE_ARTIFACTS_IMAGE:-capstone-artifacts:local}
+    restart: unless-stopped
+    networks:
+      lane-internal:
+        aliases:
+          - artifacts-${CAPSTONE_EXECUTION_LANE}
+    environment:
+      CAPSTONE_EXECUTION_LANE: ${CAPSTONE_EXECUTION_LANE:?Set the exact execution lane name}
+      CAPSTONE_APP_ORIGIN: ${CAPSTONE_APP_ORIGIN:?Set the browser origin}
+      CAPSTONE_ARTIFACTS_TOKEN_SECRET: ${CAPSTONE_ARTIFACTS_TOKEN_SECRET:-}
+      CAPSTONE_ARTIFACTS_CONTROL_TOKEN: ${CAPSTONE_ARTIFACTS_CONTROL_TOKEN:-}
+      CAPSTONE_ARTIFACTS_CONTENT_ORIGIN: ${CAPSTONE_ARTIFACTS_CONTENT_ORIGIN:-}
+      CAPSTONE_ARTIFACTS_CONTENT_PORT: "4901"
+    volumes:
+      - artifacts-data:/data
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4900/__open-artifacts/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
   app:
     image: ${CAPSTONE_APP_IMAGE:?Set the exact App image}
     restart: unless-stopped
@@ -251,3 +279,4 @@ volumes:
   worker-native-runs:
   worker-runs:
   worker-pypsa-runs:
+  artifacts-data:

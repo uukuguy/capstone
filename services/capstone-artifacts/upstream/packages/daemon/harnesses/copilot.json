@@ -1,0 +1,90 @@
+{
+  "name": "copilot",
+  "title": "GitHub Copilot",
+  "agentName": "Copilot",
+  "level": "L2",
+  "entry": "mcp",
+  "plugin": "open-artifacts",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "${PLUGIN_ROOT}/skills/open-artifacts/scripts/open-artifacts.mjs",
+      "mcp",
+      "--harness",
+      "copilot"
+    ]
+  },
+  "skillsDir": "~/.copilot/skills",
+  "wake": [
+    "inbox"
+  ],
+  "open": "browser",
+  "wakesIdle": false,
+  "hookDialect": "copilot",
+  "generate": {
+    "command": [
+      "${env:OPEN_ARTIFACTS_COPILOT_BIN}",
+      "copilot"
+    ],
+    "args": [
+      "-p",
+      "${prompt}",
+      "-s",
+      "--no-custom-instructions",
+      "--disable-builtin-mcps",
+      "--no-ask-user",
+      "--output-format",
+      "json",
+      "--stream",
+      "on",
+      "--available-tools=open_artifacts_no_tools",
+      "--deny-tool=shell",
+      "--deny-tool=write",
+      "--deny-tool=read",
+      "--deny-tool=url",
+      "--deny-tool=memory",
+      "--disallow-temp-dir",
+      "--no-auto-update",
+      "--no-color",
+      [
+        "--model",
+        "${model}"
+      ],
+      [
+        "--reasoning-effort",
+        "${effort}"
+      ]
+    ],
+    "input": "arg",
+    "output": "copilot-jsonl",
+    "isolation": "no-tools",
+    "env": {
+      "COPILOT_PLUGIN_DIR_ONLY": "true"
+    },
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "listModels": {
+      "args": [
+        "help",
+        "config"
+      ],
+      "output": "copilot-help-config"
+    }
+  },
+  "caps": {
+    "tools": "mcp",
+    "commands": {
+      "names": [
+        "open-artifacts"
+      ]
+    }
+  },
+  "policy": {
+    "artifacts": "workspace"
+  }
+}

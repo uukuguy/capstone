@@ -1,0 +1,104 @@
+/**
+ * What a site's home page does besides the library page's own: the trash (Settings → Trash: list, Restore, Delete
+ * forever, each result a line in the section) and uploading a zip.
+ */
+
+import { ARCHIVE_CONTENT_TYPE, type ArtifactView } from '@openartifactsai/protocol';
+import { api, ApiError, errorText } from '../lib/api.ts';
+import { homeBoot } from './host.ts';
+import { latestLoads } from './model.ts';
+import { useHome } from './store.ts';
+import { purgeOutcome } from './trash.ts';
+import { failureOfAnswer, pickZip, tooLargeToSend, uploadBusy, uploadedArtifact, uploadFailure } from './upload.ts';
+
+/** The trash's loads: only the one started last is shown (a list read before a move never replaces one read after it). */
+const trashLoads = latestLoads();
+
+/** Loads the trash. */
+export async function loadTrash(): Promise<void> {
+  await trashLoads.run(
+    () => api.trashed(),
+    (trash) => useHome.getState().setTrash(trash),
+    (error) => useHome.getState().setTrashError(errorText(error)),
+  );
+}
+
+/** Takes an artifact out of the trash; it is back in the list (`restored` reads the library page's list again). */
+export async function restoreTrashed(item: { id: string; title: string }, restored: () => void): Promise<void> {
+  const store = useHome.getState();
+  const before = store.trash;
+  if (before) store.setTrash(before.filter((a) => a.id !== item.id));
+  store.setTrashNote(null);
+  try {
+    await api.restore(item.id);
+    useHome.getState().setTrashNote({ tone: 'success', said: { key: 'restoredTitle', vars: { title: item.title } } });
+    restored();
+    await loadTrash();
+  } catch (error) {
+    if (before) useHome.getState().setTrash(before);
+    useHome.getState().setTrashNote({ tone: 'danger', said: { key: 'couldNotRestore', vars: { error: errorText(error) } } });
+  }
+}
+
+/**
+ * Deletes a trashed artifact for good (its owner, after the confirmation). A host that cannot (501) is not asked again:
+ * "Delete forever" goes away and nothing claims it was deleted.
+ */
+export async function purgeTrashed(item: { id: string; title: string }): Promise<void> {
+  useHome.getState().setTrashNote(null);
+  try {
+    await api.purge(item.id);
+    const trash = useHome.getState().trash;
+    if (trash) useHome.getState().setTrash(trash.filter((a) => a.id !== item.id));
+    useHome.getState().setTrashNote({ tone: 'success', said: { key: 'purged', vars: { title: item.title } } });
+  } catch (error) {
+    const status = error instanceof ApiError ? error.status : 0;
+    const outcome = purgeOutcome(status, errorText(error));
+    if (outcome.unsupported) useHome.getState().setPurgeUnsupported();
+    else useHome.getState().setTrashNote({ tone: 'danger', said: outcome.said });
+    void loadTrash();
+  }
+}
+
+/** Where an uploaded zip goes (same-origin, `application/zip`). */
+export const IMPORT_URL = '/api/open-artifacts.artifacts.import';
+
+/**
+ * Sends a zip with progress, then lets the library file the artifact before opening it.
+ */
+export function uploadFiles(files: readonly File[], finish: (artifact: Partial<ArtifactView>) => Promise<void>): void {
+  const store = useHome.getState();
+  if (uploadBusy(store.upload)) return;
+  const picked = pickZip(files);
+  if (!picked) return;
+  if ('said' in picked) {
+    const name = files[0]?.name ?? '';
+    store.uploadEvent({ type: 'start', name, size: 0 });
+    store.uploadEvent({ type: 'failed', said: picked.said });
+    return;
+  }
+  const file = picked.file;
+  store.uploadEvent({ type: 'start', name: file.name, size: file.size });
+  // Over the site's limit: said now, not after sending it all for a 413.
+  const tooLarge = tooLargeToSend(file.size, homeBoot.cloud?.limits?.importBytes);
+  if (tooLarge) {
+    store.uploadEvent({ type: 'failed', said: tooLarge });
+    return;
+  }
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', IMPORT_URL);
+  xhr.setRequestHeader('Content-Type', ARCHIVE_CONTENT_TYPE);
+  xhr.upload.onprogress = (event) => useHome.getState().uploadEvent({ type: 'progress', loaded: event.loaded, total: event.lengthComputable ? event.total : 0 });
+  xhr.upload.onload = () => useHome.getState().uploadEvent({ type: 'sent' });
+  xhr.onload = () => {
+    const artifact = xhr.status === 201 || xhr.status === 200 ? uploadedArtifact(xhr.responseText) : null;
+    if (artifact) {
+      store.uploadEvent({ type: 'done', id: artifact.id });
+      void finish(artifact).finally(() => store.uploadEvent({ type: 'dismiss' }));
+      return;
+    }
+    useHome.getState().uploadEvent({ type: 'failed', said: uploadFailure(failureOfAnswer(xhr.status, xhr.responseText)) });
+  };
+  xhr.onerror = () => useHome.getState().uploadEvent({ type: 'failed', said: uploadFailure({ status: 0, code: 'connect_failed', message: '' }) });
+  xhr.send(file);
+}
