@@ -94,6 +94,7 @@ export function orderResourceViews({
   supportsProcessProducts = false,
   nativeFilesView = null,
   deliveriesView = null,
+  artifactsView = null,
   sourceTopologyView,
   debugView,
 }: {
@@ -108,6 +109,7 @@ export function orderResourceViews({
   supportsProcessProducts?: boolean
   nativeFilesView?: WorkspaceProductView | null
   deliveriesView?: WorkspaceProductView | null
+  artifactsView?: WorkspaceProductView | null
   sourceTopologyView: WorkspaceProductView | null
   debugView: WorkspaceProductView | null
 }): WorkspaceProductView[] {
@@ -118,6 +120,7 @@ export function orderResourceViews({
       ...taskDiagramViews,
       ...(formalModelPanel ? [{ id: 'model', label: '电气拓扑', content: formalModelPanel, description: '注册计算模型的母线与支路；来源和修订保持实际绑定。' }] : []),
       { id: 'products', label: '成果', content: productsPanel, description: '任务交付与指令产物。' },
+      ...(artifactsView ? [artifactsView] : []),
       ...(sourceTopologyView ? [sourceTopologyView] : []),
       ...(debugView ? [debugView] : []),
     ]
@@ -129,6 +132,7 @@ export function orderResourceViews({
       ...(supportsProcessProducts ? [{ id: 'process-products', label: '过程制品', content: processPanel, description: '指令执行结果与未完成记录，保留原始归属。' }] : [{ id: 'process-products', label: '过程制品', content: processPanel, description: '指令执行结果与未完成记录，保留原始归属。' }]),
       ...(nativeFilesView ? [nativeFilesView] : []),
       ...(deliveriesView ? [deliveriesView] : []),
+      ...(artifactsView ? [artifactsView] : []),
       ...(debugView ? [debugView] : []),
     ]
   }
@@ -1443,7 +1447,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       debugView,
     })}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}
-    resourceLabel={resourceView==='gateway-map'?'数据导图':resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
+    resourceLabel={resourceView==='gateway-map'?'数据导图':resourceView==='instruction-context'?'上下文':resourceView==='task-plan'?'任务计划':resourceView==='task-diagram'?'电网图':resourceView==='model'?'电气拓扑':resourceView==='source-topology'?'电网图':resourceView==='products'?'成果':resourceView==='artifacts'?'制品工坊':resourceView==='native-files'?'指令文件':resourceView==='deliveries'?'任务交付':'过程制品'} resourcePanelOpen={productsOpen} onResourcePanelOpenChange={setResourcePanelOpen}
     sidebar={<nav className="thread-session-navigation" aria-label="任务与会话">
       {currentId==='new'&&!recoveryOnly&&!nativeChat?<button type="button" className="thread-session-new" disabled={busy} onClick={()=>void create()}><Plus aria-hidden="true" size={16}/>新建任务会话</button>:<SessionNewPopover onCreated={navigateSession} />}
       {snapshot&&(!nativeChat||!!legacyWorks?.length)&&<h2>{nativeChat?'历史保存记录':'当前会话'}</h2>}
