@@ -1,5 +1,20 @@
 # Unified Enterprise Execution Implementation Plan
 
+## Capstone Artifacts 内网统一交互制品底座（2026-12-14）
+
+构建自有 `capstone-artifacts` 服务（`services/capstone-artifacts/`），引入 Apache-2.0 `open-artifacts`（`44d2bc7828b0dbbde7090afa3d6ab5f49dd596f8`）全部 9 类能力，打通主会话、工作台副驾与右栏「制品工坊」的一体化编辑、分级管理（简洁版/完整版/逻辑目录/防同名碰撞）与发布链路，保证纯 IP 内网隔离与数据零外联。
+
+- **设计规范**：[capstone-artifacts 设计规范](../specs/2026-12-14-capstone-artifacts-design.md)
+- **M1 实施计划**：[capstone-artifacts M1 实施计划](2026-12-14-capstone-artifacts-m1.md)
+- **负责范围与目的地**：`capstone-artifacts` / `capstone-agent` / `capstone-app`；目标分支 `dev`；当前状态 **M1 已就绪待实施（分支 `feat/capstone-artifacts-m1`）**
+
+| 里程碑 | 范围与重点 | 关闭所需证据 |
+|---|---|---|
+| M1 底座与安全闭环 | 上游固化、纯 IP 零 Cookie 隔离、零外联 CSP、RBAC 票据插件、增量 PostgreSQL/S3 桥、共存期「制品工坊」分页（`docs`/`slides`/`sheets`/`data`） | 离线镜像、纯 IP 零 Cookie、CSP 零外联、`viewer` 403、`canary_compatibility_guard`、多轮首屏无退化 |
+| M2 全 9 类与副驾一体 | 全部 9 类启用、`artifact-editor` 副驾（单一焦点芯片 + 三类回执卡）、同名防碰撞、HTML 单文件一等成品与 `.md` 本地图片渲染、`成果 → 工坊` 转入 | 三通道共建热刷新、多轮同名不串版本、1440/1280/390px 零溢出 |
+| M3 权威数据注入 | 数据探索（`reviewed-retrieval`）与电网分析（`pandapower`/`pypsa`）只读注入、Sources 溯源过期提示、GB 级有界切片 | 上游 `verified` 指纹不可变、过期提醒、GB 级切片不入编辑器全量内存 |
+| M4 内网三泳道与替换 | `dky3-dev` / `canary` / `stable` 内网验收并合并替换旧「成果」分页 | 历史 `ProductRef` 100% 兼容、`account` 模式全端验证通过 |
+
 ## Capstone 三条演进主线（2026-12-12）
 
 目标是让一项真实指令在中断后能继续，让结论可以沿授权来源复查，让不同宿主按同一版本契约接入。以本节管理后续交付。下方 R1–R4、C1–C4 是已有基础，旧的应用分支协作计划不决定本节顺序。
