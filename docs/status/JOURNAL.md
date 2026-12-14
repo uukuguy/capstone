@@ -9228,3 +9228,9 @@ check passed. No CI, integration or remote deployment performed.
 - 16:25 [f80d471c] PR #696 合入 capstone-artifacts M1 底座（上游固化、纯 IP 零 Cookie 隔离、零外联 CSP、RBAC 票据插件、增量 PG/S3 桥、共存「制品工坊」与专属 CI 门禁）；macOS capstone-artifacts 门禁 3m21s 通过，Docker 4900/4901 实测通过；进入 M2。
 - 16:48 [82c9bd94] PR #698 合入 capstone-artifacts M2（全 9 类能力、artifact-editor 副驾一体、State B 三栏收折、同名防碰撞、HTML 单文件与 .md 内网图片渲染、成果转工坊及 general-pi 受管技能）；macOS capstone-artifacts 门禁 3m15s 通过（Run 49245895028）；进入 M3。
 - 16:59 [78dc96af] PR #700 合入 capstone-artifacts M3（pandapower/pypsa 与 reviewed-retrieval 权威只读注入、immutable_fingerprint 防篡改、Sources 过期提醒与原子重绑、GB 级有界切片与 ArtifactSourcesDrawer）；macOS capstone-artifacts 门禁 4m21s 通过（Run 49248593366），M1–M3 就绪待确认 M4 部署验收。
+- 17:05 [ae65ffb4] PR #701 合入 capstone-artifacts M3 控制文档与 M4 就绪记录。
+- 19:20 [b4998741] PR #702–#710 合入 local-dev iframe 网关、同源 Vite 代理、RBAC/AccessCache、纯 IP :4901 多原点与嵌套 page 沙箱修复及 WorkbenchShell 界面重构。
+- 19:50 [5377867f] PR #711 合入产物转工坊服务端 product_ref 解析、多格式导入与去重回填（macOS CI 3m36s）。
+- 20:48 [fc498e3a] PR #712 合入 PPTX v2 高保真导入（主题色/版式装饰/几何对齐/合规表格与人工编辑保护）；local-dev 重建，15 页 compileSlide 全通且 5 页截图复核通过（macOS CI 3m38s）。
+- 21:46 [59f5d2b0] PR #713 合入副驾上半部默认收起（单行摘要栏 39px、对话区占比 80.1%）及展开态卡片防裁切修复；Vitest 201/1986 全通、macOS CI 6m13s、Chrome 双态截图 0 报错。
+- 23:35 完成会话交接（RESUME-NEXT-SESSION.md），记录 local-dev 现状与下轮优先项（副驾读取/编辑聚焦制品正文闭环、控制图同步及内网连通后 M4 滚动部署）。
