@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import test from 'node:test';
-import { isAllowedGatewayHost, rewriteEmbedResponseHeaders } from '../src/gateway.ts';
+import { isAllowedGatewayHost, rewriteEmbedResponseHeaders, stripSessionCookies } from '../src/gateway.ts';
 import { buildZeroEgressCsp, createZeroCookieContentHandler, resolveIsolationMode } from '../src/isolation.ts';
 import {
   ALL_ARTIFACT_TYPES,
@@ -190,4 +190,13 @@ test('rewriteEmbedResponseHeaders strips X-Frame-Options, widens frame-ancestors
   assert.match(csp, /frame-ancestors 'self' http:\/\/localhost:5174 http:\/\/127\.0\.0\.1:5174/);
   assert.doesNotMatch(csp, /img-src[^;]*\bhttps:/);
   assert.match(csp, /img-src 'self' data: blob: http:\/\/art_1\.content\.localhost:4901/);
+});
+
+test('stripSessionCookies removes oa_session and __Host-oa_session while keeping other cookies', () => {
+  assert.equal(stripSessionCookies(undefined), undefined);
+  assert.equal(stripSessionCookies('oa_session=abc; __Host-oa_session=def'), undefined);
+  assert.equal(
+    stripSessionCookies('capstone_theme=warm; oa_session=abc; __Host-oa_session=def; foo=bar'),
+    'capstone_theme=warm; foo=bar',
+  );
 });

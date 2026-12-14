@@ -65,6 +65,20 @@ function normalizeArtifactType(rawType: string | null | undefined): string {
   return VALID_TYPE_SET.has(normalized) ? normalized : 'docs';
 }
 
+export function stripSessionCookies(cookieHeader: string | undefined): string | undefined {
+  if (!cookieHeader) return undefined;
+  const kept = cookieHeader
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const eq = part.indexOf('=');
+      const name = (eq === -1 ? part : part.slice(0, eq)).trim();
+      return name !== 'oa_session' && name !== '__Host-oa_session';
+    });
+  return kept.length > 0 ? kept.join('; ') : undefined;
+}
+
 export function isAllowedGatewayHost(
   hostHeader: string | undefined,
   allowedOrigins: readonly string[],
@@ -244,12 +258,14 @@ export function createCapstoneGatewayServer(options: GatewayOptions): Server {
     }
 
     // Lazily ensure the Capstone artifact exists in the local Open Artifacts catalog on /a/:id load.
+    let hasVerifiedCapToken = false;
     const artMatch = /^\/a\/([^/]+)$/.exec(parsedUrl.pathname);
     if (req.method === 'GET' && artMatch) {
       const artifactId = decodeURIComponent(artMatch[1]);
       const capToken = parsedUrl.searchParams.get('cap_token')?.trim() || '';
       const claims = capToken ? verifyCapstoneToken(capToken, options.tokenSecret) : null;
       if (claims && claims.artifact_id === artifactId) {
+        hasVerifiedCapToken = true;
         try {
           await ensureArtifactInCatalog(options.host, {
             id: artifactId,
@@ -267,6 +283,15 @@ export function createCapstoneGatewayServer(options: GatewayOptions): Server {
     const upstreamHeaders: Record<string, string | string[] | undefined> = { ...req.headers };
     upstreamHeaders.host = canonicalAppHost;
     upstreamHeaders['x-forwarded-host'] = canonicalAppHost;
+    if (hasVerifiedCapToken) {
+      const rawCookie = Array.isArray(req.headers.cookie) ? req.headers.cookie.join('; ') : req.headers.cookie;
+      const cleanedCookie = stripSessionCookies(rawCookie);
+      if (cleanedCookie) {
+        upstreamHeaders.cookie = cleanedCookie;
+      } else {
+        delete upstreamHeaders.cookie;
+      }
+    }
     const incomingOrigin = firstHeaderValue(req.headers.origin);
     if (incomingOrigin && allowedOriginSet.has(incomingOrigin)) {
       upstreamHeaders.origin = options.appOrigin;
