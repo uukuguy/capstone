@@ -9226,3 +9226,4 @@ check passed. No CI, integration or remote deployment performed.
 - 15:46 完成 capstone-artifacts 设计规范与 M1 实施计划，准备文档 PR 合入 dev 并启动 M1 实施
 - 16:05 [fc0a96c4] PR #695 合入 capstone-artifacts 设计规范与 M1 实施计划，macOS docs 门禁 56s 通过。
 - 16:25 [f80d471c] PR #696 合入 capstone-artifacts M1 底座（上游固化、纯 IP 零 Cookie 隔离、零外联 CSP、RBAC 票据插件、增量 PG/S3 桥、共存「制品工坊」与专属 CI 门禁）；macOS capstone-artifacts 门禁 3m21s 通过，Docker 4900/4901 实测通过；进入 M2。
+- 16:48 [82c9bd94] PR #698 合入 capstone-artifacts M2（全 9 类能力、artifact-editor 副驾一体、State B 三栏收折、同名防碰撞、HTML 单文件与 .md 内网图片渲染、成果转工坊及 general-pi 受管技能）；macOS capstone-artifacts 门禁 3m15s 通过（Run 49245895028）；进入 M3。
