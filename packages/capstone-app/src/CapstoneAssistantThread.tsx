@@ -438,8 +438,14 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       && event.attemptId && typeof event.payload.answer_core_summary === 'string'
       ? [[event.attemptId, event.payload.answer_core_summary.trim()] as const] : []))
   const runtimeModes = new Map<string, RuntimeMode>()
+  const eventsByAttempt = new Map<string | undefined, EventEnvelope[]>()
+  const toolCounts = new Map<string | undefined, number>()
   const nativeAttempts = new Set(events.filter(event => ['native_conversation','pi','direct_pi'].includes(String(event.payload.source))).map(event => event.attemptId || event.turnId))
   for (const event of events) {
+    const history = eventsByAttempt.get(event.attemptId)
+    if (history) history.push(event)
+    else eventsByAttempt.set(event.attemptId, [event])
+    if (event.eventType.startsWith('tool_')) toolCounts.set(event.attemptId, (toolCounts.get(event.attemptId) ?? 0) + 1)
     const attempt = event.attemptId || event.turnId
     if (event.eventType === 'command_accepted' && attempt) {
       runtimeModes.set(attempt, event.payload.runtime_mode === 'pi_reference' ? 'pi_reference' : 'capstone')
@@ -544,7 +550,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
           : { type: 'incomplete' as const, reason: event.eventType === 'attempt_cancelled' ? 'cancelled' as const : event.eventType === 'attempt_failed' ? 'error' as const : 'other' as const }
         ;(message as unknown as { status?: ThreadMessageLike['status'] }).status = status
         const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
-        const relatedTools = events.filter((candidate) => candidate.attemptId === key && candidate.eventType.startsWith('tool_')).length
+        const relatedTools = toolCounts.get(key) ?? 0
         const taskIssues = event.visibility === 'public' ? reportedTaskIssues(event.payload.work, event.attemptId) : []
         ;(message as unknown as { metadata?: unknown }).metadata = {
           custom: {
@@ -588,7 +594,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         && typeof event.payload.error_code === 'string' ? terminalContent(event)
         : `本次 Attempt ${label}。可以查看执行过程，并在确认模型上下文后重新运行。`,
       status: { type: 'incomplete' as const, reason: event.eventType === 'attempt_failed' ? 'error' as const : event.eventType === 'attempt_cancelled' ? 'cancelled' as const : 'other' as const },
-      metadata: { custom: { attemptId: key, source: 'capstone-harness', toolCount: events.filter((candidate) => candidate.attemptId === key && candidate.eventType.startsWith('tool_')).length, instruction: instructionByAttempt.get(key)?.text, modelContextId: event.modelContextId || contextByAttempt.get(key)?.modelContextId, selectionRevision: event.selectionRevision || contextByAttempt.get(key)?.selectionRevision, terminalPhase: event.eventType.replace(/^attempt_/, ''), startedAt: startedAtByAttempt.get(key), finishedAt: event.occurredAt, durationMs: durationBetween(startedAtByAttempt.get(key), event.occurredAt) } },
+      metadata: { custom: { attemptId: key, source: 'capstone-harness', toolCount: toolCounts.get(key) ?? 0, instruction: instructionByAttempt.get(key)?.text, modelContextId: event.modelContextId || contextByAttempt.get(key)?.modelContextId, selectionRevision: event.selectionRevision || contextByAttempt.get(key)?.selectionRevision, terminalPhase: event.eventType.replace(/^attempt_/, ''), startedAt: startedAtByAttempt.get(key), finishedAt: event.occurredAt, durationMs: durationBetween(startedAtByAttempt.get(key), event.occurredAt) } },
     }
     messages.push(message)
     assistantByAttempt.set(key, message)
@@ -597,12 +603,12 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     if (message.role !== 'assistant') return message
     const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
     const attemptId = typeof custom.attemptId === 'string' ? custom.attemptId : undefined
+    const attemptEvents = eventsByAttempt.get(attemptId) ?? []
     const runtimeMode = attemptId ? runtimeModes.get(attemptId) || 'capstone' : 'capstone'
-    const activities = attemptId ? projectAssistantActivity(events.filter((candidate) => candidate.attemptId === attemptId)) : []
-    const acceptedContext = events.find(event => event.attemptId === attemptId && event.eventType === 'turn_plan_created')?.payload.accepted_context
-    const failureResults = events.filter((event) => event.attemptId === attemptId &&
-      ((event.eventType === 'tool_completed' && event.payload.ok === false) ||
-       (event.eventType === 'validation_observation' && event.payload.status === 'failed')))
+    const activities = attemptId ? projectAssistantActivity(attemptEvents) : []
+    const acceptedContext = attemptEvents.find(event => event.eventType === 'turn_plan_created')?.payload.accepted_context
+    const failureResults = attemptEvents.filter((event) => (event.eventType === 'tool_completed' && event.payload.ok === false) ||
+       (event.eventType === 'validation_observation' && event.payload.status === 'failed'))
       .map((event) => {
         const failure = event.payload.failure && typeof event.payload.failure === 'object'
           ? event.payload.failure as Record<string, unknown> : event.payload
@@ -613,8 +619,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         phase: typeof failure.phase === 'string' ? failure.phase : '',
         sequence: event.eventSeq }
       })
-    const toolExecutions: ToolExecutionRecord[] = events.filter(event => event.attemptId === attemptId &&
-      event.eventType === 'tool_completed' && typeof event.payload.ok === 'boolean' &&
+    const toolExecutions: ToolExecutionRecord[] = attemptEvents.filter(event => event.eventType === 'tool_completed' && typeof event.payload.ok === 'boolean' &&
       typeof event.payload.capability === 'string' && event.payload.request_parameters &&
       typeof event.payload.request_parameters === 'object' && !Array.isArray(event.payload.request_parameters))
       .map(event => ({ id: typeof event.payload.tool_call_id === 'string' ? event.payload.tool_call_id : event.eventId,
@@ -622,28 +627,28 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         capability: event.payload.capability as string, ok: event.payload.ok as boolean,
         parameters: event.payload.request_parameters as Record<string, unknown>,
         resultRefs: stringRefs(event.payload.result_refs), evidenceRefs: stringRefs(event.payload.evidence_refs), sequence: event.eventSeq }))
-    const research = events.filter(event => event.attemptId === attemptId && event.eventType === 'research_state_updated').at(-1)
+    const research = attemptEvents.filter(event => event.eventType === 'research_state_updated').at(-1)
     const retainedResearchGoal = typeof research?.payload.goal === 'string' ? research.payload.goal : undefined
     const parsedResearch = parseResearchSnapshot(research?.payload.research_snapshot)
     const researchSnapshot = parsedResearch && parsedResearch.research_id === research?.payload.research_id &&
       parsedResearch.revision === research.payload.research_revision && parsedResearch.goal === research.payload.goal ? parsedResearch : undefined
-    const taskProgress = attemptId ? projectTaskProgress(events, attemptId) : []
-    const taskSteps = attemptId ? projectTaskSteps(events, attemptId) : []
-    const stepDiagnostics = attemptId ? projectTaskStepDiagnostics(events, attemptId) : []
-    const researchBranches = attemptId ? projectResearchBranches(events, attemptId) : []
-    const executionGraph = attemptId ? projectExecutionGraph(events, attemptId) : undefined
+    const taskProgress = attemptId ? projectTaskProgress(attemptEvents, attemptId) : []
+    const taskSteps = attemptId ? projectTaskSteps(attemptEvents, attemptId) : []
+    const stepDiagnostics = attemptId ? projectTaskStepDiagnostics(attemptEvents, attemptId) : []
+    const researchBranches = attemptId ? projectResearchBranches(attemptEvents, attemptId) : []
+    const executionGraph = attemptId ? projectExecutionGraph(attemptEvents, attemptId) : undefined
     const researchGoal=executionGraph?.current.goal??taskProgress.find(item=>item.kind==='goal')?.text
-    const modelRequests = attemptId ? projectProcessModelRequests(events, attemptId) : []
-    const compactions = attemptId ? projectProcessCompactions(events, attemptId) : []
+    const modelRequests = attemptId ? projectProcessModelRequests(attemptEvents, attemptId) : []
+    const compactions = attemptId ? projectProcessCompactions(attemptEvents, attemptId) : []
     const firstCheckpoint=executionGraph?.checkpoints[0]?.checkpoint.ref
-    const organizationEvent=attemptId?events.find(event=>{
-      if(event.attemptId!==attemptId||event.visibility!=='public')return false
+    const organizationEvent=attemptId?attemptEvents.find(event=>{
+      if(event.visibility!=='public')return false
       if(projectTaskSteps([event],attemptId).some(step=>!isExecutionLifecycleStep(step.id)))return true
       const progress=event.payload.research_graph as {checkpoint?:{ref?:unknown}}|undefined
       return Boolean(firstCheckpoint&&progress?.checkpoint?.ref===firstCheckpoint)
     }):undefined
-    const executionEvent=attemptId?events.find(event=>{
-      if(event.attemptId!==attemptId||event.visibility!=='public')return false
+    const executionEvent=attemptId?attemptEvents.find(event=>{
+      if(event.visibility!=='public')return false
       if(event===organizationEvent)return true
       if(['tool_started','tool_completed','tool_failed','tool_cancelled'].includes(event.eventType)&&toolName(event)!=='agent_task_progress')return true
       const native=nativeToolActivity(event)
@@ -652,11 +657,11 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     const initialProjection=attemptId?projectInitialThinking(events,attemptId,executionEvent?.eventSeq,organizationEvent?.eventSeq??Infinity):undefined
     const activeCalls=modelRequests.filter(call=>!call.settled&&!call.thinkingSettled)
     const call=activeCalls.length===1?activeCalls[0]:undefined
-    const callBoundary=call?events.find(event=>event.eventId===call.id):undefined
+    const callBoundary=call?attemptEvents.find(event=>event.eventId===call.id):undefined
     const previewText=previews.filter(preview=>preview.attempt_id===attemptId&&preview.thread_id===events[0]?.threadId&&
       Object.entries(preview.payload??{}).every(([key,value])=>key==='runtime_mode'?value===runtimeMode:callBoundary?.payload[key]===value)&&
-      !events.some(event=>event.attemptId===attemptId&&(['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType)||
-        (Array.isArray(event.payload.preview_batch_ids)&&event.payload.preview_batch_ids.includes(preview.batch_id))))).map(preview=>preview.text).join('')
+      !attemptEvents.some(event=>['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType)||
+        (Array.isArray(event.payload.preview_batch_ids)&&event.payload.preview_batch_ids.includes(preview.batch_id)))).map(preview=>preview.text).join('')
     if(previewText){
       if(call)call.thinking=(call.thinking??'')+previewText
       else if(initialProjection&&!initialProjection.handedOff)initialProjection.text+=previewText
@@ -868,6 +873,8 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
   const focus = selectedGraphFocus === 'tools' && !executionGraph ? (toolCount > 0 ? 'tools' : 'thinking') : executionGraph && selectedGraphFocus ? selectedGraphFocus : executionGraph || steps.length > 0 || branches.length > 0 ? 'tasks' : toolCount > 0 ? 'tools' : 'thinking'
   const followLightweight=running&&!['completed','failed','cancelled','interrupted'].includes(phase??'')&&(selectedGraphFocus==='tools'||focus==='thinking')
   const processOpen=open||followLightweight
+  const processWasOpened=useRef(false)
+  useLayoutEffect(()=>{if(processOpen)processWasOpened.current=true},[processOpen])
   const processViewport = useRef<HTMLDivElement>(null)
   useLayoutEffect(()=>{
     const roots=[processViewport.current,readerContent.current]
@@ -990,11 +997,19 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
       </section>
       <details className="capstone-native-tool-calls"><summary>任务组织记录</summary>{graphProcess(expandedResearch)}</details>
     </>
-    if (focus === 'tools') return <section aria-label="工具调用过程">{modelRequests.length > 0 || compactions.length > 0 ? <ProcessCallTrace modelContextAction={id=>modelContextAction?.(id,()=>setReading(false))} compactions={compactions} compact expandedThinking={expandedResearch} expandedTools={expandedResearch?readerToolsOpen:inlineToolsOpen} models={modelRequests} tools={toolActivities.map(activity=>({id:callId(activity),kind:activity.toolName==='agent_skill'?'skill' as const:undefined,name:activity.toolName==='agent_skill'?activity.label:activity.toolName==='agent_tools_execute'?activity.toolName:activity.toolName?(TOOL_LABELS[activity.toolName]||activity.toolName):activity.label,status:activity.status,startedAt:activity.startedAt,finishedAt:activity.finishedAt,durationMs:activity.durationMs,toolBatch:activity.toolBatch,dispatchReceipt:activity.dispatchReceipt,executionReceipt:activity.executionReceipt,serviceBusCalls:activity.serviceBusCalls,operation:activity.operation,warning:activity.warning,failure:toolFailureReason(activity.failure)||activity.failure?.summary}))} now={running ? now : undefined} active={running} renderToolDetails={tool=>{
-      const activity=toolActivities.find(item=>callId(item)===tool.id)
+    if (focus === 'tools') {
+      if(!modelRequests.length&&!compactions.length)return <section aria-label="工具调用过程"><ActivityItems activities={toolActivities} /></section>
+      const activitiesByCall=new Map<string,ChatActivity>()
+      const tools=toolActivities.map(activity=>{
+        const id=callId(activity)
+        if(!activitiesByCall.has(id))activitiesByCall.set(id,activity)
+        return {id,kind:activity.toolName==='agent_skill'?'skill' as const:undefined,name:activity.toolName==='agent_skill'?activity.label:activity.toolName==='agent_tools_execute'?activity.toolName:activity.toolName?(TOOL_LABELS[activity.toolName]||activity.toolName):activity.label,status:activity.status,startedAt:activity.startedAt,finishedAt:activity.finishedAt,durationMs:activity.durationMs,toolBatch:activity.toolBatch,dispatchReceipt:activity.dispatchReceipt,executionReceipt:activity.executionReceipt,serviceBusCalls:activity.serviceBusCalls,operation:activity.operation,warning:activity.warning,failure:toolFailureReason(activity.failure)||activity.failure?.summary}
+      })
+      return <section aria-label="工具调用过程"><ProcessCallTrace modelContextAction={id=>modelContextAction?.(id,()=>setReading(false))} compactions={compactions} compact expandedThinking={expandedResearch} expandedTools={expandedResearch?readerToolsOpen:inlineToolsOpen} models={modelRequests} tools={tools} now={running ? now : undefined} active={running} renderToolDetails={tool=>{
+      const activity=activitiesByCall.get(tool.id)
       return <>{activity?.failure&&<p className="capstone-tool-failure-line">{toolFailureReason(activity.failure)||toolFailureCopy(activity.failure.code)}</p>}{activity?.outputExcerpt&&<p className="capstone-tool-operation">{activity.outputExcerpt}</p>}</>
-    }}/> : <ActivityItems activities={toolActivities} />}
-    </section>
+      }}/></section>
+    }
     if (executionGraph) return graphProcess(expandedResearch)
     const readerTools = (items: ChatActivity[]) => <>
       {items.filter(item => item.status === 'failed').map(item => <StepErrorDetails key={item.id} label={`${item.label}：调用失败`} reason={item.failure?.summary || item.failure?.message || '未记录具体原因，可展开工具明细查看。'} />)}
@@ -1032,7 +1047,7 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
     </div>
   </AnswerDetailSheet>}{!hasProcess ? <button type="button" className="capstone-process-auxiliary-entry" aria-label="放大阅读执行过程" title="查看任务资料与记录" onClick={openReader}><Maximize2 aria-hidden="true" />任务资料与记录</button> : <div className={`capstone-chat-activity-frame${running ? ' is-running' : ' is-settled'}`} aria-busy={running}>{branches.some(branch => !steps.some(step => step.id === branch.parentStepId)) && <div aria-label="父步骤未在当前记录中的子分支"><ResearchBranchItems branches={branches.filter(branch => !steps.some(step => step.id === branch.parentStepId))} storageKey={stepStorageKey} /></div>}<details ref={detailsRef} className={`capstone-chat-activity capstone-chat-activity-attached${terminalClass}`} open={processOpen} onToggle={event=>{if(followLightweight&&!event.currentTarget.open){event.currentTarget.open=true;return}if(event.currentTarget.open===processOpen)return;onOpenChange(event.currentTarget.open)}}>
     <summary onClick={event=>{const target=event.target;if(target instanceof Element&&target.closest('button,a'))return;event.preventDefault();if(!followLightweight)onOpenChange(!open)}}><Activity aria-hidden="true" /><span title={toolCount===0?'当前记录未提供可核对的工具调用数量，可查看执行过程。':undefined}>{queued ? '排队中' : running ? '正在执行' : terminalLabel} {focus === 'thinking' ? (queued?'等待开始':running&&parentModels.length===0?'准备执行':'思考状态') : <>{focus === 'tasks' && foldSteps.length > 0 ? `${foldSteps.length} 个任务步骤 · ` : ''}{toolCount>0?`${toolCount} 次工具调用`:'工具调用数未记录'}</>}{busStatistics}{modelSummary}{elapsed === undefined ? '' : ` · 总耗时 ${formatDuration(elapsed)}`}</span>{traceIssues.length > 0 && <button type="button" className="capstone-process-trace-warning" aria-label="定位工具记录缺失" onClick={event => { event.preventDefault(); event.stopPropagation(); openReader(); setTraceFocus(previous => ({ ...traceIssues[0], revision: (previous?.revision ?? 0) + 1 })) }}><AlertTriangle aria-hidden="true" />工具记录缺失 · {traceIssues.reduce((sum, issue) => sum + issue.missingToolIds.length, 0)}项</button>}{!open && <small>查看执行过程</small>}<span className="capstone-process-toolbar">{processOpen&&focus==='tools'&&toolCount>0&&toolControls(false)}{open && focus === 'tasks' && foldSteps.length > 0 && <span className="capstone-process-controls" role="group" aria-label="步骤显示"><button type="button" aria-label="展开步骤" title="展开全部步骤" disabled={foldSteps.every(step => isStepOpen(step.id))} onClick={event => { event.preventDefault(); event.stopPropagation(); foldAll(true) }}><ChevronsUpDown aria-hidden="true" /></button><button type="button" aria-label="折叠步骤" title="折叠全部步骤" disabled={foldSteps.every(step => !isStepOpen(step.id))} onClick={event => { event.preventDefault(); event.stopPropagation(); foldAll(false) }}><ChevronsDownUp aria-hidden="true" /></button></span>}<button type="button" className="capstone-process-enlarge" title="放大阅读执行过程" aria-label="放大阅读执行过程" onClick={event => { event.preventDefault(); event.stopPropagation(); openReader() }}><Maximize2 aria-hidden="true" /></button></span></summary>
-    {(!running || processOpen) && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-complete-process"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}
+    {(processOpen || (!running && processWasOpened.current)) && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-complete-process"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}
   </details>{executionGraph&&<ResearchProgressSummary nodes={executionGraph.current.nodes} limitations={[...progress.filter(item=>item.kind==='limitation').map(item=>item.text),...executionGraph.executions.flatMap(item=>item.tools.flatMap(tool=>tool.returnLimitations?.notes??[]))]} running={running}/ >}{lastWork && <div className="capstone-chat-activity-preview" aria-label="中断前的工作记录"><p className="capstone-task-goal">中断前的工作记录（不代表任务已完成）</p><TaskProgressItems items={[lastWork]} /></div>}{running && !processOpen && !executionGraph && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-chat-activity-preview" aria-label="执行过程预览"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}</div>}</>
 }
 
