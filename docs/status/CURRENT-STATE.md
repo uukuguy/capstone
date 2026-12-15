@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: [Complete conversation history and scrolling](../reviews/2026-12-15-full-history-opening.md) in E1. The [three workstreams](../reviews/2026-12-12-evolution-scale.md) retain their existing acceptance scope.
+- Latest completed delivery: [On-demand conversation history and scrolling](../reviews/2026-12-15-full-history-opening.md) in E1. The [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) tracks the acceptance scope of all three workstreams.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
