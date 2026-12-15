@@ -145,6 +145,24 @@ describe('ThreadLiveEntry', () => {
     } finally { cleanup();removeCatalogSession(namespace,threadId) }
   })
 
+  it('checks the server access mode again when the reader retries a failed warm open', async () => {
+    window.history.replaceState({}, '', '/?workspace=enterprise&thread=new')
+    const fetcher = vi.fn(async (url: string | URL) => {
+      const path = String(url)
+      if (path.endsWith('/thread-access')) return Response.json({schema:'capstone-thread-access/1',mode:'open'})
+      if (path.includes('/threads?')) return Response.json({schema:'capstone-thread-list/1',threads:[],has_more:false,next_before_thread_id:null}, {headers:{'Capstone-Thread-Version':'2'}})
+      return Response.json({detail:'fixture unavailable'}, {status:422})
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(<ThreadLiveEntry threadId="new" presentation="workspace" />)
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => String(url).includes('/threads?'))).toBe(true))
+    const accessReads = () => fetcher.mock.calls.filter(([url]) => String(url).endsWith('/thread-access')).length
+    const before = accessReads()
+    await act(async () => navigateSession('thr_retry'))
+    fireEvent.click(await screen.findByRole('button', {name:'重新读取会话'}))
+    await waitFor(() => expect(accessReads()).toBe(before + 1))
+  })
+
   it('opens the workspace while the thread catalog, model list and topology are pending',async()=>{
     const pending=new Promise<Response>(()=>{})
     const fetcher=vi.fn(async(url:string|URL)=>{

@@ -139,7 +139,7 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
     setError('');setMissing(false);setForbidden(false)
     // The mounted workspace already knows the connection mode. The snapshot
     // request still checks the current credentials and workspace on the server.
-    void readThreadAccess(origin, controller.signal, sharedNavigation?.accessMode).then(async access => {
+    void readThreadAccess(origin, controller.signal, retry === 0 ? sharedNavigation?.accessMode : undefined).then(async access => {
       if(controller.signal.aborted)return
       setAccess(access)
       const session = getAuthSession()
