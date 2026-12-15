@@ -31,8 +31,8 @@ import {useWorkspaceNavigation} from './workspaceNavigationContext'
 
 const TOKEN_KEY = 'capstone.thread.operatorToken'
 
-async function readThreadAccess(origin: string, signal: AbortSignal): Promise<ThreadAccessMode> {
-  const access = await readServerThreadAccess(origin, signal)
+async function readThreadAccess(origin: string, signal: AbortSignal, workspaceAccess?: ThreadAccessMode): Promise<ThreadAccessMode> {
+  const access = workspaceAccess ?? await readServerThreadAccess(origin, signal)
   return new URLSearchParams(window.location.search).get('operator') === '1' ? 'operator' : access
 }
 const initialPreparation: PreparationUpdate[] = [
@@ -137,7 +137,9 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
     if(resolved?.threadId===threadId)return
     const controller = new AbortController()
     setError('');setMissing(false);setForbidden(false)
-    void readThreadAccess(origin, controller.signal).then(async access => {
+    // The mounted workspace already knows the connection mode. The snapshot
+    // request still checks the current credentials and workspace on the server.
+    void readThreadAccess(origin, controller.signal, retry === 0 ? sharedNavigation?.accessMode : undefined).then(async access => {
       if(controller.signal.aborted)return
       setAccess(access)
       const session = getAuthSession()
@@ -229,16 +231,12 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
   const [token, setToken] = useState(readToken)
   const [authState, setAuthState] = useState(() => getAuthSession())
   const [access, setAccess] = useState<ThreadAccessMode | null>(initialAccess??null)
-  const preparedAccess = useRef(initialAccess)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const origin = import.meta.env.VITE_API_ORIGIN || ''
   useEffect(() => subscribeAuthSession(() => setAuthState(getAuthSession())), [])
   useEffect(() => {
-    if (preparedAccess.current !== undefined) {
-      preparedAccess.current = undefined
-      return
-    }
+    if (initialAccess !== undefined) return
     const controller = new AbortController()
     setError(null)
     void readThreadAccess(origin, controller.signal).then(mode => {
@@ -250,7 +248,7 @@ function WorkLiveEntry({ threadId, recoveryOnly = false,initialAccess,preparedSt
       if (!controller.signal.aborted) setError('暂时无法连接任务工作台。')
     })
     return () => controller.abort()
-  }, [origin, retry])
+  }, [initialAccess, origin, retry])
   const transport = useMemo(() => access === 'open' || (access === 'account' && authState.authenticated) || (access === 'operator' && token)
     ? new HttpThreadTransport(origin, access === 'operator' ? token : '', fetch, '/api/v1/threads', '2',workspaceName) : null,
   [access, origin, token, workspaceName, authState.authenticated])

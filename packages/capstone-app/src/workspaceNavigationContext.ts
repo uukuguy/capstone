@@ -1,5 +1,5 @@
 import {createContext,useContext,type RefObject} from 'react'
-import type {AuthUser} from './threadAccess'
+import type {AuthUser,ThreadAccessMode} from './threadAccess'
 import type {WorkspaceMemberRole} from './threadHttpTransport'
 import type {GatewayConnectionStatus} from './threadInput'
 import type {ThreadListPage} from './threadManagement'
@@ -27,6 +27,7 @@ export type WorkspaceNavigationState={
   myRole?:WorkspaceMemberRole
   roleReady?:boolean
   authUser?:AuthUser|null
+  accessMode?:ThreadAccessMode
   copilot?:WorkspaceCopilotControl
 }
 export const WorkspaceNavigationContext=createContext<WorkspaceNavigationState|null>(null)

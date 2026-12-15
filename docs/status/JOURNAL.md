@@ -9234,3 +9234,8 @@ check passed. No CI, integration or remote deployment performed.
 - 20:48 [fc498e3a] PR #712 合入 PPTX v2 高保真导入（主题色/版式装饰/几何对齐/合规表格与人工编辑保护）；local-dev 重建，15 页 compileSlide 全通且 5 页截图复核通过（macOS CI 3m38s）。
 - 21:46 [59f5d2b0] PR #713 合入副驾上半部默认收起（单行摘要栏 39px、对话区占比 80.1%）及展开态卡片防裁切修复；Vitest 201/1986 全通、macOS CI 6m13s、Chrome 双态截图 0 报错。
 - 23:35 完成会话交接（RESUME-NEXT-SESSION.md），记录 local-dev 现状与下轮优先项（副驾读取/编辑聚焦制品正文闭环、控制图同步及内网连通后 M4 滚动部署）。
+
+## 2026-12-15
+
+- 14:07 [a82de4f7d] E1 复用工作区访问模式，首屏挂载前选择目标会话。定向 178 项通过。
+- 14:08 分段交替实测各六次，正文 295→268ms。三次挂起第二页，八条消息顺序均一致。

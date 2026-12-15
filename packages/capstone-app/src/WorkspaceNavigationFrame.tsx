@@ -267,7 +267,8 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     summon,
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,copilotControl])
+  const accessMode=accessReady?auth.mode:undefined
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
