@@ -211,10 +211,12 @@ function draw(){
   const d=same?'M '+x1+' '+y1+' L '+x2+' '+y2:'M '+x1+' '+y1+' C '+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2;
   svg.insertAdjacentHTML('beforeend','<path data-kind="'+kind+'" data-from="commit-'+n.id+'" data-to="commit-'+id+'" d="'+d+'" fill="none" stroke="'+style.color+'" stroke-width="'+style.width+'" marker-end="url(#arrow-'+kind+')"/>');
  }));
+ const rightLaneCards=graphNodes.filter(rightNode).map(node=>rect(el('commit-'+node.id)));
  graphStages.forEach(e=>{
   const source=sourceNode(e),target=el('environment-node-'+e.name),anchor=el('commit-'+source.id),a=rect(anchor),b=rect(target),x1=a.x+a.w+4,y1=a.y+a.h/2,x2=b.x-4,y2=b.y+b.h/2,mid=(x1+x2)/2;
-  // A branch deployment must cross above the main spine, not through its cards.
-  const d=hasRight&&Math.abs(a.x-mainX)<1
+  const rightLaneBlocked=rightLaneCards.some(card=>card.y<=Math.max(y1,y2)&&card.y+card.h>=Math.min(y1,y2));
+  // Cross the right lane directly when its cards leave enough room.
+  const d=hasRight&&Math.abs(a.x-mainX)<1&&rightLaneBlocked
    ? 'M '+x1+' '+y1+' H '+(rightX-18)+' V 4 H '+(stageX-14)+' V '+y2+' H '+x2
    : a.x+a.w<mainX
      ? 'M '+(a.x+a.w*.75)+' '+(a.y-4)+' V 4 H '+(stageX-14)+' V '+y2+' H '+x2

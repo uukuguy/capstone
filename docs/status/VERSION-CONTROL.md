@@ -1,4 +1,4 @@
-2026-12-15 E1 多轮会话打开第二轮候选 `a82de4f7d` 已通过本机定向门禁与真实历史只读测量。六次交替采样的正文中位数为 268 毫秒，基线为 295 毫秒。三次延迟第二页均先显示正文，8 条最终消息顺序一致。待 `dev` 定向 CI 和实际入口复验。见[分段验证](../reviews/2026-12-15-thread-open-round2.md)。
+2026-12-15 E1 多轮会话打开第二轮经 [PR #715](https://github.com/uukuguy/capstone/pull/715) 合入 `dev` `48bf52344`。受检 `4a584d7f4` 与合入版本的文件树一致。macOS 会话导航门禁 4 分 29 秒通过。交替采样的正文中位数由 295 毫秒降至 268 毫秒，8 条历史消息顺序一致。见[分段验证](../reviews/2026-12-15-thread-open-round2.md)。
 
 2026-12-14 `capstone-artifacts` M3（权威数据只读注入、Sources 溯源过期提醒与 GB 级有界切片）经 [PR #700](https://github.com/uukuguy/capstone/pull/700) 合入 `dev` `78dc96af`。macOS 聚焦 `capstone-artifacts` CI（`Run 49248593366`）4m21s 通过，`verify_capstone_artifacts_m3.sh` 通过 13 项 Node、12 项 Pytest、`canary_compatibility_guard`、83 项前端 Vitest（覆盖 8 个直接消费文件）、`tsc` 零错误及 174 项 CI 路由治理测试。至此 M1–M3 均已合入 `dev`，`local-dev`（`:5174`，App `305d870d`、后端 `b318786b`）与 `192.168.72.66` 三泳道（`dky3-dev`/`dky3-canary`/`dky3-stable`）均保持原部署不变，待用户确认后启动 M4 联调部署与「成果」分页替换验收。
 
@@ -1416,7 +1416,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #682–#684、#686、#687、#689 已合入。见[会话打开验证](../reviews/2026-12-13-thread-open.md)和[深化交付与规模验证](../reviews/2026-12-12-evolution-scale.md)。 | 追踪持续负载、来源覆盖和同一指令的跨版本复核 |
+| dev | 执行连续性、可复核结果与通用契约 | #715 多轮会话打开第二轮已合入，见[分段验证](../reviews/2026-12-15-thread-open-round2.md)。 | 细分消息正文渲染耗时，继续追踪持续负载与来源覆盖 |
 
 ## 功能包前沿
 
@@ -1557,6 +1557,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| thread-open-round2 | 48bf52344 | main | 多轮会话打开第二轮 | macOS 门禁通过，local-dev 已重建 | 复用工作区访问模式，首屏前恢复会话选择。[分段实测](../reviews/2026-12-15-thread-open-round2.md) | shared-agent |
 | capstone-artifacts-m3-20261214 | 78dc96af | main | capstone-artifacts M3 权威数据注入与 GB 级切片 | macOS capstone-artifacts 门禁 4m21s 通过；未部署 | pandapower/pypsa 与 reviewed-retrieval 权威只读注入、SHA-256 指纹不可变、Sources 过期提醒与原子重绑及 GB 级有界切片。[PR #700](https://github.com/uukuguy/capstone/pull/700) | capstone-artifacts |
 | capstone-artifacts-m2-20261214 | 82c9bd94 | main | capstone-artifacts M2 全 9 类与副驾一体 | macOS capstone-artifacts 门禁 3m15s 通过；未部署 | 全 9 类能力、artifact-editor 副驾场景、State B 收折、同名防碰撞、HTML 单文件与 .md 本地图片内网渲染及成果转工坊。[PR #698](https://github.com/uukuguy/capstone/pull/698) | capstone-artifacts |
 | capstone-artifacts-m1-20261214 | f80d471c | main | capstone-artifacts M1 底座与安全闭环 | macOS capstone-artifacts 门禁 3m21s 通过；Docker 4900/4901 实测通过；未部署 | 上游固化、纯 IP 零 Cookie 隔离与零外联 CSP、RBAC 票据插件、增量 PG/S3 桥及共存期「制品工坊」分页。[PR #696](https://github.com/uukuguy/capstone/pull/696) | capstone-artifacts |
@@ -1940,6 +1941,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| thread-open-round2 | local-dev 部署来源 | dev | 复用工作区访问模式并保留失败重试；首屏挂载前选定历史会话 | PR #715 合入 48bf52344，macOS 门禁 4 分 29 秒通过。5174 与 API 回读同一提交。 |
 | sgai-rail-brand-title-20261213 | local-dev 与 dky3 三泳道 App 来源 | dev | 对齐左栏品牌头排版、28×28 徽标与紧凑居中；浏览器页签标题显示部署标签 | PR #693 合入 305d870d；5174 与 dky3 三泳道 App 已更新并验证标题与 401 鉴权。 |
 | dky3-rollout-20261213 | 历史部署（后端/Native 在用） | dev | local-dev（:5174）与 dky3 三泳道（:5176/:5175/:5173）统一部署 b318786b；保留共享库、account 鉴权与 Qwen4 8016 配置 | 就绪、版本回读、401 鉴权隔离与 dky3-dev 真实产物哈希通过。 |
 | thread-open | 历史部署 | dev | 首屏只等最近一页历史；后台补齐历史和可选绑定 | PR #689 合入。 |
@@ -2308,6 +2310,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 715 | E1 会话打开第二轮 | fix/thread-open-round2 | dev | MERGED | 受检 4a584d7f4，合入 48bf52344，macOS 4 分 29 秒通过。 |
 | 689 | E1 会话打开 | fix/thread-open | dev | MERGED | 受检 59f9b4c7，合入 b32738c2，macOS 2m50s 通过。 |
 | 687 | E3 | test/evolution-e3 | dev | MERGED | 受检 b5e70545，合入 da2d86e1，macOS 1m21s 通过。 |
 | 686 | K3 | test/evolution-k3 | dev | MERGED | 受检 06985ee8，合入 c3caa99f，macOS 3m10s 通过。 |
@@ -2693,7 +2696,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| fix/thread-open-round2 | capstone-app，目标 dev | `a82de4f7d` 本机分段测量和 178 项定向检查通过 | macOS 定向 CI、合入及 5174 复验 | shared-agent |
+| fix/thread-open-round2 | capstone-app，已合入 dev 并关闭 | PR #715 合入 `48bf52344`，本机和 macOS 定向门禁通过 | 进一步细分富文本、消息组件及布局提交 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |
@@ -2922,7 +2925,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App `305d870d`，后端与 Native `b318786b` | API 与三个 Worker 同镜像 `15612297b376`、`general-pi` `fa2c970cadaf`，Vite `305d870d`。 | App http://127.0.0.1:5174/，部署验证见本机 `runs/dky3-305d870d/verification.txt`。 |
+| local-dev | App、API 与 Worker `48bf52344` | API 与三个 Worker 同镜像 `4fe633a45936`。App 和 API 就绪，读取同一来源。 | App http://127.0.0.1:5174/。[分段实测](../reviews/2026-12-15-thread-open-round2.md)，本机部署与清理回执在 `runs/thread-open/round2/`。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App `305d870d`，后端与 Native `b318786b` | 各泳道首页标题（`智能体工作台 · dky3-*`）、健康、版本回读与未登录 401 隔离通过；后端同镜像 `b2468a13a2ea`、Native `307d234e5104`；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；App `09aca5d1fbdc`/`d6a3b38e5027`/`938cb70d709b`；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-305d870d/verification.txt`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
