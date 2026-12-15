@@ -9,7 +9,7 @@
     ["packages/capstone-app/src/SessionNavigation.tsx", "packages/capstone-app/src/sessionCatalog.ts"],
     ["packages/capstone-app/src/WorkspaceNavigationFrame.tsx"],
     ["packages/capstone-app/src/ThreadWorkAdapter.tsx", "packages/capstone-app/src/ThreadWorkExecution.test.tsx"],
-    ["packages/capstone-app/src/threadProjectionStore.ts", "packages/capstone-app/src/CapstoneAssistantThread.tsx"]
+    ["packages/capstone-app/src/threadProjectionStore.ts"]
   ],
   "paths": [
     "configs/development/session-navigation-gate.json",
@@ -30,6 +30,11 @@
     "packages/capstone-app/src/WorkspaceSessionEntry.tsx",
     "packages/capstone-app/src/threadProjectionStore.ts",
     "packages/capstone-app/src/threadProjectionStore.test.ts",
+    "packages/capstone-app/src/threadClient.ts",
+    "packages/capstone-app/src/threadClient.test.ts",
+    "packages/capstone-app/src/threadHttpTransport.ts",
+    "packages/capstone-app/src/threadHttpTransport.test.ts",
+    "packages/capstone-app/src/instructionProducts.ts",
     "packages/capstone-app/src/CapstoneAssistantThread.tsx",
     "packages/capstone-app/src/CapstoneAssistantThread.test.tsx"
   ]

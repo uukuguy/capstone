@@ -349,7 +349,7 @@ export class ThreadProjectionStore {
   private readonly taskViews = new Map<string, ThreadNetworkTask>()
   private readonly contextPages = new Map<string, ThreadGridPage>()
   private readonly diagramAttempts = new Map<string, string | undefined>()
-  private readonly listeners = new Set<() => void>()
+  private readonly listeners = new Set<(reason?: 'history') => void>()
 
   constructor(private readonly client: CapstoneThreadClient, private readonly storageKey?: string,
     private readonly options: { protocolVersion?: '1' | '2'; progressive?: boolean } = {}) {}
@@ -431,10 +431,18 @@ export class ThreadProjectionStore {
     const active = () => !signal?.aborted && generation === this.loadGeneration
     // Start reading the next cursor before indexing this page. Keep at most
     // one request ahead and capture its rejection even if the reader leaves.
-    const read = (before: number) => this.client.history(ledger.threadId,before,signal)
+    const read = (before: number) => this.client.history(ledger.threadId,before,signal,this.options.progressive ? 'low' : undefined)
       .then(page => ({page}), error => ({error}))
     if (!active()) return
     let pending = read(cursor)
+    let publishTimer: ReturnType<typeof setTimeout> | undefined
+    let unpublished = false
+    const publish = () => {
+      publishTimer = undefined
+      if (!unpublished || !active()) return
+      unpublished = false
+      this.notify('history')
+    }
     try {
       while(active()){
         const result=await pending
@@ -457,13 +465,39 @@ export class ThreadProjectionStore {
         this.conversationHistoryComplete=!page.hasMore
         this.conversationBefore=cursor=page.nextBeforeEventSeq
         if(!this.options.progressive)this.notify()
+        else {
+          unpublished = true
+          // Group nearby pages. Post visible history even if the next page
+          // is slow. Detail-only pages can wait for the next visible update.
+          if (publishTimer === undefined && countConversationMessages(page.events) > 0) {
+            publishTimer = setTimeout(publish, 80)
+          }
+        }
         if(!page.hasMore)return
       }
     } finally {
-      // Mount the additional transcript together. Per-page notifications
-      // repeatedly project the same attempts and relayout the reader.
-      if(this.options.progressive && pages>1 && active())this.notify()
+      if (publishTimer !== undefined) clearTimeout(publishTimer)
+      publish()
     }
+  }
+
+  async revealInstruction(attemptId: string, signal: AbortSignal): Promise<EventEnvelope | undefined> {
+    const ledger = this.ledger
+    const generation = this.loadGeneration
+    if (!ledger || signal.aborted) return
+    const matches = (event: EventEnvelope) => event.attemptId === attemptId && event.visibility === 'public' && acceptedInstruction(event)
+    for (const event of this.conversationArchive.values()) if (matches(event)) return event
+    if (!this.client.supportsAttemptRecords) {
+      return this.eventLog.find(matches)
+    }
+    // A user can follow an attempt reference before its history page arrives.
+    const page = await this.client.attemptRecords(ledger.threadId, attemptId, 0, signal, 1)
+    if (signal.aborted || generation !== this.loadGeneration) return
+    const admission = page.events.find(matches)
+    if (!admission) return
+    this.retainConversation([admission])
+    this.notify()
+    return admission
   }
 
   get networkTasks(): readonly ThreadNetworkTask[] {
@@ -544,15 +578,15 @@ export class ThreadProjectionStore {
     return this.client.supportsEventStream
   }
 
-  subscribe(listener: () => void): () => void {
+  subscribe(listener: (reason?: 'history') => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
 
-  private notify(): void {
-    if (this.ledger) writePendingCommands(this.storageKey,
+  private notify(reason?: 'history'): void {
+    if (reason !== 'history' && this.ledger) writePendingCommands(this.storageKey,
       this.current.pendingCommands.filter((entry) => !entry.receipt).map((entry) => entry.command))
-    for (const listener of this.listeners) listener()
+    for (const listener of this.listeners) listener(reason)
   }
 
   /** Optional views must not hold the workspace entry or one another open. */

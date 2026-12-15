@@ -213,8 +213,17 @@ describe('HttpThreadTransport', () => {
     const page = await transport.readAttemptRecords('thr_1', 'attempt_1', 7)
     expect(page.instruction).toBe('Original task')
     expect(fetcher).toHaveBeenCalledOnce()
-    expect(fetcher.mock.calls[0][0]).toBe(`/api/v1/threads/thr_1/attempts/attempt_1/records?after=7&limit=${applicationCapacity('native_record_count')}`)
+    const limit = Math.min(applicationCapacity('native_record_count'), applicationCapacity('history_page_items'))
+    expect(fetcher.mock.calls[0][0]).toBe(`/api/v1/threads/thr_1/attempts/attempt_1/records?after=7&limit=${limit}`)
     expect(fetcher.mock.calls[0][1]?.body).toBeUndefined()
+    expect(fetcher.mock.calls[0][1]?.priority).toBe('high')
+  })
+  it('passes a low priority hint to a background history page', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}))
+    const transport = new HttpThreadTransport('', 'token-1', fetcher)
+    const signal = new AbortController().signal
+    await transport.readHistory('thr_1', 7, signal, 'low')
+    expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('/history?'), expect.objectContaining({ signal, priority: 'low' }))
   })
   it('bounds each SSE frame rather than a chunk containing multiple complete diagrams', async () => {
     const buses = Array.from({ length: 10000 }, (_, i) => ({

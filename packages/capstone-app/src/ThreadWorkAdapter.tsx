@@ -25,7 +25,7 @@ import {instructionProductScopesFromEvents,type InstructionProductScope} from '.
 import {isWorkspaceActive} from './workspaceName'
 import { applicationCapacity,rethrowDebugCapacity } from './applicationCapacity'
 import { buildAlignmentCardCandidate, buildAlignmentReplyText, parseCheckpointFence, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { isArtifactsEnabled, subscribeThreadLaneInfo } from './threadAccess'
 import { currentWorkspaceName } from './workspaceName'
 import { createHttpArtifactStudioClient } from './artifactStudioClient'
@@ -364,7 +364,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const instructionViewRef=useRef(instructionView);instructionViewRef.current=instructionView
   const saveInstructionView=useCallback((value:InstructionViewState)=>{instructionViewRef.current=value;setInstructionView(value)},[setInstructionView])
   const [requestedProduct,setRequestedProduct]=useState<ProductRequest>()
-  const [instructionProductScope,setInstructionProductScope]=useSessionViewState<InstructionProductScope|undefined>('products.instruction-scope',undefined)
+  const [storedInstructionProductScope,setInstructionProductScope]=useSessionViewState<InstructionProductScope|undefined>('products.instruction-scope',undefined)
   const [requestedReference,setRequestedReference]=useState<{selection:ContextProductRef;nonce:number}>()
   const [inspectedProductAttempt,setInspectedProductAttempt]=useState<string>()
   const [requestedArtifact,setRequestedArtifact]=useState<{attemptId:string;artifactId:string;nonce:number}>()
@@ -377,6 +377,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const [requestLocation,setRequestLocation]=useState<{attemptId:string;dispatchId:string;nonce:number}>()
   const [instructionLocation,setInstructionLocation]=useState<{attemptId:string;nonce:number}>()
   const locationGeneration=useRef(0)
+  const instructionRead=useRef<AbortController>(undefined)
+  const [locatingInstruction,setLocatingInstruction]=useState(false)
+  useEffect(()=>()=>instructionRead.current?.abort(),[])
   const [reload, setReload] = useState(0)
   const [takeoverReload,setTakeoverReload]=useState(0)
   const [takeover,setTakeover]=useState<Awaited<ReturnType<HttpThreadTransport['getInstructionTakeover']>>>(null)
@@ -517,7 +520,12 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     let failures = 0
-    const unsubscribe = store.subscribe(() => { if (live) setProjection({ ...store.state }) })
+    const unsubscribe = store.subscribe(reason => {
+      if (!live) return
+      const next = { ...store.state }
+      if (reason === 'history') startTransition(() => setProjection(next))
+      else setProjection(next)
+    })
     async function connect() {
       try {
         if(!preparedStore||reload>0)await store.load(currentId,controller.signal)
@@ -922,6 +930,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     } finally { writing.current = false; if (mounted.current) setBusy(false) }
   }
   const sessionEvents=useMemo(()=>store.conversationEvents,[store,projection])
+  const historyComplete=store.conversationHistoryReady
+  const instructionScopes=useMemo(()=>instructionProductScopesFromEvents(sessionEvents,historyComplete),[sessionEvents,historyComplete])
+  const instructionProductScope=storedInstructionProductScope&&(instructionScopes.get(storedInstructionProductScope.attemptId)??storedInstructionProductScope)
   const thinkingPreviews=useMemo(()=>store.thinkingPreviews,[store,projection])
   const conversation = useMemo(()=>projectWorkConversation(sessionEvents, selectedWork, snapshot?.works, !snapshot,thinkingPreviews),
     [sessionEvents,selectedWork,snapshot?.works,snapshot,thinkingPreviews])
@@ -1166,7 +1177,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const scope=instructionProductScopesFromEvents(store.conversationEvents).get(attempt)
     if(!scope)return
     autoProductScope.current=attempt
-    if(readingGatewayMap)return
+    if(readingGatewayMap||instructionViewRef.current.manual)return
     setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined)
     saveInstructionView({...instructionViewRef.current,attemptId:attempt,manual:false,automatic:'products'})
     setResourceView(client.supportsProductIndex?'products':'native-files')
@@ -1187,16 +1198,29 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   },[client.supportsProductIndex,nativeChat,projection.eventSeq,selected])
   async function locateInstruction(attemptId:string,keepPanel=false) {
     const generation=++locationGeneration.current
-    const found=()=>store.publicEvents.some(event=>event.attemptId===attemptId&&event.eventType==='command_accepted')
+    instructionRead.current?.abort()
+    const controller=new AbortController()
+    instructionRead.current=controller
+    const active=()=>mounted.current&&!controller.signal.aborted&&generation===locationGeneration.current
+    setLocatingInstruction(true)
     try{
-      for(let page=0;!found()&&store.state.hasOlderHistory&&page<applicationCapacity('artifact_initial_pages');page++){
-        await store.loadOlderHistory()
-        if(!mounted.current||generation!==locationGeneration.current)return
+      let admission=await store.revealInstruction(attemptId,controller.signal)
+      if(!client.supportsAttemptRecords){
+        for(let page=0;!admission&&active()&&store.state.hasOlderHistory&&page<applicationCapacity('artifact_initial_pages');page++){
+          await store.loadOlderHistory()
+          admission=await store.revealInstruction(attemptId,controller.signal)
+        }
       }
-      if(!mounted.current||generation!==locationGeneration.current)return
-      if(found()){markManualView();setInstructionLocation({attemptId,nonce:generation});if(!keepPanel)setProductsOpen(false);return true}
-      else setNotice('原指令尚未加载，可继续读取更早的历史。')
-    }catch(cause){rethrowDebugCapacity(cause);if(mounted.current&&generation===locationGeneration.current)setError('原指令暂时无法定位，请重试。')}
+      if(!active())return
+      if(!admission){setNotice('原指令暂未找到。');return}
+      const workId=admission.payload.work_id
+      if(typeof workId==='string'&&workId!==selected&&snapshot?.works.some(work=>work.workId===workId))selectWork(workId)
+      markManualView()
+      setInstructionLocation({attemptId,nonce:generation})
+      if(!keepPanel)setProductsOpen(false)
+      return true
+    }catch(cause){if(active()){rethrowDebugCapacity(cause);setError('原指令暂时无法定位，请重试。')}}
+    finally{if(active())setLocatingInstruction(false)}
   }
   const startReason = selectedWork?.startUnavailableReason || selectedWork?.blockedReason
   const terminalRevision=Math.max(0,...store.publicEvents.filter(event=>['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted','native_artifact_published','delivery_published'].includes(event.eventType)).map(event=>event.eventSeq))
@@ -1432,11 +1456,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     return origin?.attemptId??attempt
   }
   function locateContextInstruction(attempt:string) {
-    const origin=contextOrigin(attempt)
-    const admission=sessionEvents.find(event=>event.attemptId===origin&&event.eventType==='command_accepted')
-    const workId=admission?.payload.work_id
-    if(typeof workId==='string'&&workId!==selected&&snapshot?.works.some(work=>work.workId===workId))selectWork(workId)
-    void locateInstruction(origin,true)
+    void locateInstruction(contextOrigin(attempt),true)
   }
   function requestContext(attemptId:string,dispatchId:string) {
     const matches=contexts.filter(row=>row.attemptId===attemptId&&row.dispatchId===dispatchId)
@@ -1444,6 +1464,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   }
   function locateContextRequest(attemptId:string,dispatchId:string) {
     if(!requestContext(attemptId,dispatchId))return
+    instructionRead.current?.abort()
+    setLocatingInstruction(false)
     const admission=sessionEvents.find(event=>event.attemptId===attemptId&&event.eventType==='attempt_started')
     const workId=admission?.payload.work_id
     if(typeof workId==='string'&&workId!==selected&&snapshot?.works.some(work=>work.workId===workId))selectWork(workId)
@@ -1480,7 +1502,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }catch{/* Keep handoff best-effort. */}
   },[currentId,pendingMapHandoffKey])
   useEffect(()=>{
-    if(currentId==='new'||!snapshot||!store.conversationHistoryReady)return
+    if(currentId==='new'||!snapshot)return
     try{
       const raw=sessionStorage.getItem(pendingMapHandoffKey)
       if(!raw)return
@@ -1490,7 +1512,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         void locateInstruction(parsed.attemptId,true)
       }
     }catch{/* Keep instruction location best-effort. */}
-  },[currentId,snapshot,store.conversationHistoryReady,pendingMapHandoffKey])
+  },[currentId,snapshot,pendingMapHandoffKey])
   const openGatewayMapSession=useCallback((targetThread:string,targetAttempt?:string)=>{
     if(targetThread===currentId){
       markManualView()
@@ -1609,7 +1631,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       linkedContextLabel={linkedContext?.label}
       linkedContextDispatch={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?linkedContext?.dispatchId:undefined}
       projectedMessages={conversation.messages} composerMode={viewingLegacy?'recovery':nativeChat?undefined:'text'} composerLabel={viewingLegacy?'历史记录草稿':nativeChat?undefined:selected === 'new' ? '任务目标' : '补充任务资料'}
-      thinkingPreviews={thinkingPreviews} instructionProductScopes={store.conversationHistoryReady?instructionProductScopesFromEvents(sessionEvents):new Map()}
+      thinkingPreviews={thinkingPreviews} instructionProductScopes={instructionScopes}
       onOpenInstructionProducts={scope=>{markManualView();setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined);setResourceView(client.supportsProductIndex?'products':'native-files');setProductsOpen(true)}}
       onOpenNativeArtifact={nativeChat?openArtifact:undefined}
       readInstructionFile={(file,signal)=>{if(!file.sha256||file.size_bytes===undefined)return Promise.reject(new Error('附件信息暂不可用。'));return transport.readThreadResource(currentId,{resource_id:file.resource_id,size_bytes:file.size_bytes,sha256:file.sha256},signal)}}
@@ -1655,6 +1677,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       composerStatus={<>
         {readOnlyViewer&&<p className="thread-composer-notice" role="status">当前工作空间为只读权限（viewer），可浏览历史会话与成果，但不可发送新指令或上传资料。</p>}
         {viewingLegacy&&<p className="thread-composer-notice" role="status">正在查看历史保存记录。</p>}
+        {locatingInstruction&&<p className="thread-composer-notice" role="status">正在定位原指令…</p>}
         {notice&&<p className="thread-composer-notice" role="status">{notice === '停止请求已接收，正在等待实际执行停止。' && selectedWork?.status === 'cancelled' ? '任务已停止。' : notice}</p>}
         <div className="thread-task-strip" aria-label="当前任务">
           {contextPanel&&<button type="button" className="thread-control-button thread-context-indicator" aria-label="查看会话上下文"

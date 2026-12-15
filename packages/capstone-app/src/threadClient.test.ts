@@ -48,7 +48,7 @@ describe('CapstoneThreadClient', () => {
     const client = new CapstoneThreadClient(transport)
     expect(client.supportsAttemptRecords).toBe(true)
     await expect(client.attemptRecords('thr_demo_39', 'attempt_old', 7)).resolves.toEqual(records)
-    expect(transport.readAttemptRecords).toHaveBeenCalledWith('thr_demo_39', 'attempt_old', 7, undefined)
+    expect(transport.readAttemptRecords).toHaveBeenCalledWith('thr_demo_39', 'attempt_old', 7, undefined, undefined)
     expect(transport.sendCommand).not.toHaveBeenCalled()
     expect(transport.getSnapshot).not.toHaveBeenCalled()
   })

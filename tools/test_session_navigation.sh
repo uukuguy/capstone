@@ -10,5 +10,6 @@ npm test --prefix packages/capstone-app -- \
   src/ThreadWorkEntry.test.tsx src/ThreadWorkExecution.test.tsx \
   src/ThreadLiveEntry.test.tsx src/ThreadWorkspace.test.tsx \
   src/WorkspaceConnectionStatus.test.tsx src/ControlGoals.test.tsx \
-  src/threadProjectionStore.test.ts src/CapstoneAssistantThread.test.tsx src/ProcessCallTrace.test.tsx
+  src/threadProjectionStore.test.ts src/CapstoneAssistantThread.test.tsx src/ProcessCallTrace.test.tsx \
+  src/threadClient.test.ts src/threadHttpTransport.test.ts
 git diff --check
