@@ -24,6 +24,11 @@ it('prefetches history when reading upward and reads process records only when s
   expect(onOpenHistoryDetails).not.toHaveBeenCalled()
   await act(async () => { fireEvent.wheel(reader, { deltaY: -30 }) })
   expect(onLoadOlder).toHaveBeenCalledOnce()
+  reader.scrollTop = 120
+  fireEvent.scroll(reader)
+  reader.scrollTop = 0
+  fireEvent.scroll(reader)
+  expect(onLoadOlder).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole('button', { name: '查看执行过程' }))
   expect(onOpenHistoryDetails).toHaveBeenCalledExactlyOnceWith('recent')
 })

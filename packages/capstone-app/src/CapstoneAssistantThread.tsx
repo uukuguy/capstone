@@ -1933,6 +1933,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   async function olderMessages() {
     if (!hasOlderHistory || !onLoadOlder || historyLoading || olderRequest.current) return
     olderRequest.current = true
+    readingScroll.current.engaged = false
     setHistoryError(null)
     captureHistoryAnchor({ revealInstructionForAnswer: false, preferAnswerToggle: false, reusePrevious: false })
     const token = scrollAnchor.current ? historyLoadToken.current + 1 : undefined
@@ -1963,6 +1964,9 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }
   const readerEvents = {
     onWheel: (event: React.WheelEvent<HTMLElement>) => {
+      // A wheel pulse against the top boundary cannot move the reader.
+      // Keep the active anchor while an earlier page is still arriving.
+      if (olderRequest.current && event.deltaY < 0 && event.currentTarget.scrollTop <= 1) return
       cancelReadingScrollIntent()
       engageReadingScroll(event.currentTarget)
       if (event.deltaY < 0) prefetchOlder(event.currentTarget)
