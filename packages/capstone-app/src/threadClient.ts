@@ -56,6 +56,7 @@ export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClien
   getInputCatalog?(threadId: string, signal?: AbortSignal): Promise<unknown>
   getModels?(threadId: string, signal?: AbortSignal): Promise<unknown>
   readHistory?(threadId: string, beforeEventSeq?: number, signal?: AbortSignal, priority?: 'low'): Promise<unknown>
+  readConversationHistory?(threadId: string, beforeEventSeq: number, signal?: AbortSignal): Promise<unknown>
   readNetworkEvents?(threadId: string, signal?: AbortSignal, contextId?: string, attemptId?: string): Promise<unknown>
   readEvents(threadId: string, afterEventSeq: number, signal?: AbortSignal): Promise<unknown>
   sendCommand(command: ThreadCommand, signal?: AbortSignal): Promise<unknown>
@@ -178,6 +179,11 @@ export class CapstoneThreadClient {
   async history(threadId: string, beforeEventSeq?: number, signal?: AbortSignal, priority?: 'low') {
     if (!this.transport.readHistory) throw new Error('History paging unavailable')
     return parseThreadHistoryPage(await this.transport.readHistory(threadId, beforeEventSeq, signal, priority), threadId, beforeEventSeq)
+  }
+
+  async conversationHistory(threadId: string, before: number, signal?: AbortSignal) {
+    if (!this.transport.readConversationHistory) return this.history(threadId, before, signal)
+    return parseThreadHistoryPage(await this.transport.readConversationHistory(threadId, before, signal), threadId, before, true)
   }
 
   async networkContextEvents(threadId: string, contextId: string, signal?: AbortSignal): Promise<EventEnvelope[]> {

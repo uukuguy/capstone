@@ -10,6 +10,24 @@ import {composerSubmission,buildInputSubmission,emptyInputDraft} from './threadI
 import type { AlignmentCheckpointPayload } from './alignmentCheckpoint'
 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear() })
+it('prefetches history when reading upward and reads process records only when selected', async () => {
+  const onLoadOlder = vi.fn().mockResolvedValue(undefined)
+  const onOpenHistoryDetails = vi.fn()
+  render(<CapstoneAssistantThread events={[event('attempt_completed', 4, { answer: '最近的回答' }, 'recent')]}
+    disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}}
+    hasOlderHistory prefetchOlderOnScroll onLoadOlder={onLoadOlder} onOpenHistoryDetails={onOpenHistoryDetails}
+    onReadAttemptRecords={vi.fn()}/>)
+  const reader = screen.getByRole('region', { name: '会话内容' })
+  fireEvent.scroll(reader)
+  fireEvent.wheel(reader, { deltaY: 30 })
+  expect(onLoadOlder).not.toHaveBeenCalled()
+  expect(onOpenHistoryDetails).not.toHaveBeenCalled()
+  await act(async () => { fireEvent.wheel(reader, { deltaY: -30 }) })
+  expect(onLoadOlder).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: '查看执行过程' }))
+  expect(onOpenHistoryDetails).toHaveBeenCalledExactlyOnceWith('recent')
+})
+
 it('shows current service bus count in the process title bar and deduplicates replay',()=>{
  const attempt='bus-count'
  const calls={schema:'capstone-service-bus-calls/1',scope:'current_tool_call',reused:false,attempt_count:23,response_count:22,details_truncated:true,details:[{service:'query',method:'read'}]}

@@ -339,6 +339,10 @@ export class ThreadProjectionStore {
   private readonly conversationDiagnosticSizes = new Map<number,number>()
   private conversationDiagnosticBytes = 0
   private conversationHistoryComplete = false
+  private readingConversation?: AbortController
+  private readingAttempt?: { id: string; controller: AbortController }
+  private selectedAttempt?: { id: string; events: EventEnvelope[] }
+  private projectedHistory = false
   private conversationIntentsDirty = false
   // This cursor follows archived messages, not the independently evicted raw event window.
   private conversationBefore?: number
@@ -352,11 +356,17 @@ export class ThreadProjectionStore {
   private readonly listeners = new Set<(reason?: 'history') => void>()
 
   constructor(private readonly client: CapstoneThreadClient, private readonly storageKey?: string,
-    private readonly options: { protocolVersion?: '1' | '2'; progressive?: boolean } = {}) {}
+    private readonly options: { protocolVersion?: '1' | '2'; progressive?: boolean; onDemandHistory?: boolean } = {}) {}
 
   private get ledger() { return this.current.workSnapshot ?? this.current.snapshot }
 
-  dispose(): void { this.loadGeneration += 1; this.previews.clear(); this.listeners.clear() }
+  dispose(): void {
+    this.loadGeneration += 1
+    this.readingConversation?.abort()
+    this.readingAttempt?.controller.abort()
+    this.previews.clear()
+    this.listeners.clear()
+  }
 
   get state(): ThreadProjectionState {
     return this.current
@@ -386,13 +396,36 @@ export class ThreadProjectionStore {
     const window = this.publicEvents.filter(event =>
       !['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)
       || this.conversationDiagnostics.has(event.eventSeq))
-    return mergeHistoryEvents([...this.conversationArchive.values(),...this.conversationDiagnostics.values()].map(event=>this.withIntent(event)),window)
+    const archived = [...this.conversationArchive.values(),...this.conversationDiagnostics.values(),...(this.selectedAttempt?.events ?? [])]
+    return mergeHistoryEvents(archived.map(event=>this.withIntent(event)),window)
   }
   get conversationHistoryReady(): boolean {
     return !this.client.supportsHistory||this.conversationHistoryComplete
   }
+  get usesProjectedHistory(): boolean { return this.projectedHistory }
+  get readsConversationOnDemand(): boolean { return this.options.onDemandHistory === true }
 
-  private retainConversation(events:readonly EventEnvelope[]):void {
+  async loadConversationAttemptDetails(attemptId: string): Promise<void> {
+    const ledger = this.ledger
+    if (!ledger || !this.projectedHistory || !this.client.supportsAttemptRecords) return
+    if (this.readingAttempt?.id === attemptId) return
+    this.readingAttempt?.controller.abort()
+    if (this.selectedAttempt?.id === attemptId) return
+    const controller = new AbortController()
+    this.readingAttempt = { id: attemptId, controller }
+    try {
+      const page = await this.client.attemptRecords(ledger.threadId, attemptId, 0, controller.signal)
+      if (controller.signal.aborted) return
+      this.selectedAttempt = { id: attemptId, events: page.events.filter(event => event.visibility === 'public') }
+      this.notify('history')
+    } catch (cause) {
+      if (!controller.signal.aborted) throw cause
+    } finally {
+      if (this.readingAttempt?.controller === controller) this.readingAttempt = undefined
+    }
+  }
+
+  private retainConversation(events:readonly EventEnvelope[], projected = false):void {
     for(const event of events){
       if(event.visibility==='public'&&['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)){
         if(!this.conversationDiagnostics.has(event.eventSeq)){
@@ -401,11 +434,12 @@ export class ThreadProjectionStore {
           this.conversationDiagnosticSizes.set(event.eventSeq,bytes)
           this.conversationDiagnosticBytes+=bytes
         }
-      }else if(event.eventType==='assistant_process_delta'||(event.visibility==='public'&&[
+      }else if(event.eventType==='assistant_process_delta'||(event.visibility==='public'&&(projected||[
         'command_accepted','attempt_started','attempt_completed','attempt_failed','answer_summary_recovered',
-        'attempt_cancelled','attempt_interrupted','native_artifact_published',
+        'attempt_cancelled','attempt_interrupted','native_artifact_published','attempt_delivery_recovered',
+        'attempt_native_terminal_observed','mission_review_requested',
         'turn_route_selected','turn_plan_created',
-      ].includes(event.eventType)))this.conversationArchive.set(event.eventSeq,event)
+      ].includes(event.eventType))))this.conversationArchive.set(event.eventSeq,event)
     }
     const budget=applicationCapacity('event_buffer_bytes')
     if(this.conversationDiagnosticBytes>budget){
@@ -421,6 +455,38 @@ export class ThreadProjectionStore {
       }
     }
     this.conversationIntentsDirty = true
+  }
+
+  async loadOlderConversation(): Promise<void> {
+    const ledger = this.ledger
+    const cursor = this.conversationBefore
+    if (!ledger || cursor === undefined || this.conversationHistoryReady || this.current.historyLoading) return
+    const generation = this.loadGeneration
+    const read = new AbortController()
+    this.readingConversation = read
+    this.current = { ...this.current, historyLoading: true }
+    this.notify()
+    try {
+      let before = cursor
+      // An older API returns its raw history view. Skip execution-only pages
+      // within the same bounded user request, retaining the verified cursor.
+      for (let step = 0; step < applicationCapacity('artifact_initial_pages'); step++) {
+        const page = await this.client.conversationHistory(ledger.threadId, before, read.signal)
+        if (read.signal.aborted || generation !== this.loadGeneration) return
+        this.retainConversation(page.events, page.conversation)
+        this.projectedHistory ||= Boolean(page.conversation)
+        before = this.conversationBefore = page.nextBeforeEventSeq
+        this.conversationHistoryComplete = !page.hasMore
+        this.current = { ...this.current, hasOlderHistory: page.hasMore }
+        if (page.conversation || !page.hasMore || countConversationMessages(page.events)) break
+      }
+    } finally {
+      if (!read.signal.aborted && generation === this.loadGeneration) {
+        this.readingConversation = undefined
+        this.current = { ...this.current, historyLoading: false }
+        this.notify('history')
+      }
+    }
   }
 
   async restoreConversationHistory(signal?:AbortSignal):Promise<void> {
@@ -625,12 +691,18 @@ export class ThreadProjectionStore {
 
   async load(threadId: string, signal?: AbortSignal, initialSnapshot?: unknown): Promise<void> {
     this.previews.clear()
+    this.readingConversation?.abort()
+    this.readingConversation = undefined
+    this.readingAttempt?.controller.abort()
+    this.readingAttempt = undefined
     const generation = ++this.loadGeneration
     const sameThread = this.loadedThreadId === threadId
     if(!sameThread){
       this.conversationArchive.clear();this.conversationDiagnostics.clear()
       this.conversationDiagnosticSizes.clear();this.conversationDiagnosticBytes=0
       this.conversationHistoryComplete=false;this.responseIntents.clear();this.conversationIntentsDirty=false
+      this.projectedHistory = false
+      this.selectedAttempt = undefined
     }
     const previousView = this.loadedThreadId === threadId ? this.current.viewedGridPageId : null
     this.current = {
@@ -668,11 +740,14 @@ export class ThreadProjectionStore {
       let restoredEvents: EventEnvelope[] | null = null
       if (this.client.supportsHistory) {
         try {
-          history = await this.client.history(threadId, ledger.lastEventSeq + 1, signal)
+          const active = snapshot?.currentAttempt || workSnapshot?.works.some(work => work.status === 'running' || work.status === 'queued')
+          history = this.options.onDemandHistory && !active
+            ? await this.client.conversationHistory(threadId, ledger.lastEventSeq + 1, signal)
+            : await this.client.history(threadId, ledger.lastEventSeq + 1, signal)
           if (generation !== this.loadGeneration) return
           restoredEvents = history.events.map((event) => this.internDiagramEvent(event, restoredDiagrams))
           let pages = 1
-          while (!this.options.progressive && history.hasMore && pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(restoredEvents)) {
+          while (!this.options.onDemandHistory && !this.options.progressive && history.hasMore && pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(restoredEvents)) {
             try {
               const page = await this.client.history(threadId, history.nextBeforeEventSeq, signal)
               if (generation !== this.loadGeneration) return
@@ -704,6 +779,7 @@ export class ThreadProjectionStore {
       if (generation !== this.loadGeneration || signal?.aborted) return
       this.conversationBefore = history?.nextBeforeEventSeq
       this.conversationHistoryComplete = !history?.hasMore
+      this.projectedHistory ||= Boolean(history?.conversation)
       this.olderHistoryCursor = history?.hasMore ? history.nextBeforeEventSeq : null
       this.networkContextEvents = networkSeeds
       this.sharedDiagrams.clear()
@@ -722,6 +798,7 @@ export class ThreadProjectionStore {
       this.eventLog.length = 0
       this.eventSizes.clear()
       this.eventLog.push(...restoredEvents)
+      if (history?.conversation) this.retainConversation(restoredEvents, true)
       this.trimHistory(true)
       this.networkDiagrams.clear()
       this.networkViews.clear()

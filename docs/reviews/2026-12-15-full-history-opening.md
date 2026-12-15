@@ -44,3 +44,13 @@
 [PR #719](https://github.com/uukuguy/capstone/pull/719) 合入 `dev` `5b4938603`，受检 `10a81cf57` 与合入文件树一致。[macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/49482597440)用时 1 分 51 秒。本机通过 488 项 App 测试和 4 项门禁路由检查。
 
 `local-dev` 已规范重建。5174 与 API 读取同一提交 `5b4938603`，API 与三个 Worker 共用镜像 `58501d031d0a`。两次实页试验都挂起最早一页和六类可选请求。放行前主会话区显示 7 条消息，放行后按原顺序恢复 8 条，往返滚动最大帧间隔约 17.9 毫秒。回执为 `progressive-local-identity.json`、`progressive-local-verified.json` 与 `progressive-local-rebuild.log`。
+
+## 按需读取长历史
+
+工作台打开已完成的会话时读取最近的消息页。用户向上滚近当前页顶部时继续读取，也可使用「查看之前的对话」。保留已到达的内容和阅读位置。失败后可从最后确认的游标重试。「定位指令」仍按所选记录单独读取。
+
+`GET /api/v1/threads/{thread_id}/history?view=conversation` 返回 `capstone-conversation-history/1`。它沿用排他游标、访问控制及事件字节限制，每页最多选取 12 条消息相关的公开事件。旧接口返回 `capstone-thread-history/1`，App 在继续阅读时跳过纯执行页。活跃会话的首个窗口保留实时过程恢复，持续连接仍按账本游标接收新事件。历史执行明细在用户展开对应指令时单独读取。原始历史和任务记录保留原接口。
+
+用候选 App 只读访问仍运行旧接口的 `dky3-stable`。长样本静置时只读取一页，约 0.69 秒显示首条消息，初始历史响应约 0.84 MB。随后六次向上滚动按需取得剩余事件，最终 12 条消息顺序与基线一致。旧接口的全部历史仍需读取 27 页。本次降载来自打开阶段按需读取。
+
+主动向上滚动并挂起第二页后，从成果点击「定位指令」，50 毫秒发出目标请求，3.38 秒定位成功。放行第二页前已能读取该指令。定向本机检查通过 491 项 App 测试、4 项门禁路由检查、5 项 HTTP 和 2 项隔离 PostgreSQL 测试。

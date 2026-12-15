@@ -80,6 +80,7 @@ const AnswerReadingContext = createContext<{
 
 const ChatMessageContext = createContext<Parameters<typeof ChatMessage>[0] | null>(null)
 const AttemptRecordsContext = createContext<AttemptRecordReader | undefined>(undefined)
+const HistoricalProcessContext = createContext<((attemptId: string) => void) | undefined>(undefined)
 
 function ThreadChatMessage() {
   const props = useContext(ChatMessageContext)
@@ -834,7 +835,7 @@ function TaskProgressItems({ items }: { items: readonly TaskProgress[] }) {
   </section>)}</div>
 }
 
-function AttemptActivity({ modelContextAction, activities, modelRequests = [], compactions = [], initialThinking, nativeGraphFocus: selectedGraphFocus, executionGraph, diagnostics: legacyDiagnostics = [], branches: legacyBranches = [], progress: legacyProgress = [], steps: legacySteps = [], stepStorageKey = '', goal, running, phase, open, onOpenChange, startedAt, durationMs, detailsRef, auxiliary, hasAuxiliary = false }: { modelContextAction?:(dispatchId:string,close:()=>void)=>ReactNode; activities: ChatActivity[]; modelRequests?: ProcessModelCall[]; compactions?: ProcessCompaction[]; initialThinking?: InitialThinking; nativeGraphFocus?: 'tools' | 'tasks'; executionGraph?: ExecutionGraph; diagnostics?: readonly TaskStepDiagnostic[]; branches?: readonly ResearchBranch[]; progress?: readonly TaskProgress[]; steps?: readonly TaskStep[]; stepStorageKey?: string; goal?: string; running: boolean; phase?: string; open: boolean; onOpenChange: (open: boolean) => void; startedAt?: string; durationMs?: number; detailsRef: React.RefObject<HTMLDetailsElement | null>; auxiliary?: ReactNode; hasAuxiliary?: boolean }) {
+function AttemptActivity({ onOpenDetails, modelContextAction, activities, modelRequests = [], compactions = [], initialThinking, nativeGraphFocus: selectedGraphFocus, executionGraph, diagnostics: legacyDiagnostics = [], branches: legacyBranches = [], progress: legacyProgress = [], steps: legacySteps = [], stepStorageKey = '', goal, running, phase, open, onOpenChange, startedAt, durationMs, detailsRef, auxiliary, hasAuxiliary = false }: { onOpenDetails?: () => void; modelContextAction?:(dispatchId:string,close:()=>void)=>ReactNode; activities: ChatActivity[]; modelRequests?: ProcessModelCall[]; compactions?: ProcessCompaction[]; initialThinking?: InitialThinking; nativeGraphFocus?: 'tools' | 'tasks'; executionGraph?: ExecutionGraph; diagnostics?: readonly TaskStepDiagnostic[]; branches?: readonly ResearchBranch[]; progress?: readonly TaskProgress[]; steps?: readonly TaskStep[]; stepStorageKey?: string; goal?: string; running: boolean; phase?: string; open: boolean; onOpenChange: (open: boolean) => void; startedAt?: string; durationMs?: number; detailsRef: React.RefObject<HTMLDetailsElement | null>; auxiliary?: ReactNode; hasAuxiliary?: boolean }) {
   const steps = executionGraph ? [] : legacySteps.filter(step=>!isExecutionLifecycleStep(step.id))
   const lifecycleSteps = executionGraph ? [] : legacySteps.filter(step=>isExecutionLifecycleStep(step.id))
   const branches = executionGraph ? [] : legacyBranches
@@ -848,7 +849,7 @@ function AttemptActivity({ modelContextAction, activities, modelRequests = [], c
   const embeddedScroll = useRef(0)
   const restoreEmbeddedScroll = useRef(false)
   const readerContent = useRef<HTMLDivElement>(null)
-  const openReader = () => { embeddedScroll.current = processViewport.current?.scrollTop ?? 0; setReaderToolsOpen(true);setReading(true) }
+  const openReader = () => { onOpenDetails?.(); embeddedScroll.current = processViewport.current?.scrollTop ?? 0; setReaderToolsOpen(true);setReading(true) }
   const closeReader = () => { restoreEmbeddedScroll.current = true; setReading(false) }
   const foldTools=(expanded:boolean,value:boolean)=>{
     const root=expanded?readerContent.current:processViewport.current
@@ -1152,6 +1153,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const activityRef = useRef<HTMLDetailsElement>(null)
   const focusedRequest = useRef<number>(undefined)
   const readRecords = useContext(AttemptRecordsContext)
+  const openHistoricalProcess = useContext(HistoricalProcessContext)
   const role = useAuiState((state) => state.message.role)
   const content = useAuiState((state) => state.message.content)
   const id = useAuiState((state) => state.message.id)
@@ -1214,6 +1216,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const activePanel = detail.selected?.messageId === id ? detail.selected.panel : processPanel
   const resultOpen = activePanel === 'result'
   const selectPanel = (panel: 'process' | 'result' | 'evidence' | null) => {
+    if (panel && status?.type !== 'running') openHistoricalProcess?.(attemptId)
     if (activityRef.current) activityRef.current.open = panel === 'process'
     rememberProcessOpen(panel === 'process')
     setProcessPanel(panel === 'process' ? 'process' : null)
@@ -1260,7 +1263,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const terminalNotice = typeof custom?.terminalNotice === 'string' ? custom.terminalNotice : undefined
   const completedAnswer = !terminalNotice && hasText && role === 'assistant' && status?.type === 'complete'
   const processContent = <>
-    {role === 'assistant' && (showActivity || status?.type === 'running' || hasAuxiliary) && <AttemptActivity modelContextAction={(dispatchId,close)=>{
+    {role === 'assistant' && (showActivity || status?.type === 'running' || hasAuxiliary) && <AttemptActivity onOpenDetails={status?.type !== 'running' ? () => openHistoricalProcess?.(attemptId) : undefined} modelContextAction={(dispatchId,close)=>{
       const contextId=attemptId&&resolveRequestContext?.(attemptId,dispatchId)
       return contextId&&onOpenInstructionContext?<button type="button" className="capstone-request-context-action" data-context-request={dispatchId} aria-pressed={linkedContextAttempt===attemptId&&linkedContextDispatch===dispatchId} aria-label="查看此请求上下文" title="查看此请求上下文" onClick={()=>{close();onOpenInstructionContext(attemptId,contextId)}}><Layers size={15} aria-hidden="true"/></button>:null
     }} activities={activities} compactions={Array.isArray(custom?.compactions) ? custom.compactions as ProcessCompaction[] : []} modelRequests={Array.isArray(custom?.modelRequests) ? custom.modelRequests as ProcessModelCall[] : []} initialThinking={custom?.initialThinking as InitialThinking|undefined} nativeGraphFocus={custom?.nativeGraphFocus === 'tools' || custom?.nativeGraphFocus === 'tasks' ? custom.nativeGraphFocus : undefined} executionGraph={custom?.executionGraph as ExecutionGraph | undefined} diagnostics={Array.isArray(custom?.stepDiagnostics) ? custom.stepDiagnostics as TaskStepDiagnostic[] : []} branches={Array.isArray(custom?.researchBranches) ? custom.researchBranches as ResearchBranch[] : []} steps={Array.isArray(custom?.taskSteps) ? custom.taskSteps as TaskStep[] : []} stepStorageKey={typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId} progress={Array.isArray(custom?.taskProgress) ? custom.taskProgress as TaskProgress[] : []} goal={typeof custom?.researchGoal === 'string' ? custom.researchGoal : undefined} phase={typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : undefined} running={status?.type === 'running'} open={activityOpen} onOpenChange={(open) => { if (open) selectPanel('process'); else if (activePanel === 'process') selectPanel(null) }} startedAt={startedAt} durationMs={durationMs} detailsRef={activityRef} hasAuxiliary={hasAuxiliary} auxiliary={<>
@@ -1274,7 +1277,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
       {attemptId&&attemptId===linkedContextAttempt&&<span className="context-linked-label">{linkedContextLabel||'关联上下文'}</span>}
       {inlineExecution && statusLabel && <span className="capstone-answer-status">{statusLabel}</span>}
       <RunDuration startedAt={startedAt} durationMs={durationMs} running={status?.type === 'running'} />
-      {attemptId&&contextAttempts?.has(attemptId)&&onOpenInstructionContext&&
+      {attemptId&&(contextAttempts?.has(attemptId)||openHistoricalProcess)&&onOpenInstructionContext&&
         <IconAction label="查看本条指令上下文" onClick={()=>onOpenInstructionContext(attemptId)}><Layers/></IconAction>}
       {(hasText || terminalWithoutText) && <ChatActions productAction={productAction} answerLabel={instruction || text.slice(0, 100) || '本次回答'} onCloseEvidence={() => selectPanel(null)} networkSelected={selectedNetworkAttempt === attemptId} onShowNetwork={networkAttemptIds.includes(attemptId) && onShowNetwork ? () => onShowNetwork(attemptId) : undefined} role={role} text={text} evidenceRefs={evidenceState === 'available' ? evidenceRefs : []} evidenceState={evidenceState} resultAvailable={hasResults} resultOpen={resultOpen} onShowResult={() => togglePanel('result')} evidenceOpen={activePanel === 'evidence'} onShowEvidence={() => togglePanel('evidence')} contextId={contextId} selectionRevision={selectionRevision} toolCount={activities.length || toolCount} activityOpen={activityOpen} showActivity={showActivity} onShowActivity={toggleActivity} onRegenerate={retryable && onRegenerate ? () => onRegenerate(attemptId, instruction) : undefined}
         attemptId={attemptId} resultRefs={resultRefs} projections={attemptResultProjections} failures={failureResults} researchSnapshot={parseResearchSnapshot(custom?.researchSnapshot)} executions={(Array.isArray(custom?.toolExecutions) ? custom.toolExecutions : []) as ToolExecutionRecord[]}
@@ -1487,12 +1490,14 @@ export type CapstoneAssistantThreadProps = {
   readOnly?: boolean
   runtimeMode?: RuntimeMode
   onReadAttemptRecords?: AttemptRecordReader
+  onOpenHistoryDetails?: (attemptId: string) => void
   systemNotices?: readonly SystemNotice[]
   onSystemAction?: (action: 'reconnect' | 'resync') => void
   storageKey?: string
   hasOlderHistory?: boolean
   historyLoading?: boolean
   onLoadOlder?: () => Promise<void>
+  prefetchOlderOnScroll?: boolean
   historyAtLatest?: boolean
   onReturnLatest?: () => void
   linkedContextDispatch?:string
@@ -1578,7 +1583,7 @@ export function restoreVisibleConversation(viewport:HTMLElement){
 }
 const SystemActionContext = createContext<CapstoneAssistantThreadProps['onSystemAction']>(undefined)
 
-export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, activeAlignmentCheckpoint, activeAlignmentCheckpointOccurredAt, alignmentCheckpointRespond, alignmentReplyDismissed = false, onDismissAlignmentReply, isAlignedRunning = false, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
+export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, onOpenHistoryDetails, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, activeAlignmentCheckpoint, activeAlignmentCheckpointOccurredAt, alignmentCheckpointRespond, alignmentReplyDismissed = false, onDismissAlignmentReply, isAlignedRunning = false, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, prefetchOlderOnScroll = false, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
   const [answerDetail, setAnswerDetail] = useState<AnswerDetailSelection>()
   const nativeArtifacts=useMemo(()=>[...new Map([...projectNativeArtifacts(events),...(nativeArtifactProjections||[])].map(file=>[`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`,file])).values()],[events,nativeArtifactProjections])
   const [restoredInput]=useState(()=>{try{return {draft:readInputDraft(storageKey)||emptyInputDraft(runtimeMode),error:''}}catch(error){return {draft:emptyInputDraft(runtimeMode),error:error instanceof Error?error.message:'输入草稿无法恢复。'}}})
@@ -1682,6 +1687,8 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const historyLoadToken = useRef(0)
   const [historyAnchorRevision, setHistoryAnchorRevision] = useState(0)
   const pendingHistoryAnchor = useRef<{ token: number; baselineFirstEventSeq: number; settled: boolean } | null>(null)
+  const olderRequest = useRef(false)
+  const readingScroll = useRef({ engaged: false, top: 0 })
   const returnLatestScrollPending = useRef(false)
   const returnLatestScrollToken = useRef(0)
   const scrollOnNextRunRef = useRef(false)
@@ -1717,6 +1724,10 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     } else if (event.key === 'PageUp' || event.key === 'PageDown') {
       event.preventDefault()
       viewport.scrollTop += (event.key === 'PageUp' ? -1 : 1) * viewport.clientHeight
+    }
+    if (['Home', 'PageUp', 'ArrowUp'].includes(event.key) || (event.key === ' ' && event.shiftKey)) {
+      engageReadingScroll(viewport)
+      prefetchOlder(viewport)
     }
   }
   function captureScrollAnchor(id: string, control: HTMLButtonElement) {
@@ -1920,8 +1931,9 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }, [instructionLocation, allMessages])
   const [historyError, setHistoryError] = useState<string | null>(null)
   async function olderMessages() {
+    if (!hasOlderHistory || !onLoadOlder || historyLoading || olderRequest.current) return
+    olderRequest.current = true
     setHistoryError(null)
-    if (!onLoadOlder || historyLoading) return
     captureHistoryAnchor({ revealInstructionForAnswer: false, preferAnswerToggle: false, reusePrevious: false })
     const token = scrollAnchor.current ? historyLoadToken.current + 1 : undefined
     if (token !== undefined) {
@@ -1937,7 +1949,36 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     } catch (cause) {
       if (token !== undefined && pendingHistoryAnchor.current?.token === token) pendingHistoryAnchor.current = null
       setHistoryError(cause instanceof Error ? cause.message : '更早消息暂不可用')
+    } finally {
+      olderRequest.current = false
     }
+  }
+  function engageReadingScroll(viewport: HTMLElement) {
+    readingScroll.current = { engaged: true, top: viewport.scrollTop }
+  }
+  function prefetchOlder(viewport: HTMLElement) {
+    if (prefetchOlderOnScroll && !historyError && viewport.scrollTop <= Math.min(240, viewport.clientHeight / 3)) {
+      void olderMessages()
+    }
+  }
+  const readerEvents = {
+    onWheel: (event: React.WheelEvent<HTMLElement>) => {
+      cancelReadingScrollIntent()
+      engageReadingScroll(event.currentTarget)
+      if (event.deltaY < 0) prefetchOlder(event.currentTarget)
+    },
+    onTouchStart: (event: React.TouchEvent<HTMLElement>) => {
+      cancelReadingScrollIntent()
+      engageReadingScroll(event.currentTarget)
+    },
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => engageReadingScroll(event.currentTarget),
+    onScroll: (event: React.UIEvent<HTMLElement>) => {
+      const position = readingScroll.current
+      const top = event.currentTarget.scrollTop
+      if (position.engaged && top < position.top) prefetchOlder(event.currentTarget)
+      position.top = top
+    },
+    onKeyDown: cancelReadingScrollIntentForKey,
   }
   function returnToLatest() {
     setRestoringSessionPosition(false)
@@ -2068,6 +2109,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     <AnswerDetailContext.Provider value={{selected:answerDetail, select:selection=>{setAnswerDetail(selection);if(selection)onOpenAnswerDetail?.()}}}>
     <SystemActionContext.Provider value={onSystemAction}>
     <AttemptRecordsContext.Provider value={onReadAttemptRecords}>
+    <HistoricalProcessContext.Provider value={onOpenHistoryDetails}>
     <AnswerReadingContext.Provider value={{ collapsed: collapsedAnswers, toggle: toggleAnswer, restoreAnchor: restoreReadingAnchor, preserveControl,finishedAttempt }}>
     <InstructionProductsContext.Provider value={{scopes:providedInstructionScopes??instructionProductScopes(allMessages),open:onOpenInstructionProducts}}>
     <ChatMessageContext.Provider value={{ requestLocation, onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, inlineExecution, selectedNetworkAttempt, networkAttemptIds, onShowNetwork, onRegenerate: isRunning ? undefined : onRegenerate, onFollowup: isRunning ? undefined : onFollowup, canRerunCompleted, modelSummary, showActivity, resultProjections, onFocusElement, onOpenResultProduct, onOpenTaskResults, nativeArtifacts, onOpenNativeArtifact, readInstructionFile, saveInstructionFile }}>
@@ -2087,12 +2129,12 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         </div>}
         {!caseExecution && caseCatalog.length > 0 && <><ThreadCasePicker cases={caseCatalog} disabled={disabled || Boolean(caseStartDisabledReason) || caseConnection === 'resync_required'} onStart={(caseId, caseVersion) => onCaseStart?.(caseId, caseVersion)} />{caseStartDisabledReason && <small>{caseStartDisabledReason}</small>}</>}
         {caseExecution && <ThreadCaseProgress execution={caseExecution} connection={caseConnection} onAction={(actionId) => onCaseAction?.(actionId)} />}
-        {typeof ResizeObserver === 'undefined' ? <div ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} onWheel={cancelReadingScrollIntent} onTouchStart={cancelReadingScrollIntent} onKeyDown={cancelReadingScrollIntentForKey}>
+        {typeof ResizeObserver === 'undefined' ? <div ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} {...readerEvents}>
           {messages.length === 0 && <>{emptyState ?? <EmptyThreadState disabled={disabled} />}{(inputCatalog||inputCatalogLoading)&&<WelcomeConnections catalog={inputCatalog} gateway={welcomeGateway} profileId={activeInput.llm_profile_id} loading={inputCatalogLoading}/>}</>}
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}
           {readingTailSpace > 0 && <div aria-hidden="true" style={{ height: readingTailSpace, flexShrink: 0 }} />}
-        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} onWheel={cancelReadingScrollIntent} onTouchStart={cancelReadingScrollIntent} onKeyDown={cancelReadingScrollIntentForKey}>
+        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} {...readerEvents}>
           {messages.length === 0 && <>{emptyState ?? <EmptyThreadState disabled={disabled} />}{(inputCatalog||inputCatalogLoading)&&<WelcomeConnections catalog={inputCatalog} gateway={welcomeGateway} profileId={activeInput.llm_profile_id} loading={inputCatalogLoading}/>}</>}
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}
@@ -2130,6 +2172,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     </ChatMessageContext.Provider>
     </InstructionProductsContext.Provider>
     </AnswerReadingContext.Provider>
+    </HistoricalProcessContext.Provider>
     </AttemptRecordsContext.Provider>
     </SystemActionContext.Provider>
     </AnswerDetailContext.Provider>

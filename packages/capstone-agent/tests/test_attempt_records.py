@@ -53,6 +53,36 @@ def test_attempt_records_http_requires_access_and_does_not_start_work():
     assert service.snapshot("thr_harness").last_event_seq == before
 
 
+def test_conversation_view_pages_messages_without_loading_execution_records():
+    service, claim = completed_task()
+    client = TestClient(_app(service), base_url="http://localhost")
+    path = "/api/v1/threads/thr_harness/history"
+    headers = {"Authorization": "Bearer hosted-secret"}
+    assert client.get(path, params={"view": "conversation"}).status_code == 401
+    assert client.get(path, params={"view": "unknown"}, headers=headers).status_code == 422
+    raw = client.get(path, headers=headers).json()
+    assert any(row['event_type'] == 'validation_observation' for row in raw['events'])
+    assert not any(row['event_type'] == 'unverified_answer_recorded' for row in raw['events'])
+    events = []
+    params = {"view": "conversation", "limit": "2"}
+    while True:
+        response = client.get(path, params=params, headers=headers)
+        assert response.status_code == 200
+        page = response.json()
+        assert page['schema'] == 'capstone-conversation-history/1'
+        assert len(page['events']) <= 2
+        events[0:0] = page['events']
+        if not page['has_more']:
+            break
+        assert page['next_before_event_seq'] < page['before_event_seq']
+        params['before'] = str(page['next_before_event_seq'])
+    assert [event['event_seq'] for event in events] == sorted({event['event_seq'] for event in events})
+    assert {'command_accepted', 'attempt_completed'} <= {event['event_type'] for event in events}
+    assert not {'validation_observation', 'unverified_answer_recorded'} & {event['event_type'] for event in events}
+    assert events[-1]['payload']['answer'] == 'The check remains unresolved.'
+    assert {row['attempt_id'] for row in events if 'attempt_id' in row} == {claim.attempt.attempt_id}
+
+
 def test_selected_history_includes_only_public_native_tool_events():
     from capstone_agent.task_record_reader import SelectedTaskRecordReader
 

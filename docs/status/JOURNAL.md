@@ -9255,3 +9255,4 @@ check passed. No CI, integration or remote deployment performed.
 - 14:52 [5b4938603] PR #719 合入 dev，macOS 定向门禁用时 1 分 51 秒。
 - 14:54 [5b4938603] 5174 与 API 同源。两次挂起最早页均先读 7 条，再按原序恢复 8 条。
 - 14:54 控制图在 1440、1280 与 390 像素宽度均通过，六条部署来源边连接准确。
+- 15:02 E1 增加消息历史的按需分页和执行明细读取。HTTP 契约及隔离 PostgreSQL 定向检查通过。

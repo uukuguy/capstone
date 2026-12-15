@@ -9,6 +9,16 @@ from .application_capacity import limits, require_capacity
 from .thread_protocol import EventEnvelope, ThreadProtocolError, ThreadSnapshot
 
 
+CONVERSATION_HISTORY_TYPES = (
+    'command_accepted', 'attempt_started', 'assistant_text_delta', 'attempt_completed',
+    'attempt_failed', 'attempt_cancelled', 'attempt_interrupted', 'attempt_delivery_recovered',
+    'answer_summary_recovered', 'attempt_native_terminal_observed', 'native_artifact_published',
+    'mission_review_requested', 'command.applied', 'turn_plan_created', 'turn_route_selected',
+    'model_workspace_changed', 'model_context_activated', 'model_context_reopened', 'selection_activated',
+)
+CONVERSATION_HISTORY_PAGE_ITEMS = 12
+
+
 def validate_limit(limit: int, maximum: int) -> None:
     if type(limit) is not int or not 1 <= limit <= maximum:
         raise ThreadProtocolError("page limit is invalid")
@@ -47,7 +57,8 @@ def history_cursor(snapshot: ThreadSnapshot, before: int | None) -> int:
     return before
 
 
-def history_page(thread_id: str, before: int, events: list[EventEnvelope], limit: int) -> dict[str, Any]:
+def history_page(thread_id: str, before: int, events: list[EventEnvelope], limit: int,
+                 *, conversation: bool = False) -> dict[str, Any]:
     """Consume descending eligible events; return a bounded ascending page."""
     selected: list[dict[str, Any]] = []
     size = 1024
@@ -61,7 +72,8 @@ def history_page(thread_id: str, before: int, events: list[EventEnvelope], limit
         size += event_size
         selected.append(document)
     return {
-        "schema": "capstone-thread-history/1", "thread_id": thread_id,
+        "schema": 'capstone-conversation-history/1' if conversation else 'capstone-thread-history/1',
+        "thread_id": thread_id,
         "before_event_seq": before,
         "next_before_event_seq": selected[-1]["event_seq"] if selected else before,
         "has_more": len(events) > len(selected), "events": list(reversed(selected)),
