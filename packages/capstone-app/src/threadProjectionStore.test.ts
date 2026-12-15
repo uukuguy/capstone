@@ -133,13 +133,39 @@ it('opens one recent page before optional bindings and resumes older messages wi
   expect(getCatalog).not.toHaveBeenCalled()
   expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([5,6])
   expect(store.conversationHistoryReady).toBe(false)
+  const publish=vi.fn()
+  store.subscribe(publish)
   await store.restoreConversationHistory(controller.signal)
+  expect(publish).toHaveBeenCalledOnce()
   expect(history.mock.calls.map(call=>call[1])).toEqual([7,5,3])
   expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([1,2,3,4,5,6])
   expect(store.publicEvents.map(e=>e.eventSeq)).toEqual([1,2,3,4,5,6])
   expect(store.state.hasOlderHistory).toBe(false)
   expect(store.conversationHistoryReady).toBe(true)
   expect(store.state.eventSeq).toBe(6)
+})
+
+it('publishes the retained history and resumes at the failed cursor',async()=>{
+  const events=Array.from({length:6},(_,i)=>conversationalEvent(i+1,'attempt_completed',i,{answer:'answer'}))
+  const history=pagedHistory(events,2)
+  let fail=true
+  const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(idleFixture),
+    readHistory:async(id,before)=>{
+      if(before===3 && fail){fail=false;throw new Error('history interrupted')}
+      return history(id,before)
+    }
+  }),undefined,{protocolVersion:'2',progressive:true})
+  await store.load('thr_demo_39',undefined,{...idleFixture.snapshot,last_event_seq:6})
+  const publish=vi.fn()
+  store.subscribe(publish)
+  await expect(store.restoreConversationHistory()).rejects.toThrow('history interrupted')
+  expect(publish).toHaveBeenCalledOnce()
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([3,4,5,6])
+  expect(store.conversationHistoryReady).toBe(false)
+  await store.restoreConversationHistory()
+  expect(history.mock.calls.map(call=>call[1])).toEqual([7,5,3])
+  expect(store.conversationEvents.map(e=>e.eventSeq)).toEqual([1,2,3,4,5,6])
+  expect(store.conversationHistoryReady).toBe(true)
 })
 
 it('does not publish late catalog or history responses after leaving a workspace session',async()=>{

@@ -90,6 +90,7 @@ it('shows public compaction records inside the process window and preserves LLM 
   event('attempt_completed',6,{answer:'完成'},'compact','2026-11-01T00:00:20Z')]
  render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}}/>)
  expect(document.querySelector('.capstone-chat-activity-attached > summary')?.textContent).toContain('LLM 1 次')
+ expect(document.querySelector('.capstone-chat-activity-attached .capstone-call-trace')).toBeNull()
  fireEvent.click(screen.getByRole('button',{name:'查看执行过程'}))
  const row=screen.getByLabelText('上下文压缩')
  expect(row.textContent).toContain('16.1s');expect(row.textContent).toContain('已完成')

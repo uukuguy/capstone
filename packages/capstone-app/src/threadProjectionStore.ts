@@ -339,6 +339,7 @@ export class ThreadProjectionStore {
   private readonly conversationDiagnosticSizes = new Map<number,number>()
   private conversationDiagnosticBytes = 0
   private conversationHistoryComplete = false
+  private conversationIntentsDirty = false
   // This cursor follows archived messages, not the independently evicted raw event window.
   private conversationBefore?: number
   private readonly resultDelivery = new ResultProjectionDelivery()
@@ -362,6 +363,7 @@ export class ThreadProjectionStore {
   }
 
   get publicEvents(): readonly EventEnvelope[] {
+    this.refreshIntents()
     return this.eventLog.filter((event) => event.visibility === 'public').map(event=>this.withIntent(event))
   }
   private withIntent(event: EventEnvelope): EventEnvelope {
@@ -369,6 +371,8 @@ export class ThreadProjectionStore {
     return intent&&event.payload.response_intent===undefined?{...event,payload:{...event.payload,response_intent:intent}}:event
   }
   private refreshIntents(): void {
+    if (!this.conversationIntentsDirty) return
+    this.conversationIntentsDirty = false
     const events=[...this.conversationArchive.values(),...this.conversationDiagnostics.values(),...this.eventLog]
       .filter(event=>event.eventType==='runtime_action'||event.eventType==='assistant_process_delta')
       .sort((a,b)=>a.eventSeq-b.eventSeq)
@@ -378,6 +382,7 @@ export class ThreadProjectionStore {
 
   /** Message bodies outlive the bounded tool/token event window. */
   get conversationEvents(): readonly EventEnvelope[] {
+    this.refreshIntents()
     const window = this.publicEvents.filter(event =>
       !['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)
       || this.conversationDiagnostics.has(event.eventSeq))
@@ -415,7 +420,7 @@ export class ThreadProjectionStore {
         if(this.conversationDiagnosticBytes<=budget)break
       }
     }
-    this.refreshIntents()
+    this.conversationIntentsDirty = true
   }
 
   async restoreConversationHistory(signal?:AbortSignal):Promise<void> {
@@ -423,26 +428,41 @@ export class ThreadProjectionStore {
     if(!ledger||!this.client.supportsHistory||this.conversationHistoryComplete)return
     let cursor=this.conversationBefore ?? ledger.lastEventSeq+1
     let pages=1
-    while(!signal?.aborted&&generation===this.loadGeneration){
-      const page=await this.client.history(ledger.threadId,cursor,signal)
-      if(signal?.aborted||generation!==this.loadGeneration)return
-      if(page.hasMore&&page.nextBeforeEventSeq>=cursor)throw new Error('历史消息游标未前进')
-      // Preserve the same bounded tool / diagram window as the eager reader.
-      // If a live event or manual navigation moved the window, only add bodies.
-      if (this.options.progressive && this.olderHistoryCursor === cursor &&
-          !this.current.historyLoading && this.current.historyAtLatest &&
-          pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(this.eventLog)) {
-        this.prependHistory(page, true)
-        if (this.current.snapshot) this.replayNetworkWindow(this.current.snapshot)
-        this.trimProjectionCaches()
-      } else {
-        this.retainConversation(page.events)
+    const active = () => !signal?.aborted && generation === this.loadGeneration
+    // Start reading the next cursor before indexing this page. Keep at most
+    // one request ahead and capture its rejection even if the reader leaves.
+    const read = (before: number) => this.client.history(ledger.threadId,before,signal)
+      .then(page => ({page}), error => ({error}))
+    if (!active()) return
+    let pending = read(cursor)
+    try {
+      while(active()){
+        const result=await pending
+        if(!active())return
+        if('error' in result)throw result.error
+        const {page}=result
+        if(page.hasMore&&page.nextBeforeEventSeq>=cursor)throw new Error('历史消息游标未前进')
+        if(page.hasMore)pending=read(page.nextBeforeEventSeq)
+        // Keep the same bounded detail window as the eager reader.
+        if (this.options.progressive && this.olderHistoryCursor === cursor &&
+            !this.current.historyLoading && this.current.historyAtLatest &&
+            pages < applicationCapacity('artifact_initial_pages') && shouldLoadInitialHistory(this.eventLog)) {
+          this.prependHistory(page, true)
+          if (this.current.snapshot) this.replayNetworkWindow(this.current.snapshot)
+          this.trimProjectionCaches()
+        } else {
+          this.retainConversation(page.events)
+        }
+        pages++
+        this.conversationHistoryComplete=!page.hasMore
+        this.conversationBefore=cursor=page.nextBeforeEventSeq
+        if(!this.options.progressive)this.notify()
+        if(!page.hasMore)return
       }
-      pages++
-      this.conversationHistoryComplete=!page.hasMore
-      this.conversationBefore=cursor=page.nextBeforeEventSeq
-      this.notify()
-      if(!page.hasMore)return
+    } finally {
+      // Mount the additional transcript together. Per-page notifications
+      // repeatedly project the same attempts and relayout the reader.
+      if(this.options.progressive && pages>1 && active())this.notify()
     }
   }
 
@@ -576,7 +596,7 @@ export class ThreadProjectionStore {
     if(!sameThread){
       this.conversationArchive.clear();this.conversationDiagnostics.clear()
       this.conversationDiagnosticSizes.clear();this.conversationDiagnosticBytes=0
-      this.conversationHistoryComplete=false;this.responseIntents.clear()
+      this.conversationHistoryComplete=false;this.responseIntents.clear();this.conversationIntentsDirty=false
     }
     const previousView = this.loadedThreadId === threadId ? this.current.viewedGridPageId : null
     this.current = {

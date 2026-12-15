@@ -8,7 +8,8 @@
   "anchor_sets": [
     ["packages/capstone-app/src/SessionNavigation.tsx", "packages/capstone-app/src/sessionCatalog.ts"],
     ["packages/capstone-app/src/WorkspaceNavigationFrame.tsx"],
-    ["packages/capstone-app/src/ThreadWorkAdapter.tsx", "packages/capstone-app/src/ThreadWorkExecution.test.tsx"]
+    ["packages/capstone-app/src/ThreadWorkAdapter.tsx", "packages/capstone-app/src/ThreadWorkExecution.test.tsx"],
+    ["packages/capstone-app/src/threadProjectionStore.ts", "packages/capstone-app/src/CapstoneAssistantThread.tsx"]
   ],
   "paths": [
     "configs/development/session-navigation-gate.json",
@@ -26,6 +27,10 @@
     "packages/capstone-app/src/ThreadLiveEntry.test.tsx",
     "packages/capstone-app/src/ThreadWorkAdapter.tsx",
     "packages/capstone-app/src/ThreadWorkExecution.test.tsx",
-    "packages/capstone-app/src/WorkspaceSessionEntry.tsx"
+    "packages/capstone-app/src/WorkspaceSessionEntry.tsx",
+    "packages/capstone-app/src/threadProjectionStore.ts",
+    "packages/capstone-app/src/threadProjectionStore.test.ts",
+    "packages/capstone-app/src/CapstoneAssistantThread.tsx",
+    "packages/capstone-app/src/CapstoneAssistantThread.test.tsx"
   ]
 }
