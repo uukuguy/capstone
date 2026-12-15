@@ -10,6 +10,16 @@ import {composerSubmission,buildInputSubmission,emptyInputDraft} from './threadI
 import type { AlignmentCheckpointPayload } from './alignmentCheckpoint'
 
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear() })
+it('uses selected execution records for details without inserting history messages', () => {
+  const attempt = 'recent'
+  const latest = event('attempt_completed', 4, { answer: '最近的回答' }, attempt)
+  const details = [event('command_accepted', 1, { kind: 'send_auto', payload: { text: '更早的原指令' } }, attempt),
+    event('tool_started', 2, { tool_call_id: 'tool_1', tool_name: 'read' }, attempt)]
+  const messages = projectAssistantMessages([latest], [], [], details)
+  expect(messages.map(message => message.role)).toEqual(['assistant'])
+  expect(messages[0].metadata?.custom?.toolCount).toBe(1)
+})
+
 it('prefetches history when reading upward and reads process records only when selected', async () => {
   const onLoadOlder = vi.fn().mockResolvedValue(undefined)
   const onOpenHistoryDetails = vi.fn()
@@ -23,6 +33,11 @@ it('prefetches history when reading upward and reads process records only when s
   expect(onLoadOlder).not.toHaveBeenCalled()
   expect(onOpenHistoryDetails).not.toHaveBeenCalled()
   await act(async () => { fireEvent.wheel(reader, { deltaY: -30 }) })
+  expect(onLoadOlder).toHaveBeenCalledOnce()
+  reader.scrollTop = 120
+  fireEvent.scroll(reader)
+  reader.scrollTop = 0
+  fireEvent.scroll(reader)
   expect(onLoadOlder).toHaveBeenCalledOnce()
   fireEvent.click(screen.getByRole('button', { name: '查看执行过程' }))
   expect(onOpenHistoryDetails).toHaveBeenCalledExactlyOnceWith('recent')

@@ -432,8 +432,13 @@ function reportedTaskIssues(work: unknown, attemptId?: string) {
   })
 }
 
-export function projectAssistantMessages(events: readonly EventEnvelope[], instructionModels: readonly { contextId: string; modelId: string }[] = [], previews:readonly ThinkingPreview[]=[]): ThreadMessageLike[] {
+export function projectAssistantMessages(events: readonly EventEnvelope[], instructionModels: readonly { contextId: string; modelId: string }[] = [], previews:readonly ThinkingPreview[]=[], details:readonly EventEnvelope[] = []): ThreadMessageLike[] {
   const models = new Map(instructionModels.map(model => [model.contextId, model.modelId]))
+  // The selected Attempt's records supply detail panels. The paged history
+  // supplies message identities, text and order in the conversation.
+  const processEvents = details.length
+    ? [...new Map([...details,...events].map(event=>[event.eventSeq,event])).values()].sort((a,b)=>a.eventSeq-b.eventSeq)
+    : events
   const recoveredSummaries = new Map(events.flatMap(event =>
     event.visibility === 'public' && event.eventType === 'answer_summary_recovered'
       && event.attemptId && typeof event.payload.answer_core_summary === 'string'
@@ -441,8 +446,8 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
   const runtimeModes = new Map<string, RuntimeMode>()
   const eventsByAttempt = new Map<string | undefined, EventEnvelope[]>()
   const toolCounts = new Map<string | undefined, number>()
-  const nativeAttempts = new Set(events.filter(event => ['native_conversation','pi','direct_pi'].includes(String(event.payload.source))).map(event => event.attemptId || event.turnId))
-  for (const event of events) {
+  const nativeAttempts = new Set(processEvents.filter(event => ['native_conversation','pi','direct_pi'].includes(String(event.payload.source))).map(event => event.attemptId || event.turnId))
+  for (const event of processEvents) {
     const history = eventsByAttempt.get(event.attemptId)
     if (history) history.push(event)
     else eventsByAttempt.set(event.attemptId, [event])
@@ -655,7 +660,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       const native=nativeToolActivity(event)
       return Boolean(native&&native.name!=='agent_task_progress')
     }):undefined
-    const initialProjection=attemptId?projectInitialThinking(events,attemptId,executionEvent?.eventSeq,organizationEvent?.eventSeq??Infinity):undefined
+    const initialProjection=attemptId?projectInitialThinking(processEvents,attemptId,executionEvent?.eventSeq,organizationEvent?.eventSeq??Infinity):undefined
     const activeCalls=modelRequests.filter(call=>!call.settled&&!call.thinkingSettled)
     const call=activeCalls.length===1?activeCalls[0]:undefined
     const callBoundary=call?attemptEvents.find(event=>event.eventId===call.id):undefined
@@ -1933,6 +1938,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   async function olderMessages() {
     if (!hasOlderHistory || !onLoadOlder || historyLoading || olderRequest.current) return
     olderRequest.current = true
+    readingScroll.current.engaged = false
     setHistoryError(null)
     captureHistoryAnchor({ revealInstructionForAnswer: false, preferAnswerToggle: false, reusePrevious: false })
     const token = scrollAnchor.current ? historyLoadToken.current + 1 : undefined
@@ -1963,6 +1969,9 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }
   const readerEvents = {
     onWheel: (event: React.WheelEvent<HTMLElement>) => {
+      // A wheel pulse against the top boundary cannot move the reader.
+      // Keep the active anchor while an earlier page is still arriving.
+      if (olderRequest.current && event.deltaY < 0 && event.currentTarget.scrollTop <= 1) return
       cancelReadingScrollIntent()
       engageReadingScroll(event.currentTarget)
       if (event.deltaY < 0) prefetchOlder(event.currentTarget)

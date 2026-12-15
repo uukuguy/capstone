@@ -18,6 +18,7 @@ import {
 const WORK_REFRESH_EVENTS = new Set(['session_skills_changed', 'session_title_changed', 'command.applied', 'attempt_started', 'attempt_cancel_requested', 'attempt_completed',
   'attempt_failed', 'attempt_cancelled', 'attempt_interrupted', 'model_workspace_changed', 'model_context_activated',
   'model_context_reopened', 'model_context_reverted', 'selection_activated', 'selection_reverted', 'runtime_mode_changed'])
+const EMPTY_ATTEMPT_EVENTS: readonly EventEnvelope[] = []
 
 export type ThreadConnection = ThreadTransportState | 'connecting'
 
@@ -396,7 +397,7 @@ export class ThreadProjectionStore {
     const window = this.publicEvents.filter(event =>
       !['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)
       || this.conversationDiagnostics.has(event.eventSeq))
-    const archived = [...this.conversationArchive.values(),...this.conversationDiagnostics.values(),...(this.selectedAttempt?.events ?? [])]
+    const archived = [...this.conversationArchive.values(),...this.conversationDiagnostics.values()]
     return mergeHistoryEvents(archived.map(event=>this.withIntent(event)),window)
   }
   get conversationHistoryReady(): boolean {
@@ -404,6 +405,7 @@ export class ThreadProjectionStore {
   }
   get usesProjectedHistory(): boolean { return this.projectedHistory }
   get readsConversationOnDemand(): boolean { return this.options.onDemandHistory === true }
+  get conversationAttemptEvents(): readonly EventEnvelope[] { return this.selectedAttempt?.events ?? EMPTY_ATTEMPT_EVENTS }
 
   async loadConversationAttemptDetails(attemptId: string): Promise<void> {
     const ledger = this.ledger
@@ -468,8 +470,8 @@ export class ThreadProjectionStore {
     this.notify()
     try {
       let before = cursor
-      // An older API returns its raw history view. Skip execution-only pages
-      // within the same bounded user request, retaining the verified cursor.
+      // Keep file references and notices without stopping the reader on a
+      // page that has no message. The raw view can also contain execution-only pages.
       for (let step = 0; step < applicationCapacity('artifact_initial_pages'); step++) {
         const page = await this.client.conversationHistory(ledger.threadId, before, read.signal)
         if (read.signal.aborted || generation !== this.loadGeneration) return
@@ -478,7 +480,7 @@ export class ThreadProjectionStore {
         before = this.conversationBefore = page.nextBeforeEventSeq
         this.conversationHistoryComplete = !page.hasMore
         this.current = { ...this.current, hasOlderHistory: page.hasMore }
-        if (page.conversation || !page.hasMore || countConversationMessages(page.events)) break
+        if (!page.hasMore || countConversationMessages(page.events)) break
       }
     } finally {
       if (!read.signal.aborted && generation === this.loadGeneration) {

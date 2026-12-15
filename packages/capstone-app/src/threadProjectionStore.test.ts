@@ -144,11 +144,12 @@ it('reads one projected page on open, then reads earlier messages and selected d
   expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([2, 5])
   await store.loadConversationAttemptDetails('attempt_2')
   expect(readAttemptRecords).toHaveBeenCalledOnce()
-  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([2, 4, 5])
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([2, 5])
+  expect(store.conversationAttemptEvents.map(row => row.eventSeq)).toEqual([4])
   await store.loadOlderConversation()
   expect(raw).not.toHaveBeenCalled()
   expect(store.conversationHistoryReady).toBe(true)
-  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([1, 2, 4, 5])
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([1, 2, 5])
   expect(store.state.eventSeq).toBe(5)
 })
 
@@ -172,6 +173,25 @@ it('skips execution-only legacy pages on demand and retries from the last verifi
   await store.loadOlderConversation()
   expect(readHistory.mock.calls.map(call => call[1])).toEqual([4, 3, 2, 2])
   expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([1, 3])
+})
+
+it('keeps file references and reads past an attachment-only projected page in one scroll', async () => {
+  const sources = pagedHistory([
+    conversationalEvent(1, 'command_accepted', 1, { kind: 'send_message', payload: { text: 'first' } }),
+    conversationalEvent(2, 'native_artifact_published', 2),
+    conversationalEvent(3, 'attempt_completed', 2, { answer: 'latest' }),
+  ], 1)
+  const readConversationHistory = vi.fn(async (id: string, before: number) => ({
+    ...await sources(id, before), schema: 'capstone-conversation-history/1',
+  }))
+  const store = new ThreadProjectionStore(new CapstoneThreadClient({ ...createFixtureTransport(idleFixture),
+    readHistory: vi.fn(), readConversationHistory,
+  }), undefined, { progressive: true, onDemandHistory: true })
+  await store.load('thr_demo_39', undefined, { ...idleFixture.snapshot, last_event_seq: 3 })
+  await store.loadOlderConversation()
+  expect(readConversationHistory.mock.calls.map(call => call[1])).toEqual([4, 3, 2])
+  expect(store.conversationEvents.map(row => row.eventType)).toEqual(['command_accepted', 'native_artifact_published', 'attempt_completed'])
+  expect(store.conversationHistoryReady).toBe(true)
 })
 
 it('opens one recent page before optional bindings and resumes older messages without rereading pages',async()=>{

@@ -936,8 +936,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const instructionScopes=useMemo(()=>instructionProductScopesFromEvents(sessionEvents,historyComplete),[sessionEvents,historyComplete])
   const instructionProductScope=storedInstructionProductScope&&(instructionScopes.get(storedInstructionProductScope.attemptId)??storedInstructionProductScope)
   const thinkingPreviews=useMemo(()=>store.thinkingPreviews,[store,projection])
-  const conversation = useMemo(()=>projectWorkConversation(sessionEvents, selectedWork, snapshot?.works, !snapshot,thinkingPreviews),
-    [sessionEvents,selectedWork,snapshot?.works,snapshot,thinkingPreviews])
+  const selectedAttemptEvents = store.conversationAttemptEvents
+  const conversation = useMemo(()=>projectWorkConversation(sessionEvents, selectedWork, snapshot?.works, !snapshot,thinkingPreviews,selectedAttemptEvents),
+    [sessionEvents,selectedWork,snapshot?.works,snapshot,thinkingPreviews,selectedAttemptEvents])
   const latestAcceptedInstruction=useMemo(()=>store.publicEvents.reduce<EventEnvelope|undefined>((latest,event)=>
     event.eventType==='command_accepted'&&event.attemptId&&['send_message','send_auto','send_ordinary','send_professional'].includes(String(event.payload.kind))&&(!latest||event.eventSeq>latest.eventSeq)?event:latest,undefined),[store,projection])
   const activeAlignmentCheckpoint=useMemo<AlignmentCheckpointPayload|undefined>(()=>{
@@ -1154,7 +1155,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     artifactOpened.current=true;setProductsOpen(true)
   },[readingGatewayMap,liveConversation,latestInstructionAttempt,latestAcceptedInstruction,viewProposal,taskDiagrams,taskDiagramSources,store,saveInstructionView,client.supportsProductIndex,currentId])
   const requestedSourceView=parseThreadDisplayRequest(instructionView.requestedSource)??undefined
-  const contexts=projectInstructionContexts(sessionEvents)
+  const contextEvents=selectedAttemptEvents.length
+    ? [...new Map([...selectedAttemptEvents,...sessionEvents].map(event=>[event.eventSeq,event])).values()]
+    : sessionEvents
+  const contexts=projectInstructionContexts(contextEvents)
   const latestContext=contexts.filter(row=>row.kind==='main').at(-1)
   const contextAttempts=new Set(contexts.map(row=>row.attemptId))
   function openHistoryDetails(attemptId: string) {
