@@ -119,6 +119,61 @@ function pagedHistory(events: Record<string, unknown>[], pageSize: number) {
   })
 }
 
+it('reads one projected page on open, then reads earlier messages and selected details independently', async () => {
+  const instruction = conversationalEvent(1, 'command_accepted', 1, { kind: 'send_message', payload: { text: 'first' } })
+  const first = conversationalEvent(2, 'attempt_completed', 1, { answer: 'first answer' })
+  const latest = conversationalEvent(5, 'attempt_completed', 2, { answer: 'latest answer' })
+  const source = pagedHistory([instruction, first, latest], 1)
+  const raw = vi.fn()
+  const readConversationHistory = vi.fn(async (id: string, before: number) => ({
+    ...await source(id, before), schema: 'capstone-conversation-history/1',
+  }))
+  const step = conversationalEvent(4, 'tool_completed', 2, { tool_call_id: 'tool_1' })
+  const readAttemptRecords = vi.fn(async (threadId: string, attemptId: string) => ({ threadId, attemptId,
+    instruction: 'latest', modelContext: null, events: [parseEventEnvelope(step)], nextAfter: 4, hasMore: false,
+  }))
+  const store = new ThreadProjectionStore(new CapstoneThreadClient({ ...createFixtureTransport(idleFixture),
+    readHistory: raw, readConversationHistory, readAttemptRecords,
+  }), undefined, { protocolVersion: '2', progressive: true, onDemandHistory: true })
+  await store.load('thr_demo_39', undefined, { ...idleFixture.snapshot, last_event_seq: 5 })
+  expect(readConversationHistory.mock.calls.map(call => call[1])).toEqual([6])
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([5])
+  expect(readAttemptRecords).not.toHaveBeenCalled()
+  await store.loadOlderConversation()
+  expect(readConversationHistory.mock.calls.map(call => call[1])).toEqual([6, 5])
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([2, 5])
+  await store.loadConversationAttemptDetails('attempt_2')
+  expect(readAttemptRecords).toHaveBeenCalledOnce()
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([2, 4, 5])
+  await store.loadOlderConversation()
+  expect(raw).not.toHaveBeenCalled()
+  expect(store.conversationHistoryReady).toBe(true)
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([1, 2, 4, 5])
+  expect(store.state.eventSeq).toBe(5)
+})
+
+it('skips execution-only legacy pages on demand and retries from the last verified cursor', async () => {
+  const old = conversationalEvent(1, 'command_accepted', 1, { kind: 'send_message', payload: { text: 'first' } })
+  const trace = conversationalEvent(2, 'tool_started', 2)
+  const latest = conversationalEvent(3, 'attempt_completed', 2, { answer: 'latest' })
+  const data = pagedHistory([old, trace, latest], 1)
+  let failed = false
+  const readHistory = vi.fn(async (id: string, before?: number) => {
+    if (before === 2 && !failed) { failed = true; throw new Error('try again') }
+    return data(id, before)
+  })
+  const store = new ThreadProjectionStore(new CapstoneThreadClient({ ...createFixtureTransport(idleFixture), readHistory }),
+    undefined, { progressive: true, onDemandHistory: true })
+  await store.load('thr_demo_39', undefined, { ...idleFixture.snapshot, last_event_seq: 3 })
+  expect(readHistory.mock.calls.map(call => call[1])).toEqual([4])
+  await expect(store.loadOlderConversation()).rejects.toThrow('try again')
+  expect(store.state.historyLoading).toBe(false)
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([3])
+  await store.loadOlderConversation()
+  expect(readHistory.mock.calls.map(call => call[1])).toEqual([4, 3, 2, 2])
+  expect(store.conversationEvents.map(row => row.eventSeq)).toEqual([1, 3])
+})
+
 it('opens one recent page before optional bindings and resumes older messages without rereading pages',async()=>{
   const events=Array.from({length:6},(_,i)=>conversationalEvent(i+1,i%2?'attempt_completed':'command_accepted',Math.floor(i/2),
     i%2?{answer:'answer'}:{kind:'send_message',payload:{text:'question'}}))

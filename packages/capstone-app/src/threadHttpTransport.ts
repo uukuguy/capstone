@@ -625,6 +625,11 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/history?${query}`, { signal, priority })
   }
 
+  readConversationHistory(threadId: string, before: number, signal?: AbortSignal): Promise<unknown> {
+    const query = new URLSearchParams({ before: String(before), limit: String(applicationCapacity('history_page_items')), view: 'conversation' })
+    return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/history?${query}`, { signal })
+  }
+
   async readProcessProducts(threadId: string, before?: number, signal?: AbortSignal) {
     const query = new URLSearchParams({limit:String(applicationCapacity('history_page_items')), ...(before === undefined ? {} : {before:String(before)})})
     return parseProcessProducts(await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/products?${query}`, {signal}), threadId, before)

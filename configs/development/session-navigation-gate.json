@@ -32,10 +32,16 @@
     "packages/capstone-app/src/threadProjectionStore.test.ts",
     "packages/capstone-app/src/threadClient.ts",
     "packages/capstone-app/src/threadClient.test.ts",
+    "packages/capstone-app/src/threadHistory.ts",
     "packages/capstone-app/src/threadHttpTransport.ts",
     "packages/capstone-app/src/threadHttpTransport.test.ts",
     "packages/capstone-app/src/instructionProducts.ts",
     "packages/capstone-app/src/CapstoneAssistantThread.tsx",
-    "packages/capstone-app/src/CapstoneAssistantThread.test.tsx"
+    "packages/capstone-app/src/CapstoneAssistantThread.test.tsx",
+    "packages/capstone-agent/src/capstone_agent/host_api.py",
+    "packages/capstone-agent/src/capstone_agent/thread_management.py",
+    "packages/capstone-agent/src/capstone_agent/thread_service.py",
+    "packages/capstone-agent/tests/test_attempt_records.py",
+    "packages/capstone-agent/tests/test_thread_postgres.py"
   ]
 }

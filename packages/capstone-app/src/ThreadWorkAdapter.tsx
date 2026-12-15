@@ -188,7 +188,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const commandStorageKey = `${namespace}.${currentId}`
   const client=useMemo(()=>new CapstoneThreadClient(transport),[transport])
-  const store = useMemo(() => preparedStore??new ThreadProjectionStore(client, commandStorageKey, { protocolVersion: '2' }), [client, commandStorageKey,preparedStore])
+  const store = useMemo(() => preparedStore??new ThreadProjectionStore(client, commandStorageKey, { protocolVersion: '2', onDemandHistory: true }), [client, commandStorageKey,preparedStore])
   useEffect(() => () => store.dispose(), [store])
   const [projection, setProjection] = useState(store.state)
   const [pageVisible,setPageVisible]=useState(()=>document.visibilityState!=='hidden')
@@ -531,12 +531,14 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         if(!preparedStore||reload>0)await store.load(currentId,controller.signal)
         if (!live) return
         store.startBindings(controller.signal)
-        const historyTimer=setTimeout(()=>{
-          void store.restoreConversationHistory(controller.signal).catch(()=>{
-            if(!controller.signal.aborted)setNotice('部分历史正文暂未读取完成，刷新会话可重试。')
-          })
-        },0)
-        controller.signal.addEventListener('abort',()=>clearTimeout(historyTimer),{once:true})
+        if(!store.readsConversationOnDemand){
+          const historyTimer=setTimeout(()=>{
+            void store.restoreConversationHistory(controller.signal).catch(()=>{
+              if(!controller.signal.aborted)setNotice('部分历史正文暂未读取完成，刷新会话可重试。')
+            })
+          },0)
+          controller.signal.addEventListener('abort',()=>clearTimeout(historyTimer),{once:true})
+        }
         if(artifactBaseline.current===null)artifactBaseline.current=store.state.eventSeq
         await store.catchUp(false,controller.signal)
         if (!live) return
@@ -1155,7 +1157,14 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const contexts=projectInstructionContexts(sessionEvents)
   const latestContext=contexts.filter(row=>row.kind==='main').at(-1)
   const contextAttempts=new Set(contexts.map(row=>row.attemptId))
+  function openHistoryDetails(attemptId: string) {
+    void store.loadConversationAttemptDetails(attemptId).catch(cause => {
+      rethrowDebugCapacity(cause)
+      if (mounted.current) setNotice('执行明细暂时无法读取，可重新打开执行过程。')
+    })
+  }
   function openContext(attempt?:string,id?:string) {
+    if (attempt) openHistoryDetails(attempt)
     setRequestedContext(id?{id,nonce:Date.now()}:undefined)
     setContextAttempt(attempt)
     setContextLens(resolveContextEntryLens(attempt||id?'trace_icon':'composer_indicator'))
@@ -1173,15 +1182,15 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   const autoProductScope=useSessionViewRef<string|undefined>('products.auto-scope',undefined)
   useEffect(()=>{
     const attempt=selectedWork?.status==='running'?selectedWork.latestAttemptId:undefined
-    if(!attempt||!store.conversationHistoryReady||autoProductScope.current===attempt)return
-    const scope=instructionProductScopesFromEvents(store.conversationEvents).get(attempt)
+    if(!attempt||autoProductScope.current===attempt)return
+    const scope=instructionScopes.get(attempt)
     if(!scope)return
     autoProductScope.current=attempt
     if(readingGatewayMap||instructionViewRef.current.manual)return
     setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined)
     saveInstructionView({...instructionViewRef.current,attemptId:attempt,manual:false,automatic:'products'})
     setResourceView(client.supportsProductIndex?'products':'native-files')
-  },[readingGatewayMap,selectedWork?.status,selectedWork?.latestAttemptId,conversation.events.length,currentId,store.conversationHistoryReady])
+  },[readingGatewayMap,selectedWork?.status,selectedWork?.latestAttemptId,instructionScopes,currentId])
   function openArtifact(file:NativeArtifact,manual=true) {
     if(manual){markManualView();setInstructionProductScope(undefined)}
     artifactOpened.current=true
@@ -1712,7 +1721,11 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       alignmentReplyDismissed={dismissedCheckpointId!==undefined&&dismissedCheckpointId===activeAlignmentCheckpoint?.checkpoint_id}
       onDismissAlignmentReply={()=>{if(activeAlignmentCheckpoint)setDismissedCheckpointId(activeAlignmentCheckpoint.checkpoint_id)}}
       isAlignedRunning={isAlignedRunning}
-      hasOlderHistory={false /* Temporarily disabled while conversation history navigation is repaired. */}
+      hasOlderHistory={store.readsConversationOnDemand && !historyComplete}
+      historyLoading={projection.historyLoading}
+      onLoadOlder={store.readsConversationOnDemand ? () => store.loadOlderConversation() : undefined}
+      prefetchOlderOnScroll={store.readsConversationOnDemand}
+      onOpenHistoryDetails={store.usesProjectedHistory ? openHistoryDetails : undefined}
       resultProjections={professional?.resultProjections}
       caseExecution={professional?.applicationState?.caseExecution}
       onReadAttemptRecords={client.supportsAttemptRecords ? (attemptId, after) => client.attemptRecords(currentId, attemptId, after) : undefined} />}

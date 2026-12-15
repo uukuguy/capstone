@@ -164,7 +164,7 @@ function WorkspaceLiveEntry({ threadId }: { threadId: string }) {
       const version=snapshot.schema==='capstone-thread-snapshot/1'&&(snapshot.minimum_protocol_version===undefined||snapshot.minimum_protocol_version===1)?1:snapshot.schema==='capstone-thread-snapshot/2'&&snapshot.minimum_protocol_version===2?2:null
       if(!version)throw new Error('会话协议版本暂不支持，请更新应用后重试。')
       const preparedTransport=new HttpThreadTransport(origin,authToken,fetch,'/api/v1/threads',version===2?'2':'1',workspaceName)
-      const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1',progressive:true})
+      const store=new ThreadProjectionStore(new CapstoneThreadClient(preparedTransport),`${namespace}.${threadId}`,{protocolVersion:version===2?'2':'1',progressive:true,onDemandHistory:version===2})
       await store.load(threadId,controller.signal,representation)
       if(controller.signal.aborted){store.dispose();return}
       setResolved({threadId,version,access,store})

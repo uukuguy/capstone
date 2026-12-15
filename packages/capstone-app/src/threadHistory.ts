@@ -3,15 +3,16 @@ import { parseEventEnvelope, type EventEnvelope } from './threadProtocol'
 
 export type ThreadHistoryPage = {
   threadId: string; beforeEventSeq: number; nextBeforeEventSeq: number
-  hasMore: boolean; events: EventEnvelope[]
+  hasMore: boolean; events: EventEnvelope[]; conversation?: true
 }
 
-export function parseThreadHistoryPage(value: unknown, threadId: string, before?: number): ThreadHistoryPage {
+export function parseThreadHistoryPage(value: unknown, threadId: string, before?: number, allowConversation = false): ThreadHistoryPage {
   if (!value || typeof value !== 'object') throw new Error('消息历史无效')
   const body = value as Record<string, unknown>
   const start = body.before_event_seq as number
   const next = body.next_before_event_seq as number
-  if (body.schema !== 'capstone-thread-history/1' || body.thread_id !== threadId
+  const conversation = allowConversation && body.schema === 'capstone-conversation-history/1'
+  if ((!conversation && body.schema !== 'capstone-thread-history/1') || body.thread_id !== threadId
       || !Number.isSafeInteger(start) || start < 1 || (before !== undefined && start !== before)
       || !Number.isSafeInteger(next) || next < 1 || next > start
       || typeof body.has_more !== 'boolean' || !Array.isArray(body.events) || exceedsCapacity(body.events.length,'history_page_items')) throw new Error('消息历史游标无效')
@@ -22,7 +23,8 @@ export function parseThreadHistoryPage(value: unknown, threadId: string, before?
     previous = event.eventSeq
   }
   if ((events.length > 0 && events[0].eventSeq !== next) || (body.has_more && (!events.length || next >= start))) throw new Error('消息历史无法继续加载')
-  return { threadId, beforeEventSeq: start, nextBeforeEventSeq: next, hasMore: body.has_more, events }
+  return { threadId, beforeEventSeq: start, nextBeforeEventSeq: next, hasMore: body.has_more, events,
+    ...(conversation ? { conversation: true } as const : {}) }
 }
 
 export function parseNetworkContextEvents(value: unknown, threadId: string, contextId: string): EventEnvelope[] {

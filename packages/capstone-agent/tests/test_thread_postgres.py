@@ -177,6 +177,25 @@ def test_attempt_records_keep_failed_and_diagnostic_events_in_original_context(p
     assert terminal["has_more"] is False
 
 
+def test_postgres_conversation_cursor_skips_execution_without_skipping_messages(postgres_thread_service):
+    service, thread_id = postgres_thread_service
+    service.create_thread(_snapshot(thread_id))
+    service.submit_command(_command(thread_id))
+    claim = service.claim_attempt('conversation-reader-test', 30)
+    assert claim is not None
+    for index in range(40):
+        service.append_runtime_event(claim, event_type='runtime_event', payload={'index': index})
+    service.finish_attempt(claim, phase='completed', payload={'answer': 'Stored answer.'})
+    first = service.read_history(thread_id, limit=1, conversation=True)
+    assert first['schema'] == 'capstone-conversation-history/1'
+    assert first['events'][0]['event_type'] == 'attempt_completed'
+    assert first['has_more']
+    older = service.read_history(thread_id, before=first['next_before_event_seq'], conversation=True)
+    assert not older['has_more']
+    assert {row['event_type'] for row in older['events']} == {'command_accepted', 'attempt_started'}
+    raw = service.read_history(thread_id)['events']
+    assert sum(row['event_type'] == 'runtime_event' for row in raw) == 40
+
 
 
 class _ToolsCatalog:

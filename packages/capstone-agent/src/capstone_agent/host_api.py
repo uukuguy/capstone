@@ -14,7 +14,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from collections.abc import Callable, Iterator, Mapping
 
@@ -1380,11 +1380,14 @@ def create_host_app(
         @app.get("/api/v1/threads/{thread_id}/history")
         def get_thread_history(thread_id: str, request: Request,
                                before: Annotated[int | None, Query(ge=1)] = None,
-                               limit: Annotated[int, Query(ge=1)] = 128):
+                               limit: Annotated[int, Query(ge=1)] = 128,
+                               view: Literal['conversation'] | None = None):
             require_private_thread(request)
             from .application_capacity import require_capacity
             require_capacity('history_page_items', limit, phase='thread_history')
             try:
+                if view == 'conversation':
+                    return thread_service.read_history(thread_id, before=before, limit=limit, conversation=True)
                 return thread_service.read_history(thread_id, before=before, limit=limit)
             except ThreadNotFound:
                 raise HTTPException(404, "thread not found") from None

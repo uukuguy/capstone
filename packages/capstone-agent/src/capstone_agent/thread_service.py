@@ -63,7 +63,10 @@ from .task_record_reader import (
 )
 from .network_diagram import normalize_network_diagram
 from .result_projection import ResultProjection, normalize_result_projection, validate_artifact_reference
-from .thread_management import history_cursor, history_page, network_context_page, thread_descriptor, thread_list_page, validate_limit
+from .thread_management import (
+    CONVERSATION_HISTORY_PAGE_ITEMS, CONVERSATION_HISTORY_TYPES, history_cursor, history_page,
+    network_context_page, thread_descriptor, thread_list_page, validate_limit,
+)
 from .thread_model_workspace import MODEL_COMMANDS, migrate_workspace, restore_work_contexts, prepare_workspace_change, synchronize_workspace, workspace_projection, workspace_outcome, workspace_has_capacity
 from .session_title import SessionTitle
 
@@ -767,7 +770,8 @@ class ThreadService(Protocol):
 
     def is_archived(self, thread_id: str) -> bool: ...
 
-    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128) -> dict[str, Any]: ...
+    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128,
+                     conversation: bool = False) -> dict[str, Any]: ...
 
     def read_network_events(self, thread_id: str, *, context_id: str | None = None, attempt_id: str | None = None) -> dict[str, Any]: ...
 
@@ -1997,14 +2001,18 @@ class InMemoryThreadService(NativeExecutionOwner):
             self._check_thread(thread_id)
             return self._archived
 
-    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128) -> dict[str, Any]:
+    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128,
+                     conversation: bool = False) -> dict[str, Any]:
         validate_limit(limit, limits.history_page_items)
+        if conversation:
+            limit = min(limit, CONVERSATION_HISTORY_PAGE_ITEMS)
         with self._lock:
             self._check_thread(thread_id)
             cursor = history_cursor(self._snapshot, before)
             events = list(islice((event for event in reversed(self._events)
-                if event.event_seq < cursor and event.visibility == "public"), limit + 1))
-            return history_page(thread_id, cursor, events, limit)
+                if event.event_seq < cursor and event.visibility == "public"
+                and (not conversation or event.event_type in CONVERSATION_HISTORY_TYPES)), limit + 1))
+            return history_page(thread_id, cursor, events, limit, conversation=conversation)
 
     def read_network_events(self, thread_id: str, *, context_id: str | None = None, attempt_id: str | None = None) -> dict[str, Any]:
         with self._lock:
@@ -4609,8 +4617,12 @@ class PostgresThreadService(NativeExecutionOwner):
             raise ThreadNotFound(thread_id)
         return row["archived"]
 
-    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128) -> dict[str, Any]:
+    def read_history(self, thread_id: str, *, before: int | None = None, limit: int = 128,
+                     conversation: bool = False) -> dict[str, Any]:
         validate_limit(limit, limits.history_page_items)
+        if conversation:
+            limit = min(limit, CONVERSATION_HISTORY_PAGE_ITEMS)
+        types = list(CONVERSATION_HISTORY_TYPES) if conversation else None
         cursor = history_cursor(self.snapshot(thread_id), before)
         with self._connect() as connection:
             rows = connection.execute(
@@ -4618,6 +4630,7 @@ class PostgresThreadService(NativeExecutionOwner):
                      SELECT event_seq, octet_length(payload::text) + 1024 AS bytes
                      FROM capstone_thread_events
                      WHERE thread_id = %s AND event_seq < %s AND visibility = 'public'
+                       AND COALESCE(event_type = ANY(%s::text[]), TRUE)
                      ORDER BY event_seq DESC LIMIT %s
                    ), budget AS (
                      SELECT event_seq, sum(bytes) OVER (ORDER BY event_seq DESC) AS total,
@@ -4627,14 +4640,15 @@ class PostgresThreadService(NativeExecutionOwner):
                    JOIN budget ON budget.event_seq = event.event_seq
                    WHERE event.thread_id = %s AND (budget.total <= %s OR budget.rank = 1)
                    ORDER BY event.event_seq DESC""",
-                (thread_id, cursor, limit + 1, thread_id, limits.event_page_bytes - 1024),
+                (thread_id, cursor, types, limit + 1, thread_id, limits.event_page_bytes - 1024),
             ).fetchall()
             events = [self._event_from_row(row) for row in rows]
-            page = history_page(thread_id, cursor, events, limit)
+            page = history_page(thread_id, cursor, events, limit, conversation=conversation)
             if page["events"]:
                 remaining = connection.execute(
-                    "SELECT EXISTS(SELECT 1 FROM capstone_thread_events WHERE thread_id = %s AND event_seq < %s AND visibility = 'public') AS more",
-                    (thread_id, page["next_before_event_seq"]),
+                    "SELECT EXISTS(SELECT 1 FROM capstone_thread_events WHERE thread_id = %s AND event_seq < %s "
+                    "AND visibility = 'public' AND COALESCE(event_type = ANY(%s::text[]), TRUE)) AS more",
+                    (thread_id, page["next_before_event_seq"], types),
                 ).fetchone()
                 assert remaining is not None
                 page["has_more"] = remaining["more"]
