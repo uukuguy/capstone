@@ -468,8 +468,8 @@ export class ThreadProjectionStore {
     this.notify()
     try {
       let before = cursor
-      // An older API returns its raw history view. Skip execution-only pages
-      // within the same bounded user request, retaining the verified cursor.
+      // Keep file references and notices without stopping the reader on a
+      // page that has no message. The raw view can also contain execution-only pages.
       for (let step = 0; step < applicationCapacity('artifact_initial_pages'); step++) {
         const page = await this.client.conversationHistory(ledger.threadId, before, read.signal)
         if (read.signal.aborted || generation !== this.loadGeneration) return
@@ -478,7 +478,7 @@ export class ThreadProjectionStore {
         before = this.conversationBefore = page.nextBeforeEventSeq
         this.conversationHistoryComplete = !page.hasMore
         this.current = { ...this.current, hasOlderHistory: page.hasMore }
-        if (page.conversation || !page.hasMore || countConversationMessages(page.events)) break
+        if (!page.hasMore || countConversationMessages(page.events)) break
       }
     } finally {
       if (!read.signal.aborted && generation === this.loadGeneration) {
