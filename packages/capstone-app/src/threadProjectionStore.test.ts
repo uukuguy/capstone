@@ -168,6 +168,94 @@ it('publishes the retained history and resumes at the failed cursor',async()=>{
   expect(store.conversationHistoryReady).toBe(true)
 })
 
+it('publishes available messages while the oldest page and catalog are pending',async()=>{
+  const events=Array.from({length:6},(_,i)=>conversationalEvent(i+1,'attempt_completed',i,{answer:'answer'}))
+  const history=pagedHistory(events,2)
+  let releaseOldest!:()=>void
+  const oldest=new Promise<void>(resolve=>{releaseOldest=resolve})
+  const catalog=new Promise<never>(()=>{})
+  const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(idleFixture),
+    getCatalog:()=>catalog,
+    readHistory:async(id,before)=>{
+      if(before===3)await oldest
+      return history(id,before)
+    }
+  }),undefined,{protocolVersion:'2',progressive:true})
+  const controller=new AbortController()
+  await store.load('thr_demo_39',controller.signal,{...idleFixture.snapshot,last_event_seq:6})
+  const updates:number[][]=[]
+  store.subscribe(reason=>{if(reason==='history')updates.push(store.conversationEvents.map(event=>event.eventSeq))})
+  store.startBindings(controller.signal)
+  const ready=store.restoreConversationHistory(controller.signal)
+  await vi.waitFor(()=>expect(updates).toEqual([[3,4,5,6]]))
+  expect(store.conversationHistoryReady).toBe(false)
+  expect(store.state.catalog).toBeNull()
+  releaseOldest()
+  await ready
+  expect(updates).toEqual([[3,4,5,6],[1,2,3,4,5,6]])
+  expect(store.conversationHistoryReady).toBe(true)
+  expect(store.state.eventSeq).toBe(6)
+  controller.abort()
+})
+
+it('reveals a selected instruction before background history and admits it once', async () => {
+  const instruction = conversationalEvent(1, 'command_accepted', 1, { kind: 'send_message', payload: { text: 'first' } })
+  const answer = conversationalEvent(2, 'attempt_completed', 1, { answer: 'answer' })
+  const recent = conversationalEvent(3, 'attempt_completed', 2, { answer: 'recent' })
+  const history = pagedHistory([instruction, answer, recent], 1)
+  let releaseHistory!: () => void
+  const pendingHistory = new Promise<void>(resolve => { releaseHistory = resolve })
+  const readAttemptRecords = vi.fn(async (threadId: string, attemptId: string) => ({
+    threadId, attemptId, instruction: 'first', modelContext: null,
+    events: [parseEventEnvelope(instruction)], nextAfter: 1, hasMore: false,
+  }))
+  const store = new ThreadProjectionStore(new CapstoneThreadClient({ ...createFixtureTransport(idleFixture),
+    readAttemptRecords,
+    readHistory: async (id, before) => {
+      if (before === 3) await pendingHistory
+      return history(id, before)
+    },
+  }), undefined, { protocolVersion: '2', progressive: true })
+  await store.load('thr_demo_39', undefined, { ...idleFixture.snapshot, last_event_seq: 3 })
+  const background = store.restoreConversationHistory()
+  const selection = new AbortController()
+  const publish = vi.fn()
+  store.subscribe(publish)
+  const admission = await store.revealInstruction('attempt_1', selection.signal)
+  expect(admission?.eventSeq).toBe(1)
+  expect(readAttemptRecords).toHaveBeenCalledWith('thr_demo_39', 'attempt_1', 0, selection.signal, 1)
+  expect(publish).toHaveBeenCalledOnce()
+  expect(store.conversationEvents.map(event => event.eventSeq)).toEqual([1, 3])
+  expect(store.state.eventSeq).toBe(3)
+  expect(store.conversationHistoryReady).toBe(false)
+  await expect(store.revealInstruction('attempt_1', selection.signal)).resolves.toBe(admission)
+  expect(readAttemptRecords).toHaveBeenCalledOnce()
+  releaseHistory()
+  await background
+  expect(store.conversationEvents.map(event => event.eventSeq)).toEqual([1, 2, 3])
+})
+
+it('ignores a selected instruction response after the user replaces the selection', async () => {
+  const instruction = conversationalEvent(1, 'command_accepted', 1, { kind: 'send_message', payload: { text: 'first' } })
+  const history = pagedHistory([instruction, conversationalEvent(2, 'attempt_completed', 2, { answer: 'recent' })], 1)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const store = new ThreadProjectionStore(new CapstoneThreadClient({ ...createFixtureTransport(idleFixture), readHistory: history,
+    readAttemptRecords: async (threadId, attemptId) => {
+      await pending
+      return { threadId, attemptId, instruction: 'first', modelContext: null,
+        events: [parseEventEnvelope(instruction)], nextAfter: 1, hasMore: false }
+    },
+  }), undefined, { protocolVersion: '2', progressive: true })
+  await store.load('thr_demo_39', undefined, { ...idleFixture.snapshot, last_event_seq: 2 })
+  const selection = new AbortController()
+  const request = store.revealInstruction('attempt_1', selection.signal)
+  selection.abort()
+  release()
+  await expect(request).resolves.toBeUndefined()
+  expect(store.conversationEvents.map(event => event.eventSeq)).toEqual([2])
+})
+
 it('does not publish late catalog or history responses after leaving a workspace session',async()=>{
   const events=[conversationalEvent(1,'command_accepted',0,{kind:'send_message',payload:{text:'first'}}),
     conversationalEvent(2,'attempt_completed',0,{answer:'last'})]

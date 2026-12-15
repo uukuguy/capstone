@@ -619,10 +619,10 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/input-catalog`, { signal })
   }
 
-  readHistory(threadId: string, beforeEventSeq?: number, signal?: AbortSignal): Promise<unknown> {
+  readHistory(threadId: string, beforeEventSeq?: number, signal?: AbortSignal, priority?: 'low'): Promise<unknown> {
     const query = new URLSearchParams({ limit: String(applicationCapacity('history_page_items')) })
     if (beforeEventSeq !== undefined) query.set('before', String(beforeEventSeq))
-    return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/history?${query}`, { signal })
+    return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/history?${query}`, { signal, priority })
   }
 
   async readProcessProducts(threadId: string, before?: number, signal?: AbortSignal) {
@@ -640,10 +640,11 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/attempts/${encodeURIComponent(attemptId)}/context-snapshots/${encodeURIComponent(ref)}${query}`,{signal})
   }
 
-  async readAttemptRecords(threadId: string, attemptId: string, after = 0, signal?: AbortSignal) {
+  async readAttemptRecords(threadId: string, attemptId: string, after = 0, signal?: AbortSignal,
+      limit = Math.min(applicationCapacity('native_record_count'), applicationCapacity('history_page_items'))) {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('任务记录游标无效')
-    const query = new URLSearchParams({ after: String(after), limit: String(applicationCapacity('native_record_count')) })
-    const body = await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/attempts/${encodeURIComponent(attemptId)}/records?${query}`, { signal })
+    const query = new URLSearchParams({ after: String(after), limit: String(limit) })
+    const body = await this.request(`${this.resourcePath}/${encodeURIComponent(threadId)}/attempts/${encodeURIComponent(attemptId)}/records?${query}`, { signal, priority: 'high' })
     return parseAttemptRecords(body, threadId, attemptId, after)
   }
 

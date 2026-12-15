@@ -37,7 +37,9 @@ def test_persistent_workspace_frame_uses_only_navigation_direct_consumers():
 def test_complete_history_restoration_uses_the_session_navigation_gate():
     paths = ['packages/capstone-app/src/' + name for name in [
         'threadProjectionStore.ts', 'threadProjectionStore.test.ts',
-        'CapstoneAssistantThread.tsx', 'CapstoneAssistantThread.test.tsx']]
+        'CapstoneAssistantThread.tsx', 'CapstoneAssistantThread.test.tsx',
+        'threadClient.ts', 'threadClient.test.ts', 'threadHttpTransport.ts', 'threadHttpTransport.test.ts',
+        'ThreadWorkAdapter.tsx', 'instructionProducts.ts']]
     paths += ['configs/development/session-navigation-gate.json', 'tools/test_session_navigation.sh']
     assert classify(paths) == 'session-navigation'
     assert classify(paths + ['packages/capstone-agent/src/capstone_agent/thread_service.py']) != 'session-navigation'

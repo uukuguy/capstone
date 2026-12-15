@@ -44,7 +44,7 @@ export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClien
   readNativeArtifacts?(threadId:string,attemptId:string,after?:number,signal?:AbortSignal):Promise<NativeArtifactPage>
   readNativeArtifact?(artifact:NativeArtifact,signal?:AbortSignal):Promise<Uint8Array>
   readProcessProducts?(threadId: string, before?: number, signal?: AbortSignal): Promise<ProcessProductPage>
-  readAttemptRecords?(threadId: string, attemptId: string, after?: number, signal?: AbortSignal): Promise<AttemptRecords>
+  readAttemptRecords?(threadId: string, attemptId: string, after?: number, signal?: AbortSignal, limit?: number): Promise<AttemptRecords>
   createThread?(modelId?: string, signal?: AbortSignal): Promise<unknown>
   renameSession?(threadId:string,runId:string,revision:number,text:string,commandId:string,idempotencyKey:string):Promise<unknown>
   readDeliveries?(threadId:string,before?:number,signal?:AbortSignal):Promise<unknown>
@@ -55,7 +55,7 @@ export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClien
   getCatalog?(threadId: string, signal?: AbortSignal): Promise<unknown>
   getInputCatalog?(threadId: string, signal?: AbortSignal): Promise<unknown>
   getModels?(threadId: string, signal?: AbortSignal): Promise<unknown>
-  readHistory?(threadId: string, beforeEventSeq?: number, signal?: AbortSignal): Promise<unknown>
+  readHistory?(threadId: string, beforeEventSeq?: number, signal?: AbortSignal, priority?: 'low'): Promise<unknown>
   readNetworkEvents?(threadId: string, signal?: AbortSignal, contextId?: string, attemptId?: string): Promise<unknown>
   readEvents(threadId: string, afterEventSeq: number, signal?: AbortSignal): Promise<unknown>
   sendCommand(command: ThreadCommand, signal?: AbortSignal): Promise<unknown>
@@ -167,17 +167,17 @@ export class CapstoneThreadClient {
     return this.transport.readProcessProducts(threadId, before, signal)
   }
 
-  async attemptRecords(threadId: string, attemptId: string, after = 0, signal?: AbortSignal): Promise<AttemptRecords> {
+  async attemptRecords(threadId: string, attemptId: string, after = 0, signal?: AbortSignal, limit?: number): Promise<AttemptRecords> {
     if (!this.transport.readAttemptRecords) throw new Error('任务记录读取不可用')
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('任务记录游标无效')
-    const page = await this.transport.readAttemptRecords(threadId, attemptId, after, signal)
+    const page = await this.transport.readAttemptRecords(threadId, attemptId, after, signal, limit)
     if (page.threadId !== threadId || page.attemptId !== attemptId) throw new Error('任务记录身份不一致')
     return page
   }
 
-  async history(threadId: string, beforeEventSeq?: number, signal?: AbortSignal) {
+  async history(threadId: string, beforeEventSeq?: number, signal?: AbortSignal, priority?: 'low') {
     if (!this.transport.readHistory) throw new Error('History paging unavailable')
-    return parseThreadHistoryPage(await this.transport.readHistory(threadId, beforeEventSeq, signal), threadId, beforeEventSeq)
+    return parseThreadHistoryPage(await this.transport.readHistory(threadId, beforeEventSeq, signal, priority), threadId, beforeEventSeq)
   }
 
   async networkContextEvents(threadId: string, contextId: string, signal?: AbortSignal): Promise<EventEnvelope[]> {
