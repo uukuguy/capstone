@@ -67,6 +67,7 @@ describe('ThreadLiveEntry', () => {
     listScroll.scrollTop=87
     fireEvent.wheel(listScroll,{deltaY:12})
     const catalogReads=()=>fetcher.mock.calls.filter(([url])=>String(url).includes('/threads?')).length
+    const accessReads=()=>fetcher.mock.calls.filter(([url])=>String(url).endsWith('/thread-access')).length
     // Rendering the composer does not mean history replay and SSE startup finished.
     await waitFor(()=>expect(streams.find(stream=>stream.id==='thr_demo_39')).toBeDefined())
     const initialStream=streams.find(stream=>stream.id==='thr_demo_39')!
@@ -76,6 +77,7 @@ describe('ThreadLiveEntry', () => {
     const viewport=document.querySelector('.capstone-chat-viewport') as HTMLElement
     const resource=screen.getByRole('complementary',{name:'电气拓扑'})
     const initialCatalogReads=catalogReads()
+    const initialAccessReads=accessReads()
     viewport.scrollTop=123;resource.querySelector('.workspace-product-paper')!.scrollTop=67
     await act(async()=>fireEvent.click(secondRow))
     expect(screen.getByRole('complementary',{name:'工作空间导航'})).toBe(navigation)
@@ -95,6 +97,7 @@ describe('ThreadLiveEntry', () => {
     await waitFor(()=>expect(initialStream.signal?.aborted).toBe(true))
     expect(screen.getByRole('complementary',{name:'工作空间导航'})).toBe(navigation)
     expect(catalogReads()).toBe(initialCatalogReads)
+    expect(accessReads()).toBe(initialAccessReads)
     await act(async()=>navigateSession('thr_demo_39'))
     await waitFor(()=>expect(screen.getByRole('textbox',{name:'Thread 指令'})).toBe(composer))
     expect(viewport.scrollTop).toBe(123)

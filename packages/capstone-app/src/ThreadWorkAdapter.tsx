@@ -42,7 +42,7 @@ import {resultProjectionHistoryText} from './threadSystemNotices'
 import CapstoneAssistantThread, { projectAssistantActivity } from './CapstoneAssistantThread'
 import { commandKey } from './commandKey'
 import { commandRejectionCopy } from './threadFeedback'
-import { buildWorkCommand, buildStartWorkCommand, buildCancelWorkCommand, buildSendMessageCommand, buildInstructionTakeoverCommand, instructionTakeoverActive, takeoverInstruction, handoffInstruction, parseStoredWorkCommand, parseWorkSnapshot, type WorkCommand } from './threadWorkProtocol'
+import { buildWorkCommand, buildStartWorkCommand, buildCancelWorkCommand, buildSendMessageCommand, buildInstructionTakeoverCommand, instructionTakeoverActive, takeoverInstruction, handoffInstruction, parseStoredWorkCommand, parseWorkSnapshot, type WorkCommand, type WorkSnapshot } from './threadWorkProtocol'
 import { HttpThreadTransport,ThreadTransportError } from './threadHttpTransport'
 import type { ThreadListPage } from './threadManagement'
 import { CapstoneThreadClient } from './threadClient'
@@ -164,6 +164,18 @@ export default function ThreadWorkAdapter({ transport, threadId, namespace, reco
   return <WorkThreadSession key={currentId} transport={transport} threadId={currentId} namespace={namespace} onNavigate={setCurrentId} recoveryOnly={recoveryOnly} sessions={sessions} setSessions={setSessions} preparedStore={currentId===threadId?preparedStore:undefined}/>
 }
 
+function usesConversation(snapshot: WorkSnapshot | null | undefined): boolean {
+  return !!snapshot && (snapshot.sessionType === 'general-chat' || snapshot.sessionType === 'enterprise-research'
+    || snapshot.works.some(work => work.conversationMode) || (!snapshot.modelContext && snapshot.nativeExecution !== undefined))
+}
+
+function defaultConversationWork(snapshot: WorkSnapshot | null | undefined, selected: string, explicitNew: boolean, newDraft?: string) {
+  if (!snapshot || !usesConversation(snapshot) || snapshot.works.some(work => work.workId === selected)
+      || (selected === 'new' && explicitNew)) return undefined
+  const work = snapshot.works.find(item => item.conversationMode || item.goalMode) ?? snapshot.works.at(-1)
+  return selected === 'new' && !work?.conversationMode && !work?.goalMode && newDraft ? undefined : work
+}
+
 function WorkThreadSession({ transport: baseTransport, threadId: currentId, namespace, onNavigate, recoveryOnly,sessions,setSessions,preparedStore }: {
   transport: HttpThreadTransport; threadId: string; namespace: string; onNavigate: (id: string) => void; recoveryOnly: boolean
   sessions:ThreadListPage|null;setSessions:Dispatch<SetStateAction<ThreadListPage|null>>
@@ -199,7 +211,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       JSON.stringify(snapshot.modelContext)===JSON.stringify(projection.snapshot.activeModelContext)
       ? projection.snapshot : snapshot.professionalSnapshot??null
     : projection.snapshot
-  const nativeChat=!!snapshot&&(snapshot.sessionType==='general-chat'||snapshot.sessionType==='enterprise-research'||snapshot.works.some(work=>work.conversationMode)||(!snapshot.modelContext&&snapshot.nativeExecution!==undefined))
+  const nativeChat=usesConversation(snapshot)
   const conversationExecutionAvailable=Boolean(snapshot?.modelContext)||snapshot?.nativeExecution?.available===true
   const [modelWorkspace,setModelWorkspace]=useState<ModelWorkspace|null>(null)
   const [modelTarget,setModelTarget]=useState('')
@@ -433,15 +445,13 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     return()=>controller.abort()
   },[transport,currentId,nativeChat,attachmentReload])
   useEffect(()=>{
-    if(!nativeChat||!snapshot||restoredKey!==key||pending||readPendingCommands(commandStorageKey,currentId).length)return
-    if(snapshot.works.some(work=>work.workId===selected))return
-    if(selected==='new'&&explicitNew.current)return
-    const target=snapshot.works.find(work=>work.conversationMode||work.goalMode)??snapshot.works.at(-1)
-    if(!target||selected==='new'&&!target.conversationMode&&!target.goalMode&&drafts.current.new)return
+    if(restoredKey!==key||pending||readPendingCommands(commandStorageKey,currentId).length)return
+    const target=defaultConversationWork(snapshot,selected,explicitNew.current,drafts.current.new)
+    if(!target)return
     setSelected(target.workId)
     setInitialText(drafts.current[target.workId]||(target.conversationMode||target.goalMode?drafts.current.new:'')||'')
     persist(target.workId)
-  },[nativeChat,snapshot,selected,pending,persist,restoredKey,key,commandStorageKey,currentId,projection.pendingCommands])
+  },[snapshot,selected,pending,persist,restoredKey,key,commandStorageKey,currentId,projection.pendingCommands])
   useEffect(()=>{
     if(!bindingsReady||!nativeChat)return
     const controller=new AbortController()
@@ -465,7 +475,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   },[])
   useEffect(() => {
     setError(null); setNotice('')
-    const controller = new AbortController()
     let target = 'new'
     drafts.current = {}
     explicitNew.current=false
@@ -482,10 +491,17 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         target = command.target.id
         if (command.kind === 'work_message' || command.kind === 'revise_goal'||command.kind==='send_message'||command.kind==='queue_instruction') drafts.current[target] = String(command.payload.text)
       }
+      // When the workspace already loaded the ledger, select its conversation
+      // before mounting the composer and messages together.
+      const work = !command ? defaultConversationWork(preparedStore?.state.workSnapshot,target,explicitNew.current,drafts.current.new) : undefined
+      if(work){
+        target=work.workId
+        if((work.conversationMode||work.goalMode)&&drafts.current.new&&!drafts.current[target]) drafts.current[target]=drafts.current.new
+        persist(target)
+      }
     } catch { /* Invalid local state cannot create or submit a command. */ }
     setSelected(target); setInitialText(drafts.current[target] || ''); setRestoredKey(key)
-    return () => controller.abort()
-  }, [key, currentId, commandStorageKey])
+  }, [key, currentId, commandStorageKey, preparedStore, persist])
   useEffect(() => {
     if(sharedNavigation)return
     const controller = new AbortController()
@@ -905,8 +921,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if (mounted.current) { setError(cause instanceof Error ? cause.message : '原请求结果待确认。'); if (canReconnect(cause)) setReload(value => value + 1) }
     } finally { writing.current = false; if (mounted.current) setBusy(false) }
   }
-  const sessionEvents=store.conversationEvents
-  const conversation = projectWorkConversation(sessionEvents, selectedWork, snapshot?.works, !snapshot,store.thinkingPreviews)
+  const sessionEvents=useMemo(()=>store.conversationEvents,[store,projection])
+  const thinkingPreviews=useMemo(()=>store.thinkingPreviews,[store,projection])
+  const conversation = useMemo(()=>projectWorkConversation(sessionEvents, selectedWork, snapshot?.works, !snapshot,thinkingPreviews),
+    [sessionEvents,selectedWork,snapshot?.works,snapshot,thinkingPreviews])
   const latestAcceptedInstruction=useMemo(()=>store.publicEvents.reduce<EventEnvelope|undefined>((latest,event)=>
     event.eventType==='command_accepted'&&event.attemptId&&['send_message','send_auto','send_ordinary','send_professional'].includes(String(event.payload.kind))&&(!latest||event.eventSeq>latest.eventSeq)?event:latest,undefined),[store,projection])
   const activeAlignmentCheckpoint=useMemo<AlignmentCheckpointPayload|undefined>(()=>{
@@ -1536,7 +1554,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       <SessionNavigation items={sessions?.threads||[]} currentId={currentId} storageKey={namespace} actions={sessionManagement(transport,change=>{if(change)setSessions(previous=>previous?{...previous,threads:previous.threads.filter(item=>item.threadId!==change.remove)}:null);setListReload(value=>value+1)})} />
     </nav>}
     workspaceActions={currentId !== 'new' && <><SessionAdjacentControls items={sessions?.threads||[]} currentId={currentId} storageKey={namespace}/><button type="button" className="thread-control-button thread-session-refresh" aria-label="刷新任务" title="刷新会话状态，不重新执行任务" onClick={() => setReload(value => value + 1)}><RefreshCw aria-hidden="true" size={16} /></button></>}
-    heading={<div className="thread-chat-heading"><SessionHeading title={(snapshot?.sessionTitle&&displaySessionTitle(snapshot.sessionTitle))||(nativeChat?(snapshot.sessionType&&sessionTypeNames[snapshot.sessionType])||'工作会话':'历史任务会话')}
+    heading={<div className="thread-chat-heading"><SessionHeading title={(snapshot?.sessionTitle&&displaySessionTitle(snapshot.sessionTitle))||(nativeChat&&snapshot?(snapshot.sessionType&&sessionTypeNames[snapshot.sessionType])||'工作会话':'历史任务会话')}
       subtitle={nativeChat?undefined:selectedWork ? `修订 ${selectedWork.goalRevision} · ${selectedWork.cancelRequested ? '停止请求中' : statusCopy[selectedWork.status] || selectedWork.status}` : '对话与任务记录'}
       onSave={snapshot?async text=>{
         const request=commandKey()
@@ -1591,7 +1609,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       linkedContextLabel={linkedContext?.label}
       linkedContextDispatch={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?linkedContext?.dispatchId:undefined}
       projectedMessages={conversation.messages} composerMode={viewingLegacy?'recovery':nativeChat?undefined:'text'} composerLabel={viewingLegacy?'历史记录草稿':nativeChat?undefined:selected === 'new' ? '任务目标' : '补充任务资料'}
-      thinkingPreviews={store.thinkingPreviews} instructionProductScopes={store.conversationHistoryReady?instructionProductScopesFromEvents(store.conversationEvents):new Map()}
+      thinkingPreviews={thinkingPreviews} instructionProductScopes={store.conversationHistoryReady?instructionProductScopesFromEvents(sessionEvents):new Map()}
       onOpenInstructionProducts={scope=>{markManualView();setInstructionProductScope(scope);setRequestedProduct(undefined);setRequestedArtifact(undefined);setResourceView(client.supportsProductIndex?'products':'native-files');setProductsOpen(true)}}
       onOpenNativeArtifact={nativeChat?openArtifact:undefined}
       readInstructionFile={(file,signal)=>{if(!file.sha256||file.size_bytes===undefined)return Promise.reject(new Error('附件信息暂不可用。'));return transport.readThreadResource(currentId,{resource_id:file.resource_id,size_bytes:file.size_bytes,sha256:file.sha256},signal)}}
