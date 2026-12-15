@@ -1,3 +1,5 @@
+2026-12-15 E1 多轮会话打开第二轮候选 `a82de4f7d` 已通过本机定向门禁与真实历史只读测量。六次交替采样的正文中位数为 268 毫秒，基线为 295 毫秒。三次延迟第二页均先显示正文，8 条最终消息顺序一致。待 `dev` 定向 CI 和实际入口复验。见[分段验证](../reviews/2026-12-15-thread-open-round2.md)。
+
 2026-12-14 `capstone-artifacts` M3（权威数据只读注入、Sources 溯源过期提醒与 GB 级有界切片）经 [PR #700](https://github.com/uukuguy/capstone/pull/700) 合入 `dev` `78dc96af`。macOS 聚焦 `capstone-artifacts` CI（`Run 49248593366`）4m21s 通过，`verify_capstone_artifacts_m3.sh` 通过 13 项 Node、12 项 Pytest、`canary_compatibility_guard`、83 项前端 Vitest（覆盖 8 个直接消费文件）、`tsc` 零错误及 174 项 CI 路由治理测试。至此 M1–M3 均已合入 `dev`，`local-dev`（`:5174`，App `305d870d`、后端 `b318786b`）与 `192.168.72.66` 三泳道（`dky3-dev`/`dky3-canary`/`dky3-stable`）均保持原部署不变，待用户确认后启动 M4 联调部署与「成果」分页替换验收。
 
 2026-12-14 `capstone-artifacts` M2（全 9 类能力、`artifact-editor` 副驾一体与格式治理）经 [PR #698](https://github.com/uukuguy/capstone/pull/698) 合入 `dev` `82c9bd94`。macOS 聚焦 `capstone-artifacts` CI（`Run 49245895028`）3m15s 通过，`verify_capstone_artifacts_m2.sh` 通过 13 项 Node、9 项 Pytest、`canary_compatibility_guard`、81 项前端 Vitest（覆盖 7 个直接消费文件）、`tsc` 零错误及 174 项 CI 路由治理测试。本次交付仅合入 `dev`，`local-dev`（`:5174`，App `305d870d`、后端 `b318786b`）与 `192.168.72.66` 三泳道（`dky3-dev`/`dky3-canary`/`dky3-stable`）均未部署变更，后续推进 M3（数据探索与电网权威只读注入、Sources 溯源过期提醒、GB 级有界切片）。
@@ -2691,6 +2693,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| fix/thread-open-round2 | capstone-app，目标 dev | `a82de4f7d` 本机分段测量和 178 项定向检查通过 | macOS 定向 CI、合入及 5174 复验 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
 | fix/mission-review-runtime | 执行连续性，已合入 dev 并关闭分支 | PR240 合入 6ce41c9c，本机与 macOS 定向门禁通过，原 Mission 跨重建复盘已运行并保存部分结论 | 继续交付界面状态由 PR241 修复 | execution-continuity |
