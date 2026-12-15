@@ -54,3 +54,7 @@
 用候选 App 只读访问仍运行旧接口的 `dky3-stable`。长样本静置时只读取一页，约 0.69 秒显示首条消息，初始历史响应约 0.84 MB。随后六次向上滚动按需取得剩余事件，最终 12 条消息顺序与基线一致。旧接口的全部历史仍需读取 27 页。本次降载来自打开阶段按需读取。
 
 主动向上滚动并挂起第二页后，从成果点击「定位指令」，50 毫秒发出目标请求，3.38 秒定位成功。放行第二页前已能读取该指令。定向本机检查通过 491 项 App 测试、4 项门禁路由检查、5 项 HTTP 和 2 项隔离 PostgreSQL 测试。
+
+本机同一会话用上一版静置时自动读取 6 页、4,222,802 字节。新接口静置只读一页、25,162 字节。展开执行过程只请求所选指令的记录，详情保持独立。附件页和仅含执行标签的页可在同一向上动作中连续读取，附件引用仍可见。三个向上动作恢复全部 8 条消息，共读取 138,108 字节，消息顺序和正文摘要一致。历史翻页时阅读锚点最多移动 0.2 像素。
+
+[PR #721](https://github.com/uukuguy/capstone/pull/721) 合入接口和按需读取，[PR #722](https://github.com/uukuguy/capstone/pull/722) 同时交付附件页接续和独立明细。最终提交 `77becf9d2` 与受检 `29b5f49d0` 的文件树一致。macOS 定向门禁通过，最后一次本机门禁通过 493 项 App 测试。`local-dev` 已规范重建，5174 与 API 回读该提交，API 和三个 Worker 共用镜像 `d7af2b38b736`。最终实页首条消息在 0.78 秒出现。回执保存在 `runs/thread-open/stable-history/` 的 `lazy-reader-local-after-skip.json`、`lazy-final-identity.json`、`lazy-final-rebuild.log` 中。稳定接口回执为 `lazy-reader-stable.json`，历史挂起时的主动定位回执为 `lazy-priority-selection.json`。
