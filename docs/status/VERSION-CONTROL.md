@@ -1,3 +1,5 @@
+2026-12-15 E1 完整历史打开候选 `f31808f5b` 由 `capstone-app` 负责，目标 `dev`。用 `dky3-stable` 授权工作空间核对长历史与滚动，优化集中发布和折叠工具明细。见[完整历史实测](../reviews/2026-12-15-full-history-opening.md)。
+
 2026-12-15 E1 多轮会话打开第二轮经 [PR #715](https://github.com/uukuguy/capstone/pull/715) 合入 `dev` `48bf52344`。受检 `4a584d7f4` 与合入版本的文件树一致。macOS 会话导航门禁 4 分 29 秒通过。交替采样的正文中位数由 295 毫秒降至 268 毫秒，8 条历史消息顺序一致。见[分段验证](../reviews/2026-12-15-thread-open-round2.md)。
 
 2026-12-14 `capstone-artifacts` M3（权威数据只读注入、Sources 溯源过期提醒与 GB 级有界切片）经 [PR #700](https://github.com/uukuguy/capstone/pull/700) 合入 `dev` `78dc96af`。macOS 聚焦 `capstone-artifacts` CI（`Run 49248593366`）4m21s 通过，`verify_capstone_artifacts_m3.sh` 通过 13 项 Node、12 项 Pytest、`canary_compatibility_guard`、83 项前端 Vitest（覆盖 8 个直接消费文件）、`tsc` 零错误及 174 项 CI 路由治理测试。至此 M1–M3 均已合入 `dev`，`local-dev`（`:5174`，App `305d870d`、后端 `b318786b`）与 `192.168.72.66` 三泳道（`dky3-dev`/`dky3-canary`/`dky3-stable`）均保持原部署不变，待用户确认后启动 M4 联调部署与「成果」分页替换验收。
@@ -2696,6 +2698,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| fix/full-conversation-history | capstone-app，目标 dev | `f31808f5b`。完整历史、正文顺序和滚动检查通过 | 定向 macOS CI、合入及 5174 复验 | shared-agent |
 | fix/thread-open-round2 | capstone-app，已合入 dev 并关闭 | PR #715 合入 `48bf52344`，本机和 macOS 定向门禁通过 | 进一步细分富文本、消息组件及布局提交 | shared-agent |
 | feat/browser-debug-investigations | 已合入 dev，保留脏工作树 | PR273 合入 fb566e2e | 保护未提交的独立源码试验和日志 | shared-agent |
 | fix/mission-review-settlement | 执行连续性，已合入 dev 并关闭分支 | PR241 合入 6aff8519；本机与 macOS 专项门禁通过 | 5174 原部分结论、下载及续作入口通过 | execution-continuity |
