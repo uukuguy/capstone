@@ -1,4 +1,4 @@
-2026-12-15　[完整历史打开与滚动](../reviews/2026-12-15-full-history-opening.md)记录稳定环境只读样本、渐进与按需阅读、主动定位、滚动复核和 5174 回执。部署来源见[版本台账](VERSION-CONTROL.md)。
+2026-12-15　[完整历史打开与滚动](../reviews/2026-12-15-full-history-opening.md)记录稳定环境只读样本、按需历史接口、主动定位、滚动复核及 5174 的字节数与来源。部署来源见[版本台账](VERSION-CONTROL.md)。
 
 2026-12-15　[多轮会话打开第二轮](../reviews/2026-12-15-thread-open-round2.md)记录各阶段耗时、慢请求、历史顺序和 5174 验证。部署来源见[版本台账](VERSION-CONTROL.md)。
 

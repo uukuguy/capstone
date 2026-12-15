@@ -1,3 +1,7 @@
+2026-12-15 E1 翻页与明细修复经 [PR #722](https://github.com/uukuguy/capstone/pull/722) 合入 `dev` `77becf9d2`。受检 `29b5f49d0` 与合入文件树一致。[macOS 门禁](https://github.com/uukuguy/capstone/actions/runs/49485985251)用时 3 分 40 秒。实页滚过仅含附件的页，执行明细保持独立，完整消息正文与顺序和基线一致。[实测](../reviews/2026-12-15-full-history-opening.md)。
+
+2026-12-15 E1 按需历史经 [PR #721](https://github.com/uukuguy/capstone/pull/721) 合入 `dev` `98767aa88`。受检 `287f262b6` 与合入文件树一致。[macOS 门禁](https://github.com/uukuguy/capstone/actions/runs/49484567628)用时 3 分 44 秒，定向步骤 64 秒。稳定旧接口只读实测中，静置只读取一页，向上滚动可恢复全部 12 条。[实测](../reviews/2026-12-15-full-history-opening.md)。
+
 2026-12-15 E1 渐进历史与主动定位经 [PR #719](https://github.com/uukuguy/capstone/pull/719) 合入 `dev` `5b4938603`。受检 `10a81cf57` 与合入文件树一致。[macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/49482597440)用时 1 分 51 秒。稳定长样本第二页挂起时，所选历史指令在 2.35 秒内定位。见[实测](../reviews/2026-12-15-full-history-opening.md)。
 
 2026-12-15 E1 完整历史打开经 [PR #717](https://github.com/uukuguy/capstone/pull/717) 合入 `dev` `05c356765`。受检 `b5ffa28eb` 与合入文件树一致，macOS 门禁 3 分 56 秒通过。`dky3-stable` 只读长样本完整打开从 17.07–18.28 秒降至 9.36–10.26 秒，原消息顺序和正文摘要一致。见[完整历史实测](../reviews/2026-12-15-full-history-opening.md)。
@@ -1420,8 +1424,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #719 渐进历史与主动定位已合入。[稳定环境样本实测](../reviews/2026-12-15-full-history-opening.md)。 | 长历史剩余耗时集中在原始事件分页 |
-| fix/lazy-conversation-history → dev | Capstone App 与 Thread API | 主会话按需分页，展开时读取所选指令的执行明细 | 定向门禁和两种历史接口的浏览器复验 |
+| dev | 执行连续性、可复核结果与通用契约 | #721 与 #722 完成按需历史、续读和独立明细。[实测](../reviews/2026-12-15-full-history-opening.md)。 | 完整历史通过滚动接续，可选明细按需读取 |
 
 ## 功能包前沿
 
@@ -1562,7 +1565,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| progressive-history-reading | 5b4938603 | main | 多轮会话渐进阅读与主动定位 | macOS 门禁通过，local-dev 已重建 | 分批显示历史，所选原指令直接读取。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
+| lazy-conversation-history | 77becf9d2 | main | 多轮会话按需加载 | macOS 门禁通过，local-dev 已重建 | 首屏只读最近页，向上滚动续页，所选执行明细独立读取。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
+| progressive-history-reading | 5b4938603 | main | 多轮会话渐进阅读与主动定位 | macOS 门禁通过，历史部署 | 分批显示历史，所选原指令直接读取。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
 | full-history-opening | 05c356765 | main | 多轮会话完整历史打开与滚动 | macOS 门禁通过，历史部署 | 集中发布历史，按需展开执行明细。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
 | thread-open-round2 | 48bf52344 | main | 多轮会话打开第二轮 | macOS 门禁通过，local-dev 已重建 | 复用工作区访问模式，首屏前恢复会话选择。[分段实测](../reviews/2026-12-15-thread-open-round2.md) | shared-agent |
 | capstone-artifacts-m3-20261214 | 78dc96af | main | capstone-artifacts M3 权威数据注入与 GB 级切片 | macOS capstone-artifacts 门禁 4m21s 通过；未部署 | pandapower/pypsa 与 reviewed-retrieval 权威只读注入、SHA-256 指纹不可变、Sources 过期提醒与原子重绑及 GB 级有界切片。[PR #700](https://github.com/uukuguy/capstone/pull/700) | capstone-artifacts |
@@ -1948,7 +1952,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| progressive-history-reading | local-dev 部署来源 | dev | 会话边读边显示；主动选择按 Attempt 优先定位 | PR #719 合入 5b4938603。macOS 定向门禁通过，5174 实页复验通过。 |
+| lazy-conversation-history | local-dev 部署来源 | dev | 首屏只读一页并按滚动续读；执行明细在选择时按 Attempt 读取 | PR #721 与 #722 合入。macOS 门禁及 5174 实页通过。 |
+| progressive-history-reading | 历史部署 | dev | 会话边读边显示；主动选择按 Attempt 优先定位 | PR #719 合入 5b4938603。macOS 定向门禁通过，5174 实页复验通过。 |
 | full-history-opening | 历史部署 | dev | 集中发布已读取的历史；首次展开时建立详细过程 | PR #717 合入 05c356765。macOS 门禁 3 分 56 秒通过，5174 与 API 回读同一提交。 |
 | thread-open-round2 | 历史部署 | dev | 复用工作区访问模式并保留失败重试；首屏挂载前选定历史会话 | PR #715 合入 48bf52344，macOS 门禁 4 分 29 秒通过。部署记录见实测报告。 |
 | sgai-rail-brand-title-20261213 | local-dev 与 dky3 三泳道 App 来源 | dev | 对齐左栏品牌头排版、28×28 徽标与紧凑居中；浏览器页签标题显示部署标签 | PR #693 合入 305d870d；5174 与 dky3 三泳道 App 已更新并验证标题与 401 鉴权。 |
@@ -2319,6 +2324,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 722 | E1 翻页与明细 | fix/read-past-attachment-pages | dev | MERGED | 受检 29b5f49d0，合入 77becf9d2，macOS 3 分 40 秒通过。 |
+| 721 | E1 按需历史 | fix/lazy-conversation-history | dev | MERGED | 受检 287f262b6，合入 98767aa88，macOS 3 分 44 秒通过。 |
+| 720 | E1 渐进历史交付记录 | docs/progressive-history-delivery | dev | MERGED | 合入 92c51d458，文档门禁通过。 |
 | 719 | E1 渐进历史与主动定位 | fix/progressive-history-reading | dev | MERGED | 受检 10a81cf57，合入 5b4938603，macOS 1 分 51 秒通过。 |
 | 718 | E1 完整历史交付记录 | docs/full-history-delivery | dev | MERGED | 合入 027d0bd67，macOS 文档门禁通过。 |
 | 717 | E1 完整历史打开 | fix/full-conversation-history | dev | MERGED | 受检 b5ffa28eb，合入 05c356765，macOS 3 分 56 秒通过。 |
@@ -2708,6 +2716,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| fix/read-past-attachment-pages | Capstone App，已合入 dev 并关闭 | PR #722 合入 `77becf9d2`。读取附件页和执行明细期间保持消息顺序 | 运行证据见实测 | shared-agent |
+| fix/lazy-conversation-history | Capstone App 与 Thread API，已合入 dev 并关闭 | PR #721 合入 `98767aa88`。旧接口浏览器复验及新接口定向测试通过 | 按需读取范围见实测 | shared-agent |
 | fix/progressive-history-reading | capstone-app，已合入 dev 并关闭 | PR #719 合入 `5b4938603`。受控慢页、主动定位与顺序检查通过 | 保留当前原始事件分页合同 | shared-agent |
 | fix/full-conversation-history | capstone-app，已合入 dev 并关闭 | PR #717 合入 `05c356765`。完整历史、正文顺序和滚动检查通过 | 长样本的网络分页仍占主要时间 | shared-agent |
 | fix/thread-open-round2 | capstone-app，已合入 dev 并关闭 | PR #715 合入 `48bf52344`，本机和 macOS 定向门禁通过 | 进一步细分富文本、消息组件及布局提交 | shared-agent |
@@ -2939,7 +2949,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API 与 Worker `5b4938603` | API 与三个 Worker 同镜像 `58501d031d0a`。App 和 API 就绪，读取同一来源。 | App http://127.0.0.1:5174/。[渐进历史实测](../reviews/2026-12-15-full-history-opening.md)，本机部署与清理回执在 `runs/thread-open/stable-history/`。 |
+| local-dev | App、API 与 Worker `77becf9d2` | API 与三个 Worker 同镜像 `d7af2b38b736`。App 和 API 就绪，读取同一来源。 | App http://127.0.0.1:5174/。[按需历史实测](../reviews/2026-12-15-full-history-opening.md)，本机部署与清理回执在 `runs/thread-open/stable-history/`。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 三条泳道 App `305d870d`，后端与 Native `b318786b` | 各泳道首页标题（`智能体工作台 · dky3-*`）、健康、版本回读与未登录 401 隔离通过；后端同镜像 `b2468a13a2ea`、Native `307d234e5104`；保留原 PostgreSQL 与对象存储容器 | dev http://192.168.72.66:5176/、canary :5175、stable :5173；App `09aca5d1fbdc`/`d6a3b38e5027`/`938cb70d709b`；Qwen4 上下文 262144；部署回执在本机 `runs/dky3-305d870d/verification.txt`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
