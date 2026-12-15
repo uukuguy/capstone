@@ -33,6 +33,7 @@
     "packages/capstone-app/src/threadClient.ts",
     "packages/capstone-app/src/threadClient.test.ts",
     "packages/capstone-app/src/threadHistory.ts",
+    "packages/capstone-app/src/threadWorkMessages.ts",
     "packages/capstone-app/src/threadHttpTransport.ts",
     "packages/capstone-app/src/threadHttpTransport.test.ts",
     "packages/capstone-app/src/instructionProducts.ts",

@@ -6,7 +6,7 @@ import type {ThinkingPreview} from './thinkingPreview'
 import {projectSystemNotices} from './threadSystemNotices'
 
 /** Presentation filtering follows admission of the full Thread sequence. */
-export function projectWorkConversation(events: readonly EventEnvelope[], work?: WorkRecord, allWorks: readonly WorkRecord[] = [], legacyOnly = false, previews:readonly ThinkingPreview[]=[]) {
+export function projectWorkConversation(events: readonly EventEnvelope[], work?: WorkRecord, allWorks: readonly WorkRecord[] = [], legacyOnly = false, previews:readonly ThinkingPreview[]=[], details:readonly EventEnvelope[] = []) {
   const owners = new Map<string, string | null>()
   const identity = (event: EventEnvelope) => event.attemptId ? `attempt:${event.attemptId}` : event.turnId ? `turn:${event.turnId}` : undefined
   for (const row of allWorks) if (row.latestAttemptId) owners.set(`attempt:${row.latestAttemptId}`, row.workId)
@@ -39,7 +39,7 @@ export function projectWorkConversation(events: readonly EventEnvelope[], work?:
     if (typeof index !== 'number' || !steps?.[index] || steps[index].instruction !== input?.text) return []
     return [[event.eventId, `${index + 1}/${steps.length}`] as const]
   }))
-  const rows = projectAssistantMessages(presentation,[],previews).filter(message => work?.conversationMode || message.role !== 'user'
+  const rows = projectAssistantMessages(presentation,[],previews,details).filter(message => work?.conversationMode || message.role !== 'user'
     || goalStepEvents.has(String(message.metadata?.custom?.eventId))
     || !selected.some(event => event.eventId === message.metadata?.custom?.eventId && work !== undefined && event.payload.work_id === work.workId))
     .map((message, index) => {
