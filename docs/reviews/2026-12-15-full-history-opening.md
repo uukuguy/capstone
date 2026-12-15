@@ -38,3 +38,9 @@
 | 较短 | 0.63 s | 25 条 | 0 px | 34 条 |
 
 长样本第二页挂起时，从成果点击「定位指令」。41 毫秒发出所选 Attempt 请求，2.35 秒后定位到此前未显示的原指令。第二页仍处于挂起状态。正常开放请求的单次对照中，全部消息分别在 10.02 秒与 4.01 秒可读，消息数量、顺序和正文摘要与原对照一致。受控慢请求与优先选择分别保存在 `progressive-held.json`、`priority-selection.json`，正常对照保存在 `progressive-unheld.json`。
+
+在第二次慢页实测中，长样本的首批新增内容在 6.31 秒显示，较短样本为 1.04 秒。长样本中大段历史页只含执行过程。首屏可以滚动，主动定位可独立读取这段历史中的已选指令。
+
+[PR #719](https://github.com/uukuguy/capstone/pull/719) 合入 `dev` `5b4938603`，受检 `10a81cf57` 与合入文件树一致。[macOS 定向门禁](https://github.com/uukuguy/capstone/actions/runs/49482597440)用时 1 分 51 秒。本机通过 488 项 App 测试和 4 项门禁路由检查。
+
+`local-dev` 已规范重建。5174 与 API 读取同一提交 `5b4938603`，API 与三个 Worker 共用镜像 `58501d031d0a`。两次实页试验都挂起最早一页和六类可选请求。放行前主会话区显示 7 条消息，放行后按原顺序恢复 8 条，往返滚动最大帧间隔约 17.9 毫秒。回执为 `progressive-local-identity.json`、`progressive-local-verified.json` 与 `progressive-local-rebuild.log`。
