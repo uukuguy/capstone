@@ -139,7 +139,7 @@ inventory118+1与工作台154续跑通过；保护树仅该测试文件改变，
 
 - 方案版本：2，2026-09-05；用户明确框架优先后收敛范围；代码审查基线：`5a38c5b`。
 - 用户已授权按本方案持续实施；Terra负责协调与普通工作，仅在有明确收益时将有界任务交Luna/Terra，复杂或高风险事项按AGENTS使用Sol专项复审。
-- [评估记录](../../status/2026-09-05-capstone-design-code-review.md) 保存 R01–R13 证据、基线测试和限制。
+- [评估记录](../../status/_archive/2026-12/2026-09-05-capstone-design-code-review.txt) 保存 R01–R13 证据、基线测试和限制。
 - [架构总览](../../architecture/capstone-framework.md) 与仓库 `AGENTS.md` 继续约束实现。
 - 当前终态：OP01–12及OP14按用户修订的v2范围完成验收；OP08任意规模语义解析与OP13复杂分段实现DEFERRED，默认legacy。7e9b10c集成源码的doctor/check-release已exit0，最终文档对账完成。交付保留在feat/capstone-optimization及.worktrees/capstone-optimization，不自动合并、推送或启动C.2。
 - 保留当前 `Project route: direct`；本计划供直接执行与 project-state 恢复使用，不创建第二套隐藏状态系统。
@@ -2171,7 +2171,7 @@ assert no_partially_committed_transaction()
 - [x] 集成源码7e9b10c执行`make doctor`、`make check-release`最终exit0，clone的`git diff HEAD --exit-code`通过；早期失败及静态产物补齐过程保留在下方记录，未拼接不同实现通过日志。
 - [x] 已接受源码的答案信任、报告失败、路径/凭据与缓存变更按各包独立复审记录验收；OP14额外文档复审确认保证边界，所发现三项活跃/历史指令冲突已修正。确认OP13脏改动未进入验收clone；不借OP14重新复审或接受暂缓writer/事务实现。最终门禁状态单独记录。
 - [x] 更新用户文档的保证范围：README双语及RUNBOOK区分lineage验证、确定性事实展示、自由文本解释、报告状态；不宣称通用语义证明。
-- [x] C.2按v2只保留既有`docs/status/c2-github-repository-intelligence-candidate.md`候选记录，不开展外部API调研、不选择或添加正式Domain Pack；旧外部探针清单留待另期授权。
+- [x] C.2按v2只保留既有`docs/status/_archive/2026-12/c2-github-repository-intelligence-candidate.md`候选记录，不开展外部API调研、不选择或添加正式Domain Pack；旧外部探针清单留待另期授权。
 - [x] 完成条件写入DECISIONS/JOURNAL，RESUME记录终态及保留分支/暂缓代码的下一步边界；未启动付费验证或外部发布。
 
 **关闭条件**：源码版本、门禁、证据和文档一致，真实待办没有隐藏在“全部完成”中。提交主题：`docs: close Capstone optimization acceptance`。

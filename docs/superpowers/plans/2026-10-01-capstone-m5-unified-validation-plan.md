@@ -93,7 +93,7 @@
 ### Task 5: Run the real local matrix and publish verification evidence
 
 **Files:**
-- Create: `docs/status/2026-10-01-capstone-m5-verification.md`
+- Create: `docs/status/_archive/2026-12/2026-10-01-capstone-m5-verification.md`
 - Modify: `docs/status/CURRENT-STATE.md`
 - Modify: `docs/status/RESUME-NEXT-SESSION.md`
 - Modify: `docs/status/JOURNAL.md`
