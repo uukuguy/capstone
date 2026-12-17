@@ -67,6 +67,10 @@ test('task-local partition evidence requires a common versioned mapping, never e
  const response=await run('metadata');
  assert.deepEqual(JSON.parse(response.content[1].text).optional_actions,[{tool:'other',pointer:'/provenance/next_actions/0'}]);
  assert.equal(calls,9);
+ body={status:'unavailable',data:[{result:{status:'unavailable',gaps:[{reason:'missing_annual_partition',
+   scope:{missing_tables:['example_2026']}}],provenance:{source_instance:'test',source_revision:'rev'}}}]};
+ const nested=await run('other');
+ assert.deepEqual(JSON.parse(nested.content[1].text).gap_pointers,['/data/0/result/gaps']);
 });
 
 test('bounded structure index exposes populated containers before empty slots without leaking data',()=>{

@@ -782,6 +782,9 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                   if(!ok&&(refuseSame||gaps.some(gap=>gap?.scope?.executed===false&&gap.scope.correctable===false)))
                     rejectedRequests.set(failureKey,{ref,gaps:structuredClone(gaps)});
                   completedCalls.push({ref,tool:message.name,ok,...(message.index!==undefined?{index:message.index}:{}),queued_at:new Date(queuedAt).toISOString(),started_at:new Date(startedAt).toISOString(),ended_at:new Date().toISOString(),...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from}:{}),...(reason?{refresh_reason:reason}:{})});
+                  // Forward host guidance even when a program returns only a scalar.
+                  const decision=useLedger?.resolve?.(nestedId)?.decision;
+                  if(decision)completedCalls.at(-1).decision={...decision,observation_ref:nestedId};
                   value={...(observed&&typeof observed==='object'?observed:{}),tool:message.name,ref,ok,value:observed,
                     historicalCallId:native.details?.kind==='external_gateway_observation'?native.details.tool_call_id:undefined,
                     ...(refuseSame?{recovery:'Do not send this request again. Follow scope.suggested_request when present, otherwise equality-constrain scope.fields in order before any time range. limit does not narrow the scan before an aggregate.'}:{}),

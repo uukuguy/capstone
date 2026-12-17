@@ -2660,3 +2660,7 @@ check passed. No CI, integration or remote deployment performed.
 
 - 01:36 Reviewed and saved end-of-session handoff in RESUME-NEXT-SESSION.md covering PRs #728-#734, live environment states, and R1-R3 telemetry.
 - 01:52 Gateway preview, admitted action and scoped partition tests passed locally. Local gateway advanced to 20261218-offline-atlas-summary.
+- 01:53 [41ab5e928] Preserved declarations, admitted action pointers and versioned mapping gaps. Node passed 110 tests in 5.22s.
+- 01:54 [fecc81939] PR #736 merged via process proxy. Confirmed identical trees and closed fix/atlas-observations. Relay and progressive tests passed 100/100.
+- 01:57 [fecc81939] Local autonomous attempt_8b42bd3c6b203bf4 took 125.33s and 49 requests. Nested partition gaps needed explicit propagation.
+- 01:59 Preserved scope qualifiers and forwarded nested decision guidance through composition. Node passed 126 tests in 4.97s.
