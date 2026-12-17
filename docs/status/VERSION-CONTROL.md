@@ -1,3 +1,5 @@
+2026-12-17 模型流中断自动重试与失败诊断经 [PR #725](https://github.com/uukuguy/capstone/pull/725) 合入 `dev` `5511bff40b6dccc1d9ca24a553a678e26aa7a77f`。受检 `2f0546254`（macOS `failure-delivery` 门禁 4m39s 通过，本机 Python 459/Node 20/Vitest 57/CI 路由 150 全通）。`local-dev`（`:5174`）已规范重建，`dky3-dev`（`:5176`）通过 `linux/amd64` 隔离预检并滚动更新至 `5511bff40`，`Qwen4-35B-A3B` 真实模型冒烟（`thr_2c1a38aa8d12e14ee01c`）及制品哈希回读通过，PG 保留 78 会话/122 次执行。`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）维持 `77becf9d2` 未动，回退备份保留于 `runtime.env.bak-before-5511bff40`。[交接](RESUME-NEXT-SESSION.md)。
+
 2026-12-15 E1 按需历史部署验收完成。`local-dev` 与内网 `dky3-dev`、`dky3-canary`、`dky3-stable` 均运行 `77becf9d2`。研发真实任务及制品回读通过。共享泳道静置各读取一页，向上滚动恢复相同的 12 条消息。四个入口版本与就绪复核通过。共享存储保留 12 个工作空间和 89 个会话。[内网部署复核](../reviews/2026-12-15-full-history-opening.md#内网部署复核)。
 
 2026-12-15 E1 翻页与明细修复经 [PR #722](https://github.com/uukuguy/capstone/pull/722) 合入 `dev` `77becf9d2`。受检 `29b5f49d0` 与合入文件树一致。[macOS 门禁](https://github.com/uukuguy/capstone/actions/runs/49485985251)用时 3 分 40 秒。实页滚过仅含附件的页，执行明细保持独立，完整消息正文与顺序和基线一致。[实测](../reviews/2026-12-15-full-history-opening.md)。
@@ -1538,6 +1540,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| provider-stream-abort-recovery | PR #725 合入提供方流中断诊断、SSE 重试与脱敏回执；local-dev 与 dky3-dev 部署验证通过 |
+| lazy-conversation-history | PR #721/#722 合入 E1 按需历史；dky3-canary 与 dky3-stable 当前保留部署来源 |
 | capstone-artifacts-m3-20261214 | PR #700 合入 capstone-artifacts M3 权威只读注入、Sources 过期提醒与 GB 级有界切片 |
 | capstone-artifacts-m2-20261214 | PR #698 合入 capstone-artifacts M2 全 9 类能力、副驾一体、同名防碰撞与 HTML/MD 格式治理 |
 | capstone-artifacts-m1-20261214 | PR #696 合入 capstone-artifacts M1 内网安全底座、增量表桥、共存「制品工坊」与专属 CI 门禁 |
@@ -1567,7 +1571,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
-| lazy-conversation-history | 77becf9d2 | main | 多轮会话按需加载 | macOS 门禁及 local-dev、dky3 三泳道部署验证通过 | 首屏只读最近页，向上滚动续页，所选执行明细独立读取。[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核) | shared-agent |
+| provider-stream-abort-recovery | 5511bff40 | main | 提供方流中断自动重试与失败诊断 | macOS failure-delivery 门禁及 local-dev、dky3-dev 部署验证通过 | 中继检测非标准 finish_reason（如 abort）、SSE error 帧与零输出流，SDK 自动重试并持久化脱敏诊断到失败回执与前端。[PR #725](https://github.com/uukuguy/capstone/pull/725) | shared-agent |
+| lazy-conversation-history | 77becf9d2 | main | 多轮会话按需加载 | macOS 门禁通过；dky3-canary 与 dky3-stable 保留部署源 | 首屏只读最近页，向上滚动续页，所选执行明细独立读取。[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核) | shared-agent |
 | progressive-history-reading | 5b4938603 | main | 多轮会话渐进阅读与主动定位 | macOS 门禁通过，历史部署 | 分批显示历史，所选原指令直接读取。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
 | full-history-opening | 05c356765 | main | 多轮会话完整历史打开与滚动 | macOS 门禁通过，历史部署 | 集中发布历史，按需展开执行明细。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
 | thread-open-round2 | 48bf52344 | main | 多轮会话打开第二轮 | macOS 门禁通过，local-dev 已重建 | 复用工作区访问模式，首屏前恢复会话选择。[分段实测](../reviews/2026-12-15-thread-open-round2.md) | shared-agent |
@@ -1954,7 +1959,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| lazy-conversation-history | local-dev 与 dky3 三泳道部署来源 | dev | 首屏读一页，向上滚动续读；选择指令时独立读取执行明细 | PR #721、#722 合入。macOS、四入口就绪、稳定样本正文和顺序通过。 |
+| provider-stream-abort-recovery | local-dev 与 dky3-dev 部署来源 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；local-dev 与 dky3-dev 实测通过；canary/stable 留守 77becf9d2。 |
+| lazy-conversation-history | dky3-canary 与 dky3-stable 保留部署来源 | dev | 首屏读一页，向上滚动续读；选择指令时独立读取执行明细 | PR #721、#722 合入。canary/stable 保留 77becf9d2 就绪。 |
 | progressive-history-reading | 历史部署 | dev | 会话边读边显示；主动选择按 Attempt 优先定位 | PR #719 合入 5b4938603。macOS 定向门禁通过，5174 实页复验通过。 |
 | full-history-opening | 历史部署 | dev | 集中发布已读取的历史；首次展开时建立详细过程 | PR #717 合入 05c356765。macOS 门禁 3 分 56 秒通过，5174 与 API 回读同一提交。 |
 | thread-open-round2 | 历史部署 | dev | 复用工作区访问模式并保留失败重试；首屏挂载前选定历史会话 | PR #715 合入 48bf52344，macOS 门禁 4 分 29 秒通过。部署记录见实测报告。 |
@@ -2326,6 +2332,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 725 | 提供方流中断自动重试与失败诊断 | fix/model-stream-abort-recovery-20261217 | dev | MERGED | 受检 2f0546254，合入 5511bff40b6dccc1d9ca24a553a678e26aa7a77f，macOS failure-delivery 4 分 39 秒通过。 |
+| 724 | E1 按需历史内网部署记录 | docs/lazy-history-intranet-rollout | dev | MERGED | 合入 c90a898cb，记录 77becf9d2 本机与 dky3 三泳道上线回执。 |
 | 723 | E1 按需历史验证记录 | docs/lazy-history-delivery | dev | MERGED | 合入 981f28d3，记录按需历史与本机实页验证。 |
 | 722 | E1 翻页与明细 | fix/read-past-attachment-pages | dev | MERGED | 受检 29b5f49d0，合入 77becf9d2，macOS 3 分 40 秒通过。 |
 | 721 | E1 按需历史 | fix/lazy-conversation-history | dev | MERGED | 受检 287f262b6，合入 98767aa88，macOS 3 分 44 秒通过。 |
@@ -2953,9 +2961,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API 与 Worker `77becf9d2` | API 与三个 Worker 同镜像 `d7af2b38b736`。App 和 API 就绪，读取同一来源。 | App http://127.0.0.1:5174/。[按需历史实测](../reviews/2026-12-15-full-history-opening.md)，本机部署与清理回执在 `runs/thread-open/stable-history/`。 |
+| local-dev | App、API、Worker 与执行器 `5511bff40` | API 与三个 Worker 同镜像 `7a4532016dfc`，`general-pi` 为 `b6ed992e3d85`。就绪、版本、build 身份与 dirty=false 通过。 | App http://127.0.0.1:5174/。[交接](RESUME-NEXT-SESSION.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | 三条泳道 App、API、Worker 与执行器 `77becf9d2` | 就绪、环境标题、版本和未登录 401 通过。API 与 Worker 共用 `1885dbe3c7c5`，执行器 `8db7b859234f`。共享库 12 个工作空间、89 个会话。 | dev http://192.168.72.66:5176/、canary :5175、stable :5173。App 依次为 `3373d98331ff`、`5bf2fc4cf8a9`、`f6bd550004f8`。真实任务、稳定滚动、制品摘要及回退见[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核)。 |
+| dky3-dev | App、API、Worker 与执行器 `5511bff40` | `dky3-dev` 滚动更新至 `5511bff40`（后端/Worker 同镜像 `1cbbe0366b33`，执行器 `a9c74164303c`，App `6d1276e6e5e1`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 78 会话、122 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_2c1a38aa8d12e14ee01c`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-5511bff40/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
