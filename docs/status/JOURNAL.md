@@ -2659,3 +2659,4 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-18
 
 - 01:36 Reviewed and saved end-of-session handoff in RESUME-NEXT-SESSION.md covering PRs #728-#734, live environment states, and R1-R3 telemetry.
+- 01:52 Gateway preview, admitted action and scoped partition tests passed locally. Local gateway advanced to 20261218-offline-atlas-summary.

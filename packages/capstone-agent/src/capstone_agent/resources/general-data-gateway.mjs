@@ -157,6 +157,119 @@ export async function validateGatewayBatch(config,calls,{signal,fetchImpl=global
   if(!result.valid)throw Error('Batch preflight rejected; no calls executed; '+JSON.stringify(result.errors));
 }
 
+// Keep evidence local to one granted task, shared by direct and composed calls.
+// Never infer a physical partition from a tool name or a metric identifier.
+const partitionHistory=new WeakMap();
+const publishedMappings=new WeakMap();
+function rememberMappings(gateway,source){
+  if(!Array.isArray(source?.data?.metrics)||source.status!=='ok')return;
+  const mappings=publishedMappings.get(gateway)??new Map();
+  const identities=createToolIdentityResolver(gateway.catalog.tools);
+  for(const metric of source.data.metrics){
+    if(!Array.isArray(metric?.query_options))continue;
+    for(const option of metric.query_options){
+      const ref=option?.metric_ref;
+      if(!ref?.mapping_id||!ref.revision||ref.measurement_id!==metric.measurement_id)continue;
+      try{
+        const target=identities.resolve(option.tool);
+        mappings.set(mappingIdentity(ref),target);
+        if(mappings.size>2048)mappings.delete(mappings.keys().next().value);
+      }catch{/* A mapping without an admitted target cannot bridge tools. */}
+    }
+  }
+  publishedMappings.set(gateway,mappings);
+}
+const mappingIdentity=value=>JSON.stringify(value,(_,v)=>
+  v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+function partitionScope(gateway,args){
+  const {start_time,end_time,...selectors}=args??{};
+  if(typeof start_time!=='string'||typeof end_time!=='string'||!Object.keys(selectors).length)return;
+  const start=Date.parse(start_time),end=Date.parse(end_time);
+  if(!(start<end))return;
+  const metric=selectors.metric_ref;
+  if(!metric?.object_ref||!metric.mapping_id||!metric.revision||!metric.measurement_id)return;
+  // A versioned mapping binds its object and annual table pattern. Retain all
+  // other selectors, including explicit source overrides and sampling options.
+  const {measurement_id,...mapping}=metric;
+  const key=mappingIdentity({...selectors,metric_ref:mapping});
+  const target=publishedMappings.get(gateway)?.get(mappingIdentity(metric));
+  return {key,start,end,start_time,end_time,sourceRevision:metric.revision,measurement_id,target,
+    revision:gateway.catalog.revision,grant:gateway.grant};
+}
+function rememberPartitions(gateway,name,args,source,ref){
+  const {data,provenance:p}=source??{};
+  const scope=partitionScope(gateway,args);
+  const revision=data?.source_revision??p?.source_revision??p?.metadata_snapshot;
+  if(!p?.source_instance||!revision||!['ok','partial','unavailable'].includes(source.status))return;
+  const history=partitionHistory.get(gateway)??[];
+  partitionHistory.set(gateway,history);
+  // New evidence for a source supersedes all its previous revisions.
+  const version=JSON.stringify([revision,p.metadata_snapshot,p.binding,p.origin]);
+  const current=history.filter(h=>h.grant===gateway.grant&&h.revision===gateway.catalog.revision&&
+    (h.instance!==p.source_instance||h.version===version&&!(scope?.key===h.key&&source.status==='ok')));
+  partitionHistory.set(gateway,current);
+  if(!Array.isArray(source.gaps))return;
+  const tables=source.gaps.flatMap(g=>g?.reason==='missing_annual_partition'&&Array.isArray(g.scope?.missing_tables)
+    ?g.scope.missing_tables:[]).filter(t=>typeof t==='string'&&t.length<=256&&/_\d{4}$/.test(t));
+  if(!tables.length)return;
+  const evidence={observation_ref:ref,source_instance:p.source_instance,source_revision:revision,
+    missing_tables:[...new Set(tables)].slice(0,16),window:[args?.start_time,args?.end_time]};
+  if(!scope||scope.sourceRevision!==revision||evidence.missing_tables.length!==1||
+    !reusableGatewayRead(gateway.catalog.tools[name],args))return evidence;
+  current.push({...scope,name,instance:p.source_instance,version,evidence});
+  if(current.length>64)current.shift();
+  return evidence;
+}
+function repeatedPartition(gateway,name,args){
+  const scope=partitionScope(gateway,args);
+  if(!scope)return;
+  return partitionHistory.get(gateway)?.findLast(h=>h.grant===scope.grant&&h.revision===scope.revision&&
+    h.key===scope.key&&h.start<=scope.start&&h.end>=scope.end&&
+    ((h.name===name&&scope.measurement_id===h.measurement_id)||
+      (scope.target&&scope.target===h.target&&(h.name===name||name===scope.target)))&&
+    h.evidence.missing_tables.some(table=>{
+      const year=table.slice(-4);
+      return scope.start_time.startsWith(year+'-')&&scope.end_time.startsWith(year+'-');
+    }))?.evidence;
+}
+
+function decisionContext(config,name,args,source,ref){
+  const gateway=config.dataGateway;
+  const context={};
+  const data=source?.data;
+  if(data?.partition_summary||Array.isArray(data?.metrics)&&data.metrics.some(m=>m?.query_options?.length)){
+    context.coverage_policy='Use observed mapping IDs, object references and revisions. Check partition availability once per common mapping and year. Confirm a missing physical partition before stopping. Empty results, incomplete scans and parameter errors do not prove absence. Verify missing definitions separately. Check exact schemas before batching.';
+  }
+  if(data?.business_resolution||Array.isArray(data?.business_resolutions)){
+    context.declaration_policy='Reuse selected declarations from this receipt for the same snapshot, object type and scope. State the basis. Read omitted items via observation_ref. Candidates are not selections. A partial declaration proves neither object binding nor values. Never borrow IDs from another source. If verification is still needed, use one exact batch action via agent_tools_execute tools.follow(observation_ref,pointer).';
+    const allowed=new Set(config.applicationPolicy?.allowed_tools??Object.keys(gateway.catalog.tools));
+    const identities=createToolIdentityResolver(gateway.catalog.tools,
+      (config.gatewayCodeModeTools??Object.keys(gateway.catalog.tools)).filter(tool=>allowed.has(tool)));
+    const records=new Map([[ref,{value:source,ok:['ok','success','partial'].includes(source.status)}]]);
+    const actions=[];
+    for(const path of ['/provenance/next_actions','/provenance/agent_guidance/next_actions']){
+      const list=path.includes('agent_guidance')?source.provenance?.agent_guidance?.next_actions:source.provenance?.next_actions;
+      if(!Array.isArray(list))continue;
+      for(let i=0;i<Math.min(4,list.length);i++){
+        const pointer=path+'/'+i;
+        try{
+          const action=observedAction(records,ref,pointer);
+          const tool=identities.resolve(action.name);
+          if(!actions.some(a=>a.tool===tool))actions.push({tool,pointer});
+        }catch{/* Unpublished or malformed suggestions are not executable hints. */}
+      }
+    }
+    if(actions.length)context.optional_actions=actions;
+  }
+  rememberMappings(gateway,source);
+  const missing=rememberPartitions(gateway,name,args,source,ref);
+  if(missing){
+    context.partition_gap_ref=ref;
+    context.stop_rule='Confirmed physical partition missing. Stop reads, shorter windows, alternative interfaces and repeated searches on that same partition for affected years. Reuse across mappings only with shared physical partition evidence. Check unresolved mappings separately. Continue only for a distinct unanswered question or an independently supported authorized source. Explain gaps without replacing inputs or inventing values.';
+  }
+  return context;
+}
+
 export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=config.toolResultCwd}={}) {
   const gateway=config.dataGateway;
   if(!gateway)return [];
@@ -180,6 +293,10 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const observationPolicy=context?.[gatewayInvocationOptions];
       signal?.throwIfAborted();
       if(stopped)throw new Error(stopped);
+      if(!observationPolicy?.refresh_reason&&reusableGatewayRead(gateway.catalog.tools[name],args)){
+        const gap=repeatedPartition(gateway,name,args);
+        if(gap)throw Error('Not executed. Reuse confirmed missing partition evidence from observation_ref '+gap.observation_ref+' at /gaps. Only this versioned mapping and window are covered.');
+      }
       const remaining=Math.min(1800000,config.deadlineAt-Date.now());
       if(remaining<=0)throw new Error('gateway task deadline exceeded');
       const deadline=AbortSignal.timeout(Math.ceil(remaining));
@@ -221,6 +338,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       if(typeof config.researchTaskId==='string')ledger.record(name,'native-observation:'+config.researchTaskId+':'+createHash('sha256').update(callId).digest('hex'),observation);
       if(saved)result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
         ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
+        ...(value.is_error===true?{}:decisionContext(config,name,args,source,callId)),
         base_pointer:'',instruction:'Task-issued observation reference. Pass observation_ref to agent_observation_read, or use composition tools.read/tools.inspect at the root. Reuse this result; no source call is needed.'})}];
       return result;
     }

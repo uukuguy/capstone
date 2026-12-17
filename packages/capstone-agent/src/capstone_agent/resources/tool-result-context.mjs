@@ -58,8 +58,8 @@ export async function resolveTaskObservation(records,ref,{cwd,useLedger}){
 }
 const PREVIEW_PRIORITY_KEYS=new Set([
   'status','state','error','error_code','gaps','binding_status','table_object_conflict',
-  'next_action','next_actions','agent_guidance','aggregates','hourly_summary',
-  'batch_summary','by_data_source','provenance','data',
+  'next_action','next_actions','agent_guidance','aggregates','hourly_summary','same_table_alternatives',
+  'batch_summary','by_data_source','provenance','data','partition_summary','business_resolution_summary',
   'data_source_id','non_empty','total_points','point_count','job_id','completed_shards','total_shards',
 ]);
 const PREVIEW_HEAVY_ARRAY_KEYS=new Set([
@@ -133,6 +133,47 @@ export function structureIndex(value){
   return summary;
 }
 
+// Project declarations only. A candidate list never establishes a selection.
+function resolutionPreview(source,callId){
+  const data=source?.data;
+  const batch=Array.isArray(data?.business_resolutions);
+  const key=batch?'business_resolutions':'business_resolution';
+  const rows=batch?data[key]:[data?.[key]];
+  const valid=row=>typeof row?.business_goal==='string'&&typeof row.state==='string';
+  if(!rows.length||!rows.slice(0,16).every(valid))return;
+  const pointer='/data/'+key;
+  const summary=rows.slice(0,16).map((row,index)=>{
+    const item={business_goal:row.business_goal,state:row.state,missing_inputs:row.missing_inputs};
+    const metric=row.metric;
+    if(metric?.MEAS_ID!=null&&typeof metric.NAME_CHN==='string')
+      item.metric={MEAS_ID:metric.MEAS_ID,NAME_CHN:metric.NAME_CHN};
+    else{
+      const field=['atlas_metric_candidates','metric_candidates'].find(k=>Array.isArray(row[k])&&row[k].length);
+      const linked=row.atlas_metric_candidates_ref;
+      if(!field&&typeof linked==='string'&&/^\/data\/choice_points\/\d+\/candidates$/.test(linked)){
+        const candidates=data.choice_points?.[linked.split('/')[3]]?.candidates;
+        if(Array.isArray(candidates)){
+          item.candidate_count=candidates.length;
+          item.candidates_pointer=linked;
+        }
+      }
+      if(field){
+        item.candidate_count=row[field].length;
+        item.candidates_pointer=pointer+(batch?'/'+index:'')+'/'+field;
+      }
+    }
+    return item;
+  });
+  const ref={observation_ref:callId,pointer,total:rows.length};
+  const provenance=source.provenance??{};
+  return {ref,detail:{...ref,[key]:batch?summary:summary[0],status:source.status,
+    source_fingerprint:data.source_fingerprint??provenance.source_fingerprint,
+    source_instance:provenance.source_instance,snapshot_revision:data.snapshot?.revision??provenance.metadata_snapshot,
+    source_accessed:data.source_accessed,
+    gap_reasons:Array.isArray(source.gaps)?source.gaps.slice(0,8).map(g=>g?.reason):[],
+    actions_pointer:provenance.next_actions?.length?'/provenance/next_actions':undefined}};
+}
+
 export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,storageCallId=callId,maxChars=6000,retain=false,reader,projectStructured=false}={}){
   if(!Number.isSafeInteger(maxChars)||maxChars<1500)throw new Error('Invalid tool result context budget');
   const size=content=>reader?Buffer.byteLength(JSON.stringify(content)):JSON.stringify(content).length;
@@ -179,6 +220,18 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
     instruction:reader
       ?'Call '+reader+' with reference equal to full_result and a JSON pointer from this observation. Page arrays or text with offset and limit. Original output may be incomplete if the shell capture was truncated.'
       :'Use tools.inspect(full_result) and tools.read(full_result,pointer): structured data is at root. Legacy structure.base_pointer paths still work. Arrays accept {offset,limit}. Original file bytes keep the transport envelope; prefer these helpers over shell paths. Reuse this observation; not Authority evidence.'};
+  const resolution=resolutionPreview(source,callId);
+  if(resolution){
+    // Reserve the declaration and its read path before spending space on samples.
+    const structure={type:envelope.structure.type,base_pointer:basePointer,partial:true};
+    for(const declarations of [resolution.detail,resolution.ref]){
+      const candidate={...envelope,structure,declarations,preview:{status:source.status}};
+      if(size([{type:'text',text:JSON.stringify(candidate)}])<=maxChars){
+        Object.assign(envelope,{structure,declarations});
+        break;
+      }
+    }
+  }
   let content;
   for(const [depth,items,chars,compactHeavy] of [[7,12,400,false],[7,12,400,true],[7,6,180,true],[6,6,180,true],[5,6,160,true],[4,4,120,true],[2,2,80,true],[0,8,80,true]]){
     content=[{type:'text',text:JSON.stringify({...envelope,preview:preview(source,depth,items,chars,compactHeavy)})}];
@@ -188,6 +241,8 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
     const small=JSON.parse(content[0].text);small.structure={type:small.structure.type,base_pointer:basePointer,partial:true};
     content=[{type:'text',text:JSON.stringify(small)}];
   }
+  if(size(content)>maxChars&&envelope.declarations)
+    content=[{type:'text',text:JSON.stringify({...envelope,preview:{status:source.status}})}];
   if(size(content)>maxChars)throw new Error('Tool result reference exceeds context budget');
   return {...result,content,[originalResult]:result,[savedResult]:saved};
 }
