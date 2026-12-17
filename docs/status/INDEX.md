@@ -1,3 +1,5 @@
+2026-12-17　[PR #725](https://github.com/uukuguy/capstone/pull/725)（提供方流中断自动重试与失败诊断 `5511bff40`）已合入 `dev`，并在 `local-dev`（`:5174`）与 `dky3-dev`（`:5176`）部署及真实模型冒烟验证通过；`dky3-canary`/`dky3-stable` 留守 `77becf9d2`。见[版本台账](VERSION-CONTROL.md#环境台账)与[交接](RESUME-NEXT-SESSION.md)。
+
 2026-12-15　按需历史 `77becf9d2` 已在 5174 和内网三条泳道验证。镜像、存储和回退记录见[版本台账](VERSION-CONTROL.md#环境台账)。同一稳定会话的部署前后数据见[内网部署复核](../reviews/2026-12-15-full-history-opening.md#内网部署复核)。
 
 2026-12-15　[完整历史打开与滚动](../reviews/2026-12-15-full-history-opening.md)记录稳定环境只读样本、按需历史接口、主动定位、滚动复核及 5174 的字节数与来源。部署来源见[版本台账](VERSION-CONTROL.md)。

@@ -9269,3 +9269,13 @@ check passed. No CI, integration or remote deployment performed.
 - 16:14 `dky3-canary` 与 `dky3-stable` 完成滚动、正文顺序、独立记录和老制品摘要复核。稳定环境的旧页挂起时可主动定位。
 - 16:15 四个入口回读同一来源。原数据库和对象存储容器及挂载一致。共享库保留 12 个工作空间和 89 个会话。
 - 16:16 部署回执链接、`make doctor` 和项目全景在 1440、1280、390 像素宽度通过。六条来源边连接准确且没有交叉。
+
+## 2026-12-17
+
+- 14:40 Diagnosed `dky3-dev` silent interruption on `thr_c0037fc44da1854ac48d` (`attempt_7546d4423f402470`, turn 44 after 43 tool turns): HTTP 200 SSE `[DONE]` ended with non-standard abort/error/empty stream (`usage: {0,0}`, 0 retries, no `Provider relay failure` log).
+- 14:52 [dfd826c45] Implemented stream-abort diagnostics (`StreamDiagnostics` / `model_stream_aborted` / `native_model_stream_aborted`), `general-sdk.mjs` retry normalization via `observeModelContext`, sanitized failure receipts, pre-forward relay warnings, and Chinese trace copy; local focused suites passed (Python 459 passed/32 skipped, Node 20/20, Vitest 57/57, `tsc` 0 errors).
+- 14:59 [2f0546254] Extended `failure-delivery` CI scope in `tools/ci_scope.py` and `.github/workflows/verify.yml` (adding `make install-pi` after Run 1 missed `.grid-agent/runtime/pi`), `test_ci_scope.py` 150 passed and `pyright` 0 errors; Run 2 (`49996592930`) passed macOS CI in 4m39s.
+- 15:05 [5511bff40] Squashed and merged PR #725 into `dev`; cleaned isolated worktree and feature branch.
+- 15:11 [5511bff40] Rebuilt `local-dev` (`:5174`) via `make capstone-local-rebuild`; `/health/ready`, `/api/v1/deployment-version`, and `/__capstone-build` (`dirty: false`) verified on shared image `sha256:7a4532016dfc` + `general-pi` `b6ed992e3d85`.
+- 15:31 [5511bff40] Built `linux/amd64` images reusing `77becf9d2` dependency layers (`capstone-intranet-backend:5511bff40` `1cbbe0366b33`, `capstone-intranet-native:5511bff40` `a9c74164303c`, `capstone-dky3-dev-app:5511bff40` `6d1276e6e5e1`), verified `uid 10000:10000` permissions, and passed remote `native-preflight.sh` on `192.168.72.66`.
+- 15:33 [5511bff40] Rolled out `dky3-dev` (`:5176`) with `runtime.env.bak-before-5511bff40` backup; real `Qwen4-35B-A3B` smoke test (`thr_2c1a38aa8d12e14ee01c`, `attempt_e76efcec89235f1c`, sha256 `782dc3f8...`, projected history 8) and PG retention (`78` threads / `122` attempts) passed; four-stage postflight confirmed `local-dev` + `dky3-dev` on `5511bff40` and `dky3-canary` + `dky3-stable` unchanged on `77becf9d2`.
