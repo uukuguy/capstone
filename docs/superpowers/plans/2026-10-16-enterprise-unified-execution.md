@@ -1,5 +1,10 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-18 · shared-agent 网关观察复用
+
+- `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
+- `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
+
 ## Capstone Artifacts 内网统一交互制品底座（2026-12-14）
 
 构建自有 `capstone-artifacts` 服务（`services/capstone-artifacts/`），引入 Apache-2.0 `open-artifacts`（`44d2bc7828b0dbbde7090afa3d6ab5f49dd596f8`）全部 9 类能力，打通主会话、工作台副驾与右栏「制品工坊」的一体化编辑、分级管理（简洁版/完整版/逻辑目录/防同名碰撞）与发布链路，保证纯 IP 内网隔离与数据零外联。
