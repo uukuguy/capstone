@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Latest completed delivery: [On-demand conversation history and scrolling](../reviews/2026-12-15-full-history-opening.md) in E1. The [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) tracks the acceptance scope of all three workstreams.
+- Latest completed delivery: [On-demand conversation history and scrolling](../reviews/2026-12-15-full-history-opening.md) (`77becf9d2`) in E1, provider SSE stream-abort retry and sanitized failure diagnostics (`PR #725`, `5511bff40`), and the intranet incremental builder / slimmed CI gates (`PR #727`, `a7c449a45`). The [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) tracks the acceptance scope of all three workstreams.
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
@@ -55,7 +55,7 @@
 
 ### Development and Recovery
 - `dev` owns active worklists and project control; `main` holds release snapshots; `VERSION-CONTROL.md` owns branch and deployment identities.
-- `local-dev` (`:5174`) serves development and tracks exact clean backend source revisions with cached backend resource image layers; `local-demo` follows its accepted demo source; intranet deployments use shared-store plus isolated dual-lane canary/stable Compose templates (`deploy/intranet/`, `deploy/canary_compatibility_guard.py`); cloud stages stay isolated.
+- `local-dev` (`:5174`) serves development and tracks exact clean backend source revisions with cached backend resource image layers; `local-demo` follows its accepted demo source; intranet deployments use shared-store plus isolated dual-lane canary/stable Compose templates (`deploy/intranet/`, `deploy/intranet/incremental_build.py`, `deploy/canary_compatibility_guard.py`); cloud stages stay isolated.
 - `JOURNAL.md` records append-only events; `RESUME-NEXT-SESSION.md` holds active-session intent, runtime identities, and next actions. Pre-grid-source transcripts are preserved in [the archived source](_archive/2026-10-26-pre-grid-source-state.txt).
 
 ## Open Problems (theme-level)

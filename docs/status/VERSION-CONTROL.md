@@ -1,3 +1,5 @@
+2026-12-17 内网增量构建器与轻量 CI 门禁瘦身经 [PR #727](https://github.com/uukuguy/capstone/pull/727) 合入 `dev` `a7c449a4528e3ffacbf196797e91b0066b0c7591`。受检 `c2aef6d46`（macOS `intranet-deploy` 门禁 `50004911215` 1m49s 通过）。新增 `deploy/intranet/incremental_build.py`（`192.168.72.66` 离线 `linux/amd64` 增量源码构建，端到端实测 `125.33s`），在 `verify.yml` 增加 npm 缓存、解耦治理契约门禁与 `pandapower-application` 同步、瘦身 `failure-delivery` 门禁并新增轻量 `intranet-deploy` 门禁。本次无运行时包代码变更，`local-dev` 后端（`:8767`）与 `dky3-dev`（`:5176`）保持运行 `5511bff40`，`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）保持运行 `77becf9d2`。[交接](RESUME-NEXT-SESSION.md)。
+
 2026-12-17 模型流中断自动重试与失败诊断经 [PR #725](https://github.com/uukuguy/capstone/pull/725) 合入 `dev` `5511bff40b6dccc1d9ca24a553a678e26aa7a77f`。受检 `2f0546254`（macOS `failure-delivery` 门禁 4m39s 通过，本机 Python 459/Node 20/Vitest 57/CI 路由 150 全通）。`local-dev`（`:5174`）已规范重建，`dky3-dev`（`:5176`）通过 `linux/amd64` 隔离预检并滚动更新至 `5511bff40`，`Qwen4-35B-A3B` 真实模型冒烟（`thr_2c1a38aa8d12e14ee01c`）及制品哈希回读通过，PG 保留 78 会话/122 次执行。`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）维持 `77becf9d2` 未动，回退备份保留于 `runtime.env.bak-before-5511bff40`。[交接](RESUME-NEXT-SESSION.md)。
 
 2026-12-15 E1 按需历史部署验收完成。`local-dev` 与内网 `dky3-dev`、`dky3-canary`、`dky3-stable` 均运行 `77becf9d2`。研发真实任务及制品回读通过。共享泳道静置各读取一页，向上滚动恢复相同的 12 条消息。四个入口版本与就绪复核通过。共享存储保留 12 个工作空间和 89 个会话。[内网部署复核](../reviews/2026-12-15-full-history-opening.md#内网部署复核)。
@@ -1428,7 +1430,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #721 与 #722 完成按需历史，四个入口已部署并验证。[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核) | 按统一清单保留其余工作包 |
+| dev | 执行连续性、可复核结果与通用契约 | #725（`5511bff40`）已部署 `local-dev` 与 `dky3-dev`，#727（`a7c449a45`）合入内网增量构建与轻量 CI 瘦身。[交接](RESUME-NEXT-SESSION.md) | 按统一清单保留其余工作包 |
 
 ## 功能包前沿
 
@@ -1540,6 +1542,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| intranet-incremental-build-ci-slim | PR #727 合入内网离线增量构建器与轻量 CI 门禁瘦身；无运行代码变更，四环境部署不变 |
 | provider-stream-abort-recovery | PR #725 合入提供方流中断诊断、SSE 重试与脱敏回执；local-dev 与 dky3-dev 部署验证通过 |
 | lazy-conversation-history | PR #721/#722 合入 E1 按需历史；dky3-canary 与 dky3-stable 当前保留部署来源 |
 | capstone-artifacts-m3-20261214 | PR #700 合入 capstone-artifacts M3 权威只读注入、Sources 过期提醒与 GB 级有界切片 |
@@ -1571,6 +1574,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| intranet-incremental-build-ci-slim | a7c449a45 | main | 内网增量构建器与轻量 CI 门禁瘦身 | macOS intranet-deploy 门禁 1m49s 通过；仅部署脚本与 CI，运行部署不变 | 新增 deploy/intranet/incremental_build.py 离线源码增量构建（125.33s 实测），优化 verify.yml npm 缓存、治理门禁解耦、failure-delivery 瘦身并新增 intranet-deploy 门禁。[PR #727](https://github.com/uukuguy/capstone/pull/727) | shared-agent |
 | provider-stream-abort-recovery | 5511bff40 | main | 提供方流中断自动重试与失败诊断 | macOS failure-delivery 门禁及 local-dev、dky3-dev 部署验证通过 | 中继检测非标准 finish_reason（如 abort）、SSE error 帧与零输出流，SDK 自动重试并持久化脱敏诊断到失败回执与前端。[PR #725](https://github.com/uukuguy/capstone/pull/725) | shared-agent |
 | lazy-conversation-history | 77becf9d2 | main | 多轮会话按需加载 | macOS 门禁通过；dky3-canary 与 dky3-stable 保留部署源 | 首屏只读最近页，向上滚动续页，所选执行明细独立读取。[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核) | shared-agent |
 | progressive-history-reading | 5b4938603 | main | 多轮会话渐进阅读与主动定位 | macOS 门禁通过，历史部署 | 分批显示历史，所选原指令直接读取。[实测](../reviews/2026-12-15-full-history-opening.md) | shared-agent |
@@ -1959,6 +1963,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| intranet-incremental-build-ci-slim | 工程提速关键合入 | dev | 新增内网离线源码增量构建器（125.33s），取消多 GB 整包搬运；瘦身轻量 CI 门禁并增加 npm 缓存与治理测试解耦 | PR #727 合入 a7c449a45，macOS intranet-deploy 1m49s 通过；运行部署维持原版本。 |
 | provider-stream-abort-recovery | local-dev 与 dky3-dev 部署来源 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；local-dev 与 dky3-dev 实测通过；canary/stable 留守 77becf9d2。 |
 | lazy-conversation-history | dky3-canary 与 dky3-stable 保留部署来源 | dev | 首屏读一页，向上滚动续读；选择指令时独立读取执行明细 | PR #721、#722 合入。canary/stable 保留 77becf9d2 就绪。 |
 | progressive-history-reading | 历史部署 | dev | 会话边读边显示；主动选择按 Attempt 优先定位 | PR #719 合入 5b4938603。macOS 定向门禁通过，5174 实页复验通过。 |
@@ -2332,6 +2337,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 727 | 内网增量构建器与轻量 CI 瘦身 | feat/fast-intranet-build-and-ci-slim | dev | MERGED | 受检 c2aef6d46，合入 a7c449a45，macOS intranet-deploy 1 分 49 秒通过；192.168.72.66 端到端增量构建 125.33 秒实测通过。 |
+| 726 | 提供方流中断部署回执 | docs/model-stream-abort-rollout-20261217 | dev | MERGED | 合入 ef6b17d4f，记录 PR #725 本机与 dky3-dev 部署冒烟回执。 |
 | 725 | 提供方流中断自动重试与失败诊断 | fix/model-stream-abort-recovery-20261217 | dev | MERGED | 受检 2f0546254，合入 5511bff40b6dccc1d9ca24a553a678e26aa7a77f，macOS failure-delivery 4 分 39 秒通过。 |
 | 724 | E1 按需历史内网部署记录 | docs/lazy-history-intranet-rollout | dev | MERGED | 合入 c90a898cb，记录 77becf9d2 本机与 dky3 三泳道上线回执。 |
 | 723 | E1 按需历史验证记录 | docs/lazy-history-delivery | dev | MERGED | 合入 981f28d3，记录按需历史与本机实页验证。 |
@@ -2727,7 +2734,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| docs/dky3-on-demand-history-rollout | Capstone 部署回执，目标 dev | 四个入口及稳定样本已验收，记录实际镜像、存储和回退身份 | 文档门禁通过后合入并关闭 | shared-agent |
+| feat/fast-intranet-build-and-ci-slim | 部署工具与 CI 瘦身，已合入 dev 并关闭 | PR #727 合入 `a7c449a45`，受检 `c2aef6d46`（macOS `intranet-deploy` 1m49s 通过）。 | 按需使用 `incremental_build.py` 推进内网增量发布 | shared-agent |
+| docs/model-stream-abort-rollout-20261217 | Capstone 部署回执，已合入 dev 并关闭 | PR #726 合入 `ef6b17d4f`，记录 PR #725 本机与 `dky3-dev` 验证。 | 无剩余动作 | shared-agent |
+| fix/model-stream-abort-recovery-20261217 | Capstone Agent 与 App，已合入 dev 并关闭 | PR #725 合入 `5511bff40`，受检 `2f0546254`（macOS `failure-delivery` 4m39s 通过）。 | `dky3-canary` 与 `dky3-stable` 留守 `77becf9d2` 待推进 | shared-agent |
+| docs/dky3-on-demand-history-rollout | Capstone 部署回执，已合入 dev 并关闭 | PR #724 合入 `c90a898cb`，记录 `77becf9d2` 四个入口与稳定样本验收。 | 无剩余动作 | shared-agent |
 | fix/read-past-attachment-pages | Capstone App，已合入 dev 并关闭 | PR #722 合入 `77becf9d2`。读取附件页和执行明细期间保持消息顺序 | 运行证据见实测 | shared-agent |
 | fix/lazy-conversation-history | Capstone App 与 Thread API，已合入 dev 并关闭 | PR #721 合入 `98767aa88`。旧接口浏览器复验及新接口定向测试通过 | 按需读取范围见实测 | shared-agent |
 | fix/progressive-history-reading | capstone-app，已合入 dev 并关闭 | PR #719 合入 `5b4938603`。受控慢页、主动定位与顺序检查通过 | 保留当前原始事件分页合同 | shared-agent |
