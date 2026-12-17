@@ -1863,7 +1863,12 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     admittedSystemSources=files.map(file=>({id:file.path,name:file.path,content:file.content}));
     return {agentsFiles:files};
   };
-  const turnScopeGuidance = 'Use the current instruction and accepted Thread context to determine what the user needs this turn. '+
+  const turnScopeGuidance = (config.dataGateway?
+    'When using business data, preserve the user’s complete qualifiers for each operand. Resolve stated components together, without adding the derived quantity or shortening definitions. '+
+    'Use selected declarations from the same snapshot and object type. If ambiguous, read the saved choices or follow the admitted batch metadata action once before broader searches. Explain which declarations you reused or verified. '+
+    'Match those exact declarations to the requested object in the data source. A directory does not verify values. Check required inputs on one representative per shared physical partition. '+
+    'After an explicit missing partition, stop all probes of that partition, including alternative tools, slices, narrower windows and control dates. Verify remaining mapping gaps separately. Continue only for a specific unresolved input or a known independent authorized source. Report the source, missing inputs and uncomputable outputs. ':
+    '')+'Use the current instruction and accepted Thread context to determine what the user needs this turn. '+
     'For a feasibility or options question, reuse applicable admitted findings and obtain only the missing evidence that could change the decision. '+
     'When the user limits the turn to comparing options from the catalog and contract, use only the relevant catalog entries and contract sections. Stop after reading a contract that answers the question. Leave sample queries, execution of saved definitions, draft preparation, source coverage checks and saving for an instruction that requests those actions. '+
     'A continuation in a tool guide or receipt describes an available action. Follow it only when it serves the current instruction. If the contract leaves an execution detail unresolved, state what remains unverified. '+

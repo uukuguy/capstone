@@ -182,7 +182,11 @@ function rememberMappings(gateway,source){
 const mappingIdentity=value=>JSON.stringify(value,(_,v)=>
   v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 function partitionScope(gateway,args){
-  const {start_time,end_time,...selectors}=args??{};
+  const {start_year,end_year,...rest}=args??{};
+  const annual=Number.isInteger(start_year)&&Number.isInteger(end_year)&&start_year<=end_year;
+  if(!annual&&(start_year!==undefined||end_year!==undefined))return;
+  const {start_time=annual?start_year+'-01-01T00:00:00Z':undefined,
+    end_time=annual?end_year+'-12-31T23:59:59.999Z':undefined,...selectors}=rest;
   if(typeof start_time!=='string'||typeof end_time!=='string'||!Object.keys(selectors).length)return;
   const start=Date.parse(start_time),end=Date.parse(end_time);
   if(!(start<end))return;
@@ -201,12 +205,14 @@ function rememberPartitions(gateway,name,args,source,ref){
   const scope=partitionScope(gateway,args);
   const revision=data?.source_revision??p?.source_revision??p?.metadata_snapshot;
   if(!p?.source_instance||!revision||!['ok','partial','unavailable'].includes(source.status))return;
+  if(scope&&scope.sourceRevision!==revision)return;
   const history=partitionHistory.get(gateway)??[];
   partitionHistory.set(gateway,history);
   // New evidence for a source supersedes all its previous revisions.
   const version=JSON.stringify([revision,p.metadata_snapshot,p.binding,p.origin]);
   const current=history.filter(h=>h.grant===gateway.grant&&h.revision===gateway.catalog.revision&&
-    (h.instance!==p.source_instance||h.version===version&&!(scope?.key===h.key&&source.status==='ok')));
+    (h.instance!==p.source_instance||h.version===version&&!(scope?.key===h.key&&source.status==='ok'&&
+      scope.end>h.start&&scope.start<h.end)));
   partitionHistory.set(gateway,current);
   if(!Array.isArray(source.gaps))return;
   const tables=source.gaps.flatMap(g=>g?.reason==='missing_annual_partition'&&Array.isArray(g.scope?.missing_tables)
@@ -214,7 +220,7 @@ function rememberPartitions(gateway,name,args,source,ref){
   if(!tables.length)return;
   const evidence={observation_ref:ref,source_instance:p.source_instance,source_revision:revision,
     missing_tables:[...new Set(tables)].slice(0,16),window:[args?.start_time,args?.end_time]};
-  if(!scope||scope.sourceRevision!==revision||evidence.missing_tables.length!==1||
+  if(!scope||evidence.missing_tables.length!==1||
     !reusableGatewayRead(gateway.catalog.tools[name],args))return evidence;
   current.push({...scope,name,instance:p.source_instance,version,evidence});
   if(current.length>64)current.shift();
@@ -262,9 +268,21 @@ function decisionContext(config,name,args,source,ref){
     if(actions.length)context.optional_actions=actions;
   }
   rememberMappings(gateway,source);
+  // Batch wrappers keep the actual source and missing tables on the child.
+  // Never attribute one child's gap to siblings or to the entire batch.
   const missing=rememberPartitions(gateway,name,args,source,ref);
-  if(missing){
+  const children=[];
+  if(Array.isArray(data)){
+    for(let i=0;i<data.length&&children.length<4;i++){
+      const child=data[i]?.result;
+      if(!Array.isArray(child?.gaps)||!child.gaps.some(g=>g?.reason==='missing_annual_partition'))continue;
+      const evidence=rememberPartitions(gateway,name,data.length===1?args:undefined,child,ref);
+      if(evidence)children.push('/data/'+i+'/result/gaps');
+    }
+  }
+  if(missing||children.length){
     context.partition_gap_ref=ref;
+    context.gap_pointers=missing?['/gaps',...children]:children;
     context.stop_rule='Confirmed physical partition missing. Stop reads, shorter windows, alternative interfaces and repeated searches on that same partition for affected years. Reuse across mappings only with shared physical partition evidence. Check unresolved mappings separately. Continue only for a distinct unanswered question or an independently supported authorized source. Explain gaps without replacing inputs or inventing values.';
   }
   return context;
@@ -332,13 +350,15 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const saved=savedToolObservation(result);
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
-      const observation=saved&&{...saved,receipt,observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
+      const decision=saved&&value.is_error!==true?decisionContext(config,name,args,source,callId):{};
+      const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
+        observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};
       ledger.record(name,callId,observation);
       if(typeof config.researchTaskId==='string')ledger.record(name,'native-observation:'+config.researchTaskId+':'+createHash('sha256').update(callId).digest('hex'),observation);
       if(saved)result.content=[...result.content,{type:'text',text:JSON.stringify({observation_ref:callId,
         ...(receipt.reused_from?{reused:true,original_observation_ref:receipt.reused_from,observed_at:receipt.observed_at}:{}),
-        ...(value.is_error===true?{}:decisionContext(config,name,args,source,callId)),
+        ...decision,
         base_pointer:'',instruction:'Task-issued observation reference. Pass observation_ref to agent_observation_read, or use composition tools.read/tools.inspect at the root. Reuse this result; no source call is needed.'})}];
       return result;
     }
