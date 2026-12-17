@@ -2668,3 +2668,7 @@ check passed. No CI, integration or remote deployment performed.
 - 02:00 Live snapshot f6063e966615 replay preserved all three declarations, unmet object checks and action pointer in 5533 characters.
 - 02:06 [066590645] Three fresh sessions refused unsupported peaks. One omitted mapping verification and one repeated incomplete references.
 - 02:08 PR #737 CI reported 143 type errors in unchanged artifacts_http.py, artifacts_store.py and host_api.py. PR #736 CI cancelled.
+- 02:10 [d3024b099] PR #738 merged [4baef85a9]. Closed source branch after tree comparison. Node passed 127 tests in 5.00s.
+- 02:10 [4baef85a9] Rebuilt local-dev. App clean, API ready, workers share image 8bbcda034d77. Scoped cache cleanup finished.
+- 02:13 [4baef85a9] Three fresh sessions took 43.47/53.18/66.85s and 13/16/13 requests. No repeated reads of the missing partition.
+- 02:13 Graph passed 1440/1280/390 source, attachment, crossing and overlap checks. make doctor passed.

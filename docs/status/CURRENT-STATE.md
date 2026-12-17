@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Latest completed delivery: [On-demand conversation history and scrolling](../reviews/2026-12-15-full-history-opening.md) (`77becf9d2`) in E1, provider SSE stream-abort retry and sanitized failure diagnostics (`PR #725`, `5511bff40`), and the intranet incremental builder / slimmed CI gates (`PR #727`, `a7c449a45`). The [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md) tracks the acceptance scope of all three workstreams.
+- Active work package: `shared-agent` — gateway observation reuse and coverage checks. See the [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md).
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture

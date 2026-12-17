@@ -16,6 +16,7 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 | [JOURNAL.md](JOURNAL.md) | 🟢 active | Append-only durable event log (`2026-11` onward; earlier months archived). |
 | [INDEX.md](INDEX.md) | 🟢 active | This discovery hub. |
 | [VERSION-CONTROL.md](VERSION-CONTROL.md) | 🟢 active | Canonical branch, PR, and deployment register. |
+| [2026-12-18-gateway-observations.md](../reviews/2026-12-18-gateway-observations.md) | 🟢 active | 本机网关回执与自主会话验收。 |
 | [PROJECT-OVERVIEW.html](PROJECT-OVERVIEW.html) | 🟢 active | Generated visual overview snapshot (`tools/render_project_overview.py`). |
 | [DECISIONS.md](DECISIONS.md) | 🟢 active | Architectural decisions and rationale. |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | 🟢 active | Known runtime, coverage, and acceptance gaps. |

@@ -1,3 +1,5 @@
+2026-12-18 网关业务声明、行动建议和同源分区缺口处理经 PR #736–#738 合入 `dev`。`local-dev` 已重建为 `4baef85a9`。本机 Node 127 项、Python 100 项通过。#737 远端类型检查失败，未做远端发布。见[自主会话验收与限制](../reviews/2026-12-18-gateway-observations.md)。
+
 2026-12-17 预览重数组折叠、`agent_tools_execute` 顶层未知键显式报错与 `thin-context` 路由补齐经 [PR #733](https://github.com/uukuguy/capstone/pull/733) 合入 `dev` `8f92fde334eae53878a60d4c2ce02d764eb4a202`（本机 Node 91/91、Python `test_general_pi_server.py` 179/32 跳过、`test_ci_scope.py` 152 全通；先前 [PR #732](https://github.com/uukuguy/capstone/pull/732) `3ca96881e` 完成 `169ab34a9` 台账与总览收尾）。按用户选择方案 2 移除 GitHub `dev` 阻塞式 `required_status_checks`（保留 PR、禁强推与禁删保护，`main` 发版双平台 CI 不变）。`local-dev`（`:5174`）已重建并验证就绪（共享后端 `eb2c5ccc342f`，`general-pi` `ac4a7a4a8f09`，`dirty: false`）；`dky3-dev`（`:5176`）通过 `deploy/intranet/incremental_build.py`（`88.58s`，隔离预检通过）滚动上线至 `8f92fde33`（后端 `84384d2e97f0`、`native` `7f73baba56ce`、`app` `d4731e65f6d0`），`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`，制品 sha256 `bd3cba68...`）与 PG（83 会话 / 127 次执行）及四端巡检通过，`dky3-canary`/`dky3-stable` 维持 `77becf9d2`，回退备份保留于 `runtime.env.bak-before-8f92fde33`；同步沉淀 `data-gateway` 第 2 轮联调[交接单](../handoffs/2026-12-17-data-gateway-round2-feedback.md)。[交接](RESUME-NEXT-SESSION.md)。
 
 2026-12-17 网关执行链中立调优（[PR #730](https://github.com/uukuguy/capstone/pull/730)，`169ab34a95a9adaa8cdd80e8a4e7e34ed45329e4`，macOS `thin-context` 门禁 6m24s 通过；Node 89/89、Pytest 263/32 跳过）与轻量 CI 门禁 `make setup`/`install-pi`/`doctor` 进一步瘦身（[PR #731](https://github.com/uukuguy/capstone/pull/731)，`58e6b9317`，macOS `governance` 门禁 34s 通过）已合入 `dev`。`local-dev`（`:5174`）已从 `169ab34a9` 规范重建并验证就绪（共享后端镜像 `604fbff4480a`，`general-pi` `e57de1f56794`，`dirty: false`）；`dky3-dev`（`:5176`）使用 `deploy/intranet/incremental_build.py` 完成 `89.76s` 离线增量构建与隔离预检并滚动上线至 `169ab34a9`（后端 `15a438cbc9d7`、`native` `84909fdb6886`、`app` `4c4429d4b97b`），`Qwen4-35B-A3B` 真实冒烟（`thr_7a15dc1840d21cb3d8fb`，制品 sha256 `bd3cba68...`）与 PG 保留（80 会话 / 124 次执行）通过；`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）维持 `77becf9d2` 未动，回退备份保留于 `runtime.env.bak-before-169ab34a9`。[交接](RESUME-NEXT-SESSION.md)。
@@ -1434,7 +1436,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #733（`8f92fde33`）已部署 `local-dev` 与 `dky3-dev`；已按方案 2 放开 GitHub `dev` 阻塞门禁改走本机聚焦复核。[交接](RESUME-NEXT-SESSION.md) | 等待 `data-gateway` 按交接单第 2 轮优化后复测 |[handoffs](../handoffs/2026-12-17-data-gateway-round2-feedback.md) |
+| dev | 企业执行与网关回执 | #736–#738 已合入。研发环境与远端分开记录。 | 跟踪自主会话中的重复探测与口径核实 | [回归](../reviews/2026-12-18-gateway-observations.md) |
 
 ## 功能包前沿
 
@@ -1546,6 +1548,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| gateway-observations-1218 | PR #736–#738 业务声明、行动指针与分区缺口。local-dev 独立验收。 |
 | preview-compact-compose-20261217 | PR #733 合入大预览重数组折叠、`agent_tools_execute` 顶层键报错提示与 `thin-context` 路由；`local-dev` 与 `dky3-dev` 部署验证通过 |
 | gateway-execution-tuning-20261217 | PR #730 合入网关执行链中立调优（终态 `succeeded` 即停、大观测摘要优先键、显式冲突叫停与禁 `wait=0` 空轮询）；历史部署已演进至 `8f92fde33` |
 | intranet-incremental-build-ci-slim | PR #727 合入内网离线增量构建器与轻量 CI 门禁瘦身；无运行代码变更，四环境部署不变 |
@@ -1580,6 +1583,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| gateway-observations-1218 | 4baef85a9 | main | 网关声明与同源缺口 | 本机 Node 127 项、Python 100 项通过 | 压缩后保留目标与指标对应关系，按回执指针核对行动，并传递组合调用的分区缺口。[联调](../reviews/2026-12-18-gateway-observations.md) | shared-agent |
 | preview-compact-compose-20261217 | 8f92fde33 | main | 预览重数组折叠与组合参数纠错 | 本地 Node 91/Pytest 179/ci_scope 152 全通；local-dev 与 dky3-dev 增量上线（88.58s）验证通过 | `boundToolResult` 起始深度提至 7 并折叠 `points`/`windows`/`rows` 等重数组，保留 `by_data_source[*].aggregates`；`agent_tools_execute` 明确报出多余顶层键与合法写法，并沉淀 `data-gateway` 第 2 轮交接单。[PR #733](https://github.com/uukuguy/capstone/pull/733) | shared-agent |
 | gateway-execution-tuning-20261217 | 169ab34a9 | main | 网关执行链中立调优 | macOS thin-context 门禁 6m24s 通过；曾上线 local-dev 与 dky3-dev，已演进至 8f92fde33 | `awaitJob`/历史续行遇 `state=succeeded` 即停；大观测裁剪优先保留 `hourly_summary`/`aggregates`/`next_actions` 等摘要键；引导区分 `next_actions: []` 叫停与禁 `wait=0` 空轮询。[PR #730](https://github.com/uukuguy/capstone/pull/730) | shared-agent |
 | intranet-incremental-build-ci-slim | a7c449a45 | main | 内网增量构建器与轻量 CI 门禁瘦身 | macOS intranet-deploy 门禁 1m49s 通过；仅部署脚本与 CI，运行部署不变 | 新增 deploy/intranet/incremental_build.py 离线源码增量构建（125.33s 实测），优化 verify.yml npm 缓存、治理门禁解耦、failure-delivery 瘦身并新增 intranet-deploy 门禁。[PR #727](https://github.com/uukuguy/capstone/pull/727) | shared-agent |
@@ -1971,7 +1975,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| preview-compact-compose-20261217 | local-dev 与 dky3-dev 部署来源 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
+| gateway-observations-1218 | local-dev 部署来源 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
+| preview-compact-compose-20261217 | dky3-dev 部署来源 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
 | gateway-execution-tuning-20261217 | 历史部署 | dev | 终态 `succeeded` 即停与大观测优先保留摘要键；引导显式叫停、批量并行与禁 `wait=0` 空轮询 | PR #730 合入 169ab34a9；曾验证并上线 local-dev 与 dky3-dev（已演进至 8f92fde33）。 |
 | intranet-incremental-build-ci-slim | 工程提速关键合入 | dev | 新增内网离线源码增量构建器（125.33s），取消多 GB 整包搬运；瘦身轻量 CI 门禁并增加 npm 缓存与治理测试解耦 | PR #727 合入 a7c449a45，macOS intranet-deploy 1m49s 通过；运行部署维持原版本。 |
 | provider-stream-abort-recovery | 历史部署 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；曾验证并上线 local-dev 与 dky3-dev（已演进至 169ab34a9）。 |
@@ -2347,6 +2352,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 738 | 引用预检与预览 | fix/gateway-reference-preflight | dev | MERGED | `4baef85a9`，Node 127 项通过。 |
+| 737 | 组合回执缺口与口径 | fix/gateway-decision-context | dev | MERGED | `066590645`，Node 126 项通过。远端类型检查在未改动的 Python 文件中失败。 |
+| 736 | 业务声明与分区复用 | fix/atlas-observations | dev | MERGED | `fecc81939`，Node 110 项、Python 100 项通过。 |
 | 733 | 预览重数组折叠与组合参数纠错 | perf/preview-compact-and-compose-validation | dev | MERGED | 合入 `8f92fde33`，Node 91/91、Pytest 179/32 跳过、`test_ci_scope.py` 152 全通；按方案 2 解除 GitHub `dev` 阻塞检查后合入。 |
 | 732 | 169ab34a9 部署回执与控制收尾 | docs/record-169ab34a9-rollout-20261217 | dev | MERGED | 合入 `3ca96881e`，macOS `docs` 39 秒通过。 |
 | 731 | 轻量 CI 门禁跳过冗余 setup/install-pi/doctor | perf/slim-verify-setup-exclusions-20261217 | dev | MERGED | 合入 `58e6b9317`，本地治理测试 222 通过 / 1 跳过，macOS `governance` 34 秒通过。 |
@@ -2750,6 +2758,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
+| fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
+| fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
+| docs/atlas-regression | shared-agent → dev | 本机三轮回归、控制图与验收边界。 | 合入后核对 dev 图并关闭 | shared-agent |
 | perf/preview-compact-and-compose-validation | 预览与组合修复，已合入 dev 并关闭 | PR #733 合入 `8f92fde33`（Node 91/91、Pytest 179/32 跳过、`test_ci_scope.py` 152 全通），`local-dev` 与 `dky3-dev` 部署及冒烟通过。 | 等待 `data-gateway` 侧同步收敛只读注解与试查载荷后复测 | shared-agent |
 | docs/record-169ab34a9-rollout-20261217 | 部署记录，已合入 dev 并关闭 | PR #732 合入 `3ca96881e`（macOS `docs` 39s 通过）。 | 无剩余动作 | shared-agent |
 | perf/slim-verify-setup-exclusions-20261217 | CI 门禁治理，已合入 dev 并关闭 | PR #731 合入 `58e6b9317`，轻量门禁跳过冗余 `make setup`/`install-pi`/`doctor`（macOS `governance` 34s 通过）。 | 无剩余动作 | shared-agent |
@@ -2993,7 +3005,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `8f92fde33` | API 与三个 Worker 同镜像 `eb2c5ccc342f`，`general-pi` 为 `ac4a7a4a8f09`。就绪、版本、build 身份与 dirty=false 通过。 | App http://127.0.0.1:5174/。[交接](RESUME-NEXT-SESSION.md)。 |
+| local-dev | App、API、Worker 与执行器 `4baef85a9` | API 与三个 Worker 同镜像 `8bbcda034d77`，`general-pi` 为 `0ba213c54806`。就绪与 App 身份通过，dirty=false。 | App http://127.0.0.1:5174/。[联调](../reviews/2026-12-18-gateway-observations.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
