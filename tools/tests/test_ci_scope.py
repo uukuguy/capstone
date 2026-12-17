@@ -944,6 +944,7 @@ def test_aligned_work_mode_gate_routes_cleanly_and_fails_closed():
 
 
 def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
+    from pathlib import Path
     from tools.ci_scope import FAILURE_DELIVERY_FILES, classify as classify_changes
 
     paths = sorted(FAILURE_DELIVERY_FILES)
@@ -952,6 +953,22 @@ def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
     assert classify_changes(paths, release=True) == 'release'
     assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'failure-delivery'
     assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/domain_tool_grant.py']) != 'failure-delivery'
+
+    workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/verify.yml').read_text()
+    failure_section = workflow.split('- name: Verify concise failure delivery', 1)[1].split('- name: Verify external platform capabilities', 1)[0]
+    assert 'make install-pi' not in failure_section
+
+
+def test_intranet_deploy_gate_routes_cleanly_and_fails_closed():
+    from tools.ci_scope import INTRANET_DEPLOY_FILES, classify as classify_changes
+
+    paths = sorted(INTRANET_DEPLOY_FILES)
+    assert classify_changes(paths) == 'intranet-deploy'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths, release=True) == 'release'
+    assert classify_changes(['deploy/intranet/README.md']) == 'docs'
+    assert classify_changes(['tools/ci_scope.py', '.github/workflows/verify.yml']) != 'intranet-deploy'
+    assert classify_changes([*paths, 'packages/capstone-agent/src/capstone_agent/host_api.py']) != 'intranet-deploy'
 
 
 def test_external_platform_gate_routes_cleanly_and_fails_closed():

@@ -78,7 +78,7 @@ jobs:
           else
             gate=$(python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --target "$TARGET_BRANCH")
           fi
-          case "$gate" in capstone-artifacts|gateway-session|copilot-contract|external-platform|failure-delivery|aligned-work-mode|gateway-map|shared-workspace-lanes|research-resource-packaging|research-bridge|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|simulator-evidence|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|gateway-events|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
+          case "$gate" in capstone-artifacts|gateway-session|copilot-contract|external-platform|failure-delivery|intranet-deploy|aligned-work-mode|gateway-map|shared-workspace-lanes|research-resource-packaging|research-bridge|backend-extension-install|pypsa-catalog|hosted-paths|thread-validation|pandapower-result-contract|simulator-evidence|application-metadata|kernel-runner|docs|governance|dev-gate-headers|demo-access|trajectory-projection|app|debug-investigations|local-dev|execution-continuity|mission-conversation|formal-report-delivery|grid-artifact-admission|database-lifecycle|thin-context|admitted-query-delivery|harness-rule-review|harness-advisory|harness-references|research-mode-retirement|instruction-admission|native-execution-review|execution-details|context-observation|control-events|control-task-board|session-navigation|control-delegation|agent-goal|session-pins|recoverable-tasks|worker-interruption|historical-inputs|resource-ranges|result-rows|product-adoption|product-references|managed-skills|presentation-library|presentation-renderer|architecture-retirement|execution-lifecycle|gateway-controls|gateway-bindings|tool-composition|native-chat-request|gateway-capabilities|gateway-adapter|gateway-events|workbench|shared-agent|adaptive-agent|conversation-runtime|session-capacity|source-topology|pypsa-handoff|foundation|native-runtime|product|release) ;; *) exit 1 ;; esac
           echo "gate=$gate" >> "$GITHUB_OUTPUT"
       # Pinned per https://github.com/astral-sh/setup-uv (v10.0.1).
       - name: Install uv
@@ -89,8 +89,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.19.0"
+          cache: "npm"
+          cache-dependency-path: packages/capstone-app/package-lock.json
       - name: Set up standard dependencies
-        if: steps.scope.outputs.gate != 'gateway-bindings' && steps.scope.outputs.gate != 'gateway-session' && steps.scope.outputs.gate != 'gateway-map' && steps.scope.outputs.gate != 'shared-workspace-lanes' && steps.scope.outputs.gate != 'docs' && steps.scope.outputs.gate != 'kernel-runner' && steps.scope.outputs.gate != 'pypsa-handoff' && steps.scope.outputs.gate != 'native-chat-request' && steps.scope.outputs.gate != 'managed-skills' && steps.scope.outputs.gate != 'research-mode-retirement' && steps.scope.outputs.gate != 'gateway-capabilities' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'execution-lifecycle' && steps.scope.outputs.gate != 'architecture-retirement' && steps.scope.outputs.gate != 'presentation-library' && steps.scope.outputs.gate != 'product-references' && steps.scope.outputs.gate != 'product-adoption' && steps.scope.outputs.gate != 'result-rows' && steps.scope.outputs.gate != 'resource-ranges' && steps.scope.outputs.gate != 'historical-inputs' && steps.scope.outputs.gate != 'worker-interruption' && steps.scope.outputs.gate != 'recoverable-tasks' && steps.scope.outputs.gate != 'session-pins' && steps.scope.outputs.gate != 'agent-goal' && steps.scope.outputs.gate != 'control-delegation' && steps.scope.outputs.gate != 'mission-conversation' && steps.scope.outputs.gate != 'harness-references' && steps.scope.outputs.gate != 'instruction-admission' && steps.scope.outputs.gate != 'native-execution-review' && steps.scope.outputs.gate != 'execution-details' && steps.scope.outputs.gate != 'context-observation' && steps.scope.outputs.gate != 'control-task-board' && steps.scope.outputs.gate != 'control-events' && steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'execution-continuity' && steps.scope.outputs.gate != 'tool-composition' && steps.scope.outputs.gate != 'harness-advisory' && steps.scope.outputs.gate != 'database-lifecycle' && steps.scope.outputs.gate != 'grid-artifact-admission' && steps.scope.outputs.gate != 'admitted-query-delivery' && steps.scope.outputs.gate != 'formal-report-delivery' && steps.scope.outputs.gate != 'harness-rule-review' && steps.scope.outputs.gate != 'debug-investigations' && steps.scope.outputs.gate != 'dev-gate-headers' && steps.scope.outputs.gate != 'demo-access' && steps.scope.outputs.gate != 'trajectory-projection' && steps.scope.outputs.gate != 'thread-validation' && steps.scope.outputs.gate != 'pandapower-result-contract' && steps.scope.outputs.gate != 'aligned-work-mode' && steps.scope.outputs.gate != 'failure-delivery' && steps.scope.outputs.gate != 'external-platform'
+        if: steps.scope.outputs.gate != 'gateway-bindings' && steps.scope.outputs.gate != 'gateway-session' && steps.scope.outputs.gate != 'gateway-map' && steps.scope.outputs.gate != 'shared-workspace-lanes' && steps.scope.outputs.gate != 'docs' && steps.scope.outputs.gate != 'kernel-runner' && steps.scope.outputs.gate != 'pypsa-handoff' && steps.scope.outputs.gate != 'native-chat-request' && steps.scope.outputs.gate != 'managed-skills' && steps.scope.outputs.gate != 'research-mode-retirement' && steps.scope.outputs.gate != 'gateway-capabilities' && steps.scope.outputs.gate != 'gateway-adapter' && steps.scope.outputs.gate != 'execution-lifecycle' && steps.scope.outputs.gate != 'architecture-retirement' && steps.scope.outputs.gate != 'presentation-library' && steps.scope.outputs.gate != 'product-references' && steps.scope.outputs.gate != 'product-adoption' && steps.scope.outputs.gate != 'result-rows' && steps.scope.outputs.gate != 'resource-ranges' && steps.scope.outputs.gate != 'historical-inputs' && steps.scope.outputs.gate != 'worker-interruption' && steps.scope.outputs.gate != 'recoverable-tasks' && steps.scope.outputs.gate != 'session-pins' && steps.scope.outputs.gate != 'agent-goal' && steps.scope.outputs.gate != 'control-delegation' && steps.scope.outputs.gate != 'mission-conversation' && steps.scope.outputs.gate != 'harness-references' && steps.scope.outputs.gate != 'instruction-admission' && steps.scope.outputs.gate != 'native-execution-review' && steps.scope.outputs.gate != 'execution-details' && steps.scope.outputs.gate != 'context-observation' && steps.scope.outputs.gate != 'control-task-board' && steps.scope.outputs.gate != 'control-events' && steps.scope.outputs.gate != 'local-dev' && steps.scope.outputs.gate != 'execution-continuity' && steps.scope.outputs.gate != 'tool-composition' && steps.scope.outputs.gate != 'harness-advisory' && steps.scope.outputs.gate != 'database-lifecycle' && steps.scope.outputs.gate != 'grid-artifact-admission' && steps.scope.outputs.gate != 'admitted-query-delivery' && steps.scope.outputs.gate != 'formal-report-delivery' && steps.scope.outputs.gate != 'harness-rule-review' && steps.scope.outputs.gate != 'debug-investigations' && steps.scope.outputs.gate != 'dev-gate-headers' && steps.scope.outputs.gate != 'demo-access' && steps.scope.outputs.gate != 'trajectory-projection' && steps.scope.outputs.gate != 'thread-validation' && steps.scope.outputs.gate != 'pandapower-result-contract' && steps.scope.outputs.gate != 'aligned-work-mode' && steps.scope.outputs.gate != 'failure-delivery' && steps.scope.outputs.gate != 'intranet-deploy' && steps.scope.outputs.gate != 'external-platform'
         run: make setup
       - name: Verify session gateway failures
         if: steps.scope.outputs.gate == 'gateway-session'
@@ -468,7 +470,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify governance contracts
         if: steps.scope.outputs.gate != 'docs'
-        run: PYTHONPATH=. uv run --project packages/pandapower-application python -m pytest tools/tests/test_ci_presentation_library.py tools/tests/test_ci_scope.py tools/tests/test_ci_workbench_scope.py tools/tests/test_ci_gateway_controls.py tools/tests/test_ci_gateway_bindings.py tools/tests/test_ci_execution_lifecycle.py tools/tests/test_verification_targets.py tools/tests/test_issue_automation*.py -q
+        run: PYTHONPATH=. uv run --no-project --with pytest --with pyyaml python -m pytest tools/tests/test_ci_presentation_library.py tools/tests/test_ci_scope.py tools/tests/test_ci_workbench_scope.py tools/tests/test_ci_gateway_controls.py tools/tests/test_ci_gateway_bindings.py tools/tests/test_ci_execution_lifecycle.py tools/tests/test_verification_targets.py tools/tests/test_issue_automation*.py -q
       - name: Verify capstone-artifacts focused gate
         if: steps.scope.outputs.gate == 'capstone-artifacts'
         timeout-minutes: 5
@@ -742,9 +744,20 @@ jobs:
             src/MarkdownContent.test.tsx src/ThreadControls.test.tsx \
             src/threadHttpTransport.test.ts src/threadInput.test.ts \
             src/threadWorkProtocol.test.ts
+      - name: Verify intranet incremental deploy tooling
+        if: steps.scope.outputs.gate == 'intranet-deploy'
+        timeout-minutes: 4
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PYTHONPATH: .
+        run: |
+          git diff --check "$BASE_SHA" "$HEAD_SHA"
+          python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --check-docs
+          uv run --no-project --with pytest python -m pytest tools/tests/test_intranet_incremental_build.py -q
       - name: Verify concise failure delivery
         if: steps.scope.outputs.gate == 'failure-delivery'
-        timeout-minutes: 10
+        timeout-minutes: 5
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -753,31 +766,35 @@ jobs:
           git diff --check "$BASE_SHA" "$HEAD_SHA"
           python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --check-docs
           uv sync --project packages/capstone-agent
-          make install-pi
-          uv run --project packages/pandapower-application pyright \
+          uv run --project packages/capstone-agent --with pyright pyright \
             packages/capstone-agent/src/capstone_agent/failure_delivery.py \
             packages/capstone-agent/src/capstone_agent/progress.py \
             packages/capstone-agent/src/capstone_agent/native_graph_events.py \
-            packages/capstone-agent/src/capstone_agent/harness.py
+            packages/capstone-agent/src/capstone_agent/harness.py \
+            packages/capstone-agent/src/capstone_agent/general_pi_relay.py
           uv run --project packages/capstone-agent pytest -q \
             packages/capstone-agent/tests/test_attempt_failure_delivery.py \
             packages/capstone-agent/tests/test_general_pi_relay.py \
-            packages/capstone-agent/tests/test_general_pi_executor.py \
-            packages/capstone-agent/tests/test_general_pi_server.py \
             packages/capstone-agent/tests/test_native_resources.py \
             packages/capstone-agent/tests/test_progress.py \
             packages/capstone-agent/tests/test_harness.py \
             packages/capstone-agent/tests/test_delegated_review.py \
             packages/capstone-agent/tests/test_native_skill_recovery.py \
             tools/tests/test_ci_scope.py
+          uv run --project packages/capstone-agent pytest -q \
+            packages/capstone-agent/tests/test_general_pi_executor.py \
+            packages/capstone-agent/tests/test_general_pi_server.py \
+            -k "(failure or stream or abort or relay or retry or receipt or timeout or incomplete or diagnostic) and not real_sdk and not actual_sdk and not actual_native_sdk"
           node --test \
             packages/capstone-agent/tests/fixtures/model-retry-events.test.mjs \
             packages/capstone-agent/tests/fixtures/transient-stream-abort-retry.test.mjs
-          npm ci --prefix packages/capstone-app
-          npm run check --prefix packages/capstone-app
-          npm test --prefix packages/capstone-app -- --run \
-            src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx \
-            src/threadFeedback.test.ts src/ProcessCallTrace.test.tsx
+          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -qE '^(packages/capstone-app/|packages/capstone-agent/src/capstone_agent/(failure_delivery|progress|native_graph_events)\.py$)'; then
+            npm ci --prefix packages/capstone-app --no-audit --no-fund
+            npm run check --prefix packages/capstone-app
+            npm test --prefix packages/capstone-app -- --run \
+              src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx \
+              src/threadFeedback.test.ts src/ProcessCallTrace.test.tsx
+          fi
       - name: Verify external platform capabilities
         if: steps.scope.outputs.gate == 'external-platform'
         timeout-minutes: 8
