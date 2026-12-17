@@ -63,6 +63,7 @@ def profile():
     ('Stream ended without finish_reason', 'model_transport'),
     ('503 service unavailable', 'model_transport'),
     ('Provider finish_reason: content_filter', 'model_output_rejected'),
+    ('Provider finish_reason: abort', 'model_stream_aborted'),
 ])
 def test_native_provider_failure_category_is_specific_without_error_text(message, code):
     entry = Path(__file__).parents[1] / 'src/capstone_agent/resources/general-sdk.mjs'
@@ -72,7 +73,11 @@ stopReason:'error',errorMessage:JSON.parse(process.env.MESSAGE)+' Bearer PRIVATE
     result = subprocess.run([__import__('shutil').which('node'), '--input-type=module', '-e', script],
         env={'ENTRY': entry.as_uri(), 'MESSAGE': json.dumps(message)}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)['messages'][0]['errorCode'] == code
+    terminal = json.loads(result.stdout)['messages'][0]
+    assert terminal['errorCode'] == code
+    if message == 'Provider finish_reason: abort':
+        assert terminal['errorDiagnostic']['finish_reason'] == 'abort'
+        assert terminal['errorDiagnostic']['pattern'] == 'finish_reason'
     assert message not in result.stdout and 'PRIVATE_SECRET' not in result.stdout
 
 

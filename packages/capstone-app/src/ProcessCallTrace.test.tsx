@@ -278,8 +278,10 @@ it('groups tools only inside the same response and keeps each tool collapsed',()
 
 it('explains a classified model failure without exposing unknown error text',()=>{
   render(<ProcessCallTrace models={[{id:'error',number:1,ms:100,stopReason:'error',errorCode:'model_context_limit',errorStatus:400},
-    {id:'unknown',number:2,ms:100,stopReason:'error',errorCode:'private-provider-text'}]} tools={[]} />)
+    {id:'aborted',number:2,ms:100,stopReason:'error',errorCode:'model_stream_aborted'},
+    {id:'unknown',number:3,ms:100,stopReason:'error',errorCode:'private-provider-text'}]} tools={[]} />)
   expect(screen.getByText('上下文超限 · HTTP 400')).toBeVisible()
+  expect(screen.getByText('模型服务主动中止输出')).toBeVisible()
   expect(screen.queryByText('private-provider-text')).toBeNull()
 })
 

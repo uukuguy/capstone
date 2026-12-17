@@ -715,9 +715,84 @@ function modelFailureCode(message) {
   if (/429|rate.?limit/i.test(text)) return "model_rate_limit";
   if (/401|403|unauthoriz|invalid.{0,10}api.?key/i.test(text)) return "model_authentication";
   if (/content_filter|content.?policy|safety.{0,20}(block|reject)/i.test(text)) return "model_output_rejected";
+  if (/finish_reason:\s*(abort|error|cancelled|unknown)|provider returned error:\s*empty incomplete turn|provider returned an error stop reason/i.test(text)) return "model_stream_aborted";
   if (/timeout|timed out|ECONN|fetch failed|network|socket|stream.{0,40}(ended|closed|interrupt)|\b50[0234]\b|service unavailable/i.test(text)) return "model_transport";
   if (/JSON|pars(e|ing)|tool.{0,20}argument/i.test(text)) return "model_output_invalid";
   return "model_turn_incomplete";
+}
+
+export function modelFailureDiagnostic(message) {
+  const text = String(message ?? "").slice(0, 4096);
+  const finish = text.match(/finish_reason:\s*([a-z][a-z0-9_-]{0,47})/i);
+  const status = text.match(/\b([45]\d\d)\b/);
+  const emptyError = !text.trim();
+  const pattern = finish ? 'finish_reason'
+    : /stream ended|ended without/i.test(text) ? 'stream_ended'
+    : status ? 'http_status'
+    : emptyError ? 'empty'
+    : 'unclassified';
+  return {
+    ...(finish ? { finish_reason: finish[1].toLowerCase() } : {}),
+    ...(status ? { http_status: Number(status[1]) } : {}),
+    empty_error: emptyError,
+    pattern,
+  };
+}
+
+const PI_RETRYABLE_PROVIDER_ERROR = /overloaded|rate.?limit|too many requests|\b(?:429|500|502|503|504|524)\b|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted/i;
+
+const NON_RETRYABLE_PROVIDER_ERROR = /context.{0,40}(length|limit|exceed)|too many tokens|input.{0,20}token.{0,30}(too long|exceed)|prompt.{0,20}(too long|exceed)|\b(?:401|403)\b|unauthoriz|invalid.{0,10}api.?key|content_filter|content.?policy|safety.{0,20}(block|reject)|insufficient_quota|out of budget|quota exceeded|billing|GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|JSON|pars(e|ing)|tool.{0,20}argument|\b4(?!08\b|29\b)\d\d\b|bad request|invalid request|unsupported|not found|validation/i;
+
+export function normalizeRetryableProviderError(message, {aborted = false} = {}) {
+  if (!message || message.stopReason !== 'error' || aborted) return message;
+  const raw = typeof message.errorMessage === 'string' ? message.errorMessage.trim() : '';
+  if (PI_RETRYABLE_PROVIDER_ERROR.test(raw) || NON_RETRYABLE_PROVIDER_ERROR.test(raw)) return message;
+  const hasNoOutput = (!Array.isArray(message.content) || message.content.length === 0) && !(Number(message.usage?.output) > 0);
+  const transient =
+    /Provider finish_reason:\s*(abort|error|cancelled|unknown)/i.test(raw) ||
+    (raw === '' && hasNoOutput) ||
+    (hasNoOutput && /\b(abort(ed)?|preempt(ed)?|canceled|cancelled|backend.{0,20}(error|fail|crash|reset)|engine.{0,20}(dead|error|abort)|stream.{0,30}(abort|interrupt|closed|ended|error)|provider returned an error stop reason)\b/i.test(raw));
+  if (!transient) return message;
+  return {
+    ...message,
+    errorMessage: raw ? `${raw} (provider returned error)` : 'Provider returned error: empty incomplete turn',
+  };
+}
+
+export function normalizeTransientProviderStream(stream, signal) {
+  const wrap = actual => {
+    if (!actual || typeof actual[Symbol.asyncIterator] !== 'function' || typeof actual.result !== 'function') return actual;
+    const wrapped = {
+      async *[Symbol.asyncIterator]() {
+        for await (const event of actual) {
+          if (event?.type === 'error' && event.error) {
+            const error = normalizeRetryableProviderError(event.error, {aborted: signal?.aborted === true});
+            yield error === event.error ? event : {...event, error};
+          } else {
+            yield event;
+          }
+        }
+      },
+      async result() {
+        const message = await actual.result();
+        return normalizeRetryableProviderError(message, {aborted: signal?.aborted === true});
+      },
+    };
+    const dispatchId = actual[Symbol.for("capstone.modelRequestId")];
+    if (dispatchId !== undefined) {
+      Object.defineProperty(wrapped, Symbol.for("capstone.modelRequestId"), {value: dispatchId});
+    }
+    return wrapped;
+  };
+  if (typeof stream?.then === 'function') {
+    const promised = stream.then(wrap);
+    const dispatchId = stream?.[Symbol.for("capstone.modelRequestId")];
+    if (dispatchId !== undefined) {
+      Object.defineProperty(promised, Symbol.for("capstone.modelRequestId"), {value: dispatchId});
+    }
+    return promised;
+  }
+  return wrap(stream);
 }
 
 export function rpcEvent(event) {
@@ -748,6 +823,7 @@ export function rpcEvent(event) {
     return {type: event.type, message: {role: message.role, usage: message.usage ?? {},
       stopReason: message.stopReason,
       ...(message.stopReason==='error'?{errorCode:modelFailureCode(message.errorMessage),
+        errorDiagnostic:modelFailureDiagnostic(message.errorMessage),
         ...(status?{errorStatus:Number(status[1])}:{})}:{}),
       content: (message.content ?? []).map(part => ({type: part.type}))}};
   }
@@ -771,7 +847,7 @@ export function rpcEvent(event) {
     const assistants = (event.messages ?? []).filter(item => item.role === "assistant");
     return { type: event.type, messages: assistants.map((item, index) => ({
       role: "assistant", usage: item.usage ?? {}, stopReason: item.stopReason,
-      ...(item.stopReason === "error" ? { errorCode: modelFailureCode(item.errorMessage) } : {}),
+      ...(item.stopReason === "error" ? { errorCode: modelFailureCode(item.errorMessage), errorDiagnostic: modelFailureDiagnostic(item.errorMessage) } : {}),
       content: index === assistants.length - 1 ? (item.content ?? []).filter(part => part.type === "text") : []
     })) };
   }
@@ -1653,9 +1729,10 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
       try{
         const scheduled=target[Symbol.for("capstone.modelRequestScheduled")]===true;
         if(!scheduled)observeDispatch?.(undefined,context);
-        const stream=scheduled&&observeDispatch
+        const rawStream=scheduled&&observeDispatch
           ? target.streamSimple(model,context,options,observeDispatch)
           : target.streamSimple(model,context,options);
+        const stream=normalizeTransientProviderStream(rawStream,options?.signal);
         const dispatchId=stream?.[Symbol.for("capstone.modelRequestId")];
         if(typeof dispatchId==='string'&&/^request-[1-9][0-9]{0,8}$/.test(dispatchId))details.dispatch_id=dispatchId;
         publish('started',details);

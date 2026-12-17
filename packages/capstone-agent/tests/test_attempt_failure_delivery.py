@@ -173,6 +173,7 @@ def test_parent_runtime_failure_retains_source_coordinates_in_terminal_receipt()
     ('native_executor_process_ended', '执行进程意外退出'),
     ('native_executor_request_rejected', '执行进程拒绝了任务请求'),
     ('native_model_output_rejected', '模型服务拒绝了本次回复'),
+    ('native_model_stream_aborted', '模型服务主动中止了本次输出'),
     ('native_model_turn_incomplete', '模型服务回复未正常结束'),
     ('native_model_request_timeout', '模型服务单次请求超时'),
     ('native_model_read_timeout', '模型服务响应超时'),

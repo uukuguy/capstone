@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import math
 import json
 import logging
+import re
 import secrets
 import socket
 from threading import Condition, Event, RLock, Thread
@@ -47,6 +48,11 @@ def model_transport_timeout(policy=None):
 from .application_capacity import limits, current_capacity, CapacityExceeded
 
 
+_NORMAL_FINISH_REASONS = frozenset({'stop', 'end', 'tool_calls', 'function_call', 'length'})
+_SAFE_FINISH_REASON = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,47}$')
+_SAFE_ERROR_TOKEN = re.compile(r'^[A-Za-z][A-Za-z0-9_.-]{0,47}$')
+
+
 class StreamDiagnostics:
     """Read protocol endings, never retain model text or tool arguments."""
     def __init__(self, on_semantic=None):
@@ -54,6 +60,8 @@ class StreamDiagnostics:
         self.dropping = False
         self.done = False
         self.finish_reason = None
+        self.has_output = False
+        self.error_type: str | None = None
         self.on_semantic = on_semantic
         self.semantic = set()
 
@@ -77,17 +85,38 @@ class StreamDiagnostics:
                 continue
             if not isinstance(document, dict):
                 continue
+            if 'error' in document and document['error'] is not None:
+                error_obj = document['error']
+                token = None
+                if isinstance(error_obj, dict):
+                    for key in ('type', 'code'):
+                        candidate = error_obj.get(key)
+                        if isinstance(candidate, str) and _SAFE_ERROR_TOKEN.fullmatch(candidate):
+                            token = candidate
+                            break
+                self.error_type = token or 'provider_error'
             for choice in document.get('choices', []) if isinstance(document.get('choices'), list) else []:
                 delta = choice.get('delta') if isinstance(choice, dict) else None
-                if isinstance(delta, dict) and self.on_semantic is not None:
-                    for phase, fields in (('first_thinking', ('reasoning', 'reasoning_content', 'reasoning_text')),
-                                          ('first_text', ('content',))):
-                        if phase not in self.semantic and any(isinstance(delta.get(key), str) and delta[key].strip() for key in fields):
-                            self.semantic.add(phase)
-                            self.on_semantic(phase)
+                if isinstance(delta, dict):
+                    if (any(isinstance(delta.get(key), str) and bool(delta[key])
+                            for key in ('content', 'reasoning', 'reasoning_content', 'reasoning_text'))
+                            or (isinstance(delta.get('tool_calls'), list) and bool(delta['tool_calls']))
+                            or (isinstance(delta.get('function_call'), dict) and bool(delta['function_call']))):
+                        self.has_output = True
+                    if self.on_semantic is not None:
+                        for phase, fields in (('first_thinking', ('reasoning', 'reasoning_content', 'reasoning_text')),
+                                              ('first_text', ('content',))):
+                            if phase not in self.semantic and any(isinstance(delta.get(key), str) and delta[key].strip() for key in fields):
+                                self.semantic.add(phase)
+                                self.on_semantic(phase)
                 reason = choice.get('finish_reason') if isinstance(choice, dict) else None
-                if isinstance(reason, str) and reason in {'stop', 'tool_calls', 'function_call', 'length', 'network_error', 'content_filter'}:
-                    self.finish_reason = reason
+                if isinstance(reason, str) and reason:
+                    if reason in {'stop', 'end', 'tool_calls', 'function_call', 'length', 'network_error', 'content_filter'}:
+                        self.finish_reason = reason
+                    elif _SAFE_FINISH_REASON.fullmatch(reason):
+                        self.finish_reason = reason.lower()
+                    else:
+                        self.finish_reason = 'unknown'
         tail = lines[-1]
         if len(tail) > 131072:
             self.dropping = True
@@ -95,15 +124,28 @@ class StreamDiagnostics:
             self.pending = tail
 
     def summary(self):
-        return {'stream_done': self.done, 'finish_reason': self.finish_reason}
+        data = {'stream_done': self.done, 'finish_reason': self.finish_reason}
+        if self.error_type is not None:
+            data['stream_error_type'] = self.error_type
+        if self.done and self.finish_reason is None and not self.has_output and self.error_type is None:
+            data['stream_empty'] = True
+        return data
 
     def failure_code(self):
+        if self.error_type is not None:
+            return 'stream_provider_error'
         if self.finish_reason == 'network_error':
             return 'stream_network_error'
         if self.finish_reason == 'content_filter':
             return 'stream_content_filtered'
+        if self.finish_reason == 'abort':
+            return 'stream_aborted'
+        if self.finish_reason is not None and self.finish_reason not in _NORMAL_FINISH_REASONS:
+            return 'stream_error_finish'
         if not self.done and self.finish_reason is None:
             return 'stream_incomplete'
+        if self.done and self.finish_reason is None and not self.has_output:
+            return 'stream_empty'
         return None
 
 
@@ -121,6 +163,7 @@ class RelayLease:
     task: asyncio.Task | None = None
     provider_observed: bool = False
     provider_failure: str | None = None
+    provider_detail: dict[str, object] | None = None
     timing: NativeTiming | None = None
 
     def abort(self):
@@ -151,6 +194,7 @@ class ProviderRelay:
         self.deadlines: dict[str, float] = {}
         self.active: set[RelayLease] = set()
         self.provider_failures: dict[str, str] = {}
+        self.provider_details: dict[str, dict[str, object]] = {}
         self.timings = {}
         self.lock = RLock()
         self.available = Condition(self.lock)
@@ -181,6 +225,7 @@ class ProviderRelay:
             if timing is not None:
                 self.timings[task_id] = timing
             self.provider_failures.pop(task_id, None)
+            self.provider_details.pop(task_id, None)
             self.available.notify_all()
 
     def acquire(self, task_id, grant, downstream, *, channel='provider', wait=True, local_slot=None):
@@ -231,17 +276,27 @@ class ProviderRelay:
                     self.provider_failures[lease.task_id] = lease.provider_failure
                 else:
                     self.provider_failures.pop(lease.task_id, None)
+                if lease.provider_detail:
+                    self.provider_details[lease.task_id] = dict(lease.provider_detail)
+                else:
+                    self.provider_details.pop(lease.task_id, None)
             self.available.notify_all()
 
     def failure_reason(self, task_id):
         with self.lock:
             return self.provider_failures.get(task_id)
 
+    def failure_detail(self, task_id):
+        with self.lock:
+            detail = self.provider_details.get(task_id)
+            return dict(detail) if detail is not None else None
+
     def revoke(self, task_id):
         with self.lock:
             self.grants.pop(task_id, None)
             self.deadlines.pop(task_id, None)
             self.provider_failures.pop(task_id, None)
+            self.provider_details.pop(task_id, None)
             timing = self.timings.pop(task_id, None)
             leases = [item for item in self.active if item.task_id == task_id]
             self.available.notify_all()
@@ -351,12 +406,25 @@ async def forward_provider(handler, lease: RelayLease, upstream: str, body: byte
     finally:
         if stream and failure is None:
             failure = diagnostics.failure_code()
-        lease.provider_failure = ('model_read_timeout' if failure == 'ReadTimeout' else
+        lease.provider_failure = (
+            'model_read_timeout' if failure == 'ReadTimeout' else
             'model_connection_failed' if failure in {'ConnectError', 'ConnectTimeout', 'ProxyError'} else
+            'model_output_rejected' if failure == 'stream_content_filtered' else
+            'model_stream_aborted' if failure in {'stream_aborted', 'stream_empty', 'stream_provider_error', 'stream_error_finish'} else
             'model_transport' if failure in {'ReadError', 'WriteError', 'WriteTimeout', 'RemoteProtocolError',
-                                           'stream_network_error', 'stream_incomplete'} else None)
+                                           'stream_network_error', 'stream_incomplete'} else None
+        )
+        if failure or (status is not None and status >= 400):
+            lease.provider_detail = {
+                'status': status,
+                'relay_failure': failure,
+                'finish_reason': diagnostics.finish_reason,
+                'stream_error_type': diagnostics.error_type,
+                'stream_done': diagnostics.done,
+                'response_bytes': total,
+            }
         if failure or (status is not None and status >= 400) or (stream and (
-                not diagnostics.done or diagnostics.finish_reason in {'network_error', 'content_filter'})):
+                not diagnostics.done or diagnostics.finish_reason not in (None, *_NORMAL_FINISH_REASONS))):
             # Only bounded protocol metadata crosses the operator log boundary.
             # No URL, credentials, prompts, output text or exception text.
             _LOG.warning('Provider relay failure: %s', json.dumps({

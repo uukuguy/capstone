@@ -933,6 +933,53 @@ def test_host_prefers_recorded_model_connection_failure_over_incomplete_turn(tmp
     assert host.read(request.task_id)['result']['failure']['code'] == 'native_model_connection_failed'
 
 
+def test_host_persists_stream_aborted_receipt_with_sanitized_diagnostics(tmp_path):
+    import json
+    from capstone_agent.general_pi_server import GeneralPiHost
+
+    def fail(*args):
+        error = RuntimeError('model_stream_aborted')
+        error.provider_failure = 'model_stream_aborted'
+        error.provider_detail = {
+            'status': 200,
+            'relay_failure': 'stream_aborted',
+            'finish_reason': 'abort',
+            'stream_done': True,
+            'response_bytes': 128,
+            'secret_leak': 'PRIVATE_SECRET',
+        }
+        error.model_diagnostic = {
+            'finish_reason': 'abort',
+            'empty_error': False,
+            'pattern': 'finish_reason',
+            'raw': 'PRIVATE_SECRET',
+        }
+        raise error
+
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=fail)
+    request = PiTaskRequest('stream-abort-task', 'attempt', 'direct', 'Explain', (), (), host.identity, 2)
+    host.submit(request)
+    deadline = time.monotonic() + 2
+    while host.read(request.task_id)['status'] == 'running' and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert host.read(request.task_id)['result']['failure'] == {'code': 'native_model_stream_aborted', 'phase': 'execution'}
+    receipt = json.loads((host.storage.root / 'failures' / f'{request.task_id}.json').read_text())
+    assert receipt['reason_code'] == 'model_stream_aborted'
+    assert receipt['provider_detail'] == {
+        'status': 200,
+        'relay_failure': 'stream_aborted',
+        'finish_reason': 'abort',
+        'stream_done': True,
+        'response_bytes': 128,
+    }
+    assert receipt['model_diagnostic'] == {
+        'finish_reason': 'abort',
+        'empty_error': False,
+        'pattern': 'finish_reason',
+    }
+    assert 'PRIVATE_SECRET' not in json.dumps(receipt)
+
+
 def test_v2_service_advertises_support_and_retains_public_context(tmp_path):
     from capstone_agent.business_context import BusinessContext
     from capstone_agent.general_pi_server import GeneralPiHost
@@ -2306,6 +2353,7 @@ def test_restricted_task_grant_withholding_slice_ops_strips_slice_summary_and_gu
 @pytest.mark.parametrize('relay_reason,raw_code,expected_code', [
     ('model_read_timeout', 'model_transport', 'model_read_timeout'),
     ('model_connection_failed', 'model_turn_incomplete', 'model_connection_failed'),
+    ('model_stream_aborted', 'model_turn_incomplete', 'model_stream_aborted'),
     (None, 'model_transport', 'model_transport'),
 ])
 def test_host_execute_enriches_message_end_error_from_relay_failure_reason(
