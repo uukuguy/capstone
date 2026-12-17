@@ -30,7 +30,7 @@ def test_retry_lifecycle_survives_kernel_and_public_harness_projection():
     assert normalize_runtime_event(ended, runtime_mode='capstone')['payload']['retry_success'] is True
 
 
-@pytest.mark.parametrize('code', ['model_read_timeout', 'model_connection_failed', 'model_transport'])
+@pytest.mark.parametrize('code', ['model_read_timeout', 'model_connection_failed', 'model_stream_aborted', 'model_transport'])
 def test_runtime_action_admits_granular_transport_failure_codes(code):
     from capstone_agent.harness import normalize_runtime_event
     event = normalize_runtime_event({

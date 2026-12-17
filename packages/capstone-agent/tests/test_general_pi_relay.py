@@ -533,3 +533,86 @@ def test_actual_network_idle_budget_releases_stall_but_allows_long_progress(tmp_
     finally:
         finish.set();relay.revoke('task')
         for item in (server,upstream):item.shutdown();item.server_close()
+
+
+def test_stream_diagnostics_detects_abort_sse_error_and_empty_done_without_leaking_secrets():
+    from capstone_agent.general_pi_relay import StreamDiagnostics
+    aborted = StreamDiagnostics()
+    aborted.feed(b'data: {"choices":[{"delta":{},"finish_reason":"abort"}]}\n\ndata: [DONE]\n\n')
+    assert aborted.failure_code() == 'stream_aborted'
+    assert aborted.summary()['finish_reason'] == 'abort'
+
+    unsafe = StreamDiagnostics()
+    unsafe.feed(b'data: {"choices":[{"delta":{},"finish_reason":"PRIVATE_SECRET reason with spaces"}]}\n\ndata: [DONE]\n\n')
+    assert unsafe.failure_code() == 'stream_error_finish'
+    assert unsafe.summary()['finish_reason'] == 'unknown'
+    assert 'PRIVATE_SECRET' not in repr(unsafe.summary())
+
+    sse_error = StreamDiagnostics()
+    sse_error.feed(b'data: {"error":{"type":"server_error","message":"PRIVATE_SECRET details"}}\n\ndata: [DONE]\n\n')
+    assert sse_error.failure_code() == 'stream_provider_error'
+    assert sse_error.summary()['stream_error_type'] == 'server_error'
+    assert 'PRIVATE_SECRET' not in repr(sse_error.summary())
+
+    empty_done = StreamDiagnostics()
+    empty_done.feed(b'data: {"choices":[{"delta":{},"finish_reason":null}]}\n\ndata: [DONE]\n\n')
+    assert empty_done.failure_code() == 'stream_empty'
+    assert empty_done.summary()['stream_empty'] is True
+
+    with_output = StreamDiagnostics()
+    with_output.feed(b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n\ndata: [DONE]\n\n')
+    assert with_output.failure_code() is None
+
+
+@pytest.mark.parametrize('payload,expected_relay_failure', [
+    (b'data: {"choices":[{"delta":{},"finish_reason":"abort"}]}\n\ndata: [DONE]\n\n', 'stream_aborted'),
+    (b'data: {"error":{"type":"engine_abort","message":"PRIVATE_SECRET"}}\n\ndata: [DONE]\n\n', 'stream_provider_error'),
+    (b'data: {"choices":[{"delta":{},"finish_reason":null}]}\n\ndata: [DONE]\n\n', 'stream_empty'),
+])
+def test_relay_logs_and_records_http_200_stream_abort_and_sse_error(tmp_path, caplog, payload, expected_relay_failure):
+    import json
+    import logging
+    from capstone_agent.general_pi_relay import ProviderRelay
+    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.end_headers()
+            self.wfile.write(payload)
+            self.wfile.flush()
+
+    upstream = ThreadingHTTPServer(('127.0.0.1', 0), Upstream)
+    relay = ProviderRelay()
+    relay.register('task', 'grant', time.monotonic() + 5)
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=lambda *_: ('unused', {}))
+    server = make_server(host, control_token='control', address=('127.0.0.1', 0),
+        runner=SimpleNamespace(relay=relay, model='fixture'),
+        upstream=f'http://127.0.0.1:{upstream.server_port}', provider_key='fixture-only')
+    for item in (server, upstream):
+        Thread(target=item.serve_forever, daemon=True).start()
+    try:
+        with caplog.at_level(logging.WARNING, logger='capstone_agent.general_pi_relay'):
+            result = httpx.post(f'http://127.0.0.1:{server.server_port}/provider/task/chat/completions',
+                json={'model': 'fixture', 'stream': True}, headers={'Authorization': 'Bearer grant'}, timeout=2)
+        assert result.status_code == 200
+        assert relay.failure_reason('task') == 'model_stream_aborted'
+        detail = relay.failure_detail('task')
+        assert detail is not None
+        assert detail['status'] == 200
+        assert detail['relay_failure'] == expected_relay_failure
+        assert 'PRIVATE_SECRET' not in json.dumps(detail)
+        warnings = [rec.getMessage() for rec in caplog.records if 'Provider relay failure:' in rec.getMessage()]
+        assert len(warnings) == 1
+        assert expected_relay_failure in warnings[0]
+        assert 'PRIVATE_SECRET' not in warnings[0]
+    finally:
+        relay.revoke('task')
+        for item in (server, upstream):
+            item.shutdown()
+            item.server_close()

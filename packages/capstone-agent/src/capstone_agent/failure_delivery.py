@@ -45,6 +45,7 @@ NATIVE_FAILURE_SPECS: dict[str, tuple[str, str]] = {
     'native_model_authentication': ('{subject}身份验证失败', '请检查模型服务的鉴权配置。'),
     'native_model_output_invalid': ('{subject}返回结果无法处理', '请重试或切换其他模型。'),
     'native_model_output_rejected': ('{subject}拒绝了本次回复', '请调整指令或切换其他模型后重试。'),
+    'native_model_stream_aborted': ('{subject}主动中止了本次输出', '模型服务在生成结束前中止了响应流，自动重试后仍未恢复，请重试本次指令或检查模型服务日志。'),
     'native_model_turn_incomplete': ('{subject}回复未正常结束', '系统未取得更具体的错误原因，可重试本次指令。'),
     'native_model_request_timeout': ('{subject}单次请求超时', '请求已取消，可简化输入或重试。'),
     'native_model_read_timeout': ('{subject}响应超时', '请检查网络或模型服务连接后重试。'),

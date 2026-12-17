@@ -1042,6 +1042,24 @@ def test_model_failure_retains_safe_terminal_category(tmp_path):
         process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
 
 
+def test_model_stream_aborted_retains_sanitized_diagnostic(tmp_path):
+    from capstone_agent.general_pi_executor import GeneralPiProcess
+    script = tmp_path / 'abort_failure.py'
+    script.write_text(
+        "import json,sys\nfor line in sys.stdin:\n"
+        " print(json.dumps({'type':'agent_end','messages':[{'role':'assistant','stopReason':'error',"
+        "'errorCode':'model_stream_aborted','errorDiagnostic':{'finish_reason':'abort','empty_error':False,'pattern':'finish_reason','raw':'PRIVATE'}}]}),flush=True)\n"
+    )
+    process = GeneralPiProcess((sys.executable, str(script)), {'PATH': '/usr/bin'}, tmp_path)
+    with pytest.raises(RuntimeError, match='^model_stream_aborted$') as exc_info:
+        process.run('task', timeout=5, cancelled=lambda: False, on_event=lambda _: None)
+    assert getattr(exc_info.value, 'model_diagnostic', None) == {
+        'finish_reason': 'abort',
+        'empty_error': False,
+        'pattern': 'finish_reason',
+    }
+
+
 def test_artifacts_are_host_bound_and_exclude_private_config_and_symlinks(tmp_path):
     from capstone_agent.general_pi_executor import collect_artifacts
     (tmp_path / 'answer.txt').write_text('task output')

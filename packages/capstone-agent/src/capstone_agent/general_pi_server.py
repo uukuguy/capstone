@@ -27,7 +27,7 @@ from typing import Any, cast
 import httpx
 from jsonschema.exceptions import ValidationError
 
-from .general_pi_executor import GeneralPiProcess, native_pi_launch, task_workspace, collect_artifacts
+from .general_pi_executor import GeneralPiProcess, checked_model_diagnostic, native_pi_launch, task_workspace, collect_artifacts
 from .pi_delegation import (PiTaskRequest, PiTaskResult, MAX_DOCUMENT_BYTES, MAX_TASK_DOCUMENT_BYTES,
     HOST_VERIFIED_GATEWAY_EVENT, executor_identity_digest)
 from .general_pi_storage import GeneralPiStorage, request_hash
@@ -1173,7 +1173,9 @@ class GeneralPiHost:
                 provider_failure = relay.failure_reason(request.task_id) if relay is not None else None
                 if main_request_timed_out():
                     payload['error_code'] = 'model_request_timeout'
-                elif provider_failure in {'model_read_timeout', 'model_connection_failed'}:
+                elif provider_failure in {'model_read_timeout', 'model_connection_failed', 'model_stream_aborted', 'model_output_rejected'}:
+                    payload['error_code'] = provider_failure
+                elif provider_failure == 'model_transport' and payload.get('error_code') in {None, 'model_turn_incomplete'}:
                     payload['error_code'] = provider_failure
             if kind == 'general_pi_instruction_consumed':
                 instruction_id = event.get('instruction_id')
@@ -1676,18 +1678,36 @@ class GeneralPiHost:
                     'research branch error is invalid', 'research branch tool activity is invalid'}:
                 failure['reason_code'] = 'research_branch_invalid'
             elif str(error) in {'model_context_limit', 'model_output_limit', 'model_rate_limit', 'model_authentication',
-                                'model_transport', 'model_output_invalid', 'model_output_rejected',
+                                'model_transport', 'model_stream_aborted', 'model_output_invalid', 'model_output_rejected',
                                 'invalid_research_runtime','invalid_phase','research_checkpoint_rejected',
                                 'research_update_not_confirmed','research_deadline','continuation_no_progress','task_goal_blocked'}:
                 failure['reason_code'] = str(error)
             if isinstance(error, OSError) and type(error.errno) is int:
                 failure['errno'] = error.errno
             provider_failure = getattr(error, 'provider_failure', None)
-            if failure.get('reason_code') in {'model_turn_incomplete', 'model_transport', 'rpc_process_ended'}:
+            if failure.get('reason_code') in {'model_turn_incomplete', 'model_stream_aborted', 'model_transport', 'rpc_process_ended'}:
                 if main_request_timed_out():
                     failure['reason_code'] = 'model_request_timeout'
-                elif provider_failure in {'model_read_timeout', 'model_connection_failed', 'model_transport'}:
+                elif provider_failure in {'model_read_timeout', 'model_connection_failed', 'model_stream_aborted', 'model_output_rejected', 'model_transport'}:
                     failure['reason_code'] = provider_failure
+            model_diagnostic = checked_model_diagnostic(getattr(error, 'model_diagnostic', None))
+            if model_diagnostic is not None:
+                failure['model_diagnostic'] = model_diagnostic
+            raw_provider_detail = getattr(error, 'provider_detail', None)
+            if isinstance(raw_provider_detail, Mapping):
+                safe_detail: dict[str, object] = {}
+                if type(raw_provider_detail.get('status')) is int and 100 <= raw_provider_detail['status'] <= 599:
+                    safe_detail['status'] = raw_provider_detail['status']
+                for key in ('relay_failure', 'finish_reason', 'stream_error_type'):
+                    val = raw_provider_detail.get(key)
+                    if isinstance(val, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,47}', val):
+                        safe_detail[key] = val
+                if type(raw_provider_detail.get('stream_done')) is bool:
+                    safe_detail['stream_done'] = raw_provider_detail['stream_done']
+                if type(raw_provider_detail.get('response_bytes')) is int and raw_provider_detail['response_bytes'] >= 0:
+                    safe_detail['response_bytes'] = raw_provider_detail['response_bytes']
+                if safe_detail:
+                    failure['provider_detail'] = safe_detail
             public_failure = {'code': {
                 'process_cleanup_unconfirmed': 'native_process_cleanup_unconfirmed',
                 'runtime_dependency_missing': 'native_runtime_dependency_missing',
@@ -1704,6 +1724,7 @@ class GeneralPiHost:
                 'model_request_timeout': 'native_model_request_timeout',
                 'model_read_timeout': 'native_model_read_timeout',
                 'model_connection_failed': 'native_model_connection_failed',
+                'model_stream_aborted': 'native_model_stream_aborted',
                 'model_output_invalid': 'native_model_output_invalid',
                 'model_output_rejected': 'native_model_output_rejected',
                 'model_turn_incomplete': 'native_model_turn_incomplete',
@@ -1722,11 +1743,21 @@ class GeneralPiHost:
             if isinstance(error, CapacityExceeded):
                 public_failure = {'code': 'native_capacity_exceeded', 'phase': 'execution',
                                   'capacity': error.to_document()}
+            if public_failure['code'] in {'native_model_turn_incomplete', 'native_model_stream_aborted'}:
+                logging.getLogger(__name__).warning(
+                    'Native model turn failed: %s',
+                    json.dumps({
+                        'task_id': request.task_id,
+                        'code': public_failure['code'],
+                        'reason_code': failure.get('reason_code'),
+                        **({'provider_detail': failure['provider_detail']} if 'provider_detail' in failure else {}),
+                        **({'model_diagnostic': failure['model_diagnostic']} if 'model_diagnostic' in failure else {}),
+                    }),
+                )
             try:
                 self.storage._write(self.storage.root / 'failures' / (request.task_id + '.json'),
                                     json.dumps(failure).encode())
             except (OSError, CapacityExceeded) as receipt_error:
-                import logging
                 logging.getLogger(__name__).error('Native failure receipt persistence failed; task_id=%s; '
                     'original_origin=%s; persistence_origin=%s', request.task_id, origin,
                     native_failure_origin(receipt_error))
@@ -1803,7 +1834,6 @@ class GeneralPiHost:
             self._save(request, result)
             persisted = True
         except (OSError, ValueError, TypeError, ImportError) as error:
-            import logging
             from .native_failure_origin import native_failure_origin
             logging.getLogger(__name__).error(
                 'Native result persistence failed; task_id=%s; exception_type=%s; origin=%s',
@@ -2914,6 +2944,10 @@ class NativeTaskRunner:
             provider_failure = self.relay.failure_reason(request.task_id)
             if provider_failure:
                 setattr(error, 'provider_failure', provider_failure)
+            detail_getter = getattr(self.relay, 'failure_detail', None)
+            provider_detail = detail_getter(request.task_id) if callable(detail_getter) else None
+            if provider_detail:
+                setattr(error, 'provider_detail', provider_detail)
             raise
         finally:
             from .runtime_cleanup import run_runtime_cleanup
@@ -4076,7 +4110,14 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     runner.relay.revoke(parts[2])
                 self.send_json(400 if error.mode == 'debug' else 503,
                     {'error': 'capacity_exceeded', 'capacity': error.to_document()})
-            except (ValueError, OSError, httpx.HTTPError, asyncio.CancelledError, CancelledError):
+            except (asyncio.CancelledError, CancelledError):
+                self.close_connection = True
+            except (ValueError, OSError, httpx.HTTPError) as error:
+                if not lease.cancelled.is_set():
+                    logging.getLogger(__name__).warning(
+                        'Provider relay request failed; task_id=%s exception_type=%s',
+                        parts[2], type(error).__name__,
+                    )
                 self.close_connection = True
             finally:
                 runner.relay.release(lease)

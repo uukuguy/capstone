@@ -24,6 +24,26 @@ from .application_capacity import limits, require_capacity
 _TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
 
 _TOKEN_FIELDS = ('input', 'output', 'cacheRead', 'cacheWrite', 'totalTokens')
+_SAFE_DIAGNOSTIC_REASON = re.compile(r'^[a-z][a-z0-9_-]{0,47}\Z')
+_SAFE_DIAGNOSTIC_PATTERNS = frozenset({'finish_reason', 'stream_ended', 'http_status', 'empty', 'unclassified'})
+
+
+def checked_model_diagnostic(value: object) -> dict[str, object] | None:
+    if not isinstance(value, Mapping):
+        return None
+    cleaned: dict[str, object] = {}
+    finish_reason = value.get('finish_reason')
+    if isinstance(finish_reason, str) and _SAFE_DIAGNOSTIC_REASON.fullmatch(finish_reason):
+        cleaned['finish_reason'] = finish_reason
+    http_status = value.get('http_status')
+    if type(http_status) is int and 400 <= http_status <= 599:
+        cleaned['http_status'] = http_status
+    if type(value.get('empty_error')) is bool:
+        cleaned['empty_error'] = value['empty_error']
+    pattern = value.get('pattern')
+    if isinstance(pattern, str) and pattern in _SAFE_DIAGNOSTIC_PATTERNS:
+        cleaned['pattern'] = pattern
+    return cleaned or None
 
 
 def _observed_count(value):
@@ -691,11 +711,17 @@ class GeneralPiProcess:
                         return answer
                     if not assistants or assistants[-1].get('stopReason') in {'error', 'aborted'}:
                         code = assistants[-1].get('errorCode') if assistants else None
-                        if code in {'model_context_limit', 'model_rate_limit', 'model_authentication',
-                                    'model_transport', 'model_read_timeout', 'model_connection_failed',
-                                    'model_output_invalid', 'model_output_rejected'}:
-                            raise RuntimeError(code)
-                        raise RuntimeError('General Pi did not complete')
+                        diagnostic = checked_model_diagnostic(assistants[-1].get('errorDiagnostic')) if assistants else None
+                        error = (
+                            RuntimeError(code)
+                            if code in {'model_context_limit', 'model_rate_limit', 'model_authentication',
+                                        'model_transport', 'model_read_timeout', 'model_connection_failed',
+                                        'model_stream_aborted', 'model_output_invalid', 'model_output_rejected'}
+                            else RuntimeError('General Pi did not complete')
+                        )
+                        if diagnostic is not None:
+                            setattr(error, 'model_diagnostic', diagnostic)
+                        raise error
                     self.usage['native_tools'] = self.tools
                     answer = ''.join(part.get('text', '') for part in assistants[-1].get('content', [])
                                      if part.get('type') == 'text')
