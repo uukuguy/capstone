@@ -287,24 +287,25 @@ counts, prices, limits, versions, or deployment state here.
   dual-platform CI remain reserved for an explicitly approved version release.
 - Current project control and canonical worklists live on dev. Main copies are
   release snapshots. Both permanent branches require PRs, with zero mandatory
-  approvals and no force push or deletion. Dev and ordinary feature PRs use
-  macOS checks during development; main and explicit release verification
-  require macOS and Linux checks. Record
-  any administrator emergency bypass. Branch heads do not imply deployment.
-- Ordinary dev branch integration is not release acceptance. Use the affected
-  local checks and dev's required PR gate. Do not run `check-release` or dispatch
-  `release=true` merely to merge a development branch or obtain extra platform
-  checks. Full release verification is for an explicit release or baseline task.
+  approvals and no force push or deletion. During rapid development, `dev` merges
+  after focused local verification pass and does not block on GitHub
+  `required_status_checks`; remote scoped CI remains available asynchronously
+  or on demand. `main` and explicit release verification continue to require
+  macOS and Linux dual-platform checks. Record any administrator emergency bypass.
+  Branch heads do not imply deployment.
+- Ordinary dev branch integration is not release acceptance. Use focused local
+  verification for the changed behavior and optional scoped CI when needed. Do
+  not run `check-release` or dispatch `release=true` merely to merge a
+  development branch or obtain extra platform checks. Full release verification
+  is for an explicit release or baseline task.
 
 - Non-release operations, including development branch merges, PR closeout,
   documentation and control-state updates, run only focused checks for the
   changed behavior and its direct consumers. Do not default to full workbench,
   full repository, professional solver, or dual-platform suites for these
-  operations. Development CI must select this focused scope; a change that
-  lacks a focused route needs a scoped route, not an automatic release-sized
-  gate. Broader development checks need a concrete cross-boundary risk and a
-  recorded reason. Keep ordinary development CI on macOS; reserve full macOS
-  and Linux acceptance for an explicit product release or baseline verification.
+  operations. Focused CI routes in `.github/workflows/verify.yml` run on demand
+  without becoming a release-sized gate. Reserve full macOS and Linux
+  acceptance for an explicit product release or baseline verification.
 
 - Keep project control bidirectionally aligned. Changes to implementation, branches,
   PRs, validation or deployment update `docs/status/VERSION-CONTROL.md` and its
