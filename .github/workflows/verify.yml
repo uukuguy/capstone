@@ -744,7 +744,7 @@ jobs:
             src/threadWorkProtocol.test.ts
       - name: Verify concise failure delivery
         if: steps.scope.outputs.gate == 'failure-delivery'
-        timeout-minutes: 8
+        timeout-minutes: 10
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -753,6 +753,7 @@ jobs:
           git diff --check "$BASE_SHA" "$HEAD_SHA"
           python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --check-docs
           uv sync --project packages/capstone-agent
+          make install-pi
           uv run --project packages/pandapower-application pyright \
             packages/capstone-agent/src/capstone_agent/failure_delivery.py \
             packages/capstone-agent/src/capstone_agent/progress.py \
