@@ -1028,3 +1028,21 @@ def test_profile_relay_update_uses_native_chat_request_gate():
     ]
     assert classify_changes(catalog_paths) == 'native-chat-request'
     assert classify_changes(catalog_paths, target='main') == 'release'
+
+
+def test_lightweight_gates_skip_redundant_full_setup_install_pi_and_doctor():
+    from pathlib import Path
+
+    workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/verify.yml').read_text()
+    standard = workflow.split('- name: Set up standard dependencies', 1)[1].split('- name:', 1)[0]
+    for gate in ('thin-context', 'capstone-artifacts', 'governance'):
+        assert f"steps.scope.outputs.gate != '{gate}'" in standard
+
+    install_pi = workflow.split('      - run: make install-pi\n', 1)[1].splitlines()[0]
+    for gate in ('intranet-deploy', 'governance', 'capstone-artifacts', 'gateway-session', 'gateway-map'):
+        assert f"steps.scope.outputs.gate != '{gate}'" in install_pi
+    assert "steps.scope.outputs.gate != 'thin-context'" not in install_pi
+
+    doctor = workflow.split('- name: Check managed runtime', 1)[1].split('- name:', 1)[0]
+    for gate in ('docs', 'governance', 'intranet-deploy', 'capstone-artifacts', 'thin-context'):
+        assert f"steps.scope.outputs.gate != '{gate}'" in doctor
