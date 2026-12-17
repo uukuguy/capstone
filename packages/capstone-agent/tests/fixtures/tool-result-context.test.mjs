@@ -5,7 +5,23 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {boundToolResult,restoreToolResult,readSavedObservation,structureIndex} from '../../src/capstone_agent/resources/tool-result-context.mjs';
-import {createDataGatewayTools} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
+import {createDataGatewayTools,validateGatewayBatch} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
+
+test('incomplete mapped references stop a batch before dispatch without constraining another provider',async()=>{
+ const published=id=>({annotations:{readOnlyHint:true},progressive:{capability:{provider_id:id}}});
+ const config={deadlineAt:Date.now()+10000,dataGateway:{catalog:{revision:'v',tools:{
+   directory:{...published('a'),description:'measurement_id, metric_ref, definition_revision'},
+   source:published('a'),independent:published('b')}}}};
+ let sent=0;
+ const fetchImpl=async()=>{sent++;return {ok:true,json:async()=>({schema:'capstone-gateway-preflight/1',
+   catalog_revision:'v',executed:false,valid:true,errors:[]})}};
+ const args={metric_ref:{measurement_id:'x',object_ref:{object_id:'a'}}};
+ await assert.rejects(validateGatewayBatch(config,[{name:'independent',arguments:args},
+   {name:'source',arguments:args}],{fetchImpl}),/Incomplete metric_ref.*directory/);
+ assert.equal(sent,0);
+ await validateGatewayBatch(config,[{name:'independent',arguments:args}],{fetchImpl});
+ assert.equal(sent,1);
+});
 
 test('long declarations preserve selected pairs, uncertainty and exact fallback paths',async t=>{
  const cwd=await mkdtemp(join(tmpdir(),'declarations-'));
