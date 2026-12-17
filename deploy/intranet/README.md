@@ -201,3 +201,26 @@ bind credentials separately at the destination. Package ABI compatibility and re
 loading are checked again. Existing resource overrides require an explicit JSON
 map passed with `--expected-versions`. A partial multi-resource application retains
 earlier verified installs and records no successful deployment receipt.
+
+### Incremental Source-Only Build (`192.168.72.66`)
+
+When upgrading an intranet lane between commits whose dependency inputs
+(`Dockerfile`, `deploy/general-pi.Dockerfile` dependency prefixes, `pyproject.toml`,
+`uv.lock`, `package-lock.json`, and pinned runtime locks) are unchanged, avoid
+exporting and transferring multi-gigabyte image tarballs:
+
+```sh
+python3 deploy/intranet/incremental_build.py \
+  --host root@192.168.72.66 \
+  --target-rev HEAD \
+  --lane dky3-dev
+```
+
+The helper verifies dependency-input equivalence via `git diff`, transfers only the
+compressed source archive (and `dist/` when `packages/capstone-app/` changed), builds
+`capstone-intranet-backend:<short>`, `capstone-intranet-native:<short>`, and
+`capstone-<lane>-app:<short>` offline over the host's existing `linux/amd64` base
+images without modifying running containers, and executes the read-only isolated
+`general-pi` readiness preflight (`uid 10000:10000`). If any dependency input
+changed, it rejects incremental mode with exit code `2` so operators fall back to a
+full dependency build.

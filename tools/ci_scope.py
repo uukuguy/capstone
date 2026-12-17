@@ -1044,6 +1044,27 @@ FAILURE_DELIVERY_FILES = {
     '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
 }
 
+INTRANET_DEPLOY_ANCHORS = frozenset({
+    'deploy/intranet/incremental_build.py',
+    'tools/tests/test_intranet_incremental_build.py',
+    'deploy/intranet/App.Dockerfile',
+})
+INTRANET_DEPLOY_FILES = {
+    *INTRANET_DEPLOY_ANCHORS,
+    'deploy/intranet/README.md',
+    'deploy/prepare_app_source.py',
+    '.github/workflows/verify.yml',
+    'tools/ci_scope.py',
+    'tools/tests/test_ci_scope.py',
+}
+
+
+def intranet_deploy_paths(paths: list[str]) -> bool:
+    return (bool(INTRANET_DEPLOY_ANCHORS.intersection(paths)) and all(
+        '..' not in PurePosixPath(path).parts
+        and (path in INTRANET_DEPLOY_FILES or _control_path(path))
+        for path in paths))
+
 
 def failure_delivery_paths(paths: list[str]) -> bool:
     return (bool(FAILURE_DELIVERY_ANCHORS.intersection(paths)) and all(
@@ -1217,6 +1238,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'aligned-work-mode'
     if target == 'dev' and failure_delivery_paths(paths):
         return 'failure-delivery'
+    if target == 'dev' and intranet_deploy_paths(paths):
+        return 'intranet-deploy'
     if target == 'dev' and external_platform_paths(paths):
         return 'external-platform'
     if target == 'dev' and capstone_artifacts_paths(paths):
