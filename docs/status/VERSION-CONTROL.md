@@ -1,3 +1,5 @@
+2026-12-17 网关执行链中立调优（[PR #730](https://github.com/uukuguy/capstone/pull/730)，`169ab34a95a9adaa8cdd80e8a4e7e34ed45329e4`，macOS `thin-context` 门禁 6m24s 通过；Node 89/89、Pytest 263/32 跳过）与轻量 CI 门禁 `make setup`/`install-pi`/`doctor` 进一步瘦身（[PR #731](https://github.com/uukuguy/capstone/pull/731)，`58e6b9317`，macOS `governance` 门禁 34s 通过）已合入 `dev`。`local-dev`（`:5174`）已从 `169ab34a9` 规范重建并验证就绪（共享后端镜像 `604fbff4480a`，`general-pi` `e57de1f56794`，`dirty: false`）；`dky3-dev`（`:5176`）使用 `deploy/intranet/incremental_build.py` 完成 `89.76s` 离线增量构建与隔离预检并滚动上线至 `169ab34a9`（后端 `15a438cbc9d7`、`native` `84909fdb6886`、`app` `4c4429d4b97b`），`Qwen4-35B-A3B` 真实冒烟（`thr_7a15dc1840d21cb3d8fb`，制品 sha256 `bd3cba68...`）与 PG 保留（80 会话 / 124 次执行）通过；`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）维持 `77becf9d2` 未动，回退备份保留于 `runtime.env.bak-before-169ab34a9`。[交接](RESUME-NEXT-SESSION.md)。
+
 2026-12-17 内网增量构建器与轻量 CI 门禁瘦身经 [PR #727](https://github.com/uukuguy/capstone/pull/727) 合入 `dev` `a7c449a4528e3ffacbf196797e91b0066b0c7591`。受检 `c2aef6d46`（macOS `intranet-deploy` 门禁 `50004911215` 1m49s 通过）。新增 `deploy/intranet/incremental_build.py`（`192.168.72.66` 离线 `linux/amd64` 增量源码构建，端到端实测 `125.33s`），在 `verify.yml` 增加 npm 缓存、解耦治理契约门禁与 `pandapower-application` 同步、瘦身 `failure-delivery` 门禁并新增轻量 `intranet-deploy` 门禁。本次无运行时包代码变更，`local-dev` 后端（`:8767`）与 `dky3-dev`（`:5176`）保持运行 `5511bff40`，`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）保持运行 `77becf9d2`。[交接](RESUME-NEXT-SESSION.md)。
 
 2026-12-17 模型流中断自动重试与失败诊断经 [PR #725](https://github.com/uukuguy/capstone/pull/725) 合入 `dev` `5511bff40b6dccc1d9ca24a553a678e26aa7a77f`。受检 `2f0546254`（macOS `failure-delivery` 门禁 4m39s 通过，本机 Python 459/Node 20/Vitest 57/CI 路由 150 全通）。`local-dev`（`:5174`）已规范重建，`dky3-dev`（`:5176`）通过 `linux/amd64` 隔离预检并滚动更新至 `5511bff40`，`Qwen4-35B-A3B` 真实模型冒烟（`thr_2c1a38aa8d12e14ee01c`）及制品哈希回读通过，PG 保留 78 会话/122 次执行。`dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）维持 `77becf9d2` 未动，回退备份保留于 `runtime.env.bak-before-5511bff40`。[交接](RESUME-NEXT-SESSION.md)。
@@ -1430,7 +1432,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 执行连续性、可复核结果与通用契约 | #725（`5511bff40`）已部署 `local-dev` 与 `dky3-dev`，#727（`a7c449a45`）合入内网增量构建与轻量 CI 瘦身。[交接](RESUME-NEXT-SESSION.md) | 按统一清单保留其余工作包 |
+| dev | 执行连续性、可复核结果与通用契约 | #730（`169ab34a9`）已部署 `local-dev` 与 `dky3-dev`；#729（`7ef614bda`）完成状态收割；#731（`58e6b9317`）完成轻量门禁瘦身。[交接](RESUME-NEXT-SESSION.md) | 按统一清单保留其余工作包 |
 
 ## 功能包前沿
 
@@ -1542,6 +1544,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| gateway-execution-tuning-20261217 | PR #730 合入网关执行链中立调优（终态 `succeeded` 即停、大观测摘要优先键、显式冲突叫停与禁 `wait=0` 空轮询）；`local-dev` 与 `dky3-dev` 部署验证通过 |
 | intranet-incremental-build-ci-slim | PR #727 合入内网离线增量构建器与轻量 CI 门禁瘦身；无运行代码变更，四环境部署不变 |
 | provider-stream-abort-recovery | PR #725 合入提供方流中断诊断、SSE 重试与脱敏回执；local-dev 与 dky3-dev 部署验证通过 |
 | lazy-conversation-history | PR #721/#722 合入 E1 按需历史；dky3-canary 与 dky3-stable 当前保留部署来源 |
@@ -1574,6 +1577,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| gateway-execution-tuning-20261217 | 169ab34a9 | main | 网关执行链中立调优 | macOS thin-context 门禁 6m24s 及 local-dev、dky3-dev 增量上线（89.76s）验证通过 | `awaitJob`/历史续行遇 `state=succeeded` 即停；大观测裁剪优先保留 `hourly_summary`/`aggregates`/`next_actions` 等摘要键；引导区分 `next_actions: []` 叫停与禁 `wait=0` 空轮询。[PR #730](https://github.com/uukuguy/capstone/pull/730) | shared-agent |
 | intranet-incremental-build-ci-slim | a7c449a45 | main | 内网增量构建器与轻量 CI 门禁瘦身 | macOS intranet-deploy 门禁 1m49s 通过；仅部署脚本与 CI，运行部署不变 | 新增 deploy/intranet/incremental_build.py 离线源码增量构建（125.33s 实测），优化 verify.yml npm 缓存、治理门禁解耦、failure-delivery 瘦身并新增 intranet-deploy 门禁。[PR #727](https://github.com/uukuguy/capstone/pull/727) | shared-agent |
 | provider-stream-abort-recovery | 5511bff40 | main | 提供方流中断自动重试与失败诊断 | macOS failure-delivery 门禁及 local-dev、dky3-dev 部署验证通过 | 中继检测非标准 finish_reason（如 abort）、SSE error 帧与零输出流，SDK 自动重试并持久化脱敏诊断到失败回执与前端。[PR #725](https://github.com/uukuguy/capstone/pull/725) | shared-agent |
 | lazy-conversation-history | 77becf9d2 | main | 多轮会话按需加载 | macOS 门禁通过；dky3-canary 与 dky3-stable 保留部署源 | 首屏只读最近页，向上滚动续页，所选执行明细独立读取。[实测](../reviews/2026-12-15-full-history-opening.md#内网部署复核) | shared-agent |
@@ -1963,8 +1967,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| gateway-execution-tuning-20261217 | local-dev 与 dky3-dev 部署来源 | dev | 终态 `succeeded` 即停与大观测优先保留摘要键；引导显式叫停、批量并行与禁 `wait=0` 空轮询 | PR #730 合入 169ab34a9；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
 | intranet-incremental-build-ci-slim | 工程提速关键合入 | dev | 新增内网离线源码增量构建器（125.33s），取消多 GB 整包搬运；瘦身轻量 CI 门禁并增加 npm 缓存与治理测试解耦 | PR #727 合入 a7c449a45，macOS intranet-deploy 1m49s 通过；运行部署维持原版本。 |
-| provider-stream-abort-recovery | local-dev 与 dky3-dev 部署来源 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；local-dev 与 dky3-dev 实测通过；canary/stable 留守 77becf9d2。 |
+| provider-stream-abort-recovery | 历史部署 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；曾验证并上线 local-dev 与 dky3-dev（已演进至 169ab34a9）。 |
 | lazy-conversation-history | dky3-canary 与 dky3-stable 保留部署来源 | dev | 首屏读一页，向上滚动续读；选择指令时独立读取执行明细 | PR #721、#722 合入。canary/stable 保留 77becf9d2 就绪。 |
 | progressive-history-reading | 历史部署 | dev | 会话边读边显示；主动选择按 Attempt 优先定位 | PR #719 合入 5b4938603。macOS 定向门禁通过，5174 实页复验通过。 |
 | full-history-opening | 历史部署 | dev | 集中发布已读取的历史；首次展开时建立详细过程 | PR #717 合入 05c356765。macOS 门禁 3 分 56 秒通过，5174 与 API 回读同一提交。 |
@@ -2337,6 +2342,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 731 | 轻量 CI 门禁跳过冗余 setup/install-pi/doctor | perf/slim-verify-setup-exclusions-20261217 | dev | MERGED | 合入 `58e6b9317`，本地治理测试 222 通过 / 1 跳过，macOS `governance` 34 秒通过。 |
+| 730 | 网关执行链中立调优 | perf/gateway-execution-tuning-20261217 | dev | MERGED | 合入 `169ab34a95a9adaa8cdd80e8a4e7e34ed45329e4`，Node 89/89、Pytest 263/32 跳过、macOS `thin-context` 6m24s 通过。 |
+| 729 | 状态收割与旧日志归档（2026-12） | docs/harvest-20261217 | dev | MERGED | 合入 `7ef614bda`，归档 7 份历史文件与 `2026-08..2026-10` 日志，macOS `docs` 52 秒通过。 |
+| 728 | PR #727 后状态与控制图对齐 | docs/align-status-post-pr727-20261217 | dev | MERGED | 合入 `d25da703b`，macOS `docs` 51 秒通过。 |
 | 727 | 内网增量构建器与轻量 CI 瘦身 | feat/fast-intranet-build-and-ci-slim | dev | MERGED | 受检 c2aef6d46，合入 a7c449a45，macOS intranet-deploy 1 分 49 秒通过；192.168.72.66 端到端增量构建 125.33 秒实测通过。 |
 | 726 | 提供方流中断部署回执 | docs/model-stream-abort-rollout-20261217 | dev | MERGED | 合入 ef6b17d4f，记录 PR #725 本机与 dky3-dev 部署冒烟回执。 |
 | 725 | 提供方流中断自动重试与失败诊断 | fix/model-stream-abort-recovery-20261217 | dev | MERGED | 受检 2f0546254，合入 5511bff40b6dccc1d9ca24a553a678e26aa7a77f，macOS failure-delivery 4 分 39 秒通过。 |
@@ -2734,6 +2743,10 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| perf/slim-verify-setup-exclusions-20261217 | CI 门禁治理，已合入 dev 并关闭 | PR #731 合入 `58e6b9317`，轻量门禁跳过冗余 `make setup`/`install-pi`/`doctor`（macOS `governance` 34s 通过）。 | 无剩余动作 | shared-agent |
+| perf/gateway-execution-tuning-20261217 | Capstone Agent 调优，已合入 dev 并关闭 | PR #730 合入 `169ab34a9`（Node 89/89、Pytest 263/32 跳过、macOS `thin-context` 6m24s 通过）。 | `dky3-canary` 与 `dky3-stable` 留守 `77becf9d2` 待推进；`data-gateway` 需同步放开 `readOnlyHint` | shared-agent |
+| docs/harvest-20261217 | 状态收割与归档，已合入 dev 并关闭 | PR #729 合入 `7ef614bda`，归档 7 文件及 `2026-08..2026-10` 日志，精简 `INDEX.md`。 | 无剩余动作 | shared-agent |
+| docs/align-status-post-pr727-20261217 | 状态对齐，已合入 dev 并关闭 | PR #728 合入 `d25da703b`（macOS `docs` 51s 通过）。 | 无剩余动作 | shared-agent |
 | feat/fast-intranet-build-and-ci-slim | 部署工具与 CI 瘦身，已合入 dev 并关闭 | PR #727 合入 `a7c449a45`，受检 `c2aef6d46`（macOS `intranet-deploy` 1m49s 通过）。 | 按需使用 `incremental_build.py` 推进内网增量发布 | shared-agent |
 | docs/model-stream-abort-rollout-20261217 | Capstone 部署回执，已合入 dev 并关闭 | PR #726 合入 `ef6b17d4f`，记录 PR #725 本机与 `dky3-dev` 验证。 | 无剩余动作 | shared-agent |
 | fix/model-stream-abort-recovery-20261217 | Capstone Agent 与 App，已合入 dev 并关闭 | PR #725 合入 `5511bff40`，受检 `2f0546254`（macOS `failure-delivery` 4m39s 通过）。 | `dky3-canary` 与 `dky3-stable` 留守 `77becf9d2` 待推进 | shared-agent |
@@ -2971,9 +2984,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `5511bff40` | API 与三个 Worker 同镜像 `7a4532016dfc`，`general-pi` 为 `b6ed992e3d85`。就绪、版本、build 身份与 dirty=false 通过。 | App http://127.0.0.1:5174/。[交接](RESUME-NEXT-SESSION.md)。 |
+| local-dev | App、API、Worker 与执行器 `169ab34a9` | API 与三个 Worker 同镜像 `604fbff4480a`，`general-pi` 为 `e57de1f56794`。就绪、版本、build 身份与 dirty=false 通过。 | App http://127.0.0.1:5174/。[交接](RESUME-NEXT-SESSION.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | App、API、Worker 与执行器 `5511bff40` | `dky3-dev` 滚动更新至 `5511bff40`（后端/Worker 同镜像 `1cbbe0366b33`，执行器 `a9c74164303c`，App `6d1276e6e5e1`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 78 会话、122 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_2c1a38aa8d12e14ee01c`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-5511bff40/`。 |
+| dky3-dev | App、API、Worker 与执行器 `169ab34a9` | `dky3-dev` 增量构建（89.76s）并滚动更新至 `169ab34a9`（后端/Worker 同镜像 `15a438cbc9d7`，执行器 `84909fdb6886`，App `4c4429d4b97b`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 80 会话、124 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_7a15dc1840d21cb3d8fb`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-169ab34a9/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
