@@ -488,3 +488,54 @@ test('boundToolResult truncated preview prioritizes summary, conflict, and guida
     assert.ok(Object.hasOwn(projected.preview,key),`missing priority key ${key}`);
   }
 });
+
+test('boundToolResult compacts heavy nested arrays while keeping by_data_source aggregates intact',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'observation-compact-heavy-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const makePoints=prefix=>Array.from({length:60},(_,i)=>({
+    time:`2026-12-01T00:${String(i).padStart(2,'0')}:00+00:00`,
+    value:`${prefix}.${i}`,
+    series:`{"data_source_id":"${prefix}","metric_id":"51112001","object_id":"0101340000"}`,
+    quality:'valid',
+    source_metadata:{
+      collect_time:`2026-12-01T00:${String(i).padStart(2,'0')}:00+08:00`,
+      business_quality:'raw_telemetered_valid',
+      description:`Detailed point metadata for ${prefix} sample index ${i} with extended diagnostic payload `.repeat(3),
+    },
+  }));
+  const makeSource=id=>({
+    data_source_id:id,
+    state:'succeeded',
+    total_points:60,
+    non_empty:true,
+    aggregates:[[{series_id:`{"data_source_id":"${id}"}`,count:60,invalid_count:0,min:'0.0',max:'12.5',mean:'3.2'}]],
+    windows:[{start_time:'2026-12-01T00:00:00+08:00',end_time:'2026-12-01T01:00:00+08:00',result:{job_id:`job_${id}`,state:'succeeded',points:makePoints(id)}}],
+  });
+  const doc={structuredContent:{
+    status:'ok',
+    provenance:{
+      provider_id:'epri-national-dispatch-bus',
+      source_fingerprint:'national-sg-via-28.160.2.32-20261109',
+      notes:Array.from({length:12},(_,i)=>`provenance-entry-${i}-`+'p'.repeat(300)),
+    },
+    gaps:[],
+    data:{by_data_source:[makeSource('0021340000'),makeSource('0021990100')]},
+  }};
+  const body=JSON.stringify(doc);
+  assert.ok(body.length>20000);
+  const result=await boundToolResult({content:[{type:'text',text:body}]},{
+    cwd,toolName:'data_gateway_sample',callId:'compact-1',maxChars:6000,
+  });
+  const projected=JSON.parse(result.content[0].text);
+  assert.equal(projected.preview_truncated,true);
+  const sources=projected.preview.data.by_data_source;
+  assert.equal(sources.length,2);
+  assert.equal(sources[0].data_source_id,'0021340000');
+  assert.equal(sources[0].non_empty,true);
+  assert.equal(sources[0].total_points,60);
+  assert.equal(sources[0].aggregates[0][0].max,'12.5');
+  assert.equal(sources[1].data_source_id,'0021990100');
+  assert.equal(sources[1].aggregates[0][0].count,60);
+  assert.equal(sources[0].windows.preview_type,'array');
+  assert.equal(sources[0].windows.total_items,1);
+});

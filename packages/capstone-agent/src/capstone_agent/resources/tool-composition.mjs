@@ -543,7 +543,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           required:['name','pointer','type']}]}}},
         oneOf:[{required:['ref']},{required:['historical_call_id']}],
         required:['name','tool','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
-      program:{type:'string',description:'JavaScript async function body. Use await and return, with no module import statements. Use tools.help() for supported helpers. Return a compact result.'},
+      program:{type:'string',description:'Async JS body (await/return, no import). Use tools.batch(...) or Promise.all for independent calls; return compact summaries, never raw arrays.'},
       tools:{type:'array',items:{type:'string'},description:programToolDescription},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
       oneOf:[
         {required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},
@@ -555,9 +555,19 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             not:{anyOf:['calls','program','tools','paged_table','partitioned_pages','paired_rollup'].map(key=>({required:[key]}))}},
           {required:['paired_rollup'],
             not:{anyOf:['calls','program','tools','paged_table','partitioned_pages','conditional_coverage'].map(key=>({required:[key]}))}}]:[]),
-      ],additionalProperties:false},
+      ]},
     async execute(callId,input,signal,execution,outputName){
       signal?.throwIfAborted();
+      if(execution!==templateExecution&&execution!==resultScriptExecution){
+        const allowedRootKeys=new Set(['calls','paged_table','program','tools','purpose','concurrency','max_calls','timeout_ms',
+          ...(templateEnabled?['partitioned_pages','conditional_coverage','paired_rollup']:[])]);
+        const unknownKeys=Object.keys(input??{}).filter(key=>!allowedRootKeys.has(key));
+        if(unknownKeys.length){
+          return {isError:true,content:[{type:'text',text:
+            `Unsupported top-level key(s) for agent_tools_execute: ${unknownKeys.join(', ')}. `+
+            `Remove them and pass only one form: {"calls":[...]}, {"program":"...","tools":[...]}, or {"paged_table":{...}}.`}]};
+        }
+      }
       if(Object.hasOwn(input,'paired_rollup')){
         try{
           if(['calls','program','tools','paged_table','partitioned_pages','conditional_coverage'].some(key=>Object.hasOwn(input,key)))throw Error('Use one composition form');

@@ -60,14 +60,18 @@ const PREVIEW_PRIORITY_KEYS=new Set([
   'status','state','error','error_code','gaps','binding_status','table_object_conflict',
   'next_action','next_actions','agent_guidance','aggregates','hourly_summary',
   'batch_summary','by_data_source','provenance','data',
+  'data_source_id','non_empty','total_points','point_count','job_id','completed_shards','total_shards',
 ]);
-function preview(value,depth,items,chars){
+const PREVIEW_HEAVY_ARRAY_KEYS=new Set([
+  'points','rows','records','values','samples','recent_attempts','codes','windows',
+]);
+function preview(value,depth,items,chars,compactHeavy=false){
   if(typeof value==='string')return value.length<=chars?value:value.slice(0,chars)+'… [read full result]';
   if(value===null||typeof value!=='object')return value;
   if(depth===0)return Array.isArray(value)?{preview_type:'array',total_items:value.length}:
     {preview_type:'object',keys:Object.keys(value).slice(0,items)};
   if(Array.isArray(value)){
-    const selected=value.slice(0,items).map(item=>preview(item,depth-1,items,chars));
+    const selected=value.slice(0,items).map(item=>preview(item,depth-1,items,chars,compactHeavy));
     return value.length<=items?selected:{preview_type:'array',total_items:value.length,items:selected,omitted_items:value.length-items};
   }
   const entries=Object.entries(value);
@@ -78,7 +82,17 @@ function preview(value,depth,items,chars){
     ordered=[...priority,...rest];
   }
   const selected=ordered.slice(0,items);
-  return {...Object.fromEntries(selected.map(([key,item])=>[key,preview(item,depth-1,items,chars)])),
+  return {...Object.fromEntries(selected.map(([key,item])=>{
+    if(compactHeavy&&PREVIEW_HEAVY_ARRAY_KEYS.has(key)&&Array.isArray(item)){
+      if(item.length===0)return [key,[]];
+      if(depth<=1)return [key,{preview_type:'array',total_items:item.length}];
+      const sampleCount=Math.min(item.length,depth>=4?3:1);
+      return [key,{preview_type:'array',total_items:item.length,
+        sample:item.slice(0,sampleCount).map(entry=>preview(entry,Math.min(depth-1,2),Math.min(items,4),Math.min(chars,120),true)),
+        omitted_items:item.length-sampleCount}];
+    }
+    return [key,preview(item,depth-1,items,chars,compactHeavy)];
+  })),
     ...(entries.length>items?{preview_omitted_keys:entries.length-items}:{})};
 }
 
@@ -166,8 +180,8 @@ export async function boundToolResult(result,{cwd=process.cwd(),toolName,callId,
       ?'Call '+reader+' with reference equal to full_result and a JSON pointer from this observation. Page arrays or text with offset and limit. Original output may be incomplete if the shell capture was truncated.'
       :'Use tools.inspect(full_result) and tools.read(full_result,pointer): structured data is at root. Legacy structure.base_pointer paths still work. Arrays accept {offset,limit}. Original file bytes keep the transport envelope; prefer these helpers over shell paths. Reuse this observation; not Authority evidence.'};
   let content;
-  for(const [depth,items,chars] of [[6,12,400],[5,6,240],[4,3,160],[2,2,80],[0,8,80]]){
-    content=[{type:'text',text:JSON.stringify({...envelope,preview:preview(source,depth,items,chars)})}];
+  for(const [depth,items,chars,compactHeavy] of [[7,12,400,false],[7,12,400,true],[7,6,180,true],[6,6,180,true],[5,6,160,true],[4,4,120,true],[2,2,80,true],[0,8,80,true]]){
+    content=[{type:'text',text:JSON.stringify({...envelope,preview:preview(source,depth,items,chars,compactHeavy)})}];
     if(size(content)<=maxChars)break;
   }
   if(size(content)>maxChars){
