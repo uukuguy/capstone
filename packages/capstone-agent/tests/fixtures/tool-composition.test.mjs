@@ -1054,3 +1054,13 @@ test('tools.awaitJob stops immediately when initial response is already state=su
   assert.equal(body.state,'succeeded');
   assert.deepEqual(body.data.aggregates,{count:1440});
 }));
+
+test('composition reports exact unsupported top-level key names without dispatching leaf calls',()=>fixture(async cwd=>{
+  let dispatched=0;
+  const t=tool(cwd,async()=>{dispatched++;return native({ok:true});});
+  const result=await t.execute('bad-root',{calls:[{id:'one',tool:'read',arguments:{}}],tool:'agent_tools_execute'});
+  assert.equal(result.isError,true);
+  assert.match(result.content[0].text,/Unsupported top-level key\(s\) for agent_tools_execute: tool/);
+  assert.match(result.content[0].text,/\{"calls":\[\.\.\.\]\}/);
+  assert.equal(dispatched,0);
+}));

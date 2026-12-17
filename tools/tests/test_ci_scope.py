@@ -144,6 +144,14 @@ def test_thin_context_pressure_projection_uses_focused_dev_gate():
     assert classify_changes(paths) == 'thin-context'
     assert classify_changes(paths + ['packages/grid-simulator/pyproject.toml']) == 'product'
     assert classify_changes(paths, target='main') == 'release'
+    preview_and_compose = [
+        'packages/capstone-agent/src/capstone_agent/resources/tool-result-context.mjs',
+        'packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs',
+        'packages/capstone-agent/tests/fixtures/tool-result-context.test.mjs',
+        'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
+    ]
+    assert classify_changes(preview_and_compose) == 'thin-context'
+    assert classify_changes(preview_and_compose, target='main') == 'release'
 
 
 def test_managed_skill_scope_excludes_unrelated_product_changes():
