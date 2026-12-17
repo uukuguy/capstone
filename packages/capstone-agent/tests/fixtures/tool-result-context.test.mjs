@@ -440,3 +440,51 @@ test('createHistoricalGatewayFollow advances multi-step next_actions when max_st
   await assert.rejects(follow.execute('bad',{historical_call_id:'call-init',pointer:'/provenance/next_actions/0',max_steps:2,arguments:{extra:1}}),
     /historical call ID and action pointer/i);
 });
+
+test('createHistoricalGatewayFollow stops when step reaches state=succeeded despite optional next_actions',async t=>{
+  const {createHistoricalGatewayFollow}=await import('../../src/capstone_agent/resources/general-data-gateway.mjs');
+  const cwd=await mkdtemp(join(tmpdir(),'historical-follow-terminal-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const path=join(cwd,'initial.json');
+  const initialDoc={structuredContent:{status:'ok',data:{state:'queued'},provenance:{agent_guidance:{next_actions:[{tool:'poll_job',arguments:{job:'j1'}}]}}}};
+  const body=JSON.stringify(initialDoc);
+  await writeFile(path,body);
+  const calls=[];
+  const invoke=async(name,params)=>{
+    calls.push([name,params]);
+    return {isError:false,content:[{type:'text',text:JSON.stringify({structuredContent:{
+      status:'ok',data:{state:'succeeded',hourly_summary:[{hour:'00',mean:10}]},
+      provenance:{agent_guidance:{next_actions:[{tool:'read_points',arguments:{job:'j1'}}]}},
+    }})}]};
+  };
+  const admitted=[{tool_call_id:'call-init',path,sha256:createHash('sha256').update(body).digest('hex')}];
+  const catalog={data_gateway_poll_job:{name:'poll_job'},data_gateway_read_points:{name:'read_points'}};
+  const follow=createHistoricalGatewayFollow(admitted,catalog,['data_gateway_poll_job','data_gateway_read_points'],invoke);
+  const result=await follow.execute('loop-terminal',{historical_call_id:'call-init',pointer:'/provenance/agent_guidance/next_actions/0',max_steps:3,max_wait_ms:1000});
+  assert.equal(result.isError,false);
+  assert.deepEqual(calls,[['data_gateway_poll_job',{job:'j1'}]]);
+  assert.equal(JSON.parse(result.content.at(-1).text).steps_executed,1);
+});
+
+test('boundToolResult truncated preview prioritizes summary, conflict, and guidance keys',async t=>{
+  const cwd=await mkdtemp(join(tmpdir(),'observation-priority-keys-'));
+  t.after(()=>rm(cwd,{recursive:true,force:true}));
+  const extraFields=Object.fromEntries(Array.from({length:20},(_,i)=>['extra_field_'+i,'v'.repeat(500)]));
+  const payload={
+    ...extraFields,
+    table_object_conflict:true,
+    aggregates:{count:1440},
+    hourly_summary:[{hour:'00:00',mean:100.5}],
+    batch_summary:{succeeded:3},
+    by_data_source:{src_a:{total_points:60}},
+    next_actions:[{tool:'next_step',arguments:{id:1}}],
+  };
+  const result=await boundToolResult({content:[{type:'text',text:JSON.stringify({structuredContent:payload})}]},{
+    cwd,toolName:'data_gateway_query',callId:'priority-1',maxChars:6000,
+  });
+  const projected=JSON.parse(result.content[0].text);
+  assert.equal(projected.preview_truncated,true);
+  for(const key of ['table_object_conflict','aggregates','hourly_summary','batch_summary','by_data_source','next_actions']){
+    assert.ok(Object.hasOwn(projected.preview,key),`missing priority key ${key}`);
+  }
+});

@@ -56,6 +56,11 @@ export async function resolveTaskObservation(records,ref,{cwd,useLedger}){
     envelope_pointer:saved.base_pointer??'',
     value:await readSavedObservation(saved.reference,saved.base_pointer??'',{cwd})};
 }
+const PREVIEW_PRIORITY_KEYS=new Set([
+  'status','state','error','error_code','gaps','binding_status','table_object_conflict',
+  'next_action','next_actions','agent_guidance','aggregates','hourly_summary',
+  'batch_summary','by_data_source','provenance','data',
+]);
 function preview(value,depth,items,chars){
   if(typeof value==='string')return value.length<=chars?value:value.slice(0,chars)+'… [read full result]';
   if(value===null||typeof value!=='object')return value;
@@ -65,7 +70,14 @@ function preview(value,depth,items,chars){
     const selected=value.slice(0,items).map(item=>preview(item,depth-1,items,chars));
     return value.length<=items?selected:{preview_type:'array',total_items:value.length,items:selected,omitted_items:value.length-items};
   }
-  const entries=Object.entries(value),selected=entries.slice(0,items);
+  const entries=Object.entries(value);
+  let ordered=entries;
+  if(entries.length>items){
+    const priority=[],rest=[];
+    for(const entry of entries)(PREVIEW_PRIORITY_KEYS.has(entry[0])?priority:rest).push(entry);
+    ordered=[...priority,...rest];
+  }
+  const selected=ordered.slice(0,items);
   return {...Object.fromEntries(selected.map(([key,item])=>[key,preview(item,depth-1,items,chars)])),
     ...(entries.length>items?{preview_omitted_keys:entries.length-items}:{})};
 }

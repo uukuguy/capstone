@@ -431,6 +431,10 @@ def test_selected_work_publication_reaches_actual_native_sdk_config_with_trusted
     assert 'not live source availability' in cached_context
     assert 'scope.executed true means the statement was cancelled' not in gateway_context
     assert 'When no next action is returned, select the next operation from the current published contract' in gateway_context
+    assert 'empty next_actions: [] list' in gateway_context
+    assert 'do not replace a wait duration with 0 for rapid empty polling' in gateway_context
+    assert 'do not split a returned batched array argument into serial single-item calls' in gateway_context
+    assert 'state="succeeded" with complete aggregates, time-bucket summaries' in gateway_context
     assert 'A successful tool call does not prove that its job succeeded' in gateway_context
     assert 'complete partition coverage, use agent_tools_execute paged_table if admitted' in gateway_context
     assert 'agent_runtime_tools and activate it with agent_tool_load' in gateway_context
