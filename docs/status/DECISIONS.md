@@ -1,5 +1,11 @@
 # Architectural Decisions
 
+## 2026-09-22 — Capstone Domain Packs integrate business APIs/frameworks rather than replacing agent orchestrators
+
+- **Decision:** Capstone Domain Packs encapsulate existing business APIs, domain frameworks (such as pandapower/PyPSA), and authority rules—comparable to Semantic Kernel Plugins, SAP CAP `@cap-js/mcp`, and Composio/Arcade—rather than competing as a generic agent orchestrator or workflow engine.
+- **Rationale:** Generic orchestration frameworks (such as Pydantic AI `Capability` or LangGraph) serve only as internal-mechanism references, while AiiDA informs provenance modeling; domain semantics and authority guarantees stay owned by Domain Packs and registered Authorities.
+- **Evidence:** `docs/status/_archive/2026-12/2026-09-22-capstone-opensource-research.txt`.
+
 ## 2026-12-06 — Workspace Ownership, User Authentication, and Repository Ownership Boundary
 
 - **Decision (Auth & Provider Boundary):** Support `CAPSTONE_AUTH_MODE=open|operator|account` (defaulting to existing `open`/`operator` compatibility). In `account` mode, authenticate via local username/password (`hashlib.scrypt` + `HttpOnly; SameSite=Lax` session cookies storing SHA-256 token hashes in PostgreSQL `capstone_accounts` / `capstone_account_sessions`) behind an `IdentityProvider` abstraction (`LocalPasswordProvider` implemented, `ProxyHeaderIdentityProvider` reserved for intranet SSO). Because legacy `capstone_users(user_id, created_at)` already exists with `capstone_threads.user_id` FK references, new account auth uses `capstone_accounts` and `capstone_account_sessions` rather than altering `capstone_users`.
@@ -177,7 +183,7 @@
 - **Failure boundary:** mandatory evidence/answer persistence fails closed; report, preview, cache and progress failures are diagnostic and cannot revoke an accepted primary answer.
 - **Scope:** preserve public grid compatibility, single binding, existing runs and C.1 historical evidence. Inventory remains conformance infrastructure. Segmented storage is conditional on measured OP-12 budgets; Pi risk expiry remains a release gate.
 - **Precedence:** replaces the prior immediate next action of C.2 selection; does not select GitHub as the second domain or authorize online provider runs.
-- **Evidence:** `docs/status/2026-09-05-capstone-design-code-review.md`.
+- **Evidence:** `docs/status/_archive/2026-12/2026-09-05-capstone-design-code-review.txt`.
 
 ## 2026-08-29 — A read-only inventory authority is the cross-domain conformance proof
 

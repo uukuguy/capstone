@@ -17,7 +17,6 @@
 
 1. **推进 `5511bff40` 至 `dky3-canary` / `dky3-stable`**：使用 `python3 deploy/intranet/incremental_build.py --host root@192.168.72.66 --target-rev <rev> --lane <lane>` 核对或发布。
 2. **继续 `capstone-artifacts` 副驾读/改聚焦制品闭环与 M4 推进**：先读 `5fe4ccccc` 中的交接，再在 `local-dev`（需先启动 Vite `:5174`）复现副驾读取和编辑聚焦制品正文的路径，核对工具注入、授权和改稿回执。M4 验收覆盖历史 `ProductRef` 兼容、Cookie 隔离和旧「成果」页签替换。[统一工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
-3. **可选状态整理**：执行 `/project-state harvest` 清理长期累积的 `INDEX.md`（1,200+ 行）及 `2026-08`–`2026-10` 历史 `JOURNAL.md` 条目。
 
 ```bash
 git show 5fe4ccccc:docs/status/RESUME-NEXT-SESSION.md

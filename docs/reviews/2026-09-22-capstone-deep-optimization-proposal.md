@@ -2,7 +2,7 @@
 
 评审日期：2026-09-22。源码基线：`1a788a491c77b20845bf09de30a7a08b460b1c12`。
 
-本文是代码审查与后续工作建议，没有启动生产代码改造。它补充工作区已有的[同日评审草稿](../status/2026-09-22-capstone-review.md)，保留其内容；后续获选工作仍应回填[现有优化计划](../superpowers/plans/2026-09-05-capstone-optimization.md)，避免形成另一份执行账本。
+本文是代码审查与后续工作建议，没有启动生产代码改造。它补充工作区已有的[同日评审草稿](../status/_archive/2026-12/2026-09-22-capstone-review.txt)，保留其内容；后续获选工作仍应回填[现有优化计划](../superpowers/plans/2026-09-05-capstone-optimization.md)，避免形成另一份执行账本。
 
 **总体判断**
 
@@ -88,7 +88,7 @@ Python 使用 `capture_output=True` 收集完整输出；[provisioning.py](../..
 
 **F06、F07：让证据浏览的来源和定位完整。**
 
-[trajectory API](../../packages/grid-agent/src/grid_agent/trajectory/api/app.py) 85 行创建 app 后只增加安全响应头，没有 Host allowlist。本轮 ASGI TestClient 以 `http://untrusted.example:8765` 请求 `/api/runs` 得到 200。已验证任意 Host 被接受；没有验证浏览器 DNS rebinding 完整攻击链。
+trajectory API (`packages/grid-agent/src/grid_agent/trajectory/api/app.py`, retired) 85 行创建 app 后只增加安全响应头，没有 Host allowlist。本轮 ASGI TestClient 以 `http://untrusted.example:8765` 请求 `/api/runs` 得到 200。已验证任意 Host 被接受；没有验证浏览器 DNS rebinding 完整攻击链。
 
 建议增加明确的本地 Host 校验，覆盖 IPv4、IPv6、端口与错误响应格式。是否增加 Origin 校验按实际本地 UI 请求方式决定，当前无需扩展为企业认证平台。
 
@@ -118,7 +118,7 @@ API receipt 可包含 authority ID、operation/contract version、request correl
 
 **三、明确证据、事实与答案的保证范围**
 
-[test_answer_admission.py](../../packages/grid-agent/tests/e2e/test_answer_admission.py) 167—214 行明确验证：把模型文本替换为错误数值，正确的 result/evidence 引用仍得到 `lineage_verified`。这符合当前设计，不能把它当成语义验证的证明，也不应恢复阻断式评价。
+`packages/grid-agent/tests/e2e/test_answer_admission.py` (retired) 167—214 行明确验证：把模型文本替换为错误数值，正确的 result/evidence 引用仍得到 `lineage_verified`。这符合当前设计，不能把它当成语义验证的证明，也不应恢复阻断式评价。
 
 建议从用户可核查性入手：在 Domain Pack 的 presentation 中形成由已准入结果派生的事实卡片，显示对象、指标、单位、条件、结果定位和引用；保持模型原文，评价单独展示。若增加语义一致性评估，将“引用有效”“源记录覆盖”“文本与事实一致”作为不同字段，允许 unavailable，且不改变成功计数。
 
