@@ -1,22 +1,24 @@
 # 下次会话交接
 
-> Updated: 2026-12-17 16:30 CST。
+> Updated: 2026-12-17 17:33 CST。
 
 ## 当前状态
 
-- **`dev` 基线（`a7c449a45`）**：[PR #727](https://github.com/uukuguy/capstone/pull/727)（`feat/fast-intranet-build-and-ci-slim`，受检 `c2aef6d46`，macOS `intranet-deploy` 门禁 `50004911215` 1m49s 通过）已合入 `dev`，完成前次计划的两项工程提速改造：
-  1. **内网增量构建**：新增 `deploy/intranet/incremental_build.py` 与 `tools/tests/test_intranet_incremental_build.py`，支持 `192.168.72.66` 离线源码增量构建（端到端实测 `125.33s`），并在依赖变更时以退出码 `2` 拒绝增量模式。
-  2. **轻量 CI 门禁瘦身**：在 `.github/workflows/verify.yml` 增加 npm 缓存、解耦治理契约检查与 `pandapower-application` 同步、瘦身 `failure-delivery` 门禁，并在 `tools/ci_scope.py` 新增 `intranet-deploy` 门禁。
-  - PR #727 未修改运行时包或镜像代码，各运行环境保持 PR #725 / PR #722 版本。
-- **意外关机重启后的实时运行状态（2026-12-17 16:22 实测）**：
-  - `local-dev` 后端（`http://127.0.0.1:8767`）：Docker 容器运行且就绪（`5511bff40`，API/Workers 共用镜像 `sha256:7a4532016dfc`，`general-pi` `b6ed992e3d85`）；本机 Vite 前端（`:5174`）在重启后已停止，需本地页面联调时运行 `make capstone-app-dev`。
-  - `dky3-dev`（`http://192.168.72.66:5176`）：在线运行 `5511bff40`（回退备份 `/data/capstone-dky3-dev-5176/runtime.env.bak-before-5511bff40`，冒烟回执 `runs/dky3-5511bff40/`）。
-  - `dky3-canary`（`http://192.168.72.66:5175`）与 `dky3-stable`（`http://192.168.72.66:5173`）：在线保持 `77becf9d2`。
+- **`dev` 基线（`58e6b9317`）**：
+  - [PR #729](https://github.com/uukuguy/capstone/pull/729)（`7ef614bda`）：完成 `2026-12` 状态收割与 `2026-08..2026-10` 日志归档。
+  - [PR #730](https://github.com/uukuguy/capstone/pull/730)（`169ab34a9`）：合入网关执行链中立调优（`awaitJob`/历史续行遇 `state=succeeded` 即停、大观测裁剪优先保留 `hourly_summary`/`aggregates`/`next_actions` 等键、引导显式叫停与禁 `wait=0` 空轮询）。
+  - [PR #731](https://github.com/uukuguy/capstone/pull/731)（`58e6b9317`）：精简 `.github/workflows/verify.yml` 中 `thin-context`、`capstone-artifacts`、`governance`、`intranet-deploy`、`gateway-session`、`gateway-map`、`docs` 的冗余 `make setup`/`install-pi`/`doctor`（macOS `governance` 门禁 34 秒通过）。
+- **四环境实时部署状态（2026-12-17 17:31 实测通过）**：
+  - `local-dev`（`http://127.0.0.1:5174` / `:8767`）：运行 `169ab34a9`（共享后端镜像 `604fbff4480a`，`general-pi` `e57de1f56794`，Vite 已启动且 `dirty: false`）。
+  - `dky3-dev`（`http://192.168.72.66:5176`）：经 `deploy/intranet/incremental_build.py`（`89.76s`）增量构建并上线至 `169ab34a9`（后端 `15a438cbc9d7`、`native` `84909fdb6886`、`app` `4c4429d4b97b`），`Qwen4-35B-A3B` 真实冒烟（`thr_7a15dc1840d21cb3d8fb`，制品 sha256 `bd3cba68...`）及 PG 保留（80 会话 / 124 次执行）通过；回退备份 `/data/capstone-dky3-dev-5176/runtime.env.bak-before-169ab34a9`，回执 `runs/dky3-169ab34a9/`。
+  - `dky3-canary`（`:5175`）与 `dky3-stable`（`:5173`）：保持 `77becf9d2` 未动。
+- **跨仓国调联调待办**：`../data-gateway/providers/epri-national-dispatch-bus/src/epri_national_dispatch_bus/implementation.py` 中 `prepare_national_measurement_query` 与 `sample_national_measurement_windows` 当前位于 `MUTATIONS`（`readOnlyHint=False`），会导致 Capstone 中继独占锁串行排队；待 `data-gateway` 侧发布第二轮批量契约至 `18007` 并放开只读注解后，在 `dky3-dev` 复跑基线对照。
 
 ## 恢复入口（均需用户确认后执行）
 
-1. **推进 `5511bff40` 至 `dky3-canary` / `dky3-stable`**：使用 `python3 deploy/intranet/incremental_build.py --host root@192.168.72.66 --target-rev <rev> --lane <lane>` 核对或发布。
-2. **继续 `capstone-artifacts` 副驾读/改聚焦制品闭环与 M4 推进**：先读 `5fe4ccccc` 中的交接，再在 `local-dev`（需先启动 Vite `:5174`）复现副驾读取和编辑聚焦制品正文的路径，核对工具注入、授权和改稿回执。M4 验收覆盖历史 `ProductRef` 兼容、Cookie 隔离和旧「成果」页签替换。[统一工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
+1. **国调执行链联调对照**：待 `data-gateway` 第二轮契约上线 `18007` 并确认 `readOnlyHint` 后，在 `dky3-dev` 对比基线 `work_e86b1c8dca45f66291ab` 复测端到端轮次与耗时。
+2. **推进 `169ab34a9` 至 `dky3-canary` / `dky3-stable`**：使用 `python3 deploy/intranet/incremental_build.py --host root@192.168.72.66 --base-rev 77becf9d2 --target-rev 169ab34a9 --lane <lane>` 增量构建与发布。
+3. **继续 `capstone-artifacts` 副驾读/改聚焦制品闭环与 M4 推进**：先读 `5fe4ccccc` 中的交接，再在 `local-dev`（`:5174` 已就绪）复现副驾读取和编辑聚焦制品正文的路径，核对工具注入、授权和改稿回执。[统一工作清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)
 
 ```bash
 git show 5fe4ccccc:docs/status/RESUME-NEXT-SESSION.md
