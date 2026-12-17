@@ -66,7 +66,7 @@ process.on('message',async message=>{
       let currentRef=initialRef,steps=0,waitedMs=0,last=await tools.read(initialRef,'');
       while(steps<maxSteps){
         const state=last?.data?.state,status=last?.status;
-        if(status==='error'||state==='failed'||state==='cancelled'||last?.data?.replan_required)break;
+        if(status==='error'||state==='failed'||state==='cancelled'||state==='succeeded'||state==='completed'||last?.data?.replan_required)break;
         const found=findAction(last);
         if(!found)break;
         const waitMs=Number.isFinite(found.act.wait_ms)?Math.max(0,found.act.wait_ms):

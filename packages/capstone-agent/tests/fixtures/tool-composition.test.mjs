@@ -1033,3 +1033,24 @@ test('tools.table with register_product returns primary role, null_counts and sa
   const products=JSON.parse(await readFile(saved.products_manifest_path,'utf8')).products;
   assert.ok(products.some(p=>p.role==='primary'&&p.path.endsWith('/data.csv')));
 }));
+
+test('tools.awaitJob stops immediately when initial response is already state=succeeded',()=>fixture(async cwd=>{
+  const declared=structuredClone(catalog);
+  let calls=0;
+  const oneShot=tool(cwd,async()=>{
+    calls++;
+    return {isError:false,content:[{type:'text',text:JSON.stringify({
+      structuredContent:{status:'ok',data:{state:'succeeded',aggregates:{count:1440}},
+        provenance:{agent_guidance:{next_actions:[{tool:'read',arguments:{phase:'optional-page'}}]}}},
+    })}]};
+  },{catalog:declared});
+  const result=await oneShot.execute('await-terminal',{tools:['read'],program:`
+    const initial=await tools.call('read',{phase:'prepare'});
+    return await tools.awaitJob(initial.ref,{max_steps:4,poll_ms:0,max_wait_ms:5000});`});
+  assert.equal(result.isError,false,result.content[0].text);
+  const body=JSON.parse(result.content[0].text).result;
+  assert.equal(calls,1);
+  assert.equal(body.steps,0);
+  assert.equal(body.state,'succeeded');
+  assert.deepEqual(body.data.aggregates,{count:1440});
+}));

@@ -67,12 +67,12 @@ export function createHistoricalGatewayFollow(observations,catalog,admittedNames
           parsed=raw?.structuredContent??raw;
         }catch{parsed=undefined;}
         if(!parsed||typeof parsed!=='object')break;
-        if(parsed.status==='error'||parsed.data?.state==='failed'||parsed.data?.state==='cancelled'||parsed.data?.replan_required)break;
+        const state=parsed.data?.state;
+        if(parsed.status==='error'||state==='failed'||state==='cancelled'||state==='succeeded'||state==='completed'||parsed.data?.replan_required)break;
         const nextAction=nextContinuation(parsed);
         if(!nextAction)break;
         let nextName;
         try{nextName=identities.resolve(nextAction.name);}catch{break;}
-        const state=parsed.data?.state;
         const stepWait=nextAction.waitMs>0?nextAction.waitMs:
           (state==='running'||state==='queued'||parsed.data?.background_running?1500:0);
         if(waitedMs+stepWait>maxWaitMs||stepWait>=deadlineAt-Date.now())break;
