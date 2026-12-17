@@ -131,9 +131,43 @@ export async function resolveGatewayContracts(config,names,{signal,fetchImpl=glo
   return Object.fromEntries(names.map(name=>[name,gateway.catalog.tools[name]]));
 }
 
+// Discover reference producers from the current publication, never from a
+// configured tool name. Suggestions do not activate tools or confer grants.
+function referenceSources(config,field){
+  const allowed=config.applicationPolicy?.allowed_tools;
+  return Object.entries(config.dataGateway.catalog.tools).filter(([name,tool])=>
+    (!allowed||allowed.includes(name))&&tool.annotations?.readOnlyHint===true&&
+    (tool.progressive?.capability?.semantics?.output_reference_kinds?.includes?.(field)||
+      tool.description?.includes(field)&&!tool.inputSchema?.properties?.[field]))
+    .sort(([,a],[,b])=>Number(b.description?.includes('definition_revision')??false)-
+      Number(a.description?.includes('definition_revision')??false))
+    .map(([name])=>name);
+}
+
+function checkMappingReference(config,name,args){
+  const ref=args?.metric_ref;
+  if(!ref?.object_ref||ref.measurement_id==null)return;
+  const tool=config.dataGateway.catalog.tools[name];
+  const provider=tool?.progressive?.capability?.provider_id;
+  if(!provider||tool.annotations?.readOnlyHint!==true)return;
+  // Only the provider that publishes versioned query options owns this
+  // composite reference. Other providers can accept different structures.
+  const sources=referenceSources(config,'metric_ref').filter(key=>{
+    const candidate=config.dataGateway.catalog.tools[key];
+    return candidate.progressive?.capability?.provider_id===provider&&
+      candidate.description?.includes('measurement_id')&&candidate.description.includes('definition_revision');
+  });
+  if(!sources.length)return;
+  const missing=['mapping_id','measurement_object_type','revision'].filter(key=>ref[key]==null);
+  if(missing.length)throw Error('Incomplete metric_ref. No calls executed. Missing '+missing.join(', ')+
+    '. Copy the complete query_options[].metric_ref from '+sources.join(', ')+
+    ' for this object and measurement_id. A directory code alone is insufficient. If no mapping is published, report the gap.');
+}
+
 export async function validateGatewayBatch(config,calls,{signal,fetchImpl=globalThis.fetch}={}){
   const gateway=config.dataGateway;
   if(!gateway)throw Error('Batch preflight unavailable; no calls executed');
+  for(const call of calls)checkMappingReference(config,call?.name,call?.arguments);
   const remaining=Math.min(1800000,config.deadlineAt-Date.now());
   if(remaining<=0)throw Error('gateway task deadline exceeded');
   const deadline=AbortSignal.timeout(Math.ceil(remaining));
@@ -248,6 +282,12 @@ function decisionContext(config,name,args,source,ref){
   }
   if(data?.business_resolution||Array.isArray(data?.business_resolutions)){
     context.declaration_policy='Reuse selected declarations from this receipt for the same snapshot, object type and scope. State the basis. Read omitted items via observation_ref. Candidates are not selections. A partial declaration proves neither object binding nor values. Never borrow IDs from another source. If verification is still needed, use one exact batch action via agent_tools_execute tools.follow(observation_ref,pointer).';
+    const references={object_ref:referenceSources(config,'object_ref').slice(0,4),
+      metric_ref:referenceSources(config,'metric_ref').slice(0,4)};
+    if(references.metric_ref.length){
+      context.reference_tools=references;
+      context.mapping_policy='先复用本回执中同版同对象类型的已选声明。未选定时先按原口径核对候选或批量目录动作。需要时序值时，按获准工具的精确契约取得本来源 object_ref，再用各项 measurement_id 分别核对 query_options。只用实际返回的完整 metric_ref。无映射的分项单独报告。目录命中、原表记录和其他年份样本都不能证明对象映射。只核对请求年份。不要用全库搜索替代映射核对。';
+    }
     const allowed=new Set(config.applicationPolicy?.allowed_tools??Object.keys(gateway.catalog.tools));
     const identities=createToolIdentityResolver(gateway.catalog.tools,
       (config.gatewayCodeModeTools??Object.keys(gateway.catalog.tools)).filter(tool=>allowed.has(tool)));
@@ -309,6 +349,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
     async execute(callId,args,signal,_onUpdate,context){
       await resolveGatewayContracts(config,[name],{signal,fetchImpl});
       const observationPolicy=context?.[gatewayInvocationOptions];
+      checkMappingReference(config,name,args);
       signal?.throwIfAborted();
       if(stopped)throw new Error(stopped);
       if(!observationPolicy?.refresh_reason&&reusableGatewayRead(gateway.catalog.tools[name],args)){

@@ -60,6 +60,8 @@ const PREVIEW_PRIORITY_KEYS=new Set([
   'status','state','error','error_code','gaps','binding_status','table_object_conflict',
   'next_action','next_actions','agent_guidance','aggregates','hourly_summary','same_table_alternatives',
   'batch_summary','by_data_source','provenance','data','partition_summary','business_resolution_summary',
+  'query_options','metric_ref','mapping_id','measurement_id','measurement_object_type','object_ref',
+  'source_instance','source_revision','revision','missing_tables','missing_years','reason','scope',
   'data_source_id','non_empty','total_points','point_count','job_id','completed_shards','total_shards',
 ]);
 const PREVIEW_HEAVY_ARRAY_KEYS=new Set([

@@ -2664,3 +2664,7 @@ check passed. No CI, integration or remote deployment performed.
 - 01:54 [fecc81939] PR #736 merged via process proxy. Confirmed identical trees and closed fix/atlas-observations. Relay and progressive tests passed 100/100.
 - 01:57 [fecc81939] Local autonomous attempt_8b42bd3c6b203bf4 took 125.33s and 49 requests. Nested partition gaps needed explicit propagation.
 - 01:59 Preserved scope qualifiers and forwarded nested decision guidance through composition. Node passed 126 tests in 4.97s.
+- 02:00 [df35c8885] PR #737 merged into dev [066590645]. Verified matching trees and closed fix/gateway-decision-context.
+- 02:00 Live snapshot f6063e966615 replay preserved all three declarations, unmet object checks and action pointer in 5533 characters.
+- 02:06 [066590645] Three fresh sessions refused unsupported peaks. One omitted mapping verification and one repeated incomplete references.
+- 02:08 PR #737 CI reported 143 type errors in unchanged artifacts_http.py, artifacts_store.py and host_api.py. PR #736 CI cancelled.
