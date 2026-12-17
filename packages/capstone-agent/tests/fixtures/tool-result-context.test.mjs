@@ -5,6 +5,69 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {boundToolResult,restoreToolResult,readSavedObservation,structureIndex} from '../../src/capstone_agent/resources/tool-result-context.mjs';
+import {createDataGatewayTools} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
+
+test('long declarations preserve selected pairs, uncertainty and exact fallback paths',async t=>{
+ const cwd=await mkdtemp(join(tmpdir(),'declarations-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const rows=['a','b','c'].map((business_goal,i)=>({business_goal,state:'needs_object_snapshot',
+   missing_inputs:['object'],metric:{MEAS_ID:String(i),NAME_CHN:'metric '+i},notes:'x'.repeat(15000)}));
+ const source={status:'partial',data:{padding:'p'.repeat(40000),business_resolutions:rows,snapshot:{revision:'v1'}},
+   provenance:{next_actions:[{tool:'lookup',arguments:{queries:['0','1','2']}}]},gaps:[{reason:'missing_directory'}]};
+ const run=async(maxChars=24000)=>JSON.parse((await boundToolResult({content:[{type:'text',
+   text:JSON.stringify({structuredContent:source})}]},{cwd,toolName:'resolve',callId:'current',maxChars})).content[0].text);
+ const {declarations:d}=await run();
+ assert.deepEqual(d.business_resolutions,rows.map(({notes,...rest})=>rest));
+ assert.equal(d.snapshot_revision,'v1');assert.equal(d.actions_pointer,'/provenance/next_actions');
+ assert.deepEqual(d.gap_reasons,['missing_directory']);
+ const small=await run(1500);
+ assert.equal(small.declarations.pointer,'/data/business_resolutions');
+ assert.deepEqual(await readSavedObservation(small.full_result,small.declarations.pointer,{cwd}),rows);
+ delete source.data.business_resolutions;
+ source.data.business_resolution={business_goal:'ambiguous',state:'unresolved',metric_candidates:[rows[0],rows[1]]};
+ const item=(await run()).declarations.business_resolution;
+ assert.equal(item.metric,undefined);assert.equal(item.candidate_count,2);
+ assert.equal(item.candidates_pointer,'/data/business_resolution/metric_candidates');
+});
+
+test('task-local partition evidence requires a common versioned mapping, never empty scans or errors',async t=>{
+ const cwd=await mkdtemp(join(tmpdir(),'partitions-'));
+ t.after(()=>rm(cwd,{recursive:true,force:true}));
+ const tools=Object.fromEntries(['metadata','probe','read','other'].map(name=>[name,{name,inputSchema:{},
+   annotations:{readOnlyHint:true,idempotentHint:true}}]));
+ const dataGateway={taskId:'task',catalog:{revision:'r',tools,tool_hashes:Object.fromEntries(Object.keys(tools).map(k=>[k,k]))}};
+ const config={dataGateway,deadlineAt:Date.now()+10000};
+ let body,calls=0;
+ const run=(name,args={})=>createDataGatewayTools(config,{cwd,fetchImpl:async(_,options)=>{
+   const {call_id}=JSON.parse(options.body);calls++;
+   return {ok:true,json:async()=>({result_json:JSON.stringify({structuredContent:body}),observation:{
+     kind:'external_gateway_observation',task_id:'task',tool_call_id:call_id,tool:name,catalog_revision:'r',tool_schema_sha256:name}})};
+ }}).find(tool=>tool.name===name).execute('call-'+calls,args);
+ const metric=measurement_id=>({measurement_id,mapping_id:'mapping',revision:'v1',object_ref:{object_id:'object'}});
+ const args={metric_ref:metric('a'),start_time:'2026-01-01T00:00:00Z',end_time:'2026-01-03T00:00:00Z'};
+ body={status:'ok',data:{metrics:['a','b'].map(measurement_id=>({measurement_id,query_options:[{tool:'read',metric_ref:metric(measurement_id)}]}))}};
+ await run('metadata');
+ body={status:'partial',data:{source_revision:'v1',sources:[],scan_complete:false},gaps:[{reason:'invalid_query'}],
+   provenance:{source_instance:'source'}};
+ await run('probe',args);
+ body.gaps=[{reason:'missing_annual_partition',scope:{missing_tables:['example_2026']}}];
+ await run('probe',args);
+ const narrow={...args,metric_ref:metric('b'),end_time:'2026-01-01T00:30:00Z'};
+ await assert.rejects(run('read',narrow),/call-2/);
+ assert.equal(calls,3);
+ body={status:'ok',data:{}};
+ await run('other',narrow);
+ await run('read',{...narrow,source_id:'independent'});
+ await run('read',{...narrow,metric_ref:{...metric('b'),revision:'v2'}});
+ await run('read',{...narrow,metric_ref:{...metric('b'),mapping_id:'other'}});
+ await run('read',{...narrow,end_time:'2027-01-02T00:00:00Z'});
+ assert.equal(calls,8);
+ body={status:'partial',data:{business_resolution:{business_goal:'x',state:'pending'}},provenance:{
+   next_actions:[{tool:'other',arguments:{queries:['x']}},{tool:'unpublished',arguments:{}}]}};
+ const response=await run('metadata');
+ assert.deepEqual(JSON.parse(response.content[1].text).optional_actions,[{tool:'other',pointer:'/provenance/next_actions/0'}]);
+ assert.equal(calls,9);
+});
 
 test('bounded structure index exposes populated containers before empty slots without leaking data',()=>{
  const value={...Object.fromEntries(Array.from({length:20},(_,i)=>['slot_'+i,{}])),
