@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #777。按选择接续同源异名状态查询已合入 `3ebcf5354`。宿主核验已签发状态、终态和最新请求，严格解析一次交付。真实模型和合成来源验证等待与预览，G12 业务对照未通过。 `fix/work-review-delivery` 位于 .worktrees/agent-turns。按同一预算重放原题，覆盖并发、折叠、反证、重复读取和更正隔离。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #778。区分已读取和本轮可见的材料已合入 `ee51df913`。保留点选原件与未展示清单，五条轨迹重放。安徽分母候选进入最终判断，实模复测另记。 `feat/work-verified-sets` 位于 .worktrees/agent-turns。不依赖业务工具名、不扩大权限或模型轮数。验证截页、空值、重复、来源变化和真实业务对照。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

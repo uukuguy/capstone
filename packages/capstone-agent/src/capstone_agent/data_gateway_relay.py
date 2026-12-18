@@ -1,6 +1,6 @@
 """Task catalog grants and host-issued gateway observation receipts."""
 from copy import deepcopy
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import replace
 from hashlib import sha256
 import asyncio
@@ -72,6 +72,92 @@ def work_capability_options(catalog, allowed):
         if len(encode(index)) <= budget:
             return index
     return {"revision": catalog["revision"], "count": len(names), "index_omitted": True}
+
+
+def _returned_columns(sources):
+    """Compare typed cells, not business keys or source-wide coverage."""
+    arrays = []
+    unverified = []
+    identities = set()
+    for source in sources:
+        if (not isinstance(source, dict) or source.get('status') != 'ok' or source.get('error')
+                or source.get('gaps')):
+            return None
+        data = source.get('data')
+        if not isinstance(data, (dict, list)):
+            return None
+        provenance = source.get('provenance', {})
+        containers = (source, provenance, data if isinstance(data, dict) else {})
+        if any(not isinstance(section, dict) or section.get('next_offset') is not None
+               or section.get('has_more') or section.get('truncated') or section.get('complete') is False
+               or section.get('gaps') or section.get('next_action') or section.get('next_actions')
+               or any((v is False and (k == 'verified' or k.endswith('_complete')
+                                       or (section is not provenance and k.endswith('_verified'))))
+                      or (v is True and k.endswith('_truncated')) for k, v in section.items())
+               for section in containers):
+            return None
+        # A source may expressly disclaim snapshot verification. Preserve
+        # that limit, even if the corresponding body is currently folded.
+        limits = [k for k, v in provenance.items() if k.endswith('_verified') and v is False]
+        if len(limits) > 8 or any(len(k) > 96 or not k.isprintable() for k in limits):
+            return None
+        unverified.append(sorted(limits))
+        # A changed or missing declared source marker prevents comparison,
+        # even within one task and frozen publication.
+        identities.add(fingerprint([{k: v for k, v in section.items() if k.endswith('_revision') or k in (
+            'revision', 'provider_id', 'registration_id', 'data_environment', 'source_instance', 'service_instance')}
+            for section in containers]))
+        rows = {'/data': data} if isinstance(data, list) else {
+            '/data/' + k.replace('~', '~0').replace('/', '~1'): v for k, v in data.items()
+            if isinstance(v, list) and 0 < len(k) <= 96 and k.isprintable()}
+        if not rows or len(rows) > 16:
+            return None
+        arrays.append(rows)
+    if len(identities) != 1 or not 2 <= len(arrays) <= 8:
+        return None
+    checks = []
+    cells = 0
+    for path in sorted(set.intersection(*(set(a) for a in arrays))):
+        groups = [a[path] for a in arrays]
+        if (not all(0 < len(g) <= 4096 for g in groups)
+                or not all(isinstance(row, dict) and len(row) <= 64 for g in groups for row in g)):
+            continue
+        if all(len(g) == 1 for g in groups):
+            continue
+        names = set(groups[0][0])
+        for group in groups:
+            for row in group:
+                cells += len(row)
+                if cells > 131072:
+                    return None
+                names.intersection_update(row)
+        fields = {}
+        for name in sorted(names):
+            if not 0 < len(name) <= 96 or not name.isprintable():
+                continue
+            columns = [[row.get(name) for row in g] for g in groups]
+            kind = type(columns[0][0])
+            if kind not in (int, str) or not all(type(x) is kind and (
+                    bool(x.strip()) if isinstance(x, str) else abs(x) < 2 ** 53) for c in columns for x in c):
+                continue
+            counts = [Counter(c) for c in columns]
+            distinct = [len(c) for c in counts]
+            common = set.intersection(*(set(c) for c in counts))
+            shared = len(common)
+            once = [sum(n == 1 for n in c.values()) for c in counts]
+            fields[name] = dict(type='string' if kind is str else 'integer', distinct=distinct,
+                                once=once, repeated=[total - one for total, one in zip(distinct, once)],
+                                once_in_each=sum(all(c[x] == 1 for c in counts) for x in common),
+                                outside_common=[n - shared for n in distinct],
+                                shared=shared, same_set=all(n == shared for n in distinct),
+                                same_counts=all(c == counts[0] for c in counts[1:]),
+                                same_order=all(c == columns[0] for c in columns[1:]))
+        if fields:
+            checks.append(dict(path=path, rows=[len(g) for g in groups], fields=fields))
+    if not checks:
+        return None
+    return dict(kind='returned_columns/1', arrays=checks,
+                **({'unverified_provenance': unverified} if any(unverified) else {}))
 
 
 def _checked_request_contract(contract):
@@ -347,6 +433,7 @@ class DataGatewayAccess:
                     inputs=fields(contract.get('inputSchema')), outputs=fields(contract.get('outputSchema')),
                     follow=lambda ref, pointer, name=name: self._work_action(task_id, name, ref, pointer),
                     validate_follow=lambda args, name=name: preflight(name, args, issued=True),
+                    relate=lambda refs, name=name: self._work_compare(task_id, name, refs),
                     recheck=lambda ref, name=name: self._work_current(task_id, name, ref))
             candidates, receivers = {}, {}
             for name in grants:
@@ -440,6 +527,31 @@ class DataGatewayAccess:
                     and current.get('reused_from', current['tool_call_id']) == before.get('reused_from', ref)
                     and cached['result_json'] == issued['response']['result_json']
                     and self.validate_batch(task_id, [{'name': name, 'arguments': args}])['valid'])
+
+    def _work_compare(self, task_id, name, refs):
+        """Check immutable originals only. Never issue a query for a comparison."""
+        if not 2 <= len(refs) <= 8 or len(set(refs)) != len(refs):
+            return None
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record or record.get('failure'):
+                return None
+            bodies = []
+            requests = set()
+            for ref in refs:
+                item = record['issued'].get(ref)
+                if not item:
+                    return None
+                receipt = item['response']['observation']
+                if receipt.get('reused_from') or receipt['arguments_sha256'] in requests:
+                    return None
+                requests.add(receipt['arguments_sha256'])
+                bodies.append(item['response']['result_json'])
+            if sum(map(len, bodies)) > 2_000_000:
+                return None
+            if not all(self._work_current(task_id, name, ref) for ref in refs):
+                return None
+        return _returned_columns([json.loads(body).get('structuredContent') for body in bodies])
 
     def _work_action(self, task_id, name, ref, pointer):
         """Resolve a chosen protocol action from this task's original signed-off receipt."""

@@ -208,6 +208,45 @@ def delivery_limits(nodes):
             or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
 
 
+def _related_observations(state, grants):
+    """Only compare the complete group selected in the same decision."""
+    nodes = state["nodes"]
+    active = {k for name in ("focus", "recent", "working", "deferred") for k in state.get(name, ())}
+    groups = {}
+    for key, row in nodes.items():
+        tool = row.get("tool")
+        step = row.get("recorded_at")
+        grant = grants.get(tool)
+        if not step or not grant or not grant.reusable or not grant.relate:
+            continue
+        groups.setdefault((step, tool, tuple(sorted(row.get("targets", [])))), []).append(key)
+    results = []
+    # Bound local work as well as the material in the decision. Prefer fresh
+    # groups. Never take the first few members of a larger group.
+    inspected = 0
+    for (_, tool, _), keys in sorted(groups.items(), reverse=True):
+        if not 2 <= len(keys) <= 8 or not active.intersection(keys):
+            continue
+        keys.sort()
+        rows = [nodes[k] for k in keys]
+        if any(row["revision"] != state["revision"] or row["status"] != "ok"
+               or row.get("contract", grants[tool].version) != grants[tool].version
+               or any(row.get(k) for k in ("part_of", "member_of", "follow", "repeat", "region", "rechecked",
+                                            "reused_from", "stopped"))
+               or row["receipt"].get("outline", {}).get("reused_from") for row in rows):
+            continue
+        relate = grants[tool].relate
+        if not relate:
+            continue
+        inspected += 1
+        comparison = relate(tuple(row["receipt"]["ref"] for row in rows))
+        if comparison and len(encode(comparison)) <= 2048:
+            results.append({"refs": keys, "check": comparison})
+        if inspected == 4:
+            break
+    return results
+
+
 def _decision_need(state, packet, trigger, questions, grants):
     """Separate new evidence from a closer look at old evidence or a repaired proposal."""
     nodes = state["nodes"]
@@ -634,6 +673,9 @@ class Work:
         deferred = packet.pop("deferred")
         if deferred:
             packet["decision_need"]["deferred"] = deferred
+        relations = _related_observations(state, access.grants)
+        if relations:
+            packet["decision_need"]["relations"] = relations
         candidates = self._independent(state, access)
         if candidates:
             packet["prior_scope"] = {**state["correction"], "candidates": {
@@ -684,6 +726,8 @@ class Work:
                      affected=packet["affected"], recent=state["recent"],
                      candidates={k: digest(r) for k, r in candidates.items()},
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
+        if relations:
+            claim["relations"] = relations
         self._commit(state, dict(claim=claim, recent=[], wake=None, diagnostic=None,
                                  model_count=state["model_count"] + 1), "model_claim")
         return {"request": request, "view": packet, "digest": claim["digest"]}

@@ -1395,6 +1395,111 @@ def test_failed_attempt_guides_a_new_read_but_cannot_create_evidence(tmp_path):
     assert decision["diagnostics"] == ["t1_0"] and not decision["refs"]
 
 
+@pytest.mark.parametrize(("left", "right", "same_set", "same_counts", "same_order", "shared"), [
+    (["r-1", "r-2"], ["r-1", "r-2"], True, True, True, 2),
+    (["r-1", "r-2", "r-2"], ["r-2", "r-1", "r-2"], True, True, False, 2),
+    (["r-1", "r-2", "r-2"], ["r-1", "r-1", "r-2"], True, False, False, 2),
+    (["r-1", "r-1"], ["r-1"], True, False, False, 1),
+    (["r-1", "r-2", "r-3"], ["r-2", "R-1"], False, False, False, 1),
+    ([7, 5], [7, 5, 8], False, False, False, 2)])
+def test_one_decision_gets_checked_returned_columns_without_another_query_or_model_turn(
+        tmp_path, left, right, same_set, same_counts, same_order, shared):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        items = left if arguments["key"] == "left" else right
+        return {"structuredContent": {"status": "ok", "provenance": {"transaction_snapshot_verified": False},
+            "data": {"source_revision": "active",
+            "a/b~": [{"code": key, "note": None, "flag": False} for key in items],
+            "next_offset": None}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "left"}, "L")
+    first["tool_calls"].append({**select(READ, {"key": "right"}, "R")["tool_calls"][0], "index": 1})
+    verdict = select("agent_work", {"deliver": "Ready.", "basis": ["t1_0", "t1_1"]}, "final")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, verdict], gateway)
+    assert sorted(calls) == ["left", "right"] and len(requests) == state["model_count"] == 2
+    relation, = work_view(requests[1])["decision_need"]["relations"]
+    assert relation["refs"] == ["t1_0", "t1_1"]
+    assert relation["check"]["kind"] == "returned_columns/1"
+    assert relation["check"]["unverified_provenance"] == [["transaction_snapshot_verified"]] * 2
+    rows, = relation["check"]["arrays"]
+    assert rows["path"] == "/data/a~1b~0" and rows["rows"] == [len(left), len(right)]
+    unique = [{k for k in items if items.count(k) == 1} for items in [left, right]]
+    assert rows["fields"] == {"code": {"type": "string" if isinstance(left[0], str) else "integer",
+        "distinct": [len(set(left)), len(set(right))], "shared": shared, "same_set": same_set,
+        "once": [len(s) for s in unique], "once_in_each": len(unique[0] & unique[1]),
+        "repeated": [len(set(items) - s) for items, s in zip([left, right], unique)],
+        "outside_common": [len(set(left)) - shared, len(set(right)) - shared],
+        "same_counts": same_counts, "same_order": same_order}}
+    assert set(state["result"]["references"]) == {"t1_0", "t1_1"}
+
+
+@pytest.mark.parametrize("case", ["changed", "error", "partial", "gaps", "next", "more", "different_field",
+    "missing", "mixed", "null", "bool", "number", "empty", "large_int", "scope", "duplicate", "beyond",
+    "revoked", "forged", "foreign", "refresh", "unissued", "unverified", "truncated_field", "partial_field",
+    "continuation", "missing_revision"])
+def test_local_column_checks_never_guess_missing_types_pages_or_ownership(case):
+    async def upstream(name, arguments, catalog):
+        rows = [{"key": "01"}, {"key": "02"}]
+        data: dict = {"source_revision": "R", "rows": rows}
+        body = {"status": "ok", "data": data, "provenance": {"source_instance": "first"}}
+        if arguments["key"] == "right":
+            if case == "changed":
+                data["source_revision"] = "S"
+            if case == "scope":
+                body["provenance"] = {"source_instance": "second"}
+            if case in ("error", "partial"):
+                body["status"] = case
+            if case == "gaps":
+                body["gaps"] = [{"code": "incomplete"}]
+            if case == "next":
+                data["next_offset"] = 2
+            if case == "more":
+                data["has_more"] = True
+            if case == "different_field":
+                data["rows"] = [{"id": "01"}, {"id": "02"}]
+            if case == "missing":
+                data["rows"] = [{"key": "01"}, {}]
+            if case == "unverified":
+                data["complete"] = False
+            if case == "truncated_field":
+                data["items_truncated"] = True
+            if case == "partial_field":
+                data["keys_verified"] = False
+            if case == "continuation":
+                data["next_actions"] = [{"pointer": "more"}]
+            if case == "missing_revision":
+                data.pop("source_revision")
+            if case == "beyond":
+                data["rows"] = [{"key": str(i)} for i in range(5000)]
+            values = {"mixed": 2, "null": None, "bool": True, "number": 2.5, "empty": "", "large_int": 2 ** 62}
+            if case in values:
+                data["rows"] = [{"key": "01"}, {"key": values[case]}]
+        return {"structuredContent": body}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    task = REQUEST.task_id
+    relate = gateway.work_grants(task, {READ})[READ].relate
+    assert relate
+    for ref in ["left", "right"]:
+        asyncio.run(gateway.call(task, {"name": READ, "call_id": ref, "arguments": {"key": ref}}))
+    if case == "revoked":
+        gateway.revoke(task)
+    if case == "forged":
+        gateway._tasks[task]["issued"]["right"]["arguments"]["key"] = "other"
+    if case == "foreign":
+        gateway._tasks[task]["issued"]["right"]["response"]["observation"]["task_id"] = "another"
+    if case == "refresh":
+        asyncio.run(gateway.call(task, {"name": READ, "call_id": "new", "arguments": {"key": "right"},
+            "observation_policy": {"refresh_reason": "Check source change."}}))
+    ref = {"duplicate": "left", "unissued": "absent"}.get(case, "right")
+    assert relate(("left", ref)) is None
+
+
 def test_direct_parallel_actions_are_one_decision_and_keep_their_exact_basis(tmp_path):
     calls = []
 

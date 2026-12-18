@@ -439,6 +439,55 @@ def test_old_decision_is_readable_as_history_without_authorizing_execution(tmp_p
         fresh.history("definition", before)
 
 
+def test_related_receipts_use_the_owning_grant_once_per_decision_and_never_become_a_source(tmp_path):
+    calls = []
+
+    def relate(receipts):
+        calls.append(receipts)
+        return {"kind": "shape", "consistent": True}
+
+    grant = replace(GRANTS["lookup"], relate=relate)
+    access = replace(ACCESS, grants={**GRANTS, "lookup": grant})
+    w = open_work(tmp_path, access)
+    w.instruct("first", "Check the returned rows.", scope={"day": "D1"}, expected=0)
+    select(w, read("a"), read("b"), read("separate", tool="count"))
+    batch = {c["id"]: c for c in w.dispatch(3)}
+    for key in ("b", "separate", "a"):
+        observe(w, batch[key])
+    assert not calls
+    first = open_work(tmp_path, access).claim()
+    summaries = first["view"]["decision_need"]["relations"]
+    assert summaries == [{"refs": ["a", "b"], "check": {"kind": "shape", "consistent": True}}]
+    assert calls == [("ref-" + batch["a"]["request"], "ref-" + batch["b"]["request"])]
+    assert set(first["view"]["eligible_refs"]) == {"a", "b", "separate"}
+    assert w.journal.load()["claim"]["relations"] == summaries
+    with pytest.raises(InvalidPlan):
+        w.decide(first["request"], {"answer": {"text": "Done.", "refs": ["shape"]}})
+    w.decide(first["request"], {"changes": [read("a", version=1, arguments={"q": "changed"})]})
+    observe(w, w.dispatch()[0])
+    assert "relations" not in w.claim()["view"]["decision_need"]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("case", ["different_goals", "partial", "ambiguous", "oversize", "not_reusable"])
+def test_no_relation_when_the_whole_group_cannot_be_admitted(tmp_path, case):
+    calls = []
+
+    def relate(receipts):
+        calls.append(receipts)
+        return None if case == "ambiguous" else {"summary": "L" * 9000}
+
+    grant = replace(GRANTS["lookup"], relate=relate, reusable=case != "not_reusable")
+    w = open_work(tmp_path, replace(ACCESS, grants={"lookup": grant}))
+    w.instruct("initial", "Check permitted pairs.", scope={}, expected=0)
+    select(w, question("q"), question("other"), read("a", targets=["q"]),
+           read("b", targets=["other" if case == "different_goals" else "q"]))
+    for call in w.dispatch(2):
+        observe(w, call, "partial" if call["id"] == "b" and case == "partial" else "ok")
+    assert "relations" not in w.claim()["view"]["decision_need"]
+    assert len(calls) == (1 if case in {"ambiguous", "oversize"} else 0)
+
+
 def test_large_successes_expand_on_demand_without_hiding_refutations(tmp_path):
     w = start(tmp_path)
     select(w, read("first"), read("second"), read("counterexample"))
