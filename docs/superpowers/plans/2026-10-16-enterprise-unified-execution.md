@@ -32,7 +32,8 @@
 - PR #773 交付把正式交付和判断放在一次决策中。选择和依据按成功回执绑定，改令优先。真实模型在合成来源上一次决策读取四页。
 - PR #774 交付跨会话交接核验与首份读取进展。G10 原题失准、单日超限。实测接续跨日，选择后按指定日交付。
 - PR #775 交付隔离执行器独立核验交接。原冻结记录在独立运行环境可核验。增加无数据库模块的测试。
-- `feat/work-capability-view` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。G10 三组均未通过提速门槛。把授权能力及适用范围纳入决策视图，保留模型自主选择。核验路径质量、首次操作、结论依据与完整时延。
+- PR #776 交付把授权能力用途与适用条件纳入决策视图。模型根据发布目录自行选路。权限、原件和证据资格保持独立。
+- `feat/work-issued-jobs` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。检验 G12 选择信息对路径和耗时的影响。补齐已登记异步操作与状态查询间的回执交接，明确预览不授权等待。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

@@ -15,6 +15,7 @@ from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, iden
 from capability_agent.runtime.work_journal import WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, handoff_view
 
+from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
@@ -662,11 +663,18 @@ class NativeWork:
         choice = payload["proposal"]
         # A terminal choice has no next operation. Redundant direction and
         # reader hints must not start work or publish late progress.
-        require(isinstance(choice, dict) and not choice.keys() - {"deliver", "basis", "findings", "questions",
+        require(isinstance(choice, dict) and "deliver" in choice and not choice.keys() - {"deliver", "basis", "findings", "questions",
                 "addresses", "reader", "decision"} and ("basis" in choice or "findings" in choice),
                 "Use deliver with only assessments or basis")
-        answer = text(choice.get("deliver"), 262144)
-        require(isinstance(answer, str) and "<capstone-" not in answer and "</capstone-" not in answer,
+        answer = text(choice["deliver"], 262144)
+        # The field already declares a delivery. An exact envelope adds no
+        # decision. Never discard prose outside it or guess between answers.
+        if answer.strip().startswith(OPEN) and answer.strip().endswith(CLOSE):
+            try:
+                answer = public_answer(answer.strip())
+            except AnswerPresentationError as error:
+                raise InvalidPlan("Give one complete answer") from error
+        require("<capstone-" not in answer and "</capstone-" not in answer,
                 "Give the answer without control tags")
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
@@ -869,9 +877,11 @@ class NativeWork:
             if source:
                 summary, outline = _gateway_view(source, args, call_id, preview)
                 if status in {"ok", "partial"}:
-                    pointer = self.gateway.work_continuation(self.task, name, call_id, source, access.grants.get(name))
-                    if pointer:
-                        outline["continuation_pointer"] = pointer
+                    option = self.gateway.work_continuation(self.task, name, call_id, source, access.grants)
+                    if option:
+                        target, outline["continuation_pointer"] = option
+                        if target != name:
+                            outline["continuation_tool"] = target
                 if result["details"].get("reused_from") and len(_compact(outline).encode()) < 3780:
                     outline["reused_from"] = result["details"]["reused_from"]
             else:
