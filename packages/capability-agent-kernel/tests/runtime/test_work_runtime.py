@@ -1615,6 +1615,99 @@ def test_host_cannot_end_active_work_by_choosing_a_limit_message(tmp_path):
     assert w.next()["action"] == "cancelled"
 
 
+def test_renaming_the_same_visible_reuse_is_not_new_progress(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"))
+    original, = w.dispatch()
+    observe(w, original, summary="A confirmed record")
+    select(w, read("again", arguments=original["arguments"]))
+    assert w.dispatch() == []
+    for i, reason in enumerate(["reconsider", "repair", "replan"]):
+        w = open_work(tmp_path)
+        choice = w.claim()
+        view = choice["view"]
+        assert view["reason"] == reason
+        assert view["decision_need"]["new"] == [] and view["decision_need"]["reused"] == ["again"]
+        assert view["observations"]["again"]["summary"] == "A confirmed record"
+        prior = w.journal.load()
+        with pytest.raises(InvalidPlan, match="already visible") as rejection:
+            optional = [{}, {"wait": False, "recheck": []}, {"focus": []}][i]
+            w.decide(choice["request"], {"changes": [read(f"clone{i}", arguments=original["arguments"])],
+                                         **optional})
+        assert w.journal.load() == prior
+        w.reject(choice["request"], str(rejection.value))
+    assert w.next() == dict(action="limited", reason="no_progress")
+    assert w.snapshot()["read_count"] == 1
+    assert set(w.journal.load(replay=True)["nodes"]) == {"source", "again"}
+
+
+@pytest.mark.parametrize("purpose", ["dependent", "mixed", "target", "new_goal", "focus", "revised"])
+def test_reused_receipt_can_still_serve_real_work(tmp_path, purpose):
+    w = start(tmp_path)
+    select(w, question("left"), question("right"), read("source", targets=["left"]))
+    original, = w.dispatch()
+    observe(w, original)
+    select(w, read("again", arguments=original["arguments"], targets=["left"]))
+    assert w.dispatch() == []
+    choice = w.claim()
+    assert choice["view"]["reason"] == "reconsider"
+    alias = read("copy", arguments=original["arguments"], targets=["left"])
+    if purpose == "focus":
+        w.decide(choice["request"], {"focus": ["source"]})
+        assert w.claim()["view"]["reason"] == "inspect"
+        return
+    if purpose == "revised":
+        w.instruct("new", "Check the independent source for a different task", scope={"day": "D2"}, expected=1)
+        select(w, read("copy", arguments=original["arguments"]))
+    else:
+        edits = {"dependent": [alias, read("fresh", depends=["copy"])],
+                 "mixed": [alias, read("fresh")],
+                 "target": [dict(alias, targets=["right"])],
+                 "new_goal": [question("another"), dict(alias, targets=["another"])]}
+        w.decide(choice["request"], {"changes": edits[purpose]})
+    outgoing = w.dispatch(2)
+    if purpose == "dependent":
+        assert not outgoing
+        outgoing = w.dispatch(2)
+    if purpose in {"dependent", "mixed"}:
+        fresh, = outgoing
+        assert fresh["id"] == "fresh"
+        observe(w, fresh)
+        assert w.claim()["view"]["reason"] == "synthesis"
+    else:
+        assert not outgoing
+    assert w.journal.load()["nodes"]["copy"]["request"] == original["request"]
+
+
+def test_repeated_non_reusable_read_is_an_actual_new_request(tmp_path):
+    w = start(tmp_path)
+    for i in range(3):
+        select(w, read(f"check{i}", "count", arguments={"q": "one"}))
+        call, = w.dispatch()
+        observe(w, call)
+        assert w.next() == dict(action="model", reason="synthesis")
+    assert w.snapshot()["read_count"] == 3
+
+
+def test_reused_window_does_not_hide_a_new_failure(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"))
+    source, = w.dispatch()
+    observe(w, source)
+    select(w, read("window", depends=["source"]))
+    window, = w.dispatch()
+    address = dict(source="source", ref="ref-" + source["request"], digest="window")
+    w.observe(window["request"], status="ok", summary="window data", ref="page", region=address,
+              outline={"relation": "inspection"})
+    select(w, read("copy", arguments={"q": "window"}, depends=["source"]), read("other"))
+    other, = w.dispatch(2)
+    observe(w, other, "error")
+    view = open_work(tmp_path).claim()["view"]
+    assert view["reason"] == "exception"
+    assert view["decision_need"]["ready_issues"] == ["other"]
+    assert view["decision_need"]["seen_before"] == {"copy": "window"}
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

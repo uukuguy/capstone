@@ -405,10 +405,12 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       packet.historical_work=history;
     }
     const reconsider=claim.view.reason==='reconsider';
-    if(reconsider)packet.review='These fields have already been read. No new source material was obtained. '+
+    if(reconsider)packet.review='The selection reused an existing result. No new source material was obtained. '+
       'Resolve the business question from the existing results, choose another authorized approach, or report the limitation. '+
-      'For a different field or page use agent_work inspect with its original node. Do not repeat the same selection.';
-    options?.(decision_need.can_advance,reconsider);
+      'For a different field or page use an available reader on the original source. Do not repeat the same selection.';
+    // Only a repeated field view needs the one-turn inspection menu.
+    // Reusing a whole read must leave the ordinary reader available.
+    options?.(decision_need.can_advance,reconsider&&Object.keys(decision_need.seen_before??{}).length>0);
     const locations=new Map();
     bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{
       const root=packet.index[key].source_node??key;

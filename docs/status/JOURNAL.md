@@ -2817,3 +2817,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Reopen paused recovery paths. Keep concurrent reads owned. A separate handoff exposed repeated repair without new information.
 - 2026-12-19: b1315a49f merged through #787 as 9e27aeeff. Reopen paused paths and protect active reads from plan changes.
 - 2026-12-19: Bound rejected decisions by work progress. Verify host limits, correction priority and current source access.
+- 2026-12-19: bd57f7620 merged through #788 as 90a616fd7. Require progress before another repair cycle and preserve user replies.
+- 2026-12-19: Verify history-only and selected-original tasks. Preserve real choices and prioritize new failures over reused results.
