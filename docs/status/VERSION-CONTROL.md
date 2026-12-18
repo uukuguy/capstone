@@ -1570,6 +1570,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| autonomous-harness-1218 | 原生 Pi 使用工作状态生成决策视图，宿主执行已授权的读取图，登记模型请求并处理更正。 |
 | decision-baseline-1218 | 撤回主会话上下文试验，恢复原有执行路径。 |
 | gateway-observations-1218 | PR #736–#738 业务声明、行动指针与分区缺口。local-dev 独立验收。 |
 | preview-compact-compose-20261217 | PR #733 合入大预览重数组折叠、`agent_tools_execute` 顶层键报错提示与 `thin-context` 路由；`local-dev` 与 `dky3-dev` 部署验证通过 |
@@ -1606,6 +1607,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| autonomous-harness-1218 | ba8519921 | dev | 接入自主工作状态与执行图 | 原生回环及范围 CI 通过，业务对照发现重复读取。 | PR #756–#758。[接入记录](../reviews/2026-12-18-work-harness.md) | shared-agent |
 | decision-baseline-1218 | 254278dc6 | main | 恢复主会话执行基线 | 非文档树一致，Node 123/124 | 撤回 #741–#745 的运行时与测试改动。[复盘](../reviews/2026-12-18-agent-execution-research.md) | shared-agent |
 | agent-turns-1218 | 5a9daef59 | main | 按回执精简上下文 | Node 129 项通过 | 支持多值筛选、无网关权限的本地助手与单轮精简。[设计](../superpowers/specs/2026-12-18-agent-turns.md) | shared-agent |
 | gateway-observations-1218 | 4baef85a9 | main | 网关声明与同源缺口 | 本机 Node 127 项、Python 100 项通过 | 压缩后保留目标与指标对应关系，按回执指针核对行动，并传递组合调用的分区缺口。[联调](../reviews/2026-12-18-gateway-observations.md) | shared-agent |
@@ -2000,7 +2002,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| decision-baseline-1218 | local-dev 部署来源 | dev | 恢复原有工具组合与会话上下文；保留失败记录和新设计提案 | PR #747 已合入。本机就绪，基线断言和类型检查仍有失败。 |
+| autonomous-harness-1218 | local-dev 部署来源 | dev | 工作状态驱动模型决策；宿主执行读取图并处理更正 | PR #758 已合入。本机已重建，安徽原题的对齐首轮未通过。 |
+| decision-baseline-1218 | 开发基线 | dev | 恢复原有工具组合与会话上下文；保留失败记录和新设计提案 | PR #747 已合入。本机就绪，基线断言和类型检查仍有失败。 |
 | agent-turns-1218 | 已回退的历史试验 | dev | 按精确字段读取已保存结果；缺分区时精简下一轮工具菜单 | PR #741–#745 已合入。PR #747 已撤回。 |
 | gateway-observations-1218 | 历史部署 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
 | preview-compact-compose-20261217 | dky3-dev 部署来源 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
@@ -2379,6 +2382,13 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 758 | 原生自主执行接入 | feat/work-harness | dev | MERGED | `ba8519921`，回环通过，进入端到端对照。 |
+| 757 | 工作状态内核 | feat/autonomous-work | dev | MERGED | `4738cabcd`，远端复跑通过。 |
+| 756 | 认知对象与决策视图 | experiment/cognitive-state | dev | MERGED | `8dd4609ae`，隔离验证。 |
+| 755 | 状态驱动唤醒 | experiment/state-wake | dev | MERGED | `909293234`，隔离验证。 |
+| 754 | 协作对齐回放 | experiment/alignment-dialogue | dev | MERGED | `6e7d395af`，离线原型。 |
+| 753 | 自然语言委托 | experiment/intent-loop | dev | MERGED | `19c3133ac`，隔离验证。 |
+| 752 | 注册电网实验 | experiment/grid-loop | dev | MERGED | `1fcc2ac04`，隔离验证。 |
 | 751 | 跨修订自主循环 | experiment/long-work | dev | MERGED | `f8aa03008`，26 项本地测试通过，已有远端类型错误。 |
 | 750 | 独立工作状态与四组对照 | experiment/state-loop | dev | MERGED | `bdeb2db8e`，原型通过本地测试。远端已有类型错误仍失败。 |
 | 749 | 只读链回放 | test/decision-replay | dev | MERGED | `6dfaf6cf9`，仅测试和研究，远端验证失败。 |
@@ -2803,7 +2813,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | experiment/cognitive-state | 已关闭 | `dd8a8a2d5` 经 #756 合入 `8dd4609ae`。79 项测试与 12 条认知回放。远端类型检查报 143 项。 | 已关闭 | shared-agent |
 | feat/autonomous-work | 已关闭 | `9de7e5eef` 经 #757 合入 `4738cabcd`。40 项内核工作与分层测试通过。 | 已关闭 | shared-agent |
-| feat/work-harness | shared-agent → dev | `a9d7db872` 接入 Pi、网关与请求池。`9ed379860` 支持选中任务接续。已验证并发更正。 | 集成后重建 local-dev，进行业务对照。 | shared-agent |
+| feat/work-harness | 已关闭 | `e55f24263` 经 #758 合入 `ba8519921`。原生接入与授权接续。 | 已关闭 | shared-agent |
+| feat/work-validation | shared-agent → dev | 实际 Pi 主会话执行对照。 | 验证原题及新任务、执行过程与证据，记录改进和限制。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |
@@ -3063,7 +3074,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `254278dc6` | API 与三个 Worker 同镜像 `1f5aa75bc6d4`，`general-pi` 为 `7d5c546e3967`。就绪与 App 身份通过，dirty=false。 | App http://127.0.0.1:5174/。[复盘](../reviews/2026-12-18-agent-execution-research.md)。 |
+| local-dev | App、API、Worker 与执行器 `ba8519921` | API 与三个 Worker 同镜像 `d88e050d744a`，`general-pi` 为 `628444ad8a83`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[验证范围](../reviews/2026-12-18-work-harness.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |

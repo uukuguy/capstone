@@ -2733,3 +2733,5 @@ check passed. No CI, integration or remote deployment performed.
 - 9ed379860 keeps the logical work identity across selected attempts. Historical judgments cannot authorize actions or supply current evidence.
 - Pinned SDK fenced stale calls and answers. 633 Python, 42 kernel and 146 Node checks passed. Pyright passed.
 - 0c40e2a12 fences outstanding decisions. PR #758 exposed two workflow prefix checks. Preserving condition order passed 314 governance tests.
+- e55f24263 merged via #758 as ba8519921. Live graph passed three widths. Docker Hub timed out directly. Clash returned 200.
+- ba8519921 failed the first aligned trial. Restored observation navigation. Kernel 44, Python 634, Node 146 passed. Pyright passed.

@@ -402,3 +402,51 @@ def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     assert calls == ["main", "alternate"] and state["read_count"] == 2
     assert state["nodes"]["fallback"]["request"] == state["nodes"]["also"]["request"]
     assert "alternate" in json.dumps(requests[1]["messages"])
+
+
+def work_view(body):
+    for message in body["messages"]:
+        if message["role"] != "user":
+            continue
+        content = message["content"]
+        for part in ([{"text": content}] if isinstance(content, str) else content):
+            value = part.get("text", "")
+            if value.startswith('{"work_view":'):
+                return json.JSONDecoder().raw_decode(value)[0]["work_view"]
+    raise AssertionError("Missing decision view")
+
+
+def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        source = {"status": "ok", "data": {"catalog_id": "observed-id", "entries": ["payload" * 5000],
+                                          "end_marker": "only-in-original"}}
+        return {"content": [{"type": "text", "text": json.dumps(source)}], "structuredContent": source}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    responses = [select(READ, {"key": "exact-query"}, "known_source"),
+                 select("read", {"path": "input.txt"}, "another"),
+                 select("agent_observation_read", {"observation_ref": "known_source",
+                                                    "pointer": "/data/end_marker"}, "saved_field"), DONE]
+    requests, events, state = run_sdk(tmp_path, cfg, responses, gateway)
+    assert calls == ["exact-query"]
+    assert not any("work_preview" in event for event in events)
+    original = next(e for e in events if e["type"] == "tool_execution_end" and e["toolName"] == READ)
+    assert "only-in-original" in original["result"]["content"][0]["text"]
+    first = work_view(requests[1])
+    key, = first["observations"]
+    body = first["observations"][key]["summary"]
+    assert body["observation_ref"] == "known_source"
+    assert body["result"]["preview_truncated"] and "full_result" not in body["result"]
+    assert "payload" * 5000 not in json.dumps(first)
+    later = work_view(requests[2])
+    assert key not in later["observations"]
+    entry = later["index"][key]
+    assert entry["tool"] == READ and "exact-query" in entry["outline"]["query_excerpt"]
+    assert "observed-id" in entry["outline"]["result_excerpt"]
+    assert entry["outline"]["observation_ref"] == "known_source"
+    assert "only-in-original" in json.dumps(work_view(requests[3])["observations"])
+    assert state["nodes"][key]["receipt"]["ref"] == "known_source"

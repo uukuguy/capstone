@@ -779,9 +779,10 @@ class GeneralPiProcess:
                     if work_port and event['type'] == 'general_pi_instruction_consumed':
                         key = event['instruction_id']
                         work_port.supplement(key, work_instructions[key])
+                    preview = event.pop('work_preview', None)
                     on_event(event)
                     if work_port:
-                        work_port.event(event)
+                        work_port.event(event, preview=preview)
         except Exception as error:
             self.usage = accounting.summary()
             setattr(error, 'saved_usage', self.usage)

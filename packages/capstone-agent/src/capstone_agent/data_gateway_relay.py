@@ -247,7 +247,7 @@ class DataGatewayAccess:
         if outcome == 'ok' and grant:
             from capability_agent.runtime.work_graph import bound_fields
             fields = bound_fields(grant, source)
-        return outcome, fields, args
+        return outcome, fields, args, source
 
     def frozen_catalog(self, revision):
         with self._lock:

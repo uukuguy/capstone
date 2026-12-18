@@ -368,10 +368,10 @@ class Work:
                      "dispatch", requests=[c["request"] for c in calls])
         return calls
 
-    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False):
+    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None):
         state, access = self._load()
         fields = {} if fields is None else fields
-        fingerprint = digest([status, summary, ref, fields])
+        fingerprint = digest([status, summary, ref, fields] + ([outline] if outline is not None else []))
         old = state["settled"].get(request)
         if old and not reconcile:
             require(old == fingerprint, "Receipt identity changed")
@@ -386,7 +386,8 @@ class Work:
             if reconcile:
                 require(not state["claim"] and status != "unknown", "Cannot reconcile an active decision")
                 nodes = {**nodes, key: dict(nodes[key], status="running")}
-            nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields, grants=access.grants)
+            nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields,
+                          grants=access.grants, outline=outline)
             if status != "unknown":
                 unresolved.pop(nodes[key]["fingerprint"], None)
         self._commit(state, dict(nodes=nodes, recent=list(dict.fromkeys([*state["recent"], *keys])),

@@ -17,7 +17,7 @@ import {createSkillRecordTool,admitSkillPresentation,skillContextFiles} from './
 import {createToolDiscovery,discoveryToolNames} from './general-tool-discovery.mjs';
 import {gatewayUseLedger} from './gateway-tool-use.mjs';
 import {createTaskNodeReturn} from './task-node-return.mjs';
-import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
+import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,savedToolObservation,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
 import {createToolCompositionTool,compositionPolicy} from './tool-composition.mjs';
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
@@ -818,6 +818,16 @@ export function normalizeTransientProviderStream(stream, signal) {
   return wrap(stream);
 }
 
+function workEvent(event){
+  const frame=rpcEvent(event);
+  if(event.type!=='tool_execution_end'||!savedToolObservation(event.result))return frame;
+  // The original is required by the source verifier. Its task-bound preview
+  // and navigation hints are private decision inputs with no evidence status.
+  const parts=event.result.content.filter(p=>p.type==='text').map(p=>p.text);
+  if(Buffer.byteLength(JSON.stringify(parts))>131072)return frame;
+  return {...frame,work_preview:parts};
+}
+
 export function rpcEvent(event) {
   if(event.type==='compaction_start'||event.type==='compaction_end'){
     const reason=['manual','threshold','overflow'].includes(event.reason)?event.reason:'unknown';
@@ -977,7 +987,7 @@ export async function runSettledPrompt(session, input, skillName, emit, continua
     if(event.type==='tool_execution_end')completedTools++;
     if(event.type==='message_end'&&event.message?.role==='assistant'&&event.message.stopReason!=='error')observedAssistants.push(rpcEvent(event).message);
     if (event.type === "agent_end") terminal = rpcEvent(event);
-    else if(!(control.failure?.()&&event.type==='message_end'&&event.message?.stopReason==='error'))emit(rpcEvent(event));
+    else if(!(control.failure?.()&&event.type==='message_end'&&event.message?.stopReason==='error'))emit((control.project??rpcEvent)(event));
   });
   try {
     let next = input;
@@ -2158,7 +2168,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
-      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:rpcEvent}):undefined;
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;
@@ -2173,7 +2183,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
             async()=>work?.continuation()??await llmPool?.continuation()??await researchController?.continuationState(),
-            {taskId:config.taskId,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
+            {taskId:config.taskId,project:work?workEvent:rpcEvent,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
             .then(()=>{settled=true;resolve();},fail);
         });
         lines.on('close',()=>{transport?.close();if(!started)fail(new Error('Native prompt is missing'));});

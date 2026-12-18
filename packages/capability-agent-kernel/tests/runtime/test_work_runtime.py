@@ -394,3 +394,42 @@ def test_judgment_revision_can_be_inspected_without_replaying_an_action(tmp_path
     with pytest.raises(InvalidPlan):
         w.decide(old["request"], {"history": {"key": "x", "through": index["previous_through"]}})
     w.decide(old["request"], {"answer": {"text": "Done", "refs": ["x"]}})
+
+
+def test_folded_receipts_and_active_decisions_survive_cold_turns(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"), read("other"))
+    calls = {item["id"]: item for item in w.dispatch(2)}
+    locator = {"query_excerpt": "north", "result_excerpt": "confirmed object"}
+    w.observe(calls["source"]["request"], status="ok", summary="original result", outline=locator, ref="issued")
+    locator["query_excerpt"] = "edited"
+    observe(w, calls["other"])
+    select(w, question("choice", kind="decision", status="selected", text="Check the chosen site", refs=["source"]))
+    select(w, read("more"))
+    observe(w, w.dispatch()[0])
+    fresh = open_work(tmp_path)
+    req = fresh.claim()
+    view = req["view"]
+    assert view["objects"]["choice"]["refs"] == ["source"]
+    assert view["index"]["source"]["outline"]["query_excerpt"] == "north"
+    assert "other" not in view["observations"]
+    entry = view["index"]["other"]
+    assert entry["expand_with_focus"] == "other" and entry["tool"] == "lookup"
+    assert entry["ref"] == "ref-" + calls["other"]["request"]
+    fresh.decide(req["request"], {"focus": ["other"]})
+    assert fresh.claim()["view"]["observations"]["other"]["summary"] == "found"
+
+
+def test_outline_is_neither_a_bound_output_nor_a_repeatable_mutation(tmp_path):
+    w = start(tmp_path)
+    select(w, read("one"))
+    call = w.dispatch()[0]
+    def record(value):
+        w.observe(call["request"], status="ok", summary="summary", ref="ref", outline={"value": value})
+
+    with pytest.raises(InvalidPlan, match="outline"):
+        record("oversized" * 4096)
+    record("display only")
+    with pytest.raises(InvalidPlan, match="Receipt identity"):
+        record("other")
+    assert not w.journal.load()["nodes"]["one"]["receipt"]["fields"]

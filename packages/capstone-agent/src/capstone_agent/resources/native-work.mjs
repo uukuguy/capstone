@@ -116,6 +116,11 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     claim=await next(signal);
     accepted=undefined;
     const {instruction,...packet}=claim.view;
+    for(const observation of Object.values(packet.observations)){
+      if(typeof observation.summary==='string'&&/^[{[]/.test(observation.summary)){
+        try{observation.summary=JSON.parse(observation.summary);}catch{/* a text-only result */}
+      }
+    }
     // Timestamp zero is reserved for application-injected, read-only frames.
     // Neither past assistant turns nor tool messages form this decision input.
     const admitted=source.filter(m=>m.role==='user'&&m.timestamp===0);

@@ -311,7 +311,7 @@ def bound_fields(grant, source):
     return fields if len(fields) <= 16 else {}
 
 
-def admit(nodes, key, *, status, summary, ref, fields, grants):
+def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None):
     """The host calls this after source, request and ownership checks."""
     row = nodes[key]
     require(classify(nodes, key) in {"ready", "running"} and status in OBSERVED, "Invalid observation")
@@ -321,6 +321,10 @@ def admit(nodes, key, *, status, summary, ref, fields, grants):
     require(isinstance(fields, dict) and len(fields) <= 16 and (not fields or status == "ok" and grant
             and all(_scalar(v, grant.outputs.get(k)) for k, v in fields.items())), "Invalid output fields")
     receipt = dict(ref=text(ref, 256), summary=text(summary, 32768), fields=deepcopy(fields))
+    if outline is not None:
+        # Navigation is display data. Only the typed fields above can supply an input.
+        require(isinstance(outline, dict) and len(encode(outline)) <= 4096, "Invalid observation outline")
+        receipt["outline"] = deepcopy(outline)
     return {**nodes, key: dict(row, receipt=receipt, status=status)}
 
 
@@ -329,7 +333,8 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     selected = set(refs(focus, nodes))
     selected.update(recent)
     selected.update(k for k, row in nodes.items() if row["status"] != "invalidated" and
-                    (row["kind"] in GLOBAL or row["status"] in {"gap", "partial", "conflict", "refuted", "open", "limited"}))
+                    (row["kind"] in GLOBAL or row["status"] in {"gap", "partial", "conflict", "refuted",
+                                                                "open", "limited", "selected", "matched", "supported"}))
     selected = closure(nodes, selected)
     index, objects, observations, limits, ready = {}, {}, {}, {}, {}
     eligible, opened = [], []
@@ -338,7 +343,11 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     required = {k for k in selected if "receipt" in nodes[k] and
                 (nodes[k]["status"] != "ok" or k in focus)}
     remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
-    for key, row in nodes.items():
+    # A new result must not be crowded out by the full body of an older,
+    # successfully reviewed prerequisite. Retain its locator in either case.
+    priority = dict.fromkeys([*focus, *reversed(recent), *nodes])
+    for key in priority:
+        row = nodes[key]
         status = classify(nodes, key, ready)
         index[key] = dict(kind=row["kind"], version=row["version"], status=status)
         if "previous_through" in row and row["kind"] in STATES:
@@ -350,13 +359,23 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
         if row["kind"] in STATES:
             if key in selected:
                 objects[key] = {k: row[k] for k in ("text", "status", "depends", "refs", "scope", "author")}
+            else:
+                index[key]["label"] = row["text"][:160]
             continue
         details = dict(tool=row["tool"], status=status, depends=row["depends"],
                        targets=row.get("targets", []), purpose=row["text"])
         if status in CITABLE:
             eligible.append(key)
+            receipt = row["receipt"]
+            index[key]["tool"] = row["tool"]
+            if "outline" in receipt:
+                index[key]["outline"] = deepcopy(receipt["outline"])
+            elif row["text"] != row["tool"]:
+                index[key]["purpose"] = row["text"][:160]
+            if key not in selected:
+                index[key].update(ref=receipt["ref"], expand_with_focus=key)
             if key in selected:
-                summary = row["receipt"]["summary"]
+                summary = receipt["summary"]
                 if key in required or len(summary) <= remaining:
                     observations[key] = dict(details, summary=summary, ref=row["receipt"]["ref"])
                     if key not in required:
