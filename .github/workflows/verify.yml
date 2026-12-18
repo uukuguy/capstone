@@ -748,10 +748,15 @@ jobs:
             packages/capstone-agent/src/capstone_agent/native_task_context.py \
             packages/capstone-agent/src/capstone_agent/thread_input.py \
             packages/capstone-agent/src/capstone_agent/thread_input_catalog.py \
+            packages/capstone-agent/src/capstone_agent/thread_management.py \
+            packages/capstone-agent/src/capstone_agent/thread_service.py \
             packages/capstone-agent/src/capstone_agent/thread_work.py
           python3 deploy/canary_compatibility_guard.py --check-compose --base "$BASE_SHA" --head "$HEAD_SHA"
           uv run --project packages/capstone-agent pytest -q \
             packages/capstone-agent/tests/test_alignment_memory.py \
+            packages/capstone-agent/tests/test_reader_update.py \
+            packages/capstone-agent/tests/test_thread_management.py \
+            packages/capstone-agent/tests/test_thread_postgres.py::test_postgres_conversation_cursor_skips_execution_without_skipping_messages \
             packages/capstone-agent/tests/test_thread_input_catalog.py \
             packages/capstone-agent/tests/test_general_pi_executor.py \
             packages/capstone-agent/tests/test_general_pi_server.py \
@@ -763,14 +768,17 @@ jobs:
             tools/tests/test_image_layer_order.py \
             tools/tests/test_host_runtime_contract.py
           node --test packages/capstone-agent/tests/fixtures/alignment-checkpoint.test.mjs packages/capstone-agent/tests/general-sdk-capacity.test.mjs
+          node --test tools/experiments/alignment_dialogue/progress.test.mjs
           npm ci --prefix packages/capstone-app
           npm run check --prefix packages/capstone-app
           npm test --prefix packages/capstone-app -- --run \
             src/AlignmentCheckpointCard.test.tsx src/alignmentCheckpoint.test.ts \
+            src/ReaderProgress.test.tsx src/threadProjectionStore.test.ts \
             src/CapstoneAssistantThread.test.tsx src/ContextWorkbench.test.tsx \
             src/MarkdownContent.test.tsx src/ThreadControls.test.tsx \
             src/threadHttpTransport.test.ts src/threadInput.test.ts \
             src/threadWorkProtocol.test.ts
+          python3 tools/experiments/alignment_dialogue/prepare.py --bundle
       - name: Verify intranet incremental deploy tooling
         if: steps.scope.outputs.gate == 'intranet-deploy'
         timeout-minutes: 4

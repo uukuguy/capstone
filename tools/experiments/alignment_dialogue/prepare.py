@@ -21,32 +21,8 @@ def prepare():
     shutil.copytree(APP / "src", stage / "src")
     (stage / "src/question.json").write_text(json.dumps(ORIGINAL))
     (stage / "node_modules").symlink_to(APP / "node_modules", target_is_directory=True)
-    for name in ("Progress.jsx", "progress.mjs", "preview.jsx", "preview.css", "trials.json"):
+    for name in ("preview.jsx", "preview.css", "trials.json"):
         shutil.copyfile(HERE / name, stage / "src" / name)
-    target = stage / "src/CapstoneAssistantThread.tsx"
-    source = target.read_text()
-    edits = [
-        ("const followLightweight=running", "const followLightweight=false && running"),
-        ("textOnly ? '描述目标、已有资料与期望交付…'", "textOnly ? placeholder"),
-        ("...custom, activities, modelRequests, compactions, initialThinking,",
-         "...custom, readerUpdates: updates(attemptEvents, events[0]?.threadId, attemptId), "
-         "activities, modelRequests, compactions, initialThinking,"),
-        ("{terminalNotice ? <>", """{role === 'assistant' && <Progress rows={custom?.readerUpdates}
-          running={status?.type === 'running'} />}
-      {terminalNotice ? <>"""),
-        (": role === 'assistant' && <span className={`capstone-chat-placeholder",
-         ": role === 'assistant' && !custom?.readerUpdates?.length && <span className={`capstone-chat-placeholder"),
-        ("defaultAutoContinueSeconds: inputCatalog?.alignment_mode?.auto_continue_seconds,", "defaultAutoContinueSeconds: 0,"),
-    ]
-    for anchor, replacement in edits:
-        if source.count(anchor) != 1:
-            raise RuntimeError("App changed. Review the preview insertion point.")
-        source = source.replace(anchor, replacement)
-    target.write_text("import Progress from './Progress.jsx'\nimport {updates} from './progress.mjs'\n" + source)
-    (stage / "src/AlignmentCheckpointCard.tsx").write_text(
-        (APP / "src/AlignmentCheckpointCard.tsx").read_text().replace(
-            "const [autoSeconds, setAutoSeconds] = useState(() => readAlignmentAutoContinueSeconds(defaultAutoContinueSeconds))",
-            "const autoSeconds = 0, setAutoSeconds = () => {}"))
     (stage / "index.html").write_text(
         '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'

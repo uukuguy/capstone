@@ -968,6 +968,20 @@ def test_aligned_work_mode_gate_routes_cleanly_and_fails_closed():
     assert classify_changes([*paths, 'supervision/app.py']) != 'aligned-work-mode'
 
 
+def test_reader_progress_gate_requires_browser_and_history_contracts():
+    from tools.ci_scope import READER_PROGRESS_FILES, READER_PROGRESS_REQUIRED, classify
+
+    paths = sorted(READER_PROGRESS_FILES)
+    assert classify(paths) == 'aligned-work-mode'
+    assert classify([*paths, 'docs/status/JOURNAL.md']) == 'aligned-work-mode'
+    assert classify(paths, target='main') == 'release'
+    for required in READER_PROGRESS_REQUIRED:
+        assert classify(sorted(READER_PROGRESS_FILES - {required})) != 'aligned-work-mode'
+    for outside in ('packages/capstone-app/src/App.tsx', 'docs/../outside',
+                    'tools/experiments/alignment_dialogue/decisions.py'):
+        assert classify([*paths, outside]) != 'aligned-work-mode'
+
+
 def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
     from pathlib import Path
     from tools.ci_scope import FAILURE_DELIVERY_FILES, classify as classify_changes
