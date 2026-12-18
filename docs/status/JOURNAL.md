@@ -2712,3 +2712,5 @@ check passed. No CI, integration or remote deployment performed.
 - Two clarification variants overreached or refused. Field validation now requests only the unresolved value.
 - 116258143 compared source pointers with restatements. Reversed order exposed duplicate binding. Forty-six tests passed.
 - GitHub used process-local Clash. Doctor and graph checks passed at three widths. No deployment.
+- 2026-12-18 f49273ea9 tested public updates, correction receipts and manual decisions in the isolated shared conversation.
+- Ten model calls exposed repeated status and unnecessary questions. Four tests and desktop and mobile replays passed.
