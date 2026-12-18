@@ -1,3 +1,5 @@
+2026-12-18 [跨修订自主任务实验](../reviews/2026-12-18-long-work.md)完成，含合成反例与八条轨迹的离线核对。无产品或部署变更。
+
 2026-12-18 [独立工作状态实验](../reviews/2026-12-18-state-loop.md)完成。研究目录包含事件恢复与四组对照，未接入默认运行时。local-dev 仍为 254278dc6。
 
 2026-12-18 shared-agent 完成[依赖执行回放](../reviews/2026-12-18-decision-replay.md)。受控测试与正式产品分开记录。local-dev 继续运行 254278dc6。
@@ -2363,6 +2365,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 750 | 独立工作状态与四组对照 | experiment/state-loop | dev | MERGED | `bdeb2db8e`，原型通过本地测试。远端已有类型错误仍失败。 |
 | 749 | 只读链回放 | test/decision-replay | dev | MERGED | `6dfaf6cf9`，仅测试和研究，远端验证失败。 |
 | 748 | 自主执行调研与提案 | docs/decision-execution | dev | MERGED | `296e75d8a`，未改运行时。 |
 | 747 | 撤回上下文试验 | revert/agent-turns | dev | MERGED | `254278dc6`，非文档树一致，远端类型检查仍失败。 |
@@ -2783,7 +2786,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
-| experiment/state-loop | shared-agent → dev | `689ee14fe` 独立循环，四组实验与 16 项测试。 | 研究交付后关闭。长任务另行评估。 | shared-agent |
+| experiment/long-work | shared-agent → dev | `bcaed119c` 长任务实验与回放，26 项测试通过。 | 仅研究，合入后关闭。 | shared-agent |
+| experiment/state-loop | shared-agent → dev | `689ee14fe` 独立循环，四组实验与 16 项测试。 | PR #750 已合入，分支已关闭。 | shared-agent |
 | test/decision-replay | shared-agent → dev | `104fe1942` 脱敏只读回放与受控模型对照。 | PR #749 已合入，分支已关闭。 | shared-agent |
 | docs/decision-execution | shared-agent → dev | PR #748 已合入，来源 a6610c372。 | 已关闭。 | shared-agent |
 | revert/agent-turns | shared-agent → dev | PR #747 已合入，来源 de339ad70。 | 已关闭。本机已重建。 | shared-agent |

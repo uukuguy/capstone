@@ -2702,3 +2702,6 @@ check passed. No CI, integration or remote deployment performed.
 - Isolated a decision-state loop from Pi. Sixteen tests passed. Four-arm trials used frozen observations and fresh model calls.
 - 689ee14fe separates scheduling and state experiments. Transcript plus graph was fastest on the short Anhui case.
 - GitHub used process-local Clash. Doctor and graph checks passed at 1440, 1280 and 390. No deployment.
+- Long-work experiment tested corrections, conflict evidence, source selection and deterministic settlement. Eight archived trajectories replayed across revisions.
+- bcaed119c tests evidence visibility and outcome selection after user corrections. All 26 offline tests passed.
+- GitHub used process-local Clash. Direct model timeouts are recorded. Recovery used the process proxy. Doctor and three overview widths passed.

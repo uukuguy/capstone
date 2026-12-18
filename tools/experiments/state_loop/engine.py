@@ -43,6 +43,8 @@ def ids(items, allowed):
 class Loop:
     """A local journal is the only input on restart. Writes compare the event sequence."""
 
+    max_expanded_nodes = 12
+
     def __init__(self, path: Path, work: str, version: str, reads: dict[str, Read]):
         self.db = sqlite3.connect(path)
         self.reads = dict(reads)
@@ -146,7 +148,7 @@ class Loop:
                 return more
             reachable.update(more)
 
-    def view(self):
+    def view(self, *, link_exceptions=False):
         s = self.state
         require(s.get("wake") and not s["stopped"], "not a decision boundary")
         rows = s["receipts"]
@@ -161,6 +163,16 @@ class Loop:
             if key in s["focus"]:
                 item["detail"] = self._original(row)
             evidence[key] = item
+        if link_exceptions:
+            # Only host-declared direct inputs of an admitted exception. Never follow
+            # text or model-supplied ordering edges as if they were evidence links.
+            for key, row in rows.items():
+                if row["status"] not in ("gap", "conflict"):
+                    continue
+                for parent in self.reads[key].inputs:
+                    current = rows.get(parent)
+                    if current and row["inputs"].get(parent) == current["ref"]:
+                        evidence[parent]["summary"] = current["summary"]
         issues = {d["issue"]: {"previous_hypothesis": d["hypothesis"], "basis": d["basis"],
                                "completed": {k: rows[k]["status"] for k in d["nodes"]}}
                   for d in s["decisions"]}
@@ -172,6 +184,14 @@ class Loop:
                              choices={k: dict(description=v.description, requires=list(v.inputs))
                                       for k, v in self.reads.items() if k in available},
                              remaining=8 - s["turns"]))
+
+    def visible_inputs(self, keys, *, link_exceptions=False):
+        """Load host values only for current, projected observations at this boundary."""
+        evidence = self.view(link_exceptions=link_exceptions)["evidence"]
+        refs = ids(keys, evidence)
+        require(all("summary" in evidence[k] and evidence[k]["status"] in {"ok", "gap", "conflict"}
+                    for k in refs), "required evidence not visible")
+        return {k: self._original(self.state["receipts"][k]) for k in refs}
 
     def decide(self, revision, proposal, *, include_inputs=False):
         s = self.state
@@ -196,6 +216,7 @@ class Loop:
         require(set(proposal) - {"after"} == {"issue", "hypothesis", "basis", "plan"}, "unknown decision shape")
         selected = ids(proposal["plan"], self.available())
         targets = selected.copy()
+        require(len(targets) <= 12, "too many targets (limit 12). Select the desired output with its declared inputs or split the plan")
         if include_inputs:
             # Only fixed public read dependencies belong to the host grant.
             # Optional paths and after edges never trigger new reads.
@@ -205,7 +226,7 @@ class Loop:
                     if parent not in rows and parent not in selected:
                         selected.append(parent)
         after = proposal.get("after", {})
-        require(0 < len(selected) <= 12 and isinstance(after, dict) and
+        require(targets and len(selected) <= self.max_expanded_nodes and isinstance(after, dict) and
                 after.keys() <= set(selected), "unavailable selection")
         plan = {k: after.get(k, []) for k in selected}
         nodes = {}
@@ -266,10 +287,12 @@ class Loop:
                                      inputs={k: r["ref"] for k, r in deps.items()}), detail)
         return True
 
-    def drive(self, model, *, include_inputs=False):
+    def drive(self, model, *, include_inputs=False, pause_after=None):
         """The model is a stateless callback. No chat transcript is accepted or supplied."""
         while self.state and not self.state["stopped"] and not self.state["answer"]:
             if self.step():
+                if pause_after is not None and pause_after(self.state["receipts"].keys()):
+                    return {"paused": self.seq}
                 continue
             if self.state["turns"] >= 8:
                 return {"partial": "Decision limit reached", "saved": list(self.state["receipts"])}

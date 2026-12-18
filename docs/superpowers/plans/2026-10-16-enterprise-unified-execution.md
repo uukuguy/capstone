@@ -6,7 +6,8 @@
 
 - PR #748 已交付[研究复盘](../../reviews/2026-12-18-agent-execution-research.md)与[提案](../specs/2026-12-18-decision-execution.md)。
 - PR #749 的[受控实验](../../reviews/2026-12-18-decision-replay.md)已结束。业务接口小样不能证明推理循环的变化。
-- `experiment/state-loop` → dev。shared-agent 仅交付独立研究原型、回放与设计。验证无历史恢复、目标更正、证据分歧和按事件调度。停止条件为四组受控数据齐备并记录限制。正式运行时不变。后续以跨修订长任务复验为恢复条件，暂不替换默认入口。
+- PR #750 已交付[四组短任务研究](../../reviews/2026-12-18-state-loop.md)。默认运行时未变。
+- `experiment/long-work` → dev。shared-agent 交付跨修订实验和离线回放。验收包括固定输入对照、反事实条款、无会话恢复、按修订核对读取和自主选择。合入后结束该试验。真实契约和多领域复验单独评估，不直接替换产品入口。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
