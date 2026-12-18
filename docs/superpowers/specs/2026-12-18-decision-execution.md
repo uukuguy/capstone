@@ -2,7 +2,7 @@
 
 2026-12-18 · shared-agent · 研究提案。[独立循环验证](../../reviews/2026-12-18-state-loop.md)和[跨修订实验](../../reviews/2026-12-18-long-work.md)已完成，未接入产品。参阅[实测复盘与研究](../../reviews/2026-12-18-agent-execution-research.md)、[框架边界](../../architecture/capstone-framework.md)和[原题记录](../../reviews/2026-12-18-gateway-observations.md)。
 
-[注册电网验收实验](../../reviews/2026-12-18-grid-loop.md)验证了明确范围内的异步接回和确定性交付。自然语言委托与进程重启恢复仍待验证。
+[注册电网验收实验](../../reviews/2026-12-18-grid-loop.md)验证了明确范围内的异步接回和确定性交付。[自然语言委托实验](../../reviews/2026-12-18-intent-loop.md)验证了独立进程接回本地已保存的完成记录。宿主可以追问明确缺失的字段。来源语义与不同表述是否等价仍需独立依据。
 
 > [第一轮实验](../../reviews/2026-12-18-decision-replay.md)已验证现有组合器能表达依赖。交付目标接口仅在合成夹具上减少往返。生产执行及上下文实验尚未启用。
 

@@ -1,3 +1,5 @@
+2026-12-18 [自然语言委托](../reviews/2026-12-18-intent-loop.md)验证 14 次决策、23 次表述对照和四次跨进程接回。未接入正式入口。#752 已合入，远端类型检查仍报 143 项。
+
 2026-12-18 [注册电网实验](../reviews/2026-12-18-grid-loop.md)完成，含 12 次真实模型与求解器对照。仅隔离研究，产品入口及环境未变。
 
 2026-12-18 [跨修订自主任务实验](../reviews/2026-12-18-long-work.md)完成，含合成反例与八条轨迹的离线核对。无产品或部署变更。
@@ -2789,7 +2791,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
-| experiment/grid-loop | shared-agent → dev | `3610f5a08` 电网实验，32 项测试和真实求解回放。 | 研究交付后关闭，正式入口不变。 | shared-agent |
+| experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | 研究合入后关闭，继续验证指标映射。 | shared-agent |
+| experiment/grid-loop | shared-agent → dev | `3610f5a08` 电网实验，32 项测试和真实求解回放。 | PR #752 已合入，分支已关闭。 | shared-agent |
 | experiment/long-work | shared-agent → dev | `bcaed119c` 长任务实验与回放，26 项测试通过。 | PR #751 已合入，分支已关闭。 | shared-agent |
 | experiment/state-loop | shared-agent → dev | `689ee14fe` 独立循环，四组实验与 16 项测试。 | PR #750 已合入，分支已关闭。 | shared-agent |
 | test/decision-replay | shared-agent → dev | `104fe1942` 脱敏只读回放与受控模型对照。 | PR #749 已合入，分支已关闭。 | shared-agent |
