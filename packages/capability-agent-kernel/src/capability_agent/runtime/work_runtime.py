@@ -603,7 +603,7 @@ class Work:
         if state.get("status") == "active":
             self._commit(state, dict(status="cancelled", claim=None), "cancelled")
 
-    def claim(self, *, capacity=1, historical=None):
+    def claim(self, *, capacity=1, historical=None, capabilities=None):
         state, access = self._prepare()
         route = _route(state, capacity)
         require(route["action"] == "model", "No model decision due")
@@ -641,6 +641,10 @@ class Work:
                       instruction=state["instruction"], scope=state["scope"], issues=_issues(state),
                       grants=sorted(access.grants), diagnostic=state["diagnostic"],
                       remaining_reads=state["max_reads"] - state["read_count"])
+        # An application may describe unselected alternatives. Include
+        # that view in the claim digest without deriving grants from it.
+        if capabilities:
+            packet["capabilities"] = deepcopy(capabilities)
         if state.get("history"):
             packet["history"] = self.history(**state["history"])
         bindings = {k: {"inputs": dict(v.inputs), "outputs": dict(v.outputs)}

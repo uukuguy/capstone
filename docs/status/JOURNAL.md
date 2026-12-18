@@ -2787,3 +2787,7 @@ check passed. No CI, integration or remote deployment performed.
 - Found the isolated executor could not import the application handoff parser. Reproduced with the original frozen input.
 - Validate handoff fields inside the executor. Block application imports in the regression test.
 - 79 Kernel, 894 application and 217 Node cases passed. 35 skipped. Checked the original frozen request inside Pi.
+- 165061f7c merged through #775 as db5853eb7. Preserve the isolation boundary for historical work.
+- Confirmed the rebuilt executor resumed the original work with six new references. G11 steering still exceeded budget.
+- Expose scoped purposes and provider conditions at decision time. Navigation does not grant a read or imply evidence.
+- 80 Kernel, 897 application and 217 Node checks passed. 35 skipped. PRs #773 and #774 passed hosted checks.

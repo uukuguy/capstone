@@ -27,6 +27,53 @@ _DISPATCH_QUEUE = ExecutionQueue(capacity=int(os.environ.get('CAPSTONE_GATEWAY_D
     provenance='host_transport')
 
 
+def work_capability_options(catalog, allowed):
+    """Bounded, non-executable navigation for an admitted publication.
+
+    Show all granted alternatives at the same level of detail. Never rank
+    by a phrase in the instruction or silently drop the last toolset.
+    """
+    from .data_gateway_mcp import admitted_provider_guidance
+
+    names = sorted(set(catalog["tools"]).intersection(allowed))
+    if not names:
+        return None
+    # Keep complete provider conditions or defer the whole document to
+    # the registered guide. A purpose lead is only a navigation label.
+    budget = min(24576, limits.history_context_bytes)
+    base = {"revision": catalog["revision"], "count": len(names)}
+    providers = admitted_provider_guidance(catalog, names)
+    if providers:
+        if len(encode(providers)) <= budget // 2:
+            base["providers"] = providers
+        else:
+            base["rules_omitted"] = True
+    groups = {}
+    for name in names:
+        tool = catalog["tools"][name]
+        meta = tool.get("_meta") or {}
+        summary = tool.get("progressive") or {}
+        capability = meta.get("data-gateway/capability") or {}
+        owner = summary.get("provider_id") or capability.get("provider_id")
+        group = summary.get("toolset_id") or meta.get("data-gateway/toolset")
+        key = (owner if isinstance(owner, str) else "", group if isinstance(group, str) else "")
+        purpose = tool.get("description")
+        lead = ""
+        if isinstance(purpose, str):
+            sentence = re.split(r"(?<=[。！？])|(?<=[.?!])\s+", purpose.strip(), maxsplit=1)[0]
+            if len(sentence) <= min(180, limits.tool_summary_chars):
+                lead = sentence
+        groups.setdefault(key, {})[name] = lead
+    for explain in (True, False):
+        entries = [{**({"provider": owner} if owner else {}), **({"toolset": group} if group else {}),
+                    **({"purposes": tools} if explain else {"names": list(tools)})}
+                   for (owner, group), tools in sorted(groups.items())]
+        index = {**base, "groups": entries}
+        if len(encode(index)) <= budget:
+            return index
+    return {"revision": catalog["revision"], "count": len(names), "index_omitted": True}
+
+
 def _checked_request_contract(contract):
     """Match the gateway's query guard protocol, independent of business tool names."""
     scope = contract.get('progressive')
@@ -250,6 +297,16 @@ class DataGatewayAccess:
         with self._lock:
             record = self._tasks.get(task_id)
             return record is not None and name in record['allowed_tools']
+
+    def work_options(self, task_id, allowed):
+        """Use the same frozen publication and task admission as work_grants."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record or record.get("failure"):
+                return None
+            catalog = record["catalog"]
+            names = record["allowed_tools"].intersection(allowed)
+        return work_capability_options(catalog, names)
 
     def work_grants(self, task_id, allowed):
         """Only published, replay-safe reads are eligible for a declarative plan."""

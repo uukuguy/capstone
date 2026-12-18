@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #774。`5f95e1068` 本机重建就绪，首次接续缺少应用模块。`fix/work-handoff-runtime` 在 .worktrees/agent-turns，先核验原始交接输入和独立执行器，再推进业务路径选择。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #775。隔离执行器独立核验交接已合入 `db5853eb7`。原冻结记录在独立运行环境可核验。增加无数据库模块的测试。 `feat/work-capability-view` 位于 .worktrees/agent-turns。先复核同一来源接续，再以实模核验路径选择、交付约束及业务用时。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
