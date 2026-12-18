@@ -746,7 +746,11 @@ class GeneralPiProcess:
                     try:
                         if work_port:
                             from .native_work import final_record
-                            assessment = final_record(answer)
+                            declared = work_port.declared_answer()
+                            if declared is not None:
+                                answer = "<capstone-answer>" + declared + "</capstone-answer>"
+                            else:
+                                assessment = final_record(answer)
                         answer = public_answer(answer, answer_format=answer_format, recover_unique=True)
                     except AnswerPresentationError:
                         assessment = None

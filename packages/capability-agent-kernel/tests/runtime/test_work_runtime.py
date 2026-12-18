@@ -97,6 +97,24 @@ def test_questions_bind_selected_reads_reviews_and_current_delivery_without_a_su
     assert state["model_count"] == 3 and state["result"]["limits"] == ["coverage", "span"]
 
 
+def test_decision_scope_is_the_current_event_not_every_previous_unresolved_read(tmp_path):
+    w = start(tmp_path, max_models=3)
+    start_claim = select(w, question("a"), question("b"), read("one", targets=["a"]),
+                         read("two", targets=["b"]), read("other"))
+    assert start_claim["view"]["decision_need"]["remaining_decisions"] == 2
+    for item in w.dispatch(3):
+        observe(w, item, status="gap" if item["id"] == "one" else "ok")
+    first = select(w, read("more", targets=["b"]))
+    assert first["view"]["decision_need"]["review"] == {"a": ["one"], "b": ["two"]}
+    observe(w, w.dispatch()[0])
+    view = open_work(tmp_path).claim()["view"]
+    assert view["decision_need"]["remaining_decisions"] == 0
+    assert view["decision_need"]["review"] == {"b": ["more"]}
+    assert view["decision_need"]["questions"]["a"]["unreviewed"] == ["one"]
+    assert "one" in view["decision_need"]["counterevidence"]
+    assert set(view["open"]) == {"a", "b"}
+
+
 def test_changed_question_keeps_old_receipts_without_applying_the_old_review(tmp_path):
     w = start(tmp_path)
     select(w, question("q"), read("first", targets=["q"]))

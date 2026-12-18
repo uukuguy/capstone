@@ -2775,3 +2775,7 @@ check passed. No CI, integration or remote deployment performed.
 - Link business questions and findings. Keep source limits. Admit final assessments with delivery.
 - Passed 74 Kernel, 855 application and 217 Node tests. 35 skipped. Types and three browser layouts passed.
 - Verified live correction and cross-session recall on 51a09f602. A chosen date exceeded the test budget.
+- eca4c2012 merged through #772 as f9c3b88c9. Keep delivery questions and their current basis across decisions.
+- Group new evidence by affected question. Bind a final answer and findings to one verified decision.
+- Scoped checks passed. 75 Kernel, 871 application and 217 Node tests. 35 skipped. Types and browser layouts passed.
+- Hosted macOS capacity recovered. Scoped checks passed for #770, #771 and #772. The local trial still requires explicit selection.

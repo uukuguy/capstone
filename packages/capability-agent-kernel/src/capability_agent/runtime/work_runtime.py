@@ -220,8 +220,15 @@ def _decision_need(state, packet, trigger, questions):
                 current = None
     source_limits = {key: packet["index"][key]["outline"]["source_limits"]
                      for key in packet["eligible_refs"] if packet["index"][key].get("outline", {}).get("source_limits")}
+    # Route attention by actual links and the committed event boundary. An
+    # older gap stays visible without becoming a fresh request each turn.
+    recent = set(state["recent"])
+    review = {key: new for key, item in questions.items()
+              if (new := [k for k in item["unreviewed"] if k in recent])}
     return {
         "trigger": trigger, "current_decision": current,
+        "remaining_decisions": state["max_models"] - state["model_count"] - 1,
+        **({"review": review} if review else {}),
         **({"source_limits": source_limits} if source_limits else {}),
         **({"questions": questions} if questions else {}),
         "seen_before": seen_before,
@@ -675,8 +682,12 @@ class Work:
             # alter a valid call, or repair a rejected plan.
             try:
                 if build_answer is not None:
-                    require(isinstance(records, list) and all(isinstance(c, dict) and c.get("kind") == "finding"
-                            for c in records), "Only findings may accompany final delivery")
+                    require(isinstance(records, list) and all(isinstance(c, dict) and c.get("kind") in ("finding", "question")
+                            for c in records), "Only assessments may accompany final delivery")
+                    for c in records:
+                        if c["kind"] == "question":
+                            require(any(r["kind"] == "finding" and isinstance(r.get("targets"), list)
+                                        and c.get("id") in r["targets"] for r in records), "Unassessed final question")
                 else:
                     require(external or any("tool" in c for c in changes), "Missing action")
                 nodes = _annotate(nodes, records, claim, state, access, external)
@@ -684,6 +695,7 @@ class Work:
                 note["judgments"] = [c["id"] for c in records]
             except InvalidPlan:
                 note["record_omitted"] = True
+                note["record_stage"] = "admission" if records else "normalization"
         directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]
         targets = nodes[directions[0]].get("targets", directions) if len(directions) == 1 else []
         for edit in changes:

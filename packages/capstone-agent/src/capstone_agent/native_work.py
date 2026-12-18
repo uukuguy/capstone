@@ -326,6 +326,7 @@ def _selected_work(storage, request, config, source_revision):
         if alignment:
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
+            historical["response_kind"] = "selection" if alignment.get("decisions") else "clarification"
             instruction = state["instruction"]
             if len(instruction) <= 4096:
                 historical["instruction"] = instruction
@@ -370,6 +371,7 @@ class NativeWork:
         self.input = config["input"]["text"]
         self.sequence = 0
         self.claim = None
+        self.terminal: dict[str, Any] | None = None
         self.last_reply = None
         self.last_hash = None
         self.workspace = request.managed_workspace or request.task_id
@@ -457,6 +459,7 @@ class NativeWork:
         self.early_errors.clear()
         self.selections.clear()
         self.claim = None
+        self.terminal = None
 
     def _next(self):
         route = self.work.next(self.capacity)
@@ -471,6 +474,7 @@ class NativeWork:
             claim = self.work.claim(capacity=self.capacity, historical=previous)
             packet = claim["view"]
             self.through = packet["through"]
+            self.pending = bool(packet["decision_need"]["pending"])
             self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
             self.diagnostics = set(packet["diagnostic_refs"])
             self.basis = packet["findings"]
@@ -617,10 +621,67 @@ class NativeWork:
         except InvalidPlan:
             return []  # Diagnose the rejected record in the same journal entry.
 
+    def _stage_delivery(self, payload):
+        """Bind a single explicit delivery choice to this claim until the SDK settles."""
+        require(set(payload) == {"request", "calls", "proposal", "delivery_call"}
+                and payload["request"] == self.claim and self.claim and self.terminal is None
+                and payload["calls"] == [] and not self.calls and not self.pending,
+                "Finish only after reviewing all operations, with no other calls")
+        choice = payload["proposal"]
+        # A terminal choice has no next operation. Redundant direction and
+        # reader hints must not start work or publish late progress.
+        require(isinstance(choice, dict) and not choice.keys() - {"deliver", "basis", "findings", "questions",
+                "addresses", "reader", "decision"} and ("basis" in choice or "findings" in choice),
+                "Use deliver with only assessments or basis")
+        answer = text(choice.get("deliver"), 262144)
+        require(isinstance(answer, str) and "<capstone-" not in answer and "</capstone-" not in answer,
+                "Give the answer without control tags")
+        links = self._links(choice.get("basis", []))
+        require(not links.get("diagnostics"), "A failed read cannot support a delivery")
+        findings = choice.get("findings", [])
+        require(isinstance(findings, list) and (links["refs"] or findings),
+                "Link this delivery to a current result or answer directly")
+        # A final claim may introduce its own question. Any unbound label
+        # cannot resolve work. Keep only a limited statement with its exact
+        # verified basis in that case. A dangling id never creates a node.
+        questions = choice.get("questions", [])
+        if not questions and not self.questions:
+            detached = []
+            for item in findings:
+                if isinstance(item, dict) and item.get("answers"):
+                    targets = item["answers"]
+                    require(isinstance(targets, list) and len(targets) <= 8 and
+                            all(identifier(key) not in self.index and key not in self.basis and key not in self.diagnostics
+                                for key in targets), "Invalid final question")
+                    item = dict(item, status="limited")
+                    item.pop("answers")
+                detached.append(item)
+            findings = detached
+        record = {"findings": findings, "questions": questions} if findings or questions else None
+        records = self._edits(dict(record)) if record else []
+        require(all(item["kind"] == "question" or item.get("refs") or item.get("diagnostics")
+                    for item in records), "An assessment needs current observations")
+        self.terminal = dict(call=text(payload["delivery_call"], 128), request=self.claim, answer=answer,
+                             basis=links["refs"], records=records or None, settled=False)
+        return {"accepted": True}
+
+    def declared_answer(self) -> str | None:
+        if self.terminal is None:
+            return None
+        require(self.terminal["request"] == self.claim and self.terminal["settled"], "No matching delivery receipt")
+        return self.terminal["answer"]
+
     def _choose(self, payload):
+        if "delivery_call" in payload:
+            return self._stage_delivery(payload)
         require(set(payload) - {"record", "reader"} == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
+        if isinstance(proposal, dict) and "reader" in proposal:
+            proposal = dict(proposal)
+            intent = proposal.pop("reader")
+            if "reader" not in payload:
+                payload = dict(payload, reader=intent)
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
                                                                       "decision", "basis", "findings", "inspect", "advance",
                                                                       "execute", "recheck", "questions", "addresses"}
@@ -634,8 +695,17 @@ class NativeWork:
             require(not proposal.keys() & {"focus", "history", "wait"} and all(
                 isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
                 for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
-        records = self._record(payload, proposal)
         proposal = dict(proposal)
+        # A short explanation of a selected operation is optional. A
+        # versioned change, explicit dependency or read target is part of
+        # the plan and must still pass as submitted.
+        annotations = {"decision", "basis", "findings", "questions", "addresses"}
+        if ("record" not in payload and annotations.intersection(proposal)
+                and not proposal.keys() - annotations - {"advance", "execute", "inspect"}
+                and (calls or any(proposal.get(k) for k in ("advance", "execute", "inspect")))):
+            record = {k: proposal.pop(k) for k in annotations if k in proposal}
+            payload = dict(payload, record=record)
+        records = self._record(payload, proposal)
         if proposal.keys() & {"changes", "decision", "basis", "findings", "questions", "addresses",
                               "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
@@ -726,6 +796,15 @@ class NativeWork:
         call = self.calls.get(call_id)
         member = None
         name = event.get("toolName")
+        if self.terminal and name == "agent_work" and call_id == self.terminal["call"]:
+            require(self.terminal["request"] == self.claim and not self.terminal["settled"], "Stale delivery receipt")
+            if event.get("isError") or (event.get("result") or {}).get("details") != {"work_delivery": True}:
+                self.work.reject(self.claim, "The declaration did not complete")
+                self.claim = None
+                self.terminal = None
+            else:
+                self.terminal["settled"] = True
+            return
         if (not call and name in self.gateway_names and isinstance(call_id, str) and len(call_id) <= 256
                 and event.get("isError") is not True and (event.get("result") or {}).get("details", {}).get("kind")
                 == "external_gateway_observation"):
@@ -795,13 +874,14 @@ class NativeWork:
         self.calls.pop(call_id, None)
 
     @staticmethod
-    def _delivery(nodes, answer, alignment):
+    def _delivery(nodes, answer, alignment, explicit=()):
         open_items = delivery_limits(nodes)
         # Preserve the basis of recorded judgments. An unlinked answer has no
         # implicit citations, even if other operations in this run succeeded.
         findings = {k: row for k, row in nodes.items()
                     if row["kind"] == "finding" and row["status"] in {"supported", "limited", "refuted"}}
-        basis = dict.fromkeys(ref for row in findings.values() for ref in row["refs"])
+        basis = dict.fromkeys(explicit)
+        basis.update(dict.fromkeys(ref for row in findings.values() for ref in row["refs"]))
         for ref in list(basis):
             row = nodes[ref]
             if row.get("source_node"):
@@ -815,11 +895,18 @@ class NativeWork:
         """Save normalized delivery with explicit findings from this same decision, if any."""
         if self.claim:
             records = None
-            if record is not None:
+            explicit = []
+            if self.terminal:
+                declared = self.declared_answer()
+                require(not alignment and record is None and declared is not None and answer.strip() == declared.strip(),
+                        "Delivery changed after the model decision")
+                records, explicit = self.terminal["records"], self.terminal["basis"]
+            elif record is not None:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
             self.work.decide(self.claim, {}, records=records,
-                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment))
+                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
             self.claim = None
+            self.terminal = None
         elif alignment:
             self.work.deliver(self._delivery(self.work.journal.load()["nodes"], answer, alignment))
         else:
