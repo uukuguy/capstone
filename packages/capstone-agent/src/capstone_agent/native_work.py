@@ -419,7 +419,8 @@ class NativeWork:
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
-                                                                      "decision", "basis", "findings", "inspect", "advance"}
+                                                                      "decision", "basis", "findings", "inspect", "advance",
+                                                                      "recheck"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()

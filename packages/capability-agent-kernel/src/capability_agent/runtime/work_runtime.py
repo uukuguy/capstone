@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .work_graph import (
     CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
-    classify, continuation, digest, identifier, refs, require, revise, text, view,
+    classify, continuation, digest, encode, identifier, refs, require, revise, text, view, withdraw_observations,
 )
 from .work_journal import WorkJournal
 
@@ -43,6 +43,26 @@ class Access:
 
 def _waiting(state):
     return sorted({row["request"] for row in state["nodes"].values() if row["status"] == "running"})
+
+
+def _prior_query(row):
+    """A clipped label cannot establish the scope of an independent read."""
+    if row["kind"] == "read":
+        query = encode(row["arguments"]).decode()
+    else:
+        query = row["receipt"].get("outline", {}).get("query_excerpt")
+    if isinstance(query, str) and 0 < len(query) <= 512 and not query.endswith("…"):
+        return query
+    return None
+
+
+def _expired(nodes, access):
+    for key, row in nodes.items():
+        if not row.get("rechecked") or row["status"] not in CITABLE:
+            continue
+        grant = access.grants.get(row["tool"])
+        if not (grant and grant.reusable and grant.recheck and grant.recheck(row["receipt"]["ref"]) is True):
+            yield key
 
 
 def _issues(state):
@@ -80,11 +100,13 @@ def _decision_need(state, packet, trigger):
     nodes = state["nodes"]
     directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
     current = max(directions, key=lambda k: nodes[k].get("recorded_at", 0), default=None)
-    changes = {"obtained": [], "expanded": [], "reused": [], "capabilities": [], "failed": []}
+    changes = {"obtained": [], "expanded": [], "reused": [], "rechecked": [], "capabilities": [], "failed": []}
     for key in state["recent"]:
         row = nodes[key]
         outline = row.get("receipt", {}).get("outline", {})
-        if row.get("reused_from") or outline.get("reused_from"):
+        if row.get("rechecked"):
+            changes["rechecked"].append(key)
+        elif row.get("reused_from") or outline.get("reused_from"):
             changes["reused"].append(key)
         elif row["status"] not in CITABLE:
             changes["failed"].append(key)
@@ -223,9 +245,27 @@ class Work:
 
     def _commit(self, state, updates, kind, **details):
         after = {**state, **updates}
-        if after["binding"] != self._access().binding():
+        current = self._access()
+        if after["binding"] != current.binding():
             raise PermissionError("Work grant changed")
+        if kind in {"model_claim", "delivery", "decision", "dispatch"}:
+            require(not any(_expired(after["nodes"], current)),
+                    "The rechecked observation changed. Verify the affected scope again.")
         return self.journal.append(state, after, kind, details)
+
+    def _prepare(self):
+        state, access = self._load()
+        if state.get("status") == "active" and not state["claim"]:
+            expired = list(_expired(state["nodes"], access))
+            if expired:
+                nodes = withdraw_observations(state["nodes"], expired)
+                retain = {field: [k for k in state.get(field, ()) if nodes[k]["status"] != "invalidated"]
+                          for field in ("focus", "recent", "working")}
+                self._commit(state, dict(nodes=nodes, **retain, wake="revalidate", history=None,
+                                         diagnostic="Rechecked observations changed. Review the affected work."),
+                             "withdrawn", sources=expired)
+                return self._load()
+        return state, access
 
     def attach(self, *, expected):
         """The application grants an explicit takeover. Fence the old lease."""
@@ -238,7 +278,7 @@ class Work:
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
             updates.update(nodes=nodes, focus=[], recent=[], working=[], claim=None, result=None, wake="revalidate", history=None,
-                           unresolved={}, diagnostic=None,
+                           unresolved={}, diagnostic=None, correction=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
         return self._commit(state, updates, "handoff", reset=reset)
@@ -269,6 +309,7 @@ class Work:
         work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
                        work_id=work_id, predecessor=previous,
+                       correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
                        nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[],
                        diagnostic=None, history=None,
@@ -281,7 +322,7 @@ class Work:
 
     def next(self, capacity=1):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
-        return _route(self._load()[0], capacity)
+        return _route(self._prepare()[0], capacity)
 
     def snapshot(self):
         state, _ = self._load()
@@ -300,13 +341,59 @@ class Work:
         return {"historical": True, "id": key, "through": through,
                 **{k: row[k] for k in ("kind", "version", "revision", "status", "text", "author")}}
 
+    def _independent(self, state, access):
+        """Uncommitted leads from the last instruction. Never expose superseded results."""
+        prior = state.get("correction")
+        if not prior:
+            return {}
+        old = self.journal.load(at=prior["through"])
+        if (old["binding"] != access.binding() or old["revision"] != prior["revision"]
+                or old["work_id"] != state["work_id"]):
+            return {}
+        candidates = {}
+        for key, row in old["nodes"].items():
+            if (row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
+                    or row.get("member_of") or row.get("part_of") or row.get("follow") or row.get("repeat")
+                    or row["receipt"].get("outline", {}).get("continuation_pointer")
+                    or state["nodes"][key]["status"] != "invalidated" or row["revision"] != prior["revision"]
+                    or state["nodes"][key]["version"] != row["version"] + 1
+                    or state["nodes"][key]["revision"] != row["revision"] or _prior_query(row) is None):
+                continue
+            grant = access.grants.get(row["tool"])
+            if (grant and grant.reusable and grant.recheck and grant.scope is None
+                    and row.get("contract", grant.version) == grant.version
+                    and grant.recheck(row["receipt"]["ref"]) is True):
+                candidates[key] = row
+        return candidates
+
+    def _recheck(self, state, claim, access, selection):
+        nodes = state["nodes"]
+        keys = refs(selection, claim.get("candidates", {}))
+        if not keys:
+            return nodes
+        available = self._independent(state, access)
+        nodes = dict(nodes)
+        for key in keys:
+            row = available.get(key)
+            if row is None or digest(row) != claim["candidates"][key]:
+                raise InvalidPlan("The previous observation is no longer current. Read the selected scope again.")
+            # Keep the original request and receipt identity. New scope
+            # adoption is its own revision and never revives a descendant.
+            renewed: dict[str, Any] = dict(row, scope=state["scope"], version=nodes[key]["version"] + 1,
+                                           revision=state["revision"], rechecked=state["correction"],
+                                           recorded_at=state["seq"] + 1, author="host")
+            if row["kind"] == "read":
+                renewed.update(targets=[], after=[], fingerprint=_signature(renewed, row["arguments"], access))
+            nodes[key] = renewed
+        return nodes
+
     def cancel(self):
         state, _ = self._load()
         if state.get("status") == "active":
             self._commit(state, dict(status="cancelled", claim=None), "cancelled")
 
     def claim(self, *, capacity=1, historical=None):
-        state, access = self._load()
+        state, access = self._prepare()
         route = _route(state, capacity)
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
@@ -317,6 +404,13 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"])
+        candidates = self._independent(state, access)
+        if candidates:
+            packet["prior_scope"] = {**state["correction"], "candidates": {
+                k: dict(tool=r["tool"], purpose=r["text"][:160], query_excerpt=_prior_query(r))
+                for k, r in candidates.items()},
+                "notice": "Previous requests only. Check their scope against the correction. "
+                          "Select independent unchanged items with recheck. Prior values are not evidence."}
         if state["recent"] and not packet["decision_need"]["new"]:
             packet["reuse"] = {"originals": {k: nodes[k].get("reused_from") or
                                             nodes[k]["receipt"]["outline"]["reused_from"] for k in state["recent"]},
@@ -345,6 +439,7 @@ class Work:
         packet["affected"] = sorted(affected)
         claim = dict(request=request, revision=state["revision"], through=state["seq"],
                      affected=packet["affected"], recent=state["recent"],
+                     candidates={k: digest(r) for k, r in candidates.items()},
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
         self._commit(state, dict(claim=claim, recent=[], wake=None, diagnostic=None,
                                  model_count=state["model_count"] + 1), "model_claim")
@@ -389,7 +484,7 @@ class Work:
         claim = self._claimed(state, request)
         require(not any(set(claim["affected"]).intersection(state["nodes"][k].get("targets", []))
                         for k in state["recent"]), "Affected observations changed")
-        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait", "history"}
+        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait", "history", "recheck"}
                 and ("wait" not in proposal or type(proposal["wait"]) is bool),
                 "Invalid decision fields")
         if "history" in proposal:
@@ -402,8 +497,14 @@ class Work:
                          "inspect", request=request, selection=record)
             return
         changes = proposal.get("changes", [])
-        nodes = revise(state["nodes"], changes, grants=access.grants, scope=state["scope"], revision=state["revision"])
+        selection = proposal.get("recheck", [])
+        restored = self._recheck(state, claim, access, selection)
+        require(not selection or not {"answer", "focus", "wait"}.intersection(proposal),
+                "Review rechecked observations before delivery")
+        nodes = revise(restored, changes, grants=access.grants, scope=state["scope"], revision=state["revision"])
         for edit in changes:
+            require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
+                    "Review rechecked observations before editing or citing them")
             require(edit["id"] not in state["nodes"] or edit["id"] in claim["inputs"],
                     "Cannot edit a concurrent read")
             require(not set([*edit.get("refs", []), *edit.get("diagnostics", [])]) - claim["inputs"].keys(),
@@ -435,6 +536,8 @@ class Work:
             and "outline" in nodes[k].get("receipt", {})
             and not nodes[k].get("reused_from") and not nodes[k]["receipt"]["outline"].get("reused_from")))
         updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
+        if selection:
+            updates["recent"] = [*state["recent"], *selection]
         if "answer" in proposal:
             require(not state["recent"] and not external, "Recheck new observations before answering")
             updates.update(result=_answer(nodes, proposal["answer"]), status="done")
@@ -444,7 +547,7 @@ class Work:
         else:
             require(nodes != state["nodes"] or proposal.get("wait") is True and
                     (_waiting(state) or state["recent"]), "No committed progress")
-        self._commit(state, updates, "decision", request=request, changes=changes, author="model")
+        self._commit(state, updates, "decision", request=request, changes=changes, rechecked=selection, author="model")
 
     def deliver(self, answer):
         """Only for an application-owned, explicitly satisfied delivery contract."""
@@ -456,7 +559,7 @@ class Work:
     def dispatch(self, capacity=1):
         """Return only newly committed requests. Never re-send an unresolved request."""
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
-        state, access = self._load()
+        state, access = self._prepare()
         if _route(state, capacity)["action"] != "execute":
             return []
         nodes = deepcopy(state["nodes"])

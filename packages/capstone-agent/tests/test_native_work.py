@@ -1010,3 +1010,85 @@ def test_repeated_direct_read_adds_no_new_material_and_identifies_original(tmp_p
     view = work_view(requests[-1])
     assert not view["decision_need"]["new"]
     assert list(view["reuse"]["originals"].values()) == ["a"]
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_path, direct):
+    calls = []
+    streaming, queued = threading.Event(), threading.Event()
+
+    async def upstream(name, arguments, catalog):
+        k = arguments["key"]
+        calls.append(k)
+        return {"structuredContent": {"status": "ok", "data": {"value": "verified-" + k}}}
+
+    def correction():
+        streaming.set()
+        assert queued.wait(4)
+        return {"content": "<capstone-answer>Old reply must not win</capstone-answer>"}
+
+    def poll():
+        if not streaming.is_set() or queued.is_set():
+            return []
+        queued.set()
+        return [{"type": "steer", "instruction_id": "update-date", "text": "Use day two. Keep the same site."}]
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    if direct:
+        first = select(READ, {"key": "site"})
+        first["tool_calls"].append({**select(READ, {"key": "day-one"}, "also")["tool_calls"][0], "index": 1})
+        site, old = "t1_0", "t1_1"
+    else:
+        first = select("agent_work", {"changes": [
+            {"id": "site", "tool": READ, "arguments": {"key": "site"}},
+            {"id": "dated", "tool": READ, "arguments": {"key": "day-one"}, "depends": ["site"]}]})
+        site, old = "site", "dated"
+    again = select("agent_work", {"recheck": [site], "decision": "Check the changed period", "changes": [
+        {"id": "today", "tool": READ, "arguments": {"key": "day-two"}, "depends": [site]}]}, "revised")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, correction, again, DONE], gateway, poll=poll)
+    assert sorted(calls) == ["day-one", "day-two", "site"]
+    review = work_view(requests[2])
+    assert not review["eligible_refs"] and site in review["prior_scope"]["candidates"]
+    if not direct:
+        assert old not in review["prior_scope"]["candidates"]
+    assert "verified-site" not in json.dumps(review)
+    assert "verified-day-one" not in json.dumps(requests[2:]) and "Old reply" not in json.dumps(requests[2:])
+    packet = work_view(requests[-1])
+    assert "verified-site" in json.dumps(packet) and "verified-day-two" in json.dumps(packet)
+    assert state["nodes"][old]["status"] == "invalidated" and state["nodes"][site]["revision"] == 2
+    assert set(packet["eligible_refs"]) == {"today", site} and packet["index"][site]["rechecked"]["revision"] == 1
+    assert packet["decision_need"]["rechecked"] == [site]
+
+
+@pytest.mark.parametrize("change", ["refresh", "tamper", "revoke"])
+def test_correction_rechecks_exact_original_again_after_selection(tmp_path, change):
+    from capability_agent.runtime.work_graph import InvalidPlan
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"value": "fixed"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port
+    w = port.work
+    w.decide(w.claim()["request"], {"changes": [
+        {"id": "site", "version": 0, "tool": READ, "arguments": {"key": "stable"}}]})
+    call, = w.dispatch()
+    body = {"call_id": call["request"], "name": READ, "arguments": call["arguments"]}
+    issued = asyncio.run(gateway.call(REQUEST.task_id, body))
+    w.observe(call["request"], status="ok", summary=issued["result_json"], ref=call["request"])
+    port.supplement("new", "Use a different period.")
+    claim = w.claim()
+    assert list(claim["view"]["prior_scope"]["candidates"]) == ["site"]
+    if change == "refresh":
+        asyncio.run(gateway.call(REQUEST.task_id, {**body, "call_id": "new-read",
+            "observation_policy": {"refresh_reason": "Check current version"}}))
+    elif change == "tamper":
+        gateway._tasks[REQUEST.task_id]["issued"][call["request"]]["arguments"]["key"] = "changed"
+    else:
+        gateway.revoke(REQUEST.task_id)
+    with pytest.raises(InvalidPlan, match="no longer current"):
+        w.decide(claim["request"], {"recheck": ["site"]})
+    assert w.journal.load()["nodes"]["site"]["status"] == "invalidated"

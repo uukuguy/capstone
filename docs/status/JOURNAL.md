@@ -2745,3 +2745,6 @@ check passed. No CI, integration or remote deployment performed.
 - 834ead3b2 merged through #761 as 4a9c3a3db. The host saves linked findings and executes issued continuations between decisions.
 - #761 CI passed. G3 aligned exceeded cost. The standard answer extended a source gap beyond verified coverage.
 - Review passed 50 Kernel, 668 application and 146 Node tests. Six more checks covered direct receipt reuse and limitations.
+- e20531c98 merged through #762 as 24b766e7a. Decisions distinguish new observations, reused material, failures and authorized next actions.
+- G4 cut requests without improving original-case time or evidence. #762 CI retried after hosted runner capacity failure.
+- Correction passed 54 Kernel, 674 application and 146 Node checks. 35 skipped. Final SDK 67 and types passed.

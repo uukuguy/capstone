@@ -225,8 +225,51 @@ class DataGatewayAccess:
                     lambda args, name=name: preflight(name, args), reusable=True,
                     inputs=fields(contract.get('inputSchema')), outputs=fields(contract.get('outputSchema')),
                     follow=lambda ref, pointer, name=name: self._work_action(task_id, name, ref, pointer),
-                    validate_follow=lambda args, name=name: preflight(name, args, issued=True))
+                    validate_follow=lambda args, name=name: preflight(name, args, issued=True),
+                    recheck=lambda ref, name=name: self._work_current(task_id, name, ref))
             return grants
+
+    @staticmethod
+    def _work_issued(task_id, record, ref):
+        """Caller holds the task lock. Match both halves of the exact receipt."""
+        issued = record['issued'].get(ref)
+        if not issued:
+            return None
+        raw = issued['response']
+        receipt = raw['observation']
+        catalog = record['catalog']
+        if (raw['is_error'] or receipt['task_id'] != task_id or receipt['tool_call_id'] != ref
+                or receipt['catalog_revision'] != catalog['revision']
+                or receipt['parent_attempt_id'] != record['attempt_id']
+                or receipt['tool'] not in record['allowed_tools']
+                or receipt['tool_schema_sha256'] != catalog['tool_hashes'][receipt['tool']]
+                or receipt['output_sha256'] != sha256(raw['result_json'].encode()).hexdigest()
+                or receipt['arguments_sha256'] != fingerprint(issued['arguments'])):
+            return None
+        return issued
+
+    def _work_current(self, task_id, name, ref):
+        """Only an unchanged, currently reusable task read can survive a correction."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record or record.get('failure') or name not in record['allowed_tools']:
+                return False
+            issued = self._work_issued(task_id, record, ref)
+            if not issued or issued['response']['observation']['tool'] != name:
+                return False
+            args = issued['arguments']
+            if {'job_ref', 'preparation_ref', 'view_ref', 'parent_view_ref'}.intersection(args):
+                return False
+            key = fingerprint({'name': name, 'arguments': args})
+            cached = record.get('read_observations', {}).get(key)
+            if (not cached or key in record.get('read_pending', {}) or key in record.get('blocked_requests', {})):
+                return False
+            before = issued['response']['observation']
+            current = cached['observation']
+            return (not cached['is_error'] and current['tool'] == name
+                    and current.get('reused_from', current['tool_call_id']) == before.get('reused_from', ref)
+                    and cached['result_json'] == issued['response']['result_json']
+                    and self.validate_batch(task_id, [{'name': name, 'arguments': args}])['valid'])
 
     def _work_action(self, task_id, name, ref, pointer):
         """Resolve a chosen protocol action from this task's original signed-off receipt."""
@@ -236,20 +279,12 @@ class DataGatewayAccess:
             record = self._tasks.get(task_id)
             if not record or record.get('failure') or name not in record['allowed_tools']:
                 return None
-            issued = record['issued'].get(ref)
+            issued = self._work_issued(task_id, record, ref)
             if not issued:
                 return None
             raw = issued['response']
             receipt = raw['observation']
             catalog = record['catalog']
-            if (raw['is_error'] or receipt['task_id'] != task_id or receipt['tool_call_id'] != ref
-                    or receipt['catalog_revision'] != catalog['revision']
-                    or receipt['parent_attempt_id'] != record['attempt_id']
-                    or receipt['tool'] not in record['allowed_tools']
-                    or receipt['tool_schema_sha256'] != catalog['tool_hashes'][receipt['tool']]
-                    or receipt['output_sha256'] != sha256(raw['result_json'].encode()).hexdigest()
-                    or receipt['arguments_sha256'] != fingerprint(issued['arguments'])):
-                return None
             source = json.loads(raw['result_json']).get('structuredContent')
             if not isinstance(source, dict) or source.get('status') not in ('ok', 'partial'):
                 return None
