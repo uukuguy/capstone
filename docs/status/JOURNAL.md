@@ -2693,3 +2693,5 @@ check passed. No CI, integration or remote deployment performed.
 - 14:44 First bounded verification completed in 90.93s. Gap view reduced input to 26659. Subsequent reads restored full history.
 - 14:46 Second attempt cancelled. Third finished without explicit partition evidence. Performance acceptance failed. Stopped further model trials.
 - 14:55 User requested rollback. Non-doc tree matches 6c9ad31e2. Node 123/124 passed. Baseline wording mismatch at structured-tool-batches.test.mjs:119.
+- PR #747 merged as 254278dc6. Used process-scoped Clash for GitHub. Source tree verified, rollback branch closed. CI 50243919457 reported 143 existing Python type errors. Local rebuild, scoped cleanup, role identity and App checks passed. No remote deployment.
+- Reviewed saved requests and primary research. The repeated preparation arguments suggest a replay test. The 1.723 s model request alone cannot explain 75.31 s total. See [review](../reviews/2026-12-18-agent-execution-research.md) and [proposal](../superpowers/specs/2026-12-18-decision-execution.md). No further model trials.

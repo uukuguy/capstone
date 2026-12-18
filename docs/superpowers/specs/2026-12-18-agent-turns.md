@@ -1,5 +1,7 @@
 # 网关任务的决策轮次和回答上下文
 
+> 已撤回。PR #747 已恢复试验前的实现。本文仅保留原假设与目标。参见[复盘](../../reviews/2026-12-18-agent-execution-research.md)。
+
 ## 范围与目标
 
 shared-agent 负责普通 Pi 主会话的网关执行。保持 Application、Domain Pack、Kernel 与 Authority 的现有职责。模型选择来源、业务定义和分析方法。宿主处理引用、投影、批量读取和授权。不得按题目、工具名字或年份路由。不得自动执行来源建议。

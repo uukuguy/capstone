@@ -1,5 +1,7 @@
 # 网关离线业务导图与同源缺口回归
 
+> 以下为历史试验。PR #747 已回退全部相关实现。本机开发环境已恢复。参见[研究与复盘](2026-12-18-agent-execution-research.md)。
+
 ## 主会话模型请求复测
 
 按[分阶段上下文设计](../superpowers/specs/2026-12-18-agent-turns.md)核对。下方原始三轮使用 4baef85a9。新测试也用本机 18001 授权和同一原题。以主链 model_request_pool 的 completed 请求为单位，按 dispatch_id 关联 model_context_usage。末轮输入为 input 加 cacheRead。首个内容事件也可能是思考或工具参数。模型输出量包含推理开销，不能等同于答案字数。
@@ -31,7 +33,7 @@ PR #744 保留 /data/tables、/data/metrics 原路径以及未决声明的原预
 
 三轮均未在界限内交付答案。PR #745 撤回探索期常态改写，仅在当前批次有确切缺分区回执时采用精简视图。普通请求保留 SDK 原上下文，避免提前丢掉查找依据。该调整没有改变模型选择业务工具的权限，也没有让宿主自动执行网关建议。
 
-### 当前 local-dev 5a9daef59
+### 历史 local-dev 5a9daef59
 
 API 和三个 Worker 均使用 5177d0ce8f4f，general-pi 使用 3d1cade6fd8e。App 版本核对、就绪检查、定向 Node 129 项、make doctor 通过。#744、#745 的 macOS 任务仍在相同的 Python 类型检查环节失败。未做远端部署。
 
