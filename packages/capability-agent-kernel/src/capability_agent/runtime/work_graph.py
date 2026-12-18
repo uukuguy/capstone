@@ -142,7 +142,7 @@ def carry_forward(nodes, scope, carry, grants, *, reset=False):
 
 def _read(item, nodes, grants, scope):
     require(not item.keys() - {"id", "version", "tool", "arguments", "bind", "depends", "after",
-                               "scope", "when", "purpose"}, "Unexpected action field")
+                               "scope", "when", "purpose", "targets"}, "Unexpected action field")
     tool, args, bindings = item.get("tool"), item.get("arguments"), item.get("bind", {})
     require(isinstance(tool, str) and tool in grants, "Read not granted")
     grant = grants[tool]
@@ -164,7 +164,7 @@ def _read(item, nodes, grants, scope):
     return dict(kind="read", tool=tool, contract=grant.version, arguments=args, bind=bindings,
                 status="planned", depends=sorted(required), after=refs(item.get("after", []), nodes),
                 when=when, scope={k: scope[k] for k in sorted(dimensions)}, refs=[],
-                text=text(item.get("purpose", tool)))
+                targets=refs(item.get("targets", []), nodes), text=text(item.get("purpose", tool)))
 
 
 def _judgment(item, nodes, scope):
@@ -182,6 +182,10 @@ def _judgment(item, nodes, scope):
 
 
 def _check_edges(nodes, row, grants):
+    # A question can cite the result of a read it motivated. Its purpose
+    # is not a prerequisite and must not introduce a cycle on resolution.
+    for key in row.get("targets", []):
+        require(nodes[key]["kind"] in {"goal", "question", "commitment"}, "Invalid purpose")
     for key in row["refs"]:
         parent = nodes[key]
         allowed = {"ok"} if row["status"] in {"matched", "supported"} else CITABLE
@@ -314,7 +318,7 @@ def admit(nodes, key, *, status, summary, ref, fields, grants):
     return {**nodes, key: dict(row, receipt=receipt, status=status)}
 
 
-def view(nodes, *, focus, recent) -> dict[str, Any]:
+def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     """Compile a decision packet. Include open obligations and all counterevidence."""
     selected = set(refs(focus, nodes))
     selected.update(recent)
@@ -323,6 +327,11 @@ def view(nodes, *, focus, recent) -> dict[str, Any]:
     selected = closure(nodes, selected)
     index, objects, observations, limits, ready = {}, {}, {}, {}, {}
     eligible, opened = [], []
+    # Preserve explicit requests and negative evidence first. Fold only successful
+    # sibling observations, with a visible reference and exact expansion path.
+    required = {k for k in selected if "receipt" in nodes[k] and
+                (nodes[k]["status"] != "ok" or k in focus)}
+    remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
     for key, row in nodes.items():
         status = classify(nodes, key, ready)
         index[key] = dict(kind=row["kind"], version=row["version"], status=status)
@@ -334,12 +343,21 @@ def view(nodes, *, focus, recent) -> dict[str, Any]:
             if key in selected:
                 objects[key] = {k: row[k] for k in ("text", "status", "depends", "refs", "scope", "author")}
             continue
-        details = dict(tool=row["tool"], status=status, depends=row["depends"], purpose=row["text"])
+        details = dict(tool=row["tool"], status=status, depends=row["depends"],
+                       targets=row.get("targets", []), purpose=row["text"])
         if status in CITABLE:
             eligible.append(key)
             if key in selected:
-                observations[key] = dict(details, summary=row["receipt"]["summary"], ref=row["receipt"]["ref"])
+                summary = row["receipt"]["summary"]
+                if key in required or len(summary) <= remaining:
+                    observations[key] = dict(details, summary=summary, ref=row["receipt"]["ref"])
+                    if key not in required:
+                        remaining -= len(summary)
+                else:
+                    observations[key] = dict(details, expand_with_focus=key, ref=row["receipt"]["ref"])
         else:
+            if "reason" in row:
+                details["reason"] = row["reason"]
             if "receipt" in row:
                 details["diagnostic"] = row["receipt"]["summary"]
             limits[key] = details

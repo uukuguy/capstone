@@ -1,0 +1,358 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import sqlite3
+import subprocess
+import sys
+from threading import Barrier
+
+import pytest
+
+from capability_agent.runtime.work_graph import Grant, InvalidPlan
+from capability_agent.runtime.work_journal import ConcurrentUpdate, WorkJournal
+from capability_agent.runtime.work_runtime import Access, Work
+
+GRANTS = {
+    "lookup": Grant("v1", (), lambda args: type(args.get("q")) is str, reusable=True),
+    "count": Grant("v1", ("day",), lambda args: type(args.get("q")) is str),
+}
+ACCESS = Access("session-1", "run-1", "lease-1", "scope-1", "catalog-1", GRANTS)
+
+
+def read(key, tool="lookup", **values):
+    return dict(id=key, tool=tool, arguments={"q": key}, version=0) | values
+
+
+def question(key, **values):
+    return dict(id=key, kind="question", text="Check " + key, version=0, status="open") | values
+
+
+def open_work(path, access: Access | None = ACCESS, **kw):
+    return Work(WorkJournal(path / "state.db", "ws", "work", checkpoint_every=3), lambda: access, **kw)
+
+
+def start(path, **kw):
+    w = open_work(path, **kw)
+    w.instruct("first", "Verify selected records", scope={"day": "D1"}, expected=0)
+    return w
+
+
+def select(w, *changes):
+    claimed = w.claim()
+    w.decide(claimed["request"], {"changes": list(changes)})
+    return claimed
+
+
+def observe(w, call, status="ok", summary="found"):
+    return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
+
+
+def test_one_decision_many_reads_cold_reopen_and_host_delivery(tmp_path):
+    w = start(tmp_path)
+    items = [read(f"item{i}", depends=[f"item{i - 1}"] if i else []) for i in range(40)]
+    request = select(w, *items)
+    assert request["view"]["reason"] == "instruction"
+    for i in range(40):
+        w = open_work(tmp_path)
+        assert w.next()["action"] == "execute"
+        call, = w.dispatch(4)
+        assert call["id"] == f"item{i}"
+        observe(w, call)
+    assert w.snapshot()["model_count"] == 1
+    assert w.next()["reason"] == "synthesis"
+    w.deliver({"text": "Results available", "refs": ["item39"]})
+    assert w.next()["action"] == "done"
+    assert w.journal.load(replay=True) == w.journal.load()
+    assert w.journal.load(at=1)["nodes"] == {}
+
+
+def test_slow_sibling_does_not_block_local_decision_and_unrelated_receipt_merges(tmp_path):
+    w = start(tmp_path)
+    select(w, read("slow"), read("check"), read("count", "count", depends=["check"]))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    assert w.next()["action"] == "wait"
+    observe(w, calls["check"], "conflict", "two conflicting sources")
+    local = w.claim()
+    assert local["view"]["reason"] == "exception"
+    assert local["view"]["limits"]["count"]["status"] == "blocked"
+    assert local["view"]["limits"]["slow"]["status"] == "running"
+    observe(open_work(tmp_path), calls["slow"])
+    w.decide(local["request"], {"changes": [
+        question("why", refs=["check"]), read("other", targets=["why"])]})
+    call, = w.dispatch(1)
+    assert call["id"] == "other"
+    observe(w, call)
+    final = w.claim()
+    assert {"other", "slow"} <= final["view"]["observations"].keys()
+    with pytest.raises(InvalidPlan):
+        w.decide(final["request"], {"answer": {"text": "Complete", "refs": ["other"]}})
+    w.decide(final["request"], {"changes": [question("why", version=1, refs=["other"], status="resolved")],
+                                "answer": {"text": "Reconciled", "refs": ["other", "slow"]}})
+    assert w.next()["result"]["text"] == "Reconciled"
+
+
+def test_coalesces_unhandled_issues_and_waits_for_automatic_repairs(tmp_path):
+    w = start(tmp_path)
+    select(w, read("root"), read("next", when={"root": "gap"}), read("slow"))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["root"], "gap")
+    assert w.next(2)["action"] == "execute"
+    fallback, = w.dispatch(2)
+    assert fallback["id"] == "next"
+    assert w.next()["action"] == "wait"
+    observe(w, fallback, "conflict")
+    observe(w, calls["slow"], "gap")
+    req = w.claim()
+    assert set(req["view"]["issues"]) == {"next", "slow"}
+    assert "root" in req["view"]["observations"]
+
+
+def test_unknown_model_is_not_reissued_and_session_transfer_fences_old_owner(tmp_path):
+    w = start(tmp_path)
+    claimed = w.claim()
+    fresh = open_work(tmp_path)
+    assert fresh.next() == {"action": "wait", "requests": [claimed["request"]]}
+    seq = fresh.snapshot()["seq"]
+    for _ in range(20):
+        assert fresh.snapshot()["seq"] == seq
+    moved = open_work(tmp_path, replace(ACCESS, session="session-2", lease="lease-2"))
+    with pytest.raises(PermissionError):
+        moved.snapshot()
+    moved.attach(expected=seq)
+    with pytest.raises(PermissionError):
+        fresh.decide(claimed["request"], {"changes": [read("a")]})
+    moved.decide(claimed["request"], {"changes": [read("a")]})
+    assert moved.next()["action"] == "execute"
+    with pytest.raises(InvalidPlan):
+        moved.decide(claimed["request"], {"changes": [read("b")]})
+
+
+def test_partial_correction_fences_late_model_and_tool_preserves_valid_receipts(tmp_path):
+    w = start(tmp_path)
+    select(w, read("key"), read("dated", "count"), read("problem"))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    observe(w, calls["key"])
+    observe(w, calls["problem"], "gap")
+    local = w.claim()
+    w.instruct("second", "Use D2", scope={"day": "D2"}, expected=1)
+    assert w.instruct("second", "Use D2", scope={"day": "D2"}, expected=1) == 2
+    with pytest.raises(InvalidPlan):
+        w.instruct("second", "Use D3", scope={"day": "D3"}, expected=2)
+    with pytest.raises(InvalidPlan):
+        w.decide(local["request"], {"changes": [read("bad")]})
+    assert observe(w, calls["dated"]) is False
+    new = w.claim()
+    assert new["view"]["reason"] == "correction"
+    assert new["view"]["index"]["dated"]["status"] == "invalidated"
+    assert "key" in new["view"]["eligible_refs"]
+    w.decide(new["request"], {"changes": [read("dated", "count", version=2)]})
+    again, = w.dispatch(3)
+    assert again["scope"] == {"day": "D2"}
+    assert again["request"] != calls["dated"]["request"]
+
+
+def test_changed_source_or_run_requires_new_admission_and_revocation_is_immediate(tmp_path):
+    w = start(tmp_path)
+    select(w, read("key"))
+    observe(w, w.dispatch(1)[0])
+    moved = open_work(tmp_path, replace(ACCESS, run="run-2", source="version-2"))
+    with pytest.raises(PermissionError):
+        moved.next()
+    moved.attach(expected=w.snapshot()["seq"])
+    assert not moved.claim()["view"]["eligible_refs"]
+    revoked = open_work(tmp_path, None)
+    for operation in (revoked.snapshot, revoked.claim, revoked.next, revoked.cancel):
+        with pytest.raises(PermissionError):
+            operation()
+
+
+def test_equal_reusable_read_is_dispatched_once_no_cross_scope_merge(tmp_path):
+    w = start(tmp_path)
+    select(w, read("same"), read("copy", arguments={"q": "same"}),
+           read("different", arguments={"q": "same"}, scope=["day"]))
+    calls = w.dispatch(4)
+    assert len(calls) == 2
+    for call in calls:
+        assert observe(w, call)
+        assert observe(w, call) is False
+        with pytest.raises(InvalidPlan):
+            observe(w, call, "conflict")
+    nodes = w.journal.load()["nodes"]
+    assert nodes["same"]["receipt"] == nodes["copy"]["receipt"]
+    assert nodes["same"]["receipt"] != nodes["different"]["receipt"]
+
+
+def test_multiple_workers_only_one_model_request_and_snapshot_tamper_fails(tmp_path):
+    w = start(tmp_path)
+    barrier = Barrier(2)
+
+    def contender():
+        other = open_work(tmp_path)
+        barrier.wait()
+        try:
+            return other.claim()["request"]
+        except (ConcurrentUpdate, InvalidPlan):
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        winners = [r for r in executor.map(lambda _: contender(), range(2)) if r]
+    assert len(winners) == 1
+    w.fail_model(winners[0], "confirmed_not_sent")
+    with sqlite3.connect(tmp_path / "state.db") as db:
+        db.execute("UPDATE work_snapshots SET checksum='altered'")
+    with pytest.raises(InvalidPlan):
+        w.snapshot()
+    assert w.journal.load(replay=True)["model_count"] == 1
+
+
+def test_bounds_and_cancellation_cannot_be_answered_by_old_request(tmp_path):
+    w = start(tmp_path, max_models=1)
+    req = w.claim()
+    w.fail_model(req["request"], "confirmed_failure")
+    assert w.next()["action"] == "limited"
+    w.cancel()
+    assert w.next()["action"] == "cancelled"
+    with pytest.raises(InvalidPlan):
+        w.decide(req["request"], {"answer": {"text": "No"}})
+
+
+def test_pending_identity_must_be_reconciled_before_equal_read(tmp_path):
+    w = start(tmp_path)
+    select(w, read("original"))
+    first, = w.dispatch()
+    observe(w, first, "unknown")
+    select(w, read("retry", arguments={"q": "original"}), read("sibling"))
+    sibling, = w.dispatch(2)
+    assert sibling["id"] == "sibling"
+    assert w.journal.load()["nodes"]["retry"]["status"] == "blocked"
+    assert w.observe(first["request"], status="ok", summary="recovered",
+                     ref="source-receipt", reconcile=True)
+    observe(w, sibling)
+    packet = w.claim()["view"]
+    assert packet["observations"]["original"]["summary"] == "recovered"
+    assert "retry" not in packet["eligible_refs"]
+
+
+def test_local_decision_sees_new_evidence_if_same_target_changed(tmp_path):
+    w = start(tmp_path)
+    select(w, question("target"), read("a", targets=["target"]), read("b", targets=["target"]))
+    a, b = w.dispatch(2)
+    observe(w, a, "gap")
+    claim = w.claim()
+    assert claim["view"]["affected"] == ["target"]
+    observe(w, b)
+    with pytest.raises(InvalidPlan, match="Affected observations changed"):
+        w.decide(claim["request"], {"changes": [read("wrong")]})
+    w.reject(claim["request"], "Recheck the latest source")
+    again = w.claim()
+    assert {"a", "b"} == again["view"]["observations"].keys()
+    assert again["view"]["reason"] == "repair"
+
+
+def test_claim_cannot_use_concurrent_receipt_for_a_new_finding_or_final_reply(tmp_path):
+    w = start(tmp_path)
+    select(w, read("a"), read("b"))
+    a, b = w.dispatch(2)
+    observe(w, a, "error")
+    claim = w.claim()
+    observe(w, b)
+    with pytest.raises(InvalidPlan, match="Unseen observation"):
+        w.decide(claim["request"], {"changes": [question("why", refs=["b"])]})
+    with pytest.raises(InvalidPlan, match="Recheck"):
+        w.decide(claim["request"], {"answer": {"text": "done", "refs": ["b"]}})
+    w.decide(claim["request"], {"wait": True})
+    assert w.claim()["view"]["observations"]["b"]["status"] == "ok"
+
+
+def test_limited_answer_reports_open_obligations_and_missing_input(tmp_path):
+    w = start(tmp_path)
+    select(w, question("coverage"), read("a"))
+    observe(w, w.dispatch()[0], "gap")
+    req = w.claim()["request"]
+    answer = {"outcome": "limited", "text": "No record", "refs": ["a"]}
+    with pytest.raises(InvalidPlan):
+        w.decide(req, {"answer": answer})
+    w.decide(req, {"answer": {**answer, "limits": ["coverage"]}})
+    assert w.next()["result"]["outcome"] == "limited"
+
+
+def test_before_dispatch_and_commit_both_check_live_lease(tmp_path):
+    w = start(tmp_path)
+    select(w, read("key"))
+    grants = iter([ACCESS, None])
+    expired = Work(w.journal, lambda: next(grants))
+    with pytest.raises(PermissionError):
+        expired.dispatch()
+    assert w.next()["action"] == "execute"
+
+
+def test_observations_are_not_shared_across_workspaces(tmp_path):
+    w = start(tmp_path)
+    select(w, read("one"))
+    observe(w, w.dispatch()[0])
+    assert WorkJournal(tmp_path / "state.db", "another", "work").load() == {}
+    assert WorkJournal(tmp_path / "state.db", "ws", "another").load() == {}
+
+
+def test_old_decision_is_readable_as_history_without_authorizing_execution(tmp_path):
+    w = start(tmp_path)
+    select(w, question("definition"), read("key"))
+    before = w.snapshot()["seq"]
+    observe(w, w.dispatch()[0])
+    select(w, question("definition", text="Different scope", version=1))
+    old = w.history("definition", before)
+    assert old["historical"] and old["version"] == 1 and old["text"] == "Check definition"
+    with pytest.raises(InvalidPlan):
+        w.history("key", before)
+    fresh = open_work(tmp_path, replace(ACCESS, authorization="different"))
+    fresh.attach(expected=w.snapshot()["seq"])
+    with pytest.raises(InvalidPlan):
+        fresh.history("definition", before)
+
+
+def test_large_successes_expand_on_demand_without_hiding_refutations(tmp_path):
+    w = start(tmp_path)
+    select(w, read("first"), read("second"), read("counterexample"))
+    calls = w.dispatch(3)
+    for call in calls:
+        observe(w, call, "conflict" if call["id"] == "counterexample" else "ok", call["id"] * 2200)
+    req = w.claim()
+    observations = req["view"]["observations"]
+    assert observations["counterexample"]["summary"] == "counterexample" * 2200
+    assert any("expand_with_focus" in observations[k] for k in ("first", "second"))
+    w.decide(req["request"], {"focus": ["second"]})
+    focused = w.claim()
+    assert focused["view"]["reason"] == "inspect"
+    assert focused["view"]["observations"]["second"]["summary"] == "second" * 2200
+
+
+def test_independent_interpreter_can_resume_saved_work_after_day_change(tmp_path, monkeypatch):
+    # Use a synthetic clock jump, not a time-dependent sleep.
+    monkeypatch.setattr("capability_agent.runtime.work_journal.time_ns", lambda: 1_700_000_000_000_000_000)
+    w = start(tmp_path)
+    select(w, read("definition"), read("daily", "count", depends=["definition"]))
+    observe(w, w.dispatch()[0])
+    old_seq = w.snapshot()["seq"]
+    program = """
+from pathlib import Path
+from sys import argv
+from capability_agent.runtime.work_graph import Grant
+from capability_agent.runtime.work_journal import WorkJournal
+from capability_agent.runtime.work_runtime import Access, Work
+grants = {'lookup': Grant('v1', (), lambda args: type(args.get('q')) is str, reusable=True),
+          'count': Grant('v1', ('day',), lambda args: type(args.get('q')) is str)}
+access = Access('session-2', 'run-1', 'lease-2', 'scope-1', 'catalog-1', grants)
+w = Work(WorkJournal(Path(argv[1]), 'ws', 'work'), lambda: access)
+w.attach(expected=int(argv[2]))
+call, = w.dispatch()
+assert call['id'] == 'daily'
+w.observe(call['request'], status='ok', summary='Available', ref='new-record')
+"""
+    subprocess.run([sys.executable, "-c", program, str(tmp_path / "state.db"), str(old_seq)],
+                   check=True, timeout=20)
+    with pytest.raises(PermissionError):
+        w.snapshot()
+    moved = open_work(tmp_path, replace(ACCESS, session="session-2", lease="lease-2"))
+    req = moved.claim()
+    assert set(req["view"]["eligible_refs"]) == {"definition", "daily"}
+    assert moved.snapshot()["read_count"] == 2
+    assert moved.journal.load(replay=True) == moved.journal.load()
