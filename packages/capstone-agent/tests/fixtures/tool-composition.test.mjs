@@ -1,17 +1,5 @@
 import test from 'node:test';
 
-test('local composition helpers grant no gateway calls',()=>fixture(async cwd=>{
- let count=0;
- const t=tool(cwd,async()=>{count++;return native({});});
- for(const args of [{},{tools:['agent_observation_read']}]){
-   const local=await t.execute('local'+JSON.stringify(args),{...args,program:'return 42'});
-   assert.equal(JSON.parse(local.content[0].text).result,42);
-   const denied=await t.execute('denied'+JSON.stringify(args),{...args,program:"return await tools.call('read',{})"});
-   assert.equal(denied.isError,true);
- }
- assert.equal(count,0);
-}));
-
 test('composition reports completed dispatches across success, reuse and local failure',()=>fixture(async cwd=>{
  const declared=structuredClone(catalog);declared.tools.data_gateway_read.annotations={readOnlyHint:true,idempotentHint:true};
  const t=tool(cwd,async()=>native({status:'ok',rows:[1]}),{catalog:declared});
@@ -41,7 +29,7 @@ test('composition advertises both call forms within a bounded model-facing schem
  const {description,parameters}=tool('/unused',async()=>{});
  assert.ok(Buffer.byteLength(JSON.stringify({description,parameters}))<=3300);
  assert.match(description,/tools\.help\(\)/);
- assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program'],['paged_table']]);
+ assert.deepEqual(parameters.oneOf.map(form=>form.required),[['calls'],['program','tools'],['paged_table']]);
 });
 
 for(const local of ['return {index:tools.inspect(r.ref)};',

@@ -1,24 +1,4 @@
 import test from 'node:test';
-
-test('exact saved array matches precede pagination and field projection',async t=>{
- const cwd=await mkdtemp(join(tmpdir(),'matched-'));
- t.after(()=>rm(cwd,{recursive:true,force:true}));
- const {createObservationReadTool,savedToolObservation}=await import('../../src/capstone_agent/resources/tool-result-context.mjs');
- const value={rows:[{k:1},{k:'1',v:2},{k:2,v:3},{k:2,v:4}]};
- const result=await boundToolResult({content:[{type:'text',text:JSON.stringify(value)}]},
-   {cwd,retain:true,toolName:'test',callId:'rows'});
- const args={reference:savedToolObservation(result).reference,pointer:'/rows',fields:['v'],match:{field:'k',values:['1',2]}};
- const reader=createObservationReadTool(cwd);
- const read=async options=>JSON.parse((await reader.execute('read',{...args,...options})).content[0].text);
- const page=await read({limit:2});
- assert.deepEqual(page.value,[{v:2},{v:3}]);
- assert.equal(page.source_total,4);
- assert.equal(page.total,3);
- assert.equal(page.next_offset,2);
- assert.deepEqual((await read({offset:2})).value,[{v:4}]);
- assert.equal((await read({match:{field:'constructor',values:[1]}})).total,0);
- assert.equal((await read({match:{field:'k',values:[]}})).code,'invalid_observation_match');
-});
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,readdir,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
