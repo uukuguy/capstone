@@ -24,20 +24,38 @@ test('only the latest ledger-backed gap reduces tools and leaves recovery intact
  assert.equal(projectMainToolView(context,adaptive),context);
  assert.equal(view.tools.length,2);
  assert.equal(view.messages[0],user);
- assert.equal(JSON.parse(view.messages[1].content[0].text).scan_complete,false);
+ assert.equal(JSON.parse(view.messages[1].content[0].text).data.scan_complete,false);
  assert.equal(context.tools.length,3);
  assert.equal(msg.content[0].text.length,8500);
  for(const last of [user,{...msg,isError:true},{...msg,toolName:'other'}])
    assert.equal(projectGatewayTurn({...context,messages:[user,msg,{role:'assistant'},last]},ledger).tools.length,3);
  assert.equal(gatewayDigest({status:'failed',data:{metrics:[]}},'x',{}),undefined);
  const index=gatewayDigest({status:'ok',data:{metrics:[{measurement_id:'m',query_options:['x'.repeat(8500)]}]}},'x',{});
- assert.deepEqual(index.metrics,[{measurement_id:'m',name:undefined,options:1}]);
+ assert.deepEqual(index.data.metrics,[{measurement_id:'m',name:undefined}]);
  const history=createGatewayUseLedger();
  history.record(msg.toolName,'one',{ok:true,reference:{call_id:'one',tool:msg.toolName}});
  const step={role:'assistant'};
  const past=projectGatewayTurn({...context,messages:[msg,step,step]},history);
  assert.ok(JSON.parse(past.messages[0].content[0].text).history_preview_compacted);
  assert.equal(projectGatewayTurn(context,history).messages[1],msg);
+});
+
+test('directory pointers match original paths and unresolved declarations keep their preview',()=>{
+ const source={status:'ok',data:{tables:[{table_ref:'t',readable:false}],metrics:[{measurement_id:'m'}]}};
+ const view=gatewayDigest(source,'id',{});
+ for(const key of ['tables','metrics']){
+   assert.equal(view.pointers[key],'/data/'+key);
+   assert.equal(view[key],undefined);
+   assert.deepEqual(JSON.parse(JSON.stringify(view.data[key])),source.data[key]);
+ }
+ const partial={status:'partial',data:{business_resolution:{business_goal:'q',state:'unresolved'}}};
+ assert.equal(gatewayDigest(partial,'ref',{}),undefined);
+ const ledger=createGatewayUseLedger();
+ const msg={role:'toolResult',toolName:'source',toolCallId:'ref',content:[{type:'text',text:'x'.repeat(2400)}]};
+ ledger.record('source','ref',{ok:true,keepPreview:true,reference:{call_id:'ref',tool:'source'}});
+ const view2=projectGatewayTurn({tools:[{name:'agent_observation_read'}],
+   messages:[msg,{role:'assistant'},{role:'assistant'}]},ledger);
+ assert.equal(view2.messages[0],msg);
 });
 import assert from 'node:assert/strict';
 import {createDataGatewayTools,validateGatewayBatch} from '../../src/capstone_agent/resources/general-data-gateway.mjs';

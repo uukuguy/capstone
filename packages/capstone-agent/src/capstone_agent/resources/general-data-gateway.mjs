@@ -279,6 +279,10 @@ export function gatewayDigest(source,ref,decision){
   const data=source?.data;
   if(!data||!['ok','partial','unavailable'].includes(source.status))return;
   const declarations=resolutionPreview(source,ref)?.detail;
+  if(declarations){
+    const entries=declarations.business_resolutions??[declarations.business_resolution];
+    if(entries.length!==declarations.total||entries.some(row=>!row?.metric))return;
+  }
   const rows=Array.isArray(data.metrics)?data.metrics:undefined;
   const tables=Array.isArray(data.tables)?data.tables:undefined;
   if(rows?.some(r=>r?.measurement_id==null)||tables?.some(t=>typeof t?.table_ref!=='string'))return;
@@ -288,24 +292,27 @@ export function gatewayDigest(source,ref,decision){
     query_options:row?.query_options
   }));
   const summary={observation_ref:ref,preview_truncated:true,status:source.status,
-    source_instance:source.provenance?.source_instance,source_revision:data.source_revision??source.provenance?.source_revision,
-    metadata_snapshot:source.provenance?.metadata_snapshot,declarations,
+    provenance:{source_instance:source.provenance?.source_instance,source_revision:source.provenance?.source_revision,
+      metadata_snapshot:source.provenance?.metadata_snapshot},
+    pointers:{metrics:rows?'/data/metrics':undefined,tables:tables?'/data/tables':undefined,
+      declarations:declarations?.pointer},total_metrics:rows?.length,returned_tables:tables?.length,
+    data:{source_revision:data.source_revision,
+    business_resolution:declarations?.business_resolution,business_resolutions:declarations?.business_resolutions,
     object:data.object&&{name:data.object.name,object_ref:data.object.object_ref},
-    metrics,total_metrics:rows?.length,metrics_pointer:rows?'/data/metrics':undefined,
+    metrics,
     tables:tables?.slice(0,24).map(t=>({table_ref:t?.table_ref,readable:t?.readable,
-      physical_registered:t?.physical_registered})),returned_tables:tables?.length,
+      physical_registered:t?.physical_registered})),
     total:data.total,next_offset:data.next_offset,metadata_search_complete:data.metadata_search_complete,
     metadata_gaps:data.metadata_gaps,total_is_exact:data.total_is_exact,
     partition_summary:data.partition_summary,scan_complete:data.scan_complete,
     next_cursor:data.next_cursor,has_more:data.has_more,pagination:data.pagination,
-    limitations:data.limitations,gaps:source.gaps,child_gaps:decision.gap_pointers?.filter(p=>p!=='/gaps')
+    limitations:data.limitations},gaps:source.gaps,child_gaps:decision.gap_pointers?.filter(p=>p!=='/gaps')
       .map(pointer=>({pointer,gaps:data[pointer.split('/')[2]]?.result?.gaps})),
     scope:'Selected fields only. Read omitted data by observation_ref. Options do not prove values.'};
   if(rows?.length>12||rows&&Buffer.byteLength(JSON.stringify(summary))>6000){
     // Show the array index, never just the first few options. The reader
     // applies exact matching to the complete saved array before paging.
-    summary.metrics=rows.slice(0,80).map(r=>({measurement_id:r?.measurement_id,name:r?.name,
-      options:Array.isArray(r?.query_options)?r.query_options.length:undefined}));
+    summary.data.metrics=rows.slice(0,80).map(r=>({measurement_id:r?.measurement_id,name:r?.name}));
     summary.scope='Index only. Read exact options in one agent_observation_read using observation_ref, pointer=/data/metrics, match={field:"measurement_id",values:[...]}, fields=["measurement_id","query_options"]. Never infer absence from this index.';
   }
   if(Buffer.byteLength(JSON.stringify(summary))<=8000)return summary;
@@ -437,6 +444,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       const source=raw?.structuredContent??raw;
       const decision=saved&&value.is_error!==true?decisionContext(config,name,args,source,callId):{};
       const observation=saved&&{...saved,receipt,digest:gatewayDigest(source,callId,decision),
+        keepPreview:Boolean(decision.declaration_policy),
         ...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};

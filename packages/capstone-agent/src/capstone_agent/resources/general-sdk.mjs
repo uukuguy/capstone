@@ -432,7 +432,7 @@ export function projectGatewayTurn(context,ledger){
     if(!record?.ok)continue;
     if(latest&&(record.hasPartitionGap||record.decision?.partition_gap_ref))gap=true;
     let digest=record.digest;
-    if(!digest&&record.reference?.call_id===msg.toolCallId&&record.reference.tool===msg.toolName&&
+    if(!digest&&!record.keepPreview&&record.reference?.call_id===msg.toolCallId&&record.reference.tool===msg.toolName&&
         (rounds>=2||gap&&!latest)&&msg.content[0].text.length>1600){
       digest={observation_ref:msg.toolCallId,history_preview_compacted:true,
         excerpt:msg.content[0].text.slice(0,480),
@@ -447,7 +447,7 @@ export function projectGatewayTurn(context,ledger){
   // normal discovery. Never end a turn or discard the original SDK history.
   if(!gap||!tools.some(t=>t.name==='agent_tool_load'))return {...context,messages};
   const keep=new Set(['agent_tool_load','agent_tool_search','agent_observation_read','agent_runtime_tools']);
-  return {...context,messages:projectObservationHistory(messages,{recentPreviews:0,referenceOnly:true}),
+  return {...context,messages,
     tools:tools.filter(t=>keep.has(t.name)),
     systemPrompt:context.systemPrompt+'\nA source reported a scoped partition gap. If the requested result is blocked and checks are complete, answer briefly now with the affected inputs, reason and next step. Avoid audit logs unless requested. Otherwise read the saved fields or load needed tools to continue independent work. The normal menu returns after this step.'};
 }

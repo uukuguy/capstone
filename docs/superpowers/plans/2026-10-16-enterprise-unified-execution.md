@@ -2,6 +2,10 @@
 
 ## 2026-12-18 · shared-agent 网关观察复用
 
+- `fix/receipt-paths` → dev。保持摘要路径与原件一致。未决声明保留原始预览。核验指针回读、单轮工具恢复及真实会话。
+
+- [主链复测记录](../../reviews/2026-12-18-gateway-observations.md)。PR #741–#743 已合入 dev，本机验证版本 ee4b5af88。`docs/turns-validation` → dev 记录实测和未达标项。保留每次试验结果，按原始限定词、可用性证据和映射核对验收。
+
 - `fix/adaptive-projection` → dev。普通自适应主会话也使用企业图结构。按宿主 thinInitialContext 和独立任务账本应用投影。核对实际发出的回执大小和工具菜单。
 
 - `fix/turn-history` → dev。#741 首轮目录路径达到 28 轮，追加滚动精简与大指标集合的可读索引。按同一设计重跑定向检查和真实原题。
