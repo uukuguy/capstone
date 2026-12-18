@@ -2,6 +2,7 @@ import json
 import sqlite3
 
 import pytest
+from test_thread_postgres import postgres_thread_service  # fixture for real cursor and admission checks
 
 from capstone_agent.alignment_memory import (
     CARD_SCHEMA, SqliteAlignmentCardStore, checked_alignment_response, checked_card_candidate,
@@ -197,3 +198,80 @@ def test_map_store_all_items_is_scoped_and_read_only(tmp_path):
     assert [node['label'] for node in nodes] == ['千松坝站'] and edges == []
     assert store.all_items('ws', {**BINDING, 'instance_id': 'other'}) == ([], [])
     assert store.page('ws', BINDING)['nodes'] == nodes
+
+
+@pytest.mark.parametrize('postgres', [False, True])
+def test_only_an_explicit_current_choice_can_resume_once(request, postgres):
+    from dataclasses import replace
+    from hashlib import sha256
+    from capstone_agent.thread_service import InMemoryThreadService
+    from test_enterprise_normal_chat import native_executor
+    from test_thread_postgres import _snapshot
+    from test_thread_work_execution import command
+    if postgres:
+        store, tid = request.getfixturevalue('postgres_thread_service')
+    else:
+        tid = 'thr_alignment'
+    snapshot = replace(_snapshot(tid), active_model_context=None, active_grid_page_id=None, minimum_protocol_version=2)
+    if postgres:
+        store.create_thread(snapshot)
+    else:
+        store = InMemoryThreadService(snapshot)
+    store.set_native_executor(native_executor())
+    accepted = store.submit_command(command(store, tid, 'send_message', 'aligned_start',
+        payload={'text': '核对两个口径有何差别', 'work_mode': 'aligned'}))
+    assert accepted.status == 'accepted'
+    claim = store.claim_attempt('native', 30)
+    assert claim and claim.submission['work_mode'] == 'aligned'
+    source = claim.attempt.attempt_id
+    card = {'schema': 'capstone-alignment-checkpoint/2', 'source_attempt_id': source, 'reason': 'ambiguity',
+            'summary': '需要确认调度与行政归属的不同范围。', 'confirmed_anchors': [], 'remember_default': False,
+            'decisions': [{'id': 'scope', 'title': '归属口径', 'multi_select': False, 'recommended': [],
+                'options': [{'id': 'dispatch', 'label': '调度省网归属'}, {'id': 'admin', 'label': '行政省份归属'}]}]}
+    stamp = json.dumps(['task', 'call', card], ensure_ascii=False, separators=(',', ':')).encode()
+    key = 'acp_' + sha256(stamp).hexdigest()[:20]
+    card['checkpoint_id'] = key
+    answer = '确认\n\n```capstone-alignment-checkpoint\n' + json.dumps(card, ensure_ascii=False) + '\n```'
+    store.append_runtime_event(claim, event_type='runtime_event', visibility='public', payload={
+        'native_type': 'tool_execution_end', 'task_id': 'task', 'tool_name': 'agent_align_checkpoint',
+        'tool_call_id': 'call', 'is_error': False})
+    store.finish_attempt(claim, phase='completed', payload={'answer': answer})
+    events = store.read_events(tid, 0).events
+    assert next(e.payload for e in events if e.event_type == 'attempt_completed')['alignment_checkpoint_id'] == key
+
+    def reply(name, selected, *, parent=source):
+        work = store.snapshot(tid).works[0]
+        return command(store, tid, 'send_message', name, work_id=work['work_id'], revision=work['revision'],
+                       payload={'text': '按调度口径继续', 'work_mode': 'aligned', 'alignment_response': selected,
+                                **({'source_attempt_id': parent} if parent else {})})
+
+    chosen = response(checkpoint_id=key)
+    row = chosen['decisions'][0]
+    for i, change in enumerate(({'option_ids': ['invented']}, {'option_labels': ['行政省份归属']},
+                                 {'decision_id': 'other'}, {'title': '不同问题'},
+                                 {'option_ids': ['dispatch', 'admin'], 'option_labels': ['调度省网归属', '行政省份归属']})):
+        bad = {**chosen, 'decisions': [{**row, **change}]}
+        assert store.submit_command(reply('mismatch'+str(i), bad)).status == 'rejected'
+    assert store.submit_command(reply('no_parent', chosen, parent=None)).status == 'rejected'
+    assert store.submit_command(reply('wrong_question', response())).status == 'rejected'
+    assert store.snapshot(tid).current_attempt is None
+    valid = reply('explicit', chosen)
+    admitted = store.submit_command(valid)
+    assert admitted.status == 'accepted', admitted
+    assert store.submit_command(valid) == admitted
+    receipts = [e.payload['alignment_choice'] for e in store.read_events(tid, 0).events
+                if e.event_type == 'command_accepted' and 'alignment_choice' in e.payload]
+    assert receipts == [{'source_attempt_id': source, 'checkpoint_id': key,
+                         'decisions': [{'decision_id': 'scope', 'option_ids': ['dispatch']}]}]
+    next_claim = store.claim_attempt('native', 30)
+    assert next_claim and next_claim.submission['alignment_response'] == chosen
+    store.finish_attempt(next_claim, phase='completed', payload={'answer': '已核对。'})
+    assert store.submit_command(reply('repeat_with_new_identity', chosen)).status == 'rejected'
+    assert store.snapshot(tid).current_attempt is None
+
+
+@pytest.mark.parametrize('value', [response(decisions=[]), response(decisions=[], note='说明', remember_card=True),
+                                   response(decisions=response()['decisions'] * 2)])
+def test_no_empty_duplicate_or_implicitly_remembered_choice(value):
+    with pytest.raises(ValueError):
+        checked_alignment_response(value)

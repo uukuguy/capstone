@@ -60,7 +60,7 @@ import {
 import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
 import { AlignmentInteractionContext } from './AlignmentCheckpointCard'
-import type { AlignmentCheckpointPayload, AlignmentResponseDecision } from './alignmentCheckpoint'
+import { alignmentChoices, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
 import type { CaseActionSnapshot, CaseExecutionSnapshot } from './threadProtocol'
 import type { ThreadTransportState } from './threadClient'
@@ -987,7 +987,7 @@ function AttemptActivity({ readerActive = false, onOpenDetails, modelContextActi
   const actualRequests=uniqueModelRequests(modelRequests.flatMap(call=>call.requestPool??[])),requestSummary=summarizeModelRequestPool(actualRequests,now)
   const modelSummary = actualRequests.length > 0 ? <span title="统计主链及分析请求的实际执行区间，不含排队和依赖等待。并发只依据模型请求区间，不含工具并行；运行包含等待取消释放的请求。"> · LLM {requestSummary.started} 次 · 累计 {formatDuration(requestSummary.executionMs)}{requestSummary.maxConcurrency>1?` · 峰值并发 ${requestSummary.maxConcurrency}`:''}{requestSummary.reserved>0?` · 运行 ${requestSummary.reserved}`:''}{requestSummary.queued>0?` · 排队 ${requestSummary.queued}`:''}</span> : modelRequests.length > 0 ? <>{parentModels.length>0&&<span title="累计父模型响应区间，包含请求等待与生成；不含子调用，不等于整轮总耗时。"> · LLM {parentModels.length} 次 · 累计 {incompleteModelTime?'≥ ':''}{formatDuration(modelMs)}</span>}{pooled.length>0&&<span title="只累计子调用实际报告的模型响应；不含排队和依赖等待，不计入父模型耗时。"> · {poolSummary.maxConcurrency>1?'并行分析 · ':''}子 LLM {poolSummary.responses??'—'} 次{poolSummary.maxConcurrency>1?` · 峰值并发 ${poolSummary.maxConcurrency}`:''} · 响应累计 {poolSummary.responseMs===undefined?'未完整记录':formatDuration(poolSummary.responseMs)}</span>}</> : null
   if (!hasProcess && !hasAuxiliary) return null
-  const terminalLabel = phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : '已完成'
+  const terminalLabel = phase === 'awaiting_choice' ? '等待确认 ·' : phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : '已完成'
   const terminalClass = phase === 'failed' || phase === 'interrupted' ? ` is-${phase}` : phase === 'cancelled' ? ' is-cancelled' : ''
   const lastWork = !running && !open && ['failed', 'interrupted', 'cancelled'].includes(phase ?? '')
     ? progress.filter(item => item.kind !== 'goal').at(-1) : undefined
@@ -1266,9 +1266,11 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
     return ()=>cancelAnimationFrame(frame)
   },[requestLocation,role,attemptId,activityOpen])
   const messageState = status?.type === 'running' ? 'running' : typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : status?.type
-  const statusLabel = {running:'执行中',completed:'已完成',failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
+  const alignment = useContext(AlignmentInteractionContext)
+  const pendingChoice = role === 'assistant' && Boolean(attemptId && alignment.sourceAttemptId === attemptId && alignment.activeCheckpointId)
+  const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:'已完成',failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
   const retryable = ['failed', 'cancelled', 'interrupted'].includes(String(custom?.terminalPhase)) ||
-    (custom?.terminalPhase === 'completed' && canRerunCompleted && instruction?.trim() &&
+    (!pendingChoice && custom?.terminalPhase === 'completed' && canRerunCompleted && instruction?.trim() &&
       (!modelSummary || contextId === modelSummary.contextId))
   const notice = custom?.systemNotice as SystemNotice | undefined
   const onSystemAction = useContext(SystemActionContext)
@@ -1276,12 +1278,12 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
     <ThreadSystemNotice tone={notice.tone} instruction={notice.instruction} action={notice.action === 'resync' ? '重新同步' : notice.action === 'reconnect' ? '重新连接' : undefined} onAction={notice.action ? () => onSystemAction?.(notice.action!) : undefined}>{notice.text}</ThreadSystemNotice>
   </MessagePrimitive.Root>
   const terminalNotice = typeof custom?.terminalNotice === 'string' ? custom.terminalNotice : undefined
-  const completedAnswer = !terminalNotice && hasText && role === 'assistant' && status?.type === 'complete'
+  const completedAnswer = !pendingChoice && !terminalNotice && hasText && role === 'assistant' && status?.type === 'complete'
   const processContent = <>
     {role === 'assistant' && (showActivity || status?.type === 'running' || hasAuxiliary) && <AttemptActivity readerActive={updates.length > 0} onOpenDetails={status?.type !== 'running' ? () => openHistoricalProcess?.(attemptId) : undefined} modelContextAction={(dispatchId,close)=>{
       const contextId=attemptId&&resolveRequestContext?.(attemptId,dispatchId)
       return contextId&&onOpenInstructionContext?<button type="button" className="capstone-request-context-action" data-context-request={dispatchId} aria-pressed={linkedContextAttempt===attemptId&&linkedContextDispatch===dispatchId} aria-label="查看此请求上下文" title="查看此请求上下文" onClick={()=>{close();onOpenInstructionContext(attemptId,contextId)}}><Layers size={15} aria-hidden="true"/></button>:null
-    }} activities={activities} compactions={Array.isArray(custom?.compactions) ? custom.compactions as ProcessCompaction[] : []} modelRequests={Array.isArray(custom?.modelRequests) ? custom.modelRequests as ProcessModelCall[] : []} initialThinking={custom?.initialThinking as InitialThinking|undefined} nativeGraphFocus={custom?.nativeGraphFocus === 'tools' || custom?.nativeGraphFocus === 'tasks' ? custom.nativeGraphFocus : undefined} executionGraph={custom?.executionGraph as ExecutionGraph | undefined} diagnostics={Array.isArray(custom?.stepDiagnostics) ? custom.stepDiagnostics as TaskStepDiagnostic[] : []} branches={Array.isArray(custom?.researchBranches) ? custom.researchBranches as ResearchBranch[] : []} steps={Array.isArray(custom?.taskSteps) ? custom.taskSteps as TaskStep[] : []} stepStorageKey={typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId} progress={Array.isArray(custom?.taskProgress) ? custom.taskProgress as TaskProgress[] : []} goal={typeof custom?.researchGoal === 'string' ? custom.researchGoal : undefined} phase={typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : undefined} running={status?.type === 'running'} open={activityOpen} onOpenChange={(open) => { if (open) selectPanel('process'); else if (activePanel === 'process') selectPanel(null) }} startedAt={startedAt} durationMs={durationMs} detailsRef={activityRef} hasAuxiliary={hasAuxiliary} auxiliary={<>
+    }} activities={activities} compactions={Array.isArray(custom?.compactions) ? custom.compactions as ProcessCompaction[] : []} modelRequests={Array.isArray(custom?.modelRequests) ? custom.modelRequests as ProcessModelCall[] : []} initialThinking={custom?.initialThinking as InitialThinking|undefined} nativeGraphFocus={custom?.nativeGraphFocus === 'tools' || custom?.nativeGraphFocus === 'tasks' ? custom.nativeGraphFocus : undefined} executionGraph={custom?.executionGraph as ExecutionGraph | undefined} diagnostics={Array.isArray(custom?.stepDiagnostics) ? custom.stepDiagnostics as TaskStepDiagnostic[] : []} branches={Array.isArray(custom?.researchBranches) ? custom.researchBranches as ResearchBranch[] : []} steps={Array.isArray(custom?.taskSteps) ? custom.taskSteps as TaskStep[] : []} stepStorageKey={typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId} progress={Array.isArray(custom?.taskProgress) ? custom.taskProgress as TaskProgress[] : []} goal={typeof custom?.researchGoal === 'string' ? custom.researchGoal : undefined} phase={pendingChoice ? 'awaiting_choice' : typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : undefined} running={status?.type === 'running'} open={activityOpen} onOpenChange={(open) => { if (open) selectPanel('process'); else if (activePanel === 'process') selectPanel(null) }} startedAt={startedAt} durationMs={durationMs} detailsRef={activityRef} hasAuxiliary={hasAuxiliary} auxiliary={<>
       <AcceptedContextDetails value={custom?.acceptedContext} />
       {readRecords && <AttemptRecordPanel key={attemptId} attemptId={attemptId} read={readRecords} />}
       <ResearchEvidence snapshot={parseResearchSnapshot(custom?.researchSnapshot)} />
@@ -1302,6 +1304,9 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const linkedContext=Boolean(attemptId&&attemptId===linkedContextAttempt
     ||role==='user'&&linkedContextOrigin&&linkedContextOrigin===attemptId)
   return <MessagePrimitive.Root data-context-linked={linkedContext||undefined} data-message-id={id} data-execution-id={role==='assistant'?attemptId:undefined} data-attempt-id={attemptId} data-run-phase={role==='assistant'?(status?.type==='running'?'running':typeof custom?.terminalPhase==='string'?custom.terminalPhase:undefined):undefined} data-run-duration-ms={role==='assistant'?durationMs:undefined} data-run-started-at={role==='assistant'?startedAt:undefined} tabIndex={-1} aria-label={role === 'user' ? '用户指令' : '智能体回答'} className={`capstone-chat-message is-${role}${messageState ? ` is-${messageState}` : ''}`}>
+    <AlignmentInteractionContext.Provider value={pendingChoice ? alignment : {
+      receipts: role === 'assistant' && attemptId ? alignment.receipts : undefined,
+    }}>
     {!(inlineExecution && completedAnswer) && toolbar}
     <div className="capstone-chat-body">
       {debugTurn&&<span className="capstone-goal-instruction-label">调试</span>}
@@ -1314,7 +1319,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
       </details>}
       {custom?.recoveredDelivery === true && <ThreadSystemNotice tone="info">执行中断后已恢复交付。</ThreadSystemNotice>}
       {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough}
-        state={messageState === 'running' ? 'running' : completedAnswer ? 'complete' : 'stopped'}/>}
+        state={messageState === 'running' ? 'running' : completedAnswer || pendingChoice ? 'complete' : 'stopped'}/>}
       {terminalNotice ? <>
         {typeof custom?.partialText === 'string' && custom.partialText && <MarkdownMessage>{custom.partialText}</MarkdownMessage>}
         <ThreadSystemNotice tone={custom?.terminalPhase === 'failed' ? 'error' : 'info'}><MarkdownMessage>{terminalNotice}</MarkdownMessage></ThreadSystemNotice>
@@ -1339,6 +1344,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
       {typeof custom?.sentAt === 'string' && Number.isFinite(Date.parse(custom.sentAt)) && <InstructionTime value={custom.sentAt} />}
     </div>}
 
+    </AlignmentInteractionContext.Provider>
   </MessagePrimitive.Root>
 }
 
@@ -1576,7 +1582,6 @@ export type CapstoneAssistantThreadProps = {
   selectedNetworkAttempt?: string
   onShowNetwork?: (attemptId: string) => void
   activeAlignmentCheckpoint?: AlignmentCheckpointPayload
-  activeAlignmentCheckpointOccurredAt?: number
   alignmentCheckpointRespond?: (
     payload: AlignmentCheckpointPayload,
     decisions: AlignmentResponseDecision[],
@@ -1600,7 +1605,7 @@ export function restoreVisibleConversation(viewport:HTMLElement){
 }
 const SystemActionContext = createContext<CapstoneAssistantThreadProps['onSystemAction']>(undefined)
 
-export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, onOpenHistoryDetails, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, activeAlignmentCheckpoint, activeAlignmentCheckpointOccurredAt, alignmentCheckpointRespond, alignmentReplyDismissed = false, onDismissAlignmentReply, isAlignedRunning = false, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, prefetchOlderOnScroll = false, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
+export default function CapstoneAssistantThread({ onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, thinkingPreviews, nativeArtifactProjections, productReferenceReader,requestedProductReference,projectedMessages, emptyState, welcomeGateway, runtimeStatus, connectionState, resultHistoryNotice, inlineExecution = false, composerMode = 'contextual', composerLabel, composerPlaceholder, sendLabel, initialText, injectedDraft, onDraftChange, lockDraft, canCancel = true, cancelLabel, cancelDisabled, readOnly = false, onReadAttemptRecords, onOpenHistoryDetails, events, runtimeMode = 'capstone', systemNotices = [], onSystemAction, disabled, isRunning, allowConcurrentSend = false, composerStatus, transcriptStatus, acceptedDraft, activity, onSend, onCancel, onRegenerate, onFollowup, canRerunCompleted = !disabled, modelSummary, instructionModels, composerLeadingControls, composerControls, contextTriggerRef, onRemoveMaterial, showActivity = true, caseExecution, caseCatalog = [], caseStartDisabledReason, caseConnection = 'live', onCaseAction, onCaseStart, resultProjections = [], onOpenResultProduct, onOpenTaskResults, onOpenNativeArtifact, readInstructionFile, saveInstructionFile, onOpenInstructionProducts, instructionProductScopes:providedInstructionScopes, onOpenAnswerDetail, onFocusElement, selectedNetworkAttempt, networkAttemptIds = [], onShowNetwork, activeAlignmentCheckpoint, alignmentCheckpointRespond, alignmentReplyDismissed = false, onDismissAlignmentReply, isAlignedRunning = false, storageKey, requestLocation, hasOlderHistory = false, historyLoading = false, onLoadOlder, prefetchOlderOnScroll = false, historyAtLatest = true, onReturnLatest, instructionLocation, inputCatalog, inputCatalogLoading, onRefreshInputCatalog, inputControlsDisabled, onBeforeInputChange, onBeforeSend, onInputDraftObserved, externalDraftPatch, onManageContext }: CapstoneAssistantThreadProps) {
   const [answerDetail, setAnswerDetail] = useState<AnswerDetailSelection>()
   const nativeArtifacts=useMemo(()=>[...new Map([...projectNativeArtifacts(events),...(nativeArtifactProjections||[])].map(file=>[`${file.thread_id}:${file.attempt_id}:${file.artifact_id}`,file])).values()],[events,nativeArtifactProjections])
   const [restoredInput]=useState(()=>{try{return {draft:readInputDraft(storageKey)||emptyInputDraft(runtimeMode),error:''}}catch(error){return {draft:emptyInputDraft(runtimeMode),error:error instanceof Error?error.message:'输入草稿无法恢复。'}}})
@@ -2160,13 +2165,13 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
       }
     : undefined
 
+  const choiceReceipts = useMemo(() => alignmentChoices(events), [events])
   return <AlignmentInteractionContext.Provider value={{
-    activeCheckpointId: !isRunning && !disabled ? activeAlignmentCheckpoint?.checkpoint_id : undefined,
+    sourceAttemptId: activeAlignmentCheckpoint?.source_attempt_id,
+    receipts: choiceReceipts,
+    activeCheckpointId: !isRunning ? activeAlignmentCheckpoint?.checkpoint_id : undefined,
     respond: handleAlignmentCheckpointRespond,
     disabled: disabled || isRunning,
-    defaultAutoContinueSeconds: inputCatalog?.alignment_mode?.auto_continue_seconds,
-    checkpointOccurredAt: activeAlignmentCheckpointOccurredAt,
-    autoContinuePausedExternally: alignmentReplyDismissed,
   }}><AssistantRuntimeProvider runtime={runtime}>
     <AnswerDetailContext.Provider value={{selected:answerDetail, select:selection=>{setAnswerDetail(selection);if(selection)onOpenAnswerDetail?.()}}}>
     <SystemActionContext.Provider value={onSystemAction}>

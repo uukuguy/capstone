@@ -56,7 +56,8 @@ def gateway_config(cfg, client):
     return gateway
 
 
-def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None):
+def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
+            task=REQUEST):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -69,7 +70,7 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None):
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, REQUEST, cfg, gateway, lambda: False)
+    port = configure_work(root, task, cfg, gateway, lambda: False)
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -82,11 +83,11 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None):
                 assert gateway
                 try:
                     if body.get("operation") == "resolve_contracts":
-                        receipt = asyncio.run(gateway.resolve_contracts(REQUEST.task_id, body["names"]))
+                        receipt = asyncio.run(gateway.resolve_contracts(task.task_id, body["names"]))
                     elif body.get("operation") == "validate_batch":
-                        receipt = gateway.validate_batch(REQUEST.task_id, body["calls"])
+                        receipt = gateway.validate_batch(task.task_id, body["calls"])
                     else:
-                        receipt = asyncio.run(gateway.call(REQUEST.task_id, body))
+                        receipt = asyncio.run(gateway.call(task.task_id, body))
                 except Exception as error:
                     failures.append(error)
                     self.send_error(400)
@@ -134,12 +135,122 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None):
             server.shutdown()
             thread.join(timeout=2)
     assert not failures
-    assert answer == "Ready."
+    if on_checkpoint:
+        on_checkpoint(answer, events)
+    else:
+        assert answer == "Ready."
     state = port.work.journal.load()
     assert state["status"] == "done"
     assert state["model_count"] == len(requests) == len(responses)
     assert all(e["type"] != "work_request" for e in events)
     return requests, events, state
+
+
+def test_pinned_sdk_checkpoint_stops_on_one_decision_and_binds_the_exact_question(tmp_path):
+    from capstone_agent.alignment_memory import bind_checkpoint
+    claim = SimpleNamespace(attempt=SimpleNamespace(attempt_id=REQUEST.parent_attempt_id),
+                            submission={"work_mode": "aligned"})
+    args = {"reason": "ambiguity", "summary": "两种归属口径会导致统计范围不同。",
+            "decisions": [{"id": "scope", "title": "归属口径", "options": [
+                {"id": "dispatch", "label": "调度归属"}, {"id": "admin", "label": "行政归属"}]}]}
+
+    def verify(answer, events):
+        end, = [e for e in events if e.get("type") == "tool_execution_end"]
+        assert end["toolName"] == "agent_align_checkpoint" and end["isError"] is False
+        receipt = {"native_type": end["type"], "task_id": REQUEST.task_id, "is_error": end["isError"],
+                   "tool_name": end["toolName"], "tool_call_id": end["toolCallId"]}
+        value = {"answer": answer}
+        bind_checkpoint(value, claim, "completed", lambda: receipt)
+        assert value["alignment_checkpoint_id"] in answer
+        assert '"recommended":[]' in answer
+        for changed in [None, {**receipt, "is_error": True}, {**receipt, "task_id": "other"},
+                        {**receipt, "tool_call_id": "different"}]:
+            rejected = dict(value)
+            bind_checkpoint(rejected, claim, "completed", lambda: changed)
+            assert "alignment_checkpoint_id" not in rejected
+        for invalid in [answer.replace("行政归属", "其他口径"), answer + "\n" + answer]:
+            rejected = {**value, "answer": invalid}
+            bind_checkpoint(rejected, claim, "completed", lambda: receipt)
+            assert "alignment_checkpoint_id" not in rejected
+
+    run_sdk(tmp_path, config(), [select("agent_align_checkpoint", args)], on_checkpoint=verify)
+
+
+def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+    from capstone_agent.native_hosted_worker import native_runtime_factory
+    from capstone_agent.pi_delegation import HttpGeneralPiExecutor
+    from capstone_agent.thread_service import InMemoryThreadService
+    from capstone_agent.thread_worker import run_pending_attempt
+    from test_enterprise_normal_chat import native_executor
+    from test_thread_postgres import _snapshot
+    from test_thread_work_execution import command
+
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    fixture = native_executor()
+    received = []
+
+    def run(request, cancelled, emit):
+        if received:
+            received.append(request)
+            return "按新选择继续。", {}
+        received.append(request)
+        cfg = config()
+        cfg["taskId"] = request.task_id
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        args = {"reason": "ambiguity", "summary": "两种时间窗口会改变分析的覆盖范围。",
+                "decisions": [{"id": "window", "title": "范围", "recommended": ["week"], "options": [
+                    {"id": "week", "label": "自然周"}, {"id": "day", "label": "当日"}]}]}
+        output = []
+
+        def forward(answer, events):
+            output.append(answer)
+            for event in events:
+                if event["type"] in {"tool_execution_start", "tool_execution_end"}:
+                    emit(event)
+
+        run_sdk(tmp_path / "sdk", cfg, [select("agent_align_checkpoint", args)], on_checkpoint=forward, task=request)
+        return output[0], {}
+
+    host = GeneralPiHost(root=tmp_path / "host", identity=fixture.identity, run_task=run)
+    host.capability = fixture.capability
+    server = make_server(host, control_token="test-control", address=("127.0.0.1", 0))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        executor = HttpGeneralPiExecutor(f"http://127.0.0.1:{server.server_port}", identity=host.identity,
+            capability=host.capability, control_token="test-control")
+        tid = "thr_sdk_question"
+        store = InMemoryThreadService(replace(_snapshot(tid), active_model_context=None,
+            active_grid_page_id=None, minimum_protocol_version=2))
+        store.set_native_executor(executor)
+        runtime = native_runtime_factory(executor, research_root=tmp_path / "research", environment={})
+        receipt = store.submit_command(command(store, tid, "send_message", "ask",
+            payload={"text": QUERY, "work_mode": "aligned"}))
+        assert receipt.status == "accepted"
+        first = run_pending_attempt(store, runtime, worker_id="native", implementation_family="native")
+        assert first and first.status == "completed"
+        terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
+        assert terminal.payload["alignment_checkpoint_id"] in first.answer
+        selected = {"checkpoint_id": terminal.payload["alignment_checkpoint_id"], "decisions": [
+            {"decision_id": "window", "title": "范围", "option_ids": ["day"], "option_labels": ["当日"]}]}
+        work = store.snapshot(tid).works[0]
+        continued = store.submit_command(command(store, tid, "send_message", "choose",
+            work_id=work["work_id"], revision=work["revision"],
+            payload={"text": "当日", "work_mode": "aligned", "alignment_response": selected,
+                     "source_attempt_id": terminal.attempt_id}))
+        assert continued.status == "accepted"
+        second = run_pending_attempt(store, runtime, worker_id="native", implementation_family="native")
+        assert second and second.answer == "按新选择继续。"
+        from capstone_agent.native_task_context import public_document
+        continuation = public_document(received[1].native_context)
+        assert isinstance(continuation, dict) and continuation["alignment_response"] == selected
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_pinned_sdk_replaces_transcript_with_admitted_observations(tmp_path):

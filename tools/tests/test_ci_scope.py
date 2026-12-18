@@ -968,6 +968,20 @@ def test_aligned_work_mode_gate_routes_cleanly_and_fails_closed():
     assert classify_changes([*paths, 'supervision/app.py']) != 'aligned-work-mode'
 
 
+def test_manual_alignment_requires_the_question_receipt_and_ui_checks():
+    from tools.ci_scope import EXPLICIT_ALIGNMENT_FILES, EXPLICIT_ALIGNMENT_REQUIRED, classify
+
+    paths = sorted(EXPLICIT_ALIGNMENT_FILES)
+    assert classify(paths) == 'aligned-work-mode'
+    assert classify(paths, target='main') == 'release'
+    assert classify(paths, release=True) == 'release'
+    for required in EXPLICIT_ALIGNMENT_REQUIRED:
+        assert classify(sorted(EXPLICIT_ALIGNMENT_FILES - {required})) != 'aligned-work-mode'
+    for extra in ('packages/capstone-agent/src/capstone_agent/delegated_runtime.py', 'docs/../other',
+                  'packages/capstone-app/src/App.tsx'):
+        assert classify([*paths, extra]) != 'aligned-work-mode'
+
+
 def test_reader_progress_gate_requires_browser_and_history_contracts():
     from tools.ci_scope import READER_PROGRESS_FILES, READER_PROGRESS_REQUIRED, classify
 

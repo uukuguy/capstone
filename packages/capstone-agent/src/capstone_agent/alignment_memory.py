@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 CARD_SCHEMA = 'capstone-alignment-card/1'
-CHECKPOINT_SCHEMA = 'capstone-alignment-checkpoint/1'
+CHECKPOINT_SCHEMA = 'capstone-alignment-checkpoint/2'
 PRIOR_REQUEST_SCHEMA = 'capstone-alignment-prior-request/1'
 CHECKPOINT_ID = re.compile(r'^acp_[a-f0-9]{20}$')
 IDENTIFIER = re.compile(r'^[a-z0-9_-]{1,32}$')
@@ -55,12 +55,14 @@ def checked_alignment_response(value) -> dict:
     for item in _items(value['decisions'], 'decisions', 0, 3):
         item = _exact(item, {'decision_id', 'title', 'option_ids', 'option_labels'})
         decision_id = item['decision_id']
-        if not isinstance(decision_id, str) or not IDENTIFIER.fullmatch(decision_id):
+        if (not isinstance(decision_id, str) or not IDENTIFIER.fullmatch(decision_id)
+                or any(d['decision_id'] == decision_id for d in decisions)):
             raise ValueError('decision_id is invalid')
         option_ids = _items(item['option_ids'], 'option_ids', 1, 5)
         option_labels = _items(item['option_labels'], 'option_labels', 1, 5)
-        if (len(option_ids) != len(option_labels) or len(set(option_ids)) != len(option_ids)
-                or any(not isinstance(oid, str) or not IDENTIFIER.fullmatch(oid) for oid in option_ids)):
+        if (len(option_ids) != len(option_labels)
+                or any(not isinstance(oid, str) or not IDENTIFIER.fullmatch(oid) for oid in option_ids)
+                or len(set(option_ids)) != len(option_ids)):
             raise ValueError('option selection is invalid')
         decisions.append({'decision_id': decision_id, 'title': _text(item['title'], 'title', 40),
                           'option_ids': list(option_ids),
@@ -72,7 +74,123 @@ def checked_alignment_response(value) -> dict:
         if type(value['remember_card']) is not bool:
             raise ValueError('remember_card must be a boolean')
         result['remember_card'] = value['remember_card']
+    if not decisions and (not result.get('note') or result.get('remember_card')):
+        raise ValueError('A written clarification cannot save a choice')
     return result
+
+
+_FENCE = re.compile(r'(?:^|\n)```capstone-alignment-checkpoint\r?\n([^\n]{1,32768})\r?\n```(?=\r?\n|$)')
+
+
+def _valid_questions(card):
+    """Check identifier, label and selection boundaries before looking up a submitted option."""
+    try:
+        questions = _items(card.get('decisions'), 'decisions', 1, 3)
+        seen = set()
+        for question in questions:
+            _exact(question, {'id', 'title', 'options', 'multi_select', 'recommended'})
+            key = question['id']
+            if (not isinstance(key, str) or not IDENTIFIER.fullmatch(key) or key in seen
+                    or type(question['multi_select']) is not bool):
+                return False
+            seen.add(key)
+            _text(question['title'], 'title', 40)
+            options = set()
+            for option in _items(question['options'], 'options', 2, 5):
+                _exact(option, {'id', 'label'}, {'hint'})
+                name = option['id']
+                if not isinstance(name, str) or not IDENTIFIER.fullmatch(name) or name in options:
+                    return False
+                options.add(name)
+                _text(option['label'], 'label', 40)
+            recommended = _items(question['recommended'], 'recommended', 0, 5 if question['multi_select'] else 1)
+            if (any(not isinstance(item, str) or item not in options for item in recommended)
+                    or len(set(recommended)) != len(recommended)):
+                return False
+    except ValueError:
+        return False
+    return True
+
+
+def _checkpoint(answer, attempt_id):
+    if not isinstance(answer, str) or answer.count('```capstone-alignment-checkpoint') != 1:
+        return None
+    match = _FENCE.search(answer)
+    if not match:
+        return None
+    try:
+        card = json.loads(match.group(1))
+    except (ValueError, RecursionError):
+        return None
+    if (not isinstance(card, dict) or card.get('source_attempt_id') != attempt_id
+            or card.get('schema') != CHECKPOINT_SCHEMA or not isinstance(card.get('checkpoint_id'), str)
+            or not CHECKPOINT_ID.fullmatch(card['checkpoint_id']) or not _valid_questions(card)):
+        return None
+    return card
+
+
+def bind_checkpoint(payload, claim, phase, read_tool_end):
+    """Only a completed alignment call can publish an actionable question."""
+    payload.pop('alignment_checkpoint_id', None)
+    if phase != 'completed' or (claim.submission or {}).get('work_mode') != 'aligned':
+        return
+    card = _checkpoint(payload.get('answer'), claim.attempt.attempt_id)
+    if card is None:
+        return
+    end = read_tool_end()
+    if (not end or end.get('native_type') != 'tool_execution_end' or end.get('tool_name') != 'agent_align_checkpoint'
+            or end.get('is_error') is not False
+            or not all(isinstance(end.get(key), str) and end[key] for key in ('task_id', 'tool_call_id'))):
+        return
+    identity = card.pop('checkpoint_id')
+    try:
+        material = json.dumps([end['task_id'], end['tool_call_id'], card], ensure_ascii=False,
+                              separators=(',', ':'), allow_nan=False).encode()
+    except (ValueError, RecursionError):
+        return
+    if identity == 'acp_' + hashlib.sha256(material).hexdigest()[:20]:
+        payload['alignment_checkpoint_id'] = identity
+
+
+def checks_pending_choice(submission, source, latest, terminal):
+    """Bind the response to the current work before admitting a continuation."""
+    reply = (submission or {}).get('alignment_response')
+    if not reply:
+        return True
+    if not source or source != latest or not terminal or terminal.get('alignment_checkpoint_id') != reply['checkpoint_id']:
+        return False
+    card = _checkpoint(terminal.get('answer'), source)
+    if not card or card['checkpoint_id'] != reply['checkpoint_id']:
+        return False
+    if not reply['decisions']:
+        return bool(reply.get('note')) and not reply.get('remember_card')
+    decisions = card.get('decisions')
+    if not isinstance(decisions, list) or len(decisions) != len(reply['decisions']):
+        return False
+    answers = {d['decision_id']: d for d in reply['decisions']}
+    for question in decisions:
+        selected = answers.pop(question['id'], None)
+        if not selected or question['title'] != selected['title']:
+            return False
+        if len(selected['option_ids']) != 1 and question.get('multi_select') is not True:
+            return False
+        options = {option['id']: option['label'] for option in question['options']}
+        if [options.get(k) for k in selected['option_ids']] != selected['option_labels']:
+            return False
+    return not answers
+
+
+def selection_receipt(submission, source):
+    """Expose only the admitted IDs. Display labels come from the original question."""
+    if (submission or {}).get('work_mode') != 'aligned':
+        return {}
+    reply = submission.get('alignment_response')
+    if not reply:
+        return {'work_mode': 'aligned'}
+    return {'work_mode': 'aligned', 'alignment_choice': {
+        'source_attempt_id': source, 'checkpoint_id': reply['checkpoint_id'],
+        'decisions': [{'decision_id': d['decision_id'], 'option_ids': list(d['option_ids'])}
+                      for d in reply['decisions']]}}
 
 
 def checked_card_candidate(value) -> dict:

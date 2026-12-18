@@ -63,6 +63,7 @@ from .task_record_reader import (
 )
 from .network_diagram import normalize_network_diagram
 from .result_projection import ResultProjection, normalize_result_projection, validate_artifact_reference
+from .alignment_memory import bind_checkpoint, checks_pending_choice, selection_receipt
 from .thread_management import (
     CONVERSATION_EVENT_SQL, conversation_event,
     CONVERSATION_HISTORY_PAGE_ITEMS, CONVERSATION_HISTORY_TYPES, history_cursor, history_page,
@@ -1563,6 +1564,8 @@ def _admission_rejection(command: Mapping[str, Any]) -> str | None:
         return None
     if command["kind"] not in _MESSAGE_COMMAND_KINDS:
         return "unsupported_command"
+    if "alignment_response" in command["payload"] and command.get("schema") != "capstone-command/2":
+        return "alignment_checkpoint_unavailable"
     text = command["payload"].get("text")
     if not isinstance(text, str) or not text.strip():
         return "message_text_required"
@@ -2154,6 +2157,14 @@ class InMemoryThreadService(NativeExecutionOwner):
         from .thread_work import apply_work, create_attempt, project_work, execution_model
         prepared, submission, input_rejection = _work_send_input(
             self._snapshot, parsed, self._input_catalog_provider, self._capability_catalog)
+        if not input_rejection and (submission or {}).get('alignment_response'):
+            source_id = parsed['payload'].get('source_attempt_id')
+            latest = next((w.get('latest_attempt_id') for w in self._snapshot.works
+                           if w['work_id'] == parsed['target']['id']), None)
+            terminal = next((e.payload for e in reversed(self._events) if e.attempt_id == source_id
+                             and e.event_type == 'attempt_completed' and e.visibility == 'public'), None)
+            if not checks_pending_choice(submission, source_id, latest, terminal):
+                input_rejection = 'alignment_checkpoint_unavailable'
         if input_rejection is None and 'task_handoff' in parsed['payload']:
             input_rejection = 'task_handoff_unavailable'
         if input_rejection is None and parsed['kind'] in {'send_message', 'start_work', 'start_goal', 'resume_goal', 'continue_goal', 'admit_goal_plan'}:
@@ -2300,6 +2311,7 @@ class InMemoryThreadService(NativeExecutionOwner):
                     'execution_lane': self.execution_lane, 'owner_node_id': None}
                 accepted = self._append_event(event_type='command_accepted', attempt=attempt, payload={
                     'command_id': parsed['command_id'], 'kind': 'send_auto',
+                    **selection_receipt(submission, previous_id),
                     'attachment_refs': (submission or {}).get('attachment_refs', []),
                     'payload': {'text': parsed['payload']['text'] if parsed['kind'] == 'send_message' else instruction},
                     'work_id': work['work_id'], 'work': project_work(updated, work)})
@@ -3198,6 +3210,10 @@ class InMemoryThreadService(NativeExecutionOwner):
                 'payload': event.payload} for event in self._events], claim.attempt.attempt_id)
             work_snapshot, event_payload, projection_parts = _prepare_terminal_transition(
                 self._snapshot, claim, phase, payload, saved_product_refs=refs)
+            bind_checkpoint(event_payload, claim, phase, lambda: next((e.payload for e in reversed(self._events)
+                if e.attempt_id == claim.attempt.attempt_id and e.event_type == 'runtime_event'
+                and e.visibility == 'public' and e.payload.get('native_type') == 'tool_execution_end'
+                and e.payload.get('tool_name') == 'agent_align_checkpoint'), None))
             from .instruction_queue import replacement_item
             if phase == 'cancelled' and replacement_item(before, claim.attempt.attempt_id):
                 event_payload = {**event_payload, 'reason': 'superseded_by_instruction'}
@@ -4032,6 +4048,16 @@ class PostgresThreadService(NativeExecutionOwner):
                         parsed['payload']['attachment_refs'], connection=connection)
                 except (ValueError, KeyError):
                     input_rejection = 'attachment_unavailable'
+        if not input_rejection and (submission or {}).get('alignment_response'):
+            source_id = parsed['payload'].get('source_attempt_id')
+            latest = next((w.get('latest_attempt_id') for w in snapshot.works
+                           if w['work_id'] == parsed['target']['id']), None)
+            row = connection.execute("""SELECT payload FROM capstone_thread_events
+                WHERE thread_id=%s AND attempt_id=%s AND event_type='attempt_completed'
+                  AND visibility='public' ORDER BY event_seq DESC LIMIT 1""",
+                (snapshot.thread_id, source_id)).fetchone()
+            if not checks_pending_choice(submission, source_id, latest, row and row['payload']):
+                input_rejection = 'alignment_checkpoint_unavailable'
         updated, rejection, work = apply_work(prepared, parsed, archived=thread['archived'],
                                               queue_after_attempt=queue_after_attempt)
         rejection = input_rejection or rejection
@@ -4110,6 +4136,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 accepted = self._make_attempt_event(thread, attempt, event_seq=event_seq + 1,
                     event_type='command_accepted', context=updated.active_model_context, payload={
                         'command_id': parsed['command_id'], 'kind': 'send_auto',
+                        **selection_receipt(submission, previous_id),
                         'attachment_refs': (submission or {}).get('attachment_refs', []),
                         'payload': {'text': parsed['payload']['text'] if parsed['kind'] == 'send_message' else instruction,
                             **({'source_attempt_id': previous_id} if previous_id else {})},
@@ -6332,6 +6359,16 @@ class PostgresThreadService(NativeExecutionOwner):
             work_snapshot, event_payload, projection_parts = _prepare_terminal_transition(
                 before, claim, phase, payload,
                 saved_product_refs=published_goal_refs(products, claim.attempt.attempt_id))
+
+            def last_alignment_call():
+                record = connection.execute("""SELECT payload FROM capstone_thread_events
+                    WHERE thread_id=%s AND attempt_id=%s AND event_type='runtime_event' AND visibility='public'
+                      AND payload->>'native_type'='tool_execution_end'
+                      AND payload->>'tool_name'='agent_align_checkpoint' ORDER BY event_seq DESC LIMIT 1""",
+                    (claim.thread_id, claim.attempt.attempt_id)).fetchone()
+                return record and record['payload']
+
+            bind_checkpoint(event_payload, claim, phase, last_alignment_call)
             from .instruction_queue import replacement_item
             if phase == 'cancelled' and replacement_item(before, claim.attempt.attempt_id):
                 event_payload = {**event_payload, 'reason': 'superseded_by_instruction'}

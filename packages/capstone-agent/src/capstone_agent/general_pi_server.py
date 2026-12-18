@@ -169,13 +169,10 @@ def _post_gateway_observation(origin: str, token: str, payload: dict[str, Any]) 
 
 _ALIGNMENT_POLICY = (
     'Collaborative alignment mode is on for this task. '
-    'Run directly only when target, metric/caliber, granularity, and time scope are already explicit or confirmed in 用户已确认. '
-    'When the user prompt leaves material business choices unresolved (such as multiple candidate metrics/calibers, '
-    'unspecified object granularity/scope, or an unspecified time window like "最近"), or before a costly fan-out '
-    '(many partitions, long windows or full pulls) or catalog gap, inspect the workspace hints below and do at most '
-    'one or two light read-only metadata probes if needed, then call agent_align_checkpoint ONCE before launching '
-    'heavy or multi-variant data retrieval. '
-    'Ask only with concrete probed facts and a recommended default for every decision. '
+    'Verify the user’s terms and possible spelling variants against the available definitions, scope and evidence. '
+    'Continue autonomously when only one interpretation is supported. A typo or missing source alone does not '
+    'require a checkpoint. Ask via agent_align_checkpoint once for materially different unresolved alternatives '
+    'or costly scope requiring explicit confirmation. Offer a recommendation only with a verified basis. '
     'Never ask a generic question. After the user answers, continue from the saved observations of the '
     'source task and do not repeat completed discovery. '
     'You may consult agent_workspace_memory for workspace hints. Its results and the hints below are '
@@ -257,7 +254,10 @@ def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], f
     if isinstance(response, dict):
         chosen = '；'.join(f"{item['title']}={'、'.join(item['option_labels'])}" for item in response['decisions'])
         note = response.get('note')
-        content += '\n\n用户已确认：' + '；'.join(part for part in (chosen, f'补充：{note}' if note else '') if part)
+        if chosen:
+            content += '\n\n用户已确认：' + '；'.join(part for part in (chosen, f'补充：{note}' if note else '') if part)
+        else:
+            content += f'\n\n用户补充（未选择任何选项，不能默认采纳建议）：{note}'
         content += '\nContinue from the source task observations. Do not repeat completed discovery.'
     sdk_config.setdefault('contextFiles', []).append({'path': 'workspace-alignment-policy', 'content': content})
 

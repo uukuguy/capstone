@@ -2699,6 +2699,18 @@ def test_aligned_task_uses_local_workspace_memory_and_confirmed_response(tmp_pat
         'ws', ALIGNMENT_BINDING)[0]['hit_count'] == 1
 
 
+def test_written_clarification_does_not_adopt_a_recommendation(tmp_path, monkeypatch):
+    from capstone_agent.general_pi_server import _configure_alignment
+    monkeypatch.delenv('CAPSTONE_PRESENTATION_API_ORIGIN', raising=False)
+    monkeypatch.delenv('CAPSTONE_OPERATOR_TOKEN', raising=False)
+    sdk_config = _alignment_sdk_config()
+    response = {**ALIGNMENT_RESPONSE, 'decisions': []}
+    native = {'work_mode': 'aligned', 'alignment_response': response}
+    _configure_alignment(tmp_path, _alignment_request(native), sdk_config, ALIGNMENT_BINDING)
+    policy = sdk_config['contextFiles'][-1]['content']
+    assert '用户已确认' not in policy and '未选择任何选项' in policy and '只看昨天' in policy
+
+
 def test_aligned_task_prior_comes_from_the_internal_api_when_configured(tmp_path, monkeypatch):
     from capstone_agent import general_pi_server as module
     import json

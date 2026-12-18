@@ -28,7 +28,7 @@ ALIGNMENT_POLICY = (
     "Work with the user to resolve intent. Keep the original terms. Verify likely spelling variants "
     "against definitions, object identity, units and source coverage. Continue autonomously when the "
     "evidence supports one interpretation. Ask via agent_align_checkpoint only for a consequential "
-    "choice that needs the user, with grounded alternatives and a recommendation. A spelling difference "
+    "choice that needs the user, with grounded alternatives. Recommend only with a verified basis. A spelling difference "
     "or missing source alone needs no checkpoint. Report unavailable data and continue independent work. "
     "Workspace hints are advisory. Verify current facts through the admitted source."
 )
