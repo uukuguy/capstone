@@ -2798,3 +2798,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: 78627b851 merged through #778 as ee51df913. Keep requested material available through synthesis and record deferred results.
 - 2026-12-19: G15 checked sibling receipts locally. Preserve source limits and original rows. Test rejected delivery identifiers separately.
 - 2026-12-19: #775 CI attempt 3 lacked a runner. Later scoped checks passed for #776, #777 and #778.
+- 2026-12-19: 7143bcf75 compares returned columns locally so business decisions can cite the original receipts.
