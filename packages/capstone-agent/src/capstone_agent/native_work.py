@@ -204,6 +204,29 @@ def _valid_selection(args):
             and type(args.get("limit", 1)) is int and 0 < args.get("limit", 1) <= 2000)
 
 
+def _continues_question(state, record, native, source, response, thread):
+    """A reply can name a question, never choose the prior work or its owner."""
+    from .alignment_memory import checked_alignment_response, checks_pending_choice
+
+    previous = source["attempt_id"]
+    result = state.get("result") or {}
+    saved = record["result"]
+    if (thread != source["thread_id"] or native.get("selected_task_source") != source
+            or native.get("work_mode") != "aligned" or native.get("alignment_response") != response
+            or state.get("status") != "done" or result.get("outcome") != "needs_input"
+            or saved.get("status") != "completed" or saved.get("parent_attempt_id") != previous
+            or saved.get("task_id") != state["binding"]["lease"] or saved.get("answer") != result.get("text")
+            or not any(row["kind"] == "external" and row["status"] == "ok"
+                       and row["tool"] == "agent_align_checkpoint" for row in state["nodes"].values())):
+        return False
+    # The application already bound the successful tool call before admitting
+    # this response. Recheck the original question and labels against the
+    # immutable local delivery as well. Never use a model-supplied parent.
+    reply = checked_alignment_response(response)
+    return checks_pending_choice({"alignment_response": reply}, previous, previous,
+        {"alignment_checkpoint_id": reply["checkpoint_id"], "answer": result["text"]})
+
+
 def _selected_work(storage, request, config, source_revision):
     """Reopen only the historical version authorized by this instruction.
 
@@ -216,8 +239,7 @@ def _selected_work(storage, request, config, source_revision):
     workspace = request.managed_workspace
     previous = source.get("attempt_id")
     if (not storage or not workspace or not previous or previous == request.parent_attempt_id
-            or not source.get("thread_id") or not (context.get("task_handoff_selected") is True
-            or alignment.get("source_attempt_id") == previous)):
+            or not source.get("thread_id") or not (context.get("task_handoff_selected") is True or alignment)):
         return None
     task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
     from .native_task_context import public_document
@@ -246,6 +268,9 @@ def _selected_work(storage, request, config, source_revision):
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
                 or state["binding"]["session"] != source["thread_id"] or state["binding"]["source"] != source_revision):
             return None
+        if alignment and not _continues_question(state, record, native, source, alignment,
+                (context.get("business_context") or {}).get("workspace_id")):
+            return None
         items = [(key, row) for key, row in state["nodes"].items()
                  if row["kind"] not in {"read", "external"} and row["status"] != "invalidated"]
         items.sort(key=lambda item: item[1]["status"] not in {"limited", "open", "refuted", "suspended"})
@@ -256,6 +281,15 @@ def _selected_work(storage, request, config, source_revision):
                       "unconfirmed_requests": len(state["unresolved"]) + int(bool(state["claim"])),
                       "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
                                 "Check unconfirmed requests with the original owner before repeating work."}
+        if alignment:
+            # A short selection alone cannot describe what the user wanted.
+            # Keep the accepted instruction separate from untrusted results.
+            instruction = state["instruction"]
+            if len(instruction) <= 4096:
+                historical["instruction"] = instruction
+            else:
+                historical["instruction_excerpt"] = instruction[:2048] + "…" + instruction[-2048:]
+                historical["instruction_incomplete"] = True
         return (dict(work_id=state["work_id"], run=previous, revision=state["revision"], through=state["seq"],
                      digest=digest(historical)), historical)
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:

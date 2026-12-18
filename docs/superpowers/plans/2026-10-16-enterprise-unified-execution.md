@@ -26,7 +26,8 @@
 - PR #767 交付核准后发布关键进展。同次决策与会话回环通过。安徽原题尚未收敛。
 - PR #768 交付主会话保留关键进展。主会话、断线重放、逐页历史与回放截图通过。真实任务仍有无效查看。
 - PR #769 交付从原件生成读取位置和可选执行请求。内核、执行器和已签发原件回环通过。需要实模核对执行选择和原题收敛。
-- `feat/alignment-choice` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。重大口径选择不计时、不替用户预选。对照来源与选项，保留历史和修订。同步记录真实业务验证。
+- PR #770 交付核对重大分歧的用户选择。旧版只读，不设倒计时。SDK、HTTP、数据库与主会话回放通过。默认仍待业务验收。
+- `feat/work-objectives` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。模型组织交付问题与结论。宿主等待同一问题的必要回执，保留独立分支和证据限制。验证实模与纠偏。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

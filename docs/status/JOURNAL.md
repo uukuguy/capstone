@@ -2767,3 +2767,7 @@ check passed. No CI, integration or remote deployment performed.
 - G7 paired three tasks on 7ba217d37. Fewer model calls did not ensure lower latency or valid coverage claims.
 - GitHub could not assign a macOS runner for #769. Retried the same scoped job through the existing proxy.
 - Explicit choices passed SDK, HTTP, Worker, PostgreSQL and Chrome replay. 634 Python, 46 Node and 328 App checks passed.
+- fdd49f164 merged through #770 as cf46750cf. Verify choices without using timers or treating suggestions as consent.
+- CI passed for #769 on retry. H2 exposed a detached work identity and two premature decisions during parallel inspection.
+- Group related reads before inference. Preserve the admitted work after a user choice. Five field-order repeats passed.
+- Verified 70 Kernel, 839 application and 217 Node cases. 35 skipped. Types passed. No default or deployment change.
