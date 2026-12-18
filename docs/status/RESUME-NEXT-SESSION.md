@@ -2,8 +2,6 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- 跨修订长任务已完成合成数据对照。运行 `python3 -m tools.experiments.state_loop.replay_continuity` 核对八条记录的修订、读取顺序和结果。尚未接入产品。
-
-- managed / shared-agent。PR #747 已回退历史试验。local-dev 保持 254278dc6。#748 为研究，#749 为只读回放。后续未改正式入口或部署。
-- [独立工作状态实验](../reviews/2026-12-18-state-loop.md)已完成。16 项本地测试通过。运行 `python3 -m tools.experiments.state_loop.replay` 可离线恢复历史选择。原始诊断在 runs/atlas-1218/loop-*。
-- 安徽原题的冻结回执短任务中，依赖图加历史组最快。库存逐步组提前结束。保留失败案例。待办是固定选择做长任务的中断、更正和反证检验，再开放自主决策。勿将历史数据当作实时证据。
+- managed / shared-agent。[独立自主循环](../reviews/2026-12-18-state-loop.md)和[跨修订长任务](../reviews/2026-12-18-long-work.md)均为隔离研究。产品入口和 local-dev 254278dc6 未变，未更新云端或 demo。
+- `python3 -m tools.experiments.state_loop.replay_continuity` 可离线核对八条轨迹的派发顺序和裁决。26 项本地测试通过。真实模型使用合成观察。原始诊断在 runs/atlas-1218/long-*。
+- 已确认引用存在与依据可见是不同条件。结果索引在当前图上减少请求。候选后续为第二领域、多跳依赖、主路径无冲突及异步恢复。在真实来源授权和证据契约验证前保留产品行为。
