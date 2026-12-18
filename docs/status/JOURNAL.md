@@ -2708,3 +2708,7 @@ check passed. No CI, integration or remote deployment performed.
 - Ran registered gridctl cases through isolated work journals. Scoped reads prevented extra rankings. Verified fresh solver replay and evidence.
 - 3610f5a08 tests independent grid execution. Thirty-two local tests and three fresh gridctl replays passed. No product deployment.
 - Process-local Clash used for GitHub. Doctor and three graph widths passed. No changes to host settings.
+- 2026-12-18 60b033a77 tested semantic delegation and cross-process recovery. Four solves resumed. Thirty-nine tests passed.
+- Two clarification variants overreached or refused. Field validation now requests only the unresolved value.
+- 116258143 compared source pointers with restatements. Reversed order exposed duplicate binding. Forty-six tests passed.
+- GitHub used process-local Clash. Doctor and graph checks passed at three widths. No deployment.

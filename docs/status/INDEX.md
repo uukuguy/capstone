@@ -17,6 +17,7 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 | [INDEX.md](INDEX.md) | 🟢 active | This discovery hub. |
 | [VERSION-CONTROL.md](VERSION-CONTROL.md) | 🟢 active | Canonical branch, PR, and deployment register. |
 | [2026-12-18-agent-execution-research.md](../reviews/2026-12-18-agent-execution-research.md) | 🟢 active | 复测复盘、论文与工程对照。 |
+| [2026-12-18-intent-loop.md](../reviews/2026-12-18-intent-loop.md) | 🟢 active | 委托准入、缺项追问、跨进程求解接回。 |
 | [2026-12-18-grid-loop.md](../reviews/2026-12-18-grid-loop.md) | 🟢 active | 注册电网、异步接回、三跳证据与缺项交付。 |
 | [2026-12-18-long-work.md](../reviews/2026-12-18-long-work.md) | 🟢 active | 跨修订长任务、反事实对照与逐事件回放。 |
 | [2026-12-18-state-loop.md](../reviews/2026-12-18-state-loop.md) | 🟢 active | 独立自主循环与四组真实模型对照，未上线。 |
