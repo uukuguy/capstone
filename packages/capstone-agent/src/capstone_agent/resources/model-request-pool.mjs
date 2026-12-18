@@ -52,7 +52,8 @@ function snapshotOptions(value){
  * emit receives only public request identities, states and timestamps. The
  * application adds its selected event type/schema and owning task envelope.
  */
-export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=>{},signal,requestTimeoutMs}){
+export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=>{},signal,requestTimeoutMs,authorizeMain}){
+  if(authorizeMain!==undefined&&typeof authorizeMain!=='function')throw new TypeError('Invalid main dispatch authority');
   if(typeof runtime?.streamSimple!=='function'||typeof emit!=='function'||!Number.isSafeInteger(maxRequests)||maxRequests<1||
     (requestTimeoutMs!==undefined&&(!Number.isSafeInteger(requestTimeoutMs)||requestTimeoutMs<1||requestTimeoutMs>2147483647)))throw new TypeError('Invalid model request pool configuration');
   const entries=new Map(),events=new Map(),chains=new Map();let sequence=0,closing;
@@ -106,6 +107,13 @@ export function createModelRequestPool({runtime,concurrency,maxRequests,emit=()=
       try{
         if(entry.cancelReason)return {status:'completed'};
         if(requestTimeoutMs!==undefined)timer=setTimeout(()=>cancel(entry,'timeout'),requestTimeoutMs);
+        // A work decision is not a transport grant. The host must confirm
+        // this queue identity durably. Optional diagnostics cannot do so.
+        if(authorizeMain&&entry.chainId==='main'){
+          const admitted=await authorizeMain(entry.id,entry.controller.signal);
+          if(entry.cancelReason)return {status:'completed'};
+          if(admitted!==true)throw Error('Host did not authorize this model request');
+        }
         try{entry.observeDispatch?.(entry.id,entry.context);}catch{/* Diagnostics cannot block dispatch. */}
         const actual=await runtime.streamSimple(entry.model,entry.context,{...entry.options,signal:entry.controller.signal});
         if(!actual||typeof actual[Symbol.asyncIterator]!=='function'||typeof actual.result!=='function')throw new TypeError('Invalid provider stream');

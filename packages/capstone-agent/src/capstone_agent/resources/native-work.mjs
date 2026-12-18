@@ -289,7 +289,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
   const issued=new Set(),completed=new Set();
-  let claim,accepted,continuation,closing=false;
+  let claim,accepted,continuation,authorizing,unsent,closing=false;
   let lifetime=new AbortController();
   async function run(call,signal){
     const info={toolName:call.tool,toolCallId:call.request};
@@ -439,6 +439,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   };
 
   agent.shouldStopAfterTurn=async(context,signal)=>{
+    if(unsent)return false;
     const {message,toolResults}=context;
     const calls=assistantCalls(message);
     if(steering.workPending()){
@@ -458,6 +459,33 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     return await stop?.call(agent,context,signal)??false;
   };
   return {
+    async authorizeMain(dispatch,signal){
+      signal.throwIfAborted();
+      if(!claim||closing||authorizing===claim.request)throw Error('No unused work decision');
+      const {request:id,digest}=claim;
+      authorizing=id;
+      const confirm=async operation=>{
+        const reply=await request(operation,{request:id,dispatch,digest});
+        signal.throwIfAborted();
+        if(claim.request!==id||reply.request!==id||reply.dispatch!==dispatch||
+          !(reply.status==='superseded'||operation==='permit'&&reply.status==='permitted'))
+          throw Error('Work dispatch identity changed');
+        return reply.status;
+      };
+      const status=await confirm(steering.workPending()?'withdraw':'permit');
+      if(status==='permitted'){
+        if(!steering.workPending())return true;
+        await confirm('withdraw');
+      }
+      // The pool has not called streamSimple. The next transform consumes
+      // any pending user instruction before asking for a fresh state view.
+      unsent={actionId:id,prompt:'Recheck the current work state.'};
+      return false;
+    },
+    unsent(){
+      const replacement=unsent;unsent=undefined;
+      return replacement;
+    },
     continuation(){
       const value=continuation;continuation=undefined;
       // A terminal tool may skip the normal after-turn hook. A correction

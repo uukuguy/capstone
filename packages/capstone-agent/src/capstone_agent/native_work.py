@@ -22,7 +22,7 @@ from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 
-SCHEMA = "capstone-native-work/1"
+SCHEMA = "capstone-native-work/2"
 INSPECT = "agent_observation_read"
 INSPECT_VERSION = digest([SCHEMA, INSPECT, "issued-fields/1"])
 ALIGNMENT_POLICY = (
@@ -518,7 +518,7 @@ class NativeWork:
             if (self.config.get("thinInitialContext") and self.gateway_names
                     and self.config["dataGateway"].get("onDemandTools")):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
-            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options)
+            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options, managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
@@ -814,6 +814,18 @@ class NativeWork:
         operation, payload = frame["operation"], frame["payload"]
         if operation == "next" and not payload:
             result = self._next()
+        elif operation in ("permit", "withdraw"):
+            require(set(payload) == {"request", "dispatch", "digest"} and self.claim
+                    and payload["request"] == self.claim, "Stale model dispatch")
+            if operation == "withdraw":
+                self.work.withdraw_dispatch(self.claim, payload["dispatch"], payload["digest"])
+                permitted = False
+            else:
+                permitted = self.work.permit_dispatch(self.claim, payload["dispatch"], payload["digest"])
+            result = {"request": self.claim, "dispatch": payload["dispatch"],
+                      "status": "permitted" if permitted else "superseded"}
+            if not permitted:
+                self.claim = None
         elif operation == "choose":
             try:
                 result = self._choose(payload)

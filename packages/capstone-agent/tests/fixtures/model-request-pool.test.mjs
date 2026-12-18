@@ -9,6 +9,48 @@ function source(hold,{failure,result={role:'assistant',content:[{type:'text',tex
  return {async *[Symbol.asyncIterator](){yield {type:'text_delta',delta:'actual'};await hold.promise;if(failure)throw failure;yield {type:'done',message:result};},result:async()=>{await hold.promise;if(failure)throw failure;return result;}};
 }
 async function consume(stream){const events=[];for await(const event of stream)events.push(event);return {events,result:await stream.result()};}
+test('main dispatch waits for host admission while an independent analysis slot runs',async()=>{
+ const events=[],requests=[],started=[],approval=gate(),hold=gate();
+ const pool=createModelRequestPool({concurrency:2,maxRequests:3,emit:event=>events.push(event),
+   runtime:{streamSimple(_,input){started.push(input.messages[0].content);return source(hold);}},
+   authorizeMain:async(id,signal)=>{requests.push(id);assert.ok(!signal.aborted);return approval.promise;}});
+ const main=consume(pool.runtime.streamSimple(model,context('main')));
+ const analysis=consume(pool.forChain('analysis:b',{child_id:'b',parent_tool_call_id:'submit'})
+   .streamSimple(model,context('child')));
+ await tick();
+ assert.deepEqual(requests,['request-1']);
+ assert.deepEqual(started,['child']);
+ assert.equal(events[0].status,'queued');
+ approval.resolve(true);
+ await tick();
+ assert.deepEqual(started,['child','main']);
+ hold.resolve();
+ await Promise.all([analysis,main]);
+ await pool.close();
+});
+
+for(const outcome of ['refused','missing','error','cancelled']){
+ test('no provider invocation before positive dispatch permission: '+outcome,async()=>{
+   const approval=gate(),events=[],controller=new AbortController();
+   let attempts=0;
+   const pool=createModelRequestPool({concurrency:1,maxRequests:1,emit:event=>events.push(event),
+     runtime:{streamSimple(){attempts++;throw Error('unexpected provider request');}},
+     authorizeMain:(id,signal)=>{assert.equal(id,'request-1');assert.equal(signal.aborted,false);return approval.promise;}});
+   const stream=pool.runtime.streamSimple(model,context('pending'),{signal:controller.signal});
+   const failed=assert.rejects(consume(stream));
+   await tick();
+   if(outcome==='cancelled')controller.abort();
+   if(outcome==='error')approval.reject(Error('host not available'));
+   else approval.resolve(outcome==='missing'?undefined:outcome==='cancelled');
+   await failed;
+   await assert.rejects(stream.result());
+   await pool.close();
+   assert.equal(attempts,0);
+   assert.equal(events.at(-1).status,outcome==='cancelled'?'cancelled':'failed');
+   assert.equal(pool.snapshot().active,0);
+ });
+}
+
 test('records first content and cancellation separately from slot release',async()=>{
  const hold=gate(),controller=new AbortController(),events=[];
  const pool=createModelRequestPool({runtime:{streamSimple(){return source(hold);}},

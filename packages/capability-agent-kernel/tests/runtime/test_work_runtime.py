@@ -692,11 +692,12 @@ def test_publication_can_resolve_frozen_contracts_only_and_queue_has_one_owner(t
     published = {"lookup": "v1"}
     selected = {}
     w = start(tmp_path, access=replace(ACCESS, grants=selected, publication=published))
-    req = w.claim()
+    req = w.claim(managed=True)
     assert not req["view"]["grants"]
     w.bind_dispatch(req["request"], "request-1")
     with pytest.raises(InvalidPlan, match="already queued"):
         w.bind_dispatch(req["request"], "request-2")
+    assert w.permit_dispatch(req["request"], "request-1", req["digest"])
     selected["lookup"] = GRANTS["lookup"]
     w.decide(req["request"], {"changes": [read("a")]})
     selected["lookup"] = replace(selected["lookup"], version="v2")
@@ -1048,6 +1049,104 @@ def test_all_receipt_orders_release_each_ready_issue_once_even_after_reopening(t
         assert handled == {"probe", "urgent"} and w.next(4)["action"] == "done"
         assert w.snapshot()["read_count"] == 4
         assert w.journal.load(replay=True) == w.journal.load()
+
+
+def test_enqueued_response_needs_the_exact_durable_send_permission(tmp_path):
+    w = start(tmp_path)
+    claim = w.claim(managed=True)
+    request = claim["request"]
+    for stage in ("claimed", "queued"):
+        if stage == "queued":
+            w.bind_dispatch(request, "request-1")
+        with pytest.raises(InvalidPlan, match="permission"):
+            w.decide(request, {"changes": [read("early")]})
+        with pytest.raises(InvalidPlan, match="permission"):
+            w.reject(request, "Not an admitted response")
+        saved = w.journal.load()
+        for args in (("other", "request-1", claim["digest"]), (request, "wrong", claim["digest"]),
+                     (request, "request-1", "0" * 64)):
+            with pytest.raises(InvalidPlan):
+                w.permit_dispatch(*args)
+        assert w.journal.load() == saved
+    cold = open_work(tmp_path)
+    assert cold.permit_dispatch(request, "request-1", claim["digest"]) is True
+    active = cold.journal.load(replay=True)["claim"]
+    assert active["permitted"] and active["dispatch"] == "request-1"
+    assert active["digest"] == claim["digest"] and active["through"] == claim["view"]["through"]
+    # Lost reply or a second process must not create another send.
+    with pytest.raises(InvalidPlan):
+        w.permit_dispatch(request, "request-1", claim["digest"])
+    assert w.next() == {"action": "wait", "requests": [request]}
+    w.decide(request, {"changes": [read("once")]})
+    assert len(w.dispatch()) == 1
+
+
+@pytest.mark.parametrize("related", [True, False])
+def test_dispatch_rechecks_only_affected_inputs_after_queueing(tmp_path, related):
+    w = start(tmp_path)
+    select(w, question("a"), question("b"), read("early", targets=["a"]),
+           read("slow", targets=["a" if related else "b"]))
+    early, late = w.dispatch(2)
+    observe(w, early, "gap")
+    claim = w.claim(managed=True)
+    w.bind_dispatch(claim["request"], "request-1")
+    observe(open_work(tmp_path), late)
+    assert w.permit_dispatch(claim["request"], "request-1", claim["digest"]) is (not related)
+    if related:
+        with pytest.raises(InvalidPlan):
+            w.decide(claim["request"], {"changes": [read("wrong")]})
+        fresh = open_work(tmp_path).claim(managed=True)
+        assert fresh["request"] != claim["request"]
+        assert fresh["view"]["reason"] == "revalidate"
+        assert set(fresh["view"]["decision_need"]["new"]) == {"early", "slow"}
+    else:
+        w.decide(claim["request"], {"changes": [question("detail", refs=["early"])]})
+        assert w.claim()["view"]["decision_need"]["new"] == ["slow"]
+
+
+@pytest.mark.parametrize("change", ["revoked", "correction", "cancel", "lease"])
+def test_dispatch_rejects_lost_ownership_without_releasing_an_old_claim(tmp_path, change):
+    w = start(tmp_path)
+    claim = w.claim(managed=True)
+    w.bind_dispatch(claim["request"], "request-1")
+    if change == "revoked":
+        w = open_work(tmp_path, None)
+    elif change == "lease":
+        other = open_work(tmp_path, replace(ACCESS, lease="new"))
+        other.attach(expected=w.snapshot()["seq"])
+    elif change == "cancel":
+        w.cancel()
+    else:
+        w.instruct("changed", "Use another source", scope={"day": "D2"}, expected=1)
+    saved = w.journal.load()
+    with pytest.raises((InvalidPlan, PermissionError)):
+        w.permit_dispatch(claim["request"], "request-1", claim["digest"])
+    assert w.journal.load(replay=True) == saved
+
+
+@pytest.mark.parametrize("after_permit", [True, False])
+def test_confirmed_withdrawal_fences_old_view_until_the_instruction_is_admitted(tmp_path, after_permit):
+    w = start(tmp_path)
+    claim = w.claim(managed=True)
+    args = claim["request"], "request-1", claim["digest"]
+    w.bind_dispatch(*args[:2])
+    if after_permit:
+        w.permit_dispatch(*args)
+    with pytest.raises(InvalidPlan):
+        w.withdraw_dispatch(args[0], "other", args[2])
+    w.withdraw_dispatch(*args)
+    cold = open_work(tmp_path)
+    assert cold.journal.load(replay=True)["claim"]["withdrawn"] is True
+    assert cold.next() == {"action": "wait", "requests": [args[0]]}
+    with pytest.raises(InvalidPlan):
+        cold.permit_dispatch(*args)
+    with pytest.raises(InvalidPlan):
+        cold.fail_model(args[0], "confirmed_not_sent")
+    with pytest.raises(InvalidPlan):
+        cold.decide(args[0], {"changes": [read("old")]})
+    cold.instruct("new", "Use revised scope", scope={"day": "D2"}, expected=1)
+    fresh = w.claim(managed=True)
+    assert fresh["request"] != args[0] and fresh["view"]["reason"] == "correction"
 
 
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
