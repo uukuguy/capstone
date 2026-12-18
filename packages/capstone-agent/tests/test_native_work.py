@@ -1302,6 +1302,99 @@ def test_same_decision_waits_for_an_issued_read_before_reviewing_incomplete_inpu
     assert state["model_count"] == 2
 
 
+def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_basis(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"unit": "kV", "scan_complete": False,
+            "history_verified": False, "records": [{"private_flag_complete": False}]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = with_record(select(READ, {"key": "specification"}), {
+        "questions": [{"id": "unit", "text": "Which unit is declared?"},
+                      {"id": "extent", "text": "Has the whole interval been checked?"}],
+        "decision": "Check the specification.", "addresses": ["unit", "extent"]})
+    conclusions = {"findings": [
+        {"answers": ["unit"], "text": "Declared in kV.", "refs": ["t1_0"]},
+        {"answers": ["extent"], "text": "Scan is incomplete.", "refs": ["t1_0"], "status": "limited"}]}
+    last = {"content": "<capstone-work>" + json.dumps(conclusions) + "</capstone-work>\n" + DONE["content"]}
+    requests, events, state = run_sdk(tmp_path, cfg, [first, last], gateway)
+    packet = work_view(requests[1])
+    assert set(packet["open"]) == {"extent", "unit"}
+    assert packet["decision_need"]["questions"]["unit"]["unreviewed"] == ["t1_0"]
+    assert packet["decision_need"]["source_limits"] == {
+        "t1_0": {"/data/scan_complete": False, "/data/history_verified": False}}
+    assert state["result"]["outcome"] == "limited" and "unit" not in state["result"]["limits"]
+    assert "extent" in state["result"]["limits"] and set(state["result"]["references"]) == {"t1_0"}
+    assert state["model_count"] == 2 and len(requests) == 2
+    assert len([e for e in events if e.get("type") == "model_request_pool" and e["status"] == "queued"]) == 2
+
+
+def test_new_questions_can_follow_a_previous_read_without_issuing_a_planning_request(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"id": arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "owner"})
+    follow = select("agent_work", {"decision": "Check the newly found route.", "addresses": ["route"],
+        "questions": [{"id": "route", "text": "Does the new link change the boundary?"}],
+        "changes": [{"id": "link", "tool": READ, "arguments": {"key": "connection"}}]}, "follow")
+    final = {"content": '<capstone-work>{"findings":[{"text":"The link is present.",'
+                        '"answers":["route"],"refs":["link"]}]}</capstone-work>\n' + DONE["content"]}
+    requests, _, state = run_sdk(tmp_path, cfg, [first, follow, final], gateway)
+    assert work_view(requests[-1])["decision_need"]["questions"]["route"]["unreviewed"] == ["link"]
+    assert state["result"]["outcome"] == "complete" and state["result"]["limits"] == []
+    assert set(state["result"]["references"]) == {"link"}
+
+
+@pytest.mark.parametrize("second, expected", [
+    ({"id": "item", "text": "Which site?"}, 2),
+    ({"id": "item", "text": "A different question"}, 1),
+    ({"id": {}, "text": "A malformed question"}, 1),
+])
+def test_repeated_question_is_idempotent_but_never_replaced_by_an_advisory(tmp_path, second, expected):
+    question = {"id": "item", "text": "Which site?"}
+    def ask(key, q):
+        return with_record(select("read", {"path": "input.txt"}, key), {
+            "questions": [q], "decision": "Check this source.", "addresses": ["item"]})
+    requests, _, state = run_sdk(tmp_path, config(), [ask("first", question), ask("second", second), DONE])
+    current = work_view(requests[-1])["decision_need"]["questions"]["item"]
+    assert len(current["unreviewed"]) == expected
+    assert state["nodes"]["item"]["version"] == 1 and state["nodes"]["item"]["text"] == question["text"]
+    assert sum(n["kind"] == "external" for n in state["nodes"].values()) == 2
+
+
+@pytest.mark.parametrize("note", [
+    '{"answer":"new"}', '{"changes":[{"tool":"write"}]}',
+    '{"findings":[{"text":"Unverified","refs":["future"]}]}',
+    '{"findings":[{"text":"Wrong target","refs":["t1_0"],"answers":["t1_0"]}]}',
+    '{"findings":[{"text":"Wrong type","refs":["t1_0"],"answers":[{}]}]}',
+    '{"findings":[],"findings":[{"text":"Repeated","refs":["t1_0"],"answers":["source"]}]}',
+    '{"findings":[{"text":"Duplicate field","refs":["future"],"refs":["t1_0"],"answers":["source"]}]}',
+    '{"findings":[{"text":"Forged","refs":["t1_0"],"status":"resolved"}]}',
+    r'{"findings":[{"text":"\ud800","refs":["t1_0"]}]}',
+    '{"findings": [{"text":"One","refs":["t1_0"]}]}\n<capstone-work>{}',
+])
+def test_invalid_final_work_record_never_changes_delivery_or_grants_an_action(tmp_path, note):
+    read = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "source", "text": "Which source can support a claim?"}]})
+    last = {"content": "<capstone-work>" + note + "</capstone-work>\n" + DONE["content"]}
+    _, _, state = run_sdk(tmp_path, config(), [read, last])
+    assert set(state["nodes"]) == {"t1_0", "source"}
+    assert state["result"] == {"text": "Ready.", "limits": ["source"], "outcome": "limited", "references": {}}
+
+
+def test_final_record_is_never_extracted_from_cited_text_or_an_unfinished_answer():
+    from capstone_agent.native_work import final_record
+    from capstone_agent.answer_presentation import AnswerPresentationError
+    note = '<capstone-work>{"findings":[]}</capstone-work>'
+    assert final_record("<capstone-answer>" + note + "</capstone-answer>") is None
+    assert final_record("Example: " + note + DONE["content"]) is None
+    assert final_record(note + "<capstone-answer>cut off") == {}
+    with pytest.raises(AnswerPresentationError):
+        final_record(note)
+
+
 def test_model_hands_off_business_choices_alongside_ordinary_tools(tmp_path):
     calls = []
 
@@ -1629,6 +1722,7 @@ def test_gateway_view_counts_only_issued_arrays_and_preserves_original_labels():
     text, outline = _gateway_view(source, args, "issued", preview)
     assert outline["returned_items"] == {"/data/a~1b~0c": 43, "/data/empty": 0}
     assert outline["page"] == {"next_offset": 43, "complete": False, "has_more": True}
+    assert outline["source_limits"] == {"/data/complete": False, "/data/has_more": True}
     assert outline["query_excerpt"].startswith('{"request":{"selected":"identity"')
     assert outline["query_excerpt"].endswith("…") and args == original
     assert "private" not in text and "private" not in json.dumps(outline)

@@ -65,6 +65,100 @@ def test_one_decision_many_reads_cold_reopen_and_host_delivery(tmp_path):
     assert w.journal.load(at=1)["nodes"] == {}
 
 
+def test_questions_bind_selected_reads_reviews_and_current_delivery_without_a_summary_turn(tmp_path):
+    w = start(tmp_path)
+    first = w.claim()
+    w.decide(first["request"], {"changes": [read("item"), read("span")]}, records=[
+        question("meaning"), question("coverage"),
+        dict(id="choose", version=0, kind="decision", status="selected",
+             text="Compare both sources", targets=["meaning", "coverage"])])
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["item"])
+    observe(w, calls["span"], "partial")
+    next_turn = open_work(tmp_path).claim()
+    view = next_turn["view"]
+    assert set(view["decision_need"]["questions"]) == {"meaning", "coverage"}
+    assert view["decision_need"]["questions"]["meaning"]["unreviewed"] == ["item", "span"]
+    assessment = dict(kind="finding", id="bound", version=0, text="The two labels refer to this item.",
+                      status="supported", refs=["item"], targets=["meaning"])
+    w.decide(next_turn["request"], {"changes": [read("window", targets=["coverage"])]}, records=[assessment])
+    window, = w.dispatch(1)
+    observe(w, window)
+    final = open_work(tmp_path).claim()
+    packet = final["view"]
+    questions = packet["decision_need"]["questions"]
+    assert questions["meaning"]["status"] == "answered" and questions["meaning"]["findings"] == ["bound"]
+    assert questions["coverage"]["status"] == "open" and packet["open"] == ["coverage"]
+    assert packet["findings"]["bound"]["targets"] == ["meaning"]
+    assert "span" in packet["decision_need"]["counterevidence"]
+    w.decide(final["request"], {"answer": {"text": "Only the item is confirmed.", "outcome": "limited",
+             "limits": ["coverage", "span"], "refs": ["item"]}})
+    state = w.journal.load(replay=True)
+    assert state["model_count"] == 3 and state["result"]["limits"] == ["coverage", "span"]
+
+
+def test_changed_question_keeps_old_receipts_without_applying_the_old_review(tmp_path):
+    w = start(tmp_path)
+    select(w, question("q"), read("first", targets=["q"]))
+    observe(w, w.dispatch()[0])
+    select(w, dict(id="known", kind="finding", version=0, status="supported", text="First item",
+                   targets=["q"], refs=["first"]), read("other"))
+    observe(w, w.dispatch()[0])
+    before = select(w, question("q", text="New scope", version=1), read("fresh", targets=["q"]))
+    assert before["view"]["objects"]["q"]["coverage"] == "answered"
+    observe(w, w.dispatch()[0])
+    after = open_work(tmp_path).claim()["view"]
+    assert "first" in after["eligible_refs"] and "known" not in after["findings"]
+    assert after["decision_need"]["questions"]["q"]["unreviewed"] == ["fresh"]
+    assert after["objects"]["q"]["coverage"] == "open"
+
+
+def test_a_field_keeps_the_limit_of_its_source_and_a_repeat_does_not_reopen_other_work(tmp_path):
+    w = start(tmp_path)
+    select(w, question("q"), read("root"))
+    source, = w.dispatch()
+    w.observe(source["request"], status="partial", summary="sample", ref="root-ref",
+              outline={"source_limits": {"/complete": False}})
+    select(w, read("value", when={"root": "partial"}, targets=["q"]))
+    window, = w.dispatch()
+    w.observe(window["request"], status="ok", summary="one field", ref="value-ref",
+              region=dict(source="root", ref="root-ref", digest="field"), outline={"relation": "inspection"})
+    select(w, dict(id="item", kind="finding", version=0, status="supported", text="One field is present",
+                   targets=["q"], refs=["value"]), read("again", targets=["q"], arguments={"q": "value"}))
+    assert not w.dispatch()
+    review = w.claim()["view"]
+    q = review["decision_need"]["questions"]["q"]
+    assert q["source_limits"] == ["root"] and q["status"] == "limited" and not q["unreviewed"]
+    assert set(review["decision_need"]["coverage_limits"]) >= {"q", "root"}
+
+
+def test_linked_new_input_reopens_only_the_question_it_can_change(tmp_path):
+    w = start(tmp_path)
+    select(w, question("unit"), question("site"), read("record"))
+    observe(w, w.dispatch(1)[0])
+    claim = w.claim()
+    w.decide(claim["request"], {"changes": [read("check", targets=["unit"])]}, records=[
+        dict(id="old", kind="finding", status="supported", text="Verified on the record",
+             version=0, refs=["record"], targets=["unit", "site"])])
+    observe(w, w.dispatch(1)[0], "conflict")
+    next_turn = w.claim()
+    q = next_turn["view"]["decision_need"]["questions"]
+    assert q["unit"]["status"] == "review" and q["unit"]["unreviewed"] == ["check"]
+    assert q["site"]["status"] == "answered" and "site" not in next_turn["view"]["open"]
+    with pytest.raises(InvalidPlan, match="Unreported open work"):
+        w.decide(next_turn["request"], {"answer": {"text": "all good"}})
+    w.decide(next_turn["request"], {"changes": [read("recheck", targets=["unit"])]},
+             records=[dict(id="fake", kind="finding", status="supported", text="Guessed",
+                           version=0, refs=["record"], targets=["record"])])
+    assert "fake" not in w.journal.load()["nodes"]
+    observe(w, w.dispatch(1)[0])
+    final = w.claim()
+    w.decide(final["request"], {"changes": [read("record", version=1, arguments={"q": "new"})]})
+    assert w.journal.load()["nodes"]["old"]["status"] == "invalidated"
+    observe(w, w.dispatch(1)[0])
+    assert set(w.claim()["view"]["open"]) == {"unit", "site"}
+
+
 def test_slow_sibling_does_not_block_local_decision_and_unrelated_receipt_merges(tmp_path):
     w = start(tmp_path)
     select(w, read("slow"), read("check"), read("count", "count", depends=["check"]))

@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)记录 H2 首次接续取消和两处提前唤醒。`feat/work-objectives` 核验同目标、同输入、独立慢分支和已准入确认点接续。工作树 .worktrees/agent-turns。下一步在本机重建后重新选择日期并核对工作身份、读取范围和结果。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #771。关联读取合并唤醒与确认接续已合入 `51a09f602`。同目标和同一原件的读取等待收齐，独立冲突可先处理。重开存储只取回获准的旧判断。 `feat/work-coverage` 位于 .worktrees/agent-turns。核验同轮生成问题、决定、依据和最终覆盖，复测真实选择、纠偏和未预设问题。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

@@ -107,8 +107,56 @@ def _awaiting_related(nodes, issues):
     return waiting
 
 
+def _questions(nodes):
+    """Derive coverage from explicit model links, without guessing the meaning of a read."""
+    questions = {k: row for k, row in nodes.items() if row["kind"] == "question" and row["status"] == "open"}
+    if not questions:
+        return {}
+    linked = {key: [] for key in questions}
+    for key, row in nodes.items():
+        if row["status"] in {"invalidated", "abandoned", "withdrawn"}:
+            continue
+        for target in row.get("targets", ()):
+            # Reads keep their own evidence when the question is replaced.
+            # Their original purpose must not transfer to the new version.
+            if (target in linked and row.get("recorded_at", 0) >= questions[target].get("recorded_at", 0)):
+                linked[target].append(key)
+    result = {}
+    for key, related in linked.items():
+        findings = [k for k in related if nodes[k]["kind"] == "finding"]
+        last = max((nodes[k].get("recorded_at", 0) for k in findings), default=0)
+        current = sorted(k for k in findings if nodes[k].get("recorded_at", 0) == last)
+        basis = {ref for k in current for ref in nodes[k]["refs"]}
+        reviewed = {nodes[k].get("request") for k in basis}
+        unreviewed = sorted(k for k in related if ("receipt" in nodes[k] or nodes[k]["status"] == "blocked")
+                            and nodes[k].get("observed_at", nodes[k].get("recorded_at", 0)) > last
+                            and nodes[k].get("same_view_as") not in basis
+                            and not (nodes[k].get("reused_from") and nodes[k]["reused_from"] in reviewed))
+        pending = sorted(k for k in related if nodes[k]["status"] in {"running", "planned"})
+        # A successful inspection establishes what the field contains.
+        # It cannot change the admission status of the underlying result.
+        sources = {nodes[k].get("source_node", k) for k in basis}
+        limits = sorted(k for k in sources | {nodes[n].get("source_node", n) for n in related}
+                        if nodes[k].get("receipt", {}).get("outline", {}).get("source_limits"))
+        status = "open"
+        if current:
+            supported = all(nodes[k]["status"] == "supported" for k in current)
+            complete = all(nodes[k]["status"] == "ok" for k in sources)
+            status = "review" if unreviewed or pending else "answered" if supported and complete else "limited"
+        result[key] = dict(status=status, findings=current, unreviewed=unreviewed, pending=pending,
+                           **({"source_limits": limits} if limits else {}))
+    return result
+
+
+def _outstanding(nodes, questions):
+    return [k for k, row in nodes.items() if row["kind"] in {"goal", "question", "commitment"}
+            and row["status"] in {"open", "suspended", "limited"}
+            and questions.get(k, {}).get("status") != "answered"]
+
+
 def delivery_limits(nodes):
     """Conservative coverage for a plain-text delivery without an explicit resolution."""
+    outstanding = set(_outstanding(nodes, _questions(nodes)))
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
@@ -116,12 +164,12 @@ def delivery_limits(nodes):
             resolved.update(item.get("parts", []))
             resolved.add(item.get("start", item["follow"]["node"]))
     return [k for k, row in nodes.items() if
-            row["kind"] in {"goal", "question", "commitment"} and row["status"] in {"open", "suspended", "limited"}
+            k in outstanding
             or row["kind"] == "finding" and row["status"] == "limited"
             or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
 
 
-def _decision_need(state, packet, trigger):
+def _decision_need(state, packet, trigger, questions):
     """Separate new evidence from a closer look at old evidence or a repaired proposal."""
     nodes = state["nodes"]
     directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
@@ -170,8 +218,12 @@ def _decision_need(state, packet, trigger):
                              judgments=[key for key in previous["judgments"] if key in current_versions])
             if current and nodes[current].get("recorded_at", 0) <= previous["through"]:
                 current = None
+    source_limits = {key: packet["index"][key]["outline"]["source_limits"]
+                     for key in packet["eligible_refs"] if packet["index"][key].get("outline", {}).get("source_limits")}
     return {
         "trigger": trigger, "current_decision": current,
+        **({"source_limits": source_limits} if source_limits else {}),
+        **({"questions": questions} if questions else {}),
         "seen_before": seen_before,
         "last_selection": selection,
         "can_advance": can_advance,
@@ -294,8 +346,7 @@ def _answer(nodes, answer):
     require(outcome in ("complete", "limited", "needs_input"), "Invalid outcome")
     basis = refs(answer.get("refs", []), nodes, MAX_NODES)
     require(all(nodes[k]["status"] in CITABLE and "receipt" in nodes[k] for k in basis), "Unverified citation")
-    outstanding = {k for k, r in nodes.items() if r["kind"] in {"goal", "question", "commitment"}
-                   and r["status"] in {"open", "suspended", "limited"}}
+    outstanding = set(_outstanding(nodes, _questions(nodes)))
     limits = refs(answer.get("limits", []), nodes, MAX_NODES)
     require(not outstanding or outcome != "complete" and outstanding <= set(limits), "Unreported open work")
     require(not any(r["status"] == "running" for r in nodes.values()), "Pending requests")
@@ -306,13 +357,14 @@ def _answer(nodes, answer):
 
 def _annotate(nodes, records, claim, state, access, external):
     """Admit optional business judgments without allowing any additional operation."""
-    require(isinstance(records, list) and 0 < len(records) <= 5
+    require(isinstance(records, list) and 0 < len(records) <= 13
             and len(nodes) + len(records) + len(external) <= MAX_NODES, "Invalid record")
     reserved = {c["id"] for c in external}
     for item in records:
-        require(isinstance(item, dict) and item.get("kind") in ("decision", "finding")
-                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version"}
+        require(isinstance(item, dict) and item.get("kind") in ("decision", "finding", "question")
+                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets"}
                 and item.get("version") == 0 and identifier(item.get("id")) not in reserved
+                and (item["kind"] != "question" or item.get("status") == "open")
                 and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
         for field in ("refs", "diagnostics"):
             for key in refs(item.get(field, []), claim["inputs"]):
@@ -498,12 +550,16 @@ class Work:
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"], working=state.get("working", ()))
-        reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics") if field in row}
+        questions = _questions(nodes)
+        for key, coverage in questions.items():
+            packet["objects"][key]["coverage"] = coverage["status"]
+        packet["open"] = _outstanding(nodes, questions)
+        reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics", "targets") if field in row}
                     for k, row in nodes.items() if row["kind"] == "finding" and row["status"] != "invalidated"}
         for key in reported:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
-        packet["decision_need"] = _decision_need(state, packet, route["reason"])
+        packet["decision_need"] = _decision_need(state, packet, route["reason"], questions)
         candidates = self._independent(state, access)
         if candidates:
             packet["prior_scope"] = {**state["correction"], "candidates": {
@@ -586,7 +642,7 @@ class Work:
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "rejected", request=request)
 
-    def decide(self, request, proposal, *, external=(), records=None):
+    def decide(self, request, proposal, *, external=(), records=None, build_answer=None):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
         claim = self._claimed(state, request)
@@ -595,6 +651,8 @@ class Work:
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait", "history", "recheck"}
                 and ("wait" not in proposal or type(proposal["wait"]) is bool),
                 "Invalid decision fields")
+        if build_answer is not None:
+            require(callable(build_answer) and not proposal and not external, "Only a final answer is allowed")
         if "history" in proposal:
             record = proposal["history"]
             require(set(proposal) == {"history"} and not external and isinstance(record, dict)
@@ -616,14 +674,18 @@ class Work:
             # malformed optional record must not cause a new model request,
             # alter a valid call, or repair a rejected plan.
             try:
-                require(external or any("tool" in c for c in changes), "Missing action")
+                if build_answer is not None:
+                    require(isinstance(records, list) and all(isinstance(c, dict) and c.get("kind") == "finding"
+                            for c in records), "Only findings may accompany final delivery")
+                else:
+                    require(external or any("tool" in c for c in changes), "Missing action")
                 nodes = _annotate(nodes, records, claim, state, access, external)
                 changes = [*changes, *records]
                 note["judgments"] = [c["id"] for c in records]
             except InvalidPlan:
                 note["record_omitted"] = True
         directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]
-        targets = directions if len(directions) == 1 else []
+        targets = nodes[directions[0]].get("targets", directions) if len(directions) == 1 else []
         for edit in changes:
             require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
                     "Review rechecked observations before editing or citing them")
@@ -673,9 +735,12 @@ class Work:
                                         seen=seen, versions=versions)
         if selection:
             updates["recent"] = [*state["recent"], *selection]
-        if "answer" in proposal:
+        if "answer" in proposal or build_answer is not None:
             require(not state["recent"] and not external, "Recheck new observations before answering")
-            updates.update(result=_answer(nodes, proposal["answer"]), status="done")
+            # Only the host can supply this callback. Optional final findings
+            # and the normalized delivery share a single revision check.
+            answer = build_answer(deepcopy(nodes)) if build_answer is not None else proposal["answer"]
+            updates.update(result=_answer(nodes, answer), status="done")
         elif "focus" in proposal and not changes and not external:
             require(focus and focus != state["focus"], "Already in focus")
             updates.update(wake="inspect")
@@ -719,7 +784,7 @@ class Work:
                 row.update(status=existing["status"], request=existing["request"], fingerprint=signature,
                            reused_from=existing["request"])
                 if "receipt" in existing:
-                    row["receipt"] = existing["receipt"]
+                    row.update(receipt=existing["receipt"], observed_at=state["seq"] + 1)
                     if "region" in existing:
                         root = existing["source_node"]
                         row.update(region=existing["region"], source_node=root,
@@ -774,7 +839,7 @@ class Work:
             nodes = {**nodes, key: dict(kind="external", status="running", version=1, revision=state["revision"],
                      request=text(request, 256), tool=name, member_of=member["parent"], fingerprint=fingerprint,
                      scope=state["scope"], depends=[], refs=[], author="host", text=name,
-                     targets=parent.get("targets", []), recorded_at=state["seq"] + 1)}
+                     targets=parent.get("targets", []), recorded_at=parent.get("recorded_at", state["seq"] + 1))}
         expected = "unknown" if reconcile else "running"
         keys = [k for k, row in nodes.items() if row["status"] == expected and row["request"] == request]
         if state["status"] != "active" or not keys:
@@ -786,6 +851,7 @@ class Work:
                 nodes = {**nodes, key: dict(nodes[key], status="running")}
             nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields,
                           grants=access.grants, outline=outline, region=region)
+            nodes[key]["observed_at"] = state["seq"] + 1
             if status != "unknown":
                 unresolved.pop(nodes[key]["fingerprint"], None)
         added = [_advance(nodes, key, access) for key in keys]
