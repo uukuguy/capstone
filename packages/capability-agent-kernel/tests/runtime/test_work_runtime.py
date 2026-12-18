@@ -473,3 +473,64 @@ def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     packet = open_work(tmp_path).claim()["view"]
     assert packet["index"]["member"]["member_of"] == "outer"
     assert packet["observations"]["member"]["ref"] == "source"
+
+
+def test_finding_preserves_provenance_and_reopens_on_correction(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"), read("window", "count"))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["source"], summary="admitted name")
+    observe(w, calls["window"], status="gap", summary="not covered")
+    claim = w.claim()
+    good = dict(id="name", kind="finding", version=0, status="supported", text="The codes match.", refs=["source"])
+    missing = dict(good, id="missing", text="No report for requested period.", refs=["window"])
+    with pytest.raises(InvalidPlan, match="Unverified"):
+        w.decide(claim["request"], {"changes": [good, missing]})
+    w.decide(claim["request"], {"changes": [good, dict(missing, status="limited"),
+                                           read("more", "count", arguments={"q": "more"})]})
+    observe(w, w.dispatch()[0])
+    reloaded = open_work(tmp_path)
+    packet = reloaded.claim()["view"]
+    assert packet["findings"]["name"]["refs"] == ["source"]
+    assert "source" not in packet["observations"] and "source" in packet["eligible_refs"]
+    assert packet["observations"]["window"]["summary"] == "not covered"
+    assert packet["decision_need"]["new"] == ["more"]
+    assert "window" in packet["decision_need"]["counterevidence"]
+    reloaded.instruct("update", "Use D2", scope={"day": "D2"}, expected=1, carry=["name", "missing"])
+    latest = reloaded.claim()["view"]
+    assert list(latest["findings"]) == ["name"]
+    assert not latest["decision_need"]["coverage_limits"]
+    assert "window" not in latest["eligible_refs"]
+    assert "not covered" not in str(latest)
+
+
+def test_refresh_flag_cannot_bypass_the_granted_contract(tmp_path):
+    from capability_agent.runtime.work_graph import BoundAction
+
+    grant = replace(GRANTS["lookup"], follow=lambda ref, pointer: BoundAction({"q": 42}, fresh=True))
+    w = open_work(tmp_path, replace(ACCESS, grants={"lookup": grant}))
+    w.instruct("task", "Read the next entry", scope={}, expected=0)
+    select(w, read("source"), dict(id="consume", tool="lookup", version=0,
+                                   follow={"node": "source", "pointer": "/next"}))
+    observe(w, w.dispatch()[0])
+    assert not w.dispatch()
+    assert w.claim()["view"]["limits"]["consume"]["status"] == "blocked"
+
+
+def test_cold_continuation_rechecks_declared_action_before_next_dispatch(tmp_path):
+    from capability_agent.runtime.work_graph import BoundAction
+
+    actions = {"q": "second"}
+    grant = replace(GRANTS["lookup"], follow=lambda ref, pointer: BoundAction(actions, repeatable=True))
+    access = replace(ACCESS, grants={"lookup": grant})
+    w = open_work(tmp_path, access)
+    w.instruct("task", "Read each page", scope={}, expected=0)
+    select(w, read("a", repeat={"pointer": "/next", "max_steps": 3}))
+    observe(w, w.dispatch()[0])
+    assert w.next()["action"] == "execute"
+    actions["q"] = "unexpected"
+    reloaded = open_work(tmp_path, access)
+    assert reloaded.dispatch() == []
+    packet = reloaded.claim()["view"]
+    assert packet["limits"]["a"]["status"] == "blocked"
+    assert len(packet["eligible_refs"]) == 1 and reloaded.snapshot()["read_count"] == 1

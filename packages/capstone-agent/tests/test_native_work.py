@@ -623,3 +623,282 @@ def test_work_node_alias_must_be_current_and_must_not_mix_identifiers(tmp_path):
     packet = work_view(requests[1])
     assert not packet["eligible_refs"]
     assert "Select exactly one current" in json.dumps(packet["limits"])
+
+
+def test_decision_follows_issued_action_only_with_selected_contract(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        if arguments["key"] == "initial":
+            return {"structuredContent": {"status": "partial", "data": {},
+                "provenance": {"next_actions": [{"tool": READ, "arguments": {"key": "from-source"}}]}}}
+        return {"structuredContent": {"status": "ok", "next": "resolved"}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "start", "tool": READ, "arguments": {"key": "initial"}},
+            {"id": "selected", "tool": READ, "follow": {"node": "start", "pointer": "/provenance/next_actions/0"}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert calls == ["initial", "from-source"]
+    assert state["nodes"]["selected"]["depends"] == ["start"]
+    assert "resolved" in json.dumps(work_view(requests[-1])["observations"])
+
+
+@pytest.mark.parametrize("case", ["missing", "terminal", "row", "tool", "handle", "negative", "schema", "tampered"])
+def test_arbitrary_payloads_never_authorize_continuations(tmp_path, case):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        action = {"tool": READ, "arguments": {"key": "next"}}
+        source = {"status": "ok", "data": {"next_action": action, "row": action}}
+        if case == "missing":
+            source["data"].pop("next_action")
+        if case == "terminal":
+            source["data"]["state"] = "succeeded"
+        if case == "tool":
+            action["tool"] = "unpublished"
+        if case == "handle":
+            action["arguments"]["job_ref"] = "unissued"
+        if case == "negative":
+            action["not_before_seconds"] = -1
+        if case == "schema":
+            action["arguments"]["key"] = False
+        return {"structuredContent": source}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    pointer = "/data/row" if case == "row" else "/data/next_action"
+    next_step = {"id": "next", "tool": READ, "follow": {"node": "first", "pointer": pointer}}
+    if case == "tampered":
+        next_step["arguments"] = {"key": "changed"}
+    plan = [{"id": "first", "tool": READ, "arguments": {"key": "initial"}}, next_step]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    if case == "tampered":
+        assert not calls and work_view(requests[-1])["reason"] == "repair"
+    else:
+        assert calls == ["initial"] and state["nodes"]["next"]["status"] == "blocked"
+
+
+@pytest.mark.parametrize("thin", [True, False])
+def test_one_question_inspects_two_sources_and_keeps_the_limit_at_delivery(tmp_path, thin):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        k = arguments["key"]
+        calls.append(k)
+        return {"structuredContent": {"status": "ok" if k != "window" else "partial",
+                                      "data": {"rows": [{"code": k, "description": "private-extra"}],
+                                               "label": "source-" + k}}}
+
+    cfg = config()
+    cfg["thinInitialContext"] = thin
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    if thin:
+        cfg["dataGateway"]["onDemandTools"] = True
+        cfg["dataGateway"]["catalog"]["entry_tools"] = [READ]
+        cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    first = select("agent_work", {"changes": [
+        {"id": k, "tool": READ, "arguments": {"key": k}} for k in ("code", "window")]})
+    inspect = select("agent_work", {"decision": "Are both sources for the same series?",
+        "findings": [{"text": "Coverage remains unresolved.", "refs": ["window"]}],
+        "inspect": [{"node": "code", "pointer": "/data/rows", "fields": ["code"]},
+                    {"node": "window", "pointers": ["/data/label", "/data/rows/0/code"]}]}, "inspect")
+    review = select("agent_work", {"decision": "Can a third source supply the missing series?",
+        "findings": [{"text": "The identifier is code.", "refs": ["code"]}],
+        "changes": [{"id": "alternate", "tool": READ, "arguments": {"key": "alternate"}}]}, "review")
+    requests, events, state = run_sdk(tmp_path, cfg, [first, inspect, review, DONE], gateway)
+    assert sorted(calls) == ["alternate", "code", "window"]
+    assert state["read_count"] == 5 and len(requests) == 4
+    packet = work_view(requests[2])
+    inspected = [packet["observations"][k] for k in packet["decision_need"]["new"]]
+    assert sorted(o["depends"] for o in inspected) == [["code"], ["window"]]
+    assert all(o["tool"] == "agent_observation_read" for o in inspected)
+    assert next(o for o in inspected if o["depends"] == ["code"])["summary"]["value"] == [{"code": "code"}]
+    assert "source-window" in json.dumps(inspected) and "private-extra" not in json.dumps(inspected)
+    assert [e["toolName"] for e in events if e["type"] == "tool_execution_start"].count("agent_observation_read") == 2
+    final = work_view(requests[-1])
+    assert "window" in final["decision_need"]["counterevidence"] and "window" in final["observations"]
+    assert "code" not in final["observations"] and "code" in final["eligible_refs"]
+    assert {row["status"] for row in final["findings"].values()} == {"limited", "supported"}
+    assert state["result"]["outcome"] == "limited"
+    assert set(state["result"]["references"]) == {"code", "window"}
+    assert set(state["result"]["limits"]) == {"window"} | {
+        k for k, row in final["findings"].items() if row["status"] == "limited"}
+
+
+def test_inspection_is_reused_and_missing_fields_do_not_become_positive_findings(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"label": "source-name"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select("agent_work", {"changes": [{"id": "series", "tool": READ, "arguments": {"key": "id"}}]})
+    proposal = {"decision": "Which labels are published?",
+                "inspect": [{"node": "series", "pointers": ["/data/label", "/data/absent"]}]}
+    requests, _, state = run_sdk(tmp_path, cfg, [first, select("agent_work", proposal, "obs"),
+                                              select("agent_work", proposal, "again"), DONE], gateway)
+    assert state["read_count"] == 2
+    final = work_view(requests[-1])
+    repeated, = final["reuse"]["originals"]
+    assert final["decision_need"]["new"] == []
+    assert state["result"]["outcome"] == "limited"
+    assert final["index"][repeated]["status"] == "partial"
+    assert final["observations"][repeated]["summary"]["missing_pointers"] == ["/data/absent"]
+
+
+def test_unknown_and_superseded_inspection_or_finding_leave_the_decision_unchanged(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "partial", "data": {"label": "source-name"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    read = {"id": "series", "tool": READ, "arguments": {"key": "id"}}
+    first = select("agent_work", {"changes": [read]})
+    invalid = [
+        {"inspect": [{"node": "series", "observation_ref": "forged"}]},
+        {"inspect": [{"node": "series", "pointer": "invalid"}]},
+        {"inspect": [{"node": "series", "limit": 0}]},
+        {"inspect": [{"node": "series", "fields": ["one", "one"]}]},
+        {"inspect": [{"node": "series", "pointer": "/data"}], "changes": [
+            {**read, "version": 1, "arguments": {"key": "replaced"}}]},
+        {"findings": [{"text": "Coverage established", "refs": ["series"], "status": "supported"}]},
+        {"findings": [{"text": "Unknown source", "refs": ["unseen"]}]},
+    ]
+    attempts = [select("agent_work", {"decision": "Check identity", **item}, f"test{i}")
+                for i, item in enumerate(invalid)]
+    requests, _, state = run_sdk(tmp_path, cfg, [first, *attempts, DONE], gateway)
+    assert all(work_view(r)["reason"] == "repair" for r in requests[2:])
+    assert list(state["nodes"]) == ["series"] and state["read_count"] == 1
+
+
+@pytest.mark.parametrize("case", ["complete", "cycle", "choice", "bound", "wait", "schema"])
+def test_host_drains_only_the_selected_unambiguous_pages_before_downstream_reads(tmp_path, case):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        page = arguments["key"]
+        calls.append(page)
+        source = {"status": "ok", "next": "consume-" + page}
+        if page in ("initial", "one", "two"):
+            target = {"initial": "one", "one": "two", "two": "three"}[page]
+            if page == "initial":
+                source["status"] = "partial"
+            if page == "two" and case == "cycle":
+                target = "one"
+            action = {"tool": READ, "arguments": {"key": target}}
+            actions = [action]
+            if page == "one":
+                if case == "choice":
+                    actions.append({"tool": READ, "arguments": {"key": "other"}})
+                if case == "wait":
+                    action["not_before_seconds"] = 50
+                if case == "schema":
+                    action["arguments"]["key"] = False
+            source["provenance"] = {"next_actions": actions}
+        return {"structuredContent": source}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    follow = {"node": "start", "pointer": "/provenance/next_actions/0",
+              "max_steps": 2 if case == "bound" else 5, "max_wait_ms": 10}
+    plan = [{"id": "start", "tool": READ, "arguments": {"key": "initial"}},
+            {"id": "pages", "tool": READ, "follow": follow},
+            {"id": "finish", "tool": READ, "bind": {"key": ["pages", "next"]}, "arguments": {}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    final = work_view(requests[-1])
+    assert state["model_count"] == 2 and state["read_count"] == len(calls)
+    if case == "complete":
+        assert calls == ["initial", "one", "two", "three", "consume-three"]
+        assert state["nodes"]["pages"]["status"] == "ok"
+        assert state["result"]["outcome"] == "complete"
+        parts = final["index"]["pages"]["continuation"]["parts"]
+        assert len(parts) == 2 and all(final["index"][k]["part_of"] == "pages" for k in parts)
+        assert all(k in final["eligible_refs"] for k in [*parts, "start", "finish", "pages"])
+    else:
+        assert calls == (["initial", "one", "two"] if case in ("bound", "cycle") else ["initial", "one"])
+        assert final["index"]["pages"]["status"] == "partial"
+        assert final["index"]["pages"]["continuation"]["stopped"]
+        assert final["limits"]["finish"]["status"] == "blocked"
+
+
+def test_follow_cannot_change_a_selected_read_or_bypass_live_contracts(tmp_path):
+    from capability_agent.runtime.work_graph import InvalidPlan
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"next_action": {
+            "tool": READ, "arguments": {"key": "issued"}}}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port
+    proposal = {"changes": [{"id": "a", "version": 0, "tool": READ, "arguments": {"key": "initial"}},
+                            {"id": "b", "version": 0, "tool": READ,
+                             "follow": {"node": "a", "pointer": "/data/next_action", "max_steps": 17}}]}
+    claim = port.work.claim()
+    with pytest.raises(InvalidPlan):
+        port.work.decide(claim["request"], proposal)
+    assert not port.work.journal.load()["nodes"]
+
+
+def test_initial_read_can_elect_pagination_and_keep_each_receipt_without_model_copy(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        page = arguments["key"]
+        calls.append(page)
+        data: dict = {"count": {"start": 15, "a": 17, "b": 19, "c": 23}[page]}
+        if page != "c":
+            data["next_action"] = {"tool": READ, "arguments": {"key": {"start": "a", "a": "b", "b": "c"}[page]}}
+        return {"structuredContent": {"status": "ok", "data": data}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "register", "tool": READ, "arguments": {"key": "start"},
+             "repeat": {"pointer": "/data/next_action", "max_steps": 16}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert calls == ["start", "a", "b", "c"] and state["model_count"] == 2
+    final = work_view(requests[-1])
+    seq = final["index"]["register"]["continuation"]["parts"] + ["register"]
+    assert [final["observations"][k]["summary"]["result"]["data"]["count"] for k in seq] == [15, 17, 19, 23]
+    assert len({state["nodes"][k]["request"] for k in seq}) == 4
+
+
+def test_elected_poll_waits_for_live_receipts_while_an_independent_branch_completes(tmp_path):
+    calls = []
+    poll = "data_gateway_progress"
+
+    async def upstream(name, arguments, catalog):
+        calls.append((name, arguments, time.monotonic()))
+        job = "job-78"
+        if arguments.get("key") == "separate":
+            return {"structuredContent": {"status": "ok", "data": {"independent": True}}}
+        finished = sum(1 for t, _, _ in calls if t == poll) == 2
+        data = {"job_ref": job, "state": "succeeded" if finished else "running",
+                "next_action": {"tool": poll, "arguments": {"job_ref": job}}}
+        return {"structuredContent": {"status": "ok", "data": data}}
+
+    cfg = config()
+    client = SimpleNamespace(call=upstream)
+    gateway_config(cfg, client)
+    catalog = cfg["dataGateway"]["catalog"]
+    catalog["tools"][poll] = {"description": "Read current job status.",
+                              "inputSchema": {"type": "object", "required": ["job_ref"],
+                                  "properties": {"job_ref": {"type": "string"}}, "additionalProperties": False},
+                              "annotations": catalog["tools"][READ]["annotations"]}
+    catalog["tool_hashes"][poll] = "c" * 64
+    cfg["applicationPolicy"]["allowed_tools"].append(poll)
+    gateway = DataGatewayAccess(client, catalog)
+    gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {READ, poll})
+    plan = [{"id": "first", "tool": READ, "arguments": {"key": "selected"}},
+            {"id": "waiter", "tool": poll, "follow": {
+                "node": "first", "pointer": "/data/next_action", "max_steps": 4}},
+            {"id": "side", "tool": READ, "arguments": {"key": "separate"}, "depends": ["first"]}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert [c[0] for c in calls] == [READ, READ, poll, poll]
+    assert all(c[1] == {"job_ref": "job-78"} for c in calls[2:])
+    assert calls[2][2] - calls[0][2] >= 1.45 and calls[3][2] - calls[2][2] >= 1.45
+    assert state["model_count"] == 2 and state["read_count"] == 4
+    assert work_view(requests[-1])["observations"]["waiter"]["summary"]["result"]["data"]["state"] == "succeeded"

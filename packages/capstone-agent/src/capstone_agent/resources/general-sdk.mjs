@@ -599,10 +599,12 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     for(const leaf of createDataGatewayTools(config)){
       if(applicationToolAdmission(config,leaf.name).accepted)reads.set(leaf.name,wrap(leaf));
     }
-    config.invokeWorkRead=async(name,id,args,signal)=>{
+    if(observationReader&&config.dataGateway)reads.set(observationReader.name,wrap(observationReader));
+    config.invokeWorkRead=async(name,id,args,signal,fresh)=>{
       const read=reads.get(name);
       if(!read)throw Error('Read is unavailable in this work');
-      return read.execute(id,args,signal);
+      return read.execute(id,args,signal,undefined,fresh?
+        {[gatewayInvocationOptions]:{refresh_reason:'Continue an issued live operation'}}:undefined);
     };
     config.prepareWorkReads=async(names,signal)=>{
       const selected=names.filter(name=>reads.has(name)&&Object.hasOwn(config.dataGateway?.catalog.tools??{},name));
@@ -613,7 +615,8 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
         config.runtimeLimits.history_batch_read_bytes).tool;
       customTools.push(wrap({...history,description:'Read the admitted history index or selected records by index.'}));
     }
-    customTools.push(guardToolExecution(workTool(),async()=>applicationToolAdmission(config,workToolName)));
+    customTools.push(guardToolExecution(workTool(config.dataGateway?observationReader:undefined),
+      async()=>applicationToolAdmission(config,workToolName)));
   }
   for(const [name,label,description,load] of [
     ['agent_capacity_guide','Read runtime capacity guide',
@@ -1824,7 +1827,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
       [...discoveryToolNames,...domainNames,...gatewayNames,
         ...(config.workRuntime?[workToolName]:['bash','write','agent_tools_execute']),
-        'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read',
+        'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide',
+        ...(config.workRuntime&&config.dataGateway&&!config.selectedGatewayObservations?.length?[]:['agent_observation_read']),
         'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
       ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
