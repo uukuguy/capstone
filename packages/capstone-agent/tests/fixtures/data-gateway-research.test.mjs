@@ -24,7 +24,14 @@ test('only the latest ledger-backed gap reduces tools and leaves recovery intact
  for(const last of [user,{...msg,isError:true},{...msg,toolName:'other'}])
    assert.equal(projectGatewayTurn({...context,messages:[user,msg,{role:'assistant'},last]},ledger).tools.length,3);
  assert.equal(gatewayDigest({status:'failed',data:{metrics:[]}},'x',{}),undefined);
- assert.equal(gatewayDigest({status:'ok',data:{metrics:[{query_options:['x'.repeat(6500)]}]}},'x',{}),undefined);
+ const index=gatewayDigest({status:'ok',data:{metrics:[{measurement_id:'m',query_options:['x'.repeat(8500)]}]}},'x',{});
+ assert.deepEqual(index.metrics,[{measurement_id:'m',name:undefined,options:1}]);
+ const history=createGatewayUseLedger();
+ history.record(msg.toolName,'one',{ok:true,reference:{call_id:'one',tool:msg.toolName}});
+ const step={role:'assistant'};
+ const past=projectGatewayTurn({...context,messages:[msg,step,step]},history);
+ assert.ok(JSON.parse(past.messages[0].content[0].text).history_preview_compacted);
+ assert.equal(projectGatewayTurn(context,history).messages[1],msg);
 });
 import assert from 'node:assert/strict';
 import {createDataGatewayTools,validateGatewayBatch} from '../../src/capstone_agent/resources/general-data-gateway.mjs';

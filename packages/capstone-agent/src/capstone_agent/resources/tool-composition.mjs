@@ -618,11 +618,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         const saved=savedToolObservation(bounded);
         if(saved){
           const observation={...saved,ok:result.isError!==true,observedAt:Date.now(),receipt:result.details??{}};
+          observation.hasPartitionGap=completedCalls.some(c=>c.decision?.partition_gap_ref);
           if(observation.ok&&Array.isArray(input.calls)&&input.calls.length<=12&&
               input.calls.every((_,i)=>leafDigests.has(i))){
             observation.digest={preview_truncated:true,observation_ref:callId,
               result:input.calls.map(({id},index)=>({id,index,...leafDigests.get(index)}))};
-            observation.hasPartitionGap=completedCalls.some(c=>c.decision?.partition_gap_ref);
           }
           useLedger?.record('agent_tools_execute',callId,observation);
           if(scope?.task_id)useLedger?.record('agent_tools_execute','native-observation:'+scope.task_id+':'+createHash('sha256').update(callId).digest('hex'),observation);

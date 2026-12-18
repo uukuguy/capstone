@@ -2676,3 +2676,6 @@ check passed. No CI, integration or remote deployment performed.
 - 10:05 User approved the gateway regression handoff. Saved the next actions and unresolved CI diagnostics.
 - 14:06 Fetched dev through process-local Clash 7897. Confirmed 9/13/14 main requests and 54150/61359/77776 final input tokens.
 - 14:06 Added task-scoped receipt projection, exact array matching and zero-grant helpers. Node passed 112 checks. Restored contract wording. Pytest passed 103.
+- 14:07 [9fb140cdb] PR #741 merged [08c9caf49]. Verified identical trees and closed perf/agent-turns.
+- 14:09 Docker Hub token request timed out directly. Process-local Clash 7897 restored the pinned build.
+- 14:14 [08c9caf49] Local rebuild passed. First run took 165.73s, 28 turns, no explicit partition receipt. Stopped further baseline submissions.
