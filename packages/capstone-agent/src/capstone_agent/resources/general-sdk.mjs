@@ -407,6 +407,14 @@ export function createApplicationToolDiscovery(config) {
     contractHashes:{...gateway?.catalog.tool_hashes,...domain?.catalog.tool_hashes},admittedNames,cwd:config.toolResultCwd,useLedger:gatewayUseLedger(config)});
 }
 
+export function projectMainToolView(context,config){
+  const view=config.thinToolView?config.thinToolView.project(context):context;
+  // The ordinary adaptive loop also uses the enterprise graph schema.
+  // Thin context is selected by the host for that loop, never by graph ID.
+  return config.thinInitialContext===true&&config.dataGateway&&config.researchRuntime?.deepResearch!==true
+    ?projectGatewayTurn(view,gatewayUseLedger(config)):view;
+}
+
 export function projectGatewayTurn(context,ledger){
   const tools=context.tools??[];
   if(!tools.some(t=>t.name==='agent_observation_read')||!Array.isArray(context.messages))return context;
@@ -1978,8 +1986,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin?(context=>{
       const projected=guideProjection?.project(context)??context;
-      const view=config.thinToolView?config.thinToolView.project(projected):projected;
-      return thin&&config.dataGateway&&!graphResearch?projectGatewayTurn(view,gatewayUseLedger(config)):view;
+      return projectMainToolView(projected,config);
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
