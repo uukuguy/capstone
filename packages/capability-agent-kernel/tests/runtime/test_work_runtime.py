@@ -433,3 +433,17 @@ def test_outline_is_neither_a_bound_output_nor_a_repeatable_mutation(tmp_path):
     with pytest.raises(InvalidPlan, match="Receipt identity"):
         record("other")
     assert not w.journal.load()["nodes"]["one"]["receipt"]["fields"]
+
+
+def test_reused_requests_identify_original_receipt_without_reissuing_work(tmp_path):
+    w = start(tmp_path)
+    select(w, read("initial"))
+    original, = w.dispatch()
+    observe(w, original)
+    select(w, read("copy", arguments={"q": "initial"}))
+    assert w.dispatch() == []
+    packet = open_work(tmp_path).claim()["view"]
+    assert packet["reuse"]["originals"] == {"copy": original["request"]}
+    assert packet["index"]["copy"]["reused_from"] == original["request"]
+    assert packet["observations"]["copy"]["ref"] == "ref-" + original["request"]
+    assert w.snapshot()["read_count"] == 1

@@ -2735,3 +2735,5 @@ check passed. No CI, integration or remote deployment performed.
 - 0c40e2a12 fences outstanding decisions. PR #758 exposed two workflow prefix checks. Preserving condition order passed 314 governance tests.
 - e55f24263 merged via #758 as ba8519921. Live graph passed three widths. Docker Hub timed out directly. Clash returned 200.
 - ba8519921 failed the first aligned trial. Restored observation navigation. Kernel 44, Python 634, Node 146 passed. Pyright passed.
+- 5600cbbd2 keeps verified read paths after folding. Decisions can retrieve saved fields without another source call.
+- Verified the decision catalog with progressive grants. Kernel 45, Python 638, Node 146 passed. Pyright and graph checks passed.

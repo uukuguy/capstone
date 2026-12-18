@@ -144,7 +144,7 @@ def _read(item, nodes, grants, scope):
     require(not item.keys() - {"id", "version", "tool", "arguments", "bind", "depends", "after",
                                "scope", "when", "purpose", "targets"}, "Unexpected action field")
     tool, args, bindings = item.get("tool"), item.get("arguments"), item.get("bind", {})
-    require(isinstance(tool, str) and tool in grants, "Read not granted")
+    require(isinstance(tool, str) and tool in grants, f"Read not granted for {item['id']}. Check the active read catalog.")
     grant = grants[tool]
     require(isinstance(args, dict) and isinstance(bindings, dict) and len(bindings) <= 16
             and not args.keys() & bindings.keys() and len(encode(args)) <= 65536, "Invalid arguments")
@@ -158,7 +158,8 @@ def _read(item, nodes, grants, scope):
                 and all(isinstance(k, str) for k in source) and source[0] in nodes, "Invalid binding")
         required.add(source[0])
     require(len(required) <= 32, "Too many prerequisites")
-    require(bindings or grant.validate(deepcopy(args)) is True, "Invalid read arguments")
+    require(bindings or grant.validate(deepcopy(args)) is True,
+            f"Invalid read arguments for {item['id']}. Check the published schema. No changes were applied.")
     dimensions = set(scope if grant.scope is None else grant.scope) | set(refs(item.get("scope", []), scope))
     require(dimensions <= scope.keys(), "Missing scope")
     return dict(kind="read", tool=tool, contract=grant.version, arguments=args, bind=bindings,
@@ -368,6 +369,8 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
             eligible.append(key)
             receipt = row["receipt"]
             index[key]["tool"] = row["tool"]
+            if row.get("reused_from"):
+                index[key]["reused_from"] = row["reused_from"]
             if "outline" in receipt:
                 index[key]["outline"] = deepcopy(receipt["outline"])
             elif row["text"] != row["tool"]:

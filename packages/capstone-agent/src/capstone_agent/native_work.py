@@ -262,9 +262,20 @@ class NativeWork:
         require(set(payload) == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
-        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history"}
+        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
+                                                                      "decision", "basis"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         require(not proposal or not calls, "Use agent_work as a single decision")
+        proposal = dict(proposal)
+        if "changes" in proposal or "decision" in proposal or "basis" in proposal:
+            changes = proposal.get("changes", [])
+            require(isinstance(changes, list) and all(isinstance(item, dict) for item in changes), "Invalid changes")
+            changes = [{"version": 0, **item} for item in changes]
+            if "decision" in proposal or "basis" in proposal:
+                require("decision" in proposal, "Link basis to a decision")
+                changes.append(dict(id="d_" + payload["request"][6:18], kind="decision", version=0, status="selected",
+                                    text=text(proposal.pop("decision")), refs=proposal.pop("basis", [])))
+            proposal["changes"] = changes
         external = []
         for call in calls:
             require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")

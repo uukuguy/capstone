@@ -207,6 +207,10 @@ class Work:
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"])
+        if state["recent"] and all(nodes[key].get("reused_from") for key in state["recent"]):
+            packet["reuse"] = {"originals": {k: nodes[k]["reused_from"] for k in state["recent"]},
+                               "notice": "All reads reused existing observations. No new data was obtained. "
+                                         "Read a saved field, revise the question or answer with the known limitations."}
         if state.get("predecessor"):
             if historical is not None and digest(historical) == state["predecessor"]["digest"]:
                 packet["historical_work"] = historical
@@ -345,10 +349,12 @@ class Work:
                 continue
             signature = digest([row["tool"], row["contract"], row["scope"], args,
                                 access.run, access.source, access.authorization])
-            existing = next((r for r in nodes.values() if r.get("fingerprint") == signature and
+            original = next((k for k, r in nodes.items() if r.get("fingerprint") == signature and
                              r["status"] in CITABLE | {"running"} and r["kind"] == "read"), None)
-            if existing and access.grants[row["tool"]].reusable:
-                row.update(status=existing["status"], request=existing["request"], fingerprint=signature)
+            if original and access.grants[row["tool"]].reusable:
+                existing = nodes[original]
+                row.update(status=existing["status"], request=existing["request"], fingerprint=signature,
+                           reused_from=existing["request"])
                 if "receipt" in existing:
                     row["receipt"] = existing["receipt"]
                     recent.append(key)
