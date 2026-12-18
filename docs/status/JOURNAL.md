@@ -2795,3 +2795,6 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: G12 replay found an inspected candidate missing from all decisions. G13 verified optional cross-operation polling and strict delivery.
 - 2026-12-19: cdd78d334 merged through #777 as 3ebcf5354. Preserve issued job ownership and exact current delivery across operations.
 - 2026-12-19: Replay now presents requested fields through synthesis. Track deferred bodies without treating locators as evidence or decisions.
+- 2026-12-19: 78627b851 merged through #778 as ee51df913. Keep requested material available through synthesis and record deferred results.
+- 2026-12-19: G15 checked sibling receipts locally. Preserve source limits and original rows. Test rejected delivery identifiers separately.
+- 2026-12-19: #775 CI attempt 3 lacked a runner. Later scoped checks passed for #776, #777 and #778.

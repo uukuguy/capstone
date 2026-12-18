@@ -89,6 +89,9 @@ class Grant:
     # A direct read may already have fulfilled an offered transfer. This
     # lookup only identifies a receipt, never imports its values or scope.
     issued: Callable[[dict[str, Any]], str | None] | None = field(default=None, repr=False)
+    # An optional local projection of sibling receipts. No new calls,
+    # transferable values, grants or independently citable nodes.
+    relate: Callable[[tuple[str, ...]], dict | None] | None = field(default=None, repr=False)
 
 
 STATES = {
