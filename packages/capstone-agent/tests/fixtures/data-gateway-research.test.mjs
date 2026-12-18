@@ -1,7 +1,7 @@
 import test,{after} from 'node:test';
-import {projectGatewayTurn} from '../../src/capstone_agent/resources/general-sdk.mjs';
+import {projectGatewayTurn,projectMainToolView} from '../../src/capstone_agent/resources/general-sdk.mjs';
 import {gatewayDigest} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
-import {createGatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
+import {createGatewayUseLedger,gatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
 
 test('only the latest ledger-backed gap reduces tools and leaves recovery intact',()=>{
  const ledger=createGatewayUseLedger();
@@ -16,6 +16,12 @@ test('only the latest ledger-backed gap reduces tools and leaves recovery intact
    gaps:[{reason:'missing_annual_partition'}]},'one',decision);
  ledger.record(msg.toolName,'one',{ok:true,digest,decision});
  const view=projectGatewayTurn(context,ledger);
+ const adaptive={thinInitialContext:true,dataGateway:{},researchChannelPath:'task',
+   researchRuntime:{enabled:true,graphSchema:'capstone-enterprise-graph/2',deepResearch:false,adaptiveAgentLoop:true}};
+ gatewayUseLedger(adaptive).record(msg.toolName,'one',{ok:true,digest,decision});
+ assert.deepEqual(projectMainToolView(context,adaptive),view);
+ adaptive.researchRuntime.deepResearch=true;
+ assert.equal(projectMainToolView(context,adaptive),context);
  assert.equal(view.tools.length,2);
  assert.equal(view.messages[0],user);
  assert.equal(JSON.parse(view.messages[1].content[0].text).scan_complete,false);
