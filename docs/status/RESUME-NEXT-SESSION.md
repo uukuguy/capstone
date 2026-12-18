@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #785。局部推理期间的独立执行已合入 `0d73b43c3`。真实 SDK 和同步屏障验证已选依赖链与条件补救。改令、凭据变化、预算和权限均受控。 `feat/work-recovery-guard` 位于 .worktrees/agent-turns。用中断及晚到回执验证定点阻止同一未决操作，保持独立工作可用。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #786。更正与交接中的未决操作核对已合入 `417ad606b`。核对发送资格、未决工具和迟到回执，通过内核、正式执行器与重放检查。 `fix/work-decision-readiness` 位于 .worktrees/agent-turns。改变回执顺序和暂停位置，复查就绪、改计划、重启和独立执行。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
