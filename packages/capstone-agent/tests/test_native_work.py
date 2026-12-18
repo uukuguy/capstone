@@ -2413,3 +2413,63 @@ def test_reader_alias_is_not_an_independent_observation(tmp_path):
     assert final["reason"] == "reconsider"
     assert len(final["decision_need"]["seen_before"]) == 1
     assert not final["decision_need"]["new"]
+
+
+@pytest.mark.parametrize("count", [4, 16])
+def test_delivery_preserves_named_judgments_without_a_repair_turn(tmp_path, count):
+    questions = [{"id": f"q{i}", "text": f"Which item {i}?"} for i in range(4)]
+    rows = [{"id": f"result-{i}", "text": f"Item {i} is listed.", "status": "supported",
+             "answers": [f"q{i % 4}"], "refs": ["t1_0"]} for i in range(count)]
+    final = {"deliver": "Ready.", "questions": questions, "findings": rows}
+    requests, events, state = run_sdk(tmp_path, config(), [
+        select("read", {"path": "input.txt"}, "source"), select("agent_work", final, "deliver")])
+    assert len(requests) == 2 and state["result"]["outcome"] == "complete"
+    assert state["result"]["references"] == {"t1_0": "source"}
+    assert not any(e.get("isError") for e in events if e["type"] == "tool_execution_end")
+    for row in rows:
+        saved = state["nodes"][row["id"]]
+        assert saved["kind"] == "finding" and saved["targets"] == row["answers"]
+        assert saved["refs"] == ["t1_0"] and saved["version"] == 1
+
+
+@pytest.mark.parametrize("problem", ["same", "source", "receipt", "question", "missing", "unknown", "invalid_id",
+                                     "unassessed", "text_id"])
+def test_invalid_delivery_cannot_drop_judgments_or_publish_a_rejected_draft(tmp_path, problem):
+    rows = [{"id": "f1", "text": "Private assessment X914", "refs": ["t1_0"], "answers": ["q"]},
+            {"id": "f2", "text": "Private assessment Y752", "refs": ["t1_0"], "answers": ["q"]}]
+    final = {"deliver": "Private draft W488", "basis": ["t1_0"],
+             "questions": [{"id": "q", "text": "Is it listed?"}], "findings": rows}
+    if problem == "missing":
+        rows[1]["answers"] = ["missing_question"]
+    elif problem == "unassessed":
+        final["questions"].append({"id": "extra", "text": "Unanswered?"})
+    elif problem == "unknown":
+        rows[1]["unexpected"] = "Private field A814"
+    elif problem == "text_id":
+        rows[1]["id"] = "Private field A814"
+    else:
+        rows[1]["id"] = {"same": "f1", "source": "t1_0", "receipt": "source",
+                         "question": "q", "invalid_id": "1illegal"}[problem]
+    requests, events, state = run_sdk(tmp_path, config(), [
+        select("read", {"path": "input.txt"}, "source"), select("agent_work", final, "failed"), DONE])
+    rejected, = [e for e in events if e["type"] == "tool_execution_end" and e.get("toolName") == "agent_work"]
+    assert rejected["isError"]
+    repair = work_view(requests[2])
+    assert repair["reason"] == "repair" and repair["diagnostic"] and "t1_0" in repair["eligible_refs"]
+    assert set(state["nodes"]) == {"t1_0"} and not state["result"]["references"]
+    assert "Private" not in json.dumps([events, requests[2]["messages"]])
+    assert "Received arguments" not in json.dumps([events, repair])
+
+
+def test_delivery_cannot_change_an_existing_named_judgment(tmp_path):
+    finding = {"id": "kept", "text": "The first entry.", "refs": ["t1_0"]}
+    second = with_record(select("read", {"path": "input.txt"}, "again"), {"findings": [finding]})
+    bad = {"deliver": "Private draft", "findings": [{**finding, "text": "A changed entry."}]}
+    good = {"deliver": "Ready.", "findings": [finding]}
+    requests, _, state = run_sdk(tmp_path, config(), [
+        select("read", {"path": "input.txt"}, "source"), second, select("agent_work", bad, "bad"),
+        select("agent_work", good, "good")])
+    assert work_view(requests[2])["findings"]["kept"]["text"] == finding["text"]
+    assert work_view(requests[3])["reason"] == "repair"
+    assert state["nodes"]["kept"]["version"] == 1
+    assert state["result"]["references"] == {"t1_0": "source"} and state["result"]["outcome"] == "complete"
