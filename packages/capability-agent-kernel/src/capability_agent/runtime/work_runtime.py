@@ -466,7 +466,7 @@ class Work:
             if expired:
                 nodes = withdraw_observations(state["nodes"], expired)
                 retain = {field: [k for k in state.get(field, ()) if nodes[k]["status"] != "invalidated"]
-                          for field in ("focus", "recent", "working")}
+                          for field in ("focus", "recent", "working", "deferred")}
                 self._commit(state, dict(nodes=nodes, **retain, wake="revalidate", history=None,
                                          diagnostic="Rechecked observations changed. Review the affected work."),
                              "withdrawn", sources=expired)
@@ -483,7 +483,7 @@ class Work:
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], working=[], claim=None, result=None, wake="revalidate", history=None,
+            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], claim=None, result=None, wake="revalidate", history=None,
                            unresolved={}, diagnostic=None, correction=None, selection=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
@@ -517,7 +517,7 @@ class Work:
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[],
+                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
@@ -616,7 +616,8 @@ class Work:
         route = _route(state, capacity)
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
-        packet = view(nodes, focus=state["focus"], recent=state["recent"], working=state.get("working", ()))
+        packet = view(nodes, focus=state["focus"], recent=state["recent"],
+                      working=state.get("working", ()), deferred=state.get("deferred", ()))
         questions = _questions(nodes)
         for key, coverage in questions.items():
             packet["objects"][key]["coverage"] = coverage["status"]
@@ -627,6 +628,12 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants)
+        # Record exactly which summaries this request contains. A locator
+        # alone neither presents the result nor establishes a finding.
+        presented = [k for k, item in packet["observations"].items() if "summary" in item]
+        deferred = packet.pop("deferred")
+        if deferred:
+            packet["decision_need"]["deferred"] = deferred
         candidates = self._independent(state, access)
         if candidates:
             packet["prior_scope"] = {**state["correction"], "candidates": {
@@ -673,6 +680,7 @@ class Work:
         affected = {target for k in packet["issues"] for target in nodes[k].get("targets", [])}
         packet["affected"] = sorted(affected)
         claim = dict(request=request, revision=state["revision"], through=state["seq"],
+                     presented=presented, deferred=deferred,
                      affected=packet["affected"], recent=state["recent"],
                      candidates={k: digest(r) for k, r in candidates.items()},
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
@@ -792,19 +800,30 @@ class Work:
         # across discovery and inspection until a judgment replaces it.
         reviewed = {k for r in nodes.values() if r["kind"] == "finding" and r["status"] != "invalidated"
                     for k in r["refs"]}
+        # Renew the selected original's place, not the duplicate's. A
+        # changed node cannot inherit attention from an earlier version.
+        selected_fields = (nodes[k].get("same_view_as", k) for k in reversed(claim["recent"])
+                           if nodes[k] == state["nodes"][k])
         working = list(dict.fromkeys(
-            k for k in [*reversed(claim["recent"]), *state.get("working", ())]
+            k for k in [*selected_fields, *state.get("working", ())]
             if k not in reviewed and nodes[k]["status"] == "ok"
             and "outline" in nodes[k].get("receipt", {})
             and not nodes[k].get("same_view_as") and not nodes[k].get("reused_from")
             and not nodes[k]["receipt"]["outline"].get("reused_from")))
-        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
+        # Move the queue only when this decision commits. Failed sends,
+        # rejected proposals and a lost lease cannot consume a presentation.
+        deferred = [key for key in claim.get("deferred", ()) if nodes[key] == state["nodes"][key]]
+        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working,
+                                      deferred=deferred)
         actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
                    and nodes[c["id"]] != state["nodes"].get(c["id"])]
         actions.extend(c["id"] for c in external)
         if actions:
             judgments = [c["id"] for c in changes if c.get("kind") in ("decision", "finding", "question")]
-            seen = [key for key in claim["recent"] if nodes[key] == state["nodes"][key]]
+            presented = set(claim.get("presented", claim["recent"]))
+            seen = [key for key in dict.fromkeys([*claim["recent"], *state.get("deferred", ())])
+                    if nodes[key] == state["nodes"][key] and
+                    (nodes[key]["status"] not in CITABLE or nodes[key].get("same_view_as", key) in presented)]
             versions = {key: nodes[key]["version"] for key in (*actions, *judgments, *seen)}
             updates["selection"] = dict(revision=state["revision"], through=claim["through"],
                                         trigger=claim["reason"], actions=actions, judgments=judgments,

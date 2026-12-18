@@ -2793,3 +2793,5 @@ check passed. No CI, integration or remote deployment performed.
 - 80 Kernel, 897 application and 217 Node checks passed. 35 skipped. PRs #773 and #774 passed hosted checks.
 - a0a9ec8a6 merged through #776 as 5b9b65897. Verify selection with separate provider, source and result checks.
 - 2026-12-19: G12 replay found an inspected candidate missing from all decisions. G13 verified optional cross-operation polling and strict delivery.
+- 2026-12-19: cdd78d334 merged through #777 as 3ebcf5354. Preserve issued job ownership and exact current delivery across operations.
+- 2026-12-19: Replay now presents requested fields through synthesis. Track deferred bodies without treating locators as evidence or decisions.

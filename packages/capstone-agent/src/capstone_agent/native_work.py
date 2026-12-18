@@ -209,6 +209,19 @@ def _summary(result, call_id, preview=None):
                       ensure_ascii=False)[:32768]
 
 
+def _page_boundary(selected):
+    """Only the local reader's trimmed array page has a separable size limit."""
+    if (not isinstance(selected, dict) or selected.get("complete") is not False
+            or selected.get("budget_trimmed") is not True or not isinstance(selected.get("value"), list)
+            or set(selected) - {"complete", "value", "total", "next_offset", "budget_trimmed", "resolved_pointer"}):
+        return None
+    total, end, count = selected.get("total"), selected.get("next_offset"), len(selected["value"])
+    if type(total) is not int or type(end) is not int or not 0 < count <= end < total:
+        return None
+    return dict(complete=False, budget_trimmed=True, offset=end - count, returned=count,
+                total=total, next_offset=end)
+
+
 def _inspection(name, args):
     """Retain public selection fields only. Do not copy scripts or workspace paths."""
     keys = {
@@ -385,6 +398,7 @@ class NativeWork:
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
         self.index = {}
+        self.presented_refs = {}
         self.diagnostics = set()
         self.basis = {}
         self.continuations = {}
@@ -509,6 +523,11 @@ class NativeWork:
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
             self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
+            self.presented_refs = {}
+            for key, item in packet["observations"].items():
+                ref = item["ref"]
+                if key in self.index and "summary" in item and ref not in packet["index"]:
+                    self.presented_refs[ref] = key if ref not in self.presented_refs else None
             self.diagnostics = set(packet["diagnostic_refs"])
             self.basis = packet["findings"]
             self.questions = {key: packet["objects"][key]["text"]
@@ -537,6 +556,10 @@ class NativeWork:
                 finding = self.basis[key]
                 verified.update(dict.fromkeys(finding["refs"]))
                 failures.update(dict.fromkeys(finding.get("diagnostics", ())))
+            elif self.presented_refs.get(key) in values:
+                # A paired request id adds nothing. Never let it establish
+                # a citation on its own or bind a different node.
+                continue
             else:
                 raise InvalidPlan("Unknown reference. Use eligible_refs for evidence, diagnostic_refs for failures. "
                                   "Omit optional findings that have no current basis.")
@@ -902,6 +925,9 @@ class NativeWork:
                                 or selected.get("missing_pointers")):
                             status = "partial"
                         if address and isinstance(selected, dict) and "value" in selected:
+                            boundary = _page_boundary(selected)
+                            if boundary:
+                                outline["inspection_window"] = boundary
                             actual = (result.get("details") or {}).get("work_selector")
                             if not isinstance(actual, str) or len(actual) != 64 or not all(c in "0123456789abcdef" for c in actual):
                                 actual = address["selector"]

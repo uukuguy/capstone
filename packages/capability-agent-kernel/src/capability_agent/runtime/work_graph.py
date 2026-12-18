@@ -486,11 +486,14 @@ def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None, reg
     return {**nodes, key: dict(row, receipt=receipt, status=status)}
 
 
-def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[str, Any]:
+def view(nodes, *, focus, recent, working=(), deferred=(), observation_chars=48000) -> dict[str, Any]:
     """Compile a decision packet. Include open obligations and all counterevidence."""
     selected = set(refs(focus, nodes))
     selected.update(recent)
-    selected.update(nodes[k]["same_view_as"] for k in recent if nodes[k].get("same_view_as"))
+    # A repeated inspection asks for the original body, not the new
+    # duplicate receipt. It retains its priority even after deduplication.
+    requested = dict.fromkeys(nodes[k].get("same_view_as", k) for k in (*recent, *deferred))
+    selected.update(requested)
     decisions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
     # Preserve the latest direction. Older choices remain addressable, but
     # they cannot silently become new assignments on each subsequent turn.
@@ -503,18 +506,34 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     # Include its body on explicit inspection, fresh receipt or counterevidence.
     # A reviewed source does not need to replay on every subsequent decision.
     reviewed = {ref for k in selected if nodes[k]["kind"] == "finding" for ref in nodes[k]["refs"]}
-    selected = closure(nodes, selected) - {k for k in reviewed if k not in focus and k not in recent
+    selected = closure(nodes, selected) - {k for k in reviewed if k not in focus and k not in requested
                                            and nodes[k]["status"] == "ok"}
     index, objects, observations, limits, ready = {}, {}, {}, {}, {}
     eligible, opened = [], []
-    # Preserve explicit requests and negative evidence first. Fold only successful
-    # sibling observations, with a visible reference and exact expansion path.
-    required = {k for k in selected if "receipt" in nodes[k] and (not nodes[k].get("same_view_as") or k in focus) and
+    # A local reader's byte limit is not a negative business result.
+    # Only an old, independent window of a successful original can fold.
+    # Keep the exact boundary, partial status and expansion address visible.
+    linked = {k for row in nodes.values() if row["status"] != "invalidated" for k in _edges(row)}
+    windows = {k for k in selected if k not in focus and k not in requested and k not in linked
+               and nodes[k]["status"] == "partial" and nodes[k].get("region") and not nodes[k].get("targets")
+               and nodes[nodes[k]["source_node"]]["status"] == "ok"
+               and nodes[k]["receipt"].get("outline", {}).get("inspection_window")}
+    # Preserve explicit requests and negative evidence first. All omitted
+    # bodies retain a visible reference and an exact expansion path.
+    required = {k for k in selected - windows if "receipt" in nodes[k] and (not nodes[k].get("same_view_as") or k in focus) and
                 (nodes[k]["status"] != "ok" or k in focus)}
     remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
     # A new result must not be crowded out by the full body of an older,
     # successfully reviewed prerequisite. Retain its locator in either case.
-    priority = dict.fromkeys([*focus, *reversed(recent), *working, *nodes])
+    # Reserve negative evidence first. Among successful results, honor
+    # specific requests for fields before incidental sibling results.
+    inspected = [k for k in requested
+                 if nodes[k].get("receipt", {}).get("outline", {}).get("relation") == "inspection"]
+    # Until the model records a finding, keep its selected fields ahead of
+    # older incidental successes, without displacing fresh results.
+    retained_fields = [k for k in working if nodes[k].get("region")]
+    priority = dict.fromkeys([*focus, *inspected, *reversed(recent), *deferred, *retained_fields,
+                              *working, *nodes])
     for key in priority:
         row = nodes[key]
         status = classify(nodes, key, ready)
@@ -582,6 +601,8 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     def ordered(items):
         return {k: items[k] for k in sorted(items, key=lambda k: (nodes[k].get("recorded_at", 0), k))}
 
+    omitted = [k for k in requested if k in observations and "summary" not in observations[k]]
     return dict(index=ordered(index), objects=ordered(objects), observations=ordered(observations), limits=limits,
+                deferred=omitted,
                 open=opened, eligible_refs=eligible,
                 diagnostic_refs=[k for k, r in nodes.items() if r["status"] in {"unknown", "error", "blocked"}])

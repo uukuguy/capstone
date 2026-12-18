@@ -1719,6 +1719,26 @@ def test_deliver_requires_one_unambiguous_body_even_with_valid_basis(tmp_path, b
     assert state["model_count"] == 3 and state["result"]["text"] == "Ready."
 
 
+@pytest.mark.parametrize(("refs", "ok"), [
+    (["t1_0", "north-call"], True), (["north-call", "t1_0"], True),
+    (["north-call"], False), (["t1_1", "north-call"], False), (["t1_0", "old-call"], False)])
+def test_only_a_paired_current_receipt_can_be_redundant_in_a_finding(tmp_path, refs, ok):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"region": arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "north"}, "north-call")
+    first["tool_calls"].append({**select(READ, {"key": "south"}, "south-call")["tool_calls"][0], "index": 1})
+    final = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"text": "North confirmed.", "refs": refs}]}, "final")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, final] + ([] if ok else [DONE]), gateway)
+    if ok:
+        assert len(requests) == 2 and set(state["result"]["references"]) == {"t1_0"}
+    else:
+        assert work_view(requests[2])["reason"] == "repair" and not state["result"]["references"]
+
+
 def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_basis(tmp_path):
     async def upstream(name, arguments, catalog):
         return {"structuredContent": {"status": "ok", "data": {"unit": "kV", "scan_complete": False,
@@ -2205,6 +2225,36 @@ def test_reader_alias_and_object_fields_use_the_actual_issued_root(tmp_path, pla
     assert any(s["value"] == {"/data/object": {"key": "north"}, "/data/a~1b": "found",
                               "/data/next_offset": None} for s in views)
     assert any(s["value"] == {"/data/object/key": "north", "/data/items/3/n": 3} for s in views)
+
+
+@pytest.mark.parametrize("extra", [{"next_offset": 0}, {"value": "not an array"}, {"total": True},
+    {"complete": True}, {"missing_pointers": ["/amount"]}, {"budget_trimmed": False}, {"gaps": ["field"]}])
+def test_missing_fields_and_unclear_limits_are_not_ordinary_reader_windows(extra):
+    from capstone_agent.native_work import _page_boundary
+    page = dict(value=[1, 2], next_offset=4, total=12, complete=False, budget_trimmed=True)
+    assert _page_boundary({**page, **extra}) is None
+
+
+def test_reader_marks_only_its_own_trimmed_page_and_keeps_the_exact_window(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {
+            "items": [{"id": i, "body": "k" * 2000} for i in range(18)]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "site"}, "root")
+    see = select("agent_work", {"inspect": [{"node": "t1_0", "pointer": "/data/items",
+                   "offset": 2, "limit": 16}]}, "page")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, see, DONE], gateway)
+    view = work_view(requests[2])
+    page, = view["decision_need"]["expanded"]
+    observed = view["observations"][page]["summary"]
+    assert observed["budget_trimmed"] and 0 < len(observed["value"]) < 16
+    assert view["index"][page]["outline"]["inspection_window"] == {
+        "total": 18, "next_offset": 2 + len(observed["value"]), "offset": 2,
+        "returned": len(observed["value"]), "budget_trimmed": True, "complete": False}
+    assert view["index"][page]["source_node"] == "t1_0"
+    assert state["nodes"][page]["status"] == "partial"
 
 
 def test_reader_alias_never_replaces_a_real_root_or_drops_explicit_paging(tmp_path):
