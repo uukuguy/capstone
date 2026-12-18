@@ -2679,3 +2679,16 @@ check passed. No CI, integration or remote deployment performed.
 - 14:07 [9fb140cdb] PR #741 merged [08c9caf49]. Verified identical trees and closed perf/agent-turns.
 - 14:09 Docker Hub token request timed out directly. Process-local Clash 7897 restored the pinned build.
 - 14:14 [08c9caf49] Local rebuild passed. First run took 165.73s, 28 turns, no explicit partition receipt. Stopped further baseline submissions.
+- 14:17 [7f7075c40] Node passed 128 tests in 5.16s. PR #742 merged [a0d558023]. Verified identical trees, closed fix/turn-history.
+- 14:17 PR #741 reproduced 143 Python type errors across artifacts_http.py, artifacts_store.py and host_api.py. Local doctor passed.
+- 14:21 [a0d558023] Cancelled attempt_79c15d4b269d42db after repeated query errors. Graph exclusion disabled the adaptive main projection.
+- 14:22 [c3fb1e5ce] PR #743 merged [ee4b5af88]. Node passed 128 tests in 6.85s. Verified identical trees, closed fix/adaptive-projection.
+- 14:24 [ee4b5af88] Local API and three workers healthy on 3ca212382c81. First adaptive run reduced final tool definitions to 1162 estimated tokens.
+- 14:25 PRs #742 and #743 reproduced the same 143 type errors. No changed Python sources.
+- 14:30 Stopped two excessive directory runs. Confirmed flattened table path differed from saved /data/tables.
+- 14:31 [bc374a761] Node passed 129 tests in 8.56s. PR #744 merged [a84dc3cfd]. Compared trees and closed fix/receipt-paths.
+- 14:37 [a84dc3cfd] All three original-question trials exceeded 14 turns. Rejected rolling discovery projection. #744 repeated 143 existing type errors.
+- 14:39 [b47f3cced] Node passed 129 checks in 5.35s. PR #745 merged [5a9daef59]. Verified trees and retired fix/preserve-discovery.
+- 14:41 Local rebuild 5a9daef59 ready. Doctor, links and 1440/1280/390 graph passed. #745 repeated 143 existing type errors.
+- 14:44 First bounded verification completed in 90.93s. Gap view reduced input to 26659. Subsequent reads restored full history.
+- 14:46 Second attempt cancelled. Third finished without explicit partition evidence. Performance acceptance failed. Stopped further model trials.
