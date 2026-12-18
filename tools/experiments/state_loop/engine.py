@@ -11,6 +11,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from . import cognition
+
 
 @dataclass(frozen=True)
 class Read:
@@ -69,22 +71,29 @@ class Loop:
 
     def _apply(self, kind, data):
         s = self.state
-        if kind in {"plan", "answer", "inspect", "rejected", "model_failure", "cancel"}:
+        if kind in {"plan", "answer", "inspect", "focus", "rejected", "model_failure", "cancel"}:
             s.pop("claim", None)
             s.pop("interruption", None)
+        if kind in {"plan", "answer", "inspect", "focus"} and "cognitive_delta" in data:
+            delta = data.pop("cognitive_delta")
+            s["cognition"].update(delta["changes"])
+            s["focus_on"] = delta["focus_on"]
         if kind == "instruction":
             require(data["binding"] == self.binding, "work or catalog mismatch")
             if "instruction_id" in data:
                 self.instructions[data["instruction_id"]] = (
-                    data["revision"], self._fingerprint(data["goal"], data["scopes"]))
+                    data["revision"], self._fingerprint(data["goal"], data["scopes"], data.get("carry", [])))
             self.state = dict(data, nodes={}, receipts={}, pending={}, focus=[], decisions=[],
                               turns=0, answer=None, stopped=False, wake="instruction", error=None)
             self.state["receipts"] = data["retained"]
+            self.state.setdefault("cognition", {})
+            self.state["focus_on"] = data.get("focus_on", [])
         elif kind == "model_claim":
             s["claim"] = data
         elif kind == "model_unknown":
             s["interruption"] = data["type"]
         elif kind == "plan":
+            data["focus_versions"] = {k: s["cognition"][k]["version"] for k in s["focus_on"]}
             s["error"] = None
             s["turns"] += 1
             s["decisions"].append(data)
@@ -97,10 +106,10 @@ class Loop:
         elif kind == "rejected":
             s["turns"] += 1
             s.update(wake="correct_decision", stopped=data == s["error"], error=data)
-        elif kind == "inspect":
+        elif kind in {"inspect", "focus"}:
             s["error"] = None
             s["turns"] += 1
-            s.update(focus=data["refs"], wake="requested_detail")
+            s.update(focus=data.get("refs", []), wake="requested_detail" if kind == "inspect" else "requested_context")
         elif kind == "dispatch":
             s["pending"][data["id"]] = data["ref"]
         elif kind == "receipt":
@@ -130,21 +139,22 @@ class Loop:
         self.seq += 1
 
     @staticmethod
-    def _fingerprint(goal, scopes):
-        return sha256(encode([goal, scopes]).encode()).hexdigest()
+    def _fingerprint(goal, scopes, carry):
+        return sha256(encode([goal, scopes, carry]).encode()).hexdigest()
 
-    def instruct(self, goal, scopes, *, instruction_id=None, expected_revision=None):
+    def instruct(self, goal, scopes, *, instruction_id=None, expected_revision=None, carry=None):
         """Host supplies the full accepted instruction and versioned input dimensions."""
         require(isinstance(scopes, dict) and all(isinstance(k, str) and k for k in scopes) and all(
             isinstance(v, str) and v for v in scopes.values()), "invalid scope")
         require(all(set(r.scopes) <= scopes.keys() for r in self.reads.values()), "missing dimension")
         goal = text(goal, 4000)
+        carry = [] if carry is None else carry
         identity = {}
         if instruction_id is not None:
             identity["instruction_id"] = text(instruction_id, 128)
             previous = self.instructions.get(instruction_id)
             if previous:
-                require(previous[1] == self._fingerprint(goal, scopes), "instruction identity reused")
+                require(previous[1] == self._fingerprint(goal, scopes, carry), "instruction identity reused")
                 return previous[0]
         revision = self.state.get("revision", 0)
         require(expected_revision is None or
@@ -160,7 +170,10 @@ class Loop:
                     retained[key] = row
             if len(retained) == before:
                 break
+        graph = cognition.revise(self.state, scopes, retained, carry)
+        focus_on = [k for k in carry if graph[k]["status"] not in cognition.RETIRED]
         self._commit("instruction", dict(binding=self.binding, goal=goal, scopes=scopes,
+                                        cognition=graph, focus_on=focus_on, carry=carry,
                                         revision=revision + 1, retained=retained, **identity))
         return revision + 1
 
@@ -177,17 +190,19 @@ class Loop:
                 return more
             reachable.update(more)
 
-    def view(self, *, link_exceptions=False):
+    def view(self, *, link_exceptions=False, cognitive=False):
         s = self.state
         require(s.get("wake") and not s["stopped"], "not a decision boundary")
         rows = s["receipts"]
         # Keep adverse facts and recent observations. A folded success retains its handle.
         recent = set(s["decisions"][-1]["nodes"]) if s["decisions"] else set(rows)
+        if s["cognition"] and (not s["decisions"] or s["wake"] == "requested_context"):
+            recent = set()
         evidence = {}
         for key, row in rows.items():
             item = {"status": row["status"]}
-            if key in recent or row["status"] != "ok" or key in s["focus"] or any(
-                    key in decision["basis"] for decision in s["decisions"]):
+            if key in recent or row["status"] != "ok" or key in s["focus"] or (not s["cognition"] and any(
+                    key in decision["basis"] for decision in s["decisions"])):
                 item["summary"] = row["summary"]
             if key in s["focus"]:
                 item["detail"] = self._original(row)
@@ -198,16 +213,20 @@ class Loop:
                 evidence[parent]["summary"] = rows[parent]["summary"]
         issues = {d["issue"]: {"previous_hypothesis": d["hypothesis"], "basis": d["basis"],
                                "completed": {k: rows[k]["status"] for k in d["nodes"]}}
-                  for d in s["decisions"]}
+                  for d in s["decisions"] if not s["cognition"] or any(
+                      k in s["focus_on"] and s["cognition"][k]["version"] == version
+                      for k, version in d["focus_versions"].items())}
         available = self.available()
-        return deepcopy(dict(goal=s["goal"], revision=s["revision"], scopes=s["scopes"],
-                             boundary=self.boundary(),
-                             reason=s["wake"], questions=issues, evidence=evidence,
-                             latest_completed=sorted(recent),
-                             correction=s["error"] if s["wake"] == "correct_decision" else None,
-                             choices={k: dict(description=v.description, requires=list(v.inputs))
-                                      for k, v in self.reads.items() if k in available},
-                             remaining=8 - s["turns"]))
+        view = dict(goal=s["goal"], revision=s["revision"], scopes=s["scopes"],
+                    boundary=self.boundary(), reason=s["wake"], questions=issues, evidence=evidence,
+                    latest_completed=sorted(recent),
+                    correction=s["error"] if s["wake"] == "correct_decision" else None,
+                    choices={k: dict(description=v.description, requires=list(v.inputs))
+                             for k, v in self.reads.items() if k in available},
+                    remaining=8 - s["turns"])
+        if cognitive or s["cognition"]:
+            view = cognition.compile_view(s, view, self.reads)
+        return deepcopy(view)
 
     def boundary(self):
         """Summarize the unresolved decision, not the number of completed tools."""
@@ -218,6 +237,8 @@ class Loop:
             return {"cause": "new_instruction" if s["revision"] == 1 else "revised_instruction"}
         if wake == "requested_detail":
             return {"cause": wake, "requested": sorted(s["focus"])}
+        if wake == "requested_context":
+            return {"cause": wake, "requested": sorted(s["focus_on"])}
         if wake in ("correct_decision", "resume_decision"):
             return {"cause": wake}
         latest = s["decisions"][-1]
@@ -265,6 +286,16 @@ class Loop:
             include_inputs = claim["include_inputs"]
         require(isinstance(proposal, dict), "decision object required")
         require(not host or set(proposal) == {"answer", "refs"}, "invalid host projection")
+        change = {}
+        if "changes" in proposal or "focus_on" in proposal:
+            proposal = dict(proposal)
+            changes = proposal.pop("changes", [])
+            selected = proposal.pop("focus_on", None)
+            change["cognitive_delta"] = cognition.edit(s, changes, selected)
+            if not proposal:
+                require(not changes and selected and set(selected) != set(s["focus_on"]), "invalid refocus")
+                self._commit("focus", change)
+                return
         rows = s["receipts"]
         if set(proposal) == {"answer", "refs"}:
             refs = ids(proposal["refs"], rows)
@@ -272,7 +303,7 @@ class Loop:
                     "answer needs evidence")
             require(all(rows[k]["status"] in {"ok", "gap", "conflict"} for k in refs),
                     "failed or blocked work cannot support claims")
-            result = dict(answer=text(proposal["answer"], 2000),
+            result = dict(**change, answer=text(proposal["answer"], 2000),
                           refs={k: rows[k]["ref"] for k in refs})
             if host:
                 result["origin"] = "host"
@@ -282,7 +313,7 @@ class Loop:
             refs = ids(proposal["inspect"], rows)
             require(0 < len(refs) <= 3 and refs != s["focus"] and
                     all(rows[k]["status"] in {"ok", "gap", "conflict"} for k in refs), "invalid expansion")
-            self._commit("inspect", {"refs": refs})
+            self._commit("inspect", {"refs": refs, **change})
             return
         require(set(proposal) - {"after"} == {"issue", "hypothesis", "basis", "plan"}, "unknown decision shape")
         selected = ids(proposal["plan"], self.available())
@@ -314,7 +345,7 @@ class Loop:
             ready = {k for k in plan.keys() - reached if set(nodes[k]) <= reached}
             require(ready, "cyclic plan")
             reached.update(ready)
-        self._commit("plan", dict(issue=text(proposal["issue"]), hypothesis=text(proposal["hypothesis"]),
+        self._commit("plan", dict(**change, issue=text(proposal["issue"]), hypothesis=text(proposal["hypothesis"]),
                                   targets=targets,
                                   basis=ids(proposal["basis"], rows), nodes=nodes))
 

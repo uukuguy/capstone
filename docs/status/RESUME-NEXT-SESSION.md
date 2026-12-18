@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- 当前优先级为[状态驱动执行](../reviews/2026-12-18-state-wake.md)。61 项测试，6 条真实模型轨迹在 runs/atlas-1218/wake-local/，另有 12 条求解回放在 runs/grid-wake-*。先核验真实请求池、租约和未知响应恢复，再接业务网关。不要把状态未知当成重发许可。
+- 以[自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)为准。[认知状态首批验证](../reviews/2026-12-18-cognition.md)覆盖 A、B 和局部修订。记录在 runs/atlas-1218/cognitive-*/。接下来验证计划替换、开放问题及交付覆盖、慢分支下的局部决策和跨会话恢复。真实请求池接入移至 F。核心研发可离线推进。
 - [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)保留离线原型。现阶段只预留指令身份、修订和只读进度快照。正式会话接入、纠偏和默认切换均延后。
 
 - managed / shared-agent。[独立工作状态](../reviews/2026-12-18-state-loop.md)、[跨修订任务](../reviews/2026-12-18-long-work.md)与[注册电网](../reviews/2026-12-18-grid-loop.md)均为隔离研究。local-dev 仍为 254278dc6，无云端或 demo 变更。
