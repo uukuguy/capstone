@@ -2742,3 +2742,6 @@ check passed. No CI, integration or remote deployment performed.
 - a61bc87f4 merged via #760 as a6355070f. Live graph sources and edges passed three widths. Rebuilding local-dev for the next trial.
 - #760 CI retry passed after hosted runner capacity failed. Local-dev business trial g2 stopped at the input limit.
 - Work actions passed 50 Kernel, 664 Python and 146 Node checks. 35 skipped. Simulated paging used two model requests.
+- 834ead3b2 merged through #761 as 4a9c3a3db. The host saves linked findings and executes issued continuations between decisions.
+- #761 CI passed. G3 aligned exceeded cost. The standard answer extended a source gap beyond verified coverage.
+- Review passed 50 Kernel, 668 application and 146 Node tests. Six more checks covered direct receipt reuse and limitations.

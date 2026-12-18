@@ -101,7 +101,7 @@ MAX_EDITS = 64
 
 
 def _edges(row):
-    return set(row["depends"]) | set(row["refs"])
+    return set(row["depends"]) | set(row["refs"]) | set(row.get("diagnostics", ()))
 
 
 def closure(nodes, keys):
@@ -211,15 +211,19 @@ def _read(item, nodes, grants, scope):
 
 
 def _judgment(item, nodes, scope):
-    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope"},
+    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics"},
             "Unexpected judgment field")
     kind, status = item.get("kind"), item.get("status")
     require(isinstance(kind, str) and kind in STATES and isinstance(status, str)
             and status in STATES[kind], "Invalid judgment")
     basis = refs(item.get("refs", []), nodes)
+    diagnostics = refs(item.get("diagnostics", []), nodes)
+    require(not diagnostics or kind == "decision" or kind == "finding" and status == "limited",
+            "Use failed attempts only to explain a change of plan or a limitation")
     if kind == "finding" or status in {"resolved", "matched", "supported", "refuted"}:
-        require(basis, "A finding needs an observation")
+        require(basis or diagnostics, "A finding needs an observation")
     return dict(kind=kind, status=status, text=text(item.get("text")), refs=basis,
+                **({"diagnostics": diagnostics} if diagnostics else {}),
                 depends=refs(item.get("depends", []), nodes),
                 scope={k: scope[k] for k in refs(item.get("scope", []), scope)})
 
@@ -233,10 +237,14 @@ def _check_edges(nodes, row, grants):
                 "Use only current goal, question, commitment or decision ids in targets. Omit targets if none apply.")
     if row.get("follow"):
         require(nodes[row["follow"]["node"]]["kind"] in {"read", "external"}, "Invalid action source")
+    for key in row.get("diagnostics", ()):
+        require(nodes[key]["status"] in {"error", "unknown", "blocked"},
+                "A diagnostic must identify a failed, blocked or unconfirmed attempt")
     for key in row["refs"]:
         parent = nodes[key]
         allowed = {"ok"} if row["status"] in {"matched", "supported"} else CITABLE
-        require(parent["status"] in allowed and "receipt" in parent, "Unverified observation")
+        require(parent["status"] in allowed and "receipt" in parent,
+                f"Unverified observation {key}. Use an eligible receipt. Mark partial results as limited.")
     for key in row["depends"]:
         parent = nodes[key]
         require(parent["status"] not in RETIRED, "Inactive prerequisite")
@@ -408,9 +416,14 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     """Compile a decision packet. Include open obligations and all counterevidence."""
     selected = set(refs(focus, nodes))
     selected.update(recent)
+    decisions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
+    # Preserve the latest direction. Older choices remain addressable, but
+    # they cannot silently become new assignments on each subsequent turn.
+    if decisions:
+        selected.add(max(decisions, key=lambda k: nodes[k].get("recorded_at", 0)))
     selected.update(k for k, row in nodes.items() if row["status"] != "invalidated" and
                     (row["kind"] in GLOBAL or row["status"] in {"gap", "partial", "conflict", "refuted",
-                                                                "open", "limited", "selected", "matched", "supported"}))
+                                                                "open", "limited", "matched", "supported"}))
     # An accepted finding carries the identity of each supporting result.
     # Include its body on explicit inspection, fresh receipt or counterevidence.
     # A reviewed source does not need to replay on every subsequent decision.
@@ -439,7 +452,8 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
             opened.append(key)
         if row["kind"] in STATES:
             if key in selected:
-                objects[key] = {k: row[k] for k in ("text", "status", "depends", "refs", "scope", "author")}
+                objects[key] = {k: row[k] for k in ("text", "status", "depends", "refs", "scope", "author", "diagnostics")
+                                if k in row}
             else:
                 index[key]["label"] = row["text"][:160]
             continue
@@ -480,4 +494,5 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
                 details["diagnostic"] = row["receipt"]["summary"]
             limits[key] = details
     return dict(index=index, objects=objects, observations=observations, limits=limits,
-                open=opened, eligible_refs=eligible)
+                open=opened, eligible_refs=eligible,
+                diagnostic_refs=[k for k, r in nodes.items() if r["status"] in {"unknown", "error", "blocked"}])
