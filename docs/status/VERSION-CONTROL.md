@@ -2797,7 +2797,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
-| experiment/cognitive-state | shared-agent → dev | `822b2b446` 认知状态与 `5a8c31e76` 决策视图，含错误轨迹。 | 合入后关闭。下一步验证执行子图修订和局部唤醒。 | shared-agent |
+| experiment/cognitive-state | 已关闭 | `dd8a8a2d5` 经 #756 合入 `8dd4609ae`。79 项测试与 12 条认知回放。远端类型检查报 143 项。 | 已关闭 | shared-agent |
+| feat/autonomous-work | shared-agent → dev | 从 #756 提取中立工作状态契约。 | 检验执行子图修订、局部唤醒和跨会话恢复，再接入真实入口。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |

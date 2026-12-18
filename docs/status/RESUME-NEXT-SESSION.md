@@ -2,6 +2,8 @@
 
 > Updated 2026-12-18 CST. Session active.
 
+- `feat/autonomous-work` 从 `8dd4609ae` 开始。正式内核 `capability_agent.runtime.work_graph` 已验证修改、依赖、授权只读和决策视图。继续实现事件持久化、模型请求资格、未决接回和跨会话授权。正式入口未切换。
+
 - 以[自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)为准。[认知状态首批验证](../reviews/2026-12-18-cognition.md)覆盖 A、B 和局部修订。记录在 runs/atlas-1218/cognitive-*/。接下来验证计划替换、开放问题及交付覆盖、慢分支下的局部决策和跨会话恢复。真实请求池接入移至 F。核心研发可离线推进。
 - [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)保留离线原型。现阶段只预留指令身份、修订和只读进度快照。正式会话接入、纠偏和默认切换均延后。
 
