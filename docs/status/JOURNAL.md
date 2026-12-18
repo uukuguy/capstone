@@ -2696,3 +2696,4 @@ check passed. No CI, integration or remote deployment performed.
 - PR #747 merged as 254278dc6. Used process-scoped Clash for GitHub. Source tree verified, rollback branch closed. CI 50243919457 reported 143 existing Python type errors. Local rebuild, scoped cleanup, role identity and App checks passed. No remote deployment.
 - Reviewed saved requests and primary research. The repeated preparation arguments suggest a replay test. The 1.723 s model request alone cannot explain 75.31 s total. See [review](../reviews/2026-12-18-agent-execution-research.md) and [proposal](../superpowers/specs/2026-12-18-decision-execution.md). No further model trials.
 - 9ca152e0c (PR #748) separates execution and context experiments to isolate latency causes. Doctor, links and three graph widths passed.
+- Decision replay covers equivalence and stop conditions. Updated stale program help assertion. Node 110 passed in 4.93 s. Python wrapper passed in 5.06 s.

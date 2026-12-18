@@ -116,7 +116,8 @@ test('helper namespace and global context functions share the same exact contrac
  assert.equal(result.result.aliases,true);assert.deepEqual(result.result.rows,[{n:3}]);
  assert.match(result.result.help.map,/concurrency/);assert.match(result.result.help.read,/full_result/);
  assert.match(result.result.help.batch,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
- assert.match(t.parameters.properties.program.description,/JavaScript async function body/);
+ assert.match(t.parameters.properties.program.description,/async JS body/i);
+ assert.match(t.parameters.properties.program.description,/await\/return/);
  assert.match(t.description,/tools\.batch\(\[\{tool, arguments\}, \.\.\.\]/);
 }));
 
