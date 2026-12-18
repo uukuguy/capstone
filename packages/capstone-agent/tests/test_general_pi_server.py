@@ -2431,6 +2431,7 @@ def test_relay_data_gateway_returns_structured_503_on_retryable_or_unwrapped_tra
     class FakeRelay:
         def __init__(self):
             self.released = 0
+            self.release_changed = threading.Condition()
 
         def acquire(self, task_id, grant, connection, channel='provider'):
             return SimpleNamespace(
@@ -2439,7 +2440,9 @@ def test_relay_data_gateway_returns_structured_503_on_retryable_or_unwrapped_tra
             )
 
         def release(self, lease):
-            self.released += 1
+            with self.release_changed:
+                self.released += 1
+                self.release_changed.notify_all()
 
     class BrokenGateway:
         def __init__(self):
@@ -2479,7 +2482,9 @@ def test_relay_data_gateway_returns_structured_503_on_retryable_or_unwrapped_tra
                           headers={'Authorization': 'Bearer grant'})
         assert res2.status_code == 503
         assert res2.json() == {'error': 'gateway_transport_failed'}
-        assert runner.relay.released == 2
+        # The HTTP response can arrive before the handler's finally block.
+        with runner.relay.release_changed:
+            assert runner.relay.release_changed.wait_for(lambda: runner.relay.released == 2, timeout=2)
     finally:
         server.shutdown()
         server.server_close()
