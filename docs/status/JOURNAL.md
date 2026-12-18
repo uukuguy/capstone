@@ -2674,3 +2674,5 @@ check passed. No CI, integration or remote deployment performed.
 - 02:13 Graph passed 1440/1280/390 source, attachment, crossing and overlap checks. make doctor passed.
 - 10:05 [fffc9742e] PR #739 merged. Verified dev graph and closed docs/atlas-regression. CI #738 cancelled, #739 passed.
 - 10:05 User approved the gateway regression handoff. Saved the next actions and unresolved CI diagnostics.
+- 14:06 Fetched dev through process-local Clash 7897. Confirmed 9/13/14 main requests and 54150/61359/77776 final input tokens.
+- 14:06 Added task-scoped receipt projection, exact array matching and zero-grant helpers. Node passed 112 checks. Restored contract wording. Pytest passed 103.
