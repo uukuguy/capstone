@@ -742,9 +742,14 @@ class GeneralPiProcess:
                     self.usage['native_tools'] = self.tools
                     answer = ''.join(part.get('text', '') for part in assistants[-1].get('content', [])
                                      if part.get('type') == 'text')
+                    assessment = None
                     try:
+                        if work_port:
+                            from .native_work import final_record
+                            assessment = final_record(answer)
                         answer = public_answer(answer, answer_format=answer_format, recover_unique=True)
                     except AnswerPresentationError:
+                        assessment = None
                         logging.getLogger(__name__).warning(
                             'answer_presentation_invalid: completed native task retained '
                             '(answer_format=%s, open_count=%d, close_count=%d, text_len=%d)',
@@ -758,7 +763,7 @@ class GeneralPiProcess:
                         raise ValueError('General Pi answer is invalid')
                     require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                     if work_port:
-                        work_port.finish(answer)
+                        work_port.finish(answer, record=assessment)
                     completed_answer = answer
                     return answer
                 if event.get('type') in {'general_pi_instruction_consumed', 'turn_start', 'turn_end', 'message_end', 'auto_retry_start', 'auto_retry_end',

@@ -27,7 +27,8 @@
 - PR #768 交付主会话保留关键进展。主会话、断线重放、逐页历史与回放截图通过。真实任务仍有无效查看。
 - PR #769 交付从原件生成读取位置和可选执行请求。内核、执行器和已签发原件回环通过。需要实模核对执行选择和原题收敛。
 - PR #770 交付核对重大分歧的用户选择。旧版只读，不设倒计时。SDK、HTTP、数据库与主会话回放通过。默认仍待业务验收。
-- `feat/work-objectives` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。模型组织交付问题与结论。宿主等待同一问题的必要回执，保留独立分支和证据限制。验证实模与纠偏。
+- PR #771 交付关联读取合并唤醒与确认接续。同目标和同一原件的读取等待收齐，独立冲突可先处理。重开存储只取回获准的旧判断。
+- `feat/work-coverage` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。按业务问题汇总依据与缺口。一次选择可作用于多个问题，保留失败和反证。分别验证原件、最终答复和实际开销。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

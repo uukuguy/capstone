@@ -11,7 +11,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, require, text
+from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits
 
@@ -63,6 +63,37 @@ def _compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def final_record(message):
+    """Only a separate declaration before a unique, complete answer can add findings."""
+    from .answer_presentation import AnswerPresentationError
+    body = message.strip()
+    if not body.startswith("<capstone-work>"):
+        return None
+    prefix, marker, rest = body.partition("<capstone-answer>")
+    if not marker:
+        raise AnswerPresentationError("missing_delivery_after_work_record")
+    line = prefix.strip()
+    if (len(line) > 4800 or "\n" in line or "\r" in line or not line.endswith("</capstone-work>")
+            or "<capstone-answer>" in rest or not rest.endswith("</capstone-answer>")
+            or rest.count("</capstone-answer>") != 1):
+        return {}
+    raw = line.removeprefix("<capstone-work>").removesuffix("</capstone-work>")
+    if "<capstone-" in raw or "</capstone-" in raw:
+        return {}
+
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), "Ambiguous work record")
+        return obj
+
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+        digest(value)  # Reject malformed Unicode and non-finite numbers before entering the journal.
+        return value if isinstance(value, dict) else {}
+    except (ValueError, RecursionError):
+        return {}
+
+
 def _sample(value, size):
     """A labelled search excerpt, never an argument or a finding."""
     raw = _compact(value)
@@ -77,7 +108,7 @@ def _locators(source):
     """Index original arrays, not preview lengths, estimates or source-wide totals."""
     base = "/data" if "data" in source else ""
     data = source.get("data", source)
-    arrays, fields, page = {}, {}, {}
+    arrays, fields, page, limits = {}, {}, {}, {}
     partial = False
     parents = [(base, data)] + ([("", source)] if base else [])
     for prefix, obj in parents:
@@ -99,6 +130,16 @@ def _locators(source):
                 partial = True
             if isinstance(value, list):
                 arrays[prefix + _pointer(key)] = len(value)
+            # Preserve declared boundaries, including the exact scope of
+            # the flag. Never infer missing data from a negative flag.
+            if (type(value) is bool and (
+                    not value and (key in ("complete", "verified") or key.endswith(("_complete", "_verified")))
+                    or value and (key in ("has_more", "truncated") or key.endswith("_truncated")))):
+                path = prefix + _pointer(key)
+                if len(limits) < 8 and len(_compact({**limits, path: value}).encode()) <= 640:
+                    limits[path] = value
+                else:
+                    partial = True
             if (prefix == base and (key in ("complete", "has_more") and type(value) is bool
                     or key == "next_offset" and (value is None or type(value) is int and 0 <= value < 2**53))):
                 page[key] = value
@@ -109,6 +150,7 @@ def _locators(source):
                 if p.split("/")[1] not in source]
     return {**({"returned_items": arrays} if arrays else {}),
             **({"fields_at": fields} if fields else {}), **({"page": page} if page else {}),
+            **({"source_limits": limits} if limits else {}),
             "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
 
 
@@ -432,6 +474,8 @@ class NativeWork:
             self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
             self.diagnostics = set(packet["diagnostic_refs"])
             self.basis = packet["findings"]
+            self.questions = {key: packet["objects"][key]["text"]
+                              for key in packet["decision_need"].get("questions", {})}
             self.continuations = packet["decision_need"]["can_advance"]
             self.executions = packet["decision_need"].get("can_execute", {})
             self.claim = claim["request"]
@@ -479,15 +523,25 @@ class NativeWork:
             if "text" in edit and "purpose" not in edit:
                 edit["purpose"] = edit.pop("text")
         prefix = str(self.through)
+        questions = proposal.pop("questions", [])
+        require(isinstance(questions, list) and len(questions) <= 8, "Invalid questions")
+        for question in questions:
+            require(isinstance(question, dict) and set(question) == {"id", "text"}, "Invalid question")
+            key, label = identifier(question["id"]), text(question["text"])
+            if key in self.questions:
+                require(self.questions[key] == label, "Use a versioned edit to change a question")
+                continue
+            edits.append(dict(id=key, version=0, kind="question", status="open", text=label))
         findings = proposal.pop("findings", [])
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"text", "status", "refs"},
+            require(isinstance(finding, dict) and not finding.keys() - {"text", "status", "refs", "answers"},
                     "Invalid finding")
             links = self._links(finding.get("refs", []))
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
-            item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links)
+            item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links,
+                        **({"targets": finding["answers"]} if "answers" in finding else {}))
             if item not in self.basis.values():
                 edits.append(dict(id=f"f{prefix}_{i}", kind="finding", version=0, **item))
         execute = proposal.pop("execute", [])
@@ -538,9 +592,10 @@ class NativeWork:
             require(_valid_selection(args), "Use a source node and exact field pointers")
             edits.append(dict(id=f"i{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
                               when={key: source["status"]}, purpose=proposal.get("decision", INSPECT)))
-        if "decision" in proposal or "basis" in proposal:
+        if "decision" in proposal or "basis" in proposal or "addresses" in proposal:
             require("decision" in proposal, "Link basis to a decision")
             edits.append(dict(id="d_" + prefix, kind="decision", version=0, status="selected",
+                              **({"targets": proposal.pop("addresses")} if "addresses" in proposal else {}),
                               text=text(proposal.pop("decision")), **self._links(proposal.pop("basis", []))))
         return edits
 
@@ -551,10 +606,11 @@ class NativeWork:
         record = payload["record"]
         edits = proposal.get("changes", [])
         try:
-            require(isinstance(record, dict) and not record.keys() - {"decision", "basis", "findings"}
-                    and not proposal.keys() & {"decision", "basis", "findings", "focus", "history", "wait"}
+            fields = {"decision", "basis", "findings", "questions", "addresses"}
+            require(isinstance(record, dict) and not record.keys() - fields
+                    and not proposal.keys() & (fields | {"focus", "history", "wait"})
                     and isinstance(edits, list)
-                    and not any(isinstance(c, dict) and c.get("kind") in ("decision", "finding")
+                    and not any(isinstance(c, dict) and c.get("kind") in ("decision", "finding", "question")
                                 for c in edits),
                     "Use one source of business judgments per decision")
             return self._edits(dict(record))
@@ -567,7 +623,7 @@ class NativeWork:
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
                                                                       "decision", "basis", "findings", "inspect", "advance",
-                                                                      "execute", "recheck"}
+                                                                      "execute", "recheck", "questions", "addresses"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()
@@ -580,7 +636,8 @@ class NativeWork:
                 for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
         records = self._record(payload, proposal)
         proposal = dict(proposal)
-        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect", "advance", "execute"}:
+        if proposal.keys() & {"changes", "decision", "basis", "findings", "questions", "addresses",
+                              "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
@@ -737,28 +794,34 @@ class NativeWork:
             self.updates.observed(call_id, status, self.work.snapshot)
         self.calls.pop(call_id, None)
 
-    def finish(self, answer, *, alignment=False):
-        """Save only the existing host-normalized delivery. Never store private reasoning."""
-        state = self.work.journal.load()
-        open_items = delivery_limits(state["nodes"])
+    @staticmethod
+    def _delivery(nodes, answer, alignment):
+        open_items = delivery_limits(nodes)
         # Preserve the basis of recorded judgments. An unlinked answer has no
         # implicit citations, even if other operations in this run succeeded.
-        findings = {k: row for k, row in state["nodes"].items()
+        findings = {k: row for k, row in nodes.items()
                     if row["kind"] == "finding" and row["status"] in {"supported", "limited", "refuted"}}
         basis = dict.fromkeys(ref for row in findings.values() for ref in row["refs"])
         for ref in list(basis):
-            row = state["nodes"][ref]
+            row = nodes[ref]
             if row.get("source_node"):
                 basis[row["source_node"]] = None
             if row.get("tool") == INSPECT and row["kind"] == "read":
                 basis.update(dict.fromkeys(row["when"]))
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
-        result = {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
+        return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
+
+    def finish(self, answer, *, alignment=False, record=None):
+        """Save normalized delivery with explicit findings from this same decision, if any."""
         if self.claim:
-            self.work.decide(self.claim, {"answer": result})
+            records = None
+            if record is not None:
+                records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
+            self.work.decide(self.claim, {}, records=records,
+                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment))
             self.claim = None
         elif alignment:
-            self.work.deliver(result)
+            self.work.deliver(self._delivery(self.work.journal.load()["nodes"], answer, alignment))
         else:
             raise RuntimeError("No decision claim for final answer")
 

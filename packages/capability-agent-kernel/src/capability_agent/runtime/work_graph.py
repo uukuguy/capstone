@@ -240,20 +240,23 @@ def _read(item, nodes, grants, scope):
 
 
 def _judgment(item, nodes, scope):
-    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics"},
+    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics", "targets"},
             "Unexpected judgment field")
     kind, status = item.get("kind"), item.get("status")
     require(isinstance(kind, str) and kind in STATES and isinstance(status, str)
             and status in STATES[kind], "Invalid judgment")
     basis = refs(item.get("refs", []), nodes)
     diagnostics = refs(item.get("diagnostics", []), nodes)
+    targets = refs(item.get("targets", []), nodes, 8)
+    require("targets" not in item or kind in {"decision", "finding"}, "Only judgments can address a question")
     require(not diagnostics or kind == "decision" or kind == "finding" and status == "limited",
             "Use failed attempts only to explain a change of plan or a limitation")
     if kind == "finding" or status in {"resolved", "matched", "supported", "refuted"}:
         require(basis or diagnostics, "A finding needs an observation")
     return dict(kind=kind, status=status, text=text(item.get("text")), refs=basis,
                 **({"diagnostics": diagnostics} if diagnostics else {}),
-                depends=refs(item.get("depends", []), nodes),
+                **({"targets": targets} if targets else {}),
+                depends=list(dict.fromkeys([*refs(item.get("depends", []), nodes), *targets])),
                 scope={k: scope[k] for k in refs(item.get("scope", []), scope)})
 
 
@@ -261,6 +264,10 @@ def _check_edges(nodes, row, grants):
     # A question can cite the result of a read it motivated. Its purpose
     # is not a prerequisite and must not introduce a cycle on resolution.
     for key in row.get("targets", []):
+        if row["kind"] in {"decision", "finding"}:
+            require(nodes[key]["kind"] == "question" and nodes[key]["status"] == "open",
+                    "Link a judgment to an active question")
+            continue
         require(nodes[key]["kind"] in {"goal", "question", "commitment", "decision"}
                 and nodes[key]["status"] not in RETIRED,
                 "Use only current goal, question, commitment or decision ids in targets. Omit targets if none apply.")

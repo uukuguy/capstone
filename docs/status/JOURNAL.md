@@ -2771,3 +2771,7 @@ check passed. No CI, integration or remote deployment performed.
 - CI passed for #769 on retry. H2 exposed a detached work identity and two premature decisions during parallel inspection.
 - Group related reads before inference. Preserve the admitted work after a user choice. Five field-order repeats passed.
 - Verified 70 Kernel, 839 application and 217 Node cases. 35 skipped. Types passed. No default or deployment change.
+- d9ca5b116 merged through #771 as 51a09f602. Keep confirmed work linked and wait for checks of the same scope.
+- Link business questions and findings. Keep source limits. Admit final assessments with delivery.
+- Passed 74 Kernel, 855 application and 217 Node tests. 35 skipped. Types and three browser layouts passed.
+- Verified live correction and cross-session recall on 51a09f602. A chosen date exceeded the test budget.
