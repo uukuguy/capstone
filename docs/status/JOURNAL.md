@@ -2819,3 +2819,12 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Bound rejected decisions by work progress. Verify host limits, correction priority and current source access.
 - 2026-12-19: bd57f7620 merged through #788 as 90a616fd7. Require progress before another repair cycle and preserve user replies.
 - 2026-12-19: Verify history-only and selected-original tasks. Preserve real choices and prioritize new failures over reused results.
+- 2026-12-19: 82e023a70 merged through #789 as 580a5570e. Reject empty read aliases and prioritize new failures.
+
+
+## 2026-12-19
+
+- 04:36 Confirmed that a diagnosis can follow a failed read into model context. Preserve the budget and remove the repeated advice.
+- 04:36 Local-dev is healthy. All workers use the API image. Scoped macOS checks passed for #788 [90a616fd7].
+- 04:39 Validated 720 interleavings across permission, independent work, correction and restart. Prioritize scope and evidence over timing [580a5570e].
+- 04:39 Preserved raw workspace diagnostics and verified file access limits without carrying prior advice into work decisions.

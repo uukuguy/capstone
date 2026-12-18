@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #788。按工作进展控制纠错与受限交付已合入 `90a616fd7`。拒绝、改选、独立回执、交付前改令和可用原件均有回环验证。 `fix/work-reused-decisions` 位于 .worktrees/agent-turns。对照已确认回执、新目标、独立工作和新输入，复核有无授权原件的实际任务。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #789。复用回执和异常优先级已合入 `580a5570e`。已验证重复命名、真实后继、新失败及不同授权接手。 `fix/work-native-observations` 位于 .worktrees/agent-turns。检查原始诊断、当前状态视图和重新打开的工作。保留业务原文及已准入的原件。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
