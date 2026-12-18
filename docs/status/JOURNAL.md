@@ -2700,3 +2700,5 @@ check passed. No CI, integration or remote deployment performed.
 - 104fe1942 isolates deterministic reads. Delivery selection saved one model request in synthetic trials. Final Node 111 passed.
 - Doctor, links and layout at 1440/1280/390 passed. Process-local Clash used for GitHub. No product change.
 - Isolated a decision-state loop from Pi. Sixteen tests passed. Four-arm trials used frozen observations and fresh model calls.
+- 689ee14fe separates scheduling and state experiments. Transcript plus graph was fastest on the short Anhui case.
+- GitHub used process-local Clash. Doctor and graph checks passed at 1440, 1280 and 390. No deployment.
