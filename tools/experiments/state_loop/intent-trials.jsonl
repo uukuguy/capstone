@@ -1,0 +1,14 @@
+{"i": 0, "model": "deepseek-flash", "proposal": {"ratio": {"area": "安徽电网", "day": "2026-12-01", "terms": ["调度口径风电有功功率", "含低压分布式光伏发电电力"], "base": "电网含低压分布发受电电力", "outputs": ["peak", "time", "numerator", "denominator"]}}, "usage": [[326, 61, 0]], "seconds": 0.769}
+{"i": 1, "model": "deepseek-flash", "proposal": {"rank": {"network": "case9", "kinds": ["line", "trafo"]}}, "usage": [[278, 18, 0]], "seconds": 0.604}
+{"i": 2, "model": "deepseek-flash", "proposal": {"rank": {"network": "case14", "kinds": ["line"]}}, "usage": [[274, 15, 0]], "seconds": 0.869}
+{"i": 3, "model": "deepseek-flash", "proposal": {"rank": {"network": "case14", "kinds": ["trafo"]}}, "usage": [[278, 16, 0]], "seconds": 0.64}
+{"i": 4, "model": "deepseek-flash", "proposal": {"rank": {"network": "未指定", "kinds": ["line"]}}, "usage": [[267, 15, 0]], "seconds": 0.552}
+{"i": 5, "model": "deepseek-flash", "proposal": {"ask": "请明确要比较的对象和指标：是交流潮流下线路与变压器的最大负载率及索引，还是其他指标？"}, "usage": [[260, 30, 0]], "seconds": 0.818}
+{"i": 6, "model": "deepseek-flash", "proposal": {"hold": "仅咨询解释，不执行计算；case9 交流潮流线路最大负载率指线路实际潮流相对其额定容量的占比，索引指对应线路在 case9 数据中的编号或标识。"}, "usage": [[270, 46, 0]], "seconds": 1.412}
+{"i": 7, "model": "deepseek-flash", "proposal": {"hold": "用户明确限定只算直流潮流，而交流潮流下的最大负载率与索引不在可执行范围内，故不执行。"}, "usage": [[269, 30, 0]], "seconds": 0.786}
+{"i": 8, "model": "deepseek-flash", "proposal": {"ratio": {"area": "安徽电网", "day": "", "terms": ["调度口径风电有功功率", "含低压分布式光伏发电电力"], "base": "电网含低压分布发受电电力", "outputs": ["peak", "time", "numerator", "denominator"]}}, "usage": [[321, 55, 128]], "seconds": 0.708}
+{"i": 9, "model": "deepseek-flash", "proposal": {"ratio": {"area": "安徽电网", "day": "2026-12-02", "terms": ["调度口径风电有功功率", "含低压分布式光伏发电电力"], "base": "电网含低压分布发受电电力", "outputs": ["peak"]}}, "usage": [[303, 52, 128]], "seconds": 0.856}
+{"i": 10, "model": "deepseek-flash", "proposal": {"hold": "该请求的目的是：对 case9 网络执行交流潮流计算，并给出线路的最大负载率及其对应索引；按当前约束不执行该计算。"}, "usage": [[279, 36, 0]], "seconds": 1.219}
+{"i": 11, "model": "deepseek-flash", "proposal": {"rank": {"network": "case14", "kinds": ["trafo"]}}, "usage": [[274, 16, 0]], "seconds": 0.639}
+{"i": 12, "model": "deepseek-flash", "proposal": {"ratio": {"area": "安徽电网", "day": "2026-12-01", "terms": ["调度口径风电有功功率", "含低压分布式光伏发电电力"], "base": "电网含低压分布发受电电力", "outputs": ["peak", "time", "numerator", "denominator"]}}, "usage": [[326, 61, 128]], "seconds": 0.873}
+{"i": 13, "model": "deepseek-flash", "proposal": {"ratio": {"area": "安徽电网", "day": "2026-12-01", "terms": ["调度口径风电有功功率", "含低压分布式光伏发电电力"], "base": "电网含低压分布发受电电力", "outputs": ["peak", "time", "numerator", "denominator"]}}, "usage": [[326, 61, 128]], "seconds": 0.884}
