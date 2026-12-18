@@ -224,7 +224,7 @@ class Loop:
                     choices={k: dict(description=v.description, requires=list(v.inputs))
                              for k, v in self.reads.items() if k in available},
                     remaining=8 - s["turns"])
-        return deepcopy(cognition.compile_view(s, view))
+        return deepcopy(cognition.compile_view(s, view, self.reads))
 
     def boundary(self):
         """Summarize the unresolved decision, not the number of completed tools."""
@@ -288,7 +288,7 @@ class Loop:
         if "changes" in proposal or "focus_on" in proposal:
             proposal = dict(proposal)
             changes = proposal.pop("changes", [])
-            selected = proposal.pop("focus_on", s["focus_on"])
+            selected = proposal.pop("focus_on", None)
             change["cognitive_delta"] = cognition.edit(s, changes, selected)
             if not proposal:
                 require(not changes and selected and set(selected) != set(s["focus_on"]), "invalid refocus")

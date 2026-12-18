@@ -5,12 +5,19 @@ from copy import deepcopy
 import pytest
 
 from .engine import encode
+from .cases import anhui
+from .replay_cognition import replay
 from .test_engine import plan, reopen, settle, start
 
 
 def item(key, kind="question", status="open", *, version=0, deps=(), refs=(), scope=(), text=None):
     return dict(id=key, kind=kind, status=status, version=version, depends=list(deps),
                 refs=list(refs), scope=list(scope), text=text or key)
+
+
+def test_recorded_decisions_replay_without_model_or_history(tmp_path):
+    replay(tmp_path)
+    assert len(list(tmp_path.glob("*.db"))) == 9
 
 
 def propose(loop, target, *changes, focus=()):
@@ -127,4 +134,57 @@ def test_cannot_promote_conflict_or_reuse_changed_receipt(tmp_path):
     loop.state["receipts"]["key"]["ref"] = "another"
     with pytest.raises(ValueError, match="stale decision evidence"):
         loop.view()
+    loop.db.close()
+
+
+def test_omitted_focus_keeps_new_judgment_and_plan_basis_visible(tmp_path):
+    loop = start(tmp_path)
+    loop.decide(loop.seq, dict(plan("count"), changes=[item("stock")]), include_inputs=True)
+    settle(loop)
+    assert loop.view()["decision_request"]["focus"] == ["stock"]
+    loop.decide(loop.seq, dict(plan("audit", basis=["count"]), changes=[
+        item("stock", version=1, refs=["key"])]))
+    settle(loop)
+    loop = reopen(tmp_path, loop)
+    view = loop.view()
+    assert view["evidence"]["count"]["summary"] == "在库 4 件。"
+    assert view["decision_request"]["objects"]["stock"]["version"] == 2
+    loop.db.close()
+
+
+def test_unchanged_parent_keeps_versions_and_active_children(tmp_path):
+    loop = start(tmp_path)
+    seed(loop)
+    propose(loop, "audit", item("same", "hypothesis", "proposed", version=1, deps=["zone"], scope=["day"]),
+            item("zone", "concept", "matched", version=1, refs=["key"], scope=["zone"]), focus=["check"])
+    assert loop.state["cognition"]["check"]["status"] == "open"
+    assert all(v["version"] == 1 for v in loop.state["cognition"].values())
+    loop.db.close()
+
+
+def test_blocked_result_preserves_unchecked_sibling_without_granting_dispatch(tmp_path):
+    loop = start(tmp_path, anhui)
+    propose(loop, "mapping", item("availability"), focus=["availability"])
+    view = loop.view()
+    assert "series" not in view["choices"]
+    assert view["decision_request"]["blocked_results"] == {
+        "series": {"failed_inputs": ["mapping"], "independent_checks": ["partition"]}}
+    with pytest.raises(ValueError):
+        loop.decide(loop.seq, plan("series"))
+    assert "partition" not in loop.state["receipts"]
+    propose(loop, "partition", focus=["availability"])
+    assert loop.view()["decision_request"]["blocked_results"] == {}
+    loop.db.close()
+
+
+def test_unexecuted_actions_are_not_displayed_as_evidence(tmp_path):
+    loop = start(tmp_path, anhui)
+    propose(loop, "series", item("coverage"), focus=["coverage"])
+    view = loop.view()
+    request = view["decision_request"]
+    assert "series" not in view["evidence"]
+    assert request["execution_limits"]["series"]["status"] == "blocked"
+    assert request["eligible_refs"] == ["definitions", "mapping", "object", "partition"]
+    with pytest.raises(ValueError, match="blocked"):
+        loop.decide(loop.seq, {"answer": "wrong", "refs": ["series"]})
     loop.db.close()

@@ -98,19 +98,36 @@ def edit(state, changes, focus):
     check(len(graph) <= 128, "cognitive capacity reached")
     for item in changes:
         parents = references(item["depends"], graph)
-        graph[item["id"]]["depends"] = {k: graph[k]["version"] for k in parents}
+        graph[item["id"]]["depends"] = dict.fromkeys(parents)
+    # Resolve parent versions first, even when the model lists children first.
+    # Repeating an unchanged judgment must not invalidate downstream decisions.
+    remaining = set(edited)
+    while remaining:
+        ready = {k for k in remaining if not (graph[k]["depends"].keys() & remaining)}
+        check(ready, "cognitive cycle")
+        for key in ready:
+            row = graph[key]
+            row["depends"] = {k: graph[k]["version"] for k in row["depends"]}
+            old = state["cognition"].get(key)
+            if old and all(old[k] == v for k, v in row.items() if k not in ("version", "revision")):
+                graph[key] = deepcopy(old)
+        remaining -= ready
     invalidate(graph, set(), edited)
     for key in edited:
         parents = graph[key]["depends"]
         check(key not in closure(graph, parents), "cognitive cycle")
         check(all(graph[p]["status"] not in RETIRED for p in parents), "retired dependency")
+    if focus is None:
+        focus = sorted(k for k in edited if graph[k]["status"] not in RETIRED)
+        if not changes:
+            focus = list(state["focus_on"])
     selected = references(focus, graph)
     check(all(graph[k]["status"] not in RETIRED for k in selected), "retired focus")
     return {"changes": {k: row for k, row in graph.items() if row != state["cognition"].get(k)},
             "focus_on": selected}
 
 
-def compile_view(state, view):
+def compile_view(state, view, reads):
     """Resolve the decision's business dependencies. Other items stay addressable."""
     graph = state["cognition"]
     if not graph:
@@ -123,6 +140,10 @@ def compile_view(state, view):
                  (set(row["refs"]) & adverse and row["status"] not in RETIRED))
     chosen = closure(graph, roots)
     linked = set()
+    if state["decisions"] and state["wake"] != "requested_context":
+        # Dependencies of the just completed segment remain visible even if
+        # a model supplied a narrower focus, or omitted one entirely.
+        linked.update(state["decisions"][-1]["basis"])
     objects, index = {}, {}
     for key, row in sorted(graph.items()):
         index[key] = {k: row[k] for k in ("kind", "version", "status")}
@@ -134,7 +155,21 @@ def compile_view(state, view):
         objects[key] = dict(row, refs=sorted(row["refs"]))
     for r in linked:
         view["evidence"][r]["summary"] = state["receipts"][r]["summary"]
+    # A blocked downstream result disappears from choices. Keep the relationship
+    # between its failed input and independently checkable siblings visible.
+    blocked = {}
+    for key, read in reads.items():
+        if read.guard or key in state["receipts"]:
+            continue
+        failed = sorted(set(read.inputs) & adverse)
+        remaining = sorted(set(read.inputs) & view["choices"].keys())
+        if failed and remaining:
+            blocked[key] = {"failed_inputs": failed, "independent_checks": remaining}
+    unavailable = {k: view["evidence"].pop(k) for k, r in state["receipts"].items()
+                   if r["status"] not in {"ok", "gap", "conflict"}}
     view["decision_request"] = {"focus": state["focus_on"], "objects": objects, "index": index,
+                                "execution_limits": unavailable, "eligible_refs": sorted(view["evidence"]),
+                                "blocked_results": blocked,
                                 "open_questions": sorted(k for k, row in graph.items()
                                                          if row["kind"] == "question" and row["status"] == "open")}
     return view
