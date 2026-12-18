@@ -718,3 +718,46 @@ def test_refused_or_invalid_handoff_stops_only_its_branch(tmp_path, returned):
     packet = w.claim()["view"]
     assert packet["limits"]["execute"]["status"] == "blocked"
     assert set(packet["eligible_refs"]) == {"prepare", "other"} and w.snapshot()["read_count"] == 2
+
+
+def test_cached_inspection_keeps_its_origin_and_survives_replacement_of_an_equal_view(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"))
+    source, = w.dispatch()
+    observe(w, source)
+    address = dict(source="source", ref="ref-" + source["request"], digest="window")
+    select(w, read("window", depends=["source"]))
+    window, = w.dispatch()
+    w.observe(window["request"], status="ok", summary="window data", ref="page", region=address,
+              outline={"relation": "inspection"})
+    select(w, read("again", arguments={"q": "window"}, depends=["source"]))
+    assert not w.dispatch()
+    decision = open_work(tmp_path).claim()
+    packet = decision["view"]
+    assert packet["reason"] == "reconsider"
+    assert packet["index"]["again"]["source_node"] == "source"
+    assert packet["decision_need"]["seen_before"] == {"again": "window"}
+    assert packet["observations"]["window"]["summary"] == "window data"
+    assert "again" not in packet["observations"]
+    w.decide(decision["request"], {"changes": [read("window", version=1, arguments={"q": "different"})],
+                                   "focus": ["again"]})
+    other, = w.dispatch()
+    observe(w, other, summary="different data")
+    restored = open_work(tmp_path).claim()
+    assert restored["view"]["observations"]["again"]["summary"] == "window data"
+    assert "same_view_as" not in restored["view"]["index"]["again"]
+    w.decide(restored["request"], {"changes": [read("source", version=1, arguments={"q": "replacement"})]})
+    assert w.journal.load()["nodes"]["again"]["status"] == "invalidated"
+
+
+def test_admission_never_merges_a_region_without_the_issued_source(tmp_path):
+    w = start(tmp_path)
+    select(w, read("root"))
+    source, = w.dispatch()
+    observe(w, source)
+    select(w, read("window"))
+    window, = w.dispatch()
+    with pytest.raises(InvalidPlan, match="Inactive observation source"):
+        w.observe(window["request"], status="ok", summary="value", ref="page",
+                  region=dict(source="root", ref="not-the-source", digest="selection"))
+    assert w.journal.load()["nodes"]["window"]["status"] == "running"

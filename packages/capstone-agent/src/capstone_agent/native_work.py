@@ -280,6 +280,35 @@ class NativeWork:
             row.get("outline", {}).get("observation_ref") == args["observation_ref"]
             and self.gateway.admits_tool(self.task, row["tool"]) for row in self.index.values())
 
+    def _inspection_address(self, args):
+        """Resolve one admitted original. File references and other runs use their own readers."""
+        if not isinstance(args, dict) or "reference" in args or "historical_call_id" in args:
+            return None
+        root = args.get("work_node")
+        ref = args.get("observation_ref")
+        if isinstance(root, str):
+            root = self.index.get(root, {}).get("source_node", root)
+            actual = self.index.get(root, {}).get("outline", {}).get("observation_ref")
+            if ref is not None and actual != ref:
+                return None
+            ref = actual
+        if not isinstance(ref, str):
+            return None
+        if root is None:
+            root = next((k for k, item in self.index.items()
+                         if item.get("outline", {}).get("observation_ref") == ref), None)
+        if not isinstance(root, str) or self.index.get(root, {}).get("tool") not in self.gateway_names:
+            return None
+        selection = {k: v for k, v in args.items() if k != "work_node"}
+        selection["observation_ref"] = ref
+        if not self._can_inspect(selection):
+            return None
+        # Page size can exceed the remaining rows. The actual returned values,
+        # continuation and completeness are checked separately at admission.
+        pointers = sorted(selection["pointers"]) if "pointers" in selection else selection.get("pointer", "")
+        selected = [pointers, selection.get("offset", 0), sorted(selection.get("fields", []))]
+        return dict(source=root, ref=ref, selector=digest(selected))
+
     def supplement(self, identity, content):
         """Only called after the application acknowledges an actual user frame."""
         if identity in self.supplements:
@@ -391,6 +420,9 @@ class NativeWork:
             key = selection.get("node")
             require(isinstance(key, str) and key in self.index and
                     not any(edit.get("id") == key for edit in edits), "Select an existing unchanged source node")
+            key = self.index[key].get("source_node", key)
+            require(key in self.index and not any(edit.get("id") == key for edit in edits),
+                    "Select a current unchanged original")
             source = self.index[key]
             args = {k: v for k, v in selection.items() if k != "node"}
             if "pointers" in args and isinstance(args["pointers"], list) and len(args["pointers"]) == 1 and (
@@ -528,7 +560,8 @@ class NativeWork:
             key = (event.get("toolCallId"), event.get("toolName"))
             selection = _inspection(key[1], event.get("args"))
             if selection and (self.claim or key[0] in self.calls) and len(self.selections) < 128:
-                self.selections[key] = selection
+                address = self._inspection_address(event.get("args")) if key[1] == INSPECT else None
+                self.selections[key] = (selection, address)
             return
         if event.get("type") != "tool_execution_end":
             return
@@ -553,7 +586,8 @@ class NativeWork:
         failed = event.get("isError") is True or result.get("isError") is True
         if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
             preview = None
-        status, fields, outline = ("error" if failed else "ok"), {}, self.selections.pop((call_id, name), None)
+        outline, address = self.selections.pop((call_id, name), (None, None))
+        status, fields, region = ("error" if failed else "ok"), {}, None
         if name in self.gateway_names and not failed:
             access = self.access()
             if not access:
@@ -589,9 +623,12 @@ class NativeWork:
                         if (not isinstance(selected, dict) or selected.get("complete") is not True
                                 or selected.get("missing_pointers")):
                             status = "partial"
+                        if address and isinstance(selected, dict) and "value" in selected:
+                            region = dict(source=address["source"], ref=address["ref"],
+                                          digest=digest([address["selector"], selected]))
                 outline["result_excerpt"] = summary[:240]
         self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline,
-                          member=member)
+                          member=member, region=region)
         self.calls.pop(call_id, None)
 
     def finish(self, answer, *, alignment=False):
@@ -605,6 +642,8 @@ class NativeWork:
         basis = dict.fromkeys(ref for row in findings.values() for ref in row["refs"])
         for ref in list(basis):
             row = state["nodes"][ref]
+            if row.get("source_node"):
+                basis[row["source_node"]] = None
             if row.get("tool") == INSPECT and row["kind"] == "read":
                 basis.update(dict.fromkeys(row["when"]))
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"

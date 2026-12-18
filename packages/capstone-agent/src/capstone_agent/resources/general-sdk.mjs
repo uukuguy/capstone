@@ -674,6 +674,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     const selected=new Map(nested.map(tool=>[tool.name,tool]));
     customTools.push(wrap(createToolCompositionTool({policy:compositionPolicy,
       cwd:config.toolResultCwd??process.cwd(),catalog:config.dataGateway.catalog,admittedNames:[...selected.keys()],useLedger:gatewayUseLedger(config),
+      workSelection:config.workRuntime?()=>({revision:config.workRevision,receipts:config.workReceipts}):undefined,
       programAdmittedNames:config.gatewayCodeModeTools,
       scope:{task_id:config.researchTaskId,attempt_id:config.researchAttemptId},deadlineAt:config.deadlineAt,
       artifactFileBytes:config.artifactFileBytes,
@@ -2018,7 +2019,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
-      },config.workOptions);
+      },config.workOptions,config.workReconsider);
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
@@ -2188,8 +2189,12 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
-      options:available=>{config.workOptions=available;},
-      bindReferences:refs=>{config.workReferences=refs;}}):undefined;
+      options:(available,reconsider)=>{config.workOptions=available;config.workReconsider=reconsider;},
+      bindReferences:(refs,revision)=>{
+        config.workReferences=refs;
+        config.workReceipts=new Set(refs.values());
+        config.workRevision=revision;
+      }}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;

@@ -1077,6 +1077,8 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     from tools.ci_scope import WORK_HARNESS_FILES, classify as gate, work_harness_deployment_document
 
     paths = sorted(WORK_HARNESS_FILES)
+    assert 'packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs' in paths
+    assert 'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs' in paths
     assert gate(paths) == "work-harness"
     assert gate(paths, target="main") == gate(paths, release=True) == "release"
     assert gate([p for p in paths if not p.endswith("test_native_work.py")]) != "work-harness"

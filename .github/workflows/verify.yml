@@ -724,7 +724,7 @@ jobs:
             "$tests"/test_{native_work,general_pi_server,general_pi_executor,model_request_pool_events,data_gateway_relay}.py \
             tools/tests/test_{ci_scope,image_layer_order,host_runtime_contract}.py
           node --test "$tests"/general-sdk-{capacity,steering}.test.mjs "$tests"/application-tool-dispatch.test.mjs \
-            "$tests"/fixtures/{model-request-pool,alignment-checkpoint,tool-call-scheduler,tool-result-context,tool-discovery}.test.mjs
+            "$tests"/fixtures/{model-request-pool,alignment-checkpoint,tool-call-scheduler,tool-result-context,tool-discovery,tool-composition}.test.mjs
       - name: Verify collaborative alignment mode
         if: steps.scope.outputs.gate == 'aligned-work-mode'
         timeout-minutes: 8

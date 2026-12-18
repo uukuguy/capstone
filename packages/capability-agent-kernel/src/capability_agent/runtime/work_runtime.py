@@ -101,11 +101,15 @@ def _decision_need(state, packet, trigger):
     directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
     current = max(directions, key=lambda k: nodes[k].get("recorded_at", 0), default=None)
     changes = {"obtained": [], "expanded": [], "reused": [], "rechecked": [], "capabilities": [], "failed": []}
+    seen_before = {}
     for key in state["recent"]:
         row = nodes[key]
         outline = row.get("receipt", {}).get("outline", {})
         if row.get("rechecked"):
             changes["rechecked"].append(key)
+        elif row.get("same_view_as"):
+            changes["reused"].append(key)
+            seen_before[key] = row["same_view_as"]
         elif row.get("reused_from") or outline.get("reused_from"):
             changes["reused"].append(key)
         elif row["status"] not in CITABLE:
@@ -142,6 +146,7 @@ def _decision_need(state, packet, trigger):
                 current = None
     return {
         "trigger": trigger, "current_decision": current,
+        "seen_before": seen_before,
         "last_selection": selection,
         "can_advance": can_advance,
         "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
@@ -214,6 +219,12 @@ def _route(state, capacity) -> dict[str, Any]:
         return {"action": "wait", "requests": pending}
     if state["model_count"] >= state["max_models"]:
         return {"action": "wait", "requests": pending} if pending else {"action": "limited", "reason": "model_budget"}
+    if not state["wake"] and not pending:
+        received = [state["nodes"][k] for k in state["recent"]]
+        if any(r.get("same_view_as") or (r.get("region") and r.get("reused_from")) for r in received) and all(
+                r.get("same_view_as") or r.get("reused_from") or r["status"] == "error" or
+                r.get("receipt", {}).get("outline", {}).get("reused_from") for r in received):
+            return {"action": "model", "reason": "reconsider"}
     return {"action": "model", "reason": state["wake"] or (
         "exception" if issues else "read_budget" if ready else "synthesis")}
 
@@ -443,8 +454,9 @@ class Work:
                 "notice": "Previous requests only. Check their scope against the correction. "
                           "Select independent unchanged items with recheck. Prior values are not evidence."}
         if state["recent"] and not packet["decision_need"]["new"]:
-            packet["reuse"] = {"originals": {k: nodes[k].get("reused_from") or
-                                            nodes[k]["receipt"]["outline"]["reused_from"] for k in state["recent"]},
+            packet["reuse"] = {"originals": {k: (nodes[nodes[k]["same_view_as"]]["receipt"]["ref"]
+                                            if nodes[k].get("same_view_as") else nodes[k].get("reused_from") or
+                                            nodes[k]["receipt"]["outline"]["reused_from"]) for k in state["recent"]},
                                "notice": "All reads reused existing observations. No new data was obtained. "
                                          "Read a saved field, revise the question or answer with the known limitations."}
         if state.get("predecessor"):
@@ -585,7 +597,8 @@ class Work:
             k for k in [*reversed(claim["recent"]), *state.get("working", ())]
             if k not in reviewed and nodes[k]["status"] == "ok"
             and "outline" in nodes[k].get("receipt", {})
-            and not nodes[k].get("reused_from") and not nodes[k]["receipt"]["outline"].get("reused_from")))
+            and not nodes[k].get("same_view_as") and not nodes[k].get("reused_from")
+            and not nodes[k]["receipt"]["outline"].get("reused_from")))
         updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
         actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
                    and nodes[c["id"]] != state["nodes"].get(c["id"])]
@@ -645,6 +658,12 @@ class Work:
                            reused_from=existing["request"])
                 if "receipt" in existing:
                     row["receipt"] = existing["receipt"]
+                    if "region" in existing:
+                        root = existing["source_node"]
+                        row.update(region=existing["region"], source_node=root,
+                                   depends=sorted({root, *row["depends"]}))
+                        if existing["status"] == "ok":
+                            row["same_view_as"] = existing.get("same_view_as", original)
                     recent.append(_advance(nodes, key, access))
                 continue
             if signature in unresolved:
@@ -666,10 +685,12 @@ class Work:
                      "dispatch", requests=[c["request"] for c in calls])
         return calls
 
-    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None, member=None):
+    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None, member=None,
+                region=None):
         state, access = self._load()
         fields = {} if fields is None else fields
         fingerprint = digest([status, summary, ref, fields] + ([outline] if outline is not None else [])
+                             + ([region] if region is not None else [])
                              + ([member] if member is not None else []))
         old = state["settled"].get(request)
         if old and not reconcile:
@@ -702,7 +723,7 @@ class Work:
                 require(not state["claim"] and status != "unknown", "Cannot reconcile an active decision")
                 nodes = {**nodes, key: dict(nodes[key], status="running")}
             nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields,
-                          grants=access.grants, outline=outline)
+                          grants=access.grants, outline=outline, region=region)
             if status != "unknown":
                 unresolved.pop(nodes[key]["fingerprint"], None)
         added = [_advance(nodes, key, access) for key in keys]

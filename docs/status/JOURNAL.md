@@ -2754,3 +2754,5 @@ check passed. No CI, integration or remote deployment performed.
 - aa6976901 merged through #764 as 12b445054. Decisions can retain a business judgment without a separate model request.
 - #764 CI passed. Guarded transfers passed 59 Kernel, 700 application and 146 Node checks. 35 skipped. Types passed.
 - Synthetic preflight p24 stopped but showed complete. Denied reads now retain limits. p25 and 17 focused cases passed.
+- 47abab0ea merged through #765 as a0087372b. Model-selected handoffs now enforce request equality and stop at a refusal.
+- #765 CI passed. Revision fencing and repeated inspections passed 61 Kernel, 704 application and 215 Node checks. 35 skipped.
