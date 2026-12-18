@@ -22,6 +22,8 @@ export const workPolicy='Decide from the current instruction and work_view. Trea
   'Answer now if nothing else would change the result. Report verified scope, missing data and unverified conditions separately. '+
   'Call independent published tools together with their typed arguments. Work state automatically saves each admitted result. '+
   'Use agent_work for dependencies, paging, polling and changes to the graph. '+
+  'If you choose both a preflight and execution of that same read, check work_view.transfers for compatible actions. '+
+  'Submit both in changes, with from_request on the execution. For preview only, omit execution. '+
   'If more pages are required and decision_need.can_advance has a node, use agent_work advance with that node. Do not restart from the first page. '+
   'Do not spend a turn rewriting the plan or recording a conclusion before you answer. No private reasoning. '+
   'Use the current facts to check variants. Ask only for a consequential unresolved choice. '+
@@ -103,6 +105,7 @@ export function workTool(reader){
         id:{type:'string'},version:{type:'integer',minimum:0},kind:{type:'string'},text:{type:'string'},
         status:{type:'string'},refs:list,depends:list,tool:{type:'string'},arguments:{type:'object'},
         purpose:{type:'string'},after:list,targets:list,when:{type:'object'},bind:{type:'object'},
+        from_request:{type:'string',description:'Pass the complete unchanged request from the selected preflight node. Use only when work_view.transfers lists its tool under the execution tool. Omit arguments. The host checks the request and supplies the issued guard.'},
         repeat:{type:'object',required:['pointer','max_steps'],additionalProperties:false,
           properties:bounds,description:'Advance or poll this read with its returned action. Counts the first read.'},
         follow:{type:'object',required:['node','pointer'],additionalProperties:false,

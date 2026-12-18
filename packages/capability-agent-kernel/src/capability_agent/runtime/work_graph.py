@@ -83,6 +83,9 @@ class Grant:
     # A correction may retain an independent observation only after a
     # current, host-owned check of the original receipt and its read contract.
     recheck: Callable[[str], bool] | None = field(default=None, repr=False)
+    # The adapter owns request equivalence and the scoped protocol handle.
+    # One selected producer can supply the complete, immutable next input.
+    transfers: Mapping[str, Callable[[str], dict[str, Any] | None]] = field(default_factory=dict, repr=False)
 
 
 STATES = {
@@ -176,7 +179,8 @@ def _check_bound(settings):
 
 def _read(item, nodes, grants, scope):
     require(not item.keys() - {"id", "version", "tool", "arguments", "bind", "depends", "after",
-                               "scope", "when", "purpose", "targets", "follow", "repeat"}, "Unexpected action field")
+                               "scope", "when", "purpose", "targets", "follow", "repeat", "from_request"},
+            "Unexpected action field")
     tool, args, bindings = item.get("tool"), item.get("arguments", {}), item.get("bind", {})
     require(isinstance(tool, str) and tool in grants, f"Read not granted for {item['id']}. Check the active read catalog.")
     grant = grants[tool]
@@ -188,7 +192,13 @@ def _read(item, nodes, grants, scope):
                                          for k, v in when.items()), "Invalid guard")
     required = set(deps) | set(when)
     follow = item.get("follow")
-    if "follow" in item:
+    if "from_request" in item:
+        origin = item["from_request"]
+        require(isinstance(origin, str) and origin in nodes and when.get(origin, "ok") == "ok"
+                and not {"arguments", "bind", "repeat", "follow"} & item.keys(),
+                "Select one approved original without changing its inputs")
+        required.add(origin)
+    elif "follow" in item:
         require(grant.follow and isinstance(follow, dict) and {"node", "pointer"} <= follow.keys()
                 and not follow.keys() - {"node", "pointer", "max_steps", "max_wait_ms"}
                 and isinstance(follow["node"], str) and follow["node"] in nodes
@@ -209,11 +219,12 @@ def _read(item, nodes, grants, scope):
                 and all(isinstance(k, str) for k in source) and source[0] in nodes, "Invalid binding")
         required.add(source[0])
     require(len(required) <= 32, "Too many prerequisites")
-    require(follow or bindings or grant.validate(deepcopy(args)) is True,
+    require(follow or bindings or "from_request" in item or grant.validate(deepcopy(args)) is True,
             f"Invalid read arguments for {item['id']}. Check the published schema. No changes were applied.")
     dimensions = set(scope if grant.scope is None else grant.scope) | set(refs(item.get("scope", []), scope))
     require(dimensions <= scope.keys(), "Missing scope")
     return dict(kind="read", tool=tool, contract=grant.version, arguments=args, bind=bindings,
+                **({"from_request": item["from_request"]} if "from_request" in item else {}),
                 follow=follow, **({"repeat": item["repeat"]} if "repeat" in item else {}),
                 status="planned", depends=sorted(required), after=refs(item.get("after", []), nodes),
                 when=when, scope={k: scope[k] for k in sorted(dimensions)}, refs=[],
@@ -247,6 +258,13 @@ def _check_edges(nodes, row, grants):
                 "Use only current goal, question, commitment or decision ids in targets. Omit targets if none apply.")
     if row.get("follow"):
         require(nodes[row["follow"]["node"]]["kind"] in {"read", "external"}, "Invalid action source")
+    if row.get("from_request"):
+        parent = nodes[row["from_request"]]
+        source = grants.get(parent.get("tool"))
+        require(parent["kind"] in {"read", "external"} and source
+                and parent.get("contract", source.version) == source.version
+                and parent["tool"] in grants[row["tool"]].transfers,
+                "No approved transfer between these contracts")
     for key in row.get("diagnostics", ()):
         require(nodes[key]["status"] in {"error", "unknown", "blocked"},
                 "A diagnostic must identify a failed, blocked or unconfirmed attempt")
@@ -378,6 +396,14 @@ def action_for(nodes, key, grants):
     _check_edges(nodes, row, grants)
     if row.get("follow"):
         return continuation(nodes[row["follow"]["node"]], row, grant)
+    if row.get("from_request"):
+        source = nodes[row["from_request"]]
+        require(source["status"] == "ok" and "receipt" in source, "No verified source request")
+        bound = grant.transfers[source["tool"]](source["receipt"]["ref"])
+        require(isinstance(bound, dict) and len(encode(bound)) <= 65536
+                and grant.validate(deepcopy(bound)) is True,
+                "Request transfer unavailable. Check the current source, scope and execution limits.")
+        return BoundAction(deepcopy(bound))
     args = deepcopy(row["arguments"])
     for target, (producer, field_name) in row["bind"].items():
         fields = nodes[producer]["receipt"]["fields"]

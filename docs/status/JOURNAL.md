@@ -2751,3 +2751,6 @@ check passed. No CI, integration or remote deployment performed.
 - a7527e09b merged through #763 as b36c55889. Rechecks preserve unaffected work and reject stale or superseded observations.
 - 98c4d7673 waits for relay cleanup after #762 CI exposed a timing race. Three checks passed. #763 CI passed.
 - Selection and same-turn judgments passed 56 Kernel, 685 application and 146 Node checks. 35 skipped. Pyright passed.
+- aa6976901 merged through #764 as 12b445054. Decisions can retain a business judgment without a separate model request.
+- #764 CI passed. Guarded transfers passed 59 Kernel, 700 application and 146 Node checks. 35 skipped. Types passed.
+- Synthetic preflight p24 stopped but showed complete. Denied reads now retain limits. p25 and 17 focused cases passed.
