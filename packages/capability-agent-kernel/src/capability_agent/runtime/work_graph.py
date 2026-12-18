@@ -83,9 +83,12 @@ class Grant:
     # A correction may retain an independent observation only after a
     # current, host-owned check of the original receipt and its read contract.
     recheck: Callable[[str], bool] | None = field(default=None, repr=False)
-    # The adapter owns request equivalence and the scoped protocol handle.
-    # One selected producer can supply the complete, immutable next input.
+    # Pure, local checks only. The adapter owns request equivalence and the
+    # scoped handle. A candidate can be inspected without dispatching a read.
     transfers: Mapping[str, Callable[[str], dict[str, Any] | None]] = field(default_factory=dict, repr=False)
+    # A direct read may already have fulfilled an offered transfer. This
+    # lookup only identifies a receipt, never imports its values or scope.
+    issued: Callable[[dict[str, Any]], str | None] | None = field(default=None, repr=False)
 
 
 STATES = {
@@ -393,6 +396,18 @@ def continuation(source, row, grant, *, dispatching=True):
     return action
 
 
+def bound_transfer(source, grant):
+    """Check the immutable original both when offering and when dispatching a transfer."""
+    require(source["status"] == "ok" and "receipt" in source, "No verified source request")
+    resolve = grant.transfers.get(source["tool"])
+    require(resolve is not None, "No approved transfer between these contracts")
+    bound = resolve(source["receipt"]["ref"])
+    require(isinstance(bound, dict) and len(encode(bound)) <= 65536
+            and grant.validate(deepcopy(bound)) is True,
+            "Request transfer unavailable. Check the current source, scope and execution limits.")
+    return BoundAction(deepcopy(bound))
+
+
 def action_for(nodes, key, grants):
     row = nodes[key]
     require(classify(nodes, key) == "ready", "Action not ready")
@@ -402,13 +417,7 @@ def action_for(nodes, key, grants):
     if row.get("follow"):
         return continuation(nodes[row["follow"]["node"]], row, grant)
     if row.get("from_request"):
-        source = nodes[row["from_request"]]
-        require(source["status"] == "ok" and "receipt" in source, "No verified source request")
-        bound = grant.transfers[source["tool"]](source["receipt"]["ref"])
-        require(isinstance(bound, dict) and len(encode(bound)) <= 65536
-                and grant.validate(deepcopy(bound)) is True,
-                "Request transfer unavailable. Check the current source, scope and execution limits.")
-        return BoundAction(deepcopy(bound))
+        return bound_transfer(nodes[row["from_request"]], grant)
     args = deepcopy(row["arguments"])
     for target, (producer, field_name) in row["bind"].items():
         fields = nodes[producer]["receipt"]["fields"]

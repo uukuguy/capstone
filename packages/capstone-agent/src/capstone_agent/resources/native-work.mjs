@@ -27,10 +27,15 @@ export const workPolicy='Decide from the current instruction and work_view. Trea
   'Use agent_work for dependencies, paging, polling and changes to the graph. '+
   'If you choose both a preflight and execution of that same read, check work_view.transfers for compatible actions. '+
   'Submit both in changes, with from_request on the execution. For preview only, omit execution. '+
+  'decision_need.can_execute lists preflights that have not supplied the requested results. '+
+  'If the data are needed, select one or more with agent_work execute, e.g. {"execute":[{"node":"a"},{"node":"b"}]}. '+
+  'A successful preflight is never the result of its proposed read. '+
   'If more pages are required and decision_need.can_advance has a node, use agent_work advance with that node. Do not restart from the first page. '+
   'Do not spend a turn rewriting the plan or recording a conclusion before you answer. No private reasoning. '+
   'Use the current facts to check variants. Ask only for a consequential unresolved choice. '+
   'Reuse the indexed results. An expanded field is a view of an existing source. Repeated reads provide no new evidence. '+
+  'Use index[node].outline.returned_items for the exact length of each returned array. Never infer a source total from a page. '+
+  'Use fields_at and the exact array pointers in returned_items. The root starts at the source, outside summary/result. '+
   'Inspect missing fields together using their issued node ids. If a field is absent check the actual contract or change the approach. '+
   'Cite only eligible_refs. Failed actions explain a limitation but establish no business fact. When work is pending add independent work or wait.';
 
@@ -61,6 +66,29 @@ export function projectWorkTools(context,isRead,available={},reconsider=false){
   return {...context,tools};
 }
 
+function originalSelection(args,location){
+  if(!location)return args;
+  const canonical=pointer=>{
+    const prefix=location.view_prefixes?.find(key=>pointer===key||pointer.startsWith(key+'/'));
+    return prefix?pointer.slice(prefix.length):pointer;
+  };
+  if(args.pointers)return {...args,pointers:args.pointers.map(canonical)};
+  const pointer=canonical(args.pointer??'');
+  if(args.fields?.length&&args.offset===undefined&&args.limit===undefined){
+    // Object projection and array column projection have different semantics.
+    // Use exact keys only. Do not discard explicit paging or infer a row set.
+    const known=location.fields_at;
+    let base=pointer;
+    if(!base&&!location.index_partial&&known?.['/data']&&
+      args.fields.every(key=>!known['']?.includes(key)&&known['/data'].includes(key)))base='/data';
+    if(known?.[base]&&args.fields.every(key=>known[base].includes(key))){
+      const {fields,pointer:unused,...rest}=args;
+      return {...rest,pointers:fields.map(key=>base+'/'+key.replaceAll('~','~0').replaceAll('/','~1'))};
+    }
+  }
+  return {...args,pointer};
+}
+
 export function workReader(reader,config){
   const {historical_call_id:historical,...properties}=reader.parameters.properties;
   return {...reader,
@@ -82,7 +110,14 @@ export function workReader(reader,config){
       if(selected!==undefined&&!config.workReceipts?.has(selected)){
         return {isError:true,content:[{type:'text',text:'This observation is outside the current work revision. Select an eligible source or recheck its scope.'}]};
       }
-      return reader.execute(callId,args,signal);
+      const selection=originalSelection(args,config.workLocations?.get(selected));
+      const result=await reader.execute(callId,selection,signal);
+      if(!selected||result.isError)return result;
+      // Equality must refer to the actual issued field. Display aliases and
+      // different page limits returning the same slice add no new material.
+      const pointers=selection.pointers?[...selection.pointers].sort():selection.pointer??'';
+      const key=hash([pointers,selection.offset??0,[...(selection.fields??[])].sort()]);
+      return {...result,details:{...result.details,work_selector:key}};
     }};
 }
 
@@ -102,6 +137,10 @@ export function workTool(reader){
       'Use focus alone to expand indexed items. Use history alone with a judgment key and its previous_through value as through to read the prior version. Use wait:true when a pending independent read is needed.',
     parameters:{type:'object',additionalProperties:false,properties:{
       recheck:{...list,minItems:1,description:'After a correction, select unchanged independent requests in prior_scope.candidates. The host verifies the current receipt. Do not cite old results or recheck a changed period or object.'},
+      execute:{type:'array',minItems:1,maxItems:16,
+        description:'Execute selected unchanged requests in decision_need.can_execute. Specify tool only to distinguish multiple offered targets.',
+        items:{type:'object',required:['node'],additionalProperties:false,
+          properties:{node:{type:'string'},tool:{type:'string'}}}},
       advance:{...list,minItems:1,maxItems:16,
         description:'Continue a selected incomplete series from decision_need.can_advance. Use the issued cursor or live job to completion, up to 16 more steps. Omit for a preview or a single page.'},
       findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question.',
@@ -253,11 +292,21 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       'Resolve the business question from the existing results, choose another authorized approach, or report the limitation. '+
       'For a different field or page use agent_work inspect with its original node. Do not repeat the same selection.';
     options?.(decision_need.can_advance,reconsider);
+    const locations=new Map();
     bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{
       const root=packet.index[key].source_node??key;
       const ref=packet.index[root]?.outline?.observation_ref??packet.observations[root]?.ref??packet.index[root]?.ref;
+      const outline=packet.index[root]?.outline;
+      if(ref&&outline?.observation_ref===ref)locations.set(ref,outline);
       return ref?[[key,ref]]:[];
-    })),packet.revision);
+    })),packet.revision,locations);
+    // Adapter-only aliases must not become model-suggested paths.
+    for(const row of Object.values(packet.index)){
+      if(row.outline?.view_prefixes){
+        const {view_prefixes,...visible}=row.outline;
+        row.outline=visible;
+      }
+    }
     for(const observation of Object.values(packet.observations)){
       if(typeof observation.summary==='string'&&/^[{[]/.test(observation.summary)){
         try{observation.summary=JSON.parse(observation.summary);}catch{/* a text-only result */}

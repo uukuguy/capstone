@@ -82,6 +82,14 @@ def _checked_request_arguments(source, arguments):
     return {**deepcopy(arguments), 'expected_query_ref': guard}
 
 
+def work_query_label(arguments):
+    """Keep the requested operation visible before long protocol guards.
+
+    Display order only. Never change field presence or the actual request.
+    """
+    return {k: arguments[k] for k in sorted(arguments, key=lambda k: (k != 'request', k.startswith('expected_')))}
+
+
 def _summarize_response_schema(content: object) -> dict | None:
     """Summarize domain-neutral structural shape of an upstream tool response without cell values."""
     if not isinstance(content, dict):
@@ -295,8 +303,22 @@ class DataGatewayAccess:
                     sources = {src: lambda ref, src=src, dst=target: self._work_transfer(task_id, src, dst, ref)
                                for src in candidates.get(pair, ())}
                     if sources:
-                        grants[target] = replace(grants[target], transfers=sources)
+                        grants[target] = replace(grants[target], transfers=sources,
+                            issued=lambda args, dst=target: self._work_completed(task_id, dst, args))
             return grants
+
+    def _work_completed(self, task_id, name, args):
+        """Match a previous direct read to the same complete guarded request."""
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record:
+                return None
+            key = fingerprint({'name': name, 'arguments': args})
+            receipt = record.get('read_observations', {}).get(key, {}).get('observation', {})
+            ref = receipt.get('tool_call_id')
+            if ref and self._work_current(task_id, name, ref):
+                return ref
+            return None
 
     def _work_transfer(self, task_id, origin, target, ref):
         """The model selected both actions. Recheck their contracts and the original under one lease."""

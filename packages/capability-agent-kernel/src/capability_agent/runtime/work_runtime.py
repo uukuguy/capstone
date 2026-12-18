@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .work_graph import (
     CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
-    classify, continuation, digest, encode, identifier, refs, require, revise, text, view, withdraw_observations,
+    bound_transfer, classify, continuation, digest, encode, identifier, refs, require, revise, text, view, withdraw_observations,
 )
 from .work_journal import WorkJournal
 
@@ -154,6 +154,40 @@ def _decision_need(state, packet, trigger):
         "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
         "pending": [k for k, row in nodes.items() if row["status"] == "running"],
     }
+
+
+def _transfer_choices(state, packet, grants, transfers):
+    """Show a concrete optional action only for a live, unconsumed original.
+
+    Never include bound arguments in the view. The choice is advisory. All
+    contracts and receipt identities are checked again on dispatch.
+    """
+    if state["read_count"] >= state["max_reads"]:
+        return {}
+    nodes = state["nodes"]
+    consumed = {(n["from_request"], n["tool"]) for n in nodes.values()
+                if n.get("from_request") and n["status"] not in RETIRED}
+    issued = {(nodes[k]["tool"], nodes[k]["receipt"]["ref"]) for k in packet["eligible_refs"]}
+    choices = {}
+    for key in packet["eligible_refs"]:
+        row = nodes[key]
+        source = grants.get(row["tool"])
+        if (not source or row["status"] != "ok" or row.get("part_of") or row.get("stopped")
+                or row.get("contract", source.version) != source.version or row.get("reused_from")
+                or row["receipt"].get("outline", {}).get("reused_from")):
+            continue
+        for target, origins in sorted(transfers.items()):
+            if row["tool"] not in origins or (key, target) in consumed:
+                continue
+            try:
+                grant = grants[target]
+                proposed = bound_transfer(row, grant)
+                if grant.issued and (target, grant.issued(proposed.arguments)) in issued:
+                    continue
+            except InvalidPlan:
+                continue
+            choices.setdefault(key, []).append(target)
+    return choices
 
 
 def _signature(row, args, access):
@@ -478,6 +512,9 @@ class Work:
                      if v.transfers.keys() & access.grants.keys()}
         if transfers:
             packet["transfers"] = transfers
+            options = _transfer_choices(state, packet, access.grants, transfers)
+            if options:
+                packet["decision_need"]["can_execute"] = options
         # Ongoing reads are explicitly *not* a basis. Their independent results may
         # arrive during this decision, but cannot be cited or silently finalized.
         frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running"}

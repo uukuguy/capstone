@@ -1387,3 +1387,156 @@ def test_invalid_reader_note_omits_only_the_update(tmp_path, bad):
     assert work_view(requests[-1])["decision_need"]["current_decision"]
     assert "selected file result" in json.dumps(work_view(requests[-1]))
     assert len(requests) == state["model_count"] == 2
+
+
+def test_an_accepted_preflight_offers_an_optional_unchanged_execution(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append((name, arguments))
+        data = checked_result(arguments)
+        if name == FETCH:
+            return {"structuredContent": {"status": "ok", "data": {"items": [2, 3]}}}
+        if arguments["request"]["key"] == "rejected":
+            data["data"]["approval_required"] = True
+        return {"structuredContent": data}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream)
+    arguments = {"request": {"key": "first", "code": "abc"}, "expected_source_revision": "version-1"}
+    preview = select(CHECK, arguments, "checked")
+    preview["tool_calls"].append({**select(CHECK, {"request": {"key": "rejected"}}, "denied")["tool_calls"][0],
+                                  "index": 1})
+    invalid = [
+        [{"node": "t1_1"}],
+        [{"node": "t1_0", "tool": "unpublished"}],
+        [{"node": "t1_0", "arguments": {"request": {"key": "tampered"}}}],
+        [{"node": "t1_0"}, {"node": "t1_0", "tool": FETCH}],
+    ]
+    attempts = [select("agent_work", {"execute": item}, f"bad{i}") for i, item in enumerate(invalid)]
+    execute = select("agent_work", {"execute": [{"node": "t1_0"}]}, "ok")
+    requests, _, state = run_sdk(tmp_path, cfg, [preview, *attempts, execute, DONE], gateway)
+    for request in requests[1:-1]:
+        view = work_view(request)
+        assert view["decision_need"]["can_execute"] == {"t1_0": [FETCH]}
+    assert all(work_view(r)["reason"] == "repair" for r in requests[2:-1])
+    final = work_view(requests[-1])
+    assert "can_execute" not in final["decision_need"]
+    assert len(calls) == 3 and calls[-1] == (FETCH, {**arguments, "expected_query_ref": "d" * 64})
+    key, = final["decision_need"]["obtained"]
+    assert final["observations"][key]["summary"]["result"]["data"]["items"] == [2, 3]
+    assert state["model_count"] == len(requests)
+
+
+def test_gateway_view_counts_only_issued_arrays_and_preserves_original_labels():
+    from copy import deepcopy
+    from capstone_agent.native_work import _gateway_view
+
+    args = {"expected_service_sha256": "b" * 64, "expected_source_revision": "r" * 220,
+            "request": {"selected": "identity", "omitted": None}}
+    original = deepcopy(args)
+    source = {"status": "partial", "data": {"a/b~c": list(range(43)), "empty": [],
+              "total": 108, "next_offset": 43, "complete": False, "has_more": True}}
+    preview = [json.dumps({"preview_truncated": True, "full_result": {"path": "private"},
+                           "preview": {"data": {"a/b~c": [1, 2]}}})]
+    text, outline = _gateway_view(source, args, "issued", preview)
+    assert outline["returned_items"] == {"/data/a~1b~0c": 43, "/data/empty": 0}
+    assert outline["page"] == {"next_offset": 43, "complete": False, "has_more": True}
+    assert outline["query_excerpt"].startswith('{"request":{"selected":"identity"')
+    assert outline["query_excerpt"].endswith("…") and args == original
+    assert "private" not in text and "private" not in json.dumps(outline)
+    for data in ({"next_offset": -1, "has_more": 1, "complete": "yes", "total": 342},
+                 {str(i) + "水" * 80: [i] for i in range(300)}, {}, [1, 2]):
+        _, other = _gateway_view({"status": "ok", "data": data}, args, "issued", [])
+        assert "page" not in other and len(json.dumps(other, ensure_ascii=False).encode()) < 4096
+        if isinstance(data, list):
+            assert other["returned_items"] == {"/data": 2}
+        if len(data) > 64:
+            assert other["index_partial"] is True
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_reader_alias_and_object_fields_use_the_actual_issued_root(tmp_path, planned):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(name)
+        return {"structuredContent": {"status": "ok", "data": {"object": {"key": "north"}, "a/b": "found",
+                                      "items": [{"n": i} for i in range(43)], "next_offset": None}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "north"}, "north")
+    selections = [{"pointer": "/summary/result/data/items", "fields": ["n"], "offset": 42, "limit": 10},
+                  {"fields": ["object", "a/b", "next_offset"]},
+                  {"pointers": ["/result/data/object/key", "/structuredContent/data/items/3/n"]}]
+    if planned:
+        reads = [select("agent_work", {"inspect": [{"node": "t1_0", **s} for s in selections]}, "inspect")]
+    else:
+        reads = [select("agent_observation_read", {"work_node": "t1_0", **s}, f"call_{i}")
+                 for i, s in enumerate(selections)]
+    requests, _, state = run_sdk(tmp_path, cfg, [first, *reads, DONE], gateway)
+    start = work_view(requests[1])["index"]["t1_0"]["outline"]
+    assert start["returned_items"] == {"/data/items": 43} and start["page"] == {"next_offset": None}
+    assert "view_prefixes" not in start
+    views = [json.loads(row["receipt"]["summary"]) for row in state["nodes"].values()
+             if row.get("tool") == "agent_observation_read"]
+    assert len(views) == 3 and calls == [READ]
+    assert all(row["complete"] is True for row in views)
+    assert any(s["value"] == [{"n": 42}] and s["total"] == 43 for s in views)
+    assert any(s["value"] == {"/data/object": {"key": "north"}, "/data/a~1b": "found",
+                              "/data/next_offset": None} for s in views)
+    assert any(s["value"] == {"/data/object/key": "north", "/data/items/3/n": 3} for s in views)
+
+
+def test_reader_alias_never_replaces_a_real_root_or_drops_explicit_paging(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "result": {"label": "top"},
+                                      "data": {"label": "inner", "other": "value"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    requests, _, state = run_sdk(tmp_path, cfg, [
+        select(READ, {"key": "north"}, "north"),
+        select("agent_work", {"inspect": [{"node": "t1_0", "pointer": "/result/label"},
+                                            {"node": "t1_0", "fields": ["label"], "offset": 10}]}, "inspect"), DONE], gateway)
+    results = [row for row in state["nodes"].values() if row.get("tool") == "agent_observation_read"]
+    assert sorted(r["status"] for r in results) == ["error", "ok"]
+    row, = [r for r in results if r["status"] == "ok"]
+    assert json.loads(row["receipt"]["summary"])["value"] == "top"
+    assert len(work_view(requests[-1])["diagnostic_refs"]) == 1
+
+
+def test_preflight_not_offered_again_after_a_matching_direct_read(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(name)
+        if name == CHECK:
+            return {"structuredContent": checked_result(arguments)}
+        return {"structuredContent": {"status": "ok", "data": {"result": "verified"}}}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream)
+    args = {"request": {"key": "same"}, "expected_source_revision": "version-1"}
+    requests, _, _ = run_sdk(tmp_path, cfg, [select(CHECK, args, "check"),
+        select(FETCH, {**args, "expected_query_ref": "d" * 64}, "execute"), DONE], gateway)
+    assert work_view(requests[1])["decision_need"]["can_execute"] == {"t1_0": [FETCH]}
+    assert "can_execute" not in work_view(requests[-1])["decision_need"]
+    assert calls == [CHECK, FETCH]
+
+
+def test_reader_alias_is_not_an_independent_observation(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"key": "source"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    requests, _, _ = run_sdk(tmp_path, cfg, [
+        select(READ, {"key": "north"}, "north"),
+        select("agent_observation_read", {"work_node": "t1_0", "pointer": "/summary/result/data/key"}, "alias"),
+        select("agent_work", {"inspect": [{"node": "t1_0", "pointer": "/data/key"}]}, "exact"), DONE], gateway)
+    final = work_view(requests[-1])
+    assert final["reason"] == "reconsider"
+    assert len(final["decision_need"]["seen_before"]) == 1
+    assert not final["decision_need"]["new"]

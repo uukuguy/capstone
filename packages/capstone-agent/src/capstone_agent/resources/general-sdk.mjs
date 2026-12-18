@@ -602,7 +602,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     for(const leaf of createDataGatewayTools(config)){
       if(applicationToolAdmission(config,leaf.name).accepted)reads.set(leaf.name,wrap(leaf));
     }
-    if(observationReader&&config.dataGateway)reads.set(observationReader.name,wrap(observationReader));
+    if(observationReader&&config.dataGateway)reads.set(observationReader.name,wrap(workReader(observationReader,config)));
     config.invokeWorkRead=async(name,id,args,signal,fresh)=>{
       const read=reads.get(name);
       if(!read)throw Error('Read is unavailable in this work');
@@ -2190,8 +2190,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const work=transport?installWorkLoop(session,{request:transport.request,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       options:(available,reconsider)=>{config.workOptions=available;config.workReconsider=reconsider;},
-      bindReferences:(refs,revision)=>{
+      bindReferences:(refs,revision,locations)=>{
         config.workReferences=refs;
+        config.workLocations=locations;
         config.workReceipts=new Set(refs.values());
         config.workRevision=revision;
       }}):undefined;
