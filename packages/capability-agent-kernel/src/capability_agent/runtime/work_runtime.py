@@ -12,7 +12,8 @@ from uuid import uuid4
 
 from .work_graph import (
     CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
-    bound_transfer, classify, continuation, digest, encode, identifier, refs, require, revise, text, view, withdraw_observations,
+    bound_transfer, classify, closure, continuation, digest, encode, identifier, refs, require, revise, text, view,
+    withdraw_observations,
 )
 from .work_journal import WorkJournal
 
@@ -452,17 +453,60 @@ def _advance(nodes, key, access):
     return part
 
 
-def _route(state, capacity, window: _Review | None = None) -> dict[str, Any]:
+def _continuing(state, window: _Review, grants):
+    """Freeze only previously selected independent reads for a live local call."""
+    nodes = state["nodes"]
+    if not window.ready or not _waiting(state) or state["read_count"] >= state["max_reads"]:
+        return {}
+
+    def explicit(row):
+        return row.get("targets") and all(
+            nodes[t]["kind"] in {"goal", "question", "commitment"} and nodes[t]["status"] == "open"
+            and nodes[t].get("recorded_at", 0) <= row.get("recorded_at", 0) for t in row["targets"])
+
+    if not all(explicit(nodes[key]) for key in window.ready):
+        return {}
+    affected = {t for key in window.ready for t in nodes[key]["targets"]}
+    protected = closure(nodes, [*affected, *window.ready])
+    selected = {}
+    for key, row in nodes.items():
+        if row["kind"] != "read" or not explicit(row):
+            continue
+        if row["status"] != "planned" and not (row["status"] == "running" and (
+                row.get("repeat") or row.get("follow") or {}).get("max_steps", 1) > 1):
+            continue
+        grant = grants.get(row["tool"])
+        if not grant or not grant.reusable or row["contract"] != grant.version:
+            continue
+        inputs = closure(nodes, [key, *row["targets"]])
+        if inputs & protected or any(affected.intersection(nodes[k].get("targets", ())) or
+                nodes[k]["status"] in {"running", "planned"} and not explicit(nodes[k]) for k in inputs):
+            continue
+        selected[key] = digest(row)
+    return selected
+
+
+def _route(state, capacity, window: _Review | None = None, *, during=None) -> dict[str, Any]:
+    if during is not None:
+        claim = state.get("claim")
+        require(state.get("status") == "active" and claim and claim["request"] == during
+                and claim["revision"] == state["revision"] and claim.get("permitted") is True
+                and not claim.get("withdrawn") and claim["dispatch_owner"] == digest(state["binding"]),
+                "No live decision for independent reads")
     if not state:
         return {"action": "new"}
     if state["status"] != "active":
         return {"action": state["status"], "result": state.get("result")}
-    if state["claim"]:
+    if state["claim"] and during is None:
         return {"action": "wait", "requests": [state["claim"]["request"]]}
     pending = _waiting(state)
     ready = _ready(state)
+    if during is not None:
+        ready = [key for key in ready if key in state["claim"].get("continuing", {})]
     if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
         return {"action": "execute", "ready": ready}
+    if during is not None:
+        return {"action": "wait", "requests": [during]}
     window = window or _review(state)
     # A final decision cannot deliver while any request is outstanding.
     if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
@@ -660,9 +704,9 @@ class Work:
         self._commit(state, updates, "instruction", identity=identity)
         return revision
 
-    def next(self, capacity=1):
+    def next(self, capacity=1, *, during=None):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
-        return _route(self._prepare()[0], capacity)
+        return _route(self._prepare()[0], capacity, during=during)
 
     def snapshot(self):
         state, _ = self._load()
@@ -819,7 +863,10 @@ class Work:
                 packet["decision_need"]["can_execute"] = options
         # Ongoing reads are explicitly *not* a basis. Their independent results may
         # arrive during this decision, but cannot be cited or silently finalized.
-        frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running"}
+        continuing = _continuing(state, window, access.grants) if managed else {}
+        if continuing:
+            packet["decision_need"]["continuing"] = sorted(continuing)
+        frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running" and k not in continuing}
         request = "model-" + uuid4().hex
         affected = {target for k in window.ready for target in nodes[k].get("targets", [])}
         packet["affected"] = sorted(affected)
@@ -831,6 +878,8 @@ class Work:
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
         if managed:
             claim["dispatch_owner"] = digest(state["binding"])
+        if continuing:
+            claim["continuing"] = continuing
         if relations:
             claim["relations"] = relations
         if evidence:
@@ -958,7 +1007,9 @@ class Work:
         for edit in changes:
             require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
                     "Review rechecked observations before editing or citing them")
-            require(edit["id"] not in state["nodes"] or edit["id"] in claim["inputs"],
+            prior = state["nodes"].get(edit["id"])
+            require(not prior or edit["id"] in claim["inputs"] or (
+                    prior["status"] == "planned" and claim.get("continuing", {}).get(edit["id"]) == digest(prior)),
                     "Cannot edit a concurrent read")
             require(not set([*edit.get("refs", []), *edit.get("diagnostics", [])]) - claim["inputs"].keys(),
                     "Unseen observation")
@@ -1041,18 +1092,22 @@ class Work:
         result = _answer(state["nodes"], answer)
         self._commit(state, dict(result=result, status="done"), "delivery", author="host")
 
-    def dispatch(self, capacity=1):
+    def dispatch(self, capacity=1, *, during=None):
         """Return only newly committed requests. Never re-send an unresolved request."""
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         state, access = self._prepare()
-        if _route(state, capacity)["action"] != "execute":
+        route = _route(state, capacity, during=during)
+        if route["action"] != "execute":
             return []
         nodes = deepcopy(state["nodes"])
         remaining = min(capacity - len(_waiting(state)), state["max_reads"] - state["read_count"])
         calls, recent, unresolved = [], list(state["recent"]), dict(state["unresolved"])
-        for key in _ready(state):
+        for key in route["ready"]:
             row = nodes[key]
             try:
+                if during is not None:
+                    grant = access.grants.get(row["tool"])
+                    require(grant and grant.reusable, "Independent read no longer granted")
                 action = action_for(nodes, key, access.grants)
                 args = action.arguments
             except InvalidPlan as error:
@@ -1092,7 +1147,7 @@ class Work:
                               **({"fresh": True} if action.fresh else {})))
         self._commit(state, dict(nodes=nodes, read_count=state["read_count"] + len(calls), recent=recent,
                                  unresolved=unresolved),
-                     "dispatch", requests=[c["request"] for c in calls])
+                     "dispatch", requests=[c["request"] for c in calls], **({"during": during} if during else {}))
         return calls
 
     def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None, member=None,

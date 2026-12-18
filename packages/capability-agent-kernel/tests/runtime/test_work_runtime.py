@@ -1149,6 +1149,156 @@ def test_confirmed_withdrawal_fences_old_view_until_the_instruction_is_admitted(
     assert fresh["request"] != args[0] and fresh["view"]["reason"] == "correction"
 
 
+def start_local_choice(path, *extra, **limits):
+    w = start(path, **limits)
+    select(w, question("a"), question("b"),
+           read("issue", targets=["a"]), read("source", targets=["b"]), *extra)
+    calls = {item["id"]: item for item in w.dispatch(2)}
+    observe(w, calls["issue"], "conflict")
+    claim = w.claim(capacity=2, managed=True)
+    w.bind_dispatch(claim["request"], "request-2")
+    return w, claim, calls["source"]
+
+
+def test_live_owner_alone_can_continue_an_already_selected_independent_path(tmp_path):
+    w, claim, source = start_local_choice(tmp_path, read("then", depends=["source"], targets=["b"]),
+                                         read("last", depends=["then"], targets=["b"]))
+    req = claim["request"]
+    assert claim["view"]["decision_need"]["continuing"] == ["last", "then"]
+    observe(w, source)
+    with pytest.raises(InvalidPlan):
+        w.dispatch(2, during=req)
+    assert w.permit_dispatch(req, "request-2", claim["digest"])
+    assert w.next(2) == {"action": "wait", "requests": [req]}
+    with pytest.raises(InvalidPlan):
+        w.dispatch(2, during="other")
+    assert w.next(2, during=req) == {"action": "execute", "ready": ["then"]}
+    call, = w.dispatch(2, during=req)
+    assert call["id"] == "then" and not w.dispatch(2, during=req)
+    observe(w, call)
+    last, = open_work(tmp_path).dispatch(2, during=req)
+    assert last["id"] == "last"
+    observe(w, last)
+    assert w.snapshot()["model_count"] == 2
+    assert w.snapshot()["read_count"] == 4
+    # All three receipts arrived after the frozen view. No citations or
+    # replacement of a running or completed read in that old decision.
+    with pytest.raises(InvalidPlan, match="Unseen observation"):
+        w.decide(req, {"changes": [question("unseen", refs=["last"])]})
+    with pytest.raises(InvalidPlan, match="Cannot edit a concurrent read"):
+        w.decide(req, {"changes": [read("then", version=1)]})
+    w.decide(req, {"changes": [question("detail", refs=["issue"])]})
+    with pytest.raises(InvalidPlan):
+        w.dispatch(2, during=req)
+    final = w.claim()
+    assert final["view"]["decision_need"]["new"] == ["source", "then", "last"]
+    assert w.journal.load(replay=True) == w.journal.load()
+
+
+@pytest.mark.parametrize("case", ["overlap", "unlabelled", "shared_input", "unapproved", "ambiguous", "budget"])
+def test_pending_model_cannot_expand_or_guess_the_authorized_path(tmp_path, case):
+    item = read("later", targets=["b"], depends=["source"])
+    if case == "overlap":
+        item["targets"] = ["a", "b"]
+    if case == "unlabelled":
+        del item["targets"]
+    extra = []
+    if case == "shared_input":
+        extra = [read("prerequisite", targets=["a"])]
+        item["depends"].append("prerequisite")
+    if case == "unapproved":
+        item["tool"] = "count"
+    w = start(tmp_path, max_reads=2 if case == "budget" else 10)
+    select(w, question("a"), question("b"), read("issue", targets=[] if case == "ambiguous" else ["a"]),
+           read("source", targets=["b"]), item, *extra)
+    calls = {item["id"]: item for item in w.dispatch(3)}
+    if extra:
+        observe(w, calls["prerequisite"])
+    observe(w, calls["issue"], "conflict")
+    claim = w.claim(capacity=2, managed=True)
+    req = claim["request"]
+    w.bind_dispatch(req, "request-2")
+    assert w.permit_dispatch(req, "request-2", claim["digest"])
+    observe(w, calls["source"])
+    assert "continuing" not in claim["view"]["decision_need"]
+    assert not w.dispatch(2, during=req)
+    assert w.snapshot()["read_count"] == len(calls)
+    w.decide(req, {"changes": [question("detail", refs=["issue"])]})
+    if case == "budget":
+        assert not w.dispatch(2)
+    else:
+        assert w.dispatch(2)[0]["id"] == "later"
+
+
+def test_concurrent_work_respects_capacity_revocation_and_supersession(tmp_path):
+    w, claim, source = start_local_choice(tmp_path, read("first", depends=["source"], targets=["b"]),
+                                         read("second", depends=["source"], targets=["b"]))
+    req = claim["request"]
+    assert w.permit_dispatch(req, "request-2", claim["digest"])
+    observe(w, source)
+    call, = w.dispatch(1, during=req)
+    assert not w.dispatch(1, during=req)
+    with pytest.raises(PermissionError):
+        open_work(tmp_path, None).dispatch(2, during=req)
+    other = open_work(tmp_path, replace(ACCESS, lease="new"))
+    other.attach(expected=w.snapshot()["seq"])
+    with pytest.raises(InvalidPlan):
+        other.dispatch(2, during=req)
+    other.instruct("replace", "Work on another day", scope={"day": "D2"}, expected=1)
+    assert not observe(other, call)
+    with pytest.raises(InvalidPlan):
+        other.dispatch(2, during=req)
+    assert other.snapshot()["read_count"] == 3 and other.next()["reason"] == "correction"
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_independent_page_uses_current_bound_continuation_and_preserves_frozen_inputs(tmp_path, changed):
+    from capability_agent.runtime.work_graph import BoundAction
+
+    actions = {}
+    grant = replace(GRANTS["lookup"], follow=lambda ref, pointer: actions.get(ref))
+    access = replace(ACCESS, grants={"lookup": grant})
+    w = start(tmp_path, access=access)
+    select(w, question("a"), question("b"), read("issue", targets=["a"]),
+           read("pages", targets=["b"], repeat={"pointer": "/next", "max_steps": 3}))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["issue"], "gap")
+    claim = w.claim(managed=True)
+    assert claim["view"]["decision_need"]["continuing"] == ["pages"]
+    req = claim["request"]
+    w.bind_dispatch(req, "request-2")
+    assert w.permit_dispatch(req, "request-2", claim["digest"])
+    key = "ref-" + calls["pages"]["request"]
+    actions[key] = BoundAction({"q": "second"}, repeatable=True)
+    observe(w, calls["pages"], "partial")
+    if changed:
+        actions[key] = BoundAction({"q": "different"}, repeatable=True)
+        assert not w.dispatch(2, during=req)
+        assert w.journal.load()["nodes"]["pages"]["status"] == "blocked"
+    else:
+        next_page, = w.dispatch(2, during=req)
+        assert next_page["arguments"] == {"q": "second"}
+        observe(w, next_page)
+        assert not w.dispatch(2, during=req)
+    w.decide(req, {"changes": [question("open", refs=["issue"])]})
+    view = w.claim()["view"]
+    assert len(view["eligible_refs"]) == (2 if changed else 3)
+    assert view["reason"] == ("exception" if changed else "synthesis")
+    assert w.snapshot()["read_count"] == (2 if changed else 3)
+
+
+def test_local_decision_can_edit_unstarted_work_and_revoke_future_progress(tmp_path):
+    w, claim, source = start_local_choice(tmp_path, read("planned", depends=["source"], targets=["b"]))
+    req = claim["request"]
+    assert w.permit_dispatch(req, "request-2", claim["digest"])
+    assert w.next(2, during=req)["action"] == "wait"
+    w.decide(req, {"changes": [{"id": "planned", "version": 1, "op": "suspend", "reason": "Await review"}]})
+    observe(w, source)
+    with pytest.raises(InvalidPlan):
+        w.dispatch(2, during=req)
+    assert not w.dispatch(2) and w.journal.load()["nodes"]["planned"]["status"] == "suspended"
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

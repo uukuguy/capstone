@@ -1570,7 +1570,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
-| work-wake-control-1219 | 在同一水位区分可处理问题、待定条件和在途核验。四份回执全部 24 种顺序、冷恢复和 SDK 交错通过。 |
+| work-dispatch-fence-1219 | 工作账本、排队身份和发送许可逐项核对。模型端只接收获准请求。排队与许可均覆盖落盘失败。 |
 | autonomous-harness-1218 | 原生 Pi 使用工作状态生成决策视图，宿主执行已授权的读取图，登记模型请求并处理更正。 |
 | decision-baseline-1218 | 撤回主会话上下文试验，恢复原有执行路径。 |
 | gateway-observations-1218 | PR #736–#738 业务声明、行动指针与分区缺口。local-dev 独立验收。 |
@@ -1608,6 +1608,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| work-dispatch-fence-1219 | 3c70ff66a | main | 主模型发送前确认 | 本机就绪与调度回归通过 | PR #784。[调度记录](../reviews/2026-12-18-work-runtime.md) | shared-agent |
 | work-wake-control-1219 | cee5e3204 | main | 局部决策与条件等待 | 本机就绪与调度回归通过 | PR #783。[调度记录](../reviews/2026-12-18-work-runtime.md) | shared-agent |
 | work-source-support-1219 | ea0cb3605 | main | 判断依据适用范围 | SDK 回环与本机就绪通过 | PR #782。[对照记录](../reviews/2026-12-18-work-validation.md) | shared-agent |
 | work-mode-choice-1219 | 491cd9eff | main | 会话对齐选择与能力边界 | SDK 回环与本机就绪通过 | PR #781。[对照记录](../reviews/2026-12-18-work-validation.md) | shared-agent |
@@ -2028,7 +2029,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| work-wake-control-1219 | local-dev 部署来源 | dev | 保留未到齐的相关证据；等待通知晚到时重读状态 | PR #783 已合入。本机调度回归通过。 |
+| work-dispatch-fence-1219 | local-dev 部署来源 | dev | 确认主请求与原视图一致；过期或撤回的视图无法再次发送 | PR #784 已合入。本机调度回归通过。 |
+| work-wake-control-1219 | 历史部署 | dev | 保留未到齐的相关证据；等待通知晚到时重读状态 | PR #783 已合入。本机调度回归通过。 |
 | work-source-support-1219 | 历史部署 | dev | 判断前区分受限原件与完整字段；显式关闭本会话选择 | PR #782 已合入。业务对照见记录。 |
 | work-mode-choice-1219 | 历史部署 | dev | 会话恢复与新草稿状态可分；桌面和手机回放验证，未开启默认对齐 | PR #781 已合入。业务对照见记录。 |
 | work-findings-1219 | 历史部署 | dev | 保留所有必要依据并校验终态；重复声明幂等，改写或冒用退回修正 | PR #780 已合入。业务对照见记录。 |
@@ -2433,6 +2435,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 784 | 主模型发送前确认 | feat/work-dispatch-fence | dev | MERGED | `3c70ff66a`，发送前由宿主核对工作修订、租约、视图摘要和排队身份。两种写入失败时本机模型端零访问。 |
 | 783 | 局部决策与条件等待 | feat/work-wake-control | dev | MERGED | `cee5e3204`，四回执 24 种顺序、冷恢复、重复发送及正式 SDK 等待交错通过。未切默认。 |
 | 782 | 判断依据适用范围 | feat/work-source-support | dev | MERGED | `ea0cb3605`，已通过局部回读、受限原件和混合判断回归。单题时延不作调度验收依据。 |
 | 781 | 按会话保留显式关闭协作对齐的选择 | feat/work-alignment-preference | dev | MERGED | `491cd9eff`，区分关闭和未设置，能力撤去时保留选择，现有默认不变。 |
@@ -2915,7 +2918,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | feat/work-alignment-preference | 已关闭 | `def3d7fed` 经 #781 合入 `491cd9eff`。按会话保留显式关闭协作对齐的选择。 | 已关闭 | shared-agent |
 | feat/work-source-support | 已关闭 | `df4353c32` 经 #782 合入 `ea0cb3605`。判断依据适用范围。 | 已关闭 | shared-agent |
 | feat/work-wake-control | 已关闭 | `e26864431` 经 #783 合入 `cee5e3204`。局部决策与条件等待。 | 已关闭 | shared-agent |
-| feat/work-dispatch-fence | shared-agent → dev | [自主工作与业务对照](../reviews/2026-12-18-work-validation.md)。发送前由宿主按决策身份、状态水位和请求池编号核准主模型调用。 | 验证登记失败、过期、撤权、取消与重放时不能发出过期或重复调用。 | shared-agent |
+| feat/work-dispatch-fence | 已关闭 | `6a2f8fced` 经 #784 合入 `3c70ff66a`。主模型发送前确认。 | 已关闭 | shared-agent |
+| feat/work-independent-progress | shared-agent → dev | [自主工作与业务对照](../reviews/2026-12-18-work-validation.md)。局部判断期间继续已选、获准、互不依赖的确定性读取。 | 用正式 SDK 的同步屏障验证独立路径持续推进，共享依赖、未知目标、改令、撤权和预算不能越界。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |
@@ -3175,7 +3179,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `cee5e3204` | API 与三个 Worker 同镜像 `21d7782cd816`，`general-pi` 为 `c21294b2184f`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[业务对照](../reviews/2026-12-18-work-validation.md)。 |
+| local-dev | App、API、Worker 与执行器 `3c70ff66a` | API 与三个 Worker 同镜像 `6fcce6c2b6b5`，`general-pi` 为 `21a945d188aa`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[业务对照](../reviews/2026-12-18-work-validation.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
