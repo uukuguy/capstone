@@ -2811,3 +2811,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: #782 lacked a hosted runner. Superseding #783 passed the same scoped checks. Verify main model permits before sending.
 - 2026-12-19: 6a2f8fced merged through #784 as 3c70ff66a. Fence queued dispatches with durable permits and handle confirmed withdrawals.
 - 2026-12-19: Keep authorized independent reads moving during local decisions. Replayed live checklist permits and verified the saved artifact.
+- 2026-12-19: 82b3f616c merged through #785 as 0d73b43c3. Continue authorized reads for independent goals during local decisions.
+- 2026-12-19: Guard unconfirmed calls across corrections and selected handoffs. Verified late receipts and replay. PR #785 CI passed.

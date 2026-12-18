@@ -41,7 +41,8 @@
 - PR #782 交付判断依据适用范围。已通过局部回读、受限原件和混合判断回归。单题时延不作调度验收依据。
 - PR #783 交付局部决策与条件等待。四回执 24 种顺序、冷恢复、重复发送及正式 SDK 等待交错通过。未切默认。
 - PR #784 交付主模型发送前确认。发送前由宿主核对工作修订、租约、视图摘要和排队身份。两种写入失败时本机模型端零访问。
-- `feat/work-independent-progress` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。同一工作状态控制局部决策和独立执行。仅复用已获准行动，不能增加模型请求或在模型判断中引用新材料。
+- PR #785 交付局部推理期间的独立执行。真实 SDK 和同步屏障验证已选依赖链与条件补救。改令、凭据变化、预算和权限均受控。
+- `feat/work-recovery-guard` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。在同一事件账本核对原始请求。改令、授权接手与跨会话交接不能把未确认操作当成成功或许可。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

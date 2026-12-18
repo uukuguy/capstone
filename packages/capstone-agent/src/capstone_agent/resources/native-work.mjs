@@ -284,7 +284,7 @@ function decisionBrief(view){
     'Otherwise choose only work that can change the answer. Keep findings in that same decision.';
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,canonicalize}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -467,7 +467,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(steering.workPending())return {block:true,reason:'User correction pending'};
       accepted=await request('choose',{request:claim.request,proposal,...workRecord(context.assistantMessage),
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
-        calls:calls.filter(c=>c.name!==workToolName).map(c=>({id:c.id,tool:c.name,fingerprint:hash(c.arguments??{})}))});
+        calls:calls.filter(c=>c.name!==workToolName).map(c=>{
+          const args=c.arguments??{},fingerprint=hash(canonicalize(args)),original=hash(args);
+          return {id:c.id,tool:c.name,fingerprint,...(original===fingerprint?{}:{original_fingerprint:original})};
+        })});
     }
     if(steering.workPending())return {block:true,reason:'User correction pending'};
     if(!accepted.accepted)return {block:true,reason:accepted.diagnostic};

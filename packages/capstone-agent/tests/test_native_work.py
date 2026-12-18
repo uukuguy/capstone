@@ -378,7 +378,7 @@ def test_non_interactive_and_standard_modes_keep_original_runtime(tmp_path, key,
     assert not (tmp_path / "receipts").exists()
 
 
-def _prior(root, *, checkpoint=False):
+def _prior(root, *, checkpoint=False, interrupted=False):
     from hashlib import sha256
     from capstone_agent.general_pi_storage import GeneralPiStorage
     storage = GeneralPiStorage(root / "receipts")
@@ -406,9 +406,12 @@ def _prior(root, *, checkpoint=False):
         {"id": "verify", "version": 0, "kind": "question", "text": "Verify the original unit", "status": "open"}]},
         external=[{"id": "actual", "tool": "agent_align_checkpoint" if checkpoint else "read",
                    "request": "call-original", "fingerprint": "abc"}])
-    port.work.observe("call-original", status="ok", summary="prior secret observation", ref="call-original")
-    port.work.deliver({"text": answer, "outcome": "needs_input", "limits": ["verify"]})
-    storage.save(original, {"status": "completed", "answer": answer, "task_id": task, "parent_attempt_id": previous})
+    if interrupted:
+        storage.save(original, {"status": "failed", "task_id": task, "parent_attempt_id": previous})
+    else:
+        port.work.observe("call-original", status="ok", summary="prior secret observation", ref="call-original")
+        port.work.deliver({"text": answer, "outcome": "needs_input", "limits": ["verify"]})
+        storage.save(original, {"status": "completed", "answer": answer, "task_id": task, "parent_attempt_id": previous})
     cfg = config()
     cfg["context"].update(business_context={"workspace_id": "new-thread"}, task_handoff_selected=True,
                            selected_task_source={"thread_id": "source-thread", "attempt_id": previous})
@@ -927,6 +930,117 @@ def test_steering_during_local_model_call_stops_independent_dispatch(tmp_path, m
     assert state["read_count"] == 2 and state["nodes"]["later"]["status"] == "invalidated"
     assert work_view(requests[-1])["reason"] == "correction" and state["revision"] == 2
     assert sum(e.get("type") == "general_pi_instruction_consumed" for e in events) == 1
+
+
+def test_correction_blocks_only_unconfirmed_action_until_trusted_late_receipt(tmp_path):
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False)
+    assert port
+
+    def exchange(seq, operation, **payload):
+        return port.exchange(dict(type="work_request", seq=seq, operation=operation, payload=payload))["result"]
+
+    call = dict(tool="write", id="first-write", fingerprint="write-args")
+    first = exchange(1, "next")
+    permit(port, 2, first)
+    assert exchange(3, "choose", request=first["request"], calls=[call], proposal={})["accepted"]
+    port.supplement("change", "Check the inputs before doing anything else.")
+    second = exchange(4, "next")
+    assert second["view"]["decision_need"]["unconfirmed_direct"] == 1
+    assert "write-args" not in json.dumps(second["view"])
+    permit(port, 5, second)
+    blocked = exchange(6, "choose", request=second["request"], calls=[dict(call, id="duplicate")], proposal={})
+    assert not blocked["accepted"] and "unconfirmed" in blocked["diagnostic"]
+    assert not port.calls
+    old = dict(type="tool_execution_end", toolName="write", toolCallId=call["id"], isError=False,
+               result={"content": [{"type": "text", "text": "old private result"}]})
+    for wrong in (dict(old, toolName="read"), dict(old, isError=True), dict(old, result={})):
+        port.event(wrong)
+        assert port.work.journal.load()["retired_direct"]
+    third = exchange(7, "next")
+    permit(port, 8, third)
+    assert exchange(9, "choose", request=third["request"], proposal={},
+                    calls=[dict(id="check", tool="read", fingerprint="independent")])["accepted"]
+    port.event(old)
+    port.event(old)
+    port.event(dict(old, toolName="read", toolCallId="check", result={"content": [{"type": "text", "text": "ok"}]}))
+    assert not port.work.journal.load()["retired_direct"]
+    last = exchange(10, "next")
+    assert "unconfirmed_direct" not in last["view"]["decision_need"]
+    assert "old private result" not in json.dumps(port.work.journal.load())
+    assert list(last["view"]["eligible_refs"]) == [next(key for key, node in port.work.journal.load()["nodes"].items()
+                                                     if node.get("request") == "check")]
+    permit(port, 11, last)
+    assert exchange(12, "choose", request=last["request"], calls=[dict(call, id="verified")], proposal={})["accepted"]
+
+
+@pytest.mark.parametrize("legacy_order", [False, True])
+def test_selected_interrupted_work_keeps_only_a_host_guard(tmp_path, legacy_order):
+    storage, old, cfg, req = _prior(tmp_path, interrupted=True)
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    first = port.exchange(dict(type="work_request", seq=1, operation="next", payload={}))["result"]
+    view = first["view"]
+    assert view["reason"] == "handoff" and view["historical_work"]["unconfirmed_requests"] == 1
+    assert view["historical_work"]["recovery"] == dict(reads=0, direct=1, model="none", unconfirmed=1)
+    assert not view["eligible_refs"] and not view["observations"]
+    assert old["work_id"] == port.work.journal.load()["work_id"]
+    [guard] = port.work.journal.load()["prior_direct"]
+    assert not any(hidden in json.dumps(view) for hidden in (guard, "call-original", '"abc"'))
+    permit(port, 2, first)
+    call = dict(tool="read", id="retry", fingerprint="abc")
+    if legacy_order:
+        call.update(fingerprint="ordered", original_fingerprint="abc")
+    refused = port.exchange(dict(type="work_request", seq=3, operation="choose",
+                            payload=dict(request=first["request"], calls=[call], proposal={})))["result"]
+    assert not refused["accepted"] and "unconfirmed" in refused["diagnostic"]
+    assert not port.calls
+
+
+def test_sdk_direct_argument_guard_ignores_object_order_after_confirmation(tmp_path):
+    calls = [select("read", {"path": "input.txt", "offset": 1, "limit": 1}, "one"),
+             select("read", {"limit": 1, "offset": 1, "path": "input.txt"}, "two")]
+    _, _, state = run_sdk(tmp_path, config(), [*calls, DONE])
+    rows = [node for node in state["nodes"].values() if node["kind"] == "external"]
+    assert len(rows) == 2 and all(row["status"] == "ok" for row in rows)
+    assert rows[0]["fingerprint"] == rows[1]["fingerprint"]
+    assert all("original_fingerprint" not in row for row in rows)
+
+
+@pytest.mark.parametrize("path", ["direct", "read"])
+@pytest.mark.parametrize("condition", ["verified", "altered", "revoked", "failed"])
+def test_superseded_gateway_action_requires_an_admitted_success(tmp_path, condition, path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "failed" if condition == "failed" else "ok", "next": "private"}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port
+    first = port.exchange(dict(type="work_request", seq=1, operation="next", payload={}))["result"]
+    permit(port, 2, first)
+    action = dict(tool=READ, id="original", fingerprint="immutable")
+    args = {"key": "a"}
+    plan = {"changes": [dict(id="check", version=0, tool=READ, arguments=args)]}
+    payload = dict(request=first["request"], calls=[action] if path == "direct" else [],
+                   proposal={} if path == "direct" else plan)
+    assert port.exchange(dict(type="work_request", seq=3, operation="choose", payload=payload))["result"]["accepted"]
+    call_id = "original"
+    if path == "read":
+        dispatched = port.exchange(dict(type="work_request", seq=4, operation="next", payload={}))
+        call_id = dispatched["result"]["calls"][0]["request"]
+    packet = asyncio.run(gateway.call(REQUEST.task_id, dict(name=READ, call_id=call_id, arguments=args)))
+    port.supplement("new", "Review the updated requirements.")
+    if condition == "revoked":
+        gateway.revoke(REQUEST.task_id)
+    text = packet["result_json"] if condition != "altered" else "{}"
+    port.event(dict(type="tool_execution_end", toolName=READ, toolCallId=call_id, isError=False,
+                    result={"content": [{"type": "text", "text": text}], "details": packet["observation"]}))
+    state = port.work.journal.load(replay=True)
+    assert bool(state["retired_direct"] if path == "direct" else state["unresolved"]) == (condition != "verified")
+    assert "private" not in json.dumps(state)
+    current = port.exchange(dict(type="work_request", seq=port.sequence + 1, operation="next", payload={}))["result"]["view"]
+    assert not current["observations"] and not current["eligible_refs"]
+    assert current["decision_need"].get("unconfirmed_direct", 0) == int(path == "direct" and condition != "verified")
 
 
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
