@@ -1196,6 +1196,7 @@ class GeneralPiHost:
                     if entry is None or not entry['sent']:
                         raise ValueError('Native instruction receipt is not task-bound')
                     entry['state'] = 'consumed'
+                    record['current_instruction_id'] = instruction_id
                 payload = {'type': kind, 'instruction_id': instruction_id}
             if payload is not None and payload.get('type') == 'runtime_phase':
                 if kind == 'compaction_start':
@@ -1220,6 +1221,20 @@ class GeneralPiHost:
                 if receipt is None or not isinstance(name, str) or not 0 < len(name) <= 128:
                     raise ValueError('native dispatch receipt invalid')
                 payload = {'type': kind, 'tool_call_id': call_id, 'tool_name': name, 'dispatch_receipt': receipt}
+            elif kind in {'reader_update', 'reader_update_omitted'}:
+                # Only the Python work owner can supply this frame. The SDK
+                # stdout allowlist does not include either reader event.
+                from .reader_update import checked_update
+                with self._lock:
+                    identity = record.get('current_instruction_id', request.task_id)
+                    source = (request.instruction if identity == request.task_id
+                              else record['instructions'][identity]['text'])
+                checked = checked_update(event.get('reader_update'), task=request.task_id,
+                    attempt=request.parent_attempt_id, revision=None, instruction_id=identity, source=source)
+                if (kind == 'reader_update' and checked and native and native.get('work_mode') == 'aligned'):
+                    payload = {'type': kind, 'reader_update': checked}
+                else:
+                    payload = {'type': 'reader_update_omitted'}
             elif kind == 'investigation_checkpoint':
                 payload = {'investigation_checkpoint': _checked_investigation_checkpoint(event, record)}
             elif kind == 'llm_pool_call':

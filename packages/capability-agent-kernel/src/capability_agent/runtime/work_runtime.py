@@ -623,6 +623,7 @@ class Work:
                     (_waiting(state) or state["recent"]), "No committed progress")
         self._commit(state, updates, "decision", request=request, changes=changes, rechecked=selection,
                      author="model", **note)
+        return updates.get("selection")
 
     def deliver(self, answer):
         """Only for an application-owned, explicitly satisfied delivery contract."""

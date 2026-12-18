@@ -15,6 +15,9 @@ export const workPolicy='Decide from the current instruction and work_view. Trea
   'When new evidence changes your understanding, include the result and its basis in that same line, e.g. '+
   '<capstone-work>{"decision":"Verify which unit applies","findings":[{"text":"Two candidate units differ","refs":["t1_0"]}]}</capstone-work> '+
   'then call the selected tools normally. Use the user language. Give the specific next question, not private reasoning. '+
+  'On the first important choice and when the scope changes, include "reader":{"action":"scope","terms":["exact user phrase"]} in that same JSON. '+
+  'Use check, definition, coverage, scope or unit with one short verbatim phrase from the current instruction. '+
+  'Use compare with two exact phrases to check a possible alias. Only these choices are shown as user-facing intent. Omit routine updates. '+
   'Keep only new conclusions with their exact prior node ids. Omit findings when nothing has been established. '+
   'No record is needed for a final answer or if agent_work already carries the decision. '+
   'Compare the results of decision_need.last_selection with what you still need. Its seen list only says what was new before that choice. Earlier directions in the index are history. '+
@@ -175,12 +178,14 @@ function workRecord(message){
     }
     const keys=(v,allowed)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>allowed.includes(k));
     const ids=v=>v===undefined||(Array.isArray(v)&&v.length<=32&&v.every(id=>typeof id==='string'));
-    if(!keys(record,['decision','basis','findings'])||!ids(record.basis)||
+    if(!keys(record,['decision','basis','findings','reader'])||!ids(record.basis)||
        (record.decision!==undefined&&typeof record.decision!=='string')||
        (record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>4||
          !record.findings.every(f=>keys(f,['text','refs','status'])&&typeof f.text==='string'&&ids(f.refs)&&
            (f.status===undefined||typeof f.status==='string')))))return {record:null};
-    return {record};
+    const update=Object.hasOwn(record,'reader')?{reader:record.reader}:{};
+    delete record.reader;
+    return {...(Object.keys(record).length?{record}:{}),...update};
   }catch{return {record:null};}
 }
 

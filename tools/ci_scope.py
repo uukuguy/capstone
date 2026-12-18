@@ -707,6 +707,7 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
 
 WORK_HARNESS_SOURCES = {
     'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'packages/capstone-agent/src/capstone_agent/reader_update.py',
     'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
 }
 WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
@@ -714,10 +715,12 @@ WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
       for name in ('graph', 'runtime', 'journal')),
     *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
         'general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'data_gateway_relay.py',
+        'delegated_runtime.py',
         'resources/general-sdk.mjs', 'resources/general-context.mjs', 'resources/tool-composition.mjs')),
     'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
     'packages/capability-agent-kernel/tests/runtime/test_work_runtime.py',
     'packages/capstone-agent/tests/test_native_work.py', 'packages/capstone-agent/tests/test_general_pi_server.py',
+    'packages/capstone-agent/tests/test_reader_update.py',
     'tools/tests/test_host_runtime_contract.py',
 }
 
@@ -730,6 +733,10 @@ def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
         return old.count(anchor) == 1 and 'CAPSTONE_AUTONOMOUS_WORK' not in old and new == old.replace(anchor, anchor + setting)
     if path != 'deploy/general-pi.Dockerfile':
         return False
+    reader = '     packages/capstone-agent/src/capstone_agent/reader_update.py \\\n'
+    owner = reader.replace('reader_update.py', 'native_work.py')
+    if old.count(owner) == 1 and reader not in old and new == old.replace(owner, owner + reader):
+        return True
     base = 'packages/capability-agent-kernel/src/capability_agent/runtime/'
     execution = f'COPY {base}execution_queue.py capability_agent/runtime/execution_queue.py\n'
     copies = (' \\\n     '.join(['COPY ' + base + 'execution_queue.py',
@@ -1284,6 +1291,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'product'
     if (target == 'dev' and WORK_HARNESS_SOURCES.intersection(paths)
             and 'packages/capstone-agent/tests/test_native_work.py' in paths
+            and (not any(p.endswith(('/delegated_runtime.py', '/reader_update.py')) for p in paths)
+                 or 'packages/capstone-agent/tests/test_reader_update.py' in paths)
             and all(path in WORK_HARNESS_FILES or _control_path(path)
                     or work_harness_deployment and path in {'compose.yaml', 'deploy/general-pi.Dockerfile'}
                     for path in paths)):

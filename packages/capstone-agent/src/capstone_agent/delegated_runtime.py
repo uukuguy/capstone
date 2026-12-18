@@ -301,6 +301,18 @@ class DelegatedRuntime:
             resources.get('native_context', {}).get('policy', {}).get('allowed_tools', ()))))
         stream_text = self._direct or (self._decision is not None
             and len(self._decision.to_document()['goals']) == 1)
+        reader = None
+        if ((recoverable or self._direct) and parent == self._claim.attempt.attempt_id
+                and (request.native_context or {}).get('work_mode') == 'aligned'):
+            from .reader_update import ReaderProjection
+            reader = ReaderProjection(self._claim.thread_id, parent, task_id, self._claim.instruction)
+            acknowledge = control.acknowledge_instruction
+            if acknowledge is not None:
+                def apply_instruction(identity):
+                    receipt = acknowledge(identity)
+                    reader.acknowledge(receipt)
+                    return receipt
+                control = replace(control, acknowledge_instruction=apply_instruction)
         transfers = self._incremental_artifact_transfers(on_event, control)
         opening_text = ''
         pending_tools: dict[str, str] = {}
@@ -309,6 +321,14 @@ class DelegatedRuntime:
             nonlocal opening_text
             control.checkpoint()
             kind = event.get('type', event.get('event', 'unknown'))
+            if kind in ('reader_update', 'reader_update_omitted'):
+                update = reader.project(event.get('reader_update')) if reader and kind == 'reader_update' else None
+                if update:
+                    self._emit(on_event, {'native_type': 'reader_update', 'reader_update': update},
+                               visibility='public')
+                else:
+                    self._emit(on_event, {'native_type': 'reader_update_omitted'})
+                return
             if kind == 'runtime_action' and event.get('phase') == 'started':
                 opening_text = ''
             if kind == 'native_artifact_captured':

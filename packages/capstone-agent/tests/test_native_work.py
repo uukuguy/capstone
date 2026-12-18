@@ -56,7 +56,7 @@ def gateway_config(cfg, client):
     return gateway
 
 
-def run_sdk(root, cfg, responses, gateway=None, *, poll=None):
+def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -64,6 +64,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None):
     class Observer:
         def __call__(self, event):
             events.append(event)
+            if event.get("type") == "reader_update" and on_progress:
+                on_progress(event)
 
         def poll_instructions(self):
             return poll() if poll else []
@@ -1052,7 +1054,10 @@ def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_p
                                                    "pointer": "/data/value"}, "stale")
     current_read = select("agent_observation_read", {"work_node": site, "pointer": "/data/value"}, "valid")
     steps = [first, correction, again, *([stale_read] if direct else []), current_read, DONE]
-    requests, _, state = run_sdk(tmp_path, cfg, steps, gateway, poll=poll)
+    requests, events, state = run_sdk(tmp_path, cfg, steps, gateway, poll=poll)
+    applied, = [e["reader_update"] for e in events if e["type"] == "reader_update"]
+    assert applied["kind"] == "applied" and applied["revision"] == 2
+    assert applied["instruction_id"] == "update-date"
     assert sorted(calls) == ["day-one", "day-two", "site"]
     review = work_view(requests[2])
     assert not review["eligible_refs"] and site in review["prior_scope"]["candidates"]
@@ -1344,3 +1349,41 @@ def test_equal_values_from_other_origins_or_different_offsets_are_distinct_mater
     assert len(work_view(requests[-1])["decision_need"]["seen_before"]) == 1
     assert work_view(requests[-1])["reason"] == "reconsider"
     assert len(state["nodes"]) == 6
+
+
+def test_accepted_same_turn_update_precedes_execution_without_inference_or_feedback(tmp_path):
+    cfg = config()
+    first = with_record(select("write", {"path": "receipt.txt", "content": "test"}), {
+        "decision": "Private decision note", "reader": {"action": "scope", "terms": ["selected source"]}})
+    again = with_record(select("read", {"path": "input.txt"}, "duplicate"), {
+        "decision": "Recheck internally", "reader": {"action": "scope", "terms": ["selected source"]}})
+    receipt = tmp_path / "task" / "receipt.txt"
+    before = []
+    requests, events, state = run_sdk(tmp_path, cfg, [first, again, DONE],
+                                      on_progress=lambda _: before.append(receipt.exists()))
+    progress, = [e for e in events if e.get("type") == "reader_update"]
+    update = progress["reader_update"]
+    assert update["action"] == "scope" and update["terms"] == ["selected source"]
+    assert update["kind"] == "intent" and update["revision"] == 1 and update["through"] == 1
+    # Pi announces the tool before the admission hook. The operation itself
+    # must still wait until the host has published the accepted choice.
+    assert before == [False] and receipt.read_text() == "test"
+    assert events.index(progress) < next(i for i, e in enumerate(events) if e["type"] == "tool_execution_end")
+    assert "Private decision" not in json.dumps(update) and "private action" not in json.dumps(update)
+    assert "selected file result" not in json.dumps(update) and update["id"] not in json.dumps(requests)
+    assert len(requests) == state["model_count"] == 3
+
+
+@pytest.mark.parametrize("bad", [
+    {"action": "scope", "terms": ["invented"]}, {"action": "complete", "terms": ["selected source"]},
+    {"action": "compare", "terms": ["selected source"]},
+    {"action": "scope", "terms": ["selected source"], "text": "I have verified all results."},
+    {"action": "scope", "terms": [{"text": "selected source"}]}, "publish raw process text"])
+def test_invalid_reader_note_omits_only_the_update(tmp_path, bad):
+    first = with_record(select("read", {"path": "input.txt"}), {"decision": "Read the file", "reader": bad})
+    requests, events, state = run_sdk(tmp_path, config(), [first, DONE])
+    assert not [e for e in events if e.get("type") == "reader_update"]
+    assert any(e.get("type") == "reader_update_omitted" for e in events)
+    assert work_view(requests[-1])["decision_need"]["current_decision"]
+    assert "selected file result" in json.dumps(work_view(requests[-1]))
+    assert len(requests) == state["model_count"] == 2

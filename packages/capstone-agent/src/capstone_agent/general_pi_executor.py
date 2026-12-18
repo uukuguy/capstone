@@ -642,6 +642,8 @@ class GeneralPiProcess:
                     if not work_port:
                         raise PermissionError('No work state grant')
                     reply = work_port.exchange(event)
+                    for update in work_port.updates.drain():
+                        on_event(update)
                     encoded = (json.dumps(reply, ensure_ascii=False) + '\n').encode()
                     require_capacity('rpc_frame_bytes', len(encoded), 'work_reply')
                     process.stdin.write(encoded)
@@ -783,6 +785,8 @@ class GeneralPiProcess:
                     on_event(event)
                     if work_port:
                         work_port.event(event, preview=preview)
+                        for update in work_port.updates.drain():
+                            on_event(update)
         except Exception as error:
             self.usage = accounting.summary()
             setattr(error, 'saved_usage', self.usage)
