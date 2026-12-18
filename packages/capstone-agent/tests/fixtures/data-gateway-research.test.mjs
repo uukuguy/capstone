@@ -35,7 +35,10 @@ test('only the latest ledger-backed gap reduces tools and leaves recovery intact
  const history=createGatewayUseLedger();
  history.record(msg.toolName,'one',{ok:true,reference:{call_id:'one',tool:msg.toolName}});
  const step={role:'assistant'};
- const past=projectGatewayTurn({...context,messages:[msg,step,step]},history);
+ const exploring={...context,messages:[msg,step,step]};
+ assert.equal(projectGatewayTurn(exploring,history),exploring);
+ history.record(msg.toolName,'gap',{ok:true,hasPartitionGap:true});
+ const past=projectGatewayTurn({...context,messages:[msg,step,{...msg,toolCallId:'gap'}]},history);
  assert.ok(JSON.parse(past.messages[0].content[0].text).history_preview_compacted);
  assert.equal(projectGatewayTurn(context,history).messages[1],msg);
 });
