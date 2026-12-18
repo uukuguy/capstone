@@ -7,7 +7,7 @@
 - Theme-level focus: Continuous enterprise work across conversations, Goals and Missions, with on-demand Copilot support, governed data access and grid analysis.
 - Project route: managed
 - Canonical worklist: `docs/superpowers/plans/2026-10-16-enterprise-unified-execution.md`
-- Active work package: `shared-agent` — [decision and execution research](../reviews/2026-12-18-agent-execution-research.md) after rollback #747. See the [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md).
+- Active work package: `shared-agent` — [read-only decision replay](../reviews/2026-12-18-decision-replay.md) after rollback #747, with no runtime change. See the [canonical worklist](../superpowers/plans/2026-10-16-enterprise-unified-execution.md).
 - Release baseline: `v1.1.0` accepted on `main` and tagged; `dev` owns active development and project control; cloud and demo stages keep separate sources and data
 
 ## Current Architecture
