@@ -844,6 +844,212 @@ def test_conflict_can_wake_while_another_question_waits_for_partial_evidence(tmp
     assert set(packet["decision_need"]["counterevidence"]) == {"check", "probe"}
 
 
+@pytest.mark.parametrize("arrival", ["before", "during", "after"])
+@pytest.mark.parametrize("status", ["partial", "error"])
+def test_local_wake_does_not_consume_another_join_or_invalidate_unrelated_choice(tmp_path, arrival, status):
+    w = start(tmp_path)
+    select(w, question("scope"), question("binding"), question("slow"),
+           read("probe", targets=["scope"]), read("fields", targets=["scope"]),
+           read("check", targets=["binding"]), read("tail", targets=["slow"]))
+    calls = {c["id"]: c for c in w.dispatch(4)}
+    observe(w, calls["probe"], status)
+    observe(w, calls["check"], "conflict")
+    if arrival == "before":
+        observe(w, calls["fields"])
+    first = w.claim(capacity=4)
+    if arrival == "during":
+        observe(open_work(tmp_path), calls["fields"])
+    # The choice is local to binding. The other source can finish on either
+    # side of the commit. A cold reader must reach the same decision boundary.
+    w = open_work(tmp_path)
+    w.decide(first["request"], {"changes": [question("explain", refs=["check"])]})
+    if arrival == "after":
+        assert open_work(tmp_path).next(4)["action"] == "wait"
+        observe(w, calls["fields"])
+    w = open_work(tmp_path)
+    if arrival == "before":
+        assert first["view"]["affected"] == ["binding", "scope"]
+        assert set(first["view"]["decision_need"]["ready_issues"]) == {"check", "probe"}
+    else:
+        assert w.next(4) == {"action": "model", "reason": "exception"}
+        assert first["view"]["affected"] == ["binding"]
+        assert first["view"]["decision_need"]["ready_issues"] == ["check"]
+        review = w.claim(capacity=4)
+        assert review["view"]["affected"] == ["scope"]
+        assert review["view"]["issues"] == ["probe"]
+        need = review["view"]["decision_need"]
+        assert need["ready_issues"] == ["probe"] and need["awaiting_related"] == []
+        assert need["new"] == ["fields"]
+        assert review["view"]["index"]["probe"]["status"] == status
+        w.decide(review["request"], {"wait": True})
+    assert w.next(4) == {"action": "wait", "requests": [calls["tail"]["request"]]}
+    assert not observe(w, calls["probe"], status)
+    assert w.next(4)["action"] == "wait"
+    observe(w, calls["tail"])
+    final = open_work(tmp_path).claim(capacity=4)
+    assert final["view"]["reason"] == "synthesis" and not final["view"]["issues"]
+
+
+@pytest.mark.parametrize("action", ["link", "target", "resolve", "indirect"])
+def test_changed_join_cannot_be_used_to_expand_a_local_decision(tmp_path, action):
+    w = start(tmp_path)
+    select(w, question("scope"), question("binding"), read("probe", targets=["scope"]),
+           read("fields", targets=["scope"]), read("check", targets=["binding"]))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    observe(w, calls["probe"], "partial")
+    observe(w, calls["check"], "conflict")
+    claim = w.claim(capacity=3)
+    observe(w, calls["fields"])
+    edits = {"link": [question("based", refs=["probe"])],
+             "target": [read("extra", targets=["scope"])],
+             "resolve": [question("scope", version=1, status="resolved", refs=["check"])],
+             "indirect": [read("extra", depends=["probe"])]}
+    saved = w.journal.load()
+    with pytest.raises(InvalidPlan, match="Affected observations changed"):
+        w.decide(claim["request"], {"changes": edits[action]})
+    assert w.journal.load() == saved
+    w.reject(claim["request"], "Review changed sources")
+    review = open_work(tmp_path).claim()
+    assert review["view"]["affected"] == ["binding", "scope"]
+
+
+def test_shared_running_alias_uses_one_capacity_slot_and_wait_identity(tmp_path):
+    w = start(tmp_path)
+    select(w, read("a"), read("b", arguments={"q": "a"}), read("c"))
+    first, = w.dispatch(1)
+    assert w.next(1) == {"action": "wait", "requests": [first["request"]]}
+    assert w.next(2)["action"] == "execute"
+    second, = open_work(tmp_path).dispatch(2)
+    assert second["id"] == "c"
+    assert w.next(2)["requests"] == sorted([first["request"], second["request"]])
+    observe(w, first)
+    assert w.next(2)["action"] == "wait"
+    observe(w, second)
+    assert w.snapshot()["read_count"] == 2
+    assert set(w.claim()["view"]["observations"]) == {"a", "b", "c"}
+
+
+@pytest.mark.parametrize("matches", [False, True])
+def test_conditional_repair_must_be_viable_to_consume_an_issue(tmp_path, matches):
+    w = start(tmp_path)
+    select(w, question("goal"), question("other"), read("source", targets=["goal"]),
+           read("gate"), read("urgent", targets=["other"]), read("tail"),
+           read("repair", when={"source": "gap", "gate": "partial"}))
+    calls = {c["id"]: c for c in w.dispatch(4)}
+    observe(w, calls["source"], "gap")
+    assert w.next(4)["action"] == "wait"
+    observe(w, calls["urgent"], "conflict")
+    first = w.claim(capacity=4)
+    assert first["view"]["issues"] == ["urgent"]
+    assert first["view"]["decision_need"]["awaiting_guard"] == ["source"]
+    w.decide(first["request"], {"wait": True})
+    observe(w, calls["gate"], "partial" if matches else "ok")
+    w = open_work(tmp_path)
+    if matches:
+        assert w.next(4)["action"] == "execute"
+        call, = w.dispatch(4)
+        assert call["id"] == "repair"
+        observe(w, call)
+    else:
+        assert w.next(4)["action"] == "model"
+        review = w.claim(capacity=4)
+        assert review["view"]["issues"] == ["source"]
+        assert review["view"]["limits"]["repair"]["status"] == "blocked"
+        assert review["view"]["decision_need"]["new"] == ["gate"]
+        w.decide(review["request"], {"wait": True})
+    assert w.next(4) == {"action": "wait", "requests": [calls["tail"]["request"]]}
+    observe(w, calls["tail"])
+    assert w.claim()["view"]["reason"] == "synthesis"
+
+
+def test_final_available_decision_waits_until_delivery_is_legal(tmp_path):
+    w = start(tmp_path, max_models=2)
+    select(w, read("a"), read("b"))
+    first, last = w.dispatch(2)
+    observe(w, first, "conflict")
+    assert w.next(2) == {"action": "wait", "requests": [last["request"]]}
+    with pytest.raises(InvalidPlan, match="No model decision due"):
+        w.claim(capacity=2)
+    observe(w, last)
+    final = w.claim()
+    assert final["view"]["decision_need"]["remaining_decisions"] == 0
+    w.decide(final["request"], {"answer": {"text": "Conflicting sources", "outcome": "limited",
+                                           "refs": ["a", "b"]}})
+    assert w.next()["action"] == "done"
+
+
+@pytest.mark.parametrize("retry", ["confirmed_not_sent", "confirmed_failure", "rejected"])
+def test_join_is_recoverable_until_consumed_and_correction_clears_it(tmp_path, retry):
+    w = start(tmp_path)
+    select(w, question("a"), question("b"), read("probe", targets=["a"]),
+           read("peer", targets=["a"]), read("urgent", targets=["b"]), read("slow"))
+    calls = {c["id"]: c for c in w.dispatch(4)}
+    observe(w, calls["probe"], "partial")
+    observe(w, calls["urgent"], "conflict")
+    w.decide(w.claim(capacity=4)["request"], {"wait": True})
+    observe(w, calls["peer"])
+    review = open_work(tmp_path).claim(capacity=4)
+    assert review["view"]["issues"] == ["probe"]
+    if retry == "rejected":
+        w.reject(review["request"], "Review again")
+    else:
+        w.fail_model(review["request"], retry)
+    again = open_work(tmp_path).claim(capacity=4)
+    assert again["view"]["issues"] == ["probe"]
+    assert again["view"]["decision_need"]["new"] == ["peer"]
+    assert again["request"] != review["request"]
+    w.instruct("correct", "Check a different scope", scope={"day": "D2"}, expected=1)
+    assert not observe(w, calls["slow"])
+    with pytest.raises(InvalidPlan):
+        w.decide(again["request"], {"wait": True})
+    corrected = open_work(tmp_path).claim()
+    assert corrected["view"]["reason"] == "correction"
+    assert corrected["view"]["issues"] == corrected["view"]["decision_need"]["awaiting_related"] == []
+    assert w.journal.load(replay=True) == w.journal.load()
+
+
+def test_all_receipt_orders_release_each_ready_issue_once_even_after_reopening(tmp_path):
+    from itertools import permutations
+
+    outcomes = {"probe": "partial", "peer": "ok", "urgent": "gap", "tail": "ok"}
+    for index, order in enumerate(permutations(outcomes)):
+        path = tmp_path / str(index)
+        path.mkdir()
+        w = start(path)
+        select(w, question("a"), question("b"), read("probe", targets=["a"]), read("peer", targets=["a"]),
+               read("urgent", targets=["b"]), read("tail"))
+        calls = {c["id"]: c for c in w.dispatch(4)}
+        delivered, handled = set(), set()
+        for key in order:
+            w = open_work(path)
+            assert observe(w, calls[key], outcomes[key])
+            assert not observe(w, calls[key], outcomes[key])
+            delivered.add(key)
+            expected = delivered.intersection({"urgent"})
+            if {"probe", "peer"} <= delivered:
+                expected.add("probe")
+            due = expected - handled
+            before = w.snapshot()
+            step = w.next(4)
+            assert open_work(path).next(4) == step and w.snapshot() == before, order
+            if not due and len(delivered) < 4:
+                assert step["action"] == "wait", order
+                continue
+            assert step == {"action": "model", "reason": "exception" if due else "synthesis"}, order
+            claim = open_work(path).claim(capacity=4)
+            assert w.next(4) == {"action": "wait", "requests": [claim["request"]]}
+            assert set(claim["view"]["decision_need"].get("ready_issues", [])) == due, order
+            handled.update(due)
+            if len(delivered) < 4:
+                w.decide(claim["request"], {"wait": True})
+            else:
+                w.decide(claim["request"], {"answer": {"text": "Limited coverage", "outcome": "limited",
+                                                       "limits": ["a", "b"], "refs": list(outcomes)}})
+        assert handled == {"probe", "urgent"} and w.next(4)["action"] == "done"
+        assert w.snapshot()["read_count"] == 4
+        assert w.journal.load(replay=True) == w.journal.load()
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

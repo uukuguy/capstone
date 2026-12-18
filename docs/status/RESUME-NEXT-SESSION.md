@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #781。按会话保留显式关闭协作对齐的选择已合入 `491cd9eff`。区分关闭和未设置，能力撤去时保留选择，现有默认不变。 `feat/work-source-support` 位于 .worktrees/agent-turns。验证限制不会升级、直接答复不补造引用、完整与部分回执同批交付。复测安徽原题。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #782。判断依据适用范围已合入 `ea0cb3605`。已通过局部回读、受限原件和混合判断回归。单题时延不作调度验收依据。 `feat/work-wake-control` 位于 .worktrees/agent-turns。先验证无遗漏、无重复、独立进展和修订隔离，再检查正式执行器。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

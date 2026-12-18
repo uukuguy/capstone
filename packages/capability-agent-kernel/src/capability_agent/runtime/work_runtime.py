@@ -65,15 +65,46 @@ def _expired(nodes, access):
             yield key
 
 
-def _issues(state):
+@dataclass(frozen=True)
+class _Review:
+    """Issues visible at one watermark and the subset still waiting for peers."""
+
+    issues: tuple[str, ...]
+    joining: tuple[str, ...]
+    ready: tuple[str, ...]
+    guarded: tuple[str, ...]
+
+
+def _review(state) -> _Review:
     nodes = state["nodes"]
-    handled = {p for row in nodes.values() if row["status"] not in RETIRED | {"suspended"}
-               for p, expected in row.get("when", {}).items() if nodes[p]["status"] == expected}
-    handled.update(row["follow"]["node"] for row in nodes.values()
-                   if row.get("follow") and row["status"] in {"planned", "running", "ok", "partial"}
-                   and nodes[row["follow"]["node"]]["status"] == "partial")
-    return sorted(key for key in state["recent"] if key not in handled
-                  and nodes[key]["status"] in {"gap", "partial", "conflict", "error", "unknown", "blocked"})
+    # Recent is an event delta. An earlier local choice can consume that
+    # delta without consuming a separate question's pending join.
+    candidates = {k for k in set(state["recent"]).union(state.get("joining", ()))
+                  if nodes[k]["status"] in {"gap", "partial", "conflict", "error", "unknown", "blocked"}}
+    if not candidates:
+        return _Review((), (), (), ())
+    handled, guarded, cache = set(), set(), {}
+    for key, row in nodes.items():
+        if row["status"] in RETIRED | {"suspended", "blocked"}:
+            continue
+        sources = {p for p, expected in row.get("when", {}).items()
+                   if p in candidates and nodes[p]["status"] == expected}
+        if row.get("follow"):
+            source = row["follow"]["node"]
+            if source in candidates and nodes[source]["status"] == "partial":
+                sources.add(source)
+        if not sources:
+            continue
+        # Matching one condition is not proof the action can run. Retain
+        # the source until dispatch or until another prerequisite rules it out.
+        if row["status"] != "planned":
+            handled.update(sources)
+        elif state["read_count"] < state["max_reads"] and classify(nodes, key, cache) in {"ready", "waiting"}:
+            guarded.update(sources)
+    issues = tuple(sorted(candidates - handled - guarded))
+    joining = tuple(_awaiting_related(nodes, issues))
+    held = set(joining)
+    return _Review(issues, joining, tuple(key for key in issues if key not in held), tuple(sorted(guarded - handled)))
 
 
 def _ready(state):
@@ -260,7 +291,7 @@ def _evidence_use(packet):
     return {"restricted": restricted, **({"field_only": fields} if fields else {})}
 
 
-def _decision_need(state, packet, trigger, questions, grants):
+def _decision_need(state, packet, trigger, questions, grants, window: _Review):
     """Separate new evidence from a closer look at old evidence or a repaired proposal."""
     nodes = state["nodes"]
     directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
@@ -321,7 +352,7 @@ def _decision_need(state, packet, trigger, questions, grants):
                      for key in packet["eligible_refs"] if packet["index"][key].get("outline", {}).get("source_limits")}
     # Route attention by actual links and the committed event boundary. An
     # older gap stays visible without becoming a fresh request each turn.
-    recent = set(state["recent"])
+    recent = set(state["recent"]).union(window.ready)
     review = {key: new for key, item in questions.items()
               if (new := [k for k in item["unreviewed"] if k in recent])}
     return {
@@ -335,7 +366,9 @@ def _decision_need(state, packet, trigger, questions, grants):
         "can_advance": can_advance,
         "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
         "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
-        "awaiting_related": _awaiting_related(nodes, _issues(state)),
+        "awaiting_related": list(window.joining),
+        **({"ready_issues": list(window.ready)} if window.ready else {}),
+        **({"awaiting_guard": list(window.guarded)} if window.guarded else {}),
         "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
         "pending": [k for k, row in nodes.items() if row["status"] == "running"],
     }
@@ -419,7 +452,7 @@ def _advance(nodes, key, access):
     return part
 
 
-def _route(state, capacity) -> dict[str, Any]:
+def _route(state, capacity, window: _Review | None = None) -> dict[str, Any]:
     if not state:
         return {"action": "new"}
     if state["status"] != "active":
@@ -430,11 +463,12 @@ def _route(state, capacity) -> dict[str, Any]:
     ready = _ready(state)
     if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
         return {"action": "execute", "ready": ready}
-    issues = _issues(state)
-    if pending and len(_awaiting_related(state["nodes"], issues)) == len(issues):
+    window = window or _review(state)
+    # A final decision cannot deliver while any request is outstanding.
+    if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
         return {"action": "wait", "requests": pending}
     if state["model_count"] >= state["max_models"]:
-        return {"action": "wait", "requests": pending} if pending else {"action": "limited", "reason": "model_budget"}
+        return {"action": "limited", "reason": "model_budget"}
     if not state["wake"] and not pending:
         received = [state["nodes"][k] for k in state["recent"]]
         if any(r.get("same_view_as") or (r.get("region") and r.get("reused_from")) for r in received) and all(
@@ -442,7 +476,7 @@ def _route(state, capacity) -> dict[str, Any]:
                 r.get("receipt", {}).get("outline", {}).get("reused_from") for r in received):
             return {"action": "model", "reason": "reconsider"}
     return {"action": "model", "reason": state["wake"] or (
-        "exception" if issues else "read_budget" if ready else "synthesis")}
+        "exception" if window.ready else "read_budget" if ready else "synthesis")}
 
 
 def _answer(nodes, answer):
@@ -459,6 +493,37 @@ def _answer(nodes, answer):
     require(not any(classify(nodes, k) == "ready" for k in nodes) or outcome != "complete", "Pending reads")
     return dict(text=text(answer.get("text"), 262144), outcome=outcome, limits=limits,
                 references={k: nodes[k]["receipt"]["ref"] for k in basis})
+
+
+def _check_local_edits(state, claim, nodes, edits):
+    """Validate additional inputs selected during a local decision.
+
+    Pending work is visible for planning. If its inputs changed during
+    this call, the model cannot resolve it or use it as a basis.
+    Ordering alone does not convey evidence.
+    """
+    if not state["recent"]:
+        return
+    changed = set(state["recent"])
+    arrivals = [state["nodes"][key] for key in state["recent"]]
+    changed.update(t for row in arrivals for t in row.get("targets", ()))
+    changed.update(row["part_of"] for row in arrivals if "part_of" in row)
+    for key in claim.get("joining", ()):
+        waiting = state["nodes"][key]
+        if not waiting.get("targets") and (waiting["status"] == "partial" or any(
+                not row.get("targets") and set(waiting["depends"]).intersection(row["depends"]) for row in arrivals)):
+            changed.add(key)
+    todo = [item["id"] for item in edits]
+    seen = set()
+    while todo:
+        key = todo.pop()
+        if key in seen:
+            continue
+        require(key not in changed, "Affected observations changed")
+        seen.add(key)
+        row = nodes[key]
+        for field in ("targets", "depends", "refs", "diagnostics"):
+            todo.extend(row.get(field, ()))
 
 
 def _annotate(nodes, records, claim, state, access, external, *, final=False):
@@ -485,7 +550,9 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
         for field in ("refs", "diagnostics"):
             for key in refs(item.get(field, []), claim["inputs"]):
                 require(nodes[key] == state["nodes"][key], "Judgment basis changed")
-    return revise(nodes, records, grants=access.grants, scope=state["scope"], revision=state["revision"])
+    annotated = revise(nodes, records, grants=access.grants, scope=state["scope"], revision=state["revision"])
+    _check_local_edits(state, claim, annotated, records)
+    return annotated
 
 
 class Work:
@@ -528,7 +595,7 @@ class Work:
             if expired:
                 nodes = withdraw_observations(state["nodes"], expired)
                 retain = {field: [k for k in state.get(field, ()) if nodes[k]["status"] != "invalidated"]
-                          for field in ("focus", "recent", "working", "deferred")}
+                          for field in ("focus", "recent", "working", "deferred", "joining")}
                 self._commit(state, dict(nodes=nodes, **retain, wake="revalidate", history=None,
                                          diagnostic="Rechecked observations changed. Review the affected work."),
                              "withdrawn", sources=expired)
@@ -545,7 +612,7 @@ class Work:
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], claim=None, result=None, wake="revalidate", history=None,
+            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], claim=None, result=None, wake="revalidate", history=None,
                            unresolved={}, diagnostic=None, correction=None, selection=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
@@ -579,7 +646,7 @@ class Work:
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[],
+                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[], joining=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
@@ -674,11 +741,15 @@ class Work:
             self._commit(state, dict(status="cancelled", claim=None), "cancelled")
 
     def claim(self, *, capacity=1, historical=None, capabilities=None):
+        require(type(capacity) is int and capacity > 0, "Invalid capacity")
         state, access = self._prepare()
-        route = _route(state, capacity)
+        require(state.get("status") == "active" and not state["claim"], "No model decision due")
+        window = _review(state)
+        route = _route(state, capacity, window)
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
-        packet = view(nodes, focus=state["focus"], recent=state["recent"],
+        attention = list(dict.fromkeys([*state["recent"], *window.ready]))
+        packet = view(nodes, focus=state["focus"], recent=attention,
                       working=state.get("working", ()), deferred=state.get("deferred", ()))
         questions = _questions(nodes)
         for key, coverage in questions.items():
@@ -689,7 +760,7 @@ class Work:
         for key in reported:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
-        packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants)
+        packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
         evidence = _evidence_use(packet)
         if evidence:
             packet["decision_need"]["evidence"] = evidence
@@ -721,7 +792,7 @@ class Work:
             else:
                 packet["historical_work"] = {"status": "unavailable", "revalidate": True}
         packet.update(reason=route["reason"], revision=state["revision"], through=state["seq"],
-                      instruction=state["instruction"], scope=state["scope"], issues=_issues(state),
+                      instruction=state["instruction"], scope=state["scope"], issues=list(window.issues),
                       grants=sorted(access.grants), diagnostic=state["diagnostic"],
                       remaining_reads=state["max_reads"] - state["read_count"])
         # An application may describe unselected alternatives. Include
@@ -745,11 +816,12 @@ class Work:
         # arrive during this decision, but cannot be cited or silently finalized.
         frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running"}
         request = "model-" + uuid4().hex
-        affected = {target for k in packet["issues"] for target in nodes[k].get("targets", [])}
+        affected = {target for k in window.ready for target in nodes[k].get("targets", [])}
         packet["affected"] = sorted(affected)
         claim = dict(request=request, revision=state["revision"], through=state["seq"],
                      presented=presented, deferred=deferred,
                      affected=packet["affected"], recent=state["recent"],
+                     ready_issues=list(window.ready), joining=[*window.joining, *window.guarded],
                      candidates={k: digest(r) for k, r in candidates.items()},
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
         if relations:
@@ -856,6 +928,7 @@ class Work:
                     nodes[edit["id"]]["targets"] = targets
             if edit["version"] and nodes[edit["id"]]["version"] > edit["version"]:
                 nodes[edit["id"]]["previous_through"] = state["seq"]
+        _check_local_edits(state, claim, nodes, changes)
         focus = refs(proposal.get("focus", [k for k in nodes if nodes[k] != state["nodes"].get(k)
                                             and nodes[k]["kind"] != "read"
                                             and nodes[k]["status"] not in RETIRED][:32]), nodes)
@@ -886,15 +959,17 @@ class Work:
         # Move the queue only when this decision commits. Failed sends,
         # rejected proposals and a lost lease cannot consume a presentation.
         deferred = [key for key in claim.get("deferred", ()) if nodes[key] == state["nodes"][key]]
+        joining = [k for k in claim.get("joining", ()) if nodes[k] == state["nodes"][k]]
         updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working,
-                                      deferred=deferred)
+                                      deferred=deferred, joining=joining)
         actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
                    and nodes[c["id"]] != state["nodes"].get(c["id"])]
         actions.extend(c["id"] for c in external)
         if actions:
             judgments = [c["id"] for c in changes if c.get("kind") in ("decision", "finding", "question")]
             presented = set(claim.get("presented", claim["recent"]))
-            seen = [key for key in dict.fromkeys([*claim["recent"], *state.get("deferred", ())])
+            seen = [key for key in dict.fromkeys([*claim["recent"], *claim.get("ready_issues", ()),
+                                                  *state.get("deferred", ())])
                     if nodes[key] == state["nodes"][key] and
                     (nodes[key]["status"] not in CITABLE or nodes[key].get("same_view_as", key) in presented)]
             versions = {key: nodes[key]["version"] for key in (*actions, *judgments, *seen)}
