@@ -2,6 +2,8 @@
 
 ## 2026-12-18 · shared-agent 网关观察复用
 
+- `fix/preserve-discovery` → dev。三次限定成本验证均超出基线轮次。撤回常态滚动剪裁，改为仅在本批有确切缺分区回执时投影。检查探索期上下文完全不变和后续回读恢复。
+
 - `fix/receipt-paths` → dev。保持摘要路径与原件一致。未决声明保留原始预览。核验指针回读、单轮工具恢复及真实会话。
 
 - [主链复测记录](../../reviews/2026-12-18-gateway-observations.md)。PR #741–#743 已合入 dev，本机验证版本 ee4b5af88。`docs/turns-validation` → dev 记录实测和未达标项。保留每次试验结果，按原始限定词、可用性证据和映射核对验收。
