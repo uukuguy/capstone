@@ -3,7 +3,7 @@
 from datetime import date
 import re
 
-from .engine import ids, require, text
+from .engine import encode, ids, require, text
 
 
 POLICY = """只输出一个 JSON。区分否定、改口、咨询和要求执行。不得猜测对象、指标或日期。
@@ -18,6 +18,76 @@ POLICY = """只输出一个 JSON。区分否定、改口、咨询和要求执行
 
 def messages(instruction):
     return [{"role": "system", "content": POLICY}, {"role": "user", "content": text(instruction)}]
+
+
+def mention_messages(instruction):
+    policy = POLICY.replace('"base":"分母逐字原文"', '"base":["分母的所有不同原文表述"]')
+    policy += "同一角色在计算定义和交付要求中的写法可能不同。逐字保留各写法，按首次出现排序，禁止自行合并近义表述。"
+    return [{"role": "system", "content": policy}, {"role": "user", "content": text(instruction)}]
+
+
+def review_mentions(instruction, proposal):
+    require(type(proposal) is dict and set(proposal) == {"ratio"}
+            and type(proposal["ratio"]) is dict, "expected ratio proposal")
+    body = proposal["ratio"]
+    mentions = body.get("base")
+    require(type(mentions) is list and 1 <= len(mentions) <= 8, "invalid mentions")
+    for mention in mentions:
+        action, _ = admit(instruction, {"ratio": dict(body, base=mention)}, {})
+        require(action == "review", "incomplete request")
+    require(mentions == sorted(set(mentions), key=instruction.index), "duplicate or unordered mentions")
+    return {"request": body, "requires_equivalence_check": len(mentions) > 1}
+
+
+def role_messages(instruction):
+    policy = POLICY.replace('"base":"分母逐字原文"',
+                            '"base":"计算定义中的分母原文","at_peak":{"numerator":"峰时分子名称原文","denominator":"峰时分母名称原文"}')
+    policy += "分别逐字引用定义处和交付处。两处允许相同，也允许不一致。不得替换交付处的原文。"
+    return [{"role": "system", "content": policy}, {"role": "user", "content": text(instruction)}]
+
+
+def review_roles(instruction, proposal):
+    require(type(proposal) is dict and set(proposal) == {"ratio"}
+            and type(proposal["ratio"]) is dict, "expected ratio proposal")
+    body = proposal["ratio"].copy()
+    at_peak = body.pop("at_peak", None)
+    action, _ = admit(instruction, {"ratio": body}, {})
+    require(action == "review" and type(at_peak) is dict, "incomplete request")
+    require(set(at_peak) == set(body["outputs"]) & {"numerator", "denominator"}, "wrong delivery")
+    require(all(text(v) in instruction for v in at_peak.values()), "unbound delivery")
+    return {"request": proposal["ratio"],
+            "different_wording": at_peak.get("denominator", body["base"]) != body["base"]}
+
+
+def fragments(instruction):
+    return [s for s in re.split(r"[，。、（）+；]", text(instruction)) if s.strip()]
+
+
+def pointer_messages(instruction):
+    policy = POLICY.replace('"base":"分母逐字原文"',
+                            '"base":计算定义分母片段编号,"delivery":峰时分母片段编号或null')
+    policy += "输入含原文和从0开始的片段表。两个编号均为整数。分别选择定义处和交付处的片段，不要求文字相同。"
+    data = {"instruction": instruction, "fragments": dict(enumerate(fragments(instruction)))}
+    return [{"role": "system", "content": policy}, {"role": "user", "content": encode(data)}]
+
+
+def review_pointers(instruction, proposal):
+    require(type(proposal) is dict and set(proposal) == {"ratio"}
+            and type(proposal["ratio"]) is dict, "expected ratio proposal")
+    parts = fragments(instruction)
+    body = proposal["ratio"].copy()
+    base = body.get("base")
+    delivery = body.pop("delivery", None)
+    require(type(base) is int and 0 <= base < len(parts), "invalid definition")
+    body["base"] = parts[base]
+    action, _ = admit(instruction, {"ratio": body}, {})
+    require(action == "review", "incomplete request")
+    if "denominator" not in body["outputs"]:
+        require(delivery is None, "unexpected delivery")
+        return body, None
+    require(type(delivery) is int and 0 <= delivery < len(parts) and delivery != base,
+            "need a separate delivery reference")
+    return body, parts[delivery]
 
 
 def resolve(instruction, choose, grants):

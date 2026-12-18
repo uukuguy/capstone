@@ -1,6 +1,7 @@
 """Check the recorded decisions separately from authority access."""
 
 import json
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -8,7 +9,38 @@ import pytest
 from . import replay_intent as replay
 from .engine import Read
 from .intent import admit, resolve
+from .intent import review_mentions, review_pointers, review_roles
 from .intent_cases import GRANTS, ORIGINAL, QUESTIONS
+
+
+def test_source_mentions_keep_negative_results():
+    lines = Path(__file__).with_name("mention-trials.jsonl").read_text().splitlines()
+    rows = [json.loads(line) for line in lines]
+    assert len(rows) == 23
+    short = "电网含低压分布发受电电力"
+    full = "电网含低压分布式发受电电力"
+    for i, row in enumerate(rows):
+        q, pick = row["question"], row["proposal"]
+        if i < 5:
+            assert review_mentions(q, pick)["requires_equivalence_check"] == (i not in (0, 3))
+        elif i < 10:
+            assert "、" in pick["ratio"]["at_peak"]
+        elif i < 15:
+            assert review_roles(q, pick)["different_wording"] == (i in (10, 14))
+        elif i < 22:
+            request, delivery = review_pointers(q, pick)
+            assert request["base"] == (full if i == 18 else short)
+            assert delivery == ("全网用电负荷" if i == 19 else full)
+        else:
+            with pytest.raises(ValueError, match="separate"):
+                review_pointers(q, pick)
+
+
+@pytest.mark.parametrize("ref", [True, -1, 12345, "8", None, 3])
+def test_invalid_pointer(ref):
+    terms = next(replay.trials())[1]["ratio"]
+    with pytest.raises(ValueError):
+        review_pointers(ORIGINAL, {"ratio": dict(terms, base=3, delivery=ref)})
 
 
 def test_blind_trials():
