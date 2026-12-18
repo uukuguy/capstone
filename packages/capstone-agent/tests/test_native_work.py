@@ -363,7 +363,7 @@ def test_non_interactive_and_standard_modes_keep_original_runtime(tmp_path, key,
     assert not (tmp_path / "receipts").exists()
 
 
-def _prior(root):
+def _prior(root, *, checkpoint=False):
     from hashlib import sha256
     from capstone_agent.general_pi_storage import GeneralPiStorage
     storage = GeneralPiStorage(root / "receipts")
@@ -375,19 +375,70 @@ def _prior(root):
     req = SimpleNamespace(task_id=task, parent_attempt_id=previous, managed_workspace="workspace-1",
                           native_context=policy)
     original = {**vars(req), "business_context": cfg["context"]["business_context"]}
+    answer = "Waiting on a decision"
+    if checkpoint:
+        card = {"schema": "capstone-alignment-checkpoint/2", "source_attempt_id": previous,
+                "reason": "ambiguity", "summary": "两种时间窗口会改变分析的覆盖范围。",
+                "decisions": [{"id": "window", "title": "范围", "multi_select": False,
+                    "recommended": [], "options": [{"id": "day", "label": "当日"}, {"id": "week", "label": "自然周"}]}]}
+        material = json.dumps([task, "call-original", card], ensure_ascii=False, separators=(",", ":")).encode()
+        card["checkpoint_id"] = "acp_" + sha256(material).hexdigest()[:20]
+        answer = "```capstone-alignment-checkpoint\n" + json.dumps(card, ensure_ascii=False) + "\n```"
     port = configure_work(root, req, cfg, None, lambda: False, storage=storage)
     assert port
     choice = port.work.claim()
     port.work.decide(choice["request"], {"changes": [
         {"id": "verify", "version": 0, "kind": "question", "text": "Verify the original unit", "status": "open"}]},
-        external=[{"id": "actual", "tool": "read", "request": "call-original", "fingerprint": "abc"}])
+        external=[{"id": "actual", "tool": "agent_align_checkpoint" if checkpoint else "read",
+                   "request": "call-original", "fingerprint": "abc"}])
     port.work.observe("call-original", status="ok", summary="prior secret observation", ref="call-original")
-    port.work.deliver({"text": "Waiting on a decision", "outcome": "needs_input", "limits": ["verify"]})
-    storage.save(original, {"status": "completed"})
+    port.work.deliver({"text": answer, "outcome": "needs_input", "limits": ["verify"]})
+    storage.save(original, {"status": "completed", "answer": answer, "task_id": task, "parent_attempt_id": previous})
     cfg = config()
     cfg["context"].update(business_context={"workspace_id": "new-thread"}, task_handoff_selected=True,
                            selected_task_source={"thread_id": "source-thread", "attempt_id": previous})
+    if checkpoint:
+        cfg["context"]["business_context"]["workspace_id"] = "source-thread"
+        cfg["context"].pop("task_handoff_selected")
+        response = {"checkpoint_id": json.loads(answer.splitlines()[1])["checkpoint_id"], "decisions": [
+            {"decision_id": "window", "title": "范围", "option_ids": ["day"], "option_labels": ["当日"]}]}
+        cfg["alignment"]["response"] = response
+        policy = {**policy, "selected_task_source": cfg["context"]["selected_task_source"], "alignment_response": response}
     return storage, port.work.journal.load(), cfg, SimpleNamespace(**vars(REQUEST), native_context=policy)
+
+
+@pytest.mark.parametrize("change", ["none", "clarification", "different_thread", "wrong_answer", "fake_option",
+                                    "missing_selection", "changed_id", "no_response"])
+def test_link_admitted_checkpoint_reply_to_the_same_work_without_a_forged_source_field(tmp_path, change):
+    storage, original, cfg, request = _prior(tmp_path, checkpoint=True)
+    reply = cfg["alignment"]["response"]
+    assert "source_attempt_id" not in reply
+    if change == "clarification":
+        reply.update(decisions=[], note="什么是自然周？")
+    if change == "different_thread":
+        cfg["context"]["business_context"]["workspace_id"] = "another"
+    if change == "wrong_answer":
+        reply["decisions"][0]["option_labels"] = ["自然周"]
+    if change == "fake_option":
+        reply["decisions"][0]["option_ids"] = ["new"]
+    if change == "missing_selection":
+        request.native_context.pop("selected_task_source")
+    if change == "changed_id":
+        reply["checkpoint_id"] = "acp_" + "b" * 20
+    if change == "no_response":
+        cfg["alignment"].pop("response")
+    port = configure_work(tmp_path, request, cfg, None, lambda: False, storage=storage)
+    assert port
+    view = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]["view"]
+    if change in {"none", "clarification"}:
+        assert view["reason"] == "handoff" and view["revision"] == 2
+        assert view["historical_work"]["instruction"] == QUERY
+        assert view["historical_work"]["judgments"]["verify"]["text"] == "Verify the original unit"
+        assert port.work.journal.load()["work_id"] == original["work_id"]
+        assert not view["observations"] and not view["eligible_refs"] and "prior secret observation" not in json.dumps(view)
+    else:
+        assert view["reason"] == "instruction" and "historical_work" not in view
+        assert port.work.journal.load()["work_id"] != original["work_id"]
 
 
 def test_selected_work_follows_its_owner_across_threads_without_transferring_evidence(tmp_path):
@@ -1224,6 +1275,31 @@ def test_correction_rechecks_exact_original_again_after_selection(tmp_path, chan
 def with_record(call, record):
     raw = record if isinstance(record, str) else json.dumps(record)
     return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
+
+
+@pytest.mark.parametrize("status", ["partial", "error"])
+def test_same_decision_waits_for_an_issued_read_before_reviewing_incomplete_input(tmp_path, status):
+    received = []
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        if key == "later":
+            await asyncio.sleep(.15)
+        received.append(key)
+        if key == "probe" and status == "error":
+            return {"isError": True, "content": [{"type": "text", "text": "Missing requested field"}]}
+        return {"structuredContent": {"status": status if key == "probe" else "ok", "data": {"value": key}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    decision = select("agent_work", {"decision": "Check whether the current scope is covered.", "changes": [
+        {"id": key, "tool": READ, "arguments": {"key": key}} for key in ("probe", "later")]})
+    requests, _, state = run_sdk(tmp_path, cfg, [decision, DONE], gateway)
+    assert received == ["probe", "later"]
+    final = work_view(requests[-1])
+    assert final["decision_need"]["pending"] == [] and final["issues"] == ["probe"]
+    assert final["observations"]["later"]["status"] == "ok"
+    assert state["model_count"] == 2
 
 
 def test_model_hands_off_business_choices_alongside_ordinary_tools(tmp_path):

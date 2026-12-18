@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)已记录 #769 六次真实测量。对齐路径在原题中错误地把未完成扫描的末日当成覆盖上限。`feat/alignment-choice` 已通过 SDK、HTTP、Worker、数据库和 Chrome 组件回放。在 .worktrees/agent-turns 继续验证同一目标尚有待回执时的唤醒与业务交付边界。
+- [业务对照](../reviews/2026-12-18-work-validation.md)记录 H2 首次接续取消和两处提前唤醒。`feat/work-objectives` 核验同目标、同输入、独立慢分支和已准入确认点接续。工作树 .worktrees/agent-turns。下一步在本机重建后重新选择日期并核对工作身份、读取范围和结果。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

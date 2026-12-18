@@ -81,6 +81,32 @@ def _ready(state):
     return [k for k in nodes if classify(nodes, k, cache) == "ready"]
 
 
+def _awaiting_related(nodes, issues):
+    """Join incomplete reads with their in-flight checks before requesting a judgment."""
+    active = [row for row in nodes.values() if row["status"] == "running"]
+    if not active:
+        return []
+    targets = {target for row in active for target in row.get("targets", ())}
+    prerequisites = {key for row in active if not row.get("targets") for key in row["depends"]}
+    # Without an explicit target, partial information belongs to the current
+    # batch. A conflict, explicit gap or separate failure can still require
+    # an early choice. Frozen inputs are checked again at admission.
+    waiting = []
+    for key in issues:
+        row = nodes[key]
+        if row["status"] not in {"partial", "error"}:
+            continue
+        if row.get("targets"):
+            related = not targets.isdisjoint(row["targets"])
+        else:
+            # Two field reads of one original share an input even when
+            # the caller did not label the question. Order is not an input.
+            related = row["status"] == "partial" or not prerequisites.isdisjoint(row["depends"])
+        if related:
+            waiting.append(key)
+    return waiting
+
+
 def delivery_limits(nodes):
     """Conservative coverage for a plain-text delivery without an explicit resolution."""
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
@@ -151,6 +177,7 @@ def _decision_need(state, packet, trigger):
         "can_advance": can_advance,
         "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
         "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
+        "awaiting_related": _awaiting_related(nodes, _issues(state)),
         "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
         "pending": [k for k, row in nodes.items() if row["status"] == "running"],
     }
@@ -246,10 +273,7 @@ def _route(state, capacity) -> dict[str, Any]:
     if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
         return {"action": "execute", "ready": ready}
     issues = _issues(state)
-    # A partial response with no target is not enough to separate a local
-    # question from the rest of the same batch.
-    if pending and not any(state["nodes"][k]["status"] != "partial" or
-                           state["nodes"][k].get("targets") for k in issues):
+    if pending and len(_awaiting_related(state["nodes"], issues)) == len(issues):
         return {"action": "wait", "requests": pending}
     if state["model_count"] >= state["max_models"]:
         return {"action": "wait", "requests": pending} if pending else {"action": "limited", "reason": "model_budget"}

@@ -461,6 +461,59 @@ def test_partial_receipt_without_target_joins_its_peers_before_wakeup(tmp_path):
     assert set(view["observations"]) == {"first", "slow"}
 
 
+@pytest.mark.parametrize("related", [True, False])
+@pytest.mark.parametrize("status", ["partial", "error"])
+def test_incomplete_result_joins_its_own_reads_without_serializing_other_questions(tmp_path, related, status):
+    w = start(tmp_path)
+    select(w, question("scope"), question("other"),
+           read("probe", targets=["scope"]), read("fields", targets=["scope" if related else "other"]),
+           read("independent", targets=["other"]))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    observe(w, calls["probe"], status)
+    if related:
+        assert w.next(3)["action"] == "wait"
+        with pytest.raises(InvalidPlan, match="No model decision due"):
+            w.claim(capacity=3)
+        assert w.journal.load()["model_count"] == 1
+        observe(open_work(tmp_path), calls["fields"])
+    claim = w.claim(capacity=3)
+    packet = claim["view"]
+    assert packet["reason"] == "exception" and packet["affected"] == ["scope"]
+    assert ("fields" in packet["observations"]) == related
+    assert "independent" in packet["decision_need"]["pending"]
+    observe(open_work(tmp_path), calls["independent"])
+    w.decide(claim["request"], {"changes": [question("detail")]})
+    assert w.journal.load()["model_count"] == 2
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_unlabelled_field_failure_waits_only_for_checks_of_the_same_input(tmp_path, shared):
+    w = start(tmp_path)
+    select(w, read("source"), read("first", depends=["source"]),
+           read("next", depends=["source"]) if shared else read("next", after=["source"]))
+    source, = w.dispatch(2)
+    observe(w, source)
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["first"], "error")
+    assert w.next(2)["action"] == ("wait" if shared else "model")
+    observe(w, calls["next"])
+    assert w.claim()["view"]["issues"] == ["first"]
+
+
+def test_conflict_can_wake_while_another_question_waits_for_partial_evidence(tmp_path):
+    w = start(tmp_path)
+    select(w, question("scope"), question("binding"), read("probe", targets=["scope"]),
+           read("fields", targets=["scope"]), read("check", targets=["binding"]))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    observe(w, calls["probe"], "partial")
+    observe(w, calls["check"], "conflict")
+    assert w.next(3)["action"] == "model"
+    packet = w.claim(capacity=3)["view"]
+    assert set(packet["issues"]) == {"probe", "check"}
+    assert packet["decision_need"]["awaiting_related"] == ["probe"]
+    assert set(packet["decision_need"]["counterevidence"]) == {"check", "probe"}
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")
