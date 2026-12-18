@@ -164,15 +164,9 @@ class Loop:
                 item["detail"] = self._original(row)
             evidence[key] = item
         if link_exceptions:
-            # Only host-declared direct inputs of an admitted exception. Never follow
-            # text or model-supplied ordering edges as if they were evidence links.
-            for key, row in rows.items():
-                if row["status"] not in ("gap", "conflict"):
-                    continue
-                for parent in self.reads[key].inputs:
-                    current = rows.get(parent)
-                    if current and row["inputs"].get(parent) == current["ref"]:
-                        evidence[parent]["summary"] = current["summary"]
+            roots = [k for k, r in rows.items() if r["status"] in ("gap", "conflict")]
+            for parent in self.support(roots, depth=1):
+                evidence[parent]["summary"] = rows[parent]["summary"]
         issues = {d["issue"]: {"previous_hypothesis": d["hypothesis"], "basis": d["basis"],
                                "completed": {k: rows[k]["status"] for k in d["nodes"]}}
                   for d in s["decisions"]}
@@ -184,6 +178,23 @@ class Loop:
                              choices={k: dict(description=v.description, requires=list(v.inputs))
                                       for k, v in self.reads.items() if k in available},
                              remaining=8 - s["turns"]))
+
+    def support(self, roots, *, depth):
+        """Traverse admitted input identities only. Never follow ordering or text."""
+        rows = self.state["receipts"]
+        frontier = set(ids(roots, rows))
+        require(0 <= depth <= 8, "unsupported depth")
+        seen = set()
+        for _ in range(depth):
+            parents = set()
+            for key in frontier:
+                for parent in self.reads[key].inputs:
+                    current = rows.get(parent)
+                    if current and rows[key]["inputs"].get(parent) == current["ref"]:
+                        parents.add(parent)
+            frontier = parents - seen
+            seen.update(frontier)
+        return seen
 
     def visible_inputs(self, keys, *, link_exceptions=False):
         """Load host values only for current, projected observations at this boundary."""
@@ -250,7 +261,7 @@ class Loop:
     def cancel(self):
         self._commit("cancel", {})
 
-    def step(self):
+    def step(self, *, submit=None, collect=None):
         """One durable transition pair. Resuming an unfinished dispatch never resends it."""
         s = self.state
         if not s or s["stopped"] or s["answer"] or s["wake"]:
@@ -266,20 +277,31 @@ class Loop:
             scope.update(row["scope"])
         ref = s["pending"].get(key) or uuid4().hex
         detail = None
-        if key in s["pending"]:
+        if key in s["pending"] and collect is None:
             status, summary = "unknown", "Interrupted after dispatch. Reconcile before retry."
         elif any(r["status"] != "ok" and spec.guard != (k, r["status"]) for k, r in deps.items()):
             status, summary = "blocked", "Input unavailable: " + ", ".join(
                 k for k, r in deps.items() if r["status"] != "ok")
         else:
-            self._commit("dispatch", {"id": key, "ref": ref})
+            pending = key in s["pending"]
+            if not pending:
+                self._commit("dispatch", {"id": key, "ref": ref})
             fence = self.seq
             try:
-                status, summary, detail = spec.run(
-                    dict(scope), {k: self._original(deps[k]) for k in spec.inputs})
+                if pending:
+                    outcome = collect(ref)
+                else:
+                    inputs = {k: self._original(deps[k]) for k in spec.inputs}
+                    if submit is not None:
+                        submit(ref, spec.run, dict(scope), inputs)
+                        return True
+                    outcome = spec.run(dict(scope), inputs)
+                status, summary, detail = outcome
                 require(status in {"ok", "gap", "conflict"} and isinstance(detail, dict)
                         and len(encode(detail)) <= 4096, "invalid fixture response")
                 text(summary)
+            except (TimeoutError, ConnectionError) as exc:
+                status, summary, detail = "unknown", type(exc).__name__, None
             except Exception as exc:
                 status, summary, detail = "error", type(exc).__name__, None
             require(fence == self.seq, "superseded dispatch")
