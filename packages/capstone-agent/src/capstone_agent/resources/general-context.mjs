@@ -92,7 +92,7 @@ export default function (pi) {
     // Cross-attempt conversation is reference data, never this executor's own
     // assistant trajectory. Only event.messages contains this task's live turns.
     const thin=sdkConfig?.thinInitialContext===true;
-    const selection=thin?historyInlineSelection(context.messages,sdkConfig.input?.text):undefined;
+    const selection=(thin||sdkConfig?.workRuntime)?historyInlineSelection(context.messages,sdkConfig.input?.text):undefined;
     const inline=selection?.inline;
     const indexedCount=inline?context.messages.length-inline.size:0;
     const recent=[];

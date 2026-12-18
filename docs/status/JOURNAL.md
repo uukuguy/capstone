@@ -2726,3 +2726,10 @@ check passed. No CI, integration or remote deployment performed.
 - f14d9a21e added neutral work graph edits and evidence-aware views. The graph passed three browser widths. Doctor passed.
 - 40 work and boundary tests, 371 application tests and 153 CI routing tests passed. Independent process resumed a synthetic day change.
 - 0be7c7b5e persists model claims, admissions and local decisions. Same-target arrivals require a new review. Other receipts merge.
+- 9de7e5eef merged as 4738cabcd via #757. Graph checked. Runner allocation failed before setup. One scoped rerun queued.
+- PR #757 rerun passed. Phase F loopback used two model requests for three verified reads without replaying assistant turns.
+- a9d7db872 binds work decisions to Pi, verifies gateway receipts and indexes history. 42 kernel, 13 SDK checks passed.
+- Selected handoff rechecks workspace, source, scope and revision. Quota rollback preserved the journal. 475 checks passed, 35 skipped.
+- 9ed379860 keeps the logical work identity across selected attempts. Historical judgments cannot authorize actions or supply current evidence.
+- Pinned SDK fenced stale calls and answers. 633 Python, 42 kernel and 146 Node checks passed. Pyright passed.
+- 0c40e2a12 fences outstanding decisions. PR #758 exposed two workflow prefix checks. Preserving condition order passed 314 governance tests.

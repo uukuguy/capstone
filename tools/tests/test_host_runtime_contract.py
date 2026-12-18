@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -158,7 +159,9 @@ def test_local_api_can_discover_and_read_the_private_native_executor():
     compose = (ROOT / 'compose.yaml').read_text()
     api = compose.split('\n  api:\n', 1)[1].split('\n  worker:\n', 1)[0]
     assert 'networks: [default, general-pi]' in api
-    executor = compose.split('\n  general-pi:\n', 1)[1].split('\nnetworks:', 1)[0]
+    # The separate artifacts service can publish ports. Inspect this service only.
+    executor = re.split(r'\n {0,2}\S', compose.split('\n  general-pi:\n', 1)[1], maxsplit=1)[0]
+    assert 'CAPSTONE_AUTONOMOUS_WORK:' in executor
     assert '\n    ports:' not in executor
 
 

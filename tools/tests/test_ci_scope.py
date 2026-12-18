@@ -1071,3 +1071,21 @@ def test_lightweight_gates_skip_redundant_full_setup_install_pi_and_doctor():
     doctor = workflow.split('- name: Check managed runtime', 1)[1].split('- name:', 1)[0]
     for gate in ('docs', 'governance', 'intranet-deploy', 'capstone-artifacts', 'thin-context'):
         assert f"steps.scope.outputs.gate != '{gate}'" in doctor
+
+
+def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope():
+    from tools.ci_scope import WORK_HARNESS_FILES, classify as gate, work_harness_deployment_document
+
+    paths = sorted(WORK_HARNESS_FILES)
+    assert gate(paths) == "work-harness"
+    assert gate(paths, target="main") == gate(paths, release=True) == "release"
+    assert gate([p for p in paths if not p.endswith("test_native_work.py")]) != "work-harness"
+    assert gate([*paths, "compose.yaml"]) != "work-harness"
+    assert gate([*paths, "compose.yaml"], work_harness_deployment=True) == "work-harness"
+    assert gate([*paths, "deploy/launch_host_runtime.py"], work_harness_deployment=True) != "work-harness"
+    assert gate([*paths, "packages/capstone-agent/src/capstone_agent/domain_tool_grant.py"]) != "work-harness"
+    option = "      CAPSTONE_AUTONOMOUS_WORK: " + "$" + "{CAPSTONE_AUTONOMOUS_WORK:-0}\n"
+    before = "      CAPSTONE_EXPERIMENTAL_LLM_POOL: " + "$" + "{CAPSTONE_EXPERIMENTAL_LLM_POOL:-0}\n"
+    assert work_harness_deployment_document("compose.yaml", before, before + option)
+    assert not work_harness_deployment_document("compose.yaml", before, before + option.replace(":-0", ":-1"))
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", "", "COPY . .")

@@ -356,3 +356,41 @@ w.observe(call['request'], status='ok', summary='Available', ref='new-record')
     assert set(req["view"]["eligible_refs"]) == {"definition", "daily"}
     assert moved.snapshot()["read_count"] == 2
     assert moved.journal.load(replay=True) == moved.journal.load()
+
+
+def test_publication_can_resolve_frozen_contracts_only_and_queue_has_one_owner(tmp_path):
+    published = {"lookup": "v1"}
+    selected = {}
+    w = start(tmp_path, access=replace(ACCESS, grants=selected, publication=published))
+    req = w.claim()
+    assert not req["view"]["grants"]
+    w.bind_dispatch(req["request"], "request-1")
+    with pytest.raises(InvalidPlan, match="already queued"):
+        w.bind_dispatch(req["request"], "request-2")
+    selected["lookup"] = GRANTS["lookup"]
+    w.decide(req["request"], {"changes": [read("a")]})
+    selected["lookup"] = replace(selected["lookup"], version="v2")
+    with pytest.raises(InvalidPlan, match="outside publication"):
+        w.dispatch()
+    selected["lookup"] = GRANTS["lookup"]
+    assert w.dispatch()[0]["id"] == "a"
+
+
+def test_judgment_revision_can_be_inspected_without_replaying_an_action(tmp_path):
+    w = start(tmp_path)
+    select(w, question("q"), read("x"))
+    observe(w, w.dispatch()[0])
+    select(w, question("q", version=1, status="resolved", text="Answered", refs=["x"]))
+    current = w.claim()
+    assert current["view"]["objects"]["q"]["text"] == "Answered"
+    assert "x" in current["view"]["observations"]
+    index = current["view"]["index"]["q"]
+    w.decide(current["request"], {"history": {"key": "q", "through": index["previous_through"]}})
+    old = open_work(tmp_path).claim()
+    assert old["view"]["history"]["text"] == "Check q"
+    assert old["view"]["history"]["version"] == 1
+    assert old["view"]["index"]["q"]["version"] == 2
+    assert not w.dispatch()
+    with pytest.raises(InvalidPlan):
+        w.decide(old["request"], {"history": {"key": "x", "through": index["previous_through"]}})
+    w.decide(old["request"], {"answer": {"text": "Done", "refs": ["x"]}})

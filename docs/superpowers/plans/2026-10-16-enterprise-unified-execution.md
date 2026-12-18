@@ -13,7 +13,8 @@
 - PR #754 已交付[协作对齐 2.0](../specs/2026-12-18-alignment-dialogue.md)离线回放。正式协作交互延后。
 - PR #755 已交付[状态驱动执行](../../reviews/2026-12-18-state-wake.md)隔离验证。
 - PR #756 已交付[认知对象与决策视图实验](../../reviews/2026-12-18-cognition.md)。保留冲突误述反例。
-- `feat/autonomous-work` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进正式内核 A 至 E。以无聊天恢复、局部计划修订、慢分支并行决策、授权及迟到结果隔离为验收边界。下一步接入 F 的原生执行器、模型请求池及网关。G 进行业务对照，H 接入持续协作和主会话进展。默认启用仍取决于对照结果。
+- PR #757 已交付[内核 A 至 E](../../reviews/2026-12-18-work-runtime.md)。覆盖无聊天恢复、局部计划修订、慢分支并行决策和迟到结果隔离。
+- `feat/work-harness` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)实施 [F 原生执行接入](../../reviews/2026-12-18-work-harness.md)。已通过真实 SDK 回环测试。G 进行真实业务对照，H 接入持续协作和主会话进展。默认启用取决于对照结果。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

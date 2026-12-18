@@ -18,7 +18,11 @@ RUN --mount=type=cache,target=/root/.cache/uv uv pip install --system --require-
 
 RUN apt-get update && python -c 'import json, subprocess; from pathlib import Path; packages=json.loads(Path("configs/runtime/native-analysis.json").read_text())["apt_packages"]; subprocess.run(["apt-get", "install", "--no-install-recommends", "-y", *packages], check=True)' && rm -rf /var/lib/apt/lists/* && python -c 'from pathlib import Path; import re, matplotlib; p=Path(matplotlib.get_data_path()) / "matplotlibrc"; s=re.sub(r"(?m)^#?(backend|font\.family|font\.sans-serif)\s*:.*$", "", p.read_text()); p.write_text(s + "\nbackend: Agg\nfont.family: sans-serif\nfont.sans-serif: Noto Sans CJK SC, DejaVu Sans\n")'
 
-COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py capability_agent/runtime/execution_queue.py
+COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py \
+     capability_agent/runtime/
 
 RUN mkdir -p /var/lib/general-pi/tasks /var/lib/general-pi/receipts /var/lib/general-pi/profiles /run/capstone-private \
     && chmod 0711 /var/lib/general-pi /var/lib/general-pi/tasks \
@@ -71,6 +75,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/resource_permissions.py \
      packages/capstone-agent/src/capstone_agent/capacity_contract.py \
      packages/capstone-agent/src/capstone_agent/general_pi_executor.py \
+     packages/capstone-agent/src/capstone_agent/native_work.py \
      packages/capstone-agent/src/capstone_agent/general_pi_server.py \
      packages/capstone-agent/src/capstone_agent/query_delivery.py \
      packages/capstone-agent/src/capstone_agent/skill_activity.py \
@@ -167,6 +172,7 @@ COPY configs/runtime/application-capacity.json \
      packages/pi-capability-tools/src/task-record-tools.mjs \
      packages/capstone-agent/src/capstone_agent/resources/general-context.mjs \
      packages/capstone-agent/src/capstone_agent/resources/general-sdk.mjs \
+     packages/capstone-agent/src/capstone_agent/resources/native-work.mjs \
      packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs \
      packages/capstone-agent/src/capstone_agent/resources/tool-composition-worker.mjs \
      packages/capstone-agent/src/capstone_agent/resources/tool-call-scheduler.mjs \

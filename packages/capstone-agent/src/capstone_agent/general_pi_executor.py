@@ -504,7 +504,8 @@ class GeneralPiProcess:
 
     def run(self, instruction: str, *, timeout: float, cancelled: Callable[[], bool],
             on_event: Callable[[dict], None], inventory_only: bool = False,
-            on_process_started: Callable[[], None] | None = None, answer_format: str | None = None) -> str:
+            on_process_started: Callable[[], None] | None = None, answer_format: str | None = None,
+            work_port=None) -> str:
         if timeout <= 0:
             raise ValueError('General Pi deadline is invalid')
         privilege = {} if self.uid is None else {'user': self.uid, 'group': self.uid, 'extra_groups': []}
@@ -585,6 +586,7 @@ class GeneralPiProcess:
         committed_delivery = None
         committed_alignment = None
         completed_answer: str | None = None
+        work_instructions = {}
         try:
             assert process.stdin is not None
             if not inventory_only:
@@ -614,6 +616,8 @@ class GeneralPiProcess:
                         require_capacity('rpc_frame_bytes', len(encoded), 'native_instruction')
                         process.stdin.write(encoded)
                         process.stdin.flush()
+                        if work_port:
+                            work_instructions[supplement['instruction_id']] = supplement['text']
                 try:
                     frame = frames.get(timeout=0.05)
                 except Empty:
@@ -634,6 +638,15 @@ class GeneralPiProcess:
                 event = json.loads(frame)
                 if not isinstance(event, dict):
                     raise ValueError('General Pi event is invalid')
+                if event.get('type') == 'work_request':
+                    if not work_port:
+                        raise PermissionError('No work state grant')
+                    reply = work_port.exchange(event)
+                    encoded = (json.dumps(reply, ensure_ascii=False) + '\n').encode()
+                    require_capacity('rpc_frame_bytes', len(encoded), 'work_reply')
+                    process.stdin.write(encoded)
+                    process.stdin.flush()
+                    continue
                 if (event.get('type') in {'message_end', 'turn_end', 'agent_end',
                                         'enterprise_graph_child_started', 'enterprise_graph_child_finished', 'llm_pool_call'}
                         or event.get('type') in {'tool_execution_start', 'tool_execution_end'}
@@ -706,6 +719,8 @@ class GeneralPiProcess:
                             raise ValueError('General Pi committed delivery is invalid')
                         answer = delivered['summary']
                         require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
+                        if work_port:
+                            work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
                         self.usage['native_tools'] = self.tools
                         completed_answer = answer
                         return answer
@@ -740,6 +755,8 @@ class GeneralPiProcess:
                             raise RuntimeError('model_output_limit')
                         raise ValueError('General Pi answer is invalid')
                     require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
+                    if work_port:
+                        work_port.finish(answer)
                     completed_answer = answer
                     return answer
                 if event.get('type') in {'general_pi_instruction_consumed', 'turn_start', 'turn_end', 'message_end', 'auto_retry_start', 'auto_retry_end',
@@ -759,7 +776,12 @@ class GeneralPiProcess:
                         details = event.get('result', {}).get('details', {})
                         committed_alignment = (details.get('result', {}).get('delivery')
                             if event.get('isError') is not True and details.get('ok') is True else None)
+                    if work_port and event['type'] == 'general_pi_instruction_consumed':
+                        key = event['instruction_id']
+                        work_port.supplement(key, work_instructions[key])
                     on_event(event)
+                    if work_port:
+                        work_port.event(event)
         except Exception as error:
             self.usage = accounting.summary()
             setattr(error, 'saved_usage', self.usage)
