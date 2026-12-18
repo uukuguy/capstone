@@ -38,9 +38,18 @@ export const workPolicy='Use the current instruction and work_view. Observations
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
-export function projectWorkTools(context,isRead,available={},reconsider=false){
+export function projectWorkTools(context,isRead,available={},reconsider=false,locations){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
+  if(locations?.size===0){
+    // A saved execution summary does not confer an issued field reader.
+    active=active.map(tool=>{
+      if(tool.name!==workToolName||!tool.parameters?.properties?.inspect)return tool;
+      const {inspect,...properties}=tool.parameters.properties;
+      return {...tool,parameters:{...tool.parameters,properties}};
+    });
+    context={...context,tools:active};
+  }
   if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){
     // For one decision, keep inspection on the explicit source-and-field
     // route. A previous projection cannot silently become a new original.
@@ -160,7 +169,7 @@ export function workTool(reader){
       decision:{type:'string',minLength:1,maxLength:1024,description:'The specific unanswered question or choice that affects the answer. Use the user language.'},
       basis:{...list,description:'Node ids in eligible_refs. A failed attempt in diagnostic_refs may explain a change of direction.'},
       ...(reader?{inspect:{type:'array',minItems:1,maxItems:16,
-        description:'Read missing fields of already issued sources together. Use node from the index. Use pointers for multiple fields or pointer with fields for one array.',
+        description:'Read missing fields of issued sources together. Use indexed originals with an observation_ref. Use pointers for multiple fields or pointer with fields for one array.',
         items:{type:'object',required:['node'],additionalProperties:false,
           properties:{node:{type:'string'},...selectedFields}}}}:{}),
       changes:{type:'array',maxItems:64,items:{type:'object',required:['id'],properties:{
@@ -262,6 +271,9 @@ function relationBrief(need){
 
 function decisionBrief(view){
   const need=view.decision_need;
+  if(need.recovery?.stage==='replan')return 'No proposed correction was admitted. Choose a different authorized path '+
+    'or report the verified progress and what remains unavailable. Do not repeat the rejected choice. '+
+    (need.pending.length?'Independent requests are still running. You can wait. Do not deliver yet.':'');
   if(need.pending.length)return 'Some operations remain in flight. Resolve the affected branch, select independent work or wait. Do not deliver yet.';
   if(need.remaining_decisions===0)return 'Final decision within the current budget. Report verified results and any remaining limitations now.';
   if(view.reason==='repair')return 'Correct the rejected choice using existing results. Do not repeat completed reads. '+
@@ -270,7 +282,9 @@ function decisionBrief(view){
   if(view.reason==='instruction'||view.reason==='handoff'){
     const previous=view.historical_work;
     const resume=previous?.response_kind==='selection'?'The user chose a direction. Continue the original task with that choice. ':
-      previous?.response_kind==='clarification'?'The user supplied text without accepting any option. ':'';
+      previous?.response_kind==='clarification'?'The user supplied text without accepting any option. ':
+      previous?.access?.records_only?'The selected history does not mount files from the previous workspace. '+
+        'Use current grants to verify originals. Distinguish historical records from direct inspection. ':'';
     return resume+'For a multi-part task, submit one decision and its operations together in this reply. '+
       'Use agent_work with questions (one id and text per independently answerable part), decision, addresses and reader alongside your reads. '+
       'Never call it alone to make a plan. For a simple task proceed directly.';

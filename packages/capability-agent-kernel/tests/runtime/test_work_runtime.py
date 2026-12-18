@@ -1520,6 +1520,101 @@ def test_local_revision_cannot_orphan_an_inflight_or_unseen_receipt(tmp_path, ti
     assert state["nodes"]["live"]["status"] == expected
 
 
+def rejected_round(w, message="Constraint unsatisfied"):
+    claimed = w.claim(capacity=3)
+    w.reject(claimed["request"], message)
+    return claimed["view"]
+
+
+@pytest.mark.parametrize("diagnostics", [
+    ["same"] * 3,
+    ["invalid selection", "different field name", "new id"],
+])
+def test_repair_without_committed_progress_requires_a_new_event(tmp_path, diagnostics):
+    w = start(tmp_path)
+    select(w, question("open"), read("input"))
+    observe(w, w.dispatch()[0])
+    first = rejected_round(w, diagnostics[0])
+    correction = rejected_round(open_work(tmp_path), diagnostics[1])
+    alternate = rejected_round(open_work(tmp_path), diagnostics[2])
+    assert "recovery" not in first["decision_need"]
+    assert correction["reason"] == "repair" and correction["decision_need"]["recovery"]["stage"] == "correct"
+    assert alternate["reason"] == "replan"
+    assert alternate["decision_need"]["recovery"] == dict(stage="replan", since=first["through"],
+                                                          repeated=diagnostics[0] == diagnostics[1])
+    assert alternate["eligible_refs"] == first["eligible_refs"] == ["input"]
+    cold = open_work(tmp_path)
+    saved = cold.journal.load()
+    for _ in range(4):
+        assert cold.next() == {"action": "limited", "reason": "no_progress"}
+        with pytest.raises(InvalidPlan, match="No model decision due"):
+            cold.claim()
+    assert saved == cold.journal.load(replay=True) == cold.journal.load()
+    with pytest.raises(InvalidPlan):
+        cold.finish_limit("limited", expected=saved["seq"] - 1, capacity=3)
+    cold.finish_limit("Saved the work. More information is needed.", expected=saved["seq"], capacity=3)
+    result = cold.next()["result"]
+    assert result["outcome"] == "limited" and result["limits"] == ["open"] and not result["references"]
+    assert cold.journal.load()["nodes"] == saved["nodes"]
+    with pytest.raises(InvalidPlan):
+        cold.finish_limit("duplicate", expected=saved["seq"], capacity=3)
+
+
+@pytest.mark.parametrize("change", ["correction", "choice", "new_input", "concurrent_input"])
+def test_verified_progress_reopens_repair_without_changing_the_global_budget(tmp_path, change):
+    w = start(tmp_path)
+    calls = {}
+    if "input" in change:
+        select(w, question("a"), question("b"), read("problem", targets=["a"]),
+               read("side", targets=["b"]), read("child", depends=["side"], targets=["b"]))
+        calls = {call["id"]: call for call in w.dispatch(2)}
+        observe(w, calls["problem"], "conflict")
+    rejected_round(w)
+    rejected_round(w)
+    last = w.claim(capacity=3)
+    assert last["view"]["reason"] == "replan"
+    if change == "choice":
+        w.decide(last["request"], {"changes": [read("new")]})
+        observe(w, w.dispatch()[0])
+    else:
+        if change == "concurrent_input":
+            observe(w, calls["side"])
+        w.reject(last["request"], "Still invalid")
+        if change == "correction":
+            old = w.snapshot()["seq"]
+            w.instruct("updated", "New direction", scope={}, expected=1)
+            with pytest.raises(InvalidPlan):
+                w.finish_limit("wrong", expected=old, capacity=3)
+        elif change == "new_input":
+            assert w.next(3) == dict(action="wait", requests=[calls["side"]["request"]])
+            observe(w, calls["side"])
+        if "input" in change:
+            assert w.next(3)["action"] == "execute"
+            child, = w.dispatch(3)
+            assert child["id"] == "child"
+            observe(w, child)
+    current = open_work(tmp_path)
+    count = current.snapshot()["model_count"]
+    recent = rejected_round(current)
+    assert "recovery" not in recent["decision_need"]
+    assert recent["reason"] not in {"repair", "replan"}
+    assert current.next() == dict(action="model", reason="repair")
+    assert current.snapshot()["model_count"] == count + 1
+    assert current.journal.load(replay=True) == current.journal.load()
+
+
+def test_host_cannot_end_active_work_by_choosing_a_limit_message(tmp_path):
+    w = start(tmp_path)
+    for _ in range(3):
+        with pytest.raises(InvalidPlan):
+            w.finish_limit("spoof", expected=w.snapshot()["seq"], capacity=1)
+        rejected_round(w)
+    w.cancel()
+    with pytest.raises(InvalidPlan):
+        w.finish_limit("cancelled", expected=w.snapshot()["seq"], capacity=1)
+    assert w.next()["action"] == "cancelled"
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

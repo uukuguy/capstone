@@ -483,6 +483,8 @@ def test_selected_work_follows_its_owner_across_threads_without_transferring_evi
     assert port
     view = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]["view"]
     assert view["reason"] == "handoff" and view["revision"] == 2
+    assert view["historical_work"]["access"] == dict(records_only=True, transferred_files=False,
+                                                   current_resource_count=0, record_pages=1, records_truncated=False)
     assert view["historical_work"]["judgments"]["verify"]["text"] == "Verify the original unit"
     assert not view["observations"] and not view["eligible_refs"] and not view["index"]
     assert "prior secret observation" not in json.dumps(view)
@@ -1043,6 +1045,89 @@ def test_superseded_gateway_action_requires_an_admitted_success(tmp_path, condit
     assert current["decision_need"].get("unconfirmed_direct", 0) == int(path == "direct" and condition != "verified")
 
 
+def rejected_call(i):
+    return select("agent_work", {"deliver": "Private invalid draft", "basis": ["missing"]}, f"bad-{i}")
+
+
+def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path):
+    returned = []
+
+    def verify(answer, events):
+        returned.append(answer)
+        assert "未能" in answer and "已保存" in answer and "继续" in answer
+        assert "Private" not in answer and "missing" not in answer
+        assert not any(e.get("type") == "reader_update" and "Private" in str(e) for e in events)
+
+    read = select("read", {"path": "input.txt"}, "original")
+    requests, events, state = run_sdk(tmp_path, config(), [read, *(rejected_call(i) for i in range(3))],
+                                      on_checkpoint=verify)
+    assert state["result"]["outcome"] == "limited" and not state["result"]["references"]
+    assert returned == [state["result"]["text"]]
+    assert state["nodes"]["t1_0"]["receipt"]["ref"] == "original"
+    assert "Private invalid draft" not in json.dumps(state)
+    assert [work_view(r)["reason"] for r in requests] == ["instruction", "synthesis", "repair", "replan"]
+    assert work_view(requests[-1])["decision_need"]["recovery"]["repeated"] is True
+    assert sum(e.get("type") == "model_request_pool" and e.get("status") == "queued" for e in events) == 4
+
+
+def test_alternative_can_make_progress_after_rejection_without_publishing_the_draft(tmp_path):
+    read = select("read", {"path": "input.txt"}, "another")
+    requests, _, state = run_sdk(tmp_path, config(), [rejected_call(1), rejected_call(2), read, rejected_call(3), DONE])
+    views = [work_view(r) for r in requests]
+    assert [v["reason"] for v in views] == ["instruction", "repair", "replan", "synthesis", "repair"]
+    assert views[-1]["decision_need"]["recovery"]["stage"] == "correct"
+    assert views[-1]["eligible_refs"] == list(state["nodes"])
+    assert len(state["nodes"]) == 1
+    assert state["result"]["outcome"] == "complete"
+    assert "Private invalid draft" not in json.dumps(views)
+
+
+def test_work_inspection_menu_tracks_admitted_originals_instead_of_all_tools(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"key": "registered"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    read = select("read", {"path": "input.txt"}, "local")
+    inspect = select("agent_work", {"inspect": [{"node": "t1_0", "pointer": "/data"}]}, "wrong")
+    requests, _, state = run_sdk(tmp_path, cfg, [read, inspect, select(READ, {"key": "ok"}, "remote"), DONE], gateway)
+    options = [next(t["function"]["parameters"]["properties"] for t in r["tools"]
+                    if t["function"]["name"] == "agent_work") for r in requests]
+    assert all("inspect" not in properties for properties in options[:-1])
+    assert "inspect" in options[-1]
+    assert "not an issued field source" in work_view(requests[2])["diagnostic"]
+    assert state["read_count"] == 0 and len(state["nodes"]) == 2
+
+
+def test_pending_user_update_wins_at_the_host_limit_boundary(tmp_path, monkeypatch):
+    from capstone_agent.native_work import NativeWork
+
+    original = NativeWork._next
+    ready = False
+    sent = False
+
+    def limited(self):
+        nonlocal ready
+        result = original(self)
+        if result["action"] == "limited":
+            ready = True
+        return result
+
+    def poll():
+        nonlocal sent
+        if not ready or sent:
+            return []
+        sent = True
+        return [{"type": "steer", "instruction_id": "updated", "text": "Use the updated scope."}]
+
+    monkeypatch.setattr(NativeWork, "_next", limited)
+    requests, _, state = run_sdk(tmp_path, config(), [*(rejected_call(i) for i in range(3)), DONE], poll=poll)
+    assert sent and state["revision"] == 2 and state["result"]["outcome"] == "complete"
+    assert work_view(requests[-1])["reason"] == "correction"
+    assert state["instruction"].endswith("Use the updated scope.")
+    assert "recovery" not in work_view(requests[-1])["decision_need"]
+
+
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     calls = []
 
@@ -1161,7 +1246,8 @@ def test_planned_reads_cannot_assume_old_versions_or_unverified_findings(tmp_pat
     requests, _, state = run_sdk(tmp_path, cfg, [first, stale, forged, DONE], gateway)
     assert calls == ["first"]
     assert work_view(requests[2])["diagnostic"] == "Stale node version"
-    assert work_view(requests[3])["reason"] == "repair"
+    assert work_view(requests[3])["reason"] == "replan"
+    assert work_view(requests[3])["decision_need"]["recovery"]["repeated"] is False
     assert list(state["nodes"]) == ["a"]
 
 
@@ -1473,7 +1559,8 @@ def test_inspection_is_reused_and_missing_fields_do_not_become_positive_findings
     assert final["observations"][repeated]["summary"]["missing_pointers"] == ["/data/absent"]
 
 
-def test_unknown_and_superseded_inspection_or_finding_leave_the_decision_unchanged(tmp_path):
+@pytest.mark.parametrize("case", range(7))
+def test_unknown_and_superseded_inspection_or_finding_leave_the_decision_unchanged(tmp_path, case):
     async def upstream(name, arguments, catalog):
         return {"structuredContent": {"status": "partial", "data": {"label": "source-name"}}}
 
@@ -1491,10 +1578,9 @@ def test_unknown_and_superseded_inspection_or_finding_leave_the_decision_unchang
         {"findings": [{"text": "Coverage established", "refs": ["series"], "status": "supported"}]},
         {"findings": [{"text": "Unknown source", "refs": ["unseen"]}]},
     ]
-    attempts = [select("agent_work", {"decision": "Check identity", **item}, f"test{i}")
-                for i, item in enumerate(invalid)]
-    requests, _, state = run_sdk(tmp_path, cfg, [first, *attempts, DONE], gateway)
-    assert all(work_view(r)["reason"] == "repair" for r in requests[2:])
+    attempt = select("agent_work", {"decision": "Check identity", **invalid[case]}, f"test{case}")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, attempt, DONE], gateway)
+    assert work_view(requests[-1])["reason"] == "repair"
     assert list(state["nodes"]) == ["series"] and state["read_count"] == 1
 
 
@@ -2677,7 +2763,8 @@ def test_invalid_reader_note_omits_only_the_update(tmp_path, bad):
     assert len(requests) == state["model_count"] == 2
 
 
-def test_an_accepted_preflight_offers_an_optional_unchanged_execution(tmp_path):
+@pytest.mark.parametrize("case", range(4))
+def test_an_accepted_preflight_offers_an_optional_unchanged_execution(tmp_path, case):
     calls = []
 
     async def upstream(name, arguments, catalog):
@@ -2701,13 +2788,13 @@ def test_an_accepted_preflight_offers_an_optional_unchanged_execution(tmp_path):
         [{"node": "t1_0", "arguments": {"request": {"key": "tampered"}}}],
         [{"node": "t1_0"}, {"node": "t1_0", "tool": FETCH}],
     ]
-    attempts = [select("agent_work", {"execute": item}, f"bad{i}") for i, item in enumerate(invalid)]
+    attempt = select("agent_work", {"execute": invalid[case]}, f"bad{case}")
     execute = select("agent_work", {"execute": [{"node": "t1_0"}]}, "ok")
-    requests, _, state = run_sdk(tmp_path, cfg, [preview, *attempts, execute, DONE], gateway)
+    requests, _, state = run_sdk(tmp_path, cfg, [preview, attempt, execute, DONE], gateway)
     for request in requests[1:-1]:
         view = work_view(request)
         assert view["decision_need"]["can_execute"] == {"t1_0": [FETCH]}
-    assert all(work_view(r)["reason"] == "repair" for r in requests[2:-1])
+    assert work_view(requests[2])["reason"] == "repair"
     final = work_view(requests[-1])
     assert "can_execute" not in final["decision_need"]
     assert len(calls) == 3 and calls[-1] == (FETCH, {**arguments, "expected_query_ref": "d" * 64})
