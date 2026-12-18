@@ -1570,6 +1570,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| work-catalog-1218 | 对齐首轮暴露重复查找。让模型提交判断和读取图，保留可重读的观察索引。 |
 | autonomous-harness-1218 | 原生 Pi 使用工作状态生成决策视图，宿主执行已授权的读取图，登记模型请求并处理更正。 |
 | decision-baseline-1218 | 撤回主会话上下文试验，恢复原有执行路径。 |
 | gateway-observations-1218 | PR #736–#738 业务声明、行动指针与分区缺口。local-dev 独立验收。 |
@@ -1607,6 +1608,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| work-catalog-1218 | 6c23f130a | dev | 业务判断与读取目录 | SDK 回环和定向 CI 通过 | PR #759。恢复跨轮读取引用。[对照记录](../reviews/2026-12-18-work-validation.md) | shared-agent |
 | autonomous-harness-1218 | ba8519921 | dev | 接入自主工作状态与执行图 | 原生回环及范围 CI 通过，业务对照发现重复读取。 | PR #756–#758。[接入记录](../reviews/2026-12-18-work-harness.md) | shared-agent |
 | decision-baseline-1218 | 254278dc6 | main | 恢复主会话执行基线 | 非文档树一致，Node 123/124 | 撤回 #741–#745 的运行时与测试改动。[复盘](../reviews/2026-12-18-agent-execution-research.md) | shared-agent |
 | agent-turns-1218 | 5a9daef59 | main | 按回执精简上下文 | Node 129 项通过 | 支持多值筛选、无网关权限的本地助手与单轮精简。[设计](../superpowers/specs/2026-12-18-agent-turns.md) | shared-agent |
@@ -2002,7 +2004,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| autonomous-harness-1218 | local-dev 部署来源 | dev | 工作状态驱动模型决策；宿主执行读取图并处理更正 | PR #758 已合入。本机已重建，安徽原题的对齐首轮未通过。 |
+| work-catalog-1218 | local-dev 部署来源 | dev | 保留原件和可检索索引；一次决策提交判断与执行图 | PR #759 已合入。本机就绪，业务对照进行中。 |
+| autonomous-harness-1218 | 历史部署 | dev | 工作状态驱动模型决策；宿主执行读取图并处理更正 | PR #758 已合入。安徽原题的对齐首轮未通过。 |
 | decision-baseline-1218 | 开发基线 | dev | 恢复原有工具组合与会话上下文；保留失败记录和新设计提案 | PR #747 已合入。本机就绪，基线断言和类型检查仍有失败。 |
 | agent-turns-1218 | 已回退的历史试验 | dev | 按精确字段读取已保存结果；缺分区时精简下一轮工具菜单 | PR #741–#745 已合入。PR #747 已撤回。 |
 | gateway-observations-1218 | 历史部署 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
@@ -2382,6 +2385,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 759 | 决策读取目录与观察索引 | feat/work-validation | dev | MERGED | `6c23f130a`，回环验证通过，复测业务链路。 |
 | 758 | 原生自主执行接入 | feat/work-harness | dev | MERGED | `ba8519921`，回环通过，进入端到端对照。 |
 | 757 | 工作状态内核 | feat/autonomous-work | dev | MERGED | `4738cabcd`，远端复跑通过。 |
 | 756 | 认知对象与决策视图 | experiment/cognitive-state | dev | MERGED | `8dd4609ae`，隔离验证。 |
@@ -2814,7 +2818,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | experiment/cognitive-state | 已关闭 | `dd8a8a2d5` 经 #756 合入 `8dd4609ae`。79 项测试与 12 条认知回放。远端类型检查报 143 项。 | 已关闭 | shared-agent |
 | feat/autonomous-work | 已关闭 | `9de7e5eef` 经 #757 合入 `4738cabcd`。40 项内核工作与分层测试通过。 | 已关闭 | shared-agent |
 | feat/work-harness | 已关闭 | `e55f24263` 经 #758 合入 `ba8519921`。原生接入与授权接续。 | 已关闭 | shared-agent |
-| feat/work-validation | shared-agent → dev | [对齐首轮中止](../reviews/2026-12-18-work-validation.md)。恢复观察索引，接入判断与读取图。 | 验证正式执行入口和契约。合入后按相同来源复测原题及新任务。 | shared-agent |
+| feat/work-validation | 已关闭 | `213c10aa6` 经 #759 合入 `6c23f130a`。恢复可重读的观察索引。 | 已关闭 | shared-agent |
+| feat/work-continuity | shared-agent → dev | [真实模型对照](../reviews/2026-12-18-work-validation.md)与执行连续性。 | 核对模型决策、授权调用、纠偏和正式答复。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |
@@ -3074,7 +3079,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `ba8519921` | API 与三个 Worker 同镜像 `d88e050d744a`，`general-pi` 为 `628444ad8a83`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[验证范围](../reviews/2026-12-18-work-harness.md)。 |
+| local-dev | App、API、Worker 与执行器 `6c23f130a` | API 与三个 Worker 同镜像 `8d0354e6a57e`，`general-pi` 为 `540c69ea32a8`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[业务对照](../reviews/2026-12-18-work-validation.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |

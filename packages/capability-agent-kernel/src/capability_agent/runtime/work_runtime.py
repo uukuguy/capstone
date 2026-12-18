@@ -70,7 +70,10 @@ def _route(state, capacity) -> dict[str, Any]:
     if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
         return {"action": "execute", "ready": ready}
     issues = _issues(state)
-    if pending and not issues:
+    # A partial response with no target is not enough to separate a local
+    # question from the rest of the same batch.
+    if pending and not any(state["nodes"][k]["status"] != "partial" or
+                           state["nodes"][k].get("targets") for k in issues):
         return {"action": "wait", "requests": pending}
     if state["model_count"] >= state["max_models"]:
         return {"action": "wait", "requests": pending} if pending else {"action": "limited", "reason": "model_budget"}
@@ -134,7 +137,7 @@ class Work:
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], claim=None, result=None, wake="revalidate", history=None,
+            updates.update(nodes=nodes, focus=[], recent=[], working=[], claim=None, result=None, wake="revalidate", history=None,
                            unresolved={}, diagnostic=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
@@ -167,7 +170,8 @@ class Work:
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
                        work_id=work_id, predecessor=previous,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], diagnostic=None, history=None,
+                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[],
+                       diagnostic=None, history=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
                        max_models=self.max_models, max_reads=self.max_reads,
@@ -206,7 +210,7 @@ class Work:
         route = _route(state, capacity)
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
-        packet = view(nodes, focus=state["focus"], recent=state["recent"])
+        packet = view(nodes, focus=state["focus"], recent=state["recent"], working=state.get("working", ()))
         if state["recent"] and all(nodes[key].get("reused_from") for key in state["recent"]):
             packet["reuse"] = {"originals": {k: nodes[k]["reused_from"] for k in state["recent"]},
                                "notice": "All reads reused existing observations. No new data was obtained. "
@@ -311,7 +315,14 @@ class Work:
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
                               author="host", text=call["tool"])
-        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None)
+        # Tool use alone is not a review. Keep the prior material available
+        # across discovery and inspection until a judgment replaces it.
+        working = []
+        if not any(nodes[e["id"]]["kind"] not in {"read", "external"} for e in changes):
+            working = list(dict.fromkeys(
+                k for k in [*reversed(claim["recent"]), *state.get("working", ())]
+                if nodes[k]["status"] in CITABLE and "outline" in nodes[k].get("receipt", {})))
+        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
         if "answer" in proposal:
             require(not state["recent"] and not external, "Recheck new observations before answering")
             updates.update(result=_answer(nodes, proposal["answer"]), status="done")
@@ -374,15 +385,31 @@ class Work:
                      "dispatch", requests=[c["request"] for c in calls])
         return calls
 
-    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None):
+    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None, member=None):
         state, access = self._load()
         fields = {} if fields is None else fields
-        fingerprint = digest([status, summary, ref, fields] + ([outline] if outline is not None else []))
+        fingerprint = digest([status, summary, ref, fields] + ([outline] if outline is not None else [])
+                             + ([member] if member is not None else []))
         old = state["settled"].get(request)
         if old and not reconcile:
             require(old == fingerprint, "Receipt identity changed")
             return False
         nodes = state["nodes"]
+        if member is not None:
+            # A host-authorized container may issue several independently
+            # verifiable observations. Its program output has no such authority.
+            parent = nodes.get(member["parent"])
+            require(not reconcile and parent and parent["kind"] == "external" and parent["status"] == "running"
+                    and parent["revision"] == state["revision"] and not state["claim"], "Inactive parent")
+            key = identifier(member["id"])
+            require(key not in nodes and not any(row.get("request") == request for row in nodes.values()),
+                    "Duplicate child observation")
+            if len(nodes) >= MAX_NODES:
+                return False  # The primary receipt and the container still own all outputs.
+            name = text(member["tool"], 256)
+            nodes = {**nodes, key: dict(kind="external", status="running", version=1, revision=state["revision"],
+                     request=text(request, 256), tool=name, member_of=member["parent"], fingerprint=fingerprint,
+                     scope=state["scope"], depends=[], refs=[], author="host", text=name)}
         expected = "unknown" if reconcile else "running"
         keys = [k for k, row in nodes.items() if row["status"] == expected and row["request"] == request]
         if state["status"] != "active" or not keys:

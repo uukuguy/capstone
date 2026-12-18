@@ -22,7 +22,7 @@ import {createToolCompositionTool,compositionPolicy} from './tool-composition.mj
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
-import {installWorkLoop,projectWorkTools,workPolicy,workTool,workToolName,workTransport} from './native-work.mjs';
+import {installWorkLoop,projectWorkTools,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
 import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -633,7 +633,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     }));
   }
   if(config.thinToolView)customTools.push(wrap(config.thinToolView.tool));
-  if(observationReader)customTools.push(wrap(observationReader));
+  if(observationReader)customTools.push(wrap(config.workRuntime?workReader(observationReader,config):observationReader));
   if(config.selectedGatewayObservations&&config.dataGateway&&
       config.applicationPolicy.allowed_tools.includes('agent_gateway_follow')){
     const catalog=config.dataGateway.catalog.tools;
@@ -645,7 +645,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
         try{
           const result=await leaves.get(name).execute(callId,args,signal,undefined,
             {[gatewayInvocationOptions]:{refresh_reason:'Follow the exact returned action'}});
-          hostEmit(rpcEvent({type:'tool_execution_end',toolName:name,toolCallId:callId,result,isError:result.isError===true}));
+          hostEmit((config.workRuntime?workEvent:rpcEvent)({type:'tool_execution_end',toolName:name,toolCallId:callId,result,isError:result.isError===true}));
           return result;
         }catch(error){
           hostEmit(rpcEvent({type:'tool_execution_end',toolName:name,toolCallId:callId,
@@ -682,7 +682,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
         if(!graphBinding)hostEmit(rpcEvent({type:'tool_execution_start',toolName:name,toolCallId:callId,args}));
         try{
           const result=await tool.execute(callId,args,signal,undefined,refresh_reason?{[gatewayInvocationOptions]:{refresh_reason}}:undefined);
-          if(!graphBinding)hostEmit(rpcEvent({type:'tool_execution_end',toolName:name,toolCallId:callId,result,isError:result.isError===true}));
+          if(!graphBinding)hostEmit((config.workRuntime?workEvent:rpcEvent)({type:'tool_execution_end',toolName:name,toolCallId:callId,result,isError:result.isError===true}));
           return result;
         }catch(error){
           if(!graphBinding)hostEmit(rpcEvent({type:'tool_execution_end',toolName:name,toolCallId:callId,
@@ -1822,7 +1822,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const domainNames=Object.keys(config.domainTools?.catalog?.tools??{});
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
-      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[]),...(config.workRuntime?[workToolName]:[])],
+      [...discoveryToolNames,...domainNames,...gatewayNames,
+        ...(config.workRuntime?[workToolName]:['bash','write','agent_tools_execute']),
+        'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read',
+        'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
       ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
   }
@@ -2175,7 +2178,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
-      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent}):undefined;
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
+      bindReferences:refs=>{config.workReferences=refs;}}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;

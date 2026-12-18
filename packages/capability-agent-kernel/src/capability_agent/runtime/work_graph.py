@@ -329,7 +329,7 @@ def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None):
     return {**nodes, key: dict(row, receipt=receipt, status=status)}
 
 
-def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
+def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[str, Any]:
     """Compile a decision packet. Include open obligations and all counterevidence."""
     selected = set(refs(focus, nodes))
     selected.update(recent)
@@ -346,7 +346,7 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
     # A new result must not be crowded out by the full body of an older,
     # successfully reviewed prerequisite. Retain its locator in either case.
-    priority = dict.fromkeys([*focus, *reversed(recent), *nodes])
+    priority = dict.fromkeys([*focus, *reversed(recent), *working, *nodes])
     for key in priority:
         row = nodes[key]
         status = classify(nodes, key, ready)
@@ -365,19 +365,22 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
             continue
         details = dict(tool=row["tool"], status=status, depends=row["depends"],
                        targets=row.get("targets", []), purpose=row["text"])
+        if row.get("member_of"):
+            index[key]["member_of"] = row["member_of"]
+        if "outline" in row.get("receipt", {}):
+            index[key]["outline"] = deepcopy(row["receipt"]["outline"])
         if status in CITABLE:
             eligible.append(key)
             receipt = row["receipt"]
             index[key]["tool"] = row["tool"]
             if row.get("reused_from"):
                 index[key]["reused_from"] = row["reused_from"]
-            if "outline" in receipt:
-                index[key]["outline"] = deepcopy(receipt["outline"])
-            elif row["text"] != row["tool"]:
+            if "outline" not in receipt and row["text"] != row["tool"]:
                 index[key]["purpose"] = row["text"][:160]
-            if key not in selected:
+            retained = key in working and len(receipt["summary"]) <= remaining
+            if key not in selected and not retained:
                 index[key].update(ref=receipt["ref"], expand_with_focus=key)
-            if key in selected:
+            if key in selected or retained:
                 summary = receipt["summary"]
                 if key in required or len(summary) <= remaining:
                     observations[key] = dict(details, summary=summary, ref=row["receipt"]["ref"])

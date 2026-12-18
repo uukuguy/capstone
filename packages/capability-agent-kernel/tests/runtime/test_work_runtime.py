@@ -447,3 +447,29 @@ def test_reused_requests_identify_original_receipt_without_reissuing_work(tmp_pa
     assert packet["index"]["copy"]["reused_from"] == original["request"]
     assert packet["observations"]["copy"]["ref"] == "ref-" + original["request"]
     assert w.snapshot()["read_count"] == 1
+
+
+def test_partial_receipt_without_target_joins_its_peers_before_wakeup(tmp_path):
+    w = start(tmp_path)
+    select(w, read("first"), read("slow"))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["first"], "partial")
+    assert w.next(2)["action"] == "wait"
+    observe(w, calls["slow"])
+    view = w.claim(capacity=2)["view"]
+    assert view["reason"] == "exception"
+    assert set(view["observations"]) == {"first", "slow"}
+
+
+def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
+    w = start(tmp_path)
+    parent = dict(id="outer", tool="container", request="call", fingerprint="original")
+    w.decide(w.claim()["request"], {}, external=[parent])
+    member = dict(parent="outer", id="member", tool="lookup")
+    w.observe("child", status="ok", summary="original", ref="source", member=member)
+    w.observe("call", status="ok", summary="aggregate", ref="program")
+    with pytest.raises(InvalidPlan, match="Inactive parent"):
+        w.observe("second", status="ok", summary="unknown", ref="fake", member=dict(member, id="other"))
+    packet = open_work(tmp_path).claim()["view"]
+    assert packet["index"]["member"]["member_of"] == "outer"
+    assert packet["observations"]["member"]["ref"] == "source"
