@@ -247,6 +247,19 @@ def _related_observations(state, grants):
     return results
 
 
+def _evidence_use(packet):
+    """Present the same receipt limits used for admission and question coverage."""
+    index = packet["index"]
+    restricted = {k: index[k]["status"] for k in packet["eligible_refs"] if index[k]["status"] != "ok"}
+    if not restricted:
+        return None
+    # A complete local selection can establish the selected fields even
+    # when its original cannot establish coverage of the whole request.
+    fields = {k: root for k in packet["eligible_refs"] if k not in restricted
+              and (root := index[k].get("source_node")) in restricted}
+    return {"restricted": restricted, **({"field_only": fields} if fields else {})}
+
+
 def _decision_need(state, packet, trigger, questions, grants):
     """Separate new evidence from a closer look at old evidence or a repaired proposal."""
     nodes = state["nodes"]
@@ -677,6 +690,9 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants)
+        evidence = _evidence_use(packet)
+        if evidence:
+            packet["decision_need"]["evidence"] = evidence
         # Record exactly which summaries this request contains. A locator
         # alone neither presents the result nor establishes a finding.
         presented = [k for k, item in packet["observations"].items() if "summary" in item]
@@ -738,6 +754,8 @@ class Work:
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
         if relations:
             claim["relations"] = relations
+        if evidence:
+            claim["evidence"] = evidence
         self._commit(state, dict(claim=claim, recent=[], wake=None, diagnostic=None,
                                  model_count=state["model_count"] + 1), "model_claim")
         return {"request": request, "view": packet, "digest": claim["digest"]}

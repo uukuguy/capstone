@@ -2803,3 +2803,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Validate named findings before delivery. Keep rejected proposals out of public events and repair prompts.
 - 2026-12-19: 17741bea9 merged through #780 as 471446f84. Check formal findings before a delivery receipt and at settlement.
 - 2026-12-19: Retain explicit opt-out per conversation. G16 verified named delivery and exposed a separate partial-evidence rejection.
+- 2026-12-19: def3d7fed merged through #781 as 491cd9eff. Remember explicit opt-out without enabling alignment by default.
+- 2026-12-19: Expose receipt limits before each judgment. Replay partial sources and keep the original reference checks.

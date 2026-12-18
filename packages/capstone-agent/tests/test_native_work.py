@@ -2473,3 +2473,49 @@ def test_delivery_cannot_change_an_existing_named_judgment(tmp_path):
     assert work_view(requests[3])["reason"] == "repair"
     assert state["nodes"]["kept"]["version"] == 1
     assert state["result"]["references"] == {"t1_0": "source"} and state["result"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("kind", ["partial", "gap", "conflict"])
+def test_host_bounds_mixed_finding_status_without_a_separate_model_decision(tmp_path, kind):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        calls.append(key)
+        limited = key == "second"
+        return {"structuredContent": {"status": (kind if kind != "gap" else "ok") if limited else "ok",
+                                      "data": {"key": key},
+                                      "gaps": [{"code": "no_records"}] if limited and kind == "gap" else []}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "first"}, "a")
+    first["tool_calls"].append({**select(READ, {"key": "second"}, "b")["tool_calls"][0], "index": 1})
+    finish = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"id": "confirmed", "text": "The first entry is present.", "refs": ["t1_0"]},
+        {"id": "uncertain", "text": "The second entry requires review.", "refs": ["t1_0", "t1_1"]}]}, "done")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, finish], gateway)
+    assert len(requests) == 2 and sorted(calls) == ["first", "second"]
+    assert "evidence" not in work_view(requests[0])["decision_need"]
+    assert work_view(requests[1])["decision_need"]["evidence"] == {"restricted": {"t1_1": kind}}
+    assert state["nodes"]["confirmed"]["status"] == "supported"
+    assert state["nodes"]["uncertain"]["status"] == state["result"]["outcome"] == "limited"
+    assert set(state["result"]["references"]) == {"t1_0", "t1_1"}
+
+
+def test_repair_retains_the_evidence_boundary_and_cites_only_the_corrected_choice(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "partial", "data": {"part": 2}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    bad = select("agent_work", {"deliver": "Unverified draft", "findings": [
+        {"text": "All data are present", "status": "supported", "refs": ["t1_0"]}]}, "bad")
+    fixed = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"text": "Only one part is available.", "refs": ["t1_0"]}]}, "fixed")
+    requests, _, state = run_sdk(tmp_path, cfg, [select(READ, {"key": "second"}, "a"), bad, fixed], gateway)
+    original, repair = map(work_view, requests[1:])
+    assert repair["reason"] == "repair" and "Unverified observation" in repair["diagnostic"]
+    assert original["decision_need"]["evidence"] == repair["decision_need"]["evidence"]
+    assert "Unverified draft" not in json.dumps(repair)
+    assert state["result"]["references"] == {"t1_0": "a"} and state["result"]["outcome"] == "limited"
