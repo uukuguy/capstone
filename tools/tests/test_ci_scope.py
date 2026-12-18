@@ -1107,6 +1107,11 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     paths = sorted(WORK_HARNESS_FILES)
     assert 'packages/capstone-agent/src/capstone_agent/resources/tool-composition.mjs' in paths
     assert 'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs' in paths
+    pool = 'packages/capstone-agent/src/capstone_agent/resources/model-request-pool.mjs'
+    pool_tests = 'packages/capstone-agent/tests/fixtures/model-request-pool.test.mjs'
+    assert {pool, pool_tests} <= set(paths)
+    assert gate([p for p in paths if p != pool_tests]) != "work-harness"
+    assert gate([pool, pool_tests]) != "work-harness"
     assert gate(paths) == "work-harness"
     assert gate(paths, target="main") == gate(paths, release=True) == "release"
     assert gate([p for p in paths if not p.endswith("test_native_work.py")]) != "work-harness"

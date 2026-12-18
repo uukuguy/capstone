@@ -716,7 +716,9 @@ WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
     *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
         'general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'data_gateway_relay.py',
         'delegated_runtime.py',
-        'resources/general-sdk.mjs', 'resources/general-context.mjs', 'resources/tool-composition.mjs')),
+        'resources/general-sdk.mjs', 'resources/general-context.mjs', 'resources/tool-composition.mjs',
+        'resources/model-request-pool.mjs')),
+    'packages/capstone-agent/tests/fixtures/model-request-pool.test.mjs',
     'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
     'packages/capability-agent-kernel/tests/runtime/test_work_runtime.py',
     'packages/capstone-agent/tests/test_native_work.py', 'packages/capstone-agent/tests/test_general_pi_server.py',
@@ -1332,6 +1334,8 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'product'
     if (target == 'dev' and WORK_HARNESS_SOURCES.intersection(paths)
             and 'packages/capstone-agent/tests/test_native_work.py' in paths
+            and ('packages/capstone-agent/src/capstone_agent/resources/model-request-pool.mjs' not in paths
+                 or 'packages/capstone-agent/tests/fixtures/model-request-pool.test.mjs' in paths)
             and (not any(p.endswith(('/delegated_runtime.py', '/reader_update.py')) for p in paths)
                  or 'packages/capstone-agent/tests/test_reader_update.py' in paths)
             and all(path in WORK_HARNESS_FILES or _control_path(path)

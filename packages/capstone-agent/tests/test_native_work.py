@@ -57,7 +57,7 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST):
+            task=REQUEST, on_request=None, unsent=0):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -99,6 +99,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
                 return
             index = len(requests)
             requests.append(body)
+            if on_request:
+                on_request(body)
             if index >= len(responses):
                 self.send_error(400)
                 return
@@ -141,7 +143,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
         assert answer == "Ready."
     state = port.work.journal.load()
     assert state["status"] == "done"
-    assert state["model_count"] == len(requests) == len(responses)
+    assert state["model_count"] == len(requests) + unsent
+    assert len(requests) == len(responses)
     assert all(e["type"] != "work_request" for e in events)
     return requests, events, state
 
@@ -328,6 +331,17 @@ def test_missing_typed_output_blocks_only_its_dependent_branch(tmp_path):
     assert "Required output unavailable" in json.dumps(requests[1]["messages"])
 
 
+def permit(port, seq, claim):
+    dispatch = f"request-{seq}"
+    port.event(dict(type="model_request_pool", kind="main", status="queued", request_id=dispatch))
+    frame = dict(type="work_request", operation="permit", seq=seq,
+                 payload=dict(request=claim["request"], digest=claim["digest"], dispatch=dispatch))
+    response = port.exchange(frame)
+    assert response["result"] == dict(status="permitted", request=claim["request"], dispatch=dispatch)
+    saved = port.work.snapshot()
+    assert port.exchange(frame) == response and port.work.snapshot() == saved
+
+
 def test_published_read_permissions_and_tampered_receipt(tmp_path):
     from capstone_agent.data_gateway_mcp import GatewayError
     from capability_agent.runtime.work_graph import InvalidPlan
@@ -342,8 +356,9 @@ def test_published_read_permissions_and_tampered_receipt(tmp_path):
         port.exchange(dict(original, payload={"other": "request"}))
     changes = [{"id": "check", "version": 0, "tool": READ, "arguments": {"key": "root"}}]
     proposal = {"request": result["result"]["request"], "calls": [], "proposal": {"changes": changes}}
-    port.exchange(dict(original, operation="choose", payload=proposal, seq=2))
-    call, = port.exchange(dict(original, seq=3))["result"]["calls"]
+    permit(port, 2, result["result"])
+    port.exchange(dict(original, operation="choose", payload=proposal, seq=3))
+    call, = port.exchange(dict(original, seq=4))["result"]["calls"]
     with pytest.raises(GatewayError):
         port.event({"type": "tool_execution_end", "toolName": READ, "toolCallId": call["request"],
                     "result": {"content": [{"text": "{}"}], "details": {"tool": READ}}})
@@ -681,6 +696,132 @@ def test_local_decision_survives_an_independent_join_and_a_late_wait_reply(tmp_p
     assert state["nodes"]["local"]["refs"] == ["urgent"] and state["read_count"] == 4
 
 
+def test_provider_only_sees_decisions_with_durable_permits(tmp_path, monkeypatch):
+    from capability_agent.runtime.work_journal import WorkJournal
+
+    sent, committed = [], []
+    append = WorkJournal.append
+
+    def record(self, before, after, kind, details):
+        seq = append(self, before, after, kind, details)
+        if kind == "model_permit":
+            committed.append(self)
+        return seq
+
+    def received(body):
+        # Read from a separate connection while the HTTP request is active.
+        state = committed[-1].load(replay=True)
+        item = state["claim"]
+        assert item["permitted"] is True and item["through"] == work_view(body)["through"]
+        sent.append((item["request"], item["dispatch"], item["revision"]))
+
+    monkeypatch.setattr(WorkJournal, "append", record)
+    first = select("read", {"path": "input.txt"})
+    _, events, state = run_sdk(tmp_path, config(), [first, DONE], on_request=received)
+    queued = [e["request_id"] for e in events if e["type"] == "model_request_pool" and e["status"] == "queued"]
+    assert len(committed) == len(sent) == len(set(k for k, _, _ in sent)) == 2
+    assert [d for _, d, _ in sent] == queued and all(rev == state["revision"] for _, _, rev in sent)
+
+
+@pytest.mark.parametrize("failure", ["model_queue", "model_permit"])
+def test_provider_is_not_called_if_dispatch_persistence_fails(tmp_path, monkeypatch, failure):
+    from capability_agent.runtime.work_journal import WorkJournal
+
+    sent, stopped = [], []
+    append = WorkJournal.append
+
+    def interrupt(self, before, after, kind, details):
+        if kind == failure:
+            stopped.append(self)
+            raise OSError("Cannot persist dispatch")
+        return append(self, before, after, kind, details)
+
+    monkeypatch.setattr(WorkJournal, "append", interrupt)
+    with pytest.raises(OSError, match="Cannot persist dispatch"):
+        run_sdk(tmp_path, config(), [DONE], on_request=sent.append)
+    assert not sent and len(stopped) == 1
+    current = stopped[0].load(replay=True)
+    assert current["model_count"] == 1 and current["status"] == "active"
+    assert "permitted" not in current["claim"]
+
+
+def test_only_confirmed_unsent_work_reenters_the_sdk_without_a_provider_retry(tmp_path, monkeypatch):
+    from capability_agent.runtime.work_runtime import Work
+
+    authorizations = []
+    original = Work.permit_dispatch
+
+    def changed(self, request, dispatch, view_digest):
+        authorizations.append((request, dispatch))
+        if len(authorizations) == 1:
+            # Simulate the host retiring a queued view. The Kernel tests
+            # exercise concurrent inputs and actual ownership checks.
+            self.fail_model(request, "confirmed_not_sent")
+            return False
+        return original(self, request, dispatch, view_digest)
+
+    monkeypatch.setattr(Work, "permit_dispatch", changed)
+    requests, _, state = run_sdk(tmp_path, config(), [DONE], unsent=1)
+    assert len(requests) == 1 and work_view(requests[0])["reason"] == "retry"
+    assert len({r for r, _ in authorizations}) == len({d for _, d in authorizations}) == 2
+    assert state["result"]["text"] == "Ready."
+
+
+def test_pending_user_correction_supersedes_permitted_but_unsent_request(tmp_path, monkeypatch):
+    from capability_agent.runtime.work_runtime import Work
+
+    # Make the next instruction poll due immediately after queue registration.
+    # The real instruction frame must reach Pi before the permit reply.
+    original, clock = Work.bind_dispatch, general_pi_executor.time
+    queued, sent = [], []
+
+    class PollClock:
+        def monotonic(self):
+            return clock.monotonic() + (1 if queued else 0)
+
+        def __getattr__(self, key):
+            return getattr(clock, key)
+
+    def register(self, request, dispatch):
+        original(self, request, dispatch)
+        queued.append(dispatch)
+
+    def poll():
+        if len(queued) != 1 or sent:
+            return []
+        sent.append("new-instruction")
+        return [{"type": "steer", "instruction_id": sent[0], "text": "Use the revised period."}]
+
+    monkeypatch.setattr(general_pi_executor, "time", PollClock())
+    monkeypatch.setattr(Work, "bind_dispatch", register)
+    requests, events, state = run_sdk(tmp_path, config(), [DONE], poll=poll, unsent=1)
+    assert len(queued) == len(set(queued)) == 2 and state["revision"] == 2
+    assert len(requests) == 1 and work_view(requests[0])["reason"] == "correction"
+    assert "revised period" in json.dumps(requests[0]["messages"])
+    assert [e["instruction_id"] for e in events if e["type"] == "general_pi_instruction_consumed"] == sent
+
+
+def test_provider_failure_after_dispatch_cannot_take_the_unsent_path(tmp_path, monkeypatch):
+    from capability_agent.runtime.work_runtime import Work
+
+    sent, work = [], []
+    original = Work.permit_dispatch
+
+    def authorize(self, request, dispatch, view_digest):
+        result = original(self, request, dispatch, view_digest)
+        work.append(self)
+        return result
+
+    monkeypatch.setattr(Work, "permit_dispatch", authorize)
+    # The loopback provider rejects any request beyond its registered replies.
+    with pytest.raises(RuntimeError):
+        run_sdk(tmp_path, config(), [], on_request=sent.append)
+    assert len(sent) == len(work) == 1
+    state = work[0].journal.load(replay=True)
+    assert state["model_count"] == 1 and state["claim"]["permitted"]
+    assert work[0].next() == {"action": "wait", "requests": [state["claim"]["request"]]}
+
+
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     calls = []
 
@@ -855,9 +996,10 @@ def test_revoked_publication_cannot_supply_navigation_to_a_later_decision(tmp_pa
     assert port
     initial = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]
     assert initial["view"]["capabilities"]["count"] == 1
+    permit(port, 2, initial)
     port.work.reject(initial["request"], "Review available paths")
     gateway.revoke(REQUEST.task_id)
-    later = port.exchange({"type": "work_request", "operation": "next", "seq": 2, "payload": {}})["result"]
+    later = port.exchange({"type": "work_request", "operation": "next", "seq": 3, "payload": {}})["result"]
     assert "capabilities" not in later["view"] and READ not in later["view"]["grants"]
 
 
@@ -1583,10 +1725,14 @@ def test_direct_parallel_actions_are_one_decision_and_keep_their_exact_basis(tmp
     first["tool_calls"].append({**select(READ, {"key": "right"}, "two")["tool_calls"][0], "index": 1})
     second = select("agent_work", {"findings": [{"text": "Different units", "refs": ["t1_0", "t1_1"]}],
                                   "decision": "Which rule applies?", "inspect": [{"node": "t1_1", "pointer": "/data/label"}]}, "plan")
-    third = select("agent_work", {"decision": "Verify the site rule", "basis": ["f6_0"],
+    sent = []
+
+    def third():
+        finding, = work_view(sent[-1])["findings"]
+        return select("agent_work", {"decision": "Verify the site rule", "basis": [finding],
                                    "changes": [{"id": "rule", "tool": READ, "kind": "read", "status": "planned",
                                                 "text": "Find applicable rule", "arguments": {"key": "rule"}}]}, "plan2")
-    requests, _, state = run_sdk(tmp_path, cfg, [first, second, third, DONE], gateway)
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, third, DONE], gateway, on_request=sent.append)
     assert sorted(calls) == ["left", "right", "rule"]
     assert state["model_count"] == 4
     assert set(work_view(requests[1])["decision_need"]["obtained"]) == {"t1_0", "t1_1"}
@@ -1835,12 +1981,14 @@ def test_delivery_is_not_committed_until_its_exact_receipt_and_final_validation(
     def exchange(seq, operation, **payload):
         return port.exchange({"type": "work_request", "operation": operation, "seq": seq, "payload": payload})["result"]
     first = exchange(1, "next")
-    exchange(2, "choose", request=first["request"], calls=[
+    permit(port, 2, first)
+    exchange(3, "choose", request=first["request"], calls=[
              {"tool": "read", "id": "a", "fingerprint": "read-a"}], proposal={})
     port.event(dict(type="tool_execution_end", toolName="read", toolCallId="a", isError=False,
                     result={"content": [{"type": "text", "text": "checked"}]}))
-    last = exchange(3, "next")
-    assert exchange(4, "choose", request=last["request"], delivery_call="one",
+    last = exchange(4, "next")
+    permit(port, 5, last)
+    assert exchange(6, "choose", request=last["request"], delivery_call="one",
                     proposal={"deliver": "Ready.", "basis": ["t1_0"]}, calls=[])["accepted"]
     receipt = dict(type="tool_execution_end", toolName="agent_work", toolCallId="wrong", isError=False,
                    result={"details": {"work_delivery": True}})
@@ -1853,7 +2001,7 @@ def test_delivery_is_not_committed_until_its_exact_receipt_and_final_validation(
         port.finish("Replaced")
     port.supplement("fix", "Change the date")
     assert port.declared_answer() is None and port.work.snapshot()["status"] == "active"
-    assert not exchange(5, "next")["view"]["eligible_refs"]
+    assert not exchange(7, "next")["view"]["eligible_refs"]
 
 
 @pytest.mark.parametrize("extra", [
@@ -2223,15 +2371,22 @@ def test_rereading_a_verified_region_changes_the_decision_and_keeps_other_fields
     see = select("agent_observation_read", {"work_node": "t1_0", "pointers": ["/data/count", "/data/unit"]}, "a")
     again = select("agent_observation_read", {"observation_ref": "root",
                                               "pointers": ["/data/unit", "/data/count"]}, "b")
-    fresh = select("agent_work", {"inspect": [{"node": "t5_0", "pointer": "/data/other"}]}, "c")
-    requests, _, state = run_sdk(tmp_path, cfg, [first, see, again, fresh, DONE], gateway)
+    sent = []
+
+    def fresh():
+        node, = work_view(sent[-1])["decision_need"]["seen_before"].values()
+        return select("agent_work", {"inspect": [{"node": node, "pointer": "/data/other"}]}, "c")
+
+    requests, _, state = run_sdk(tmp_path, cfg, [first, see, again, fresh, DONE], gateway, on_request=sent.append)
     assert calls == ["site"]
     repeat = work_view(requests[3])
     assert repeat["reason"] == "reconsider"
     assert repeat["decision_need"]["new"] == []
-    assert repeat["decision_need"]["seen_before"] == {"t9_0": "t5_0"}
-    assert repeat["index"]["t9_0"]["source_node"] == "t1_0"
-    assert "t9_0" not in repeat["observations"] and "t5_0" in repeat["observations"]
+    original, = work_view(requests[2])["decision_need"]["expanded"]
+    duplicate, = repeat["decision_need"]["reused"]
+    assert repeat["decision_need"]["seen_before"] == {duplicate: original}
+    assert repeat["index"][duplicate]["source_node"] == "t1_0"
+    assert duplicate not in repeat["observations"] and original in repeat["observations"]
     assert "agent_observation_read" not in [t["function"]["name"] for t in requests[3]["tools"]]
     latest = work_view(requests[4])
     assert "agent_observation_read" in [t["function"]["name"] for t in requests[4]["tools"]]

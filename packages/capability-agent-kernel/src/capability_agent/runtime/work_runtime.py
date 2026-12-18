@@ -495,6 +495,11 @@ def _answer(nodes, answer):
                 references={k: nodes[k]["receipt"]["ref"] for k in basis})
 
 
+def _affected_changed(state, claim):
+    affected = set(claim["affected"])
+    return any(affected.intersection(state["nodes"][k].get("targets", ())) for k in state["recent"])
+
+
 def _check_local_edits(state, claim, nodes, edits):
     """Validate additional inputs selected during a local decision.
 
@@ -583,7 +588,7 @@ class Work:
         current = self._access()
         if after["binding"] != current.binding():
             raise PermissionError("Work grant changed")
-        if kind in {"model_claim", "delivery", "decision", "dispatch"}:
+        if kind in {"model_claim", "model_permit", "delivery", "decision", "dispatch"}:
             require(not any(_expired(after["nodes"], current)),
                     "The rechecked observation changed. Verify the affected scope again.")
         return self.journal.append(state, after, kind, details)
@@ -740,7 +745,7 @@ class Work:
         if state.get("status") == "active":
             self._commit(state, dict(status="cancelled", claim=None), "cancelled")
 
-    def claim(self, *, capacity=1, historical=None, capabilities=None):
+    def claim(self, *, capacity=1, historical=None, capabilities=None, managed=False):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         state, access = self._prepare()
         require(state.get("status") == "active" and not state["claim"], "No model decision due")
@@ -824,6 +829,8 @@ class Work:
                      ready_issues=list(window.ready), joining=[*window.joining, *window.guarded],
                      candidates={k: digest(r) for k, r in candidates.items()},
                      reason=route["reason"], inputs=frozen, digest=digest(packet))
+        if managed:
+            claim["dispatch_owner"] = digest(state["binding"])
         if relations:
             claim["relations"] = relations
         if evidence:
@@ -833,12 +840,14 @@ class Work:
         return {"request": request, "view": packet, "digest": claim["digest"]}
 
     @staticmethod
-    def _claimed(state, request):
+    def _claimed(state, request, *, response=False):
         claim = state.get("claim")
-        require(claim and request == claim["request"] and state["revision"] == claim["revision"]
+        require(claim and not claim.get("withdrawn") and request == claim["request"] and state["revision"] == claim["revision"]
                 and state["status"] == "active", "Model request no longer owns this decision")
         require(all(key in state["nodes"] and digest(state["nodes"][key]) == fingerprint
                     for key, fingerprint in claim["inputs"].items()), "Decision inputs changed")
+        if response and ("dispatch_owner" in claim or "dispatch" in claim):
+            require(claim.get("permitted") is True, "No send permission for this response")
         return claim
 
     def fail_model(self, request, reason):
@@ -855,12 +864,44 @@ class Work:
         claim = self._claimed(state, request)
         text(dispatch, 128)
         require("dispatch" not in claim, "Model already queued")
+        require(claim.get("dispatch_owner") == digest(state["binding"]), "Not the original queue owner")
         self._commit(state, dict(claim=dict(claim, dispatch=dispatch)), "model_queue",
                      request=request, dispatch=dispatch)
 
+    def _dispatch_claim(self, request, dispatch, view_digest):
+        state, access = self._load()
+        claim = self._claimed(state, request)
+        require("dispatch" in claim and claim["dispatch"] == dispatch and claim["digest"] == view_digest
+                and claim.get("dispatch_owner") == digest(state["binding"]), "Invalid dispatch permission")
+        return state, access, claim
+
+    def withdraw_dispatch(self, request, dispatch, view_digest):
+        """Only the trusted pre-send hook can confirm a pending instruction stopped this call."""
+        state, _, claim = self._dispatch_claim(request, dispatch, view_digest)
+        # Hold the old request closed until the actual instruction is
+        # admitted. A crash in between must not wake the old instruction.
+        self._commit(state, dict(claim=dict(claim, withdrawn=True)), "model_superseded",
+                     request=request, dispatch=dispatch, reason="instruction_pending", sent=False)
+
+    def permit_dispatch(self, request, dispatch, view_digest) -> bool:
+        """Commit before the trusted transport can send. A lost reply is not a retry grant."""
+        state, access, claim = self._dispatch_claim(request, dispatch, view_digest)
+        require(not claim.get("permitted"), "Consumed dispatch permission")
+        if _affected_changed(state, claim) or any(_expired(state["nodes"], access)):
+            # The transport is still waiting for this answer. No provider
+            # invocation has begun, so a fresh decision is safe.
+            self._commit(state, dict(claim=None, wake="revalidate",
+                                     recent=list(dict.fromkeys([*claim["recent"], *state["recent"]]))),
+                         "model_superseded", request=request, dispatch=dispatch, reason="inputs_changed", sent=False)
+            return False
+        self._commit(state, dict(claim=dict(claim, permitted=True)), "model_permit",
+                     request=request, dispatch=dispatch, through=claim["through"],
+                     revision=claim["revision"], digest=claim["digest"])
+        return True
+
     def reject(self, request, diagnostic):
         state, _ = self._load()
-        self._claimed(state, request)
+        self._claimed(state, request, response=True)
         self._commit(state, dict(claim=None, wake="repair", diagnostic=text(diagnostic),
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "rejected", request=request)
@@ -868,15 +909,14 @@ class Work:
     def check_assessments(self, request, records):
         """Validate an explicit delivery before issuing the terminal receipt. Commit nothing here."""
         state, access = self._load()
-        claim = self._claimed(state, request)
+        claim = self._claimed(state, request, response=True)
         _annotate(state["nodes"], records, claim, state, access, (), final=True)
 
     def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
-        claim = self._claimed(state, request)
-        require(not any(set(claim["affected"]).intersection(state["nodes"][k].get("targets", []))
-                        for k in state["recent"]), "Affected observations changed")
+        claim = self._claimed(state, request, response=True)
+        require(not _affected_changed(state, claim), "Affected observations changed")
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait", "history", "recheck"}
                 and ("wait" not in proposal or type(proposal["wait"]) is bool),
                 "Invalid decision fields")

@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #782。判断依据适用范围已合入 `ea0cb3605`。已通过局部回读、受限原件和混合判断回归。单题时延不作调度验收依据。 `feat/work-wake-control` 位于 .worktrees/agent-turns。先验证无遗漏、无重复、独立进展和修订隔离，再检查正式执行器。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #783。局部决策与条件等待已合入 `cee5e3204`。四回执 24 种顺序、冷恢复、重复发送及正式 SDK 等待交错通过。未切默认。 `feat/work-dispatch-fence` 位于 .worktrees/agent-turns。验证登记失败、过期、撤权、取消与重放时不能发出过期或重复调用。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

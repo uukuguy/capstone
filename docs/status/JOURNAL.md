@@ -2807,3 +2807,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Expose receipt limits before each judgment. Replay partial sources and keep the original reference checks.
 - 2026-12-19: df4353c32 merged through #782 as ea0cb3605. Expose active evidence restrictions. Prioritize deterministic wake control over individual timings.
 - 2026-12-19: Preserve independent pending decisions across local choices and stale waits. Verify all four-receipt orders and SDK barriers.
+- 2026-12-19: e26864431 merged through #783 as cee5e3204. Separate ready decisions from pending joins and recover crossed waits.
+- 2026-12-19: #782 lacked a hosted runner. Superseding #783 passed the same scoped checks. Verify main model permits before sending.

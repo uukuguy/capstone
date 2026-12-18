@@ -1028,8 +1028,11 @@ export async function runSettledPrompt(session, input, skillName, emit, continua
       completedMessages.push(...terminal.messages);
       const delivered=control.delivery?.();
       if(delivered){terminal={...terminal,committed_delivery:delivered};break;}
-      if (terminal.messages.some(message => ['error','aborted'].includes(message.stopReason))) break;
-      const followUp = await continuation?.();
+      // Only the trusted pre-send check can certify that a superseded
+      // decision never reached the provider. Transport errors remain final.
+      const unsent=control.unsent?.();
+      if (!unsent&&terminal.messages.some(message => ['error','aborted'].includes(message.stopReason))) break;
+      const followUp = unsent??await continuation?.();
       if (!followUp) break;
       const prompt=typeof followUp==='string'?followUp:followUp.prompt;
       if(typeof prompt!=='string'||!prompt.trim())throw new TypeError('Host continuation requires a nonempty prompt');
@@ -1819,7 +1822,8 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
 export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   config={...config,contextDiagnosticSources:config.contextDiagnostics===true?new Map():undefined,runtimeLimits:resolveLimits(config.runtimeLimits,{mode:config.runtimeLimitMode})};
   if(config.workRuntime){
-    if(config.workRuntime.schema!=='capstone-native-work/1'||!config.alignment||!config.modelRequestPool||
+    if(config.workRuntime.schema!=='capstone-native-work/2'||!config.alignment||!config.modelRequestPool||
+      config.researchRuntime?.deepResearch!==false||
       !config.applicationPolicy?.allowed_tools?.includes(workToolName))throw Error('Work mode is not admitted');
     // The work journal owns pending requests. SDK compaction and automatic retries
     // must not generate requests outside that journal.
@@ -2005,12 +2009,13 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   if (errors.length) throw new Error("Native resources failed to load");
   const baseModelRuntime = suppliedModelRuntime ?? await sdk.ModelRuntime.create({ authPath: `${process.env.PI_CODING_AGENT_DIR}/auth.json`,
     modelsPath: `${process.env.PI_CODING_AGENT_DIR}/models.json`, allowModelNetwork: false });
-  let mainModelTurn=0,modelRequestPool;
+  let mainModelTurn=0,modelRequestPool,work;
   if(config.researchRuntime?.deepResearch===false&&config.modelRequestPool){
     const policy=JSON.parse(readFileSync(new URL('./model-request-pool-policy.json',import.meta.url),'utf8'));
     if(JSON.stringify(canonical(policy))!==JSON.stringify(canonical(config.modelRequestPool)))throw new Error('Unregistered model request pool policy');
     modelRequestPool=createModelRequestPool({runtime:baseModelRuntime,concurrency:policy.concurrency,
       maxRequests:policy.max_requests,requestTimeoutMs:policy.request_timeout_ms,
+      authorizeMain:config.workRuntime?((id,signal)=>work?.authorizeMain(id,signal)):undefined,
       emit:event=>hostEmit({type:'model_request_pool',schema:policy.schema,...event})});
   }
   let contextRequest=0,compactingContext=false,modelBudgetFailure;
@@ -2201,7 +2206,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
-    const work=transport?installWorkLoop(session,{request:transport.request,
+    work=transport?installWorkLoop(session,{request:transport.request,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       options:(available,reconsider)=>{config.workOptions=available;config.workReconsider=reconsider;},
       bindReferences:(refs,revision,locations)=>{
@@ -2224,7 +2229,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
             async()=>work?.continuation()??await llmPool?.continuation()??await researchController?.continuationState(),
-            {taskId:config.taskId,project:work?workEvent:rpcEvent,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
+            {taskId:config.taskId,project:work?workEvent:rpcEvent,unsent:()=>work?.unsent(),
+              failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),
+              delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
             .then(()=>{settled=true;resolve();},fail);
         });
         lines.on('close',()=>{transport?.close();if(!started)fail(new Error('Native prompt is missing'));});
