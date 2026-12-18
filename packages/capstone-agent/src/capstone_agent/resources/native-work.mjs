@@ -16,7 +16,7 @@ export const workPolicy='Decide from work_view and the current instruction. Prio
   'Use ordinary tools for other actions. Use a program only when a calculation or transformation needs it. '+
   'Resolve variants against definitions and actual observations. Ask only for a consequential unresolved choice. '+
   'Check work_view.index before requesting data. An excerpt only locates an observation. Use agent_work focus with node ids to reopen a preview. '+
-  'Use agent_observation_read with an issued observation_ref and a structured root pointer for exact fields. Never guess a reference, path or historical id. '+
+  'For exact fields use agent_observation_read with work_node equal to the source node id and a structured root pointer. Never guess a reference, path or historical id. '+
   'A blocked step did not run. Partial results do not prove coverage. Check open items and counterevidence. When a read is running add independent work or wait.';
 
 // Change only the model-facing menu. The dispatcher, authority and exact
@@ -32,9 +32,30 @@ export function projectWorkTools(context,isRead){
   return {...context,tools};
 }
 
+export function workReader(reader,config){
+  const {historical_call_id:historical,...properties}=reader.parameters.properties;
+  return {...reader,
+    description:'Inspect a saved result. For a work_view index entry with an observation_ref use its short node id as work_node. '+
+      'Use pointers for several fields at the structured root. Use offset, limit and fields only on one array or text pointer.'+
+      (config.selectedGatewayObservations?.length?' Use historical_call_id only from the host-admitted history.':''),
+    parameters:{...reader.parameters,properties:{
+      work_node:{type:'string',maxLength:64},...properties,
+      ...(config.selectedGatewayObservations?.length?{historical_call_id:historical}:{})}},
+    async execute(callId,{work_node,...args},signal){
+      if(work_node!==undefined){
+        const ref=config.workReferences?.get(work_node);
+        if(!ref||args.observation_ref!==undefined||args.reference!==undefined||args.historical_call_id!==undefined){
+          return {isError:true,content:[{type:'text',text:'Select exactly one current work node with an observation_ref.'}]};
+        }
+        args.observation_ref=ref;
+      }
+      return reader.execute(callId,args,signal);
+    }};
+}
+
 export function workTool(){
   return {name:workToolName,label:'Revise work',executionRole:'orchestrator',
-    description:'Submit one decision with a set of reads or revisions. Use alone in a response. '+
+    description:'Submit one decision with a set of reads or revisions. You may also search, load contracts or inspect existing fields in the same response. '+
       'For example {"decision":"Check both candidates against the selected registry","changes":[{"id":"a","tool":"<published name>","arguments":{}}]}. '+
       'Use short letter-leading ids. Omit version for new nodes. To replace a node supply its current version. '+
       'Judgment fields: id, version, kind, status, text, refs (observed node ids), depends (judgment ids). '+judgmentStates+
@@ -82,7 +103,7 @@ export function workTransport(emit){
 
 const assistantCalls=message=>(message.content??[]).filter(part=>part.type==='toolCall');
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -137,6 +158,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     claim=await next(signal);
     accepted=undefined;
     const {instruction,...packet}=claim.view;
+    bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{
+      const ref=packet.index[key].outline?.observation_ref;
+      return ref?[[key,ref]]:[];
+    })));
     for(const observation of Object.values(packet.observations)){
       if(typeof observation.summary==='string'&&/^[{[]/.test(observation.summary)){
         try{observation.summary=JSON.parse(observation.summary);}catch{/* a text-only result */}
@@ -162,7 +187,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     if(!accepted){
       const calls=assistantCalls(context.assistantMessage);
       const edits=calls.filter(c=>c.name===workToolName);
-      const proposal=edits.length&&calls.length!==1?{invalid:'Use agent_work alone'}:edits[0]?.arguments??{};
+      const proposal=edits.length>1?{invalid:'Submit one work decision'}:edits[0]?.arguments??{};
       if(Array.isArray(proposal.changes)){
         const names=[...new Set(proposal.changes.map(step=>step?.tool).filter(name=>typeof name==='string'))];
         try{await prepare?.(names,signal);}

@@ -2737,3 +2737,5 @@ check passed. No CI, integration or remote deployment performed.
 - ba8519921 failed the first aligned trial. Restored observation navigation. Kernel 44, Python 634, Node 146 passed. Pyright passed.
 - 5600cbbd2 keeps verified read paths after folding. Decisions can retrieve saved fields without another source call.
 - Verified the decision catalog with progressive grants. Kernel 45, Python 638, Node 146 passed. Pyright and graph checks passed.
+- 213c10aa6 merged via #759 as 6c23f130a. The read catalog admits decisions and scoped dependencies. Rebuild local-dev before retesting.
+- Stopped g1-anhui-a1 after repeated inspections. Linked nested receipts and retained selections. Kernel 47, Python 642 and Node 146 passed.

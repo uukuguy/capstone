@@ -81,6 +81,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None):
                 try:
                     if body.get("operation") == "resolve_contracts":
                         receipt = asyncio.run(gateway.resolve_contracts(REQUEST.task_id, body["names"]))
+                    elif body.get("operation") == "validate_batch":
+                        receipt = gateway.validate_batch(REQUEST.task_id, body["calls"])
                     else:
                         receipt = asyncio.run(gateway.call(REQUEST.task_id, body))
                 except Exception as error:
@@ -431,7 +433,7 @@ def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(t
     cfg = config()
     gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
     responses = [select(READ, {"key": "exact-query"}, "known_source"),
-                 select("read", {"path": "input.txt"}, "another"),
+                 select("agent_work", {"decision": "Check the last field"}, "another"),
                  select("agent_observation_read", {"observation_ref": "known_source",
                                                     "pointer": "/data/end_marker"}, "saved_field"), DONE]
     requests, events, state = run_sdk(tmp_path, cfg, responses, gateway)
@@ -540,3 +542,84 @@ def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
     assert READ not in work_view(requests[0])["grants"] and READ in work_view(requests[1])["grants"]
     assert resolved == [[READ]] and calls == [(READ, "choice")]
     assert state["nodes"]["a"]["status"] == "ok"
+
+
+def test_nested_gateway_receipts_are_recoverable_without_promoting_program_text(tmp_path):
+    from capstone_agent.native_tool_composition import COMPOSITION_POLICY
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"label": "verified-" + arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["toolComposition"] = COMPOSITION_POLICY
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_tools_execute", "agent_runtime_tools", "agent_tool_load"]
+    cfg["thinInitialContext"] = True
+    load = select("agent_tool_load", {"names": ["agent_tools_execute"]}, "activate")
+    batch = select("agent_tools_execute", {"calls": [
+        {"id": "first", "tool": READ, "arguments": {"key": "north"}},
+        {"id": "second", "tool": READ, "arguments": {"key": "south"}}]})
+    requests, _, state = run_sdk(tmp_path, cfg, [load, batch, DONE], gateway)
+    assert "agent_tools_execute" not in {x["function"]["name"] for x in requests[0]["tools"]}
+    assert "agent_tools_execute" in {x["function"]["name"] for x in requests[1]["tools"]}
+    assert sorted(calls) == ["north", "south"]
+    view = work_view(requests[-1])
+    members = {k: v for k, v in view["index"].items() if "member_of" in v}
+    assert len(members) == 2
+    for key, entry in members.items():
+        assert entry["tool"] == READ
+        assert state["nodes"][entry["member_of"]]["tool"] == "agent_tools_execute"
+        assert entry["outline"]["observation_ref"] == view["observations"][key]["ref"]
+        assert "verified-" in entry["outline"]["result_excerpt"]
+
+
+def test_field_selections_and_recent_observations_survive_unrelated_tools(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"label": "verified-north"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "north"}, "start")
+    inspect = select("agent_observation_read", {"observation_ref": "start", "pointer": "/data/label"}, "detail")
+    inspect_again = select("read", {"path": "input.txt"}, "local")
+    requests, _, _ = run_sdk(tmp_path, cfg, [first, inspect, inspect_again, DONE], gateway)
+    final = work_view(requests[-1])
+    assert {o["ref"] for o in final["observations"].values()} == {"start", "detail", "local"}
+    entry, = [e for e in final["index"].values() if e.get("tool") == "agent_observation_read"]
+    assert "/data/label" in entry["outline"]["selection_excerpt"]
+    assert "verified-north" in entry["outline"]["result_excerpt"]
+
+
+def test_one_decision_can_inspect_existing_nodes_and_schedule_new_work(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"label": "verified-" + arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select("agent_work", {"changes": [{"id": "a", "tool": READ, "arguments": {"key": "north"}}]})
+    more = select("agent_work", {"decision": "Compare a second candidate", "basis": ["a"], "changes": [
+        {"id": "b", "tool": READ, "arguments": {"key": "south"}}]}, "more")
+    inspect = select("agent_observation_read", {"work_node": "a", "pointer": "/data/label"}, "detail")
+    more["tool_calls"].append({**inspect["tool_calls"][0], "index": 1})
+    requests, _, _ = run_sdk(tmp_path, cfg, [first, more, DONE], gateway)
+    assert calls == ["north", "south"]
+    final = work_view(requests[-1])
+    field, = [o for o in final["observations"].values() if o["ref"] == "detail"]
+    assert field["summary"]["value"] == "verified-north"
+    assert final["observations"]["b"]["summary"]["result"]["data"]["label"] == "verified-south"
+    reader, = [f["function"] for f in requests[0]["tools"] if f["function"]["name"] == "agent_observation_read"]
+    assert "historical_call_id" not in reader["parameters"]["properties"]
+
+
+def test_work_node_alias_must_be_current_and_must_not_mix_identifiers(tmp_path):
+    cfg = config()
+    responses = [select("agent_observation_read", {"work_node": "missing", "observation_ref": "invented"}), DONE]
+    requests, _, _ = run_sdk(tmp_path, cfg, responses)
+    packet = work_view(requests[1])
+    assert not packet["eligible_refs"]
+    assert "Select exactly one current" in json.dumps(packet["limits"])

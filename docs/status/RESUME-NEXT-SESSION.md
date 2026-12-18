@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- [接入 F](../reviews/2026-12-18-work-harness.md)经 #758 合入 dev `ba8519921`。local-dev 已重建。当前 `feat/work-validation` 在 .worktrees/agent-turns 处理[业务对照中的重复查找](../reviews/2026-12-18-work-validation.md)。已恢复索引和模型预览，接入业务判断与读取目录。合入后重建 local-dev，复测原题及其他任务。未切换默认模式。
+- [业务对照](../reviews/2026-12-18-work-validation.md)第二轮因重复回读中止。`feat/work-continuity` 在 .worktrees/agent-turns 补充父子调用归属、工作中的材料保留与按节点读取。local-dev 为 `6c23f130a`。合入并重建后再复测。未切换默认模式。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

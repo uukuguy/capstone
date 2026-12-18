@@ -115,6 +115,22 @@ def _summary(result, call_id, preview=None):
                       ensure_ascii=False)[:32768]
 
 
+def _inspection(name, args):
+    """Retain public selection fields only. Do not copy scripts or workspace paths."""
+    keys = {
+        "agent_observation_read": ("work_node", "observation_ref", "historical_call_id", "pointer", "pointers",
+                                   "offset", "limit", "fields"),
+        "agent_tool_load": ("names", "replace"),
+        "agent_tool_search": ("query", "name", "toolset", "exact_contract", "offset"),
+    }.get(name)
+    if not keys or not isinstance(args, dict):
+        return None
+    selection = {k: args[k] for k in keys if k in args}
+    if name == "agent_observation_read" and isinstance(args.get("reference"), dict):
+        selection["call"] = args["reference"].get("call_id")
+    return {"selection_excerpt": _sample(selection, 420)}
+
+
 def _selected_work(storage, request, config, source_revision):
     """Reopen only the historical version authorized by this instruction.
 
@@ -192,6 +208,7 @@ class NativeWork:
         self.capacity = COMPOSITION_POLICY["concurrency"]
         self.calls: dict[str, dict[str, Any]] = {}
         self.early_errors = {}
+        self.selections = {}
         self.supplements: dict[str, str] = {}
         self.input = config["input"]["text"]
         self.sequence = 0
@@ -239,6 +256,7 @@ class NativeWork:
         # original host trace and cannot enter the new decision.
         self.calls.clear()
         self.early_errors.clear()
+        self.selections.clear()
         self.claim = None
 
     def _next(self):
@@ -246,7 +264,7 @@ class NativeWork:
         if route["action"] == "execute":
             calls = self.work.dispatch(self.capacity)
             for call in calls:
-                self.calls[call["request"]] = call
+                self.calls[call["request"]] = dict(call)
             return {"action": "execute", "calls": calls}
         if route["action"] == "model":
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
@@ -265,7 +283,10 @@ class NativeWork:
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
                                                                       "decision", "basis"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
-        require(not proposal or not calls, "Use agent_work as a single decision")
+        if proposal and calls:
+            require(not proposal.keys() & {"focus", "history", "wait"} and all(
+                isinstance(c, dict) and c.get("tool") in ("agent_tool_search", "agent_tool_load", "agent_observation_read")
+                for c in calls), "Only discovery and saved field reads may accompany agent_work")
         proposal = dict(proposal)
         if "changes" in proposal or "decision" in proposal or "basis" in proposal:
             changes = proposal.get("changes", [])
@@ -317,11 +338,13 @@ class NativeWork:
                 self.work.reject(self.claim, str(error))
                 self.claim = None
                 self.early_errors.clear()
+                self.selections.clear()
                 result = {"accepted": False, "diagnostic": str(error)}
         elif operation == "invalid" and set(payload) == {"request", "diagnostic"} and self.claim == payload["request"]:
             self.work.reject(self.claim, text(payload["diagnostic"], 512))
             self.claim = None
             self.early_errors.clear()
+            self.selections.clear()
             result = {"accepted": True}
         elif operation == "yield" and set(payload) == {"request"} and self.claim == payload["request"]:
             # A proposed early answer must not hide outstanding or newly returned reads.
@@ -344,21 +367,38 @@ class NativeWork:
                 require(self.claim, "No claim for model dispatch")
                 self.work.bind_dispatch(self.claim, event["request_id"])
             return
+        if event.get("type") == "tool_execution_start":
+            # Pi emits start before validation for the first call of a batch.
+            # Match the display hints only after the host accepts that call.
+            key = (event.get("toolCallId"), event.get("toolName"))
+            selection = _inspection(key[1], event.get("args"))
+            if selection and (self.claim or key[0] in self.calls) and len(self.selections) < 128:
+                self.selections[key] = selection
+            return
         if event.get("type") != "tool_execution_end":
             return
         call_id = event.get("toolCallId")
         call = self.calls.get(call_id)
+        member = None
+        name = event.get("toolName")
+        if (not call and name in self.gateway_names and isinstance(call_id, str) and len(call_id) <= 256
+                and event.get("isError") is not True and (event.get("result") or {}).get("details", {}).get("kind")
+                == "external_gateway_observation"):
+            owners = [p for key, p in self.calls.items() if p["tool"] in {"agent_tools_execute", "agent_gateway_follow"}
+                      and call_id.startswith(key + ":")]
+            if len(owners) == 1:
+                member = {"parent": owners[0]["id"], "tool": name, "id": "m_" + sha256(call_id.encode()).hexdigest()[:16]}
+                call = member
         if not call:
             if self.claim and event.get("isError") is True and len(self.early_errors) < 128:
                 self.early_errors[call_id] = event
             return  # A nested leaf is already covered by its admitted parent.
-        name = event.get("toolName")
         require(name == call["tool"], "Tool identity changed")
         result = event.get("result") or {}
         failed = event.get("isError") is True or result.get("isError") is True
         if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
             preview = None
-        status, fields, outline = ("error" if failed else "ok"), {}, None
+        status, fields, outline = ("error" if failed else "ok"), {}, self.selections.pop((call_id, name), None)
         if name in self.gateway_names and not failed:
             access = self.access()
             if not access:
@@ -375,7 +415,10 @@ class NativeWork:
                 summary = _summary(result, call_id, preview)
         else:
             summary = _summary(result, call_id, preview)
-        self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline)
+            if outline is not None:
+                outline["result_excerpt"] = summary[:240]
+        self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline,
+                          member=member)
         self.calls.pop(call_id, None)
 
     def finish(self, answer, *, alignment=False):
