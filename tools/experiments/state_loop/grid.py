@@ -154,50 +154,46 @@ def experiment(root, model, required, choose, *, indexed=True, auto_finish=True)
         def submit(ref, fn, scope, inputs):
             jobs[ref] = pool.submit(fn, scope, inputs)
 
+        def project(current):
+            view = evidence_view(current, indexed)
+            view["requested_outputs"] = required
+            return [{"role": "system", "content": POLICY}, {"role": "user", "content": encode(view)}]
+
+        def render(current):
+            result = deliver(current, required, required)
+            solution = current._original(current.state["receipts"]["solve"])
+            diagnostics = ContentReferenceVerifier(root).audit_answer_references(
+                tuple(solution["evidence_refs"]), (solution["result_ref"],))
+            require(not diagnostics, "unverified result or evidence link")
+            return result
+
+        def select(messages):
+            pick = choose(messages)
+            choices.append(pick)
+            if isinstance(pick, dict) and set(pick) == {"plan"}:
+                return dict(pick, basis=[], issue=names, hypothesis="等待注册来源核验")
+            if isinstance(pick, dict) and set(pick) == {"deliver"}:
+                selected = pick["deliver"]
+                if (complete(loop.state["receipts"], required) and isinstance(selected, list)
+                        and all(isinstance(x, str) for x in selected) and sorted(selected) == sorted(required)):
+                    return render(loop)
+            # Do not pass a model-authored answer to the generic decision handler.
+            return {"invalid_selection": True}
+
         try:
-            for _ in range(7):
-                require(not loop.state["stopped"], "repeated invalid selection")
-                view = evidence_view(loop, indexed)
-                if auto_finish and complete(loop.state["receipts"], required):
-                    pick = {"deliver": required}
-                else:
-                    view["requested_outputs"] = required
-                    pick = choose([{"role": "system", "content": POLICY},
-                                   {"role": "user", "content": encode(view)}])
-                    choices.append(pick)
-                if set(pick) == {"deliver"}:
-                    selected = pick["deliver"]
-                    if not (complete(loop.state["receipts"], required)
-                            and isinstance(selected, list) and all(isinstance(x, str) for x in selected)
-                            and sorted(selected) == sorted(required)):
-                        loop._commit("rejected", {"error": "未完成或范围不匹配，检查 requested_outputs",
-                                                  "rejected_plan": encode(pick)[:300]})
-                        continue
-                    result = deliver(loop, pick["deliver"], required)
-                    solution = loop._original(loop.state["receipts"]["solve"])
-                    diagnostics = ContentReferenceVerifier(root).audit_answer_references(
-                        tuple(solution["evidence_refs"]), (solution["result_ref"],))
-                    require(not diagnostics, "unverified result or evidence link")
-                    loop.decide(loop.seq, result)
+            while True:
+                outcome = loop.drive(select, include_inputs=True, project=project, submit=submit,
+                                     ready=lambda rows: auto_finish and complete(rows, required), render=render)
+                if "pending" not in outcome:
                     break
-                require(set(pick) == {"plan"}, "unexpected model fields")
-                try:
-                    loop.decide(loop.seq, dict(pick, basis=[], issue=names, hypothesis="等待注册来源核验"),
-                                include_inputs=True)
-                except ValueError as exc:
-                    if str(exc) == "stale writer":
-                        raise
-                    loop._commit("rejected", {"error": str(exc), "rejected_plan": encode(pick)[:300]})
-                    continue
-                while loop.step(submit=submit):
-                    if jobs:
-                        loop.db.close()
-                        loop = reopen()
-                        resumed.extend(loop.state["pending"])
-                        loop.step(collect=lambda ref: jobs.pop(ref).result(timeout=75))
+                loop.db.close()
+                loop = reopen()
+                resumed.extend(loop.state["pending"])
+                loop.step(collect=lambda ref: jobs.pop(ref).result(timeout=75))
                 require(not any(r["status"] in ("error", "unknown") for r in loop.state["receipts"].values()),
                         "read failed, inspect the saved journal")
-            require(loop.state["answer"], "decision limit")
+            require(loop.state["answer"], "incomplete decision, inspect the saved journal")
+            solution = loop._original(loop.state["receipts"]["solve"])
             record = dict(model=model, indexed=indexed, required=required, choices=choices,
                           resumed=resumed, auto_finish=auto_finish,
                           receipts={k: r["status"] for k, r in loop.state["receipts"].items()},

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -67,11 +68,18 @@ class Loop:
 
     def _apply(self, kind, data):
         s = self.state
+        if kind in {"plan", "answer", "inspect", "rejected", "model_failure", "cancel"}:
+            s.pop("claim", None)
+            s.pop("interruption", None)
         if kind == "instruction":
             require(data["binding"] == self.binding, "work or catalog mismatch")
             self.state = dict(data, nodes={}, receipts={}, pending={}, focus=[], decisions=[],
                               turns=0, answer=None, stopped=False, wake="instruction", error=None)
             self.state["receipts"] = data["retained"]
+        elif kind == "model_claim":
+            s["claim"] = data
+        elif kind == "model_unknown":
+            s["interruption"] = data["type"]
         elif kind == "plan":
             s["error"] = None
             s["turns"] += 1
@@ -99,7 +107,8 @@ class Loop:
             if not s["nodes"]:
                 s["wake"] = "observations_ready" if self.available() else "no_more_reads"
         elif kind == "answer":
-            s["turns"] += 1
+            if data.get("origin") != "host":
+                s["turns"] += 1
             s.update(answer=data, wake=None)
         elif kind == "cancel":
             s.update(stopped=True, wake=None, error=None)
@@ -172,12 +181,33 @@ class Loop:
                   for d in s["decisions"]}
         available = self.available()
         return deepcopy(dict(goal=s["goal"], revision=s["revision"], scopes=s["scopes"],
+                             boundary=self.boundary(),
                              reason=s["wake"], questions=issues, evidence=evidence,
                              latest_completed=sorted(recent),
                              correction=s["error"] if s["wake"] == "correct_decision" else None,
                              choices={k: dict(description=v.description, requires=list(v.inputs))
                                       for k, v in self.reads.items() if k in available},
                              remaining=8 - s["turns"]))
+
+    def boundary(self):
+        """Summarize the unresolved decision, not the number of completed tools."""
+        s = self.state
+        require(s.get("wake") and not s["stopped"], "not a decision boundary")
+        wake = s["wake"]
+        if wake == "instruction":
+            return {"cause": "new_instruction" if s["revision"] == 1 else "revised_instruction"}
+        if wake == "requested_detail":
+            return {"cause": wake, "requested": sorted(s["focus"])}
+        if wake in ("correct_decision", "resume_decision"):
+            return {"cause": wake}
+        latest = s["decisions"][-1]
+        changes = {}
+        for key in sorted(latest["nodes"]):
+            status = s["receipts"][key]["status"]
+            if status != "ok":
+                changes.setdefault(status, []).append(key)
+        return {"cause": "exceptions" if changes else "segment_complete",
+                "targets": latest["targets"], "exceptions": changes}
 
     def support(self, roots, *, depth):
         """Traverse admitted input identities only. Never follow ordering or text."""
@@ -204,10 +234,17 @@ class Loop:
                     for k in refs), "required evidence not visible")
         return {k: self._original(self.state["receipts"][k]) for k in refs}
 
-    def decide(self, revision, proposal, *, include_inputs=False):
+    def decide(self, revision, proposal, *, include_inputs=False, request_id=None, host=False):
         s = self.state
-        require(revision == self.seq and s.get("wake") and s["turns"] < 8, "stale or exhausted decision")
+        claim = s.get("claim")
+        require(revision == self.seq and s.get("wake") and not s["stopped"]
+                and (host or s["turns"] < 8), "stale or exhausted decision")
+        require(request_id == (claim["id"] if claim else None), "wrong model request")
+        if claim:
+            require(not host, "pending model request")
+            include_inputs = claim["include_inputs"]
         require(isinstance(proposal, dict), "decision object required")
+        require(not host or set(proposal) == {"answer", "refs"}, "invalid host projection")
         rows = s["receipts"]
         if set(proposal) == {"answer", "refs"}:
             refs = ids(proposal["refs"], rows)
@@ -215,8 +252,11 @@ class Loop:
                     "answer needs evidence")
             require(all(rows[k]["status"] in {"ok", "gap", "conflict"} for k in refs),
                     "failed or blocked work cannot support claims")
-            self._commit("answer", dict(answer=text(proposal["answer"], 2000),
-                                        refs={k: rows[k]["ref"] for k in refs}))
+            result = dict(answer=text(proposal["answer"], 2000),
+                          refs={k: rows[k]["ref"] for k in refs})
+            if host:
+                result["origin"] = "host"
+            self._commit("answer", result)
             return
         if set(proposal) == {"inspect"}:
             refs = ids(proposal["inspect"], rows)
@@ -261,15 +301,22 @@ class Loop:
     def cancel(self):
         self._commit("cancel", {})
 
-    def step(self, *, submit=None, collect=None):
+    def step(self, *, submit=None, collect=None, completed_ref=None):
         """One durable transition pair. Resuming an unfinished dispatch never resends it."""
         s = self.state
         if not s or s["stopped"] or s["answer"] or s["wake"]:
             return False
         rows = s["receipts"]
         key = next(iter(s["pending"]), None)
-        if key is None:
-            key = next(k for k, deps in s["nodes"].items() if set(deps) <= rows.keys())
+        if completed_ref is not None:
+            require(collect is not None and submit is None, "collector required")
+            key = next((k for k, ref in s["pending"].items() if ref == completed_ref), None)
+            require(key is not None, "unknown dispatch")
+        if key is None or (submit is not None and collect is None):
+            key = next((k for k, deps in s["nodes"].items()
+                        if k not in s["pending"] and set(deps) <= rows.keys()), None)
+            if key is None:
+                return False
         spec = self.reads[key]
         deps = {k: rows[k] for k in s["nodes"][key]}
         scope = {k: s["scopes"][k] for k in spec.scopes}
@@ -278,8 +325,8 @@ class Loop:
         ref = s["pending"].get(key) or uuid4().hex
         detail = None
         if key in s["pending"] and collect is None:
-            status, summary = "unknown", "Interrupted after dispatch. Reconcile before retry."
-        elif any(r["status"] != "ok" and spec.guard != (k, r["status"]) for k, r in deps.items()):
+            return False
+        if any(r["status"] != "ok" and spec.guard != (k, r["status"]) for k, r in deps.items()):
             status, summary = "blocked", "Input unavailable: " + ", ".join(
                 k for k, r in deps.items() if r["status"] != "ok")
         else:
@@ -309,30 +356,93 @@ class Loop:
                                      inputs={k: r["ref"] for k, r in deps.items()}), detail)
         return True
 
-    def drive(self, model, *, include_inputs=False, pause_after=None):
-        """The model is a stateless callback. No chat transcript is accepted or supplied."""
-        while self.state and not self.state["stopped"] and not self.state["answer"]:
-            if self.step():
-                if pause_after is not None and pause_after(self.state["receipts"].keys()):
+    def route(self, *, ready=None, capacity=1):
+        """Derive the next action without dispatching or mutating state."""
+        s = self.state
+        if not s or s["stopped"] or s["answer"]:
+            return "idle"
+        if s.get("claim"):
+            return "reconcile_model"
+        if s["nodes"]:
+            if len(s["pending"]) >= capacity:
+                return "wait_read"
+            if any(k not in s["pending"] and set(deps) <= s["receipts"].keys()
+                   for k, deps in s["nodes"].items()):
+                return "execute"
+            require(s["pending"], "no runnable node or pending read")
+            return "wait_read"
+        require(s["wake"] and not s["pending"], "missing decision boundary")
+        if ready and s["wake"] in ("observations_ready", "no_more_reads") and ready(deepcopy(s["receipts"])):
+            return "deliver"
+        return "model" if s["turns"] < 8 else "exhausted"
+
+    def claim_model(self, *, include_inputs=False, project=None):
+        """Fence competing workers before sending. Keep only a digest of the model input."""
+        require(self.route() == "model", "not ready for a model")
+        view = project(self) if project else self.view()
+        payload = encode(view)
+        request = dict(id=uuid4().hex, revision=self.state["revision"], watermark=self.seq,
+                       boundary=self.boundary(),
+                       reason=self.state["wake"], include_inputs=include_inputs,
+                       digest=sha256(payload.encode()).hexdigest())
+        self._commit("model_claim", request)
+        return request["id"], json.loads(payload)
+
+    def accept_model(self, request_id, choice):
+        """Resolve one outstanding request, including a recovered response."""
+        require(self.state.get("claim", {}).get("id") == request_id and request_id,
+                "wrong model request")
+        seq = self.seq
+        try:
+            self.decide(seq, choice, request_id=request_id)
+        except ValueError as exc:
+            if self.seq != seq or str(exc) == "stale writer":
+                raise
+            selection = choice.get("plan") if isinstance(choice, dict) else None
+            self._commit("rejected", {"error": str(exc), "rejected_plan": encode(selection)[:300]})
+
+    def confirm_failed(self, request_id):
+        """Only the host may confirm a failed provider request after status lookup."""
+        require(request_id and self.state.get("claim", {}).get("id") == request_id,
+                "wrong model request")
+        self._commit("model_failure", {"id": request_id, "type": "confirmed_failure"})
+
+    def drive(self, model, *, include_inputs=False, pause_after=None, project=None,
+              ready=None, render=None, submit=None, capacity=1):
+        """Only a durable decision boundary can initiate inference."""
+        require((ready is None) == (render is None), "incomplete delivery contract")
+        require(type(capacity) is int and 1 <= capacity <= self.max_expanded_nodes, "invalid capacity")
+        while True:
+            action = self.route(ready=ready, capacity=capacity if submit else 1)
+            s = self.state
+            if action == "idle":
+                if s.get("answer"):
+                    return deepcopy(s["answer"])
+                reason = "Repeated invalid selection" if s.get("error") else "Cancelled" if s else "No instruction"
+                return {"partial": reason, "saved": list(s.get("receipts", {}))}
+            if action == "reconcile_model":
+                return {"partial": "Decision pending", "request": s["claim"]["id"],
+                        "saved": list(s["receipts"])}
+            if action == "wait_read":
+                return {"pending": dict(s["pending"]), "saved": list(s["receipts"])}
+            if action == "execute":
+                require(self.step(submit=submit), "execution stalled")
+                if pause_after is not None and pause_after(s["receipts"].keys()):
                     return {"paused": self.seq}
                 continue
-            if self.state["turns"] >= 8:
-                return {"partial": "Decision limit reached", "saved": list(self.state["receipts"])}
-            revision = self.seq
-            view = self.view()
+            if action == "deliver":
+                self.decide(self.seq, render(self), host=True)
+                continue
+            if action == "exhausted":
+                return {"partial": "Decision limit reached", "saved": list(s["receipts"])}
+            require(action == "model", "unsupported route")
+            identity, view = self.claim_model(include_inputs=include_inputs, project=project)
             try:
                 choice = model(view)
-            except (TimeoutError, ConnectionError, json.JSONDecodeError) as exc:
-                self._commit("model_failure", {"type": type(exc).__name__})
-                return {"partial": "Decision interrupted", "saved": list(self.state["receipts"])}
-            try:
-                self.decide(revision, choice, include_inputs=include_inputs)
-            except ValueError as exc:
-                if self.seq != revision or str(exc) == "stale writer":
-                    raise
-                selection = choice.get("plan") if isinstance(choice, dict) else None
-                self._commit("rejected", {"error": str(exc), "rejected_plan": encode(selection)[:300]})
-        if self.state.get("stopped"):
-            return {"partial": "Repeated invalid selection" if self.state["error"] else "Cancelled",
-                    "saved": list(self.state["receipts"])}
-        return deepcopy(self.state.get("answer"))
+            except (TimeoutError, ConnectionError) as exc:
+                self._commit("model_unknown", {"id": identity, "type": type(exc).__name__})
+                return {"partial": "Decision interrupted", "request": identity, "saved": list(s["receipts"])}
+            except json.JSONDecodeError:
+                self.confirm_failed(identity)
+                return {"partial": "Malformed response", "saved": list(s["receipts"])}
+            self.accept_model(identity, choice)

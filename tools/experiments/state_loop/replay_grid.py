@@ -25,6 +25,10 @@ def verify(root, row):
     require(actual["solution"]["revision_ref"] == row["revision_ref"], "model revision changed")
     db = sqlite3.connect(root / "work.db")
     try:
+        claims = db.execute("SELECT count(*) FROM log WHERE kind='model_claim'").fetchone()[0]
+        require(claims == len(row["choices"]), "unaccounted model dispatch")
+        require((actual["answer"].get("origin") == "host") == row["auto_finish"],
+                "unexpected delivery owner")
         issued = [json.loads(v)["id"] for v, in db.execute(
             "SELECT body FROM log WHERE kind='dispatch' ORDER BY seq")]
     finally:

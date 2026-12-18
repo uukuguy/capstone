@@ -194,8 +194,8 @@ def run(path, source, mode, fixed, complete, *, resume=False, typed=False, auton
     calls = []
     started = monotonic()
 
-    def choose(_):
-        messages = decision_input(loop, mode)
+    def project(current):
+        messages = decision_input(current, mode)
         if autonomous:
             messages[0]["content"] = messages[0]["content"].replace(
                 "必须同时选中尚未完成的 requires。",
@@ -211,6 +211,9 @@ def run(path, source, mode, fixed, complete, *, resume=False, typed=False, auton
             messages[0]["content"] += (
                 '\n本组第三种选择改为 {"select":"ledger 或 signed","refs":["回执ID"]}。'
                 '只裁决业务来源，并引用要求的五项依据。宿主负责算术和答复，禁止输出 answer 或数量。')
+        return messages
+
+    def choose(messages):
         call = {"chars": sum(len(m["content"]) for m in messages)}
         calls.append(call)
         proposal = complete(messages)
@@ -242,7 +245,7 @@ def run(path, source, mode, fixed, complete, *, resume=False, typed=False, auton
                 def pause(keys):
                     return sum(k.startswith("qty") for k in keys) == cut
 
-                result = loop.drive(choose, include_inputs=True, pause_after=pause)
+                result = loop.drive(choose, include_inputs=True, pause_after=pause, project=project)
                 if "paused" not in result:
                     break
                 loop.db.close()
@@ -251,9 +254,9 @@ def run(path, source, mode, fixed, complete, *, resume=False, typed=False, auton
                     loop.instruct("更正统计日为 D2。保留原有裁决条件。" + GOAL,
                                   {"day": "D2", "contract": "V1"})
             else:
-                result = loop.drive(choose, include_inputs=True)
+                result = loop.drive(choose, include_inputs=True, project=project)
         else:
-            result = loop.drive(choose)
+            result = loop.drive(choose, project=project)
         dispatched = loop.db.execute("SELECT count(*) FROM log WHERE kind='dispatch'").fetchone()[0]
         return dict(source=source, mode=mode, fixed=fixed, typed=typed, autonomous=autonomous, outcomes=outcomes,
                     revision=loop.state["revision"], calls=calls, dispatches=dispatched,

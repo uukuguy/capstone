@@ -40,6 +40,8 @@ def verify(path, row):
     loop = open_work(path, row["source"])
     issued = []
     try:
+        claims = loop.db.execute("SELECT count(*) FROM log WHERE kind='model_claim'").fetchone()[0]
+        require(claims == len(row["calls"]), "unaccounted model dispatch")
         for kind, body in loop.db.execute("SELECT kind,body FROM log ORDER BY seq"):
             if kind == "instruction":
                 issued.append([])
