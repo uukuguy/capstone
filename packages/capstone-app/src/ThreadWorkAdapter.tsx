@@ -966,7 +966,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const text=typeof last.content==='string'?last.content:Array.isArray(last.content)?last.content.map(part=>part&&typeof part==='object'&&'text' in part&&typeof part.text==='string'?part.text:'').join(''):''
     return pendingCheckpoint(text,last.metadata?.custom?.attemptId,conversation.events)
   },[active,conversation.messages,conversation.events])
-  const isAlignedRunning=active&&(observedInputDraft?.work_mode==='aligned'||(latestAcceptedInstruction?.payload as Record<string,unknown>|undefined)?.work_mode==='aligned')
   const respondToAlignmentCheckpoint=useCallback(async(payload:AlignmentCheckpointPayload,decisions:AlignmentResponseDecision[],note:string|undefined,remember:boolean)=>{
     if(!activeAlignmentCheckpoint || payload.checkpoint_id!==activeAlignmentCheckpoint.checkpoint_id ||
        payload.source_attempt_id!==activeAlignmentCheckpoint.source_attempt_id)
@@ -988,6 +987,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   },[activeAlignmentCheckpoint,observedInputDraft,send])
   const declaredAttemptId=selectedWork?.latestAttemptId||currentAttempt?.attemptId
   const latestInstructionAttempt=latestAcceptedInstruction&&(!declaredAttemptId||latestAcceptedInstruction.eventSeq>(snapshot?.lastEventSeq??0))?latestAcceptedInstruction.attemptId:declaredAttemptId
+  const isAlignedRunning=active&&latestAcceptedInstruction?.attemptId===latestInstructionAttempt&&latestAcceptedInstruction?.payload.work_mode==='aligned'
   const viewProposal=useMemo(()=>selectThreadViewProposal({events:store.publicEvents,networkTasks:store.networkTasks,attemptId:latestInstructionAttempt,currentContext:professional?.activeModelContext}),[store,projection,latestInstructionAttempt,professional?.activeModelContext])
   // Reconstruct associations from admitted events, including loaded history.
   // Selecting a saved presentation never dispatches a business command.

@@ -2459,3 +2459,66 @@ it('renders structured failed-model headline before secondary hint', () => {
   expect(hint.tagName).toBe('P')
   expect(strong.closest('p')).not.toBe(hint)
 })
+
+
+const alignmentCatalog = {
+  schema:'capstone-thread-input-catalog/1' as const,revision:'v1',context_id:'',selection_revision:'',
+  objects:[],materials:[],resource_profiles:{},operations:[],alignment_mode:{enabled:true},
+}
+
+it('retains an explicit opt-out through receipt recovery, sends and reload without changing other sessions',async()=>{
+  const onSend=vi.fn().mockResolvedValue(undefined)
+  const props={events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{},inputCatalog:alignmentCatalog}
+  const key='work-choice'
+  const toggle=()=>screen.getByRole('button',{name:'协作对齐'})
+  const text=()=>screen.getByLabelText('Thread 指令') as HTMLTextAreaElement
+  const saved=(session=key)=>JSON.parse(sessionStorage.getItem(session+'.input')||'{}')
+  const view=render(<CapstoneAssistantThread {...props} storageKey={key}/>)
+  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(saved().work_mode).toBeUndefined()
+  fireEvent.click(toggle())
+  expect(saved().work_mode).toBe('aligned')
+  fireEvent.click(toggle())
+  expect(saved().work_mode).toBe('standard')
+  fireEvent.change(text(),{target:{value:'first'}})
+  fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
+  expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
+  await waitFor(()=>expect(text().value).toBe(''))
+  expect(saved().work_mode).toBe('standard')
+  fireEvent.change(text(),{target:{value:'recovered'}})
+  const accepted={commandId:'c1',text:'recovered',submission:buildInputSubmission('recovered',emptyInputDraft('capstone'))}
+  view.rerender(<CapstoneAssistantThread {...props} storageKey={key} acceptedDraft={accepted}/>)
+  await waitFor(()=>expect(text().value).toBe(''))
+  expect(saved().work_mode).toBe('standard')
+  view.rerender(<CapstoneAssistantThread key="new" {...props} storageKey="other"/>)
+  expect(saved('other').work_mode).toBeUndefined()
+  fireEvent.click(toggle())
+  view.rerender(<CapstoneAssistantThread key="back" {...props} storageKey={key}/>)
+  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  expect(saved().work_mode).toBe('standard')
+  expect(saved('other').work_mode).toBe('aligned')
+})
+
+it('does not activate an old aligned draft while its capability is unavailable',async()=>{
+  const onSend=vi.fn().mockResolvedValue(undefined)
+  const props={storageKey:'saved-alignment',events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{}}
+  sessionStorage.setItem('saved-alignment.input',JSON.stringify({...emptyInputDraft('capstone'),work_mode:'aligned'}))
+  const disabledCatalog={...alignmentCatalog,alignment_mode:{enabled:false}}
+  const view=render(<CapstoneAssistantThread {...props} inputCatalogLoading/>)
+  fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'without'}})
+  expect((screen.getByRole('button',{name:'发送指令'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.keyDown(screen.getByLabelText('Thread 指令'),{key:'Enter',code:'Enter'})
+  expect(onSend).not.toHaveBeenCalled()
+  view.rerender(<CapstoneAssistantThread {...props} inputCatalog={disabledCatalog}/>)
+  expect(screen.queryByRole('button',{name:'协作对齐'})).toBeNull()
+  expect(screen.getByText(/协作对齐暂不可用/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
+  expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
+  view.rerender(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
+  expect(screen.getByRole('button',{name:'协作对齐'}).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'with'}})
+  fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledWith('automatic','with',expect.objectContaining({work_mode:'aligned'})))
+})

@@ -2801,3 +2801,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: 7143bcf75 compares returned columns locally so business decisions can cite the original receipts.
 - 2026-12-19: 11bc25a04 merged through #779 as e5f97bdf4. Preserve source limitations when checking sets in a decision.
 - 2026-12-19: Validate named findings before delivery. Keep rejected proposals out of public events and repair prompts.
+- 2026-12-19: 17741bea9 merged through #780 as 471446f84. Check formal findings before a delivery receipt and at settlement.
+- 2026-12-19: Retain explicit opt-out per conversation. G16 verified named delivery and exposed a separate partial-evidence rejection.

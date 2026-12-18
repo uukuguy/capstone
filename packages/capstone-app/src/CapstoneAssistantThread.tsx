@@ -20,7 +20,7 @@ import {productSelectionKey,parseContextProductRefs,type ContextProductRef} from
 import { readDraft, writeDraft } from './threadSessionState'
 import ThreadCommandMenu from './ThreadCommandMenu'
 import InstructionAttachments,{bindInstructionAttachments,type InstructionFile,type InstructionFileReader,type InstructionFileSaver} from './InstructionAttachments'
-import { buildInputSubmission, composerSubmission, emptyInputDraft, readInputDraft, writeInputDraft, inputDraftError, type InputCatalog, type InputDraft, type InputSubmission } from './threadInput'
+import { buildInputSubmission, composerSubmission, emptyInputDraft, nextInputDraft, readInputDraft, writeInputDraft, inputDraftError, type InputCatalog, type InputDraft, type InputSubmission } from './threadInput'
 import ThreadSettingsMenu, { useCloseThreadSettings } from './ThreadSettingsMenu'
 import ThreadSystemNotice from './ThreadSystemNotice'
 import { projectSystemNotices, type ThreadSystemNotice as SystemNotice } from './threadSystemNotices'
@@ -1403,15 +1403,18 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
       resolvedCommand.current = acceptedDraft.commandId
       if (aui.composer.getState().text.trim() === acceptedDraft.text.trim()) {
         try {
-          const current = buildInputSubmission(acceptedDraft.text.trim(), inputDraft)
+          // The accepted receipt may predate a capability change. Compare
+          // its declared mode without using it to enable the next send.
+          const current = buildInputSubmission(acceptedDraft.text.trim(), inputDraft,
+            acceptedDraft.submission?.work_mode === 'aligned' || inputCatalog?.alignment_mode?.enabled === true)
           if (!acceptedDraft.submission || JSON.stringify(composerSubmission(current))===JSON.stringify(composerSubmission(acceptedDraft.submission))) {
             aui.composer.setText('')
-            onInputChange({...emptyInputDraft(inputDraft.mode),llm_profile_id:inputDraft.llm_profile_id,...(inputDraft.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),...(inputDraft.material_refs===undefined?{}:{material_refs:inputDraft.material_refs})})
+            onInputChange(nextInputDraft(inputDraft))
           }
         } catch { /* Keep an edited or incompatible next draft. */ }
       }
     }
-  }, [aui, acceptedDraft, inputDraft, onInputChange])
+  }, [aui, acceptedDraft, inputDraft, onInputChange, inputCatalog?.alignment_mode?.enabled])
   useEffect(() => {
     const input = inputRef.current
     if (input && !input.disabled) input.focus()
@@ -2085,10 +2088,12 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const initialDraft=restoredText.text
   const normalizedActivity = activity.map((item) => typeof item === 'string' ? { id: item, label: item, source: 'capstone-harness', status: 'completed' as const } : item)
   const legacyActivity = activity.some((item) => typeof item === 'string')
+  const waitingForAlignment = composerMode !== 'text' && inputCatalogLoading === true && !inputCatalog &&
+    activeInput.work_mode === 'aligned' && !lockDraft
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     convertMessage: (message) => message,
-    isSendDisabled: disabled || (composerMode !== 'text' && Boolean(inputDraftError(activeInput, inputCatalog))),
+    isSendDisabled: disabled || waitingForAlignment || (composerMode !== 'text' && Boolean(inputDraftError(activeInput, inputCatalog))),
     isRunning: isRunning && !allowConcurrentSend,
     onNew: async (message) => {
       const text = messageText(message)
@@ -2106,7 +2111,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           return
         }
         const sent = inputDraft
-        const baseMetadata = buildInputSubmission(text.trim(), activeInput)
+        const baseMetadata = buildInputSubmission(text.trim(), activeInput, inputCatalog?.alignment_mode?.enabled === true)
         const replyToCheckpoint = Boolean(activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning)
         const metadata: InputSubmission = replyToCheckpoint && activeAlignmentCheckpoint
           ? {
@@ -2121,7 +2126,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           : baseMetadata
         if(runtimeMode==='capstone'||metadata.llm_profile_id!==undefined||metadata.work_mode!==undefined||metadata.alignment_response!==undefined||inputDraft.skill||inputDraft.literal||inputDraft.excluded_session_skills?.length||inputDraft.context.include_refs.length||inputDraft.context.exclude_refs.length||inputDraft.material_refs!==undefined||inputDraft.context_product_refs!==undefined)await onSend('automatic', text.trim(), metadata)
         else await onSend('automatic',text.trim())
-        setInputDraft(current => current === sent ? {...emptyInputDraft(runtimeMode),llm_profile_id:metadata.llm_profile_id,...(sent.work_mode==='aligned'?{work_mode:'aligned' as const}:{}),...(sent.material_refs===undefined?{}:{material_refs:sent.material_refs})} : current)
+        setInputDraft(current => current === sent ? nextInputDraft(activeInput) : current)
         returnToLatest()
         } finally { setSubmittingThinking(current=>current?.id===submissionId?undefined:current) }
       }
@@ -2234,7 +2239,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           {(() => {
             const inputActions = { addMaterial: (id: string) => setInputDraft(current => current.material_refs === undefined ? current : { ...current, material_refs: [...new Set([...current.material_refs, id])] }) }
             const historyActions = <HistoryAnswerActions disabled={completedAnswers.length === 0} onFold={() => organizeHistory(true)} onUnfold={() => organizeHistory(false)} />
-            return <ComposerSurface initialRestoreError={restoredText.error} productReferenceReader={productReferenceReader} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} onManageContext={onManageContext} cancelLabel={cancelLabel} cancelDisabled={cancelDisabled} canCancel={canCancel} textOnly={composerMode === 'text'} recovery={composerMode === 'recovery'} label={composerLabel} placeholder={composerPlaceholder} sendLabel={sendLabel} initialText={initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange} lockDraft={lockDraft} disabled={disabled} isRunning={isRunning && !allowConcurrentSend} acceptedDraft={acceptedDraft} leadingControls={composerLeadingControls?.(inputActions)} controls={composerControls ? composerControls(historyActions, inputActions) : <ThreadSettingsMenu>{historyActions}</ThreadSettingsMenu>} storageKey={storageKey} inputDraft={activeInput} onInputChange={setInputDraft} inputCatalog={inputCatalog} inputCatalogLoading={inputCatalogLoading} onRefreshInputCatalog={onRefreshInputCatalog} inputControlsDisabled={inputControlsDisabled} onBeforeInputChange={onBeforeInputChange} onBeforeSend={onBeforeSend} />
+            return <ComposerSurface initialRestoreError={restoredText.error} productReferenceReader={productReferenceReader} contextTriggerRef={contextTriggerRef} onRemoveMaterial={onRemoveMaterial} onManageContext={onManageContext} cancelLabel={cancelLabel} cancelDisabled={cancelDisabled} canCancel={canCancel} textOnly={composerMode === 'text'} recovery={composerMode === 'recovery'} label={composerLabel} placeholder={composerPlaceholder} sendLabel={sendLabel} initialText={initialText} injectedDraft={injectedDraft} onDraftChange={onDraftChange} lockDraft={lockDraft} disabled={disabled || waitingForAlignment} isRunning={isRunning && !allowConcurrentSend} acceptedDraft={acceptedDraft} leadingControls={composerLeadingControls?.(inputActions)} controls={composerControls ? composerControls(historyActions, inputActions) : <ThreadSettingsMenu>{historyActions}</ThreadSettingsMenu>} storageKey={storageKey} inputDraft={activeInput} onInputChange={setInputDraft} inputCatalog={inputCatalog} inputCatalogLoading={inputCatalogLoading} onRefreshInputCatalog={onRefreshInputCatalog} inputControlsDisabled={inputControlsDisabled} onBeforeInputChange={onBeforeInputChange} onBeforeSend={onBeforeSend} />
           })()}
         </div>}
       </ThreadPrimitive.Root>
