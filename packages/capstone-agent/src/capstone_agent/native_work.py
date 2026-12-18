@@ -499,7 +499,11 @@ class NativeWork:
         if route["action"] == "model":
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected[1] if selected and selected[0] == self.predecessor else None
-            claim = self.work.claim(capacity=self.capacity, historical=previous)
+            options = None
+            if (self.config.get("thinInitialContext") and self.gateway_names
+                    and self.config["dataGateway"].get("onDemandTools")):
+                options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
+            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])

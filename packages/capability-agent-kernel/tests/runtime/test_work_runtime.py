@@ -46,6 +46,24 @@ def observe(w, call, status="ok", summary="found"):
     return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
 
 
+def test_navigation_is_frozen_in_the_decision_identity_but_carries_no_grant(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+
+    work = start(tmp_path)
+    published = {"groups": [{"names": ["unselected"]}]}
+    claim = work.claim(capabilities=published)
+    published["groups"].clear()
+    packet = claim["view"]
+    assert packet["capabilities"]["groups"] and "unselected" not in packet["grants"]
+    assert digest(packet) == claim["digest"] == work.journal.load(replay=True)["claim"]["digest"]
+    assert digest({k: v for k, v in packet.items() if k != "capabilities"}) != claim["digest"]
+    with pytest.raises(InvalidPlan):
+        work.decide(claim["request"], {"changes": [read("offer", tool="unselected")]})
+    assert not work.journal.load()["nodes"] and not packet["eligible_refs"]
+    work.decide(claim["request"], {"answer": {"text": "No read is required."}})
+    assert not work.journal.load()["result"]["references"]
+
+
 def test_one_decision_many_reads_cold_reopen_and_host_delivery(tmp_path):
     w = start(tmp_path)
     items = [read(f"item{i}", depends=[f"item{i - 1}"] if i else []) for i in range(40)]

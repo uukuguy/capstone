@@ -733,6 +733,64 @@ def test_planned_reads_cannot_assume_old_versions_or_unverified_findings(tmp_pat
     assert list(state["nodes"]) == ["a"]
 
 
+def test_decision_options_are_publication_data_only_and_never_authorize_a_read():
+    from capstone_agent.data_gateway_relay import work_capability_options
+
+    def tool(owner, purpose):
+        return {"description": purpose, "progressive": {"provider_id": owner, "toolset_id": "records"},
+                "inputSchema": {"private_schema_field": "hidden"}, "usage": {"unpublished": "hidden"}}
+    tools = {"b": tool("second", "List available records. Check releases first."),
+             "a": tool("first", "按业务对象读取记录。必须先核对版本。"),
+             "z": tool("withheld", "Outside the task.")}
+    catalog = {"tools": tools, "revision": "snapshot-10", "providers": [
+        {"id": "first", "preference": ["current"], "fallback": [{"order": 1, "tools": ["a"]}],
+         "self_description": {"runtime_rules": {"scope": "Use the approved period only."}}},
+        {"id": "withheld", "self_description": {"runtime_rules": {"scope": "hidden"}}}]}
+    view = work_capability_options(catalog, {"a", "b"})
+    assert view and view["revision"] == "snapshot-10"
+    assert view["providers"] == [catalog["providers"][0]]
+    assert view["groups"] == [
+        {"provider": "first", "toolset": "records", "purposes": {"a": "按业务对象读取记录。"}},
+        {"provider": "second", "toolset": "records", "purposes": {"b": "List available records."}}]
+    assert "hidden" not in str(view) and "withheld" not in str(view)
+    assert "private_schema_field" not in str(view) and "unpublished" not in str(view)
+    assert not work_capability_options(catalog, set())
+    assert work_capability_options({**catalog, "tools": dict(reversed(tools.items()))}, {"a", "b"}) == view
+    assert "必须先核对版本" in tools["a"]["description"]
+
+
+def test_decision_options_fold_by_whole_index_without_cherry_picking_or_guessing_scope():
+    from capstone_agent.data_gateway_relay import work_capability_options
+    tools = {f"item{i}": {"description": "业务" * 75 + "。", "progressive": {"provider_id": "catalog"}}
+             for i in range(500)}
+    catalog = {"tools": tools, "revision": "v1", "providers": [{"id": "catalog"}]}
+    compact = work_capability_options(catalog, set(tools))
+    assert compact and compact["groups"] == [{"provider": "catalog", "names": sorted(tools)}]
+    assert len(json.dumps(compact, ensure_ascii=False).encode()) <= 24576
+    catalog["providers"][0]["self_description"] = {"runtime_rules": {"contract": "X" * 30000}}
+    compact = work_capability_options(catalog, set(tools))
+    assert compact and compact["rules_omitted"] and "providers" not in compact
+    assert "X" not in str(compact) and "item499" in str(compact)
+    huge = {f"item{i}": {"description": "record"} for i in range(3000)}
+    last = work_capability_options({"tools": huge, "revision": "v2"}, set(huge))
+    assert last == {"revision": "v2", "count": 3000, "index_omitted": True}
+
+
+def test_revoked_publication_cannot_supply_navigation_to_a_later_decision(tmp_path):
+    cfg = config()
+    gateway = gateway_config(cfg, None)
+    cfg["thinInitialContext"] = True
+    cfg["dataGateway"]["onDemandTools"] = True
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port
+    initial = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]
+    assert initial["view"]["capabilities"]["count"] == 1
+    port.work.reject(initial["request"], "Review available paths")
+    gateway.revoke(REQUEST.task_id)
+    later = port.exchange({"type": "work_request", "operation": "next", "seq": 2, "payload": {}})["result"]
+    assert "capabilities" not in later["view"] and READ not in later["view"]["grants"]
+
+
 def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
     calls, resolved = [], []
 
@@ -745,6 +803,9 @@ def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
     catalog = cfg["dataGateway"]["catalog"]
     exact = catalog["tools"][READ]
     exact.update(name="lookup", progressive={"tool_key": "entry", "tool_contract_revision": "r1"})
+    exact["progressive"]["provider_id"] = "lookup-owner"
+    catalog["providers"] = [{"id": "lookup-owner", "self_description": {
+        "runtime_rules": {"scope": "Look up issued records only."}}}]
     catalog["tools"][READ] = {k: v for k, v in exact.items() if k not in {"inputSchema", "outputSchema"}}
     catalog["progressive"] = {"revision": "r1"}
     cfg["dataGateway"]["onDemandTools"] = True
@@ -763,6 +824,11 @@ def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
     menus = [next(row["function"]["description"] for row in req["tools"]
                   if row["function"]["name"] == "agent_work") for req in requests]
     assert READ not in menus[0] and READ in menus[1]
+    for req in requests:
+        assert sum("Look up issued records only." in str(m["content"]) for m in req["messages"]) == 1
+        visible = [str(m["content"]) for m in req["messages"] if "work_capabilities" in str(m["content"])]
+        assert len(visible) == 1 and READ in visible[0] and "Retrieve a public identifier." in visible[0]
+        assert "loopback-only" not in visible[0]
     assert READ not in work_view(requests[0])["grants"] and READ in work_view(requests[1])["grants"]
     assert resolved == [[READ]] and calls == [(READ, "choice")]
     assert state["nodes"]["a"]["status"] == "ok"
