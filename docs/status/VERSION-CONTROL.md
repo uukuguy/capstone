@@ -1,3 +1,5 @@
+2026-12-18 [独立工作状态实验](../reviews/2026-12-18-state-loop.md)完成。研究目录包含事件恢复与四组对照，未接入默认运行时。local-dev 仍为 254278dc6。
+
 2026-12-18 shared-agent 完成[依赖执行回放](../reviews/2026-12-18-decision-replay.md)。受控测试与正式产品分开记录。local-dev 继续运行 254278dc6。
 
 2026-12-18 PR #747 已将 `dev` 和 `local-dev` 恢复到上下文试验前的行为。非文档树与 6c9ad31e2 一致。[研究复盘](../reviews/2026-12-18-agent-execution-research.md)与[设计提案](../superpowers/specs/2026-12-18-decision-execution.md)仅供评估。
@@ -2361,6 +2363,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 749 | 只读链回放 | test/decision-replay | dev | MERGED | `6dfaf6cf9`，仅测试和研究，远端验证失败。 |
 | 748 | 自主执行调研与提案 | docs/decision-execution | dev | MERGED | `296e75d8a`，未改运行时。 |
 | 747 | 撤回上下文试验 | revert/agent-turns | dev | MERGED | `254278dc6`，非文档树一致，远端类型检查仍失败。 |
 | 746 | 记录主会话复测 | docs/turns-validation | dev | MERGED | `6c7dbe7d3`，未达到目标。 |
@@ -2780,7 +2783,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
-| test/decision-replay | shared-agent → dev | `104fe1942` 脱敏只读回放与受控模型对照。 | 仅测试及研究，合入后关闭。 | shared-agent |
+| experiment/state-loop | shared-agent → dev | `689ee14fe` 独立循环，四组实验与 16 项测试。 | 研究交付后关闭。长任务另行评估。 | shared-agent |
+| test/decision-replay | shared-agent → dev | `104fe1942` 脱敏只读回放与受控模型对照。 | PR #749 已合入，分支已关闭。 | shared-agent |
 | docs/decision-execution | shared-agent → dev | PR #748 已合入，来源 a6610c372。 | 已关闭。 | shared-agent |
 | revert/agent-turns | shared-agent → dev | PR #747 已合入，来源 de339ad70。 | 已关闭。本机已重建。 | shared-agent |
 | fix/preserve-discovery | shared-agent → dev | PR #745 已合入，来源 b47f3cced 与合入树一致。 | 已关闭。保留性能差距。 | shared-agent |

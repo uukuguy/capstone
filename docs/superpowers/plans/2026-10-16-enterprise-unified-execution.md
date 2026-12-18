@@ -5,7 +5,8 @@
 - PR #747 已撤回 #741–#745 的实现。dev 和 local-dev 已恢复试验前行为，非文档树与 6c9ad31e2 相同。保留[复测记录](../../reviews/2026-12-18-gateway-observations.md)。
 
 - PR #748 已交付[研究复盘](../../reviews/2026-12-18-agent-execution-research.md)与[提案](../specs/2026-12-18-decision-execution.md)。
-- `test/decision-replay` → dev。shared-agent 负责只读链等价性、回执保留和停止条件。现有组合器可以表达依赖，[受控实验](../../reviews/2026-12-18-decision-replay.md)中可选组合未获采用，交付选择减少一次请求。保留线上行为。下一步审查契约能否证明模型已选择执行及扫描边界，暂缓上下文试验。
+- PR #749 的[受控实验](../../reviews/2026-12-18-decision-replay.md)已结束。业务接口小样不能证明推理循环的变化。
+- `experiment/state-loop` → dev。shared-agent 仅交付独立研究原型、回放与设计。验证无历史恢复、目标更正、证据分歧和按事件调度。停止条件为四组受控数据齐备并记录限制。正式运行时不变。后续以跨修订长任务复验为恢复条件，暂不替换默认入口。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
