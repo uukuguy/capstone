@@ -16,6 +16,7 @@ from capability_agent.runtime.work_journal import WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits
 
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
+from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
@@ -68,6 +69,49 @@ def _sample(value, size):
     return raw if len(raw) <= size else raw[:size] + "…"
 
 
+def _pointer(key):
+    return "/" + key.replace("~", "~0").replace("/", "~1")
+
+
+def _locators(source):
+    """Index original arrays, not preview lengths, estimates or source-wide totals."""
+    base = "/data" if "data" in source else ""
+    data = source.get("data", source)
+    arrays, fields, page = {}, {}, {}
+    partial = False
+    parents = [(base, data)] + ([("", source)] if base else [])
+    for prefix, obj in parents:
+        if isinstance(obj, list):
+            arrays[prefix] = len(obj)
+        if not isinstance(obj, dict):
+            continue
+        keys = []
+        for i, (key, value) in enumerate(obj.items()):
+            if i >= 64:
+                partial = True
+                break
+            if not 0 < len(key) <= 96 or not key.isprintable():
+                partial = True
+                continue
+            if len(keys) < 24:
+                keys.append(key)
+            else:
+                partial = True
+            if isinstance(value, list):
+                arrays[prefix + _pointer(key)] = len(value)
+            if (prefix == base and (key in ("complete", "has_more") and type(value) is bool
+                    or key == "next_offset" and (value is None or type(value) is int and 0 <= value < 2**53))):
+                page[key] = value
+        fields[prefix] = keys
+    # Only recognize presentation wrappers when no identically named field
+    # exists at the actual root. Never guess business names or missing fields.
+    prefixes = [p for p in ("/summary/result", "/result", "/structuredContent")
+                if p.split("/")[1] not in source]
+    return {**({"returned_items": arrays} if arrays else {}),
+            **({"fields_at": fields} if fields else {}), **({"page": page} if page else {}),
+            "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
+
+
 def _gateway_view(source, arguments, call_id, preview):
     """Preserve the task-issued read path, independent of the transport envelope."""
     body, hints = source, {}
@@ -88,19 +132,23 @@ def _gateway_view(source, arguments, call_id, preview):
         except (ValueError, TypeError, AttributeError):
             pass  # A missing preview cannot overwrite the verified observation.
     data = source.get("data", source)
-    outline = {"observation_ref": call_id, "query_excerpt": _sample(arguments, 200),
+    outline = {"observation_ref": call_id, "query_excerpt": _sample(work_query_label(arguments), 320),
                "result_excerpt": _sample(data, 260)}
     if source.get("gaps"):
         outline["gaps_excerpt"] = _sample(source["gaps"], 220)
-    if isinstance(data, dict):
-        outline["data_keys"] = [k[:36] for k in list(data)[:8]]
-    if len(_compact(outline).encode()) > 4096:
-        outline.pop("data_keys", None)
+    outline.update(_locators(source))
+    # Reserve space for the issued continuation and replay identity.
+    for field in ("fields_at", "result_excerpt", "query_excerpt", "returned_items", "gaps_excerpt"):
+        if len(_compact(outline).encode()) <= 3456:
+            break
+        outline.pop(field, None)
+        outline["index_partial"] = True
     document = {"result": body, "observation_ref": call_id}
     if hints:
         document["navigation"] = hints
     if len(_compact(document)) > 32768:
-        document = {"truncated": True, **outline, "notice": "Read omitted fields from the saved observation."}
+        document = {"truncated": True, **{k: v for k, v in outline.items() if k != "view_prefixes"},
+                    "notice": "Read omitted fields from the saved observation."}
     return _compact(document), outline
 
 
@@ -234,6 +282,7 @@ class NativeWork:
         self.diagnostics = set()
         self.basis = {}
         self.continuations = {}
+        self.executions = {}
         self.through = 0
         if self.gateway_names and INSPECT in self.allowed:
             self.publication[INSPECT] = INSPECT_VERSION
@@ -350,6 +399,7 @@ class NativeWork:
             self.diagnostics = set(packet["diagnostic_refs"])
             self.basis = packet["findings"]
             self.continuations = packet["decision_need"]["can_advance"]
+            self.executions = packet["decision_need"].get("can_execute", {})
             self.claim = claim["request"]
             return {"action": "model", **claim}
         if route["action"] == "wait" and self.claim:
@@ -406,6 +456,20 @@ class NativeWork:
             item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links)
             if item not in self.basis.values():
                 edits.append(dict(id=f"f{prefix}_{i}", kind="finding", version=0, **item))
+        execute = proposal.pop("execute", [])
+        require(isinstance(execute, list) and len(execute) <= 16, "Invalid execution choices")
+        for i, choice in enumerate(execute):
+            require(isinstance(choice, dict) and not choice.keys() - {"node", "tool"},
+                    "Select a source and its offered execution tool only")
+            key = choice.get("node")
+            require(isinstance(key, str) and key in self.executions, "Select a current can_execute node")
+            options = self.executions[key]
+            target = choice.get("tool", options[0] if len(options) == 1 else None)
+            require(isinstance(target, str) and target in options, "Select one offered execution tool")
+            require(not any(item.get("id") == key or
+                            (item.get("from_request") == key and item.get("tool") == target) for item in edits),
+                    "Select the unchanged source only once per execution tool")
+            edits.append(dict(id=f"x{prefix}_{i}", version=0, tool=target, from_request=key))
         advance = proposal.pop("advance", [])
         require(isinstance(advance, list) and len(advance) <= 16
                 and all(isinstance(k, str) and k in self.continuations for k in advance)
@@ -433,10 +497,7 @@ class NativeWork:
                 args["pointer"] = args.pop("pointers")[0]
             if "pointers" not in args:
                 args.setdefault("pointer", "")
-                path = args["pointer"]
-                if isinstance(path, str) and (path == "/structuredContent" or path.startswith("/structuredContent/")):
-                    args["pointer"] = path.removeprefix("/structuredContent")
-                if args.keys() & {"offset", "limit", "fields"}:
+                if args.keys() & {"offset", "limit"}:
                     args.setdefault("offset", 0)
                     args.setdefault("limit", 20)
             args["observation_ref"] = source.get("outline", {}).get("observation_ref")
@@ -472,7 +533,7 @@ class NativeWork:
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
                                                                       "decision", "basis", "findings", "inspect", "advance",
-                                                                      "recheck"}
+                                                                      "execute", "recheck"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()
@@ -485,7 +546,7 @@ class NativeWork:
                 for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
         records = self._record(payload, proposal)
         proposal = dict(proposal)
-        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect", "advance"}:
+        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
@@ -629,8 +690,11 @@ class NativeWork:
                                 or selected.get("missing_pointers")):
                             status = "partial"
                         if address and isinstance(selected, dict) and "value" in selected:
+                            actual = (result.get("details") or {}).get("work_selector")
+                            if not isinstance(actual, str) or len(actual) != 64 or not all(c in "0123456789abcdef" for c in actual):
+                                actual = address["selector"]
                             region = dict(source=address["source"], ref=address["ref"],
-                                          digest=digest([address["selector"], selected]))
+                                          digest=digest([actual, selected]))
                 outline["result_excerpt"] = summary[:240]
         admitted = self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields,
                                      outline=outline, member=member, region=region)

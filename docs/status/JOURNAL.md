@@ -2761,3 +2761,5 @@ check passed. No CI, integration or remote deployment performed.
 - 7d3dd0aa5 merged through #767 as ee99e2b95. A checked intent can reach the thread without extra requests.
 - CI passed for #766 and #767. Reader history passed 28 database checks and 324 App checks.
 - Alignment passed 617 Python and 44 Node checks. 43 skipped. Chrome replay passed at 1440 and 390 pixels.
+- fbb52727f merged through #768 as f61fc4d6e. Reader progress stays with the answer across corrections and replay.
+- CI passed for #768. Verified 63 Kernel, 215 Node and 182 application cases for issued fields and execution choices.

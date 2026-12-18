@@ -761,3 +761,37 @@ def test_admission_never_merges_a_region_without_the_issued_source(tmp_path):
         w.observe(window["request"], status="ok", summary="value", ref="page",
                   region=dict(source="root", ref="not-the-source", digest="selection"))
     assert w.journal.load()["nodes"]["window"]["status"] == "running"
+
+
+def test_live_options_cannot_replace_a_fresh_transfer_check(tmp_path):
+    valid = {"q": "checked inputs"}
+    target = replace(GRANTS["count"], transfers={"lookup": lambda ref: dict(valid)})
+    access = replace(ACCESS, grants={**GRANTS, "count": target})
+    w = start(tmp_path, access=access)
+    select(w, read("first"), read("missing"))
+    for call in w.dispatch(2):
+        observe(w, call, status="gap" if call["id"] == "missing" else "ok")
+    cold = open_work(tmp_path, access)
+    claim = cold.claim()
+    need = claim["view"]["decision_need"]
+    assert need["can_execute"] == {"first": ["count"]}
+    assert "checked inputs" not in str(claim["view"])
+    assert cold.snapshot()["read_count"] == 2
+    valid.clear()
+    cold.decide(claim["request"], {"changes": [
+        dict(id="run", tool="count", version=0, from_request="first"), read("independent")]})
+    other, = cold.dispatch(2)
+    assert other["id"] == "independent"
+    observe(cold, other)
+    view = cold.claim()["view"]
+    assert view["limits"]["run"]["status"] == "blocked"
+    assert "can_execute" not in view["decision_need"]
+    assert cold.journal.load(replay=True) == cold.journal.load()
+
+
+def test_execution_choices_respect_read_budget(tmp_path):
+    target = replace(GRANTS["count"], transfers={"lookup": lambda ref: {"q": "ok"}})
+    w = start(tmp_path, access=replace(ACCESS, grants={**GRANTS, "count": target}), max_reads=1)
+    select(w, read("preview"))
+    observe(w, w.dispatch()[0])
+    assert "can_execute" not in w.claim()["view"]["decision_need"]
