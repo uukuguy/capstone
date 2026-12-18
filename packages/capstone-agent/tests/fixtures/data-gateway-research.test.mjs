@@ -1,4 +1,31 @@
 import test,{after} from 'node:test';
+import {projectGatewayTurn} from '../../src/capstone_agent/resources/general-sdk.mjs';
+import {gatewayDigest} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
+import {createGatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
+
+test('only the latest ledger-backed gap reduces tools and leaves recovery intact',()=>{
+ const ledger=createGatewayUseLedger();
+ const tools=['agent_tool_load','agent_observation_read','data_gateway_read'].map(name=>({name}));
+ const msg={toolName:'data_gateway_read',role:'toolResult',toolCallId:'one',
+   content:[{type:'text',text:'partition_gap_ref'.repeat(500)}]};
+ const user={role:'user',content:'keep scope'};
+ const context={systemPrompt:'policy',messages:[user,msg],tools};
+ assert.deepEqual(projectGatewayTurn(context,ledger),context);
+ const decision={partition_gap_ref:'one',gap_pointers:['/gaps']};
+ const digest=gatewayDigest({status:'partial',data:{scan_complete:false},
+   gaps:[{reason:'missing_annual_partition'}]},'one',decision);
+ ledger.record(msg.toolName,'one',{ok:true,digest,decision});
+ const view=projectGatewayTurn(context,ledger);
+ assert.equal(view.tools.length,2);
+ assert.equal(view.messages[0],user);
+ assert.equal(JSON.parse(view.messages[1].content[0].text).scan_complete,false);
+ assert.equal(context.tools.length,3);
+ assert.equal(msg.content[0].text.length,8500);
+ for(const last of [user,{...msg,isError:true},{...msg,toolName:'other'}])
+   assert.equal(projectGatewayTurn({...context,messages:[user,msg,{role:'assistant'},last]},ledger).tools.length,3);
+ assert.equal(gatewayDigest({status:'failed',data:{metrics:[]}},'x',{}),undefined);
+ assert.equal(gatewayDigest({status:'ok',data:{metrics:[{query_options:['x'.repeat(6500)]}]}},'x',{}),undefined);
+});
 import assert from 'node:assert/strict';
 import {createDataGatewayTools,validateGatewayBatch} from '../../src/capstone_agent/resources/general-data-gateway.mjs';
 import {applicationToolOptions} from '../../src/capstone_agent/resources/general-sdk.mjs';

@@ -1,6 +1,6 @@
 // The host supplies this task-bound relay and catalog. Upstream credentials
 // and endpoint selectors are never tool parameters or native task inputs.
-import {boundToolResult,readHistoricalObservation,savedToolObservation} from './tool-result-context.mjs';
+import {boundToolResult,readHistoricalObservation,savedToolObservation,resolutionPreview} from './tool-result-context.mjs';
 import {createHash} from 'node:crypto';
 import {gatewayUseLedger,gatewayToolDescription} from './gateway-tool-use.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -273,6 +273,31 @@ function repeatedPartition(gateway,name,args){
     }))?.evidence;
 }
 
+// A compact index into a saved receipt. Never infer a binding from a declaration,
+// a sample, or an empty array. Keep exact options for dependent calls.
+export function gatewayDigest(source,ref,decision){
+  const data=source?.data;
+  if(!data||!['ok','partial','unavailable'].includes(source.status))return;
+  const declarations=resolutionPreview(source,ref)?.detail;
+  const rows=Array.isArray(data.metrics)?data.metrics:undefined;
+  if(!declarations&&!rows&&!decision.partition_gap_ref)return;
+  const metrics=rows?.slice(0,12).map(row=>({
+    measurement_id:row?.measurement_id,name:row?.name,unit:row?.unit,
+    query_options:row?.query_options
+  }));
+  const summary={observation_ref:ref,preview_truncated:true,status:source.status,
+    source_instance:source.provenance?.source_instance,source_revision:data.source_revision??source.provenance?.source_revision,
+    metadata_snapshot:source.provenance?.metadata_snapshot,declarations,
+    object:data.object&&{name:data.object.name,object_ref:data.object.object_ref},
+    metrics,total_metrics:rows?.length,metrics_pointer:rows?'/data/metrics':undefined,
+    partition_summary:data.partition_summary,scan_complete:data.scan_complete,
+    next_cursor:data.next_cursor,has_more:data.has_more,pagination:data.pagination,
+    limitations:data.limitations,gaps:source.gaps,child_gaps:decision.gap_pointers?.filter(p=>p!=='/gaps')
+      .map(pointer=>({pointer,gaps:data[pointer.split('/')[2]]?.result?.gaps})),
+    scope:'Selected fields only. Read omitted data by observation_ref. Options do not prove values.'};
+  if(Buffer.byteLength(JSON.stringify(summary))<=6000)return summary;
+}
+
 function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
@@ -392,7 +417,8 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
       const decision=saved&&value.is_error!==true?decisionContext(config,name,args,source,callId):{};
-      const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
+      const observation=saved&&{...saved,receipt,digest:gatewayDigest(source,callId,decision),
+        ...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};
       ledger.record(name,callId,observation);

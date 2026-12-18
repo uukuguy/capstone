@@ -1,4 +1,20 @@
 import test from 'node:test';
+import {createGatewayUseLedger} from '../../src/capstone_agent/resources/gateway-tool-use.mjs';
+
+test('direct summaries use host leaf order and preserve saved results',()=>fixture(async cwd=>{
+ const ledger=createGatewayUseLedger();
+ const t=tool(cwd,async(name,{n},{callId})=>{
+   await delay(5-n);
+   ledger.record(name,callId,{ok:true,digest:{n},decision:n===1?{partition_gap_ref:callId}:{}});
+   return native(n);
+ },{useLedger:ledger});
+ const result=body(await t.execute('ordered',{calls:calls.slice(0,2)}));
+ const record=ledger.resolve('ordered');
+ assert.deepEqual(record.digest.result.map(r=>r.summary.n),[0,1]);
+ assert.equal(record.hasPartitionGap,true);
+ assert.equal(result.result[0].data.n,0);
+ assert.ok(record.reference.sha256);
+}));
 import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
