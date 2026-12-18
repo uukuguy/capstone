@@ -120,11 +120,6 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
   const programIdentitiesForCatalog=createToolIdentityResolver(catalog.tools,selectedProgramNames);
   const selectedProgramSet=new Set(selectedProgramNames);
   function resolveProgramTools(names){
-    // Local helpers are not gateway grants. Respect an actual published
-    // identity with the same spelling, including excluded publications.
-    if(Array.isArray(names)&&!admittedSet.has('agent_observation_read')&&
-        !admittedNames.some(key=>catalog.tools[key]?.name==='agent_observation_read'))
-      names=names.filter(name=>name!=='agent_observation_read');
     try{
       return programIdentitiesForCatalog.resolveMany(names);
     }catch(error){
@@ -135,7 +130,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
       throw error;
     }
   }
-  let programToolDescription='Select gateway tools only. Omit for local tools.read/inspect helpers (zero gateway grants). Structured calls select their own tools.';
+  let programToolDescription='Select admitted gateway tools for program mode. Structured calls select their own tools.';
   if(programAdmittedNames!==admittedNames){
     programToolDescription+=selectedProgramNames.length
       ?' Configured program tools'+(selectedProgramNames.length>8?' (first 8)':'')+': '+selectedProgramNames.slice(0,8).join(', ')+'.'
@@ -548,11 +543,11 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
           required:['name','pointer','type']}]}}},
         oneOf:[{required:['ref']},{required:['historical_call_id']}],
         required:['name','tool','actions_pointer','rows_pointer','next_pointer','columns','key','expected_rows','max_pages']},
-      program:{type:'string',description:'JavaScript async function body (await/return, no import). Use tools.batch(...) or Promise.all for independent calls. Return compact summaries.'},
+      program:{type:'string',description:'Async JS body (await/return, no import). Use tools.batch(...) or Promise.all for independent calls; return compact summaries, never raw arrays.'},
       tools:{type:'array',items:{type:'string'},description:programToolDescription},purpose:{type:'string'},concurrency:{type:'integer',minimum:1,maximum:policy.concurrency},max_calls:{type:'integer',minimum:1,maximum:policy.max_calls},timeout_ms:{type:'integer',minimum:1,maximum:policy.max_program_ms}},
       oneOf:[
         {required:['calls'],not:{anyOf:[{required:['program']},{required:['tools']}]}},
-        {required:['program'],not:{required:['calls']}},
+        {required:['program','tools'],not:{required:['calls']}},
         {required:['paged_table'],not:{anyOf:[{required:['calls']},{required:['program']},{required:['tools']}]}},
         ...(templateEnabled?[{required:['partitioned_pages'],
           not:{anyOf:['calls','program','tools','paged_table','conditional_coverage','paired_rollup'].map(key=>({required:[key]}))}},
@@ -608,7 +603,6 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         }
       }
       const completedCalls=[];
-      const leafDigests=new Map();
       let completedLeafCalls=0;
       const batches=new Map();
       const batchPlans=[];
@@ -618,12 +612,6 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         const saved=savedToolObservation(bounded);
         if(saved){
           const observation={...saved,ok:result.isError!==true,observedAt:Date.now(),receipt:result.details??{}};
-          observation.hasPartitionGap=completedCalls.some(c=>c.decision?.partition_gap_ref);
-          if(observation.ok&&Array.isArray(input.calls)&&input.calls.length<=12&&
-              input.calls.every((_,i)=>leafDigests.has(i))){
-            observation.digest={preview_truncated:true,observation_ref:callId,
-              result:input.calls.map(({id},index)=>({id,index,...leafDigests.get(index)}))};
-          }
           useLedger?.record('agent_tools_execute',callId,observation);
           if(scope?.task_id)useLedger?.record('agent_tools_execute','native-observation:'+scope.task_id+':'+createHash('sha256').update(callId).digest('hex'),observation);
         }
@@ -652,7 +640,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
         }else if(typeof input.program!=='string'||input.program.length>policy.code_chars)throw Error('Program code budget exceeded');
         const programTools=execution===templateExecution
           ?()=>templateIdentities.resolveMany(input.tools)
-          :()=>resolveProgramTools(input.tools===undefined?[]:input.tools);
+          :()=>resolveProgramTools(input.tools);
         const selected=[...new Set(direct?identities.resolveMany(input.calls.map(c=>c.tool)):programTools())];
         if(resolveContracts)await resolveContracts(selected,{signal});
         const limit=input.max_calls??policy.max_calls,concurrency=input.concurrency??policy.concurrency;
@@ -795,10 +783,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                     rejectedRequests.set(failureKey,{ref,gaps:structuredClone(gaps)});
                   completedCalls.push({ref,tool:message.name,ok,...(message.index!==undefined?{index:message.index}:{}),queued_at:new Date(queuedAt).toISOString(),started_at:new Date(startedAt).toISOString(),ended_at:new Date().toISOString(),...(upstreamReuse?{reused:true,original_observation_ref:native.details.reused_from}:{}),...(reason?{refresh_reason:reason}:{})});
                   // Forward host guidance even when a program returns only a scalar.
-                  const savedLeaf=useLedger?.resolve?.(nestedId);
-                  const decision=savedLeaf?.decision;
-                  if(direct&&ok&&savedLeaf?.digest)leafDigests.set(message.index,
-                    {tool:message.name,summary:savedLeaf.digest,decision});
+                  const decision=useLedger?.resolve?.(nestedId)?.decision;
                   if(decision)completedCalls.at(-1).decision={...decision,observation_ref:nestedId};
                   value={...(observed&&typeof observed==='object'?observed:{}),tool:message.name,ref,ok,value:observed,
                     historicalCallId:native.details?.kind==='external_gateway_observation'?native.details.tool_call_id:undefined,

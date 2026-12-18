@@ -407,55 +407,6 @@ export function createApplicationToolDiscovery(config) {
     contractHashes:{...gateway?.catalog.tool_hashes,...domain?.catalog.tool_hashes},admittedNames,cwd:config.toolResultCwd,useLedger:gatewayUseLedger(config)});
 }
 
-export function projectMainToolView(context,config){
-  const view=config.thinToolView?config.thinToolView.project(context):context;
-  // The ordinary adaptive loop also uses the enterprise graph schema.
-  // Thin context is selected by the host for that loop, never by graph ID.
-  return config.thinInitialContext===true&&config.dataGateway&&config.researchRuntime?.deepResearch!==true
-    ?projectGatewayTurn(view,gatewayUseLedger(config)):view;
-}
-
-export function projectGatewayTurn(context,ledger){
-  const tools=context.tools??[];
-  if(!tools.some(t=>t.name==='agent_observation_read')||!Array.isArray(context.messages))return context;
-  if(!tools.some(t=>t.name==='agent_tool_load'))return context;
-  // Changing old receipts during discovery invalidates cached prefixes and
-  // can remove the very fields needed for the next dependent operation.
-  let start=context.messages.length;
-  while(start>0&&context.messages[start-1].role==='toolResult')start--;
-  const confirmed=context.messages.slice(start).some(msg=>{
-    if(msg.isError||!ledger.has(msg.toolName,msg.toolCallId))return false;
-    const record=ledger.resolve(msg.toolCallId);
-    return record?.ok&&(record.hasPartitionGap||record.decision?.partition_gap_ref);
-  });
-  if(!confirmed)return context;
-  const messages=context.messages.slice();
-  for(let i=messages.length-1;i>=0;i--){
-    const msg=messages[i];
-    if(msg.role!=='toolResult')continue;
-    if(msg.isError||msg.content?.[0]?.type!=='text'||!ledger.has(msg.toolName,msg.toolCallId))continue;
-    const record=ledger.resolve(msg.toolCallId);
-    if(!record?.ok)continue;
-    let digest=record.digest;
-    if(!digest&&!record.keepPreview&&record.reference?.call_id===msg.toolCallId&&record.reference.tool===msg.toolName&&
-        i<start&&msg.content[0].text.length>1600){
-      digest={observation_ref:msg.toolCallId,history_preview_compacted:true,
-        excerpt:msg.content[0].text.slice(0,480),
-        instruction:'Incomplete excerpt. Use agent_observation_read on this saved result for exact fields. Omitted data is not missing.'};
-    }
-    if(!digest)continue;
-    const text=JSON.stringify(digest);
-    if(Buffer.byteLength(text)>=Buffer.byteLength(msg.content[0].text))continue;
-    messages[i]={...msg,content:[{type:'text',text},...msg.content.slice(1)]};
-  }
-  // Only the next dispatch gets the smaller menu. Any read or load restores
-  // normal discovery. Never end a turn or discard the original SDK history.
-  const keep=new Set(['agent_tool_load','agent_tool_search','agent_observation_read','agent_runtime_tools']);
-  return {...context,messages,
-    tools:tools.filter(t=>keep.has(t.name)),
-    systemPrompt:context.systemPrompt+'\nA source reported a scoped partition gap. If the requested calculation is blocked and necessary checks are complete, answer now in a short paragraph or up to three brief bullets: unavailable outputs, verified blockers, next step. Omit internal identifiers, logs and derivations unless requested. Otherwise read saved fields or load tools for unresolved inputs or independent work. The normal menu returns after this step.'};
-}
-
 export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction, historyBatchBytes=24576) {
   const {inline}=historyInlineSelection(history,instruction);
   const grants=new Set(admitted), stable=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
@@ -1989,7 +1940,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin?(context=>{
       const projected=guideProjection?.project(context)??context;
-      return projectMainToolView(projected,config);
+      return config.thinToolView?config.thinToolView.project(projected):projected;
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");

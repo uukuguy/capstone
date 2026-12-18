@@ -2692,3 +2692,4 @@ check passed. No CI, integration or remote deployment performed.
 - 14:41 Local rebuild 5a9daef59 ready. Doctor, links and 1440/1280/390 graph passed. #745 repeated 143 existing type errors.
 - 14:44 First bounded verification completed in 90.93s. Gap view reduced input to 26659. Subsequent reads restored full history.
 - 14:46 Second attempt cancelled. Third finished without explicit partition evidence. Performance acceptance failed. Stopped further model trials.
+- 14:55 User requested rollback. Non-doc tree matches 6c9ad31e2. Node 123/124 passed. Baseline wording mismatch at structured-tool-batches.test.mjs:119.

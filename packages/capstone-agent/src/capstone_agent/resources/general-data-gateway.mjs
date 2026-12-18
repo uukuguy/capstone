@@ -1,6 +1,6 @@
 // The host supplies this task-bound relay and catalog. Upstream credentials
 // and endpoint selectors are never tool parameters or native task inputs.
-import {boundToolResult,readHistoricalObservation,savedToolObservation,resolutionPreview} from './tool-result-context.mjs';
+import {boundToolResult,readHistoricalObservation,savedToolObservation} from './tool-result-context.mjs';
 import {createHash} from 'node:crypto';
 import {gatewayUseLedger,gatewayToolDescription} from './gateway-tool-use.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -273,63 +273,12 @@ function repeatedPartition(gateway,name,args){
     }))?.evidence;
 }
 
-// A compact index into a saved receipt. Never infer a binding from a declaration,
-// a sample, or an empty array. Keep exact options for dependent calls.
-export function gatewayDigest(source,ref,decision){
-  const data=source?.data;
-  if(!data||!['ok','partial','unavailable'].includes(source.status))return;
-  const declarations=resolutionPreview(source,ref)?.detail;
-  if(declarations){
-    const entries=declarations.business_resolutions??[declarations.business_resolution];
-    if(entries.length!==declarations.total||entries.some(row=>!row?.metric))return;
-  }
-  const rows=Array.isArray(data.metrics)?data.metrics:undefined;
-  const tables=Array.isArray(data.tables)?data.tables:undefined;
-  if(rows?.some(r=>r?.measurement_id==null)||tables?.some(t=>typeof t?.table_ref!=='string'))return;
-  if(!declarations&&!rows&&!tables&&!decision.partition_gap_ref)return;
-  const metrics=rows?.slice(0,12).map(row=>({
-    measurement_id:row?.measurement_id,name:row?.name,unit:row?.unit,
-    query_options:row?.query_options
-  }));
-  const summary={observation_ref:ref,preview_truncated:true,status:source.status,
-    provenance:{source_instance:source.provenance?.source_instance,source_revision:source.provenance?.source_revision,
-      metadata_snapshot:source.provenance?.metadata_snapshot},
-    pointers:{metrics:rows?'/data/metrics':undefined,tables:tables?'/data/tables':undefined,
-      declarations:declarations?.pointer},total_metrics:rows?.length,returned_tables:tables?.length,
-    data:{source_revision:data.source_revision,
-    business_resolution:declarations?.business_resolution,business_resolutions:declarations?.business_resolutions,
-    object:data.object&&{name:data.object.name,object_ref:data.object.object_ref},
-    metrics,
-    tables:tables?.slice(0,24).map(t=>({table_ref:t?.table_ref,readable:t?.readable,
-      physical_registered:t?.physical_registered})),
-    total:data.total,next_offset:data.next_offset,metadata_search_complete:data.metadata_search_complete,
-    metadata_gaps:data.metadata_gaps,total_is_exact:data.total_is_exact,
-    partition_summary:data.partition_summary,scan_complete:data.scan_complete,
-    next_cursor:data.next_cursor,has_more:data.has_more,pagination:data.pagination,
-    limitations:data.limitations},gaps:source.gaps,child_gaps:decision.gap_pointers?.filter(p=>p!=='/gaps')
-      .map(pointer=>({pointer,gaps:data[pointer.split('/')[2]]?.result?.gaps})),
-    scope:'Selected fields only. Read omitted data by observation_ref. Options do not prove values.'};
-  if(rows?.length>12||rows&&Buffer.byteLength(JSON.stringify(summary))>6000){
-    // Show the array index, never just the first few options. The reader
-    // applies exact matching to the complete saved array before paging.
-    summary.data.metrics=rows.slice(0,80).map(r=>({measurement_id:r?.measurement_id,name:r?.name}));
-    summary.scope='Index only. Read exact options in one agent_observation_read using observation_ref, pointer=/data/metrics, match={field:"measurement_id",values:[...]}, fields=["measurement_id","query_options"]. Never infer absence from this index.';
-  }
-  if(Buffer.byteLength(JSON.stringify(summary))<=8000)return summary;
-}
-
 function decisionContext(config,name,args,source,ref){
   const gateway=config.dataGateway;
   const context={};
   const data=source?.data;
   if(data?.partition_summary||Array.isArray(data?.metrics)&&data.metrics.some(m=>m?.query_options?.length)){
-    const checks=Object.entries(gateway.catalog.tools).filter(([tool,schema])=>{
-      const props=schema.inputSchema?.properties;
-      return schema.annotations?.readOnlyHint===true&&props?.metric_ref&&props.start_year&&props.end_year&&
-        (!config.applicationPolicy?.allowed_tools||config.applicationPolicy.allowed_tools.includes(tool));
-    }).map(([tool])=>tool);
-    if(checks.length)context.annual_check_tools=checks.slice(0,4);
-    context.coverage_policy='Use exact query_options[].metric_ref. Check availability for the requested year once per shared mapping with an admitted annual check when available. A directory listing, empty result, incomplete scan or parameter error cannot establish a missing partition. Verify missing definitions separately. Check exact schemas before batching.';
+    context.coverage_policy='Use observed mapping IDs, object references and revisions. Check partition availability once per common mapping and year. Confirm a missing physical partition before stopping. Empty results, incomplete scans and parameter errors do not prove absence. Verify missing definitions separately. Check exact schemas before batching.';
   }
   if(data?.business_resolution||Array.isArray(data?.business_resolutions)){
     context.declaration_policy='Reuse selected declarations from this receipt for the same snapshot, object type and scope. State the basis. Read omitted items via observation_ref. Candidates are not selections. A partial declaration proves neither object binding nor values. Never borrow IDs from another source. If verification is still needed, use one exact batch action via agent_tools_execute tools.follow(observation_ref,pointer).';
@@ -443,9 +392,7 @@ export function createDataGatewayTools(config,{fetchImpl=globalThis.fetch,cwd=co
       let raw;try{raw=JSON.parse(value.result_json);}catch{}
       const source=raw?.structuredContent??raw;
       const decision=saved&&value.is_error!==true?decisionContext(config,name,args,source,callId):{};
-      const observation=saved&&{...saved,receipt,digest:gatewayDigest(source,callId,decision),
-        keepPreview:Boolean(decision.declaration_policy),
-        ...(Object.keys(decision).length?{decision}:{}),
+      const observation=saved&&{...saved,receipt,...(Object.keys(decision).length?{decision}:{}),
         observedAt:receipt.observed_at?Date.parse(receipt.observed_at):Date.now(),
         ok:value.is_error!==true&&!['error','failed','denied'].includes(source?.status)};
       ledger.record(name,callId,observation);

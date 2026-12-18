@@ -136,7 +136,7 @@ export function structureIndex(value){
 }
 
 // Project declarations only. A candidate list never establishes a selection.
-export function resolutionPreview(source,callId){
+function resolutionPreview(source,callId){
   const data=source?.data;
   const batch=Array.isArray(data?.business_resolutions);
   const key=batch?'business_resolutions':'business_resolution';
@@ -278,20 +278,16 @@ export function createObservationReadTool(cwd,historical=[],{useLedger,maxReadBy
         base_pointer:{anyOf:[{type:'string'},{type:'null'}]},
       },required:['path','sha256','size_bytes','tool','call_id','base_pointer'],additionalProperties:false},
       observation_ref:{type:'string',minLength:1,maxLength:256},
-      match:{type:'object',additionalProperties:false,required:['field','values'],
-        description:'Filter a saved array by exact field values before paging. A match only covers this saved array.',
-        properties:{field:{type:'string',minLength:1,maxLength:128},values:{type:'array',minItems:1,maxItems:32,
-          items:{anyOf:[{type:'string',maxLength:256},{type:'number'},{type:'boolean'}]}}}},
       historical_call_id:{type:'string',maxLength:128},
       pointers:{type:'array',minItems:1,maxItems:16,uniqueItems:true,items:{type:'string',maxLength:512}},
       fields:{type:'array',minItems:1,maxItems:16,uniqueItems:true,
         items:{type:'string',minLength:1,maxLength:128}},
       pointer:{type:'string',maxLength:512},offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:2000},
     },additionalProperties:false},
-    async execute(_callId,{reference,observation_ref,pointer='',offset,limit,fields,match,historical_call_id,pointers},signal){
+    async execute(_callId,{reference,observation_ref,pointer='',offset,limit,fields,historical_call_id,pointers},signal){
       signal?.throwIfAborted();
       let selection;
-      const paged=offset!==undefined||limit!==undefined||fields!==undefined||match!==undefined;
+      const paged=offset!==undefined||limit!==undefined||fields!==undefined;
       if(paged&&pointers?.length===1&&!pointer){pointer=pointers[0];pointers=undefined;}
       if(pointers?.length&&paged)return reply({code:'observation_not_pageable',
         message:'To page a result, select one field with pointer.'},true);
@@ -332,16 +328,6 @@ export function createObservationReadTool(cwd,historical=[],{useLedger,maxReadBy
           target=single.arr;
           resolvedPointer=(pointer==='/'?'':pointer)+'/'+single.key;
         }
-        const sourceTotal=target.length;
-        if(match!==undefined){
-          if(!Array.isArray(target)||typeof match?.field!=='string'||!match.field.length||match.field.length>128||
-            !Array.isArray(match.values)||!match.values.length||match.values.length>32||
-            !match.values.every(v=>typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256))
-            return reply({code:'invalid_observation_match',message:'Use one array and up to 32 exact scalar values.'},true);
-          const values=new Set(match.values);
-          target=target.filter(row=>row&&typeof row==='object'&&!Array.isArray(row)&&
-            Object.hasOwn(row,match.field)&&values.has(row[match.field]));
-        }
         const start=offset??0,requested=Math.min(limit??20,Math.max(0,target.length-start));
         const makePage=count=>{
           const end=Math.min(start+count,target.length);
@@ -353,7 +339,6 @@ export function createObservationReadTool(cwd,historical=[],{useLedger,maxReadBy
               .map(field=>[field,row[field]])));
           }
           return {page:{complete:end>=target.length,value:selected,total:target.length,
-            ...(match?{source_total:sourceTotal,scope:'matching rows in this saved array only'}:{}),
             ...(end<target.length?{next_offset:end}:{}),
             ...(resolvedPointer?{resolved_pointer:resolvedPointer}:{})}};
         };
