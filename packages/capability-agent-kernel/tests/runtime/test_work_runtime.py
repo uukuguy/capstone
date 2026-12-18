@@ -189,6 +189,31 @@ def test_a_field_keeps_the_limit_of_its_source_and_a_repeat_does_not_reopen_othe
     q = review["decision_need"]["questions"]["q"]
     assert q["source_limits"] == ["root"] and q["status"] == "limited" and not q["unreviewed"]
     assert set(review["decision_need"]["coverage_limits"]) >= {"q", "root"}
+    assert review["decision_need"]["evidence"] == {
+        "restricted": {"root": "partial"}, "field_only": {"value": "root", "again": "root"}}
+
+
+def test_evidence_use_is_frozen_and_recomputed_on_a_corrected_scope(tmp_path):
+    w = start(tmp_path)
+    select(w, read("gap"), *[read(key, "count") for key in ["ok", "partial", "conflict", "error"]])
+    for call in w.dispatch(5):
+        observe(w, call, call["id"])
+    w = open_work(tmp_path)
+    claim = w.claim()
+    packet = claim["view"]
+    restricted = {key: key for key in ("partial", "gap", "conflict")}
+    assert packet["decision_need"]["evidence"] == {"restricted": restricted}
+    assert set(packet["eligible_refs"]) == {"ok", *restricted} and packet["diagnostic_refs"] == ["error"]
+    assert w.journal.load()["claim"]["evidence"] == packet["decision_need"]["evidence"]
+    packet["decision_need"]["evidence"]["restricted"].clear()
+    unsupported = dict(id="claim", kind="finding", version=0, status="supported", refs=["ok", "partial"], text="All done")
+    with pytest.raises(InvalidPlan, match="Unverified"):
+        w.decide(claim["request"], {"changes": [unsupported]})
+    assert w.journal.load()["claim"]["evidence"]["restricted"] == restricted
+    w.instruct("second", "Check another day", scope={"day": "D2"}, expected=1)
+    corrected = w.claim()["view"]
+    assert corrected["eligible_refs"] == ["gap"]  # Only the scope-independent lookup survives.
+    assert corrected["decision_need"]["evidence"] == {"restricted": {"gap": "gap"}}
 
 
 def test_linked_new_input_reopens_only_the_question_it_can_change(tmp_path):
