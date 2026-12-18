@@ -57,7 +57,7 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0):
+            task=REQUEST, on_request=None, unsent=0, workspace=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -126,7 +126,7 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
             origin = f"http://127.0.0.1:{server.server_port}"
             if gateway:
                 cfg["dataGateway"]["url"] = origin + "/gateway"
-            workspace = root / "task"
+            workspace = workspace or root / "task"
             argv, env = native_pi_launch(command=(node, "unused"), workspace=workspace, config_root=root,
                 model="local-test", relay_url=origin + "/v1", relay_token="loopback-only",
                 model_reasoning=False, context_extension=EXTENSION, sdk_config=cfg)
@@ -1160,6 +1160,101 @@ def test_previously_seen_plan_cannot_generate_new_work_by_renaming_a_read(tmp_pa
         assert outgoing == ["original", "other"] and "another" in state["nodes"]
         assert after["reason"] == "synthesis" and "recovery" not in after["decision_need"]
     assert state["read_count"] == len(outgoing)
+
+
+@pytest.mark.parametrize("stage,left", [("investigating", 2), ("exhausted", 0)])
+def test_workspace_diagnosis_is_a_limit_not_a_new_instruction(tmp_path, stage, left):
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False)
+    assert port
+
+    def exchange(seq, operation, **payload):
+        return port.exchange(dict(type="work_request", seq=seq, operation=operation, payload=payload))["result"]
+
+    first = exchange(1, "next")
+    permit(port, 2, first)
+    calls = [dict(tool=tool, id=call, fingerprint=call) for tool, call in
+             (("read", "missing"), ("bash", "independent"), ("read", "document"))]
+    assert exchange(3, "choose", request=first["request"], calls=calls, proposal={})["accepted"]
+    workspace = tmp_path.resolve() / "tasks" / REQUEST.task_id
+    diagnostic = dict(status=stage, remaining_probes=left, scope_ref="host-private",
+                      reason="Legacy advice to diagnose again.")
+    error = f"ENOENT: no such file or directory, access '{workspace}/materials/input.txt'"
+    original = dict(type="tool_execution_end", toolName="read", toolCallId="missing", isError=True,
+                    result={"content": [{"type": "text", "text": error}, {"type": "text", "text": diagnostic["reason"]}],
+                            "details": {"diagnosis": diagnostic}})
+    saved = json.dumps(original)
+    port.event(original)
+    assert json.dumps(original) == saved
+    assert port.work.next() == {"action": "model", "reason": "exception"}
+    # Do not rewrite a matching literal in a user document or a different path.
+    other = str(workspace.parent) + "-archive"
+    body = f"ENOENT appears in this document. {workspace}\n{diagnostic['reason']}"
+    for call, content in ((calls[1], f"{workspace}/report.txt\n{workspace.parent}\n{other}"), (calls[2], body)):
+        port.event(dict(type="tool_execution_end", toolName=call["tool"], toolCallId=call["id"], isError=False,
+                        result={"content": [{"type": "text", "text": content}]}))
+    view = exchange(4, "next")["view"]
+    assert view["reason"] == "exception"
+    bad, = view["diagnostic_refs"]
+    assert set(view["eligible_refs"]) == {"t1_1", "t1_2"}
+    limit = view["limits"][bad]["diagnostic"]
+    assert "materials/input.txt" in limit and "not found" in limit
+    assert all(term not in limit for term in ("ENOENT", str(workspace), diagnostic["reason"], "host-private"))
+    assert view["index"][bad]["outline"]["diagnosis"] == {"status": stage, "remaining_probes": left}
+    assert view["index"][bad]["outline"]["file_access"] == {"scope": "current_workspace", "status": "not_found"}
+    shell = view["observations"]["t1_1"]["summary"]
+    assert "./report.txt" in shell and other in shell and str(workspace.parent) not in shell.splitlines()
+    assert view["observations"]["t1_2"]["summary"] == body
+    assert port.work.journal.load(replay=True) == port.work.journal.load()
+
+
+def test_sdk_exposes_a_workspace_limit_and_keeps_the_original_diagnostic(tmp_path):
+    workspace = tmp_path / "tasks" / REQUEST.task_id
+    requests, events, state = run_sdk(tmp_path, config(), [
+        select("read", {"path": "missing-file.md"}, "no-file"),
+        select("read", {"path": "input.txt"}, "actual-file"), DONE], workspace=workspace)
+    event, = [e for e in events if e["type"] == "tool_execution_end" and e["toolCallId"] == "no-file"]
+    assert event["isError"] and "ENOENT" in json.dumps(event)
+    assert str(workspace.resolve()) in json.dumps(event)
+    view = work_view(requests[1])
+    assert view["reason"] == "exception" and not view["eligible_refs"]
+    key, = view["diagnostic_refs"]
+    assert "missing-file.md" in view["limits"][key]["diagnostic"]
+    assert view["index"][key]["outline"]["file_access"]["scope"] == "current_workspace"
+    assert all(term not in json.dumps(view) for term in ("ENOENT", str(workspace.resolve())))
+    final = work_view(requests[-1])
+    assert final["reason"] == "synthesis" and "selected file result" in json.dumps(final["observations"])
+    assert key not in final["eligible_refs"] and state["nodes"][key]["status"] == "error"
+
+
+@pytest.mark.parametrize("tool,code,expected", [
+    ("read", "EACCES", "denied"), ("read", "EPERM", "denied"), ("read", "ENOENT", "not_found"),
+    ("read", "EIO", None), ("bash", "ENOENT", None),
+])
+def test_only_a_native_workspace_read_can_report_a_local_access_limit(tmp_path, tool, code, expected):
+    from capstone_agent.native_work import _workspace_preview
+    workspace = tmp_path / "tasks" / "active"
+    message = f"{code}: operation failed, open '{workspace}/file.txt'"
+    parts, outline = _workspace_preview({}, [message], workspace, failed=True, tool=tool)
+    assert str(workspace) not in parts[0]
+    if expected:
+        assert outline == {"file_access": {"scope": "current_workspace", "status": expected}}
+        assert code not in parts[0]
+    else:
+        assert outline is None and code in parts[0]
+    for path in (workspace.parent / "other", workspace / "..", workspace.parent.parent / "tasks-archive"):
+        outside = message.replace(str(workspace), str(path))
+        _, outline = _workspace_preview({}, [outside], workspace, failed=True, tool=tool)
+        assert outline is None
+
+
+def test_unmatched_diagnostic_or_unknown_effect_does_not_remove_native_output(tmp_path):
+    from capstone_agent.native_work import _workspace_preview
+    notes = ["An independent result", "The effect has not been confirmed."]
+    for details in (None, {"diagnosis": {"reason": notes[-1], "status": "unknown", "remaining_probes": 0}},
+                    {"diagnosis": {"reason": "Other text", "status": "investigating", "remaining_probes": 1}},
+                    {"diagnosis": {"reason": notes[-1], "status": "exhausted", "remaining_probes": False}}):
+        parts, outline = _workspace_preview({"details": details}, notes, tmp_path, failed=True, tool="bash")
+        assert parts == notes and outline is None
 
 
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):

@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 import logging
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any
 
@@ -195,11 +196,50 @@ def _gateway_view(source, arguments, call_id, preview):
     return _compact(document), outline
 
 
+def _result_text(result):
+    return [p["text"] for p in result.get("content", ()) if isinstance(p, dict)
+            and p.get("type") == "text" and isinstance(p.get("text"), str)]
+
+
+def _workspace_preview(result, parts: list[str], workspace: Path, *, failed: bool, tool: str
+                       ) -> tuple[list[str], dict[str, Any] | None]:
+    """Project private execution details. Leave the stored tool event and successful file contents intact."""
+    details = result.get("details")
+    info = details.get("diagnosis") if isinstance(details, dict) else None
+    outline = None
+    # The diagnosis adapter appends an instruction as a separate part.
+    # Keep the status and remaining allowance, never select the next action here.
+    if (failed and isinstance(info, dict) and info.get("status") in ("investigating", "exhausted")
+            and type(info.get("remaining_probes")) is int and info["remaining_probes"] >= 0
+            and parts and parts[-1] == info.get("reason")):
+        outline = {"diagnosis": {"status": info["status"], "remaining_probes": info["remaining_probes"]}}
+        parts = parts[:-1] or ["Workspace operation failed."]
+    # Display workspace-relative paths only in command output and diagnostics.
+    # Do not change a similarly named directory, original document or source.
+    directory = re.escape(str(workspace.parent))
+    location = re.compile(r"(?<![\w./-])" + directory + "(?:/" + re.escape(workspace.name) +
+                          r""")?(?=$|[/\s'"`:,;()\[\]‘’“”])""")
+
+    def relative(match):
+        return "." if match[0] == str(workspace) else "[private task storage]"
+
+    projected = [location.sub(relative, part) for part in parts]
+    if failed and tool == "read" and len(projected) == 1:
+        # Only interpret a complete, local file error. A shell exit or a
+        # remote diagnostic cannot establish that a document is absent.
+        match = re.fullmatch(r"(ENOENT|EACCES|EPERM): [^\n]+, (?:access|open|stat) '(\./[^'\n]+)'", projected[0])
+        if match and ".." not in Path(match[2]).parts:
+            missing = match[1] == "ENOENT"
+            access = {"scope": "current_workspace", "status": "not_found" if missing else "denied"}
+            outline = {**(outline or {}), "file_access": access}
+            reason = "not found" if missing else "not accessible"
+            projected = [f"File {reason} in the current workspace: {match[2]}"]
+    return projected, outline
+
+
 def _summary(result, call_id, preview=None):
     """Keep bounded source data. A clipped excerpt cannot imply complete coverage."""
-    parts = [p["text"] for p in result.get("content", ()) if isinstance(p, dict)
-             and p.get("type") == "text" and isinstance(p.get("text"), str)]
-    combined = "\n".join(preview or parts)
+    combined = "\n".join(preview or _result_text(result))
     if not combined.strip():
         return "No text returned. Check the original observation."
     if len(combined) <= 24000:
@@ -397,6 +437,7 @@ class NativeWork:
 
     def __init__(self, *, root: Path, request, config, gateway, cancelled, storage):
         self.task = request.task_id
+        self.task_directory = (root / "tasks").resolve() / self.task
         self.attempt = request.parent_attempt_id
         self.config = config
         self.gateway = gateway
@@ -1000,6 +1041,9 @@ class NativeWork:
             else:
                 summary = _summary(result, call_id, preview)
         else:
+            if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
+                preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
+                                                      failed=failed, tool=name)
             summary = _summary(result, call_id, preview)
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):

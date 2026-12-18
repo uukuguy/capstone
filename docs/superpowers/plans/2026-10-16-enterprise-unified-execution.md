@@ -45,7 +45,8 @@
 - PR #786 交付更正与交接中的未决操作核对。核对发送资格、未决工具和迟到回执，通过内核、正式执行器与重放检查。
 - PR #787 交付补救路径可执行性与在途保护。通过 17 种顺序和暂停对照。内核、运行器、原生执行器及远端聚焦验证通过。
 - PR #788 交付按工作进展控制纠错与受限交付。拒绝、改选、独立回执、交付前改令和可用原件均有回环验证。
-- `fix/work-reused-decisions` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。分别核对首次复用、重复选择和新目标的控制状态。实测授权原件与只读历史的边界。
+- PR #789 交付复用回执和异常优先级。已验证重复命名、真实后继、新失败及不同授权接手。
+- `fix/work-native-observations` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。区分工作区诊断和下一步决策。核对拒绝、独立读取、受限交付和恢复。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
