@@ -55,11 +55,57 @@ def _resource_grants(config, allowed):
     return result
 
 
-def _summary(result, call_id):
+def _compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _sample(value, size):
+    """A labelled search excerpt, never an argument or a finding."""
+    raw = _compact(value)
+    return raw if len(raw) <= size else raw[:size] + "…"
+
+
+def _gateway_view(source, arguments, call_id, preview):
+    """Preserve the task-issued read path, independent of the transport envelope."""
+    body, hints = source, {}
+    if preview:
+        try:
+            first = json.loads(preview[0])
+            if isinstance(first, dict) and first.get("preview_truncated") is True and "full_result" in first:
+                # The ledger resolves this call ID from the structured root.
+                # The local filesystem path is neither needed nor a source ID.
+                body = {k: v for k, v in first.items() if k not in {"full_result", "instruction"}}
+            for part in preview[1:]:
+                if not part.startswith("{"):
+                    continue
+                extra = json.loads(part)
+                if extra.get("observation_ref") == call_id:
+                    hints = {k: v for k, v in extra.items() if k not in {"instruction", "observation_ref", "base_pointer"}}
+                    break
+        except (ValueError, TypeError, AttributeError):
+            pass  # A missing preview cannot overwrite the verified observation.
+    data = source.get("data", source)
+    outline = {"observation_ref": call_id, "query_excerpt": _sample(arguments, 200),
+               "result_excerpt": _sample(data, 260)}
+    if source.get("gaps"):
+        outline["gaps_excerpt"] = _sample(source["gaps"], 220)
+    if isinstance(data, dict):
+        outline["data_keys"] = [k[:36] for k in list(data)[:8]]
+    if len(_compact(outline).encode()) > 4096:
+        outline.pop("data_keys", None)
+    document = {"result": body, "observation_ref": call_id}
+    if hints:
+        document["navigation"] = hints
+    if len(_compact(document)) > 32768:
+        document = {"truncated": True, **outline, "notice": "Read omitted fields from the saved observation."}
+    return _compact(document), outline
+
+
+def _summary(result, call_id, preview=None):
     """Keep bounded source data. A clipped excerpt cannot imply complete coverage."""
     parts = [p["text"] for p in result.get("content", ()) if isinstance(p, dict)
              and p.get("type") == "text" and isinstance(p.get("text"), str)]
-    combined = "\n".join(parts)
+    combined = "\n".join(preview or parts)
     if not combined.strip():
         return "No text returned. Check the original observation."
     if len(combined) <= 24000:
@@ -216,9 +262,20 @@ class NativeWork:
         require(set(payload) == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
-        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history"}
+        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
+                                                                      "decision", "basis"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         require(not proposal or not calls, "Use agent_work as a single decision")
+        proposal = dict(proposal)
+        if "changes" in proposal or "decision" in proposal or "basis" in proposal:
+            changes = proposal.get("changes", [])
+            require(isinstance(changes, list) and all(isinstance(item, dict) for item in changes), "Invalid changes")
+            changes = [{"version": 0, **item} for item in changes]
+            if "decision" in proposal or "basis" in proposal:
+                require("decision" in proposal, "Link basis to a decision")
+                changes.append(dict(id="d_" + payload["request"][6:18], kind="decision", version=0, status="selected",
+                                    text=text(proposal.pop("decision")), refs=proposal.pop("basis", [])))
+            proposal["changes"] = changes
         external = []
         for call in calls:
             require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")
@@ -280,7 +337,7 @@ class NativeWork:
         self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": result}
         return self.last_reply
 
-    def event(self, event):
+    def event(self, event, *, preview=None):
         """Called only after the normal native event admission and source checks succeed."""
         if event.get("type") == "model_request_pool" and event.get("kind") == "main":
             if event.get("status") == "queued":
@@ -299,18 +356,26 @@ class NativeWork:
         require(name == call["tool"], "Tool identity changed")
         result = event.get("result") or {}
         failed = event.get("isError") is True or result.get("isError") is True
-        status, fields = ("error" if failed else "ok"), {}
+        if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
+            preview = None
+        status, fields, outline = ("error" if failed else "ok"), {}, None
         if name in self.gateway_names and not failed:
             access = self.access()
             if not access:
                 raise PermissionError("Work access expired")
-            status, fields, args = self.gateway.work_observation(self.task, call_id, name, result,
-                                                                 access.grants.get(name))
+            status, fields, args, source = self.gateway.work_observation(self.task, call_id, name, result,
+                                                                         access.grants.get(name))
             if "arguments" in call:
                 require(digest(args) == digest(call["arguments"]), "Source request changed")
             else:
                 fields = {}
-        self.work.observe(call_id, status=status, summary=_summary(result, call_id), ref=call_id, fields=fields)
+            if source:
+                summary, outline = _gateway_view(source, args, call_id, preview)
+            else:
+                summary = _summary(result, call_id, preview)
+        else:
+            summary = _summary(result, call_id, preview)
+        self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline)
         self.calls.pop(call_id, None)
 
     def finish(self, answer, *, alignment=False):

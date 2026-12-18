@@ -2909,6 +2909,14 @@ class NativeTaskRunner:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+            if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
+                for source in sdk_config['contextFiles']:
+                    if source['path'] == 'registered-production-data':
+                        source['content'] = (
+                            'Select a registered source only within its published scope and exclusions. '
+                            'Prior use never establishes relevance. Preserve identity, coverage and evidence boundaries. '
+                            'Use agent_work with its exact read catalog for authorized checks. Load missing contracts '
+                            'together with agent_tool_load. Use agent_gateway_guide for polling and recovery rules.')
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,

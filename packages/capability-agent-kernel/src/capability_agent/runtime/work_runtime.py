@@ -207,6 +207,10 @@ class Work:
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"])
+        if state["recent"] and all(nodes[key].get("reused_from") for key in state["recent"]):
+            packet["reuse"] = {"originals": {k: nodes[k]["reused_from"] for k in state["recent"]},
+                               "notice": "All reads reused existing observations. No new data was obtained. "
+                                         "Read a saved field, revise the question or answer with the known limitations."}
         if state.get("predecessor"):
             if historical is not None and digest(historical) == state["predecessor"]["digest"]:
                 packet["historical_work"] = historical
@@ -345,10 +349,12 @@ class Work:
                 continue
             signature = digest([row["tool"], row["contract"], row["scope"], args,
                                 access.run, access.source, access.authorization])
-            existing = next((r for r in nodes.values() if r.get("fingerprint") == signature and
+            original = next((k for k, r in nodes.items() if r.get("fingerprint") == signature and
                              r["status"] in CITABLE | {"running"} and r["kind"] == "read"), None)
-            if existing and access.grants[row["tool"]].reusable:
-                row.update(status=existing["status"], request=existing["request"], fingerprint=signature)
+            if original and access.grants[row["tool"]].reusable:
+                existing = nodes[original]
+                row.update(status=existing["status"], request=existing["request"], fingerprint=signature,
+                           reused_from=existing["request"])
                 if "receipt" in existing:
                     row["receipt"] = existing["receipt"]
                     recent.append(key)
@@ -368,10 +374,10 @@ class Work:
                      "dispatch", requests=[c["request"] for c in calls])
         return calls
 
-    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False):
+    def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None):
         state, access = self._load()
         fields = {} if fields is None else fields
-        fingerprint = digest([status, summary, ref, fields])
+        fingerprint = digest([status, summary, ref, fields] + ([outline] if outline is not None else []))
         old = state["settled"].get(request)
         if old and not reconcile:
             require(old == fingerprint, "Receipt identity changed")
@@ -386,7 +392,8 @@ class Work:
             if reconcile:
                 require(not state["claim"] and status != "unknown", "Cannot reconcile an active decision")
                 nodes = {**nodes, key: dict(nodes[key], status="running")}
-            nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields, grants=access.grants)
+            nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields,
+                          grants=access.grants, outline=outline)
             if status != "unknown":
                 unresolved.pop(nodes[key]["fingerprint"], None)
         self._commit(state, dict(nodes=nodes, recent=list(dict.fromkeys([*state["recent"], *keys])),

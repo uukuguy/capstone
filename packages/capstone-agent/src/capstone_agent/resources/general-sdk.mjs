@@ -17,12 +17,12 @@ import {createSkillRecordTool,admitSkillPresentation,skillContextFiles} from './
 import {createToolDiscovery,discoveryToolNames} from './general-tool-discovery.mjs';
 import {gatewayUseLedger} from './gateway-tool-use.mjs';
 import {createTaskNodeReturn} from './task-node-return.mjs';
-import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
+import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,savedToolObservation,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
 import {createToolCompositionTool,compositionPolicy} from './tool-composition.mjs';
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
-import {installWorkLoop,workPolicy,workTool,workToolName,workTransport} from './native-work.mjs';
+import {installWorkLoop,projectWorkTools,workPolicy,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
 import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -818,6 +818,16 @@ export function normalizeTransientProviderStream(stream, signal) {
   return wrap(stream);
 }
 
+function workEvent(event){
+  const frame=rpcEvent(event);
+  if(event.type!=='tool_execution_end'||!savedToolObservation(event.result))return frame;
+  // The original is required by the source verifier. Its task-bound preview
+  // and navigation hints are private decision inputs with no evidence status.
+  const parts=event.result.content.filter(p=>p.type==='text').map(p=>p.text);
+  if(Buffer.byteLength(JSON.stringify(parts))>131072)return frame;
+  return {...frame,work_preview:parts};
+}
+
 export function rpcEvent(event) {
   if(event.type==='compaction_start'||event.type==='compaction_end'){
     const reason=['manual','threshold','overflow'].includes(event.reason)?event.reason:'unknown';
@@ -977,7 +987,7 @@ export async function runSettledPrompt(session, input, skillName, emit, continua
     if(event.type==='tool_execution_end')completedTools++;
     if(event.type==='message_end'&&event.message?.role==='assistant'&&event.message.stopReason!=='error')observedAssistants.push(rpcEvent(event).message);
     if (event.type === "agent_end") terminal = rpcEvent(event);
-    else if(!(control.failure?.()&&event.type==='message_end'&&event.message?.stopReason==='error'))emit(rpcEvent(event));
+    else if(!(control.failure?.()&&event.type==='message_end'&&event.message?.stopReason==='error'))emit((control.project??rpcEvent)(event));
   });
   try {
     let next = input;
@@ -1938,7 +1948,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       'Use exact returned references and keep sources, units, coverage and limitations. Do not replay an operation with an unknown outcome. '+
       'For a requested execution, once the authorized operation name is known, use the active tool or load its exact schema with agent_tool_load. Loading already resolves the exact contract. Use the resulting schema to supply known arguments and call the selected tool. Read additional resource metadata only to resolve a missing required input or material ambiguity. Use its result or read saved fields before considering another source call. '+
       'For a contract-only question, use the admitted resource-specific schema if it answers the question. For missing published contract details, use agent_tool_search with the exact name, exact_contract:true and contract_pointers for only the required fields. Do not explore alternative workflows or load an executor unless the user asks. '+
-      'Use active tools directly. If a necessary tool is absent, use agent_runtime_tools for native tools or agent_tool_search for business tools, then load the needed contracts together with agent_tool_load. Use guide:true when a script needs environment-specific guidance or a multi-step workflow. Set include_tools:true on that call if you also need the native tool directory. '+
+      (config.workRuntime?'Use active read contracts in agent_work. ':'Use active tools directly. ')+
+      'If a necessary tool is absent, use agent_runtime_tools for native tools or agent_tool_search for business tools, then load the needed contracts together with agent_tool_load. Use guide:true when a script needs environment-specific guidance or a multi-step workflow. Set include_tools:true on that call if you also need the native tool directory. '+
       (config.applicationPolicy.allowed_tools.some(name=>name==='write'||name==='bash')
         ? savedProductGuidance +
           'When supplied values and the output format are sufficient, use an active file tool in the first action. The product contract above is sufficient for a simple file with known values. Combine file creation, its manifest and the necessary format check when the active tool can complete them together. '
@@ -1987,9 +1998,15 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       if(typeof text!=='string')return [];
       return [{timestamp:message.timestamp,text,origin:{kind:'compaction',id:`compaction-${message.timestamp}`,
         revision:'sdk',delivery:'text'}}];
-    }),guideProjection||thin?(context=>{
+    }),guideProjection||thin||config.workRuntime?(context=>{
       const projected=guideProjection?.project(context)??context;
-      return config.thinToolView?config.thinToolView.project(projected):projected;
+      const active=config.thinToolView?config.thinToolView.project(projected):projected;
+      if(!config.workRuntime)return active;
+      return projectWorkTools(active,tool=>{
+        const schema=config.dataGateway?.catalog.tools[tool.name];
+        const inputs=schema?.inputSchema?.properties??{};
+        return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
+      });
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
@@ -2158,7 +2175,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
-      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:rpcEvent}):undefined;
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;
@@ -2173,7 +2190,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
             async()=>work?.continuation()??await llmPool?.continuation()??await researchController?.continuationState(),
-            {taskId:config.taskId,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
+            {taskId:config.taskId,project:work?workEvent:rpcEvent,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
             .then(()=>{settled=true;resolve();},fail);
         });
         lines.on('close',()=>{transport?.close();if(!started)fail(new Error('Native prompt is missing'));});

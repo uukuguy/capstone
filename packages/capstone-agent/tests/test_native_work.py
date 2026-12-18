@@ -79,7 +79,10 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None):
             if self.path == "/gateway":
                 assert gateway
                 try:
-                    receipt = asyncio.run(gateway.call(REQUEST.task_id, body))
+                    if body.get("operation") == "resolve_contracts":
+                        receipt = asyncio.run(gateway.resolve_contracts(REQUEST.task_id, body["names"]))
+                    else:
+                        receipt = asyncio.run(gateway.call(REQUEST.task_id, body))
                 except Exception as error:
                     failures.append(error)
                     self.send_error(400)
@@ -402,3 +405,138 @@ def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     assert calls == ["main", "alternate"] and state["read_count"] == 2
     assert state["nodes"]["fallback"]["request"] == state["nodes"]["also"]["request"]
     assert "alternate" in json.dumps(requests[1]["messages"])
+
+
+def work_view(body):
+    for message in body["messages"]:
+        if message["role"] != "user":
+            continue
+        content = message["content"]
+        for part in ([{"text": content}] if isinstance(content, str) else content):
+            value = part.get("text", "")
+            if value.startswith('{"work_view":'):
+                return json.JSONDecoder().raw_decode(value)[0]["work_view"]
+    raise AssertionError("Missing decision view")
+
+
+def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        source = {"status": "ok", "data": {"catalog_id": "observed-id", "entries": ["payload" * 5000],
+                                          "end_marker": "only-in-original"}}
+        return {"content": [{"type": "text", "text": json.dumps(source)}], "structuredContent": source}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    responses = [select(READ, {"key": "exact-query"}, "known_source"),
+                 select("read", {"path": "input.txt"}, "another"),
+                 select("agent_observation_read", {"observation_ref": "known_source",
+                                                    "pointer": "/data/end_marker"}, "saved_field"), DONE]
+    requests, events, state = run_sdk(tmp_path, cfg, responses, gateway)
+    assert calls == ["exact-query"]
+    assert not any("work_preview" in event for event in events)
+    original = next(e for e in events if e["type"] == "tool_execution_end" and e["toolName"] == READ)
+    assert "only-in-original" in original["result"]["content"][0]["text"]
+    first = work_view(requests[1])
+    key, = first["observations"]
+    body = first["observations"][key]["summary"]
+    assert body["observation_ref"] == "known_source"
+    assert body["result"]["preview_truncated"] and "full_result" not in body["result"]
+    assert "payload" * 5000 not in json.dumps(first)
+    later = work_view(requests[2])
+    assert key not in later["observations"]
+    entry = later["index"][key]
+    assert entry["tool"] == READ and "exact-query" in entry["outline"]["query_excerpt"]
+    assert "observed-id" in entry["outline"]["result_excerpt"]
+    assert entry["outline"]["observation_ref"] == "known_source"
+    assert "only-in-original" in json.dumps(work_view(requests[3])["observations"])
+    assert state["nodes"][key]["receipt"]["ref"] == "known_source"
+
+
+@pytest.mark.parametrize("thin", [False, True])
+def test_active_reads_use_the_work_catalog_and_retain_model_choices(tmp_path, thin):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "next": "next-" + arguments["key"]}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["thinInitialContext"] = thin
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["dataGateway"]["catalog"]["entry_tools"] = [READ]
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    initial = select("agent_work", {"decision": "Check two candidates", "changes": [
+        {"id": "a", "tool": READ, "arguments": {"key": "north"}},
+        {"id": "b", "tool": READ, "arguments": {"key": "south"}}]})
+    follow = select("agent_work", {"decision": "Select north", "basis": ["a"], "changes": [
+        {"id": "c", "tool": READ, "arguments": {}, "bind": {"key": ["a", "next"]}}]}, "call_two")
+    requests, _, state = run_sdk(tmp_path, cfg, [initial, follow, DONE], gateway)
+    menu = {row["function"]["name"]: row["function"] for row in requests[0]["tools"]}
+    assert READ not in menu and READ in menu["agent_work"]["description"]
+    assert '"required":["key"]' in menu["agent_work"]["description"]
+    assert "agent_tool_search" in menu and "agent_tool_load" in menu and "agent_align_checkpoint" in menu
+    assert sorted(calls) == ["next-north", "north", "south"]
+    assert state["read_count"] == 3
+    final = work_view(requests[-1])
+    assert any(item["text"] == "Select north" and item["refs"] == ["a"] for item in final["objects"].values())
+    assert "next-next-north" in json.dumps(final["observations"])
+
+
+def test_planned_reads_cannot_assume_old_versions_or_unverified_findings(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok"}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    original = {"id": "a", "tool": READ, "arguments": {"key": "first"}}
+    first = select("agent_work", {"changes": [original]})
+    stale = select("agent_work", {"changes": [dict(original, arguments={"key": "second"})]}, "call_two")
+    forged = select("agent_work", {"decision": "Unverified", "basis": ["absent"],
+                                   "changes": [{**original, "id": "b"}]}, "call_three")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, stale, forged, DONE], gateway)
+    assert calls == ["first"]
+    assert work_view(requests[2])["diagnostic"] == "Stale node version"
+    assert work_view(requests[3])["reason"] == "repair"
+    assert list(state["nodes"]) == ["a"]
+
+
+def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
+    calls, resolved = [], []
+
+    async def upstream(name, arguments, catalog):
+        calls.append((name, arguments["key"]))
+        return {"structuredContent": {"status": "ok", "next": "observed"}}
+
+    cfg = config()
+    gateway_config(cfg, None)
+    catalog = cfg["dataGateway"]["catalog"]
+    exact = catalog["tools"][READ]
+    exact.update(name="lookup", progressive={"tool_key": "entry", "tool_contract_revision": "r1"})
+    catalog["tools"][READ] = {k: v for k, v in exact.items() if k not in {"inputSchema", "outputSchema"}}
+    catalog["progressive"] = {"revision": "r1"}
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["thinInitialContext"] = True
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+
+    async def resolve(names, frozen):
+        resolved.append(names)
+        return {READ: exact}
+
+    gateway = DataGatewayAccess(SimpleNamespace(call=upstream, exact_contracts=resolve), catalog)
+    gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {READ})
+    load = select("agent_tool_load", {"names": [READ]})
+    plan = select("agent_work", {"changes": [{"id": "a", "tool": READ, "arguments": {"key": "choice"}}]}, "second")
+    requests, _, state = run_sdk(tmp_path, cfg, [load, plan, DONE], gateway)
+    menus = [next(row["function"]["description"] for row in req["tools"]
+                  if row["function"]["name"] == "agent_work") for req in requests]
+    assert READ not in menus[0] and READ in menus[1]
+    assert READ not in work_view(requests[0])["grants"] and READ in work_view(requests[1])["grants"]
+    assert resolved == [[READ]] and calls == [(READ, "choice")]
+    assert state["nodes"]["a"]["status"] == "ok"
