@@ -17,6 +17,38 @@ def never(*_):
     pytest.fail("unnecessary model or tool invocation")
 
 
+def test_replayed_instruction_does_not_reopen_or_displace_newer_work(tmp_path):
+    loop = start(tmp_path)
+    scopes = {"zone": "north", "day": "D2"}
+    assert loop.instruct("second", scopes, instruction_id="a", expected_revision=1) == 2
+    loop.instruct("third", scopes, instruction_id="b", expected_revision=2)
+    ref, _ = loop.claim_model()
+    loop = reopen(tmp_path, loop)
+    before = loop.snapshot()
+    assert loop.instruct("second", scopes, instruction_id="a", expected_revision=1) == 2
+    with pytest.raises(ValueError, match="identity reused"):
+        loop.instruct("changed", scopes, instruction_id="a")
+    with pytest.raises(ValueError, match="superseded instruction"):
+        loop.instruct("late", scopes, instruction_id="c", expected_revision=2)
+    assert loop.snapshot() == before and loop.drive(never)["request"] == ref
+    assert loop.snapshot()["instruction_id"] == "b"
+    loop.db.close()
+
+
+def test_observation_does_not_advance_or_expose_model_material(tmp_path):
+    loop = start(tmp_path)
+    loop.drive(lambda _: plan("key"), submit=lambda *_: None)
+    snapshot = loop.snapshot()
+    assert snapshot["pending_reads"] == 1
+    snapshot["receipts"]["fake"] = 123
+    for _ in range(100):
+        assert loop.snapshot()["watermark"] == snapshot["watermark"]
+        assert not loop.snapshot()["receipts"]
+    assert "north" not in encode(snapshot) and "goal" not in snapshot
+    assert loop.drive(never)["pending"] == loop.state["pending"]
+    loop.db.close()
+
+
 def test_contending_workers_fence_before_model_dispatch(tmp_path):
     loop = start(tmp_path)
     loop.db.close()

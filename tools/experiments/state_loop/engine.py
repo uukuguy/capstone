@@ -58,6 +58,7 @@ class Loop:
             self.db.execute("CREATE TABLE IF NOT EXISTS originals(ref TEXT PRIMARY KEY, body TEXT)")
         self.seq = 0
         self.state = {}
+        self.instructions = {}
         try:
             for seq, kind, body in self.db.execute("SELECT seq,kind,body FROM log ORDER BY seq"):
                 self._apply(kind, json.loads(body))
@@ -73,6 +74,9 @@ class Loop:
             s.pop("interruption", None)
         if kind == "instruction":
             require(data["binding"] == self.binding, "work or catalog mismatch")
+            if "instruction_id" in data:
+                self.instructions[data["instruction_id"]] = (
+                    data["revision"], self._fingerprint(data["goal"], data["scopes"]))
             self.state = dict(data, nodes={}, receipts={}, pending={}, focus=[], decisions=[],
                               turns=0, answer=None, stopped=False, wake="instruction", error=None)
             self.state["receipts"] = data["retained"]
@@ -125,11 +129,26 @@ class Loop:
         self._apply(kind, json.loads(payload))
         self.seq += 1
 
-    def instruct(self, goal, scopes):
+    @staticmethod
+    def _fingerprint(goal, scopes):
+        return sha256(encode([goal, scopes]).encode()).hexdigest()
+
+    def instruct(self, goal, scopes, *, instruction_id=None, expected_revision=None):
         """Host supplies the full accepted instruction and versioned input dimensions."""
-        require(isinstance(scopes, dict) and all(
+        require(isinstance(scopes, dict) and all(isinstance(k, str) and k for k in scopes) and all(
             isinstance(v, str) and v for v in scopes.values()), "invalid scope")
         require(all(set(r.scopes) <= scopes.keys() for r in self.reads.values()), "missing dimension")
+        goal = text(goal, 4000)
+        identity = {}
+        if instruction_id is not None:
+            identity["instruction_id"] = text(instruction_id, 128)
+            previous = self.instructions.get(instruction_id)
+            if previous:
+                require(previous[1] == self._fingerprint(goal, scopes), "instruction identity reused")
+                return previous[0]
+        revision = self.state.get("revision", 0)
+        require(expected_revision is None or
+                (type(expected_revision) is int and expected_revision == revision), "superseded instruction")
         old = self.state.get("receipts", {})
         # Reuse only successful reads, in this work, with unchanged transitive inputs.
         retained = {}
@@ -141,8 +160,9 @@ class Loop:
                     retained[key] = row
             if len(retained) == before:
                 break
-        self._commit("instruction", dict(binding=self.binding, goal=text(goal, 4000), scopes=scopes,
-                                        revision=self.state.get("revision", 0) + 1, retained=retained))
+        self._commit("instruction", dict(binding=self.binding, goal=goal, scopes=scopes,
+                                        revision=revision + 1, retained=retained, **identity))
+        return revision + 1
 
     def _original(self, row):
         return json.loads(self.db.execute("SELECT body FROM originals WHERE ref=?", (row["ref"],)).fetchone()[0])
@@ -358,6 +378,7 @@ class Loop:
 
     def route(self, *, ready=None, capacity=1):
         """Derive the next action without dispatching or mutating state."""
+        require(type(capacity) is int and 1 <= capacity <= self.max_expanded_nodes, "invalid capacity")
         s = self.state
         if not s or s["stopped"] or s["answer"]:
             return "idle"
@@ -375,6 +396,19 @@ class Loop:
         if ready and s["wake"] in ("observations_ready", "no_more_reads") and ready(deepcopy(s["receipts"])):
             return "deliver"
         return "model" if s["turns"] < 8 else "exhausted"
+
+    def snapshot(self):
+        """Internal observation only. No callbacks, model material or new events."""
+        s = self.state
+        statuses = {}
+        for row in s.get("receipts", {}).values():
+            status = row["status"]
+            statuses[status] = statuses.get(status, 0) + 1
+        return dict(watermark=self.seq, revision=s.get("revision", 0),
+                    instruction_id=s.get("instruction_id"), completed=bool(s.get("answer")),
+                    stopped=bool(s.get("stopped")), pending_reads=len(s.get("pending", {})),
+                    remaining_nodes=len(s.get("nodes", {})), receipts=statuses,
+                    decision_pending=bool(s.get("claim")), interrupted=bool(s.get("interruption")))
 
     def claim_model(self, *, include_inputs=False, project=None):
         """Fence competing workers before sending. Keep only a digest of the model input."""
@@ -411,7 +445,7 @@ class Loop:
               ready=None, render=None, submit=None, capacity=1):
         """Only a durable decision boundary can initiate inference."""
         require((ready is None) == (render is None), "incomplete delivery contract")
-        require(type(capacity) is int and 1 <= capacity <= self.max_expanded_nodes, "invalid capacity")
+        require(submit is not None or capacity == 1, "parallel dispatch requires a submitter")
         while True:
             action = self.route(ready=ready, capacity=capacity if submit else 1)
             s = self.state
