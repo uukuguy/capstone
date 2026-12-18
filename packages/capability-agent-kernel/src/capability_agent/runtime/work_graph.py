@@ -19,6 +19,10 @@ class InvalidPlan(ValueError):
     """An uncommitted proposal needs correction."""
 
 
+class NoContinuation(InvalidPlan):
+    """The source has no published next step at the selected location."""
+
+
 def require(condition, message):
     if not condition:
         raise InvalidPlan(message)
@@ -55,6 +59,16 @@ def refs(values, allowed, limit=32):
 
 
 @dataclass(frozen=True)
+class BoundAction:
+    """A published continuation selected by the model and bound by the host."""
+
+    arguments: dict[str, Any]
+    wait_ms: int = 0
+    fresh: bool = False
+    repeatable: bool = False
+
+
+@dataclass(frozen=True)
 class Grant:
     """One host-selected read contract. None means every current scope dimension."""
 
@@ -64,6 +78,8 @@ class Grant:
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     reusable: bool = False
+    follow: Callable[[str, str], BoundAction | None] | None = field(default=None, repr=False)
+    validate_follow: Callable[[dict[str, Any]], bool] | None = field(default=None, repr=False)
 
 
 STATES = {
@@ -72,6 +88,7 @@ STATES = {
     "constraint": {"active"},
     "concept": {"candidate", "matched"},
     "hypothesis": {"proposed", "supported", "refuted"},
+    "finding": {"supported", "limited", "refuted"},
     "decision": {"selected", "withdrawn"},
     "commitment": {"open", "resolved", "limited"},
 }
@@ -140,10 +157,17 @@ def carry_forward(nodes, scope, carry, grants, *, reset=False):
     return updated
 
 
+def _check_bound(settings):
+    require(type(settings.get("max_steps", 1)) is int and 1 <= settings.get("max_steps", 1) <= 16
+            and type(settings.get("max_wait_ms", 60000)) is int and 0 <= settings.get("max_wait_ms", 60000) <= 120000
+            and text(settings.get("pointer"), 512) and settings["pointer"].startswith("/"),
+            "Use an issued action pointer and bounded continuation")
+
+
 def _read(item, nodes, grants, scope):
     require(not item.keys() - {"id", "version", "tool", "arguments", "bind", "depends", "after",
-                               "scope", "when", "purpose", "targets"}, "Unexpected action field")
-    tool, args, bindings = item.get("tool"), item.get("arguments"), item.get("bind", {})
+                               "scope", "when", "purpose", "targets", "follow", "repeat"}, "Unexpected action field")
+    tool, args, bindings = item.get("tool"), item.get("arguments", {}), item.get("bind", {})
     require(isinstance(tool, str) and tool in grants, f"Read not granted for {item['id']}. Check the active read catalog.")
     grant = grants[tool]
     require(isinstance(args, dict) and isinstance(bindings, dict) and len(bindings) <= 16
@@ -153,16 +177,34 @@ def _read(item, nodes, grants, scope):
     require(isinstance(when, dict) and all(k in nodes and isinstance(v, str) and v in CITABLE
                                          for k, v in when.items()), "Invalid guard")
     required = set(deps) | set(when)
+    follow = item.get("follow")
+    if "follow" in item:
+        require(grant.follow and isinstance(follow, dict) and {"node", "pointer"} <= follow.keys()
+                and not follow.keys() - {"node", "pointer", "max_steps", "max_wait_ms"}
+                and isinstance(follow["node"], str) and follow["node"] in nodes
+                and not {"arguments", "bind", "repeat"} & item.keys(),
+                "Select a returned action without changing its arguments")
+        _check_bound(follow)
+        required.add(follow["node"])
+    else:
+        require("arguments" in item, "Missing read arguments")
+    if "repeat" in item:
+        repeat = item["repeat"]
+        require(grant.follow and isinstance(repeat, dict) and "max_steps" in repeat
+                and not repeat.keys() - {"pointer", "max_steps", "max_wait_ms"},
+                "Only repeat a selected read with a declared next action")
+        _check_bound(repeat)
     for target, source in bindings.items():
         require(target in grant.inputs and isinstance(source, list) and len(source) == 2
                 and all(isinstance(k, str) for k in source) and source[0] in nodes, "Invalid binding")
         required.add(source[0])
     require(len(required) <= 32, "Too many prerequisites")
-    require(bindings or grant.validate(deepcopy(args)) is True,
+    require(follow or bindings or grant.validate(deepcopy(args)) is True,
             f"Invalid read arguments for {item['id']}. Check the published schema. No changes were applied.")
     dimensions = set(scope if grant.scope is None else grant.scope) | set(refs(item.get("scope", []), scope))
     require(dimensions <= scope.keys(), "Missing scope")
     return dict(kind="read", tool=tool, contract=grant.version, arguments=args, bind=bindings,
+                follow=follow, **({"repeat": item["repeat"]} if "repeat" in item else {}),
                 status="planned", depends=sorted(required), after=refs(item.get("after", []), nodes),
                 when=when, scope={k: scope[k] for k in sorted(dimensions)}, refs=[],
                 targets=refs(item.get("targets", []), nodes), text=text(item.get("purpose", tool)))
@@ -175,7 +217,7 @@ def _judgment(item, nodes, scope):
     require(isinstance(kind, str) and kind in STATES and isinstance(status, str)
             and status in STATES[kind], "Invalid judgment")
     basis = refs(item.get("refs", []), nodes)
-    if status in {"resolved", "matched", "supported", "refuted"}:
+    if kind == "finding" or status in {"resolved", "matched", "supported", "refuted"}:
         require(basis, "A finding needs an observation")
     return dict(kind=kind, status=status, text=text(item.get("text")), refs=basis,
                 depends=refs(item.get("depends", []), nodes),
@@ -186,7 +228,11 @@ def _check_edges(nodes, row, grants):
     # A question can cite the result of a read it motivated. Its purpose
     # is not a prerequisite and must not introduce a cycle on resolution.
     for key in row.get("targets", []):
-        require(nodes[key]["kind"] in {"goal", "question", "commitment"}, "Invalid purpose")
+        require(nodes[key]["kind"] in {"goal", "question", "commitment", "decision"}
+                and nodes[key]["status"] not in RETIRED,
+                "Use only current goal, question, commitment or decision ids in targets. Omit targets if none apply.")
+    if row.get("follow"):
+        require(nodes[row["follow"]["node"]]["kind"] in {"read", "external"}, "Invalid action source")
     for key in row["refs"]:
         parent = nodes[key]
         allowed = {"ok"} if row["status"] in {"matched", "supported"} else CITABLE
@@ -239,6 +285,7 @@ def revise(nodes, changes, *, grants, scope, revision):
     modified = set()
     for key, item in proposed.items():
         old = nodes.get(key, {})
+        require("part_of" not in old, "An intermediate receipt cannot be replaced")
         if "op" in item:
             result[key] = _control(old, item)
             if item["op"] == "abandon":
@@ -272,6 +319,9 @@ def classify(nodes, key, cache=None):
             value = classify(nodes, parent, cache)
             if value in {"waiting", "ready", "running", "suspended"}:
                 state = "waiting"
+            elif (row.get("follow") and row["follow"]["node"] == parent and parent not in row["when"]
+                  and value in {"ok", "partial"}):
+                continue
             elif (value in RETIRED or value == "blocked" or
                   nodes[parent]["kind"] in {"read", "external"} and value != row["when"].get(parent, "ok")):
                 state = "blocked"
@@ -283,19 +333,44 @@ def classify(nodes, key, cache=None):
     return state
 
 
-def arguments_for(nodes, key, grants):
+def continuation(source, row, grant, *, dispatching=True):
+    require(source["status"] in {"ok", "partial"} and "receipt" in source and grant.follow,
+            "No current action source")
+    action = grant.follow(source["receipt"]["ref"], row["follow"]["pointer"])
+    if action is None:
+        raise NoContinuation("No authorized continuation at this location")
+    check = grant.validate_follow or grant.validate
+    require(isinstance(action, BoundAction) and type(action.wait_ms) is int and 0 <= action.wait_ms <= 120000
+            and isinstance(action.arguments, dict) and len(encode(action.arguments)) <= 65536
+            and type(action.fresh) is bool and type(action.repeatable) is bool
+            and check(deepcopy(action.arguments)) is True, "No authorized continuation at this location")
+    require(row.get("waited_ms", 0) + action.wait_ms <= row["follow"].get("max_wait_ms", 60000),
+            "Continuation wait budget reached")
+    if dispatching and row.get("parts"):
+        require(action.repeatable and digest(action.arguments) == row["next_digest"],
+                "The selected continuation changed")
+    return action
+
+
+def action_for(nodes, key, grants):
     row = nodes[key]
     require(classify(nodes, key) == "ready", "Action not ready")
     grant = grants.get(row["tool"])
     require(grant and grant.version == row["contract"], "Read contract changed")
     _check_edges(nodes, row, grants)
+    if row.get("follow"):
+        return continuation(nodes[row["follow"]["node"]], row, grant)
     args = deepcopy(row["arguments"])
     for target, (producer, field_name) in row["bind"].items():
         fields = nodes[producer]["receipt"]["fields"]
         require(field_name in fields, "Required output unavailable")
         args[target] = fields[field_name]
     require(grant.validate(deepcopy(args)) is True, "Invalid bound request")
-    return args
+    return BoundAction(args)
+
+
+def arguments_for(nodes, key, grants):
+    return action_for(nodes, key, grants).arguments
 
 
 def _scalar(value, tag):
@@ -336,7 +411,12 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     selected.update(k for k, row in nodes.items() if row["status"] != "invalidated" and
                     (row["kind"] in GLOBAL or row["status"] in {"gap", "partial", "conflict", "refuted",
                                                                 "open", "limited", "selected", "matched", "supported"}))
-    selected = closure(nodes, selected)
+    # An accepted finding carries the identity of each supporting result.
+    # Include its body on explicit inspection, fresh receipt or counterevidence.
+    # A reviewed source does not need to replay on every subsequent decision.
+    reviewed = {ref for k in selected if nodes[k]["kind"] == "finding" for ref in nodes[k]["refs"]}
+    selected = closure(nodes, selected) - {k for k in reviewed if k not in focus and k not in recent
+                                           and nodes[k]["status"] == "ok"}
     index, objects, observations, limits, ready = {}, {}, {}, {}, {}
     eligible, opened = [], []
     # Preserve explicit requests and negative evidence first. Fold only successful
@@ -367,6 +447,11 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
                        targets=row.get("targets", []), purpose=row["text"])
         if row.get("member_of"):
             index[key]["member_of"] = row["member_of"]
+        if row.get("part_of"):
+            index[key]["part_of"] = row["part_of"]
+        if row.get("parts") or row.get("stopped"):
+            index[key]["continuation"] = dict(parts=row.get("parts", []), stopped=row.get("stopped"),
+                                              waited_ms=row.get("waited_ms", 0))
         if "outline" in row.get("receipt", {}):
             index[key]["outline"] = deepcopy(row["receipt"]["outline"])
         if status in CITABLE:

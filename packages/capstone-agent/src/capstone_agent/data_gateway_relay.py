@@ -4,6 +4,7 @@ from collections import OrderedDict
 from hashlib import sha256
 import asyncio
 import json
+import math
 from pathlib import Path
 import re
 import stat
@@ -198,9 +199,9 @@ class DataGatewayAccess:
             return {k: scalar[v['type']] for k, v in props.items()
                     if isinstance(v, dict) and isinstance(v.get('type'), str) and v['type'] in scalar}
 
-        def preflight(name, args):
+        def preflight(name, args, *, issued=False):
             # Live jobs and preparation handles require their owning protocol.
-            if {'job_ref', 'preparation_ref'}.intersection(args):
+            if not issued and {'job_ref', 'preparation_ref'}.intersection(args):
                 return False
             try:
                 return self.validate_batch(task_id, [{'name': name, 'arguments': args}])['valid']
@@ -222,8 +223,80 @@ class DataGatewayAccess:
                     continue
                 grants[name] = Grant(catalog['tool_hashes'][name], None,
                     lambda args, name=name: preflight(name, args), reusable=True,
-                    inputs=fields(contract.get('inputSchema')), outputs=fields(contract.get('outputSchema')))
+                    inputs=fields(contract.get('inputSchema')), outputs=fields(contract.get('outputSchema')),
+                    follow=lambda ref, pointer, name=name: self._work_action(task_id, name, ref, pointer),
+                    validate_follow=lambda args, name=name: preflight(name, args, issued=True))
             return grants
+
+    def _work_action(self, task_id, name, ref, pointer):
+        """Resolve a chosen protocol action from this task's original signed-off receipt."""
+        from capability_agent.runtime.work_graph import BoundAction
+
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record or record.get('failure') or name not in record['allowed_tools']:
+                return None
+            issued = record['issued'].get(ref)
+            if not issued:
+                return None
+            raw = issued['response']
+            receipt = raw['observation']
+            catalog = record['catalog']
+            if (raw['is_error'] or receipt['task_id'] != task_id or receipt['tool_call_id'] != ref
+                    or receipt['catalog_revision'] != catalog['revision']
+                    or receipt['parent_attempt_id'] != record['attempt_id']
+                    or receipt['tool'] not in record['allowed_tools']
+                    or receipt['tool_schema_sha256'] != catalog['tool_hashes'][receipt['tool']]
+                    or receipt['output_sha256'] != sha256(raw['result_json'].encode()).hexdigest()
+                    or receipt['arguments_sha256'] != fingerprint(issued['arguments'])):
+                return None
+            source = json.loads(raw['result_json']).get('structuredContent')
+            if not isinstance(source, dict) or source.get('status') not in ('ok', 'partial'):
+                return None
+            data = source.get('data', {})
+            if not isinstance(data, dict):
+                data = {}
+            if (data.get('state') in ('completed', 'succeeded', 'cancelled', 'failed', 'denied', 'expired')
+                    or data.get('complete') is True or data.get('has_more') is False
+                    or data.get('replan_required') or data.get('retry_same_request') is False):
+                return None
+            if not re.fullmatch(r'/(?:data/(?:next|next_action)|provenance/(?:agent_guidance/)?next_actions/(?:0|[1-9][0-9]{0,4}))', pointer):
+                return None
+            action = source
+            unique = True
+            for key in pointer[1:].split('/'):
+                if isinstance(action, list) and key.isdigit() and int(key) < len(action):
+                    unique = len(action) == 1
+                    action = action[int(key)]
+                elif isinstance(action, dict) and key in action:
+                    action = action[key]
+                else:
+                    return None
+            if not isinstance(action, dict) or not isinstance(action.get('tool'), str):
+                return None
+            matches = {registered for registered in record['allowed_tools']
+                       if action['tool'] in (registered, catalog['tools'][registered].get('name'))}
+            args = action.get('arguments')
+            if matches != {name} or not isinstance(args, dict):
+                return None
+            # A prepared operation can entail an approval, cost or query
+            # comparison. It remains with the application protocol until that
+            # protocol can attest equivalence for a declarative plan.
+            if 'preparation_ref' in args:
+                return None
+            for field in ('job_ref', 'preparation_ref'):
+                if field in args and (not isinstance(args[field], str) or data.get(field) != args[field]
+                                      or (field, args[field]) not in record.get('issued_operations', {})):
+                    return None
+            waits = [action.get('not_before_seconds', 0), data.get('poll_after_seconds', 0)]
+            if not all(type(v) in (float, int) and 0 <= v <= 120 and math.isfinite(v) for v in waits):
+                return None
+            since = datetime.fromisoformat(receipt['observed_at']).timestamp()
+            minimum = 1.5 if 'job_ref' in args and data.get('state') in ('running', 'queued') else 0
+            wait_ms = max(0, math.ceil((since + max(minimum, *waits) - time.time()) * 1000))
+            live = 'job_ref' in args
+            repeatable = unique and (not live or bool(minimum))
+            return BoundAction(deepcopy(args), wait_ms, fresh=live, repeatable=repeatable)
 
     def work_observation(self, task_id, call_id, name, result, grant):
         """Extract typed values from the verified source, never from a model preview."""

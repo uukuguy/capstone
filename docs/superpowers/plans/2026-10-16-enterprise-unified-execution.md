@@ -15,8 +15,9 @@
 - PR #756 已交付[认知对象与决策视图实验](../../reviews/2026-12-18-cognition.md)。保留冲突误述反例。
 - PR #757 已交付[内核 A 至 E](../../reviews/2026-12-18-work-runtime.md)。覆盖无聊天恢复、局部计划修订、慢分支并行决策和迟到结果隔离。
 - PR #758 交付 [F 原生执行接入](../../reviews/2026-12-18-work-harness.md)。已通过真实 SDK 回环测试。
-- PR #759 处理 [G 第一组对照](../../reviews/2026-12-18-work-validation.md)发现的重复找数和缺少工作索引。已合入，待业务复测。
-- `feat/work-continuity` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)执行 G 的真实业务对照，核验来源、模型决策和实际调用。H 接入持续协作和主会话进展。默认启用取决于对照结果。
+- PR #759 处理 [G 第一组对照](../../reviews/2026-12-18-work-validation.md)发现的重复找数和缺少工作索引。第二组仍发生重复回读。
+- PR #760 保留跨决策材料、嵌套网关原件和读取字段位置。第三组在 23 次字段检查后超限。保留全部失败记录。
+- `feat/work-actions` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)执行 G 的真实业务对照。核验模型决策、来源动作绑定和执行图。H 接入持续协作和主会话进展。默认启用取决于对照结果。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

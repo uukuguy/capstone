@@ -2739,3 +2739,6 @@ check passed. No CI, integration or remote deployment performed.
 - Verified the decision catalog with progressive grants. Kernel 45, Python 638, Node 146 passed. Pyright and graph checks passed.
 - 213c10aa6 merged via #759 as 6c23f130a. The read catalog admits decisions and scoped dependencies. Rebuild local-dev before retesting.
 - Stopped g1-anhui-a1 after repeated inspections. Linked nested receipts and retained selections. Kernel 47, Python 642 and Node 146 passed.
+- a61bc87f4 merged via #760 as a6355070f. Live graph sources and edges passed three widths. Rebuilding local-dev for the next trial.
+- #760 CI retry passed after hosted runner capacity failed. Local-dev business trial g2 stopped at the input limit.
+- Work actions passed 50 Kernel, 664 Python and 146 Node checks. 35 skipped. Simulated paging used two model requests.

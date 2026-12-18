@@ -13,13 +13,15 @@ from typing import Any
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, require, text
 from capability_agent.runtime.work_journal import WorkJournal
-from capability_agent.runtime.work_runtime import Access, Work
+from capability_agent.runtime.work_runtime import Access, Work, delivery_limits
 
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 
 SCHEMA = "capstone-native-work/1"
+INSPECT = "agent_observation_read"
+INSPECT_VERSION = digest([SCHEMA, INSPECT, "issued-fields/1"])
 ALIGNMENT_POLICY = (
     "Work with the user to resolve intent. Keep the original terms. Verify likely spelling variants "
     "against definitions, object identity, units and source coverage. Continue autonomously when the "
@@ -131,6 +133,27 @@ def _inspection(name, args):
     return {"selection_excerpt": _sample(selection, 420)}
 
 
+def _valid_selection(args):
+    if not isinstance(args, dict) or args.keys() - {"observation_ref", "pointer", "pointers", "offset", "limit", "fields"}:
+        return False
+    if not isinstance(args.get("observation_ref"), str):
+        return False
+    if "pointers" in args and args.keys() & {"pointer", "offset", "limit", "fields"}:
+        return False
+    paths = args.get("pointers", [args.get("pointer", "")])
+    if not (isinstance(paths, list) and 0 < len(paths) <= 16
+            and all(isinstance(p, str) and len(p) <= 512 and (not p or p.startswith("/")) for p in paths)
+            and len(set(paths)) == len(paths)):
+        return False
+    if "fields" in args:
+        fields = args["fields"]
+        if not (isinstance(fields, list) and 0 < len(fields) <= 16 and
+                all(isinstance(k, str) and 0 < len(k) <= 128 for k in fields) and len(set(fields)) == len(fields)):
+            return False
+    return (type(args.get("offset", 0)) is int and 0 <= args.get("offset", 0) < 2**53
+            and type(args.get("limit", 1)) is int and 0 < args.get("limit", 1) <= 2000)
+
+
 def _selected_work(storage, request, config, source_revision):
     """Reopen only the historical version authorized by this instruction.
 
@@ -205,6 +228,9 @@ class NativeWork:
         self.publication = {name: g.version for name, g in self.resources.items()}
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
+        self.index = {}
+        if self.gateway_names and INSPECT in self.allowed:
+            self.publication[INSPECT] = INSPECT_VERSION
         self.capacity = COMPOSITION_POLICY["concurrency"]
         self.calls: dict[str, dict[str, Any]] = {}
         self.early_errors = {}
@@ -240,7 +266,14 @@ class NativeWork:
         grants = dict(self.resources)
         if self.gateway_names:
             grants.update(self.gateway.work_grants(self.task, self.allowed & self.gateway_names))
+            if INSPECT in self.publication and self.index:
+                grants[INSPECT] = Grant(INSPECT_VERSION, None, self._can_inspect, reusable=True)
         return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication)
+
+    def _can_inspect(self, args):
+        return _valid_selection(args) and any(
+            row.get("outline", {}).get("observation_ref") == args["observation_ref"]
+            and self.gateway.admits_tool(self.task, row["tool"]) for row in self.index.values())
 
     def supplement(self, identity, content):
         """Only called after the application acknowledges an actual user frame."""
@@ -255,6 +288,7 @@ class NativeWork:
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
         self.calls.clear()
+        self.index.clear()
         self.early_errors.clear()
         self.selections.clear()
         self.claim = None
@@ -270,33 +304,79 @@ class NativeWork:
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected[1] if selected and selected[0] == self.predecessor else None
             claim = self.work.claim(capacity=self.capacity, historical=previous)
+            self.index = {key: claim["view"]["index"][key] for key in claim["view"]["eligible_refs"]}
             self.claim = claim["request"]
             return {"action": "model", **claim}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
         return route
 
+    def _edits(self, proposal, request):
+        """Normalize work intent before the single atomic graph edit."""
+        changes = proposal.get("changes", [])
+        require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
+                for item in changes), "Use inspect for stored fields")
+        edits = [{"version": 0, **item} for item in changes]
+        prefix = request[6:18]
+        findings = proposal.pop("findings", [])
+        require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
+        for i, finding in enumerate(findings):
+            require(isinstance(finding, dict) and not finding.keys() - {"text", "status", "refs"},
+                    "Invalid finding")
+            refs = finding.get("refs", [])
+            require(isinstance(refs, list) and refs and all(isinstance(k, str) and k in self.index for k in refs),
+                    "Use the exact current observation ids as the basis")
+            status = "supported" if all(self.index[k]["status"] == "ok" for k in refs) else "limited"
+            edits.append(dict(id=f"f_{prefix}_{i}", kind="finding", version=0,
+                              status=finding.get("status", status), text=text(finding.get("text")), refs=refs))
+        inspections = proposal.pop("inspect", [])
+        require(isinstance(inspections, list) and len(inspections) <= 16, "Invalid inspections")
+        if inspections:
+            require("decision" in proposal, "Identify the remaining question before inspecting stored fields")
+        for i, selection in enumerate(inspections):
+            require(isinstance(selection, dict) and "observation_ref" not in selection,
+                    "Only the host can bind an observation")
+            key = selection.get("node")
+            require(isinstance(key, str) and key in self.index and
+                    not any(edit.get("id") == key for edit in edits), "Select an existing unchanged source node")
+            source = self.index[key]
+            args = {k: v for k, v in selection.items() if k != "node"}
+            if "pointers" in args and isinstance(args["pointers"], list) and len(args["pointers"]) == 1 and (
+                    "pointer" not in args and args.keys() & {"offset", "limit", "fields"}):
+                args["pointer"] = args.pop("pointers")[0]
+            if "pointers" not in args:
+                args.setdefault("pointer", "")
+                path = args["pointer"]
+                if isinstance(path, str) and (path == "/structuredContent" or path.startswith("/structuredContent/")):
+                    args["pointer"] = path.removeprefix("/structuredContent")
+                if args.keys() & {"offset", "limit", "fields"}:
+                    args.setdefault("offset", 0)
+                    args.setdefault("limit", 20)
+            args["observation_ref"] = source.get("outline", {}).get("observation_ref")
+            require(_valid_selection(args), "Use a source node and exact field pointers")
+            edits.append(dict(id=f"i_{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
+                              when={key: source["status"]}, purpose=proposal["decision"]))
+        if "decision" in proposal or "basis" in proposal:
+            require("decision" in proposal, "Link basis to a decision")
+            edits.append(dict(id="d_" + prefix, kind="decision", version=0, status="selected",
+                              text=text(proposal.pop("decision")), refs=proposal.pop("basis", [])))
+        return edits
+
     def _choose(self, payload):
         require(set(payload) == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
-                                                                      "decision", "basis"}
+                                                                      "decision", "basis", "findings", "inspect"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             require(not proposal.keys() & {"focus", "history", "wait"} and all(
-                isinstance(c, dict) and c.get("tool") in ("agent_tool_search", "agent_tool_load", "agent_observation_read")
+                isinstance(c, dict) and c.get("tool") in ("agent_tool_search", "agent_tool_load", "agent_observation_read",
+                    "agent_gateway_guide", "agent_runtime_tools", "agent_capacity_guide", "agent_presentation_guide")
                 for c in calls), "Only discovery and saved field reads may accompany agent_work")
         proposal = dict(proposal)
-        if "changes" in proposal or "decision" in proposal or "basis" in proposal:
-            changes = proposal.get("changes", [])
-            require(isinstance(changes, list) and all(isinstance(item, dict) for item in changes), "Invalid changes")
-            changes = [{"version": 0, **item} for item in changes]
-            if "decision" in proposal or "basis" in proposal:
-                require("decision" in proposal, "Link basis to a decision")
-                changes.append(dict(id="d_" + payload["request"][6:18], kind="decision", version=0, status="selected",
-                                    text=text(proposal.pop("decision")), refs=proposal.pop("basis", [])))
-            proposal["changes"] = changes
+        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect"}:
+            proposal["changes"] = self._edits(proposal, payload["request"])
         external = []
         for call in calls:
             require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")
@@ -416,6 +496,18 @@ class NativeWork:
         else:
             summary = _summary(result, call_id, preview)
             if outline is not None:
+                if name == INSPECT and not failed and result.get("content"):
+                    # Inspection returns JSON, followed by an optional transport receipt.
+                    body = result["content"][0].get("text")
+                    if isinstance(body, str) and 0 < len(body) <= 32768:
+                        summary = body
+                        try:
+                            selected = json.loads(body)
+                        except ValueError:
+                            selected = None
+                        if (not isinstance(selected, dict) or selected.get("complete") is not True
+                                or selected.get("missing_pointers")):
+                            status = "partial"
                 outline["result_excerpt"] = summary[:240]
         self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline,
                           member=member)
@@ -424,10 +516,18 @@ class NativeWork:
     def finish(self, answer, *, alignment=False):
         """Save only the existing host-normalized delivery. Never store private reasoning."""
         state = self.work.journal.load()
-        open_items = [k for k, row in state["nodes"].items() if row["kind"] in {"goal", "question", "commitment"}
-                      and row["status"] in {"open", "suspended", "limited"}]
+        open_items = delivery_limits(state["nodes"])
+        # Preserve the basis of recorded judgments. An unlinked answer has no
+        # implicit citations, even if other operations in this run succeeded.
+        findings = {k: row for k, row in state["nodes"].items()
+                    if row["kind"] == "finding" and row["status"] in {"supported", "limited", "refuted"}}
+        basis = dict.fromkeys(ref for row in findings.values() for ref in row["refs"])
+        for ref in list(basis):
+            row = state["nodes"][ref]
+            if row.get("tool") == INSPECT and row["kind"] == "read":
+                basis.update(dict.fromkeys(row["when"]))
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
-        result = {"text": answer, "outcome": outcome, "limits": open_items}
+        result = {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
         if self.claim:
             self.work.decide(self.claim, {"answer": result})
             self.claim = None

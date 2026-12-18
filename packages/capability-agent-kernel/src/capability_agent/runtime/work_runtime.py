@@ -11,8 +11,8 @@ from typing import Any
 from uuid import uuid4
 
 from .work_graph import (
-    CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, admit, arguments_for, carry_forward,
-    classify, digest, identifier, refs, require, revise, text, view,
+    CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
+    classify, continuation, digest, identifier, refs, require, revise, text, view,
 )
 from .work_journal import WorkJournal
 
@@ -49,6 +49,9 @@ def _issues(state):
     nodes = state["nodes"]
     handled = {p for row in nodes.values() if row["status"] not in RETIRED | {"suspended"}
                for p, expected in row.get("when", {}).items() if nodes[p]["status"] == expected}
+    handled.update(row["follow"]["node"] for row in nodes.values()
+                   if row.get("follow") and row["status"] in {"planned", "running", "ok", "partial"}
+                   and nodes[row["follow"]["node"]]["status"] == "partial")
     return sorted(key for key in state["recent"] if key not in handled
                   and nodes[key]["status"] in {"gap", "partial", "conflict", "error", "unknown", "blocked"})
 
@@ -56,6 +59,64 @@ def _issues(state):
 def _ready(state):
     nodes, cache = state["nodes"], {}
     return [k for k in nodes if classify(nodes, k, cache) == "ready"]
+
+
+def delivery_limits(nodes):
+    """Conservative coverage for a plain-text delivery without an explicit resolution."""
+    resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
+    # A complete issued sequence supersedes its partial intermediate pages.
+    for item in nodes.values():
+        if item.get("parts") and item["status"] == "ok" and not item.get("part_of"):
+            resolved.update(item["parts"])
+            resolved.add(item["start"])
+    return [k for k, row in nodes.items() if
+            row["kind"] in {"goal", "question", "commitment"} and row["status"] in {"open", "suspended", "limited"}
+            or row["kind"] == "finding" and row["status"] == "limited"
+            or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
+
+
+def _signature(row, args, access):
+    return digest([row["tool"], row["contract"], row["scope"], args,
+                   access.run, access.source, access.authorization])
+
+
+def _advance(nodes, key, access):
+    """Keep each receipt. Make the selected node ready for dependants only at the end."""
+    row = nodes[key]
+    follow = row.get("follow") or (dict(row["repeat"], node=key) if row.get("repeat") else None)
+    if not follow or follow.get("max_steps", 1) == 1 or row["status"] not in {"ok", "partial"}:
+        return key
+    grant = access.grants[row["tool"]]
+    parts = row.get("parts", [])
+    try:
+        action = continuation(row, dict(row, follow=follow), grant, dispatching=False)
+    except NoContinuation:
+        return key
+    except InvalidPlan as error:
+        nodes[key] = dict(row, stopped=str(error), status="partial")
+        return key
+    previous = [*parts, key, row.get("start", follow["node"])]
+    signature = _signature(row, action.arguments, access)
+    reason = None
+    if not action.repeatable:
+        reason = "Review the available actions"
+    elif len(parts) + 1 >= follow["max_steps"] or len(nodes) >= MAX_NODES:
+        reason = "Continuation budget reached"
+    elif not action.fresh and any(nodes[k].get("fingerprint") == signature for k in previous):
+        reason = "Repeated continuation"
+    if reason:
+        nodes[key] = dict(row, stopped=reason, status="partial")
+        return key
+    part = "part_" + uuid4().hex
+    nodes[part] = dict(row, part_of=key, author="host")
+    planned = {k: v for k, v in row.items()
+               if k not in {"receipt", "request", "fingerprint", "reused_from", "stopped", "repeat"}}
+    prior = {follow["node"]: nodes[follow["node"]]["status"]} if follow["node"] != key else {}
+    nodes[key] = dict(planned, status="planned", start=row.get("start", follow["node"] if prior else part),
+                      parts=[*parts, part], depends=sorted({*row["depends"], part}),
+                      when={**row["when"], **prior, part: row["status"]},
+                      follow=dict(follow, node=part), next_digest=digest(action.arguments))
+    return part
 
 
 def _route(state, capacity) -> dict[str, Any]:
@@ -211,6 +272,17 @@ class Work:
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"], working=state.get("working", ()))
+        reported = {k: {field: row[field] for field in ("text", "status", "refs")}
+                    for k, row in nodes.items() if row["kind"] == "finding" and row["status"] != "invalidated"}
+        for key in reported:
+            packet["objects"].pop(key, None)
+        packet["findings"] = reported
+        packet["decision_need"] = {
+            "trigger": route["reason"], "new": [k for k in state["recent"] if not nodes[k].get("reused_from")],
+            "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
+            "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
+            "pending": [k for k, row in nodes.items() if row["status"] == "running"],
+        }
         if state["recent"] and all(nodes[key].get("reused_from") for key in state["recent"]):
             packet["reuse"] = {"originals": {k: nodes[k]["reused_from"] for k in state["recent"]},
                                "notice": "All reads reused existing observations. No new data was obtained. "
@@ -353,22 +425,22 @@ class Work:
         for key in _ready(state):
             row = nodes[key]
             try:
-                args = arguments_for(nodes, key, access.grants)
+                action = action_for(nodes, key, access.grants)
+                args = action.arguments
             except InvalidPlan as error:
                 nodes[key] = dict(row, status="blocked", reason=str(error))
                 recent.append(key)
                 continue
-            signature = digest([row["tool"], row["contract"], row["scope"], args,
-                                access.run, access.source, access.authorization])
+            signature = _signature(row, args, access)
             original = next((k for k, r in nodes.items() if r.get("fingerprint") == signature and
                              r["status"] in CITABLE | {"running"} and r["kind"] == "read"), None)
-            if original and access.grants[row["tool"]].reusable:
+            if original and access.grants[row["tool"]].reusable and not action.fresh:
                 existing = nodes[original]
                 row.update(status=existing["status"], request=existing["request"], fingerprint=signature,
                            reused_from=existing["request"])
                 if "receipt" in existing:
                     row["receipt"] = existing["receipt"]
-                    recent.append(key)
+                    recent.append(_advance(nodes, key, access))
                 continue
             if signature in unresolved:
                 row.update(status="blocked", reason="Check the original request before repeating this read")
@@ -379,7 +451,11 @@ class Work:
             request = "read-" + uuid4().hex
             unresolved[signature] = request
             row.update(request=request, fingerprint=signature, status="running")
-            calls.append(dict(id=key, request=request, tool=row["tool"], arguments=args, scope=row["scope"]))
+            if action.wait_ms:
+                row["waited_ms"] = row.get("waited_ms", 0) + action.wait_ms
+            calls.append(dict(id=key, request=request, tool=row["tool"], arguments=args, scope=row["scope"],
+                              **({"wait_ms": action.wait_ms} if action.wait_ms else {}),
+                              **({"fresh": True} if action.fresh else {})))
         self._commit(state, dict(nodes=nodes, read_count=state["read_count"] + len(calls), recent=recent,
                                  unresolved=unresolved),
                      "dispatch", requests=[c["request"] for c in calls])
@@ -423,7 +499,8 @@ class Work:
                           grants=access.grants, outline=outline)
             if status != "unknown":
                 unresolved.pop(nodes[key]["fingerprint"], None)
-        self._commit(state, dict(nodes=nodes, recent=list(dict.fromkeys([*state["recent"], *keys])),
+        added = [_advance(nodes, key, access) for key in keys]
+        self._commit(state, dict(nodes=nodes, recent=list(dict.fromkeys([*state["recent"], *added])),
                                  unresolved=unresolved,
                                  settled={**state["settled"], request: fingerprint}), "observed", request=request)
         return True
