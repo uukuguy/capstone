@@ -208,7 +208,7 @@ def delivery_limits(nodes):
             or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
 
 
-def _decision_need(state, packet, trigger, questions):
+def _decision_need(state, packet, trigger, questions, grants):
     """Separate new evidence from a closer look at old evidence or a repaired proposal."""
     nodes = state["nodes"]
     directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
@@ -242,7 +242,15 @@ def _decision_need(state, packet, trigger, questions):
         if (key not in consumed and row["status"] in {"ok", "partial"} and "continuation_pointer" in outline
                 and not row.get("part_of") and not row.get("stopped") and not row.get("reused_from")
                 and not outline.get("reused_from")):
-            can_advance[key] = {"tool": row["tool"], "pointer": outline["continuation_pointer"]}
+            target = outline.get("continuation_tool", row["tool"])
+            pointer = outline["continuation_pointer"]
+            grant = grants.get(target)
+            if grant and grant.follow:
+                # A newer status or revoked contract may supersede this offer
+                # while the original observation remains valid history.
+                action = grant.follow(row["receipt"]["ref"], pointer)
+                if action and action.repeatable:
+                    can_advance[key] = {"tool": target, "pointer": pointer}
     previous = state.get("selection")
     selection = None
     if previous and previous["revision"] == state["revision"]:
@@ -618,7 +626,7 @@ class Work:
         for key in reported:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
-        packet["decision_need"] = _decision_need(state, packet, route["reason"], questions)
+        packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants)
         candidates = self._independent(state, access)
         if candidates:
             packet["prior_scope"] = {**state["correction"], "candidates": {

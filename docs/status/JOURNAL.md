@@ -2791,3 +2791,5 @@ check passed. No CI, integration or remote deployment performed.
 - Confirmed the rebuilt executor resumed the original work with six new references. G11 steering still exceeded budget.
 - Expose scoped purposes and provider conditions at decision time. Navigation does not grant a read or imply evidence.
 - 80 Kernel, 897 application and 217 Node checks passed. 35 skipped. PRs #773 and #774 passed hosted checks.
+- a0a9ec8a6 merged through #776 as 5b9b65897. Verify selection with separate provider, source and result checks.
+- 2026-12-19: G12 replay found an inspected candidate missing from all decisions. G13 verified optional cross-operation polling and strict delivery.

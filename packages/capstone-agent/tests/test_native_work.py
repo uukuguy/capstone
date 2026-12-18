@@ -1196,6 +1196,143 @@ def test_elected_poll_waits_for_live_receipts_while_an_independent_branch_comple
     assert work_view(requests[-1])["observations"]["waiter"]["summary"]["result"]["data"]["state"] == "succeeded"
 
 
+def _job_gateway(cfg, upstream, *, owner="operations", readable=True):
+    poll = "data_gateway_job_state"
+    client = SimpleNamespace(call=upstream)
+    gateway_config(cfg, client)
+    catalog = cfg["dataGateway"]["catalog"]
+    catalog["tools"][READ]["_meta"] = {"data-gateway/capability": {"provider_id": "operations"}}
+    catalog["tools"][poll] = {"name": "job_state", "description": "Read one registered job.",
+        "_meta": {"data-gateway/capability": {"provider_id": owner}},
+        "inputSchema": {"type": "object", "required": ["job_ref"], "additionalProperties": False,
+                        "properties": {"job_ref": {"type": "string"}}},
+        "annotations": {"readOnlyHint": readable, "idempotentHint": True, "destructiveHint": False}}
+    catalog["tool_hashes"][poll] = "c" * 64
+    cfg["applicationPolicy"]["allowed_tools"].append(poll)
+    gateway = DataGatewayAccess(client, catalog)
+    gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {READ, poll})
+    return gateway, poll
+
+
+@pytest.mark.parametrize("mode", ["advance", "preview", "direct"])
+def test_job_offer_binds_another_read_contract_without_selecting_it_for_the_user(tmp_path, mode):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append((name, arguments))
+        done = len(calls) == 3 or mode == "direct" and name == poll
+        return {"structuredContent": {"status": "ok", "data": {"job_ref": "run-Z", "state":
+            "succeeded" if done else "running", "next_action": {
+                "tool": "job_state", "arguments": {"job_ref": "run-Z"}}}}}
+
+    cfg = config()
+    gateway, poll = _job_gateway(cfg, upstream)
+    responses = [select(READ, {"key": "current-job"})]
+    if mode == "advance":
+        responses.append(select("agent_work", {"advance": ["t1_0"]}, "continue"))
+    if mode == "direct":
+        responses.append(select(poll, {"job_ref": "run-Z"}, "state"))
+    requests, _, state = run_sdk(tmp_path, cfg, [*responses, DONE], gateway)
+    offer = work_view(requests[1])["decision_need"]["can_advance"]
+    assert offer == {"t1_0": {"tool": poll, "pointer": "/data/next_action"}}
+    assert [n for n, _ in calls] == [READ] + [poll] * {"preview": 0, "direct": 1, "advance": 2}[mode]
+    assert all(args == {"job_ref": "run-Z"} for _, args in calls[1:])
+    assert state["model_count"] == (2 if mode == "preview" else 3)
+    if mode != "preview":
+        assert not work_view(requests[-1])["decision_need"]["can_advance"]
+        assert not gateway._work_action(REQUEST.task_id, poll, "call_one", "/data/next_action")
+
+
+@pytest.mark.parametrize("case", ["other_provider", "other_job", "action_approval", "cost", "expired",
+                                  "unclear_owner", "unknown_alternative", "ambiguous_actions",
+                                  "unreadable", "other_action", "out_of_scope", "invalid_wait", "terminal"])
+def test_cross_operation_offer_requires_an_unambiguous_live_read_only_job(tmp_path, case):
+    async def upstream(name, arguments, catalog):
+        assert name == READ
+        action = {"tool": "job_state", "arguments": {"job_ref": "run-Z"}}
+        data = {"state": "running", "job_ref": "run-Z", "next_action": action}
+        if case == "other_job":
+            action["arguments"]["job_ref"] = "other"
+        if case == "action_approval":
+            action["requires_confirmation"] = True
+        if case == "cost":
+            data["cost_exceeded"] = True
+        if case == "expired":
+            data["state"] = "expired"
+        if case == "terminal":
+            data["complete"] = True
+        if case == "other_action":
+            data["next"] = {"tool": READ, "arguments": {"key": "invalid-alternative"}}
+        if case == "unknown_alternative":
+            data["next"] = {"tool": "not_registered", "arguments": {}}
+        if case == "ambiguous_actions":
+            return {"structuredContent": {"status": "ok", "data": data,
+                "provenance": {"next_actions": [action, {"tool": "other", "arguments": {}}]}}}
+        if case == "out_of_scope":
+            action["arguments"]["site"] = "another"
+        if case == "invalid_wait":
+            data["poll_after_seconds"] = -1
+        return {"structuredContent": {"status": "ok", "data": data}}
+
+    cfg = config()
+    gateway, poll = _job_gateway(cfg, upstream, owner="third-party" if case == "other_provider" else "operations",
+                                 readable=case != "unreadable")
+    if case == "unclear_owner":
+        for tool in gateway._tasks[REQUEST.task_id]["catalog"]["tools"].values():
+            tool.pop("_meta", None)
+    requests, _, state = run_sdk(tmp_path, cfg, [select(READ, {"key": "current-job"}), DONE], gateway)
+    assert not work_view(requests[1])["decision_need"]["can_advance"]
+    assert len(state["nodes"]) == 1
+    if case not in {"unreadable", "other_action", "unclear_owner", "unknown_alternative", "ambiguous_actions"}:
+        assert not gateway._work_action(REQUEST.task_id, poll, "call_one", "/data/next_action")
+
+
+@pytest.mark.parametrize("latest", ["succeeded", "running", "lost"])
+def test_late_job_reply_never_replaces_a_fresher_decision_or_a_lost_response(latest):
+    task = REQUEST.task_id
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def upstream(name, arguments, catalog):
+        state = "running"
+        if name == poll:
+            if not started.is_set():
+                started.set()
+                await release.wait()
+            elif latest == "lost":
+                raise TimeoutError("response lost")
+            else:
+                state = latest
+        return {"structuredContent": {"status": "ok", "data": {"job_ref": "run-Z", "state": state,
+            "next_action": {"tool": poll, "arguments": {"job_ref": "run-Z"}}}}}
+
+    gateway, poll = _job_gateway(config(), upstream)
+
+    def available(ref):
+        return bool(gateway._work_action(task, poll, ref, "/data/next_action"))
+
+    async def exercise():
+        await gateway.call(task, {"call_id": "initial", "name": READ, "arguments": {"key": "current"}})
+        assert available("initial")
+        request = {"name": poll, "arguments": {"job_ref": "run-Z"}}
+        old = asyncio.create_task(gateway.call(task, {**request, "call_id": "old"}))
+        await asyncio.wait_for(started.wait(), 3)
+        assert not available("initial")
+        try:
+            fresh = gateway.call(task, {**request, "call_id": "latest"})
+            if latest == "lost":
+                with pytest.raises(TimeoutError, match="response lost"):
+                    await fresh
+            else:
+                await asyncio.wait_for(fresh, 3)
+        finally:
+            release.set()
+            await old
+        assert not available("old") and not available("initial")
+        assert available("latest") is (latest == "running")
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("advance", [True, False])
 def test_typed_read_can_offer_continuation_without_extending_a_preview(tmp_path, advance):
     calls = []
@@ -1469,7 +1606,8 @@ def test_same_decision_waits_for_an_issued_read_before_reviewing_incomplete_inpu
     assert state["model_count"] == 2
 
 
-def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_or_summary(tmp_path):
+@pytest.mark.parametrize("body", ["Ready.", "\n<capstone-answer> Ready. </capstone-answer> "])
+def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_or_summary(tmp_path, body):
     calls = []
 
     async def upstream(name, arguments, catalog):
@@ -1482,7 +1620,7 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
         "reader": {"action": "check", "terms": ["selected source"]},
         "questions": [{"id": "unit", "text": "Which unit?"}]}, "choose")
     decide["tool_calls"].append({**select(READ, {"key": "spec"}, "source")["tool_calls"][0], "index": 1})
-    finish = select("agent_work", {"deliver": "Ready.", "findings": [
+    finish = select("agent_work", {"deliver": body, "findings": [
         {"text": "The specification uses kV.", "refs": ["t1_0"], "answers": ["unit"]}]}, "answer")
     requests, events, state = run_sdk(tmp_path, cfg, [decide, finish], gateway)
     assert calls == ["spec"] and len(requests) == state["model_count"] == 2
@@ -1560,6 +1698,25 @@ def test_delivery_decision_cannot_issue_actions_or_use_unverified_references(tmp
     requests, _, state = run_sdk(tmp_path, config(), [bad, DONE])
     assert work_view(requests[1])["reason"] == "repair"
     assert not state["nodes"] and not state["result"]["references"] and state["result"]["text"] == "Ready."
+
+
+@pytest.mark.parametrize("body", [
+    "note<capstone-answer>Ready.</capstone-answer>", "<capstone-answer>Ready.</capstone-answer>note",
+    "<capstone-answer>Ready.", "</capstone-answer><capstone-answer>",
+    "<capstone-answer> </capstone-answer>", "<capstone-answer>Ready.</capstone-answer>" * 2,
+    "<capstone-answer><capstone-answer>Ready.</capstone-answer></capstone-answer>",
+    "<capstone-answer><capstone-work>edit</capstone-work>Ready.</capstone-answer>",
+])
+def test_deliver_requires_one_unambiguous_body_even_with_valid_basis(tmp_path, body):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"unit": "kV"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    bad = select("agent_work", {"deliver": body, "basis": ["t1_0"]}, "bad")
+    requests, _, state = run_sdk(tmp_path, cfg, [select(READ, {"key": "spec"}), bad, DONE], gateway)
+    assert work_view(requests[-1])["reason"] == "repair"
+    assert state["model_count"] == 3 and state["result"]["text"] == "Ready."
 
 
 def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_basis(tmp_path):

@@ -443,11 +443,16 @@ class DataGatewayAccess:
 
     def _work_action(self, task_id, name, ref, pointer):
         """Resolve a chosen protocol action from this task's original signed-off receipt."""
+        choice = self._issued_choice(task_id, ref, pointer)
+        return choice[1] if choice and choice[0] == name else None
+
+    def _issued_choice(self, task_id, ref, pointer, *, offer=False):
+        """Resolve one signed action. The caller must still select the target contract."""
         from capability_agent.runtime.work_graph import BoundAction
 
         with self._lock:
             record = self._tasks.get(task_id)
-            if not record or record.get('failure') or name not in record['allowed_tools']:
+            if not record or record.get('failure'):
                 return None
             issued = self._work_issued(task_id, record, ref)
             if not issued:
@@ -482,16 +487,38 @@ class DataGatewayAccess:
             matches = {registered for registered in record['allowed_tools']
                        if action['tool'] in (registered, catalog['tools'][registered].get('name'))}
             args = action.get('arguments')
-            if matches != {name} or not isinstance(args, dict):
+            if len(matches) != 1 or not isinstance(args, dict):
                 return None
+            name, = matches
+            for declaration in (source, data, action):
+                if (any(declaration.get(k) for k in ('approval_required', 'requires_confirmation',
+                        'requires_approval', 'cost_exceeded', 'replan_required'))
+                        or declaration.get('execution_allowed') is False
+                        or declaration.get('retry_same_request') is False):
+                    return None
             # A prepared operation can entail an approval, cost or query
             # comparison. It remains with the application protocol until that
             # protocol can attest equivalence for a declarative plan.
             if 'preparation_ref' in args:
                 return None
-            if 'job_ref' in args and (not isinstance(args['job_ref'], str) or data.get('job_ref') != args['job_ref']
-                                      or ('job_ref', args['job_ref']) not in record.get('issued_operations', {})):
-                return None
+            if 'job_ref' in args:
+                job = args['job_ref']
+                if (not isinstance(job, str) or data.get('job_ref') != job
+                        or ('job_ref', job) not in record.get('issued_operations', {})
+                        or record.get('current_job_receipts', {}).get(job) != ref):
+                    return None
+                if name != receipt['tool']:
+                    # A live read may change operation, never owner or scope.
+                    def owner(tool):
+                        entry = catalog['tools'][tool]
+                        meta = (entry.get('_meta') or {}).get('data-gateway/capability') or {}
+                        publication = entry.get('progressive') or {}
+                        return tuple(publication.get(k) or meta.get(k) for k in ('provider_id', 'registration_id'))
+                    target_owner = owner(name)
+                    if (set(args) != {'job_ref'} or data.get('state') not in ('queued', 'running')
+                            or target_owner != owner(receipt['tool'])
+                            or (offer and not any(target_owner))):
+                        return None
             waits = [action.get('not_before_seconds', 0), data.get('poll_after_seconds', 0)]
             if not all(type(v) in (float, int) and 0 <= v <= 120 and math.isfinite(v) for v in waits):
                 return None
@@ -500,26 +527,39 @@ class DataGatewayAccess:
             wait_ms = max(0, math.ceil((since + max(minimum, *waits) - time.time()) * 1000))
             live = 'job_ref' in args
             repeatable = unique and (not live or bool(minimum))
-            return BoundAction(deepcopy(args), wait_ms, fresh=live, repeatable=repeatable)
+            return name, BoundAction(deepcopy(args), wait_ms, fresh=live, repeatable=repeatable)
 
-    def work_continuation(self, task_id, name, ref, source, grant):
-        """Offer one issued same-operation continuation. Never choose among business options."""
+    def work_continuation(self, task_id, name, ref, source, grants):
+        """Offer a unique next page or live status read. Never select a business alternative."""
         data = source.get('data')
-        if (not isinstance(data, dict) or not grant or not grant.follow or not grant.validate_follow
+        if (not isinstance(data, dict) or name not in grants
                 or not (data.get('complete') is False or data.get('has_more') is True
                         or data.get('state') in ('running', 'queued'))):
             return None
-        candidates = []
-        for pointer in ('/data/next_action', '/data/next', '/provenance/next_actions/0',
-                        '/provenance/agent_guidance/next_actions/0'):
-            action = self._work_action(task_id, name, ref, pointer)
-            if action is None:
-                continue
-            if not action.repeatable or not grant.validate_follow(action.arguments):
+        pointers = ['/data/' + key for key in ('next_action', 'next') if data.get(key) is not None]
+        provenance = source.get('provenance') or {}
+        if not isinstance(provenance, dict):
+            return None
+        for prefix, container in (('/provenance', provenance),
+                                  ('/provenance/agent_guidance', provenance.get('agent_guidance') or {})):
+            if not isinstance(container, dict):
                 return None
-            candidates.append((pointer, fingerprint(action.arguments)))
-        if len({digest for _, digest in candidates}) == 1:
-            return candidates[0][0]
+            if container.get('next_actions'):
+                pointers.append(prefix + '/next_actions/0')
+        candidates = []
+        for pointer in pointers:
+            choice = self._issued_choice(task_id, ref, pointer, offer=True)
+            if choice is None:
+                return None
+            target, action = choice
+            grant = grants.get(target)
+            if (target != name and not action.fresh or not action.repeatable
+                    or not grant or not grant.follow or not grant.validate_follow
+                    or not grant.validate_follow(action.arguments)):
+                return None
+            candidates.append((target, pointer, fingerprint(action.arguments)))
+        if len({(target, digest) for target, _, digest in candidates}) == 1:
+            return candidates[0][:2]
         return None
 
     def work_observation(self, task_id, call_id, name, result, grant):
@@ -804,6 +844,11 @@ class DataGatewayAccess:
             view_identity = record.get('view_refs', {}).get(document['arguments'].get('view_ref'))
             require_capacity('mcp_call_count', len(record['started']) + 1, 'gateway_call')
             record['started'].add(call_id)
+            if consumes_job:
+                # A lost or in-flight reply cannot authorize another poll.
+                current_job = document['arguments']['job_ref']
+                record.get('current_job_receipts', {}).pop(current_job, None)
+                record.setdefault('current_job_requests', {})[current_job] = call_id
             span = {**(context or {}), 'span_id': uuid4().hex, 'tool_call_id': call_id,
                     'tool': name, 'status': 'sending', **({'retry_of': retry_of} if retry_of is not None else {})}
             # Host-owned leaf identity, independent of model-selected call labels.
@@ -1014,6 +1059,13 @@ class DataGatewayAccess:
                         else:
                             record.setdefault('operation_refs', set()).add(ref)
                         issued[field, ref] = item
+                        if field == 'job_ref' and not reused:
+                            # Keep all observations, but let only the latest
+                            # request authorize a new action. A late running
+                            # response must not revive a completed operation.
+                            latest = record.get('current_job_requests', {}).get(ref)
+                            if latest == (call_id if consumes_job else None):
+                                record.setdefault('current_job_receipts', {})[ref] = call_id
         if successful and record.get('map_observer') is not None:
             import logging
             import sqlite3
