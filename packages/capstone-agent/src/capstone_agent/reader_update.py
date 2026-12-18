@@ -105,7 +105,7 @@ class ReaderUpdates:
             self._add("limit", snapshot()["seq"])
         if status == "ok" and call_id not in self.received:
             self.received.add(call_id)
-            if len(self.received) % 8 == 0:
+            if self.sequence == 0 or len(self.received) % 8 == 0:
                 self._add("progress", snapshot()["seq"], count=len(self.received))
 
     def drain(self):
@@ -164,7 +164,11 @@ class ReaderProjection:
                 return None
             self.count = item["count"]
             key = (kind, self.count)
-            text = (f"已收到 {self.count} 份读取结果。" if zh else f"I’ve received {self.count} read results.")
+            if self.count == 1:
+                text = ("已收到首份读取结果。我会核对它能支持哪些结论。" if zh else
+                        "I’ve received the first read result. I’ll check which conclusions it supports.")
+            else:
+                text = (f"已收到 {self.count} 份读取结果。" if zh else f"I’ve received {self.count} read results.")
         if key in self.seen:
             return None
         self.seen.add(key)

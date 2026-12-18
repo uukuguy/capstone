@@ -2779,3 +2779,7 @@ check passed. No CI, integration or remote deployment performed.
 - Group new evidence by affected question. Bind a final answer and findings to one verified decision.
 - Scoped checks passed. 75 Kernel, 871 application and 217 Node tests. 35 skipped. Types and browser layouts passed.
 - Hosted macOS capacity recovered. Scoped checks passed for #770, #771 and #772. The local trial still requires explicit selection.
+- 10d3d92ad merged through #773 as b36fcc1c3. Verify linked delivery and the current request before ending a decision.
+- Verified cross-day handoff and explicit choice. G10 failed the cost and scope checks. Keep alignment optional.
+- Checked frozen source identity, current receipt reuse and early progress. 79 Kernel, 889 application and 217 Node passed. 35 skipped.
+- PR #773 had no hosted runner. Retried the scoped check once after verifying the failed job.

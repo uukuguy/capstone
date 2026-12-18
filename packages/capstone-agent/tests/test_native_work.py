@@ -404,6 +404,13 @@ def _prior(root, *, checkpoint=False):
             {"decision_id": "window", "title": "范围", "option_ids": ["day"], "option_labels": ["当日"]}]}
         cfg["alignment"]["response"] = response
         policy = {**policy, "selected_task_source": cfg["context"]["selected_task_source"], "alignment_response": response}
+    else:
+        source = dict(cfg["context"]["selected_task_source"])
+        page = {**source, "schema": "capstone-selected-task-records/1", "historical_only": True,
+                "events": [], "has_more": False, "next_after": 5, "task_handoff": {
+                    "thread_id": source["thread_id"], "work_id": "public-work", "work_revision": 3,
+                    "revision_ref": previous, "state": {"revision_ref": previous}, "through_event_seq": 7}}
+        policy = {**policy, "selected_task_source": source, "selected_task_records": [page]}
     return storage, port.work.journal.load(), cfg, SimpleNamespace(**vars(REQUEST), native_context=policy)
 
 
@@ -459,12 +466,45 @@ def test_selected_work_follows_its_owner_across_threads_without_transferring_evi
 
 
 @pytest.mark.parametrize("change", ["no_selection", "other_workspace", "other_source", "permission", "revision",
-                                   "expired", "bad_event"])
+                                   "expired", "bad_event", "same_thread", "absent_source", "unselected", "pages",
+                                   "page_thread", "attempt", "frozen_thread", "wrong_ref", "state_ref", "work_version",
+                                   "watermark", "duplicate", "not_historical", "mode"])
 def test_no_transfer_on_missing_grant_or_changed_source(tmp_path, change):
     import os
     storage, state, cfg, req = _prior(tmp_path)
     task = state["binding"]["lease"]
     folder = storage.root / "work" / task
+    native = req.native_context
+    page = native["selected_task_records"][0]
+    frozen = page["task_handoff"]
+    if change == "mode":
+        native["work_mode"] = "standard"
+    if change == "same_thread":
+        cfg["context"]["business_context"]["workspace_id"] = "source-thread"
+    if change == "absent_source":
+        native.pop("selected_task_source")
+    if change == "unselected":
+        page.pop("task_handoff")
+    if change == "pages":
+        native["selected_task_records"] = []
+    if change == "page_thread":
+        page["thread_id"] = "other"
+    if change == "not_historical":
+        page["historical_only"] = False
+    if change == "attempt":
+        page["attempt_id"] = "other"
+    if change == "frozen_thread":
+        frozen["thread_id"] = "other"
+    if change == "wrong_ref":
+        frozen["revision_ref"] = "other"
+    if change == "state_ref":
+        frozen["state"]["revision_ref"] = "other"
+    if change == "work_version":
+        frozen["work_revision"] = True
+    if change == "watermark":
+        frozen["through_event_seq"] = -1
+    if change == "duplicate":
+        native["selected_task_records"].append(dict(page))
     if change == "no_selection":
         cfg["context"]["task_handoff_selected"] = False
     if change == "other_workspace":
@@ -1180,6 +1220,46 @@ def test_repeated_direct_read_adds_no_new_material_and_identifies_original(tmp_p
     assert list(view["reuse"]["originals"].values()) == ["a"]
 
 
+def test_implicit_gateway_reuse_consumes_only_the_reissued_lead_after_correction(tmp_path):
+    calls = []
+    streaming, queued = threading.Event(), threading.Event()
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"value": "verified-" + arguments["key"]}}}
+
+    def correction():
+        streaming.set()
+        assert queued.wait(4)
+        return {"content": "<capstone-answer>Old reply must not win</capstone-answer>"}
+
+    def poll():
+        if not streaming.is_set() or queued.is_set():
+            return []
+        queued.set()
+        return [{"type": "steer", "instruction_id": "update-date", "text": "Keep this site. Use day two."}]
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "site"}, "site-before")
+    first["tool_calls"].append({**select(READ, {"key": "day-one"}, "old")["tool_calls"][0], "index": 1})
+    again = select(READ, {"key": "site"}, "site-after")
+    new = select(READ, {"key": "day-two"}, "new")
+    requests, events, state = run_sdk(tmp_path, cfg, [first, correction, again, new, DONE], gateway, poll=poll)
+    assert sorted(calls) == ["day-one", "day-two", "site"]
+    revised = work_view(requests[2])
+    assert set(revised["prior_scope"]["candidates"]) == {"t1_0", "t1_1"}
+    assert not revised["eligible_refs"]
+    for item in requests[3:]:
+        packet = work_view(item)
+        assert list(packet["prior_scope"]["candidates"]) == ["t1_1"]
+        assert not {"t1_0", "t1_1"} & set(packet["eligible_refs"])
+        assert "verified-day-one" not in json.dumps(packet)
+    renewed, = [n for n in state["nodes"].values() if n.get("request") == "site-after"]
+    assert renewed["receipt"]["outline"]["reused_from"] == "site-before"
+    assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["progress", "applied"]
+
+
 @pytest.mark.parametrize("direct", [False, True])
 def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_path, direct):
     calls = []
@@ -1219,7 +1299,9 @@ def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_p
     current_read = select("agent_observation_read", {"work_node": site, "pointer": "/data/value"}, "valid")
     steps = [first, correction, again, *([stale_read] if direct else []), current_read, DONE]
     requests, events, state = run_sdk(tmp_path, cfg, steps, gateway, poll=poll)
-    applied, = [e["reader_update"] for e in events if e["type"] == "reader_update"]
+    initial, applied = [e["reader_update"] for e in events if e["type"] == "reader_update"]
+    assert initial["kind"] == "progress" and initial["count"] == initial["revision"] == 1
+    assert initial["through"] < applied["through"]
     assert applied["kind"] == "applied" and applied["revision"] == 2
     assert applied["instruction_id"] == "update-date"
     assert sorted(calls) == ["day-one", "day-two", "site"]
