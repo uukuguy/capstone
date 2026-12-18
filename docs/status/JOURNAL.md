@@ -2715,3 +2715,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-18 f49273ea9 tested public updates, correction receipts and manual decisions in the isolated shared conversation.
 - Ten model calls exposed repeated status and unnecessary questions. Four tests and desktop and mobile replays passed.
 - 2026-12-18 0321ee8c2 fenced state-driven inference. Six live trials, twelve grid replays and 59 tests passed.
+- 6834b6993 added revision-aware instruction deduplication and nonmutating snapshots. Sixty-one tests passed. GitHub used process-local Clash.
