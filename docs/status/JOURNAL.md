@@ -2672,3 +2672,5 @@ check passed. No CI, integration or remote deployment performed.
 - 02:10 [4baef85a9] Rebuilt local-dev. App clean, API ready, workers share image 8bbcda034d77. Scoped cache cleanup finished.
 - 02:13 [4baef85a9] Three fresh sessions took 43.47/53.18/66.85s and 13/16/13 requests. No repeated reads of the missing partition.
 - 02:13 Graph passed 1440/1280/390 source, attachment, crossing and overlap checks. make doctor passed.
+- 10:05 [fffc9742e] PR #739 merged. Verified dev graph and closed docs/atlas-regression. CI #738 cancelled, #739 passed.
+- 10:05 User approved the gateway regression handoff. Saved the next actions and unresolved CI diagnostics.
