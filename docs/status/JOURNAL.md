@@ -2732,3 +2732,4 @@ check passed. No CI, integration or remote deployment performed.
 - Selected handoff rechecks workspace, source, scope and revision. Quota rollback preserved the journal. 475 checks passed, 35 skipped.
 - 9ed379860 keeps the logical work identity across selected attempts. Historical judgments cannot authorize actions or supply current evidence.
 - Pinned SDK fenced stale calls and answers. 633 Python, 42 kernel and 146 Node checks passed. Pyright passed.
+- 0c40e2a12 fences outstanding decisions. PR #758 exposed two workflow prefix checks. Preserving condition order passed 314 governance tests.
