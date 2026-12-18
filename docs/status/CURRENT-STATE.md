@@ -17,7 +17,8 @@
 - Applications select bindings, providers, public UI/CLI contracts, and compatibility projections.
 - Domain Packs own semantic tools, contracts, policy, guides, execution, projection, and domain state (`pandapower-domain-pack`, `pypsa-*-domain-pack`, `inventory-domain-pack`, `enterprise-research-domain-pack`).
 - The Kernel (`capability-agent-kernel`) owns neutral composition, bounded context, turns, trajectory, artifacts, replay, and neutral rolling execution queues.
-- Its [work runtime](../reviews/2026-12-18-work-runtime.md) owns versioned judgments, read dependencies, decision claims and replay. The application supplies current grants, observations and delivery contracts.
+- Its [work runtime](../reviews/2026-12-18-work-runtime.md) persists versioned judgments, read dependencies, model decision requests and replayable events. The host schedules admitted actions, waits for relevant receipts and checks authorization before sending a model request. Independent reads may continue during a local decision.
+- The [native executor](../reviews/2026-12-18-work-harness.md) uses this path for eligible aligned instructions when explicitly enabled. A selected history carries work identity under current grants. It does not grant access to a previous workspace. Applications control source access, visible progress, delivery and confirmation.
 - Registered Authorities (`grid-simulator`, `pypsa-model-authority`, `inventory-reference-service`) own model access, deterministic facts, revisions, results, and evidence. `pandapower-application` replaces the retired `grid-agent` distribution and CLI.
 
 ### Execution Paths and Control
@@ -64,6 +65,7 @@
 - Independent distribution of the embedded Copilot and end-to-end UI acceptance in `account` mode.
 - Validation of operating electrical models from raw topology, including equipment state, parameters, scenario, mapping and network boundaries.
 - End-to-end live verification coverage for real gateway data retrieval, interruption, continuation, and refresh recovery beyond unit checks and synthetic benchmarks.
+- The [open-task evaluation](../reviews/2026-12-18-work-validation.md) still has gaps in source coverage and dependable plan selection. Default activation and broader collaboration remain separate decisions.
 - Full GB-scale enterprise resource storage, processing, and model-context budget gates under the accepted enterprise design.
 - Secondary core-evolution architecture backlog, kept separate from active delivery order.
 

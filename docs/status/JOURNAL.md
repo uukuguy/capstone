@@ -2828,3 +2828,10 @@ check passed. No CI, integration or remote deployment performed.
 - 04:36 Local-dev is healthy. All workers use the API image. Scoped macOS checks passed for #788 [90a616fd7].
 - 04:39 Validated 720 interleavings across permission, independent work, correction and restart. Prioritize scope and evidence over timing [580a5570e].
 - 04:39 Preserved raw workspace diagnostics and verified file access limits without carrying prior advice into work decisions.
+- 04:40 Merged 3d0284d65 via #790. Separate workspace access limits from diagnostic advice while keeping original events [a306731b0].
+- 04:45 Rebuilt local-dev. Five modules matched dev. Replayed both authorization cases and 720 schedules after integration [a306731b0].
+- 04:45 Archived seven dialogue replays. All 3556 files matched source bytes in runs/atlas-1218/agent-turns-dialogue-replays.tar.gz.
+- 04:46 Confirmed dev ancestry. Show state scheduling and stalled-work recovery as separate milestones [0d73b43c3, 90a616fd7].
+- 04:50 Verified the documented schedule replay on a fresh temporary ledger. Counts matched local macOS and Pi Linux [a306731b0].
+- 04:51 Verified two Python and three Node snapshot tests. Local-dev stays ready after the isolated test database stopped.
+- 05:04 PR #790 passed on retry after runner capacity cancellation. Local PostgreSQL verified the extra remote skip [a306731b0].
