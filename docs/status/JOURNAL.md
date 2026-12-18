@@ -2718,3 +2718,5 @@ check passed. No CI, integration or remote deployment performed.
 - 6834b6993 added revision-aware instruction deduplication and nonmutating snapshots. Sixty-one tests passed. GitHub used process-local Clash.
 - 2026-12-18 58f3b004f preserved the five architecture questions and eight acceptance checks. Cognitive state precedes production integration.
 - 822b2b446 added versioned judgments and selective context to the work journal. Tests caught hidden refutations. All 73 passed.
+- 5a8c31e76 preserved active evidence and separated execution limits after model failures. Nine trajectories replayed, including one rejection case.
+- 2026-12-18 Cognitive mode retained its view without edits. 79 tests passed in 1.10 s. Twelve traces replayed. One answer misidentified the conflicting sources. Checked the graph at three widths. GitHub used process-local Clash.

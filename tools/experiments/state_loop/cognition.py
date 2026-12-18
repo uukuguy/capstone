@@ -130,8 +130,6 @@ def edit(state, changes, focus):
 def compile_view(state, view, reads):
     """Resolve the decision's business dependencies. Other items stay addressable."""
     graph = state["cognition"]
-    if not graph:
-        return view
     roots = set(state["focus_on"])
     roots.update(k for k, r in graph.items() if r["kind"] in GLOBAL and r["status"] not in RETIRED)
     adverse = {k for k, row in state["receipts"].items() if row["status"] != "ok"}

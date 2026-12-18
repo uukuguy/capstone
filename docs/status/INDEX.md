@@ -17,6 +17,8 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 | [INDEX.md](INDEX.md) | 🟢 active | This discovery hub. |
 | [VERSION-CONTROL.md](VERSION-CONTROL.md) | 🟢 active | Canonical branch, PR, and deployment register. |
 | [2026-12-18-agent-execution-research.md](../reviews/2026-12-18-agent-execution-research.md) | 🟢 active | 复测复盘、论文与工程对照。 |
+| [自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md) | 🟢 active | 五项核心问题、四个架构支柱、八项验收。 |
+| [首批认知状态与决策视图](../reviews/2026-12-18-cognition.md) | 🟢 active | 认知变更、局部投影、修订和回放。 |
 | [2026-12-18-state-wake.md](../reviews/2026-12-18-state-wake.md) | 🟢 active | 状态驱动调度、请求身份和故障恢复。 |
 | [2026-12-18-alignment-dialogue.md](../superpowers/specs/2026-12-18-alignment-dialogue.md) | 🟢 active | 协作对齐 2.0 主会话进展和纠偏试验。 |
 | [2026-12-18-intent-loop.md](../reviews/2026-12-18-intent-loop.md) | 🟢 active | 委托准入、缺项追问、跨进程求解接回。 |

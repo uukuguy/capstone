@@ -17,7 +17,7 @@ def item(key, kind="question", status="open", *, version=0, deps=(), refs=(), sc
 
 def test_recorded_decisions_replay_without_model_or_history(tmp_path):
     replay(tmp_path)
-    assert len(list(tmp_path.glob("*.db"))) == 9
+    assert len(list(tmp_path.glob("*.db"))) == 12
 
 
 def propose(loop, target, *changes, focus=()):
@@ -187,4 +187,16 @@ def test_unexecuted_actions_are_not_displayed_as_evidence(tmp_path):
     assert request["eligible_refs"] == ["definitions", "mapping", "object", "partition"]
     with pytest.raises(ValueError, match="blocked"):
         loop.decide(loop.seq, {"answer": "wrong", "refs": ["series"]})
+    loop.db.close()
+
+
+def test_citation_boundary_does_not_depend_on_model_volunteering_changes(tmp_path):
+    loop = start(tmp_path, anhui)
+    assert loop.view(cognitive=True)["decision_request"]["eligible_refs"] == []
+    loop.decide(loop.seq, plan("series"), include_inputs=True)
+    settle(loop)
+    view = loop.view(cognitive=True)
+    assert not view["decision_request"]["objects"]
+    assert "series" in view["decision_request"]["execution_limits"]
+    assert "series" not in view["evidence"]
     loop.db.close()

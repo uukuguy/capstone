@@ -27,7 +27,7 @@ blocked_results 表示受阻结果。评估 independent_checks 是否仍能独�
 
 def project(loop):
     return [{"role": "system", "content": RULES},
-            {"role": "user", "content": encode(loop.view(link_exceptions=True))}]
+            {"role": "user", "content": encode(loop.view(link_exceptions=True, cognitive=True))}]
 
 
 def trial(path, name, model):
@@ -65,7 +65,10 @@ def trial(path, name, model):
 
 
 def replay(directory):
-    for line in Path(__file__).with_name("cognition-trials.jsonl").read_text().splitlines():
+    lines = []
+    for name in ("cognition-trials.jsonl", "cognition-final.jsonl"):
+        lines.extend(Path(__file__).with_name(name).read_text().splitlines())
+    for line in lines:
         row = json.loads(line)
         choices = iter(row["decisions"])
         path = directory / (row["variant"] + "-" + row["case"] + ".db")

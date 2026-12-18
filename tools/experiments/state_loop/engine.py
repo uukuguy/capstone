@@ -190,7 +190,7 @@ class Loop:
                 return more
             reachable.update(more)
 
-    def view(self, *, link_exceptions=False):
+    def view(self, *, link_exceptions=False, cognitive=False):
         s = self.state
         require(s.get("wake") and not s["stopped"], "not a decision boundary")
         rows = s["receipts"]
@@ -224,7 +224,9 @@ class Loop:
                     choices={k: dict(description=v.description, requires=list(v.inputs))
                              for k, v in self.reads.items() if k in available},
                     remaining=8 - s["turns"])
-        return deepcopy(cognition.compile_view(s, view, self.reads))
+        if cognitive or s["cognition"]:
+            view = cognition.compile_view(s, view, self.reads)
+        return deepcopy(view)
 
     def boundary(self):
         """Summarize the unresolved decision, not the number of completed tools."""
