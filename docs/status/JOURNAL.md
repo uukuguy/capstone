@@ -2815,3 +2815,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Guard unconfirmed calls across corrections and selected handoffs. Verified late receipts and replay. PR #785 CI passed.
 - 2026-12-19: 3c9a4a322 merged through #786 as 417ad606b. Keep unconfirmed operations fenced after correction and handoff.
 - 2026-12-19: Reopen paused recovery paths. Keep concurrent reads owned. A separate handoff exposed repeated repair without new information.
+- 2026-12-19: b1315a49f merged through #787 as 9e27aeeff. Reopen paused paths and protect active reads from plan changes.
+- 2026-12-19: Bound rejected decisions by work progress. Verify host limits, correction priority and current source access.

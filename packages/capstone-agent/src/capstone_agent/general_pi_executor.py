@@ -587,6 +587,27 @@ class GeneralPiProcess:
         committed_alignment = None
         completed_answer: str | None = None
         work_instructions = {}
+
+        def forward_instructions(poll):
+            assert process.stdin is not None
+            supplements = poll()
+            if not isinstance(supplements, Iterable):
+                raise ValueError('General Pi instruction poll must return iterable frames')
+            for supplement in supplements:
+                if (not isinstance(supplement, dict) or set(supplement) != {'type', 'instruction_id', 'text'}
+                        or supplement.get('type') != 'steer'
+                        or not isinstance(supplement.get('instruction_id'), str)
+                        or re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', supplement['instruction_id']) is None
+                        or not isinstance(supplement.get('text'), str) or not supplement['text'].strip()):
+                    raise ValueError('General Pi instruction frame is invalid')
+                require_capacity('input_text_chars', len(supplement['text']), 'native_instruction')
+                encoded = (json.dumps(supplement) + '\n').encode()
+                require_capacity('rpc_frame_bytes', len(encoded), 'native_instruction')
+                process.stdin.write(encoded)
+                process.stdin.flush()
+                if work_port:
+                    work_instructions[supplement['instruction_id']] = supplement['text']
+
         try:
             assert process.stdin is not None
             if not inventory_only:
@@ -601,23 +622,7 @@ class GeneralPiProcess:
                 poll = getattr(on_event, 'poll_instructions', None)
                 if callable(poll) and time.monotonic() - last_instruction_poll >= .1:
                     last_instruction_poll = time.monotonic()
-                    supplements = poll()
-                    if not isinstance(supplements, Iterable):
-                        raise ValueError('General Pi instruction poll must return iterable frames')
-                    for supplement in supplements:
-                        if (not isinstance(supplement, dict) or set(supplement) != {'type', 'instruction_id', 'text'}
-                                or supplement.get('type') != 'steer'
-                                or not isinstance(supplement.get('instruction_id'), str)
-                                or re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', supplement['instruction_id']) is None
-                                or not isinstance(supplement.get('text'), str) or not supplement['text'].strip()):
-                            raise ValueError('General Pi instruction frame is invalid')
-                        require_capacity('input_text_chars', len(supplement['text']), 'native_instruction')
-                        encoded = (json.dumps(supplement) + '\n').encode()
-                        require_capacity('rpc_frame_bytes', len(encoded), 'native_instruction')
-                        process.stdin.write(encoded)
-                        process.stdin.flush()
-                        if work_port:
-                            work_instructions[supplement['instruction_id']] = supplement['text']
+                    forward_instructions(poll)
                 try:
                     frame = frames.get(timeout=0.05)
                 except Empty:
@@ -644,6 +649,17 @@ class GeneralPiProcess:
                     reply = work_port.exchange(event)
                     for update in work_port.updates.drain():
                         on_event(update)
+                    if event["operation"] == "next" and reply["result"].get("action") == "limited":
+                        # Recheck the inbox at the delivery boundary. A pending
+                        # instruction travels before the reply on the same pipe.
+                        if callable(poll):
+                            forward_instructions(poll)
+                        if not work_instructions.keys() - work_port.supplements.keys():
+                            answer = work_port.finish_limit(reply["result"])
+                            self.usage = accounting.summary()
+                            self.usage["native_tools"] = self.tools
+                            completed_answer = answer
+                            return answer
                     encoded = (json.dumps(reply, ensure_ascii=False) + '\n').encode()
                     require_capacity('rpc_frame_bytes', len(encoded), 'work_reply')
                     process.stdin.write(encoded)

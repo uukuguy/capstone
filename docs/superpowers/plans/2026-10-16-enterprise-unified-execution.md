@@ -43,7 +43,8 @@
 - PR #784 交付主模型发送前确认。发送前由宿主核对工作修订、租约、视图摘要和排队身份。两种写入失败时本机模型端零访问。
 - PR #785 交付局部推理期间的独立执行。真实 SDK 和同步屏障验证已选依赖链与条件补救。改令、凭据变化、预算和权限均受控。
 - PR #786 交付更正与交接中的未决操作核对。核对发送资格、未决工具和迟到回执，通过内核、正式执行器与重放检查。
-- `fix/work-decision-readiness` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。让调度只等待可自行推进的路径。局部修订不得使在途操作丢失归属，用户更正保留优先权。
+- PR #787 交付补救路径可执行性与在途保护。通过 17 种顺序和暂停对照。内核、运行器、原生执行器及远端聚焦验证通过。
+- `fix/work-repair-progress` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。验证无进展时的再次唤醒依据和可恢复答复。历史记录、当前授权、原件访问和证据资格分别验证。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

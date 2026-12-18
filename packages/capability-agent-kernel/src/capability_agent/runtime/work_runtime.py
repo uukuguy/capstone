@@ -571,6 +571,12 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "execute", "ready": ready}
     if during is not None:
         return {"action": "wait", "requests": [during]}
+    if (state.get("repair") or {}).get("stage") == "held":
+        # A rejected proposal is not new information. A receipt can still
+        # open another decision, and ready actions above always run first.
+        if pending:
+            return {"action": "wait", "requests": pending}
+        return {"action": "limited", "reason": "no_progress"}
     window = window or _review(state)
     # A final decision cannot deliver while any request is outstanding.
     if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
@@ -698,6 +704,14 @@ class Work:
         return state, access
 
     def _commit(self, state, updates, kind, **details):
+        # Neither request IDs nor queue, permit or retry bookkeeping open
+        # a new repair cycle. Only changes to the work can do that.
+        if (kind in {"decision", "inspect", "dispatch", "observed", "retired_confirmed", "withdrawn", "instruction"}
+                or kind == "handoff" and details.get("reset")):
+            if state.get("repair"):
+                updates = dict(updates, repair=None)
+            if kind in {"dispatch", "observed", "retired_confirmed"} and state.get("wake") in {"repair", "replan"}:
+                updates = dict(updates, wake=None, diagnostic=None)
         after = {**state, **updates}
         current = self._access()
         if after["binding"] != current.binding():
@@ -886,6 +900,9 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
+        if state.get("repair"):
+            packet["decision_need"]["recovery"] = {
+                key: state["repair"][key] for key in ("stage", "since", "repeated")}
         unconfirmed = len(state.get("prior_direct", ())) + len(_open_direct(state).keys() - set(_waiting(state)))
         if unconfirmed:
             packet["decision_need"]["unconfirmed_direct"] = unconfirmed
@@ -1029,10 +1046,19 @@ class Work:
 
     def reject(self, request, diagnostic):
         state, _ = self._load()
-        self._claimed(state, request, response=True)
-        self._commit(state, dict(claim=None, wake="repair", diagnostic=text(diagnostic),
-                                 recent=state["claim"]["recent"] + state["recent"]),
-                     "rejected", request=request)
+        claim = self._claimed(state, request, response=True)
+        diagnostic = text(diagnostic)
+        previous = state.get("repair") or {}
+        stage = {None: "correct", "correct": "replan", "replan": "held"}[previous.get("stage")]
+        # A proposal made before a concurrent receipt did not get a chance
+        # to consider it. Charge no failed correction to the new view.
+        recovery = None if state["recent"] else dict(
+            stage=stage, since=previous.get("since", claim["through"]), constraint=digest(diagnostic),
+            repeated=previous.get("constraint") == digest(diagnostic))
+        self._commit(state, dict(claim=None, wake="replan" if recovery and stage == "replan" else "repair",
+                                 repair=recovery, diagnostic=diagnostic,
+                                 recent=list(dict.fromkeys([*claim["recent"], *state["recent"]]))),
+                     "rejected", request=request, recovery=stage if recovery else "changed")
 
     def check_assessments(self, request, records):
         """Validate an explicit delivery before issuing the terminal receipt. Commit nothing here."""
@@ -1171,6 +1197,18 @@ class Work:
         self._commit(state, updates, "decision", request=request, changes=changes, rechecked=selection,
                      author="model", **note)
         return updates.get("selection")
+
+    def finish_limit(self, message, *, expected, capacity):
+        """Close only a verified stalled or exhausted view, without a synthetic model response."""
+        state, _ = self._prepare()
+        require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
+                "Work changed before the limited reply")
+        route = _route(state, capacity)
+        require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
+                and not _waiting(state), "Work can still progress")
+        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=delivery_limits(state["nodes"])))
+        self._commit(state, dict(result=result, status="done"), "delivery", author="host", reason=route["reason"])
+        return result["text"]
 
     def deliver(self, answer):
         """Only for an application-owned, explicitly satisfied delivery contract."""

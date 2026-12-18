@@ -368,6 +368,13 @@ def _selected_work(storage, request, config, source_revision):
                                 "Check unconfirmed requests with the original owner before repeating work."}
         if recovery["unconfirmed"] or recovery["model"] != "none":
             historical["recovery"] = recovery
+        if not alignment:
+            historical["access"] = {
+                "records_only": True, "transferred_files": False,
+                "current_resource_count": len(config.get("resourceReferences", ())),
+                "record_pages": len(native["selected_task_records"]),
+                "records_truncated": native.get("records_truncated") is True,
+            }
         if alignment:
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
@@ -546,7 +553,19 @@ class NativeWork:
             return {"action": "model", **claim}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
+        if route["action"] == "limited":
+            return {**route, "through": self.work.snapshot()["seq"]}
         return route
+
+    def finish_limit(self, route):
+        """The host owns this receipt. Never publish a rejected model draft."""
+        require(not self.claim and not self.calls and not self.terminal, "Work is still running")
+        reason = route["reason"]
+        require(reason in {"no_progress", "model_budget"}, "Unknown work limit")
+        message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
+                   "本次任务已达到模型调用上限，尚未完成全部要求。")
+        message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
+        return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity)
 
     def _links(self, values):
         """Resolve obvious references. A diagnosis cannot become a citation."""
@@ -663,6 +682,9 @@ class NativeWork:
                     args.setdefault("offset", 0)
                     args.setdefault("limit", 20)
             args["observation_ref"] = source.get("outline", {}).get("observation_ref")
+            require(args["observation_ref"] and INSPECT in self.allowed,
+                    "This is not an issued field source. Use focus for an indexed summary. "
+                    "Only inspect current originals with an observation_ref.")
             require(_valid_selection(args), "Use a source node and exact field pointers")
             edits.append(dict(id=f"i{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
                               when={key: source["status"]}, purpose=proposal.get("decision", INSPECT)))
