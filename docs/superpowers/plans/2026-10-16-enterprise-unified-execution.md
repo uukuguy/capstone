@@ -2,6 +2,8 @@
 
 ## 2026-12-18 · shared-agent 网关观察复用
 
+- `fix/turn-history` → dev。#741 首轮目录路径达到 28 轮，追加滚动精简与大指标集合的可读索引。按同一设计重跑定向检查和真实原题。
+
 - `perf/agent-turns` → dev。按[分阶段上下文设计](../specs/2026-12-18-agent-turns.md)实施。依赖 #736–#738 的任务回执和缺口验证。先测引用、授权和恢复，再复测三轮原题，分别记录正确性、轮次及生成成本。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
