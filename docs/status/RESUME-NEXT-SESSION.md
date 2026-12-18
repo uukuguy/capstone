@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #787。补救路径可执行性与在途保护已合入 `9e27aeeff`。通过 17 种顺序和暂停对照。内核、运行器、原生执行器及远端聚焦验证通过。 `fix/work-repair-progress` 位于 .worktrees/agent-turns。用无变化的连续拒绝和新事件回放验证收口，检查真实交接的原件权限边界。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #788。按工作进展控制纠错与受限交付已合入 `90a616fd7`。拒绝、改选、独立回执、交付前改令和可用原件均有回环验证。 `fix/work-reused-decisions` 位于 .worktrees/agent-turns。对照已确认回执、新目标、独立工作和新输入，复核有无授权原件的实际任务。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

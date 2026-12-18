@@ -1128,6 +1128,40 @@ def test_pending_user_update_wins_at_the_host_limit_boundary(tmp_path, monkeypat
     assert "recovery" not in work_view(requests[-1])["decision_need"]
 
 
+@pytest.mark.parametrize("follow", ["reuse", "consumer", "another_input"])
+def test_previously_seen_plan_cannot_generate_new_work_by_renaming_a_read(tmp_path, follow):
+    outgoing = []
+
+    async def upstream(name, arguments, catalog):
+        outgoing.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"key": arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+
+    def plan(node, key="original", *rest):
+        row = dict(id=node, tool=READ, arguments={"key": key})
+        return select("agent_work", {"changes": [row, *rest]}, node)
+
+    next_choice = {"reuse": plan("another"),
+                   "consumer": plan("another", "original", dict(id="next", tool=READ,
+                                                              arguments={"key": "other"}, depends=["another"])),
+                   "another_input": plan("another", "other")}
+    requests, _, state = run_sdk(tmp_path, cfg, [plan("first"), plan("second"), next_choice[follow], DONE], gateway)
+    review = work_view(requests[2])
+    assert review["reason"] == "reconsider"
+    assert review["decision_need"]["new"] == [] and review["decision_need"]["reused"] == ["second"]
+    assert "agent_observation_read" in [t["function"]["name"] for t in requests[2]["tools"]]
+    after = work_view(requests[-1])
+    if follow == "reuse":
+        assert outgoing == ["original"] and set(state["nodes"]) == {"first", "second"}
+        assert after["reason"] == "repair" and "already visible" in after["diagnostic"]
+    else:
+        assert outgoing == ["original", "other"] and "another" in state["nodes"]
+        assert after["reason"] == "synthesis" and "recovery" not in after["decision_need"]
+    assert state["read_count"] == len(outgoing)
+
+
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     calls = []
 

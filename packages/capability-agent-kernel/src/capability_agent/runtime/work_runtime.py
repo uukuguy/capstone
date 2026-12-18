@@ -478,6 +478,35 @@ def _signature(row, args, access):
                    access.run, access.source, access.authorization])
 
 
+def _only_renames_visible_reads(state, claim, nodes, changes, access):
+    """Reject only a new name for an already presented, host-reused plan."""
+    if not changes or not claim["recent"] or state["recent"] or any(
+            "tool" not in edit or edit["version"] for edit in changes):
+        return False
+
+    def identity(row):
+        # An issued continuation or transfer can require a fresh request.
+        # Never resolve it speculatively while reviewing an edit.
+        grant = access.grants.get(row.get("tool"))
+        if (not grant or not grant.reusable or row["kind"] != "read" or grant.version != row["contract"]
+                or any(row.get(k) for k in ("bind", "repeat", "follow", "from_request", "part_of"))):
+            return None
+        return digest([_signature(row, row["arguments"], access), row.get("targets", []), row["depends"],
+                       row.get("after", []), row.get("when", {}), row["text"]])
+
+    visible = set()
+    for key in claim["recent"]:
+        row = state["nodes"][key]
+        if (row["status"] != "ok" or not row.get("reused_from") or row.get("reused_from") != row.get("request")
+                or row.get("same_view_as", key) not in claim.get("presented", ())):
+            return False
+        match = identity(row)
+        if not match:
+            return False
+        visible.add(match)
+    return all(identity(nodes[edit["id"]]) in visible for edit in changes)
+
+
 def _advance(nodes, key, access):
     """Keep each receipt. Make the selected node ready for dependants only at the end."""
     row = nodes[key]
@@ -583,10 +612,14 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "wait", "requests": pending}
     if state["model_count"] >= state["max_models"]:
         return {"action": "limited", "reason": "model_budget"}
-    if not state["wake"] and not pending:
+    # A reused partial window can still report the same gap. A new
+    # failure or an earlier issue now ready for review takes priority.
+    if not state["wake"] and not pending and not ready and set(window.ready).issubset(state["recent"]):
         received = [state["nodes"][k] for k in state["recent"]]
+        if received and all(r.get("reused_from") and r["status"] == "ok" for r in received):
+            return {"action": "model", "reason": "reconsider"}
         if any(r.get("same_view_as") or (r.get("region") and r.get("reused_from")) for r in received) and all(
-                r.get("same_view_as") or r.get("reused_from") or r["status"] == "error" or
+                r.get("same_view_as") or r.get("reused_from") or
                 r.get("receipt", {}).get("outline", {}).get("reused_from") for r in received):
             return {"action": "model", "reason": "reconsider"}
     return {"action": "model", "reason": state["wake"] or (
@@ -1129,6 +1162,9 @@ class Work:
                                             and nodes[k]["kind"] != "read"
                                             and nodes[k]["status"] not in RETIRED][:32]), nodes)
         require(all(nodes[k]["status"] not in RETIRED for k in focus), "Invalid focus")
+        if not external and not selection and "answer" not in proposal and (not focus or focus == state["focus"]):
+            require(not _only_renames_visible_reads(state, claim, nodes, changes, access),
+                    "The same result is already visible. Use it, select a different input or revise the plan.")
         require(len(nodes) + len(external) <= MAX_NODES, "Work graph full")
         pending = set(direct_guards(state)) if external else set()
         for call in external:
