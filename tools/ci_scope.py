@@ -705,6 +705,62 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
         return False
 
 
+WORK_HARNESS_SOURCES = {
+    'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
+}
+WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
+    *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{name}.py'
+      for name in ('graph', 'runtime', 'journal')),
+    *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
+        'general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'data_gateway_relay.py',
+        'resources/general-sdk.mjs', 'resources/general-context.mjs')),
+    'packages/capability-agent-kernel/tests/runtime/test_work_runtime.py',
+    'packages/capstone-agent/tests/test_native_work.py', 'packages/capstone-agent/tests/test_general_pi_server.py',
+    'tools/tests/test_host_runtime_contract.py',
+}
+
+
+def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
+    """Only the opt-in variable and grouped native runtime copies belong here."""
+    if path == 'compose.yaml':
+        setting = '      CAPSTONE_AUTONOMOUS_WORK: ${CAPSTONE_AUTONOMOUS_WORK:-0}\n'
+        anchor = '      CAPSTONE_EXPERIMENTAL_LLM_POOL: ${CAPSTONE_EXPERIMENTAL_LLM_POOL:-0}\n'
+        return old.count(anchor) == 1 and 'CAPSTONE_AUTONOMOUS_WORK' not in old and new == old.replace(anchor, anchor + setting)
+    if path != 'deploy/general-pi.Dockerfile':
+        return False
+    base = 'packages/capability-agent-kernel/src/capability_agent/runtime/'
+    execution = f'COPY {base}execution_queue.py capability_agent/runtime/execution_queue.py\n'
+    copies = (' \\\n     '.join(['COPY ' + base + 'execution_queue.py',
+              *(base + 'work_' + name + '.py' for name in ('graph', 'journal', 'runtime')),
+              'capability_agent/runtime/']) + '\n')
+    if old.count(execution) != 1:
+        return False
+    expected = old.replace(execution, copies)
+    for anchor, extra in [('general_pi_executor.py', 'native_work.py'),
+                          ('resources/general-sdk.mjs', 'resources/native-work.mjs')]:
+        prefix = '     packages/capstone-agent/src/capstone_agent/'
+        entry = prefix + anchor + ' \\\n'
+        if expected.count(entry) != 1:
+            return False
+        expected = expected.replace(entry, entry + prefix + extra + ' \\\n')
+    return expected == new
+
+
+def work_harness_deployment_diff(paths: list[str], base: str, head: str) -> bool:
+    if not WORK_HARNESS_SOURCES.intersection(paths):
+        return False
+    for path in set(paths) & {'compose.yaml', 'deploy/general-pi.Dockerfile'}:
+        try:
+            old, new = [subprocess.check_output(['git', 'show', f'{revision}:{path}'], text=True)
+                        for revision in (base, head)]
+        except (subprocess.CalledProcessError, OSError):
+            return False
+        if not work_harness_deployment_document(path, old, new):
+            return False
+    return True
+
+
 ALIGNED_WORK_MODE_ANCHORS = {
     'packages/capstone-agent/src/capstone_agent/alignment_cards_pg.py',
     'packages/capstone-agent/src/capstone_agent/alignment_memory.py',
@@ -1214,6 +1270,7 @@ def capstone_artifacts_paths(paths: list[str]) -> bool:
 
 
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
+             work_harness_deployment: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
              gateway_bindings_startup: bool = False, gateway_slice_discovery: bool = False,
@@ -1224,6 +1281,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    if (target == 'dev' and WORK_HARNESS_SOURCES.intersection(paths)
+            and 'packages/capstone-agent/tests/test_native_work.py' in paths
+            and all(path in WORK_HARNESS_FILES or _control_path(path)
+                    or work_harness_deployment and path in {'compose.yaml', 'deploy/general-pi.Dockerfile'}
+                    for path in paths)):
+        return 'work-harness'
     copilot_contract = {
         'packages/capstone-app/scripts/verify-copilot-package.mjs',
         'packages/capstone-app/src/copilot/dualHostContract.test.tsx',
@@ -2066,6 +2129,7 @@ def main() -> None:
             print('application-metadata')
             return
         print(classify(paths, target=args.target, release=args.release,
+                       work_harness_deployment=work_harness_deployment_diff(paths, args.base, args.head),
                        code_mode_deployment=code_mode_deployment_diff(paths, args.base, args.head),
                        debug_deployment=debug_deployment_diff(paths, args.base, args.head),
                        execution_lifecycle_deployment=execution_lifecycle_deployment_diff(paths, args.base, args.head),

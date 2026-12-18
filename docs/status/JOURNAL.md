@@ -2730,3 +2730,5 @@ check passed. No CI, integration or remote deployment performed.
 - PR #757 rerun passed. Phase F loopback used two model requests for three verified reads without replaying assistant turns.
 - a9d7db872 binds work decisions to Pi, verifies gateway receipts and indexes history. 42 kernel, 13 SDK checks passed.
 - Selected handoff rechecks workspace, source, scope and revision. Quota rollback preserved the journal. 475 checks passed, 35 skipped.
+- 9ed379860 keeps the logical work identity across selected attempts. Historical judgments cannot authorize actions or supply current evidence.
+- Pinned SDK fenced stale calls and answers. 633 Python, 42 kernel and 146 Node checks passed. Pyright passed.

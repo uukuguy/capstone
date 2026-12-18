@@ -892,6 +892,7 @@ export function createInstructionSteering(session,config,emit) {
   const capacities=resolveLimits({...defaults,...config.runtimeLimits},{mode:config.runtimeLimitMode});
   const entries=new Map();
   const instructionLimit=config.instructionLimit??capacities.native_instruction_count;
+  let wakeWork;
   if(!Number.isSafeInteger(instructionLimit)||instructionLimit<1)throw new TypeError('Invalid native instruction limit');
   let closed=false;
   const originalText=config.input?.kind==='text'?config.input.text:null;
@@ -942,7 +943,24 @@ export function createInstructionSteering(session,config,emit) {
       // slash-command expansion from changing an ordinary user supplement.
       const message=`User instruction (${frame.instruction_id}):\n${frame.text}`;
       entries.set(frame.instruction_id,{text:frame.text,message});
+      if(config.workRuntime){
+        wakeWork?.();
+        return;
+      }
       await session.steer(message);
+    },
+    workPending(){return config.workRuntime&&[...entries.values()].some(item=>!item.consumed);},
+    async waitForRead(reads){
+      if(this.workPending())return;
+      try{await Promise.race([...reads,new Promise(resolve=>{wakeWork=resolve;})]);}
+      finally{wakeWork=undefined;}
+    },
+    consumeWork(){
+      for(const [id,entry] of entries)if(!entry.consumed){
+        // The host commits the updated instruction before acknowledging it.
+        emit({type:'general_pi_instruction_consumed',instruction_id:id});
+        entry.consumed=true;
+      }
     },
     close(){closed=true;unsubscribe();if(agent)agent.transformContext=previousTransform;}
   };
@@ -2140,7 +2158,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
-      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,emit,project:rpcEvent}):undefined;
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:rpcEvent}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;

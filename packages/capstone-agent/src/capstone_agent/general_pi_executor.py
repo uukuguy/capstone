@@ -776,11 +776,11 @@ class GeneralPiProcess:
                         details = event.get('result', {}).get('details', {})
                         committed_alignment = (details.get('result', {}).get('delivery')
                             if event.get('isError') is not True and details.get('ok') is True else None)
+                    if work_port and event['type'] == 'general_pi_instruction_consumed':
+                        key = event['instruction_id']
+                        work_port.supplement(key, work_instructions[key])
                     on_event(event)
                     if work_port:
-                        if event['type'] == 'general_pi_instruction_consumed':
-                            key = event['instruction_id']
-                            work_port.supplement(key, work_instructions[key])
                         work_port.event(event)
         except Exception as error:
             self.usage = accounting.summary()

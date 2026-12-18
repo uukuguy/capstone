@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- `a9d7db872` 之后已验证显式选中任务接续，先前判断带有历史标识，跨授权和过期时不带入。下一步核验并发更正与局部失败。
+- [接入 F](../reviews/2026-12-18-work-harness.md)完成并发更正与局部失败的回环核验。下一步集成、重建 local-dev，执行相同修订下的业务对照。未切换默认模式。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。当前 `feat/work-harness` 在 .worktrees/agent-turns 接入原生 Pi、角色授权、网关和模型请求池。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取。继续核验授权接手、并发冲突和实际入口。保留标准模式。
 

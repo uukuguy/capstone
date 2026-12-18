@@ -189,6 +189,10 @@ class NativeWork:
         self.work.instruct(identity, merged, scope={"instruction": identity},
                            expected=self.work.snapshot()["revision"])
         self.supplements[identity] = content
+        # The old transports can still drain. Their receipts stay in the
+        # original host trace and cannot enter the new decision.
+        self.calls.clear()
+        self.early_errors.clear()
         self.claim = None
 
     def _next(self):

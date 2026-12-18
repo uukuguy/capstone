@@ -169,7 +169,7 @@ class Work:
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
                        nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], diagnostic=None, history=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
-                       model_count=0, read_count=0,
+                       model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
                        max_models=self.max_models, max_reads=self.max_reads,
                        wake="correction" if state else "handoff" if predecessor else "instruction")
         self._commit(state, updates, "instruction", identity=identity)

@@ -1,3 +1,5 @@
+2026-12-18 [原生执行接入 F](../reviews/2026-12-18-work-harness.md)已通过真实 SDK 回环。PR #757 远端复跑通过。真实模型与网关对照待验。
+
 2026-12-18 [自主工作内核](../reviews/2026-12-18-work-runtime.md)验证图修订、慢分支提前决策及跨进程恢复。#756 已合入。正式入口待接入。
 
 2026-12-18 [自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)已归档。[首批认知状态与决策视图](../reviews/2026-12-18-cognition.md)为隔离验证。正式入口未变。#755 已合入，远端验证任务取消。
@@ -2801,7 +2803,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | experiment/cognitive-state | 已关闭 | `dd8a8a2d5` 经 #756 合入 `8dd4609ae`。79 项测试与 12 条认知回放。远端类型检查报 143 项。 | 已关闭 | shared-agent |
 | feat/autonomous-work | 已关闭 | `9de7e5eef` 经 #757 合入 `4738cabcd`。40 项内核工作与分层测试通过。 | 已关闭 | shared-agent |
-| feat/work-harness | shared-agent → dev | `a9d7db872` 接入原生 Pi、网关与模型请求池。已验证选中任务接续和配额回滚。 | 验证并发更正与真实入口，再做业务对照。 | shared-agent |
+| feat/work-harness | shared-agent → dev | `a9d7db872` 接入 Pi、网关与请求池。`9ed379860` 支持选中任务接续。已验证并发更正。 | 集成后重建 local-dev，进行业务对照。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |

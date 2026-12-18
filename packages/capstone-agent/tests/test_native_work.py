@@ -56,11 +56,17 @@ def gateway_config(cfg, client):
     return gateway
 
 
-def run_sdk(root, cfg, responses, gateway=None):
+def run_sdk(root, cfg, responses, gateway=None, *, poll=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
     events, requests, failures = [], [], []
+    class Observer:
+        def __call__(self, event):
+            events.append(event)
+
+        def poll_instructions(self):
+            return poll() if poll else []
     port = configure_work(root, REQUEST, cfg, gateway, lambda: False)
     assert port
 
@@ -89,6 +95,9 @@ def run_sdk(root, cfg, responses, gateway=None):
                 self.send_error(400)
                 return
             answer = responses[index]
+            if callable(answer):
+                answer = answer()
+            assert isinstance(answer, dict)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -113,7 +122,7 @@ def run_sdk(root, cfg, responses, gateway=None):
                 model_reasoning=False, context_extension=EXTENSION, sdk_config=cfg)
             (workspace / "input.txt").write_text("selected file result")
             answer = GeneralPiProcess(argv, env, workspace).run(QUERY, timeout=20, cancelled=lambda: False,
-                on_event=events.append, work_port=port)
+                on_event=Observer(), work_port=port)
         finally:
             server.shutdown()
             thread.join(timeout=2)
@@ -322,3 +331,74 @@ def test_private_work_storage_quota_rolls_back_before_dispatch(tmp_path):
     assert port.work.snapshot() == state
     assert not port.supplements
     assert port.work.journal.load(replay=True)["instruction"] == QUERY
+
+
+@pytest.mark.parametrize("old", [select("read", {"path": "input.txt"}), {"content": "<capstone-answer>Old.</capstone-answer>"}])
+def test_user_correction_fences_an_inflight_response_before_dispatch_or_delivery(tmp_path, old):
+    streaming, queued = threading.Event(), threading.Event()
+
+    def first():
+        streaming.set()
+        assert queued.wait(3)
+        return old
+
+    def poll():
+        if not streaming.is_set() or queued.is_set():
+            return []
+        queued.set()
+        return [{"type": "steer", "instruction_id": "change-1", "text": "Use the revised date."}]
+
+    requests, events, state = run_sdk(tmp_path, config(), [first, DONE], poll=poll)
+    assert state["revision"] == 2 and state["result"]["text"] == "Ready."
+    assert not state["nodes"]
+    assert len([e for e in events if e["type"] == "general_pi_instruction_consumed"]) == 1
+    assert not any(e["type"] == "tool_execution_end" and e["isError"] is False for e in events)
+    assert "Use the revised date" in json.dumps(requests[1]["messages"])
+    assert "Old." not in json.dumps(requests[1]["messages"])
+
+
+def test_unexpected_gap_wakes_decision_before_slow_sibling_and_fences_early_answer(tmp_path):
+    cfg = config()
+    slow_started, early = threading.Event(), threading.Event()
+
+    async def upstream(name, arguments, catalog):
+        if arguments["key"] == "slow":
+            slow_started.set()
+            assert early.wait(4)
+            return {"structuredContent": {"status": "ok", "next": "late observation"}}
+        assert slow_started.wait(4)
+        return {"structuredContent": {"status": "unavailable", "gaps": ["missing partition"]}}
+
+    def early_answer():
+        early.set()
+        return {"content": "<capstone-answer>Premature.</capstone-answer>"}
+
+    plan = [{"id": name, "version": 0, "tool": READ, "arguments": {"key": name}} for name in ["slow", "fast"]]
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    requests, events, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), early_answer, DONE], gateway)
+    middle, final = [json.dumps(r["messages"]) for r in requests[1:]]
+    assert "missing partition" in middle and "late observation" not in middle and "running" in middle
+    assert "late observation" in final and "missing partition" in final and "Premature" not in final
+    assert state["nodes"]["fast"]["status"] == "gap"
+    assert state["nodes"]["slow"]["status"] == "ok"
+
+
+def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        calls.append(key)
+        return {"structuredContent": {"status": "unavailable" if key == "main" else "ok", "next": key}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "check", "version": 0, "tool": READ, "arguments": {"key": "main"}},
+            {"id": "fallback", "version": 0, "tool": READ, "arguments": {"key": "alternate"},
+             "when": {"check": "gap"}},
+            {"id": "also", "version": 0, "tool": READ, "arguments": {"key": "alternate"},
+             "when": {"check": "gap"}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert calls == ["main", "alternate"] and state["read_count"] == 2
+    assert state["nodes"]["fallback"]["request"] == state["nodes"]["also"]["request"]
+    assert "alternate" in json.dumps(requests[1]["messages"])

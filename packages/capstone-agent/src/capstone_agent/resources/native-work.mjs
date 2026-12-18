@@ -61,12 +61,12 @@ export function workTransport(emit){
 
 const assistantCalls=message=>(message.content??[]).filter(part=>part.type==='toolCall');
 
-export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
   let claim,accepted,continuation,closing=false;
-  const lifetime=new AbortController();
+  let lifetime=new AbortController();
   async function run(call,signal){
     const info={toolName:call.tool,toolCallId:call.request};
     const combined=signal?AbortSignal.any([signal,lifetime.signal]):lifetime.signal;
@@ -84,7 +84,13 @@ export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
   async function next(signal){
     for(;;){
       signal?.throwIfAborted();
+      if(steering.workPending()){
+        lifetime.abort();
+        lifetime=new AbortController();
+        steering.consumeWork();
+      }
       const step=await request('next');
+      if(steering.workPending())continue;
       if(step.action==='model')return step;
       if(step.action==='execute'){
         for(const call of step.calls){
@@ -97,7 +103,7 @@ export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
       if(step.action==='wait'){
         // A completion can arrive between emission of the host reply and its
         // receipt here. Recheck once if the last promise already drained.
-        if(running.size)await Promise.race(running.values());
+        if(running.size)await steering.waitForRead(running.values());
         else if(step.requests.some(id=>!completed.has(id)))throw Error('Recover the original work request');
         continue;
       }
@@ -122,6 +128,7 @@ export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
   };
 
   agent.beforeToolCall=async(context,signal)=>{
+    if(steering.workPending())return {block:true,reason:'User correction pending'};
     const prior=await before?.call(agent,context,signal);
     if(prior?.block)return prior;
     signal?.throwIfAborted();
@@ -141,9 +148,11 @@ export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
           return {block:true,reason:diagnostic};
         }
       }
+      if(steering.workPending())return {block:true,reason:'User correction pending'};
       accepted=await request('choose',{request:claim.request,proposal,
         calls:calls.filter(c=>c.name!==workToolName).map(c=>({id:c.id,tool:c.name,fingerprint:hash(c.arguments??{})}))});
     }
+    if(steering.workPending())return {block:true,reason:'User correction pending'};
     if(!accepted.accepted)return {block:true,reason:accepted.diagnostic};
     return prior;
   };
@@ -151,7 +160,11 @@ export function installWorkLoop(session,{request,invoke,prepare,emit,project}){
   agent.shouldStopAfterTurn=async(context,signal)=>{
     const {message,toolResults}=context;
     const calls=assistantCalls(message);
-    if(calls.length&&!accepted){
+    if(steering.workPending()){
+      // A tool response already schedules another turn. A text-only response
+      // needs a fresh decision even when the SDK would normally stop.
+      if(!calls.length)continuation={actionId:claim.request,prompt:'Apply the pending instruction.'};
+    }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
       await request('invalid',{request:claim.request,diagnostic:String(toolResults?.[0]?.content?.[0]?.text
         ??'No selected action passed validation').slice(0,512)});
