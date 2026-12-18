@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #779。同一决策内核对返回集合已合入 `e5f97bdf4`。按签发范围核对集合、重数与顺序。保留原件和快照限制。合成对照完成，默认未变。 `fix/work-typed-findings` 位于 .worktrees/agent-turns。核对首次交付、修正、引用与公开诊断。复测原题。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #780。正式交付前核验带编号的判断已合入 `471446f84`。同一失败声明重放保留全部引用，修正提示与活动记录隔离被拒草稿。 `feat/work-alignment-preference` 位于 .worktrees/agent-turns。验证发送、刷新、撤去能力和会话隔离。安徽业务对照未达标前保持当前默认。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

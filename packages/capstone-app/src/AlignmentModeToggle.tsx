@@ -19,7 +19,7 @@ export default function AlignmentModeToggle({
       className={active ? 'alignment-mode-toggle is-active' : 'alignment-mode-toggle'}
       aria-pressed={active}
       disabled={disabled}
-      title="开启后：先用已有探查记忆定位，遇到关键分歧会停下请你确认一次"
+      title={active ? '本会话已开启协作对齐。点击关闭。' : '开启后会自动核对不同写法，遇到影响结果的分歧时请你确认。'}
       onClick={() => onToggle(!active)}
     >
       <span className="alignment-mode-toggle-icon-wrap" aria-hidden="true">

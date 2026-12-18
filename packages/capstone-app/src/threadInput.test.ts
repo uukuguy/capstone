@@ -74,6 +74,13 @@ describe('typed composer input', () => {
     writeInputDraft('aligned-session', aligned)
     expect(readInputDraft('aligned-session')?.work_mode).toBe('aligned')
     expect(buildInputSubmission('查询变电站', aligned).work_mode).toBe('aligned')
+    expect(buildInputSubmission('查询变电站', aligned, false)).not.toHaveProperty('work_mode')
+    const disabled = { ...aligned, work_mode: 'standard' as const }
+    writeInputDraft('disabled-session', disabled)
+    expect(readInputDraft('disabled-session')?.work_mode).toBe('standard')
+    expect(buildInputSubmission('查询变电站', disabled)).not.toHaveProperty('work_mode')
+    sessionStorage.setItem('invalid-session.input',JSON.stringify({...aligned,work_mode:'unverified'}))
+    expect(readInputDraft('invalid-session')).toBeUndefined()
     expect(buildInputSubmission('查询变电站', { mode: 'capstone', context: aligned.context })).not.toHaveProperty('work_mode')
   })
 })

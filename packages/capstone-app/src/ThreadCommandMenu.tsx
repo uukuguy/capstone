@@ -120,7 +120,7 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
   const draftError = inputDraftError(draft, catalog)
   const inputTools = <div className="thread-input-tools">
       <LlmProfileMenu catalog={catalog?.llm_profiles} value={draft.llm_profile_id} disabled={disabled||loading} onChange={id=>{if(onBeforeChange?.()!==false)onChange({...draft,llm_profile_id:id})}}/>
-      <AlignmentModeToggle enabled={catalog?.alignment_mode?.enabled} active={draft.work_mode==='aligned'} disabled={disabled||loading} onToggle={next=>{if(onBeforeChange?.()!==false)onChange({...draft,work_mode:next?'aligned':undefined})}}/>
+      <AlignmentModeToggle enabled={catalog?.alignment_mode?.enabled} active={draft.work_mode==='aligned'} disabled={disabled||loading} onToggle={next=>{if(onBeforeChange?.()!==false)onChange({...draft,work_mode:next?'aligned':'standard'})}}/>
     </div>
   return <div ref={root} className="thread-input-controls" style={panelHeight === undefined ? undefined : { '--thread-input-panel-space': `${panelHeight}px` } as CSSProperties} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
     onClickCapture={event => {
@@ -145,6 +145,10 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     }}>
     {typeof children !== 'function' && inputTools}
     {draftError && <p className="thread-input-warning" role="alert">{draftError}</p>}
+    {!passthrough && draft.work_mode==='aligned' && !catalog?.alignment_mode?.enabled &&
+      <p className="thread-input-warning" role="status">
+        {loading ? '正在读取本会话的协作对齐设置。' : '协作对齐暂不可用。本次按标准模式发送，保留本会话的选择。'}
+      </p>}
     {candidates.length > 0 && <div role="listbox" aria-label="输入命令" className="thread-settings-popover thread-input-panel">{candidates.map((item, i) => <button type="button" role="option" aria-selected={i === index % candidates.length} key={item.text} onClick={() => { if(item.text==='/debug'||item.text==='/goal'||item.text==='/mission'){aui.composer.setText(item.text+' ');setDismissed(item.text);return} aui.composer.setText(''); open(item.text === '/skills' ? 'skills' : 'context') }}>{item.text}<span>{item.label}</span></button>)}</div>}
     {panel === 'skills' && <section role="dialog" aria-label="已安装技能" className="thread-settings-popover thread-input-panel">
       <div className="thread-input-heading"><strong>已安装技能</strong><button type="button" onClick={close}>关闭</button></div>
