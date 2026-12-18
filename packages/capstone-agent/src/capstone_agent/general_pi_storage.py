@@ -49,7 +49,7 @@ class GeneralPiStorage:
             path.chmod(0o700)
         sync_directory(root)
 
-    def _check_space(self, additional: int, check=lambda: None) -> None:
+    def _check_space(self, additional: int, check=lambda: None) -> int:
         """Called under the storage lock. Reservations cover active temporary files."""
         requested = additional + sum(self._copy_reservations.values())
         for item in self.root.iterdir():
@@ -64,6 +64,18 @@ class GeneralPiStorage:
                 requested += self._scan_size(item, check)
         if requested > self.max_bytes:
             raise CapacityExceeded('native_storage_bytes', requested, self.max_bytes, 'persistence')
+        return self.max_bytes - requested
+
+    @contextmanager
+    def work_write_budget(self):
+        """Charge the active work journal against the same private storage quota."""
+        with self.lock:
+            free = self._check_space(0)
+            def check(growth):
+                if growth > free:
+                    raise CapacityExceeded('native_storage_bytes', self.max_bytes - free + growth,
+                                           self.max_bytes, 'work_journal')
+            yield check
 
     def _scan_size(self, path: Path, check) -> int:
         check()

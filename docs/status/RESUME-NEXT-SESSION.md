@@ -2,6 +2,8 @@
 
 > Updated 2026-12-18 CST. Session active.
 
+- `a9d7db872` 之后已验证显式选中任务接续，先前判断带有历史标识，跨授权和过期时不带入。下一步核验并发更正与局部失败。
+
 - PR #757 合入 dev 4738cabcd，远端重跑通过。当前 `feat/work-harness` 在 .worktrees/agent-turns 接入原生 Pi、角色授权、网关和模型请求池。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取。继续核验授权接手、并发冲突和实际入口。保留标准模式。
 
 - 以[自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)为准。[认知状态首批验证](../reviews/2026-12-18-cognition.md)覆盖 A、B 和局部修订。记录在 runs/atlas-1218/cognitive-*/。接下来验证计划替换、开放问题及交付覆盖、慢分支下的局部决策和跨会话恢复。真实请求池接入移至 F。核心研发可离线推进。

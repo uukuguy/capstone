@@ -6,7 +6,9 @@ instruction text, task identity, tool receipts, provider IDs and delivery.
 
 from hashlib import sha256
 import json
+import logging
 from pathlib import Path
+import sqlite3
 from typing import Any
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, require, text
@@ -15,6 +17,7 @@ from capability_agent.runtime.work_runtime import Access, Work
 
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .native_tool_composition import COMPOSITION_POLICY
+from .general_pi_storage import request_hash
 
 SCHEMA = "capstone-native-work/1"
 ALIGNMENT_POLICY = (
@@ -66,10 +69,69 @@ def _summary(result, call_id):
                       ensure_ascii=False)[:32768]
 
 
+def _selected_work(storage, request, config, source_revision):
+    """Reopen only the historical version authorized by this instruction.
+
+    Each receiving attempt gets its own journal and lease. The link retains
+    the logical work identity, never the old grants or executable plan.
+    """
+    context = config.get("context", {})
+    source = context.get("selected_task_source") or {}
+    alignment = config["alignment"].get("response") or {}
+    workspace = request.managed_workspace
+    previous = source.get("attempt_id")
+    if (not storage or not workspace or not previous or previous == request.parent_attempt_id
+            or not source.get("thread_id") or not (context.get("task_handoff_selected") is True
+            or alignment.get("source_attempt_id") == previous)):
+        return None
+    task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
+    from .native_task_context import public_document
+    native = public_document(request.native_context or {})
+    policy = native.get("policy") if isinstance(native, dict) else None
+    if not isinstance(native, dict) or not isinstance(policy, dict):
+        return None
+    try:
+        with storage.lock:
+            record = storage.load(task)
+            if not record or record.get("expired") or not record.get("result"):
+                return None
+            original = record["request"]
+            prior = original.get("native_context") or {}
+            if (request_hash(original) != record["request_hash"] or original["task_id"] != task
+                    or original["parent_attempt_id"] != previous or original.get("managed_workspace") != workspace
+                    or original["business_context"]["workspace_id"] != source["thread_id"]
+                    or prior.get("work_mode") != "aligned"
+                    or prior.get("gateway_binding") != native.get("gateway_binding")
+                    or not set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"])):
+                return None
+            path = storage.root / "work" / task / "events.sqlite3"
+            if not path.is_file():
+                return None
+            state = WorkJournal(path, workspace, previous, read_only=True).load()
+        if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
+                or state["binding"]["session"] != source["thread_id"] or state["binding"]["source"] != source_revision):
+            return None
+        items = [(key, row) for key, row in state["nodes"].items()
+                 if row["kind"] not in {"read", "external"} and row["status"] != "invalidated"]
+        items.sort(key=lambda item: item[1]["status"] not in {"limited", "open", "refuted", "suspended"})
+        judgments = {key: {k: row[k] for k in ("kind", "version", "text", "status", "author")}
+                     for key, row in items[:16]}
+        historical = {"historical_only": True, "source_attempt": previous, "judgments": judgments,
+                      "other_judgments": len(items) - len(judgments), "prior_stage": state["status"],
+                      "unconfirmed_requests": len(state["unresolved"]) + int(bool(state["claim"])),
+                      "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
+                                "Check unconfirmed requests with the original owner before repeating work."}
+        return (dict(work_id=state["work_id"], run=previous, revision=state["revision"], through=state["seq"],
+                     digest=digest(historical)), historical)
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
+        logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
+        return None
+
+
 class NativeWork:
     """One private stream per task. It grants no new execution or evidence privileges."""
 
-    def __init__(self, *, root: Path, request, config, gateway, cancelled):
+    def __init__(self, *, root: Path, request, config, gateway, cancelled, storage):
         self.task = request.task_id
         self.attempt = request.parent_attempt_id
         self.config = config
@@ -91,6 +153,7 @@ class NativeWork:
         self.last_reply = None
         self.last_hash = None
         self.workspace = request.managed_workspace or request.task_id
+        self.storage, self.request = storage, request
         self.session = (config.get("context", {}).get("business_context") or {}).get("workspace_id") or self.task
         self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
                               config.get("resourceReferences", []),
@@ -99,9 +162,14 @@ class NativeWork:
                                   config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})])
         directory = root / "receipts" / "work" / self.task
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.work = Work(WorkJournal(directory / "events.sqlite3", self.workspace, self.attempt), self.access,
+        journal = WorkJournal(directory / "events.sqlite3", self.workspace, self.attempt,
+                              write_budget=storage.work_write_budget if storage else None)
+        self.work = Work(journal, self.access,
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
-        self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0)
+        prior = _selected_work(storage, request, config, self.source)
+        self.predecessor = prior[0] if prior else None
+        self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
+                           predecessor=self.predecessor)
 
     def access(self):
         if self.cancelled():
@@ -131,7 +199,9 @@ class NativeWork:
                 self.calls[call["request"]] = call
             return {"action": "execute", "calls": calls}
         if route["action"] == "model":
-            claim = self.work.claim(capacity=self.capacity)
+            selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
+            previous = selected[1] if selected and selected[0] == self.predecessor else None
+            claim = self.work.claim(capacity=self.capacity, historical=previous)
             self.claim = claim["request"]
             return {"action": "model", **claim}
         if route["action"] == "wait" and self.claim:
@@ -262,7 +332,7 @@ def eligible(config):
             and (not runtime.get("isolatedTaskExecution") or runtime.get("adaptiveAgentLoop") is True))
 
 
-def configure_work(root, request, config, gateway, cancelled):
+def configure_work(root, request, config, gateway, cancelled, *, storage=None):
     """Only an explicitly selected interactive aligned instruction uses this path."""
     if not config.get("alignment") or not eligible(config):
         return None
@@ -273,7 +343,7 @@ def configure_work(root, request, config, gateway, cancelled):
     if {"read", "bash"}.intersection(tools) and "agent_observation_read" not in tools:
         tools.append("agent_observation_read")
     config["applicationPolicy"] = {**policy, "allowed_tools": tools}
-    port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled)
+    port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled, storage=storage)
     config["workRuntime"] = {"schema": SCHEMA}
     config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
     config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}

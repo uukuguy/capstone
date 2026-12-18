@@ -2728,3 +2728,5 @@ check passed. No CI, integration or remote deployment performed.
 - 0be7c7b5e persists model claims, admissions and local decisions. Same-target arrivals require a new review. Other receipts merge.
 - 9de7e5eef merged as 4738cabcd via #757. Graph checked. Runner allocation failed before setup. One scoped rerun queued.
 - PR #757 rerun passed. Phase F loopback used two model requests for three verified reads without replaying assistant turns.
+- a9d7db872 binds work decisions to Pi, verifies gateway receipts and indexes history. 42 kernel, 13 SDK checks passed.
+- Selected handoff rechecks workspace, source, scope and revision. Quota rollback preserved the journal. 475 checks passed, 35 skipped.

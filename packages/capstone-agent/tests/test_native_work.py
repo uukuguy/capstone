@@ -234,3 +234,91 @@ def test_non_interactive_and_standard_modes_keep_original_runtime(tmp_path, key,
     assert configure_work(tmp_path, REQUEST, cfg, None, lambda: False) is None
     assert "workRuntime" not in cfg and "agent_work" not in cfg["applicationPolicy"]["allowed_tools"]
     assert not (tmp_path / "receipts").exists()
+
+
+def _prior(root):
+    from hashlib import sha256
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(root / "receipts")
+    previous = "case-18"
+    task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
+    cfg = config()
+    cfg["context"]["business_context"] = {"workspace_id": "source-thread"}
+    policy = {"work_mode": "aligned", "policy": {"allowed_tools": ["read"]}}
+    req = SimpleNamespace(task_id=task, parent_attempt_id=previous, managed_workspace="workspace-1",
+                          native_context=policy)
+    original = {**vars(req), "business_context": cfg["context"]["business_context"]}
+    port = configure_work(root, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    choice = port.work.claim()
+    port.work.decide(choice["request"], {"changes": [
+        {"id": "verify", "version": 0, "kind": "question", "text": "Verify the original unit", "status": "open"}]},
+        external=[{"id": "actual", "tool": "read", "request": "call-original", "fingerprint": "abc"}])
+    port.work.observe("call-original", status="ok", summary="prior secret observation", ref="call-original")
+    port.work.deliver({"text": "Waiting on a decision", "outcome": "needs_input", "limits": ["verify"]})
+    storage.save(original, {"status": "completed"})
+    cfg = config()
+    cfg["context"].update(business_context={"workspace_id": "new-thread"}, task_handoff_selected=True,
+                           selected_task_source={"thread_id": "source-thread", "attempt_id": previous})
+    return storage, port.work.journal.load(), cfg, SimpleNamespace(**vars(REQUEST), native_context=policy)
+
+
+def test_selected_work_follows_its_owner_across_threads_without_transferring_evidence(tmp_path):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    _, original, cfg, request = _prior(tmp_path)
+    reopened = GeneralPiStorage(tmp_path / "receipts")
+    port = configure_work(tmp_path, request, cfg, None, lambda: False, storage=reopened)
+    assert port
+    view = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]["view"]
+    assert view["reason"] == "handoff" and view["revision"] == 2
+    assert view["historical_work"]["judgments"]["verify"]["text"] == "Verify the original unit"
+    assert not view["observations"] and not view["eligible_refs"] and not view["index"]
+    assert "prior secret observation" not in json.dumps(view)
+    assert original["work_id"] == port.work.journal.load()["work_id"]
+    assert port.work.journal.load()["binding"]["session"] == "new-thread"
+    assert not cfg["context"]["messages"]
+
+
+@pytest.mark.parametrize("change", ["no_selection", "other_workspace", "other_source", "permission", "revision",
+                                   "expired", "bad_event"])
+def test_no_transfer_on_missing_grant_or_changed_source(tmp_path, change):
+    import os
+    storage, state, cfg, req = _prior(tmp_path)
+    task = state["binding"]["lease"]
+    folder = storage.root / "work" / task
+    if change == "no_selection":
+        cfg["context"]["task_handoff_selected"] = False
+    if change == "other_workspace":
+        req.managed_workspace = "other"
+    if change == "other_source":
+        cfg["context"]["selected_task_source"]["thread_id"] = "changed"
+    if change == "permission":
+        req.native_context["policy"]["allowed_tools"] = []
+    if change == "revision":
+        cfg["resourceReferences"] = [{"resource_id": "new"}]
+    if change == "expired":
+        os.utime(storage.root / "records" / (task + ".json"), (0, 0))
+        assert storage.sweep(set()) == {task}
+        assert not folder.exists()
+    if change == "bad_event":
+        (folder / "events.sqlite3").write_bytes(b"invalid")
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    view = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]["view"]
+    assert view["reason"] == "instruction" and not view.get("historical_work")
+    assert port.work.journal.load()["work_id"] != state["work_id"]
+
+
+def test_private_work_storage_quota_rolls_back_before_dispatch(tmp_path):
+    from capstone_agent.application_capacity import CapacityExceeded
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False, storage=storage)
+    assert port
+    state = port.work.snapshot()
+    storage.max_bytes = port.work.journal.path.stat().st_size
+    with pytest.raises(CapacityExceeded):
+        port.supplement("large", "x" * 65536)
+    assert port.work.snapshot() == state
+    assert not port.supplements
+    assert port.work.journal.load(replay=True)["instruction"] == QUERY

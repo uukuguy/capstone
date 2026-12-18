@@ -696,6 +696,9 @@ class GeneralPiHost:
         bind_gateway_observations = getattr(run_task, 'bind_gateway_observation_reader', None)
         if callable(bind_gateway_observations):
             bind_gateway_observations(self.storage.selected_gateway_observation)
+        bind_work = getattr(run_task, 'bind_work_storage', None)
+        if callable(bind_work):
+            bind_work(self.storage)
 
     def record_gateway_operations(self, task_id, value):
         from .structural_context import checked_gateway_operations
@@ -2031,6 +2034,11 @@ class GeneralPiHost:
 class NativeTaskRunner:
     """Pi uses a task UID; host secrets remain in a different root process."""
     instruction_transport = True
+    work_storage: GeneralPiStorage | None = None
+
+    def bind_work_storage(self, storage: GeneralPiStorage) -> None:
+        self.work_storage = storage
+
     mission_transport = True
     from .managed_resource_service import ManagedResourceService
     managed_resource_service: ManagedResourceService | None = None
@@ -2900,7 +2908,7 @@ class NativeTaskRunner:
             if getattr(self, 'autonomous_work', False) is True:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
-                                           cancelled)
+                                           cancelled, storage=self.work_storage)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,

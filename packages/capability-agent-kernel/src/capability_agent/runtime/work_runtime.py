@@ -140,14 +140,14 @@ class Work:
                            status="cancelled" if state["status"] == "cancelled" else "active")
         return self._commit(state, updates, "handoff", reset=reset)
 
-    def instruct(self, identity, instruction, *, scope, expected, carry=None):
+    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
         require(isinstance(scope, dict) and len(scope) <= 32 and all(
             identifier(k) and text(v) for k, v in scope.items()), "Invalid instruction scope")
         carry = [] if carry is None else carry
-        signature = digest([instruction, scope, carry])
+        signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else []))
         old = state.get("instructions", {}).get(identity)
         if old:
             require(old["digest"] == signature, "Instruction identity changed")
@@ -155,13 +155,23 @@ class Work:
         require(type(expected) is int and state.get("revision", 0) == expected, "Stale instruction")
         require(len(state.get("instructions", {})) < 256, "Instruction capacity reached")
         nodes = carry_forward(state.get("nodes", {}), scope, carry, access.grants)
-        revision = expected + 1
+        if predecessor is not None:
+            require(not state and isinstance(predecessor, dict)
+                    and set(predecessor) == {"work_id", "run", "revision", "through", "digest"}
+                    and all(text(predecessor[k], 256) for k in ("work_id", "run", "digest"))
+                    and all(type(predecessor[k]) is int and predecessor[k] > 0 for k in ("revision", "through")),
+                    "Invalid work predecessor")
+        revision = (predecessor["revision"] if predecessor else expected) + 1
+        previous = predecessor or state.get("predecessor")
+        work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
+                       work_id=work_id, predecessor=previous,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
                        nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], diagnostic=None, history=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=0, read_count=0,
-                       max_models=self.max_models, max_reads=self.max_reads, wake="correction" if state else "instruction")
+                       max_models=self.max_models, max_reads=self.max_reads,
+                       wake="correction" if state else "handoff" if predecessor else "instruction")
         self._commit(state, updates, "instruction", identity=identity)
         return revision
 
@@ -191,12 +201,17 @@ class Work:
         if state.get("status") == "active":
             self._commit(state, dict(status="cancelled", claim=None), "cancelled")
 
-    def claim(self, *, capacity=1):
+    def claim(self, *, capacity=1, historical=None):
         state, access = self._load()
         route = _route(state, capacity)
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"])
+        if state.get("predecessor"):
+            if historical is not None and digest(historical) == state["predecessor"]["digest"]:
+                packet["historical_work"] = historical
+            else:
+                packet["historical_work"] = {"status": "unavailable", "revalidate": True}
         packet.update(reason=route["reason"], revision=state["revision"], through=state["seq"],
                       instruction=state["instruction"], scope=state["scope"], issues=_issues(state),
                       grants=sorted(access.grants), diagnostic=state["diagnostic"],
