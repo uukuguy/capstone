@@ -448,17 +448,27 @@ def _answer(nodes, answer):
                 references={k: nodes[k]["receipt"]["ref"] for k in basis})
 
 
-def _annotate(nodes, records, claim, state, access, external):
-    """Admit optional business judgments without allowing any additional operation."""
-    require(isinstance(records, list) and 0 < len(records) <= 13
+def _annotate(nodes, records, claim, state, access, external, *, final=False):
+    """Admit business judgments without allowing any additional operation."""
+    # One decision may have eight questions and sixteen findings.
+    require(isinstance(records, list) and 0 < len(records) <= 25
             and len(nodes) + len(records) + len(external) <= MAX_NODES, "Invalid record")
     reserved = {c["id"] for c in external}
+    reserved.update(row["receipt"]["ref"] for row in nodes.values() if "receipt" in row)
+    remaining = {"decision": 1, "question": 8, "finding": 16}
     for item in records:
         require(isinstance(item, dict) and item.get("kind") in ("decision", "finding", "question")
                 and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets"}
                 and item.get("version") == 0 and identifier(item.get("id")) not in reserved
                 and (item["kind"] != "question" or item.get("status") == "open")
                 and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
+        remaining[item["kind"]] -= 1
+        require(remaining[item["kind"]] >= 0, "Too many statements of one kind")
+        if final:
+            require(item["kind"] != "decision", "Only assessments may accompany final delivery")
+            if item["kind"] == "question":
+                require(any(isinstance(r, dict) and r.get("kind") == "finding" and isinstance(r.get("targets"), list)
+                            and item["id"] in r["targets"] for r in records), "Unassessed final question")
         for field in ("refs", "diagnostics"):
             for key in refs(item.get(field, []), claim["inputs"]):
                 require(nodes[key] == state["nodes"][key], "Judgment basis changed")
@@ -765,7 +775,13 @@ class Work:
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "rejected", request=request)
 
-    def decide(self, request, proposal, *, external=(), records=None, build_answer=None):
+    def check_assessments(self, request, records):
+        """Validate an explicit delivery before issuing the terminal receipt. Commit nothing here."""
+        state, access = self._load()
+        claim = self._claimed(state, request)
+        _annotate(state["nodes"], records, claim, state, access, (), final=True)
+
+    def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
         claim = self._claimed(state, request)
@@ -797,19 +813,14 @@ class Work:
             # malformed optional record must not cause a new model request,
             # alter a valid call, or repair a rejected plan.
             try:
-                if build_answer is not None:
-                    require(isinstance(records, list) and all(isinstance(c, dict) and c.get("kind") in ("finding", "question")
-                            for c in records), "Only assessments may accompany final delivery")
-                    for c in records:
-                        if c["kind"] == "question":
-                            require(any(r["kind"] == "finding" and isinstance(r.get("targets"), list)
-                                        and c.get("id") in r["targets"] for r in records), "Unassessed final question")
-                else:
+                if build_answer is None:
                     require(external or any("tool" in c for c in changes), "Missing action")
-                nodes = _annotate(nodes, records, claim, state, access, external)
+                nodes = _annotate(nodes, records, claim, state, access, external, final=build_answer is not None)
                 changes = [*changes, *records]
                 note["judgments"] = [c["id"] for c in records]
             except InvalidPlan:
+                if require_assessments:
+                    raise
                 note["record_omitted"] = True
                 note["record_stage"] = "admission" if records else "normalization"
         directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]

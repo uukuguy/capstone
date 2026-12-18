@@ -152,7 +152,8 @@ export function workTool(reader){
       addresses:{...list,maxItems:8,description:'Question ids investigated by this decision.'},
       findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question.',
         items:{type:'object',required:['text','refs'],additionalProperties:false,
-          properties:{text:{type:'string',minLength:1,maxLength:1024},refs:{...list,minItems:1},
+          properties:{id:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',description:'Optional new finding id.'},
+            text:{type:'string',minLength:1,maxLength:1024},refs:{...list,minItems:1},
             answers:{...list,maxItems:8,description:'Question ids this assessment answers.'},
             status:{type:'string',enum:['supported','limited','refuted']}}}},
       decision:{type:'string',minLength:1,maxLength:1024,description:'The specific unanswered question or choice that affects the answer. Use the user language.'},
@@ -232,7 +233,8 @@ function workRecord(message){
          !record.questions.every(q=>keys(q,['id','text'])&&typeof q.id==='string'&&typeof q.text==='string')))||
        (record.decision!==undefined&&typeof record.decision!=='string')||
        (record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>4||
-         !record.findings.every(f=>keys(f,['text','refs','status','answers'])&&typeof f.text==='string'&&ids(f.refs)&&ids(f.answers)&&
+         !record.findings.every(f=>keys(f,['id','text','refs','status','answers'])&&(f.id===undefined||typeof f.id==='string')&&
+           typeof f.text==='string'&&ids(f.refs)&&ids(f.answers)&&
            (f.status===undefined||typeof f.status==='string')))))return {record:null};
     const update=Object.hasOwn(record,'reader')?{reader:record.reader}:{};
     delete record.reader;
@@ -431,8 +433,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(!calls.length)continuation={actionId:claim.request,prompt:'Apply the pending instruction.'};
     }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
-      await request('invalid',{request:claim.request,diagnostic:String(toolResults?.[0]?.content?.[0]?.text
-        ??'No selected action passed validation').slice(0,512)});
+      const diagnostic=calls.some(c=>c.name===workToolName)
+        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs text and current refs. Optional fields are id, status and answers.'
+        :String(toolResults?.[0]?.content?.[0]?.text??'No selected action passed validation').slice(0,512);
+      await request('invalid',{request:claim.request,diagnostic});
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){
       await request('yield',{request:claim.request});
       continuation={actionId:claim.request,prompt:'Recheck outstanding observations before delivery.'};

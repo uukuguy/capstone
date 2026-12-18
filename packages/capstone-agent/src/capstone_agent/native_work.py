@@ -594,16 +594,22 @@ class NativeWork:
             edits.append(dict(id=key, version=0, kind="question", status="open", text=label))
         findings = proposal.pop("findings", [])
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
+        identities = set()
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"text", "status", "refs", "answers"},
+            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "status", "refs", "answers"},
                     "Invalid finding")
+            key = identifier(finding.get("id", f"f{prefix}_{i}"))
+            require(key not in identities, "Use a distinct id for each finding")
+            identities.add(key)
             links = self._links(finding.get("refs", []))
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
             item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links,
                         **({"targets": finding["answers"]} if "answers" in finding else {}))
-            if item not in self.basis.values():
-                edits.append(dict(id=f"f{prefix}_{i}", kind="finding", version=0, **item))
+            if key in self.basis:
+                require(self.basis[key] == item, "Use a new finding id for a changed assessment")
+            elif "id" in finding or item not in self.basis.values():
+                edits.append(dict(id=key, kind="finding", version=0, **item))
         execute = proposal.pop("execute", [])
         require(isinstance(execute, list) and len(execute) <= 16, "Invalid execution choices")
         for i, choice in enumerate(execute):
@@ -724,6 +730,8 @@ class NativeWork:
         records = self._edits(dict(record)) if record else []
         require(all(item["kind"] == "question" or item.get("refs") or item.get("diagnostics")
                     for item in records), "An assessment needs current observations")
+        if records:
+            self.work.check_assessments(self.claim, records)
         self.terminal = dict(call=text(payload["delivery_call"], 128), request=self.claim, answer=answer,
                              basis=links["refs"], records=records or None, settled=False)
         return {"accepted": True}
@@ -971,7 +979,7 @@ class NativeWork:
                 records, explicit = self.terminal["records"], self.terminal["basis"]
             elif record is not None:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
-            self.work.decide(self.claim, {}, records=records,
+            self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
                              build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
             self.claim = None
             self.terminal = None

@@ -827,6 +827,13 @@ export function normalizeTransientProviderStream(stream, signal) {
 }
 
 function workEvent(event){
+  // SDK validation errors can echo the whole proposal, including rejected
+  // drafts. Only the work port receives its body and validated references.
+  if(event.toolName===workToolName&&event.type==='tool_execution_end'&&
+     (event.isError===true||event.result?.isError===true)){
+    return {type:event.type,toolName:workToolName,toolCallId:event.toolCallId,isError:true,
+      result:{isError:true,content:[{type:'text',text:'The work decision failed validation.'}]}};
+  }
   const frame=rpcEvent(event);
   // The decision and any draft delivery travel over the private work port.
   // Execution progress only needs the identity of this call.

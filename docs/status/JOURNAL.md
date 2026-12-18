@@ -2799,3 +2799,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: G15 checked sibling receipts locally. Preserve source limits and original rows. Test rejected delivery identifiers separately.
 - 2026-12-19: #775 CI attempt 3 lacked a runner. Later scoped checks passed for #776, #777 and #778.
 - 2026-12-19: 7143bcf75 compares returned columns locally so business decisions can cite the original receipts.
+- 2026-12-19: 11bc25a04 merged through #779 as e5f97bdf4. Preserve source limitations when checking sets in a decision.
+- 2026-12-19: Validate named findings before delivery. Keep rejected proposals out of public events and repair prompts.

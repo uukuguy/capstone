@@ -46,6 +46,29 @@ def observe(w, call, status="ok", summary="found"):
     return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
 
 
+def test_delivery_precheck_is_not_a_commit_and_explicit_assessments_cannot_be_omitted(tmp_path):
+    w = start(tmp_path)
+    select(w, read("a"))
+    observe(w, w.dispatch()[0])
+    request = w.claim()["request"]
+    records = [dict(id="fact", version=0, kind="finding", status="supported", text="Found.", refs=["a"])]
+    initial = w.journal.load()
+    w.check_assessments(request, records)
+    assert w.journal.load() == initial
+    records[0]["refs"] = ["missing"]
+    with pytest.raises(InvalidPlan):
+        w.decide(request, {}, records=records, require_assessments=True,
+                 build_answer=lambda nodes: dict(text="No basis.", outcome="complete", refs=[]))
+    assert w.journal.load() == initial
+    records[0]["refs"] = ["a"]
+    w.decide(request, {}, records=records, require_assessments=True,
+             build_answer=lambda nodes: dict(text="Found.", outcome="complete", refs=nodes["fact"]["refs"]))
+    final = w.journal.load()
+    assert final["status"] == "done" and set(final["result"]["references"]) == {"a"}
+    with pytest.raises(InvalidPlan):
+        w.check_assessments(request, records)
+
+
 def test_navigation_is_frozen_in_the_decision_identity_but_carries_no_grant(tmp_path):
     from capability_agent.runtime.work_graph import digest
 
