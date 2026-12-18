@@ -46,6 +46,23 @@ def test_standalone_copilot_package_uses_the_app_gate():
     assert classify_changes(paths + ['packages/capstone-app/scripts/unknown.mjs']) != 'app'
 
 
+def test_kernel_runner_includes_work_runtime_only_with_its_own_tests_and_controls():
+    from tools.ci_scope import classify as classify_changes
+
+    paths = ['packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py',
+             'packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py',
+             'packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py',
+             'packages/capability-agent-kernel/tests/runtime/test_work_graph.py',
+             'packages/capability-agent-kernel/tests/runtime/test_work_runtime.py',
+             'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+             'docs/status/VERSION-CONTROL.md']
+    assert classify_changes(paths) == 'kernel-runner'
+    assert classify_changes(paths, target='main') == 'release'
+    assert classify_changes(paths, release=True) == 'release'
+    assert classify_changes(paths + ['packages/capstone-agent/src/capstone_agent/general_pi_server.py']) != 'kernel-runner'
+    assert classify_changes(paths + ['packages/capability-agent-kernel/src/capability_agent/runtime/rpc.py']) != 'kernel-runner'
+
+
 def test_kernel_runner_uses_a_focused_development_gate():
     from tools.ci_scope import classify as classify_changes
 

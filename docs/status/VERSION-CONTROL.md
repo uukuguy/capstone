@@ -1,3 +1,5 @@
+2026-12-18 [自主工作内核](../reviews/2026-12-18-work-runtime.md)验证图修订、慢分支提前决策及跨进程恢复。#756 已合入。正式入口待接入。
+
 2026-12-18 [自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)已归档。[首批认知状态与决策视图](../reviews/2026-12-18-cognition.md)为隔离验证。正式入口未变。#755 已合入，远端验证任务取消。
 
 2026-12-18 [状态驱动调度](../reviews/2026-12-18-state-wake.md)通过 61 项测试和 12 条求解回放。先验证执行主链。持续协作接入延后。#754 已合入，远端类型检查仍报 143 项。
@@ -2798,7 +2800,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | experiment/cognitive-state | 已关闭 | `dd8a8a2d5` 经 #756 合入 `8dd4609ae`。79 项测试与 12 条认知回放。远端类型检查报 143 项。 | 已关闭 | shared-agent |
-| feat/autonomous-work | shared-agent → dev | 从 #756 提取中立工作状态契约。 | 检验执行子图修订、局部唤醒和跨会话恢复，再接入真实入口。 | shared-agent |
+| feat/autonomous-work | shared-agent → dev | `f14d9a21e` 工作图，`0be7c7b5e` 日志和事件调度。40 项内核工作与分层测试通过。 | 合入后关闭，再接入真实入口。 | shared-agent |
 | experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | PR #755 已合入，分支已关闭。 | shared-agent |
 | experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |

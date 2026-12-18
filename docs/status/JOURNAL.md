@@ -2725,3 +2725,4 @@ check passed. No CI, integration or remote deployment performed.
 - Focused work graph checks passed. 22 tests and Pyright covered edits, typed bindings, conditional reads and dependency invalidation.
 - f14d9a21e added neutral work graph edits and evidence-aware views. The graph passed three browser widths. Doctor passed.
 - 40 work and boundary tests, 371 application tests and 153 CI routing tests passed. Independent process resumed a synthetic day change.
+- 0be7c7b5e persists model claims, admissions and local decisions. Same-target arrivals require a new review. Other receipts merge.
