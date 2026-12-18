@@ -2748,3 +2748,6 @@ check passed. No CI, integration or remote deployment performed.
 - e20531c98 merged through #762 as 24b766e7a. Decisions distinguish new observations, reused material, failures and authorized next actions.
 - G4 cut requests without improving original-case time or evidence. #762 CI retried after hosted runner capacity failure.
 - Correction passed 54 Kernel, 674 application and 146 Node checks. 35 skipped. Final SDK 67 and types passed.
+- a7527e09b merged through #763 as b36c55889. Rechecks preserve unaffected work and reject stale or superseded observations.
+- 98c4d7673 waits for relay cleanup after #762 CI exposed a timing race. Three checks passed. #763 CI passed.
+- Selection and same-turn judgments passed 56 Kernel, 685 application and 146 Node checks. 35 skipped. Pyright passed.

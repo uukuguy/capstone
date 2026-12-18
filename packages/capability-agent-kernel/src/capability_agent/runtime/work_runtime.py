@@ -126,8 +126,23 @@ def _decision_need(state, packet, trigger):
                 and not row.get("part_of") and not row.get("stopped") and not row.get("reused_from")
                 and not outline.get("reused_from")):
             can_advance[key] = {"tool": row["tool"], "pointer": outline["continuation_pointer"]}
+    previous = state.get("selection")
+    selection = None
+    if previous and previous["revision"] == state["revision"]:
+        # This is the model's actual action choice. It does not assert a
+        # motive or a finding, even when the choice follows a failed read.
+        current_versions = {k for k, v in previous["versions"].items()
+                            if nodes[k]["version"] == v and nodes[k]["status"] != "invalidated"}
+        actions = [key for key in previous["actions"] if key in current_versions]
+        if actions:
+            selection = dict(actions=actions, trigger=previous["trigger"],
+                             seen=[key for key in previous["seen"] if key in current_versions],
+                             judgments=[key for key in previous["judgments"] if key in current_versions])
+            if current and nodes[current].get("recorded_at", 0) <= previous["through"]:
+                current = None
     return {
         "trigger": trigger, "current_decision": current,
+        "last_selection": selection,
         "can_advance": can_advance,
         "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
         "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
@@ -220,6 +235,22 @@ def _answer(nodes, answer):
                 references={k: nodes[k]["receipt"]["ref"] for k in basis})
 
 
+def _annotate(nodes, records, claim, state, access, external):
+    """Admit optional business judgments without allowing any additional operation."""
+    require(isinstance(records, list) and 0 < len(records) <= 5
+            and len(nodes) + len(records) + len(external) <= MAX_NODES, "Invalid record")
+    reserved = {c["id"] for c in external}
+    for item in records:
+        require(isinstance(item, dict) and item.get("kind") in ("decision", "finding")
+                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version"}
+                and item.get("version") == 0 and identifier(item.get("id")) not in reserved
+                and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
+        for field in ("refs", "diagnostics"):
+            for key in refs(item.get(field, []), claim["inputs"]):
+                require(nodes[key] == state["nodes"][key], "Judgment basis changed")
+    return revise(nodes, records, grants=access.grants, scope=state["scope"], revision=state["revision"])
+
+
 class Work:
     def __init__(self, journal: WorkJournal, authorize: Callable[[], Access | None], *,
                  max_models=64, max_reads=256):
@@ -278,7 +309,7 @@ class Work:
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
             updates.update(nodes=nodes, focus=[], recent=[], working=[], claim=None, result=None, wake="revalidate", history=None,
-                           unresolved={}, diagnostic=None, correction=None,
+                           unresolved={}, diagnostic=None, correction=None, selection=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
         return self._commit(state, updates, "handoff", reset=reset)
@@ -312,7 +343,7 @@ class Work:
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
                        nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[],
-                       diagnostic=None, history=None,
+                       diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
                        max_models=self.max_models, max_reads=self.max_reads,
@@ -478,7 +509,7 @@ class Work:
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "rejected", request=request)
 
-    def decide(self, request, proposal, *, external=()):
+    def decide(self, request, proposal, *, external=(), records=None):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
         claim = self._claimed(state, request)
@@ -502,6 +533,20 @@ class Work:
         require(not selection or not {"answer", "focus", "wait"}.intersection(proposal),
                 "Review rechecked observations before delivery")
         nodes = revise(restored, changes, grants=access.grants, scope=state["scope"], revision=state["revision"])
+        note = {}
+        if records is not None:
+            # The operational decision has already passed validation. A
+            # malformed optional record must not cause a new model request,
+            # alter a valid call, or repair a rejected plan.
+            try:
+                require(external or any("tool" in c for c in changes), "Missing action")
+                nodes = _annotate(nodes, records, claim, state, access, external)
+                changes = [*changes, *records]
+                note["judgments"] = [c["id"] for c in records]
+            except InvalidPlan:
+                note["record_omitted"] = True
+        directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]
+        targets = directions if len(directions) == 1 else []
         for edit in changes:
             require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
                     "Review rechecked observations before editing or citing them")
@@ -511,6 +556,8 @@ class Work:
                     "Unseen observation")
             if nodes[edit["id"]] != state["nodes"].get(edit["id"]):
                 nodes[edit["id"]]["recorded_at"] = state["seq"] + 1
+                if "tool" in edit and "targets" not in edit and targets:
+                    nodes[edit["id"]]["targets"] = targets
             if edit["version"] and nodes[edit["id"]]["version"] > edit["version"]:
                 nodes[edit["id"]]["previous_through"] = state["seq"]
         focus = refs(proposal.get("focus", [k for k in nodes if nodes[k] != state["nodes"].get(k)
@@ -525,7 +572,7 @@ class Work:
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
-                              author="host", text=call["tool"], recorded_at=state["seq"] + 1)
+                              author="host", text=call["tool"], targets=targets, recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
         reviewed = {k for r in nodes.values() if r["kind"] == "finding" and r["status"] != "invalidated"
@@ -536,6 +583,16 @@ class Work:
             and "outline" in nodes[k].get("receipt", {})
             and not nodes[k].get("reused_from") and not nodes[k]["receipt"]["outline"].get("reused_from")))
         updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
+        actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
+                   and nodes[c["id"]] != state["nodes"].get(c["id"])]
+        actions.extend(c["id"] for c in external)
+        if actions:
+            judgments = [c["id"] for c in changes if c.get("kind") in ("decision", "finding", "question")]
+            seen = [key for key in claim["recent"] if nodes[key] == state["nodes"][key]]
+            versions = {key: nodes[key]["version"] for key in (*actions, *judgments, *seen)}
+            updates["selection"] = dict(revision=state["revision"], through=claim["through"],
+                                        trigger=claim["reason"], actions=actions, judgments=judgments,
+                                        seen=seen, versions=versions)
         if selection:
             updates["recent"] = [*state["recent"], *selection]
         if "answer" in proposal:
@@ -547,7 +604,8 @@ class Work:
         else:
             require(nodes != state["nodes"] or proposal.get("wait") is True and
                     (_waiting(state) or state["recent"]), "No committed progress")
-        self._commit(state, updates, "decision", request=request, changes=changes, rechecked=selection, author="model")
+        self._commit(state, updates, "decision", request=request, changes=changes, rechecked=selection,
+                     author="model", **note)
 
     def deliver(self, answer):
         """Only for an application-owned, explicitly satisfied delivery contract."""
@@ -628,7 +686,8 @@ class Work:
             name = text(member["tool"], 256)
             nodes = {**nodes, key: dict(kind="external", status="running", version=1, revision=state["revision"],
                      request=text(request, 256), tool=name, member_of=member["parent"], fingerprint=fingerprint,
-                     scope=state["scope"], depends=[], refs=[], author="host", text=name)}
+                     scope=state["scope"], depends=[], refs=[], author="host", text=name,
+                     targets=parent.get("targets", []), recorded_at=state["seq"] + 1)}
         expected = "unknown" if reconcile else "running"
         keys = [k for k, row in nodes.items() if row["status"] == expected and row["request"] == request]
         if state["status"] != "active" or not keys:

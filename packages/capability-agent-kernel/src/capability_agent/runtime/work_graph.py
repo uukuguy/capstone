@@ -505,6 +505,11 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
             if "receipt" in row:
                 details["diagnostic"] = row["receipt"]["summary"]
             limits[key] = details
-    return dict(index=index, objects=objects, observations=observations, limits=limits,
+    # Select by relevance first. Present the retained originals in stable
+    # event order, independent of receipt races or sorted snapshot keys.
+    def ordered(items):
+        return {k: items[k] for k in sorted(items, key=lambda k: (nodes[k].get("recorded_at", 0), k))}
+
+    return dict(index=ordered(index), objects=ordered(objects), observations=ordered(observations), limits=limits,
                 open=opened, eligible_refs=eligible,
                 diagnostic_refs=[k for k, r in nodes.items() if r["status"] in {"unknown", "error", "blocked"}])

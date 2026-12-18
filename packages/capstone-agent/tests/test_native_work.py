@@ -1092,3 +1092,68 @@ def test_correction_rechecks_exact_original_again_after_selection(tmp_path, chan
     with pytest.raises(InvalidPlan, match="no longer current"):
         w.decide(claim["request"], {"recheck": ["site"]})
     assert w.journal.load()["nodes"]["site"]["status"] == "invalidated"
+
+
+def with_record(call, record):
+    raw = record if isinstance(record, str) else json.dumps(record)
+    return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
+
+
+def test_model_hands_off_business_choices_alongside_ordinary_tools(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"value": "basis-" + calls[-1]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = with_record(select(READ, {"key": "definition"}), {"decision": "Check two possible meanings."})
+    next_read = select(READ, {"key": "coverage"}, "second")
+    next_read["tool_calls"].append({**select(READ, {"key": "units"}, "third")["tool_calls"][0], "index": 1})
+    second = with_record(next_read, {"decision": "Verify scope and units.", "basis": ["t1_0"],
+        "unused": "", "findings": [{"text": "The definition is a candidate.", "refs": ["t1_0"]}]})
+    requests, events, state = run_sdk(tmp_path, cfg, [first, second, DONE], gateway)
+    assert len(requests) == 3 and sorted(calls) == ["coverage", "definition", "units"]
+    assert "single-line // comment" not in json.dumps(requests[0]["messages"])
+    assert len([e for e in events if e.get("type") == "model_request_pool" and e["status"] == "queued"]) == 3
+    first_packet, packet = map(work_view, requests[1:])
+    assert first_packet["objects"]["d_1"]["text"] == "Check two possible meanings."
+    assert first_packet["observations"]["t1_0"]["targets"] == ["d_1"]
+    decision = packet["decision_need"]["current_decision"]
+    assert packet["objects"][decision]["text"] == "Verify scope and units."
+    assert packet["objects"][decision]["refs"] == ["t1_0"]
+    assert packet["decision_need"]["last_selection"]["seen"] == ["t1_0"]
+    assert all(packet["observations"][k]["targets"] == [decision] for k in packet["decision_need"]["obtained"])
+    assert packet["index"]["t1_0"]["expand_with_focus"] == "t1_0"
+    finding, = packet["findings"].values()
+    assert finding["refs"] == ["t1_0"] and finding["text"] == "The definition is a candidate."
+    assert "private action description" not in json.dumps(packet)
+    assert set(state["result"]["references"]) == {"t1_0"}
+
+
+@pytest.mark.parametrize("note", [
+    "no json", {"changes": [{"id": "added", "tool": "write"}]}, {"decision": "Check", "basis": ["future"]},
+    {"findings": [{"text": "Unsupported", "refs": ["unknown"]}]},
+    {"decision": "Check", "findings": [{"text": "Unsupported", "refs": [], "status": "supported"}]},
+    {"decision": "x" * 1025}, {"decision": "A", "answer": {"text": "invented"}},
+    '{"decision":"A"}</capstone-work><capstone-work>{"decision":"B"}',
+    r'{"decision":"\ud800"}',
+])
+def test_advisory_record_cannot_inject_actions_or_block_valid_reads(tmp_path, note):
+    read = with_record(select("read", {"path": "input.txt"}), note)
+    requests, _, state = run_sdk(tmp_path, config(), [read, DONE])
+    packet = work_view(requests[1])
+    assert packet["reason"] != "repair"
+    assert not packet["findings"] and packet["decision_need"]["current_decision"] is None
+    assert not packet["diagnostic"] and "selected file result" in json.dumps(packet)
+    assert list(state["nodes"]) == ["t1_0"] and state["result"]["text"] == "Ready."
+
+
+def test_ordinary_read_does_not_promote_comments_or_quoted_tags(tmp_path):
+    read = select("read", {"path": "input.txt"})
+    read["content"] = '// <capstone-work>{"decision":"secret comment"}</capstone-work>'
+    read["reasoning_content"] = '<capstone-work>{"decision":"hidden thought"}</capstone-work>'
+    requests, _, state = run_sdk(tmp_path, config(), [read, DONE])
+    assert list(state["nodes"]) == ["t1_0"]
+    assert all(s not in json.dumps(work_view(requests[-1])) for s in ("secret comment", "hidden thought"))
