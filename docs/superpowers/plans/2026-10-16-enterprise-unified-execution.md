@@ -2,17 +2,8 @@
 
 ## 2026-12-18 · shared-agent 网关观察复用
 
-- `fix/preserve-discovery` → dev。三次限定成本验证均超出基线轮次。撤回常态滚动剪裁，改为仅在本批有确切缺分区回执时投影。检查探索期上下文完全不变和后续回读恢复。
-
-- `fix/receipt-paths` → dev。保持摘要路径与原件一致。未决声明保留原始预览。核验指针回读、单轮工具恢复及真实会话。
-
-- [主链复测记录](../../reviews/2026-12-18-gateway-observations.md)。PR #741–#743 已合入 dev，本机验证版本 ee4b5af88。`docs/turns-validation` → dev 记录实测和未达标项。保留每次试验结果，按原始限定词、可用性证据和映射核对验收。
-
-- `fix/adaptive-projection` → dev。普通自适应主会话也使用企业图结构。按宿主 thinInitialContext 和独立任务账本应用投影。核对实际发出的回执大小和工具菜单。
-
-- `fix/turn-history` → dev。#741 首轮目录路径达到 28 轮，追加滚动精简与大指标集合的可读索引。按同一设计重跑定向检查和真实原题。
-
-- `perf/agent-turns` → dev。按[分阶段上下文设计](../specs/2026-12-18-agent-turns.md)实施。依赖 #736–#738 的任务回执和缺口验证。先测引用、授权和恢复，再复测三轮原题，分别记录正确性、轮次及生成成本。
+- [分阶段上下文设计](../specs/2026-12-18-agent-turns.md)与[主链复测记录](../../reviews/2026-12-18-gateway-observations.md)。PR #741–#745 已合入 dev，本机验证版本 5a9daef59。保留按值读取、受限程序助手、原始回执路径和缺口后的单轮精简。已撤回常态滚动摘录。性能目标仍开放。
+- `docs/turns-validation` → dev 记录实测与差距。下一步用已保存回执复现目录重复调用，区分显式加载和自动加入的工具。先验证工具可达性、引用完整性、缓存和回读次数，再做同条件三轮比较。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

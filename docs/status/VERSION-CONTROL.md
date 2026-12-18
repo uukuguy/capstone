@@ -1,3 +1,5 @@
+2026-12-18 PR #741–#745 已合入 `dev`。`local-dev` 运行 `5a9daef59`。已撤回探索期滚动摘录。保留精确读取与缺口后的单轮精简。性能仍未验收。见[主链复测](../reviews/2026-12-18-gateway-observations.md)。
+
 2026-12-18 网关业务声明、行动建议和同源分区缺口处理经 PR #736–#738 合入 `dev`。`local-dev` 已重建为 `4baef85a9`。本机 Node 127 项、Python 100 项通过。#737 远端类型检查失败，未做远端发布。见[自主会话验收与限制](../reviews/2026-12-18-gateway-observations.md)。
 
 2026-12-17 预览重数组折叠、`agent_tools_execute` 顶层未知键显式报错与 `thin-context` 路由补齐经 [PR #733](https://github.com/uukuguy/capstone/pull/733) 合入 `dev` `8f92fde334eae53878a60d4c2ce02d764eb4a202`（本机 Node 91/91、Python `test_general_pi_server.py` 179/32 跳过、`test_ci_scope.py` 152 全通；先前 [PR #732](https://github.com/uukuguy/capstone/pull/732) `3ca96881e` 完成 `169ab34a9` 台账与总览收尾）。按用户选择方案 2 移除 GitHub `dev` 阻塞式 `required_status_checks`（保留 PR、禁强推与禁删保护，`main` 发版双平台 CI 不变）。`local-dev`（`:5174`）已重建并验证就绪（共享后端 `eb2c5ccc342f`，`general-pi` `ac4a7a4a8f09`，`dirty: false`）；`dky3-dev`（`:5176`）通过 `deploy/intranet/incremental_build.py`（`88.58s`，隔离预检通过）滚动上线至 `8f92fde33`（后端 `84384d2e97f0`、`native` `7f73baba56ce`、`app` `d4731e65f6d0`），`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`，制品 sha256 `bd3cba68...`）与 PG（83 会话 / 127 次执行）及四端巡检通过，`dky3-canary`/`dky3-stable` 维持 `77becf9d2`，回退备份保留于 `runtime.env.bak-before-8f92fde33`；同步沉淀 `data-gateway` 第 2 轮联调[交接单](../handoffs/2026-12-17-data-gateway-round2-feedback.md)。[交接](RESUME-NEXT-SESSION.md)。
@@ -1548,6 +1550,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| agent-turns-1218 | 主会话精确读取与可恢复的工具视图。 |
 | gateway-observations-1218 | PR #736–#738 业务声明、行动指针与分区缺口。local-dev 独立验收。 |
 | preview-compact-compose-20261217 | PR #733 合入大预览重数组折叠、`agent_tools_execute` 顶层键报错提示与 `thin-context` 路由；`local-dev` 与 `dky3-dev` 部署验证通过 |
 | gateway-execution-tuning-20261217 | PR #730 合入网关执行链中立调优（终态 `succeeded` 即停、大观测摘要优先键、显式冲突叫停与禁 `wait=0` 空轮询）；历史部署已演进至 `8f92fde33` |
@@ -1583,6 +1586,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| agent-turns-1218 | 5a9daef59 | main | 按回执精简上下文 | Node 129 项通过 | 支持多值筛选、无网关权限的本地助手与单轮精简。[设计](../superpowers/specs/2026-12-18-agent-turns.md) | shared-agent |
 | gateway-observations-1218 | 4baef85a9 | main | 网关声明与同源缺口 | 本机 Node 127 项、Python 100 项通过 | 压缩后保留目标与指标对应关系，按回执指针核对行动，并传递组合调用的分区缺口。[联调](../reviews/2026-12-18-gateway-observations.md) | shared-agent |
 | preview-compact-compose-20261217 | 8f92fde33 | main | 预览重数组折叠与组合参数纠错 | 本地 Node 91/Pytest 179/ci_scope 152 全通；local-dev 与 dky3-dev 增量上线（88.58s）验证通过 | `boundToolResult` 起始深度提至 7 并折叠 `points`/`windows`/`rows` 等重数组，保留 `by_data_source[*].aggregates`；`agent_tools_execute` 明确报出多余顶层键与合法写法，并沉淀 `data-gateway` 第 2 轮交接单。[PR #733](https://github.com/uukuguy/capstone/pull/733) | shared-agent |
 | gateway-execution-tuning-20261217 | 169ab34a9 | main | 网关执行链中立调优 | macOS thin-context 门禁 6m24s 通过；曾上线 local-dev 与 dky3-dev，已演进至 8f92fde33 | `awaitJob`/历史续行遇 `state=succeeded` 即停；大观测裁剪优先保留 `hourly_summary`/`aggregates`/`next_actions` 等摘要键；引导区分 `next_actions: []` 叫停与禁 `wait=0` 空轮询。[PR #730](https://github.com/uukuguy/capstone/pull/730) | shared-agent |
@@ -1975,7 +1979,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
-| gateway-observations-1218 | local-dev 部署来源 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
+| agent-turns-1218 | local-dev 部署来源 | dev | 按精确字段读取已保存结果；缺分区时精简下一轮工具菜单 | PR #741–#745 已合入。保留探索预览，性能未验收。 |
+| gateway-observations-1218 | 历史部署 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
 | preview-compact-compose-20261217 | dky3-dev 部署来源 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
 | gateway-execution-tuning-20261217 | 历史部署 | dev | 终态 `succeeded` 即停与大观测优先保留摘要键；引导显式叫停、批量并行与禁 `wait=0` 空轮询 | PR #730 合入 169ab34a9；曾验证并上线 local-dev 与 dky3-dev（已演进至 8f92fde33）。 |
 | intranet-incremental-build-ci-slim | 工程提速关键合入 | dev | 新增内网离线源码增量构建器（125.33s），取消多 GB 整包搬运；瘦身轻量 CI 门禁并增加 npm 缓存与治理测试解耦 | PR #727 合入 a7c449a45，macOS intranet-deploy 1m49s 通过；运行部署维持原版本。 |
@@ -2352,6 +2357,13 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 745 | 保留探索期上下文 | fix/preserve-discovery | dev | MERGED | `5a9daef59`，Node 129 项通过。 |
+| 744 | 保留原件路径与未决声明 | fix/receipt-paths | dev | MERGED | `a84dc3cfd`，Node 129 项通过。 |
+| 743 | 自适应主会话启用投影 | fix/adaptive-projection | dev | MERGED | `ee4b5af88`，Node 128 项通过。 |
+| 742 | 历史摘录与指标索引 | fix/turn-history | dev | MERGED | `a0d558023`，Node 128 项通过。远端 143 个类型错误。 |
+| 741 | 缩减主链工具回执 | perf/agent-turns | dev | MERGED | `08c9caf49`，定向 Python 103 项通过。远端 143 个类型错误。 |
+| 740 | 网关交接 | docs/session-handoff-1218 | dev | MERGED | `6c9ad31e2`。 |
+| 739 | 自主回归 | docs/atlas-regression | dev | MERGED | `fffc9742e`。 |
 | 738 | 引用预检与预览 | fix/gateway-reference-preflight | dev | MERGED | `4baef85a9`，Node 127 项通过。 |
 | 737 | 组合回执缺口与口径 | fix/gateway-decision-context | dev | MERGED | `066590645`，Node 126 项通过。远端类型检查在未改动的 Python 文件中失败。 |
 | 736 | 业务声明与分区复用 | fix/atlas-observations | dev | MERGED | `fecc81939`，Node 110 项、Python 100 项通过。 |
@@ -2761,6 +2773,12 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
+| fix/preserve-discovery | shared-agent → dev | PR #745 已合入，来源 b47f3cced 与合入树一致。 | 已关闭。保留性能差距。 | shared-agent |
+| fix/receipt-paths | shared-agent → dev | PR #744 已合入，来源 bc374a761 与合入树一致。 | 已关闭。限定成本复测。 | shared-agent |
+| fix/adaptive-projection | shared-agent → dev | PR #743 已合入，来源 c3fb1e5ce 与合入树一致。 | 已关闭。按实际模型输入复核。 | shared-agent |
+| fix/turn-history | shared-agent → dev | PR #742 已合入，来源 7f7075c40 与合入树一致。 | 已关闭。跟踪真实会话。 | shared-agent |
+| perf/agent-turns | shared-agent → dev | PR #741 已合入，来源 9fb140cdb 与合入树一致。 | 已关闭。跟踪三轮验收结果。 | shared-agent |
+| docs/turns-validation | shared-agent → dev | 记录耗时、取数正确性和本机部署。 | 核对图与 dev 并关闭。 | shared-agent |
 | docs/atlas-regression | shared-agent → dev | 本机三轮回归、控制图与验收边界。 | 合入后核对 dev 图并关闭 | shared-agent |
 | perf/preview-compact-and-compose-validation | 预览与组合修复，已合入 dev 并关闭 | PR #733 合入 `8f92fde33`（Node 91/91、Pytest 179/32 跳过、`test_ci_scope.py` 152 全通），`local-dev` 与 `dky3-dev` 部署及冒烟通过。 | 等待 `data-gateway` 侧同步收敛只读注解与试查载荷后复测 | shared-agent |
 | docs/record-169ab34a9-rollout-20261217 | 部署记录，已合入 dev 并关闭 | PR #732 合入 `3ca96881e`（macOS `docs` 39s 通过）。 | 无剩余动作 | shared-agent |
@@ -3005,7 +3023,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `4baef85a9` | API 与三个 Worker 同镜像 `8bbcda034d77`，`general-pi` 为 `0ba213c54806`。就绪与 App 身份通过，dirty=false。 | App http://127.0.0.1:5174/。[联调](../reviews/2026-12-18-gateway-observations.md)。 |
+| local-dev | App、API、Worker 与执行器 `5a9daef59` | API 与三个 Worker 同镜像 `5177d0ce8f4f`，`general-pi` 为 `3d1cade6fd8e`。就绪与 App 身份通过，dirty=false。 | App http://127.0.0.1:5174/。[联调](../reviews/2026-12-18-gateway-observations.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
