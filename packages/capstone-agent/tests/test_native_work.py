@@ -822,6 +822,113 @@ def test_provider_failure_after_dispatch_cannot_take_the_unsent_path(tmp_path, m
     assert work[0].next() == {"action": "wait", "requests": [state["claim"]["request"]]}
 
 
+@pytest.mark.parametrize("guard", [False, True])
+def test_selected_independent_reads_progress_during_local_model_call(tmp_path, monkeypatch, guard):
+    from capability_agent.runtime.work_runtime import Work
+
+    started, complete = threading.Event(), threading.Event()
+    reads, dispatches, observed = [], [], Work.observe
+
+    def admitted(self, request, **kwargs):
+        result = observed(self, request, **kwargs)
+        state = self.journal.load()
+        if state["nodes"]["last"]["status"] == "ok" and state["claim"]:
+            dispatches.append((state["claim"]["dispatch"], state["model_count"]))
+            complete.set()
+        return result
+
+    monkeypatch.setattr(Work, "observe", admitted)
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        if key == "source":
+            assert started.wait(5)
+        reads.append(key)
+        missing = key == "issue" or guard and key == "source"
+        return {"structuredContent": {"status": "unavailable" if missing else "ok",
+                                      "data": {"value": key}, "gaps": ["missing"] if missing else []}}
+
+    def decide():
+        started.set()
+        assert complete.wait(5), "The preselected reads are waiting for an independent model decision"
+        return select("agent_work", {"changes": [{"id": "detail", "kind": "hypothesis", "status": "proposed",
+                      "text": "The first scope may be incomplete.", "refs": ["issue"]}]}, "local")
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    actions = [{"id": key, "tool": READ, "arguments": {"key": key}, "targets": ["a" if key == "issue" else "b"]}
+               for key in ("issue", "source", "then", "last")]
+    if guard:
+        actions[2]["when"] = {"source": "gap"}
+    else:
+        actions[2]["depends"] = ["source"]
+    actions[3]["depends"] = ["then"]
+    choose = select("agent_work", {"questions": [{"id": k, "text": "Check " + k} for k in ("a", "b")],
+                                   "changes": actions})
+    requests, _, state = run_sdk(tmp_path, cfg, [choose, decide, DONE], gateway)
+    local, final = [work_view(item) for item in requests[1:]]
+    assert local["decision_need"]["continuing"] == ["last", "then"]
+    assert local["affected"] == ["a"] and local["decision_need"]["pending"] == ["source"]
+    assert set(local["eligible_refs"]) == {"issue"}
+    assert dispatches == [("request-2", 2)]
+    assert reads == ["issue", "source", "then", "last"]
+    assert state["read_count"] == 4 and state["model_count"] == 3
+    assert state["nodes"]["detail"]["refs"] == ["issue"]
+    assert final["reason"] == "synthesis" and final["decision_need"]["new"] == ["source", "then", "last"]
+
+
+def test_steering_during_local_model_call_stops_independent_dispatch(tmp_path, monkeypatch):
+    from capability_agent.runtime.work_runtime import Work
+
+    started, submitted, release, settled = [threading.Event() for _ in range(4)]
+    reads, observe = [], Work.observe
+
+    def admitted(self, request, **kwargs):
+        result = observe(self, request, **kwargs)
+        if self.journal.load()["nodes"]["source"]["status"] == "ok":
+            settled.set()
+        return result
+
+    def poll():
+        if not started.is_set():
+            return []
+        if submitted.is_set():
+            # The previous poll has already written the instruction to Pi.
+            release.set()
+            return []
+        submitted.set()
+        return [{"type": "steer", "instruction_id": "stop-early", "text": "Use the new scope only."}]
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        if key == "source":
+            assert release.wait(5)
+        reads.append(key)
+        if key == "issue":
+            return {"structuredContent": {"status": "unavailable", "gaps": ["missing"]}}
+        return {"structuredContent": {"status": "ok", "data": {"value": key}}}
+
+    def original():
+        started.set()
+        assert settled.wait(5)
+        return select("agent_work", {"changes": [{"id": "stale", "tool": READ, "arguments": {"key": "old"}}]})
+
+    monkeypatch.setattr(Work, "observe", admitted)
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    choose = select("agent_work", {"questions": [{"id": k, "text": "Check " + k} for k in ("a", "b")],
+        "changes": [{"id": "issue", "tool": READ, "arguments": {"key": "issue"}, "targets": ["a"]},
+                    {"id": "source", "tool": READ, "arguments": {"key": "source"}, "targets": ["b"]},
+                    {"id": "later", "tool": READ, "arguments": {"key": "later"}, "targets": ["b"],
+                     "depends": ["source"]}]})
+    requests, events, state = run_sdk(tmp_path, cfg, [choose, original, DONE], gateway, poll=poll)
+    assert work_view(requests[1])["decision_need"]["continuing"] == ["later"]
+    assert reads == ["issue", "source"] and "stale" not in state["nodes"]
+    assert state["read_count"] == 2 and state["nodes"]["later"]["status"] == "invalidated"
+    assert work_view(requests[-1])["reason"] == "correction" and state["revision"] == 2
+    assert sum(e.get("type") == "general_pi_instruction_consumed" for e in events) == 1
+
+
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     calls = []
 

@@ -504,13 +504,16 @@ class NativeWork:
         self.claim = None
         self.terminal = None
 
+    def _dispatch(self, *, during=None):
+        calls = self.work.dispatch(self.capacity, during=during)
+        for call in calls:
+            self.calls[call["request"]] = dict(call)
+        return calls
+
     def _next(self):
         route = self.work.next(self.capacity)
         if route["action"] == "execute":
-            calls = self.work.dispatch(self.capacity)
-            for call in calls:
-                self.calls[call["request"]] = dict(call)
-            return {"action": "execute", "calls": calls}
+            return {"action": "execute", "calls": self._dispatch()}
         if route["action"] == "model":
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected[1] if selected and selected[0] == self.predecessor else None
@@ -814,6 +817,15 @@ class NativeWork:
         operation, payload = frame["operation"], frame["payload"]
         if operation == "next" and not payload:
             result = self._next()
+        elif operation == "continue_reads":
+            require(set(payload) == {"request"} and self.claim and payload["request"] == self.claim,
+                    "Stale independent execution")
+            # A reuse or blocked input can satisfy a guard without producing
+            # an outgoing call. Resolve those transitions at the same boundary.
+            calls = []
+            while self.work.next(self.capacity, during=self.claim)["action"] == "execute":
+                calls.extend(self._dispatch(during=self.claim))
+            result = {"request": self.claim, "calls": calls}
         elif operation in ("permit", "withdraw"):
             require(set(payload) == {"request", "dispatch", "digest"} and self.claim
                     and payload["request"] == self.claim, "Stale model dispatch")

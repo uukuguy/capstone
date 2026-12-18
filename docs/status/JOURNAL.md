@@ -2809,3 +2809,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Preserve independent pending decisions across local choices and stale waits. Verify all four-receipt orders and SDK barriers.
 - 2026-12-19: e26864431 merged through #783 as cee5e3204. Separate ready decisions from pending joins and recover crossed waits.
 - 2026-12-19: #782 lacked a hosted runner. Superseding #783 passed the same scoped checks. Verify main model permits before sending.
+- 2026-12-19: 6a2f8fced merged through #784 as 3c70ff66a. Fence queued dispatches with durable permits and handle confirmed withdrawals.
+- 2026-12-19: Keep authorized independent reads moving during local decisions. Replayed live checklist permits and verified the saved artifact.

@@ -290,6 +290,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   const running=new Map();
   const issued=new Set(),completed=new Set();
   let claim,accepted,continuation,authorizing,unsent,closing=false;
+  let progress,turnSignal;
   let lifetime=new AbortController();
   async function run(call,signal){
     const info={toolName:call.tool,toolCallId:call.request};
@@ -306,6 +307,43 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     if(!closing)emit(project({type:'tool_execution_end',...info,result,isError:result.isError===true}));
   }
 
+  function launch(calls,signal){
+    for(const call of calls){
+      if(issued.has(call.request))throw Error('Duplicate read dispatch');
+      issued.add(call.request);
+      const task=run(call,signal).finally(()=>{
+        completed.add(call.request);
+        running.delete(call.request);
+        refreshReads();
+      });
+      running.set(call.request,task);
+    }
+  }
+
+  // Only the host can select the next ready reads. Coalesce completions,
+  // serialize exchanges and stop scheduling before admitting the response.
+  function refreshReads(){
+    const item=progress;
+    if(!item?.active||item.queued||item.error||closing||steering.workPending())return;
+    item.queued=true;
+    item.pending=item.pending.then(async()=>{
+      item.queued=false;
+      if(!item.active||item.error||closing||steering.workPending())return;
+      const batch=await request('continue_reads',{request:item.id});
+      if(batch.request!==item.id)throw Error('Independent execution changed owner');
+      if(!closing&&!steering.workPending())launch(batch.calls,item.signal);
+    }).catch(error=>{item.error=error;});
+  }
+
+  async function pauseReads(){
+    const item=progress;
+    if(!item)return;
+    item.active=false;
+    await item.pending;
+    if(progress===item)progress=undefined;
+    if(item.error&&!closing)throw item.error;
+  }
+
   async function next(signal){
     for(;;){
       signal?.throwIfAborted();
@@ -318,12 +356,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(steering.workPending())continue;
       if(step.action==='model')return step;
       if(step.action==='execute'){
-        for(const call of step.calls){
-          if(issued.has(call.request))throw Error('Duplicate read dispatch');
-          issued.add(call.request);
-          const task=run(call,signal).finally(()=>{completed.add(call.request);running.delete(call.request);});
-          running.set(call.request,task);
-        }
+        launch(step.calls,signal);
         continue;
       }
       if(step.action==='wait'){
@@ -340,8 +373,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }
   }
   agent.transformContext=async(messages,signal)=>{
+    await pauseReads();
     const source=transform?await transform.call(agent,messages,signal):messages;
     claim=await next(signal);
+    turnSignal=signal;
     accepted=undefined;
     const {instruction,decision_need,diagnostic,findings,objects,observations,limits,index,capabilities,...other}=claim.view;
     // Keep unchanged selected originals in event order. Changing request
@@ -408,6 +443,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   };
 
   agent.beforeToolCall=async(context,signal)=>{
+    await pauseReads();
     if(steering.workPending())return {block:true,reason:'User correction pending'};
     const prior=await before?.call(agent,context,signal);
     if(prior?.block)return prior;
@@ -439,6 +475,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   };
 
   agent.shouldStopAfterTurn=async(context,signal)=>{
+    await pauseReads();
     if(unsent)return false;
     const {message,toolResults}=context;
     const calls=assistantCalls(message);
@@ -474,7 +511,13 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       };
       const status=await confirm(steering.workPending()?'withdraw':'permit');
       if(status==='permitted'){
-        if(!steering.workPending())return true;
+        if(!steering.workPending()){
+          if(claim.view.decision_need.continuing?.length){
+            progress={id,active:true,signal:turnSignal,pending:Promise.resolve()};
+            refreshReads();
+          }
+          return true;
+        }
         await confirm('withdraw');
       }
       // The pool has not called streamSimple. The next transform consumes
@@ -495,6 +538,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     },
     async close(){
       closing=true;lifetime.abort();
+      await pauseReads();
       await Promise.allSettled(running.values());
       agent.transformContext=transform;agent.beforeToolCall=before;agent.shouldStopAfterTurn=stop;
     },
