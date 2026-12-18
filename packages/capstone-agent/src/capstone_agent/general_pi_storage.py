@@ -396,7 +396,7 @@ class GeneralPiStorage:
                 if receipt.get('expired'):
                     continue
                 # Deletion frees space before the compact record replaces full input.
-                for kind in ('observations', 'artifacts', 'captures'):
+                for kind in ('observations', 'artifacts', 'captures', 'work'):
                     self._sealed_sizes.pop(self.root / kind / path.stem, None)
                     shutil.rmtree(self.root / kind / path.stem, ignore_errors=True)
                 self._write(path, json.dumps({'request_hash': receipt['request_hash'],

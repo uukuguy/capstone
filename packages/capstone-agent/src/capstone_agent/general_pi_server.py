@@ -221,7 +221,8 @@ def _task_thread_context(request: Any) -> dict[str, str]:
     return context
 
 
-def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any) -> None:
+def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
+                         *, autonomous=False) -> None:
     """Collaborative alignment mode only. Standard tasks never reach this code."""
     from .native_task_context import public_document
     native = public_document(request.native_context or {})
@@ -247,6 +248,10 @@ def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], f
     sdk_config['alignment'] = {'mode': 'aligned', 'attemptId': request.parent_attempt_id,
                                'prior': prior_text, 'snapshot': snapshot, 'response': response}
     content = _ALIGNMENT_POLICY
+    if autonomous:
+        from .native_work import ALIGNMENT_POLICY, eligible
+        if eligible(sdk_config):
+            content = ALIGNMENT_POLICY
     if prior_text:
         content += '\n\n工作空间已知线索（参考，非本轮证据）：\n' + prior_text
     if isinstance(response, dict):
@@ -631,6 +636,10 @@ class GeneralPiHost:
         if getattr(run_task, 'experimental_llm_pool', False) is True:
             from .native_llm_pool import LLM_CALL_POOL_POLICY
             self.capability['llm_call_pool'] = dict(LLM_CALL_POOL_POLICY)
+        if getattr(run_task, 'autonomous_work', False) is True:
+            from .native_work import SCHEMA as WORK_SCHEMA
+            self.capability['work_runtime'] = {'schema': WORK_SCHEMA}
+        if getattr(run_task, 'experimental_llm_pool', False) is True or 'work_runtime' in self.capability:
             from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
             self.capability['model_request_pool'] = dict(MODEL_REQUEST_POOL_POLICY)
         gateway = getattr(run_task, 'gateway', None)
@@ -2030,13 +2039,15 @@ class NativeTaskRunner:
 
     def __init__(self, *, root: Path, config_root: Path, command: tuple[str, ...],
                  model: str, relay_origin: str, network_policy=None, gateway=None, llm_profiles=None,
-                 experimental_llm_pool: bool = False, presentation_api_origin: str | None = None) -> None:
+                 experimental_llm_pool: bool = False, presentation_api_origin: str | None = None,
+                 autonomous_work: bool = False) -> None:
         if os.geteuid() != 0 or os.name != 'posix':
             raise RuntimeError('General Pi requires its isolated Linux container')
         self.root, self.config_root, self.command = root, config_root, command
         self.model, self.relay_origin = model, relay_origin
         self.llm_profiles = llm_profiles
         self.experimental_llm_pool = experimental_llm_pool is True
+        self.autonomous_work = autonomous_work is True
         self.task_llm_profiles = {}
         self.task_resource_references = {}
         self.task_resource_inputs = {}
@@ -2883,7 +2894,13 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
-            _configure_alignment(self.root, request, sdk_config, frozen_gateway)
+            _configure_alignment(self.root, request, sdk_config, frozen_gateway,
+                                 autonomous=getattr(self, 'autonomous_work', False) is True)
+            work_port = None
+            if getattr(self, 'autonomous_work', False) is True:
+                from .native_work import configure_work
+                work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
+                                           cancelled)
             argv, environment = native_pi_launch(command=self.command, workspace=workspace,
                 config_root=self.config_root, model=profile['model'] if profile else self.model,
                 model_reasoning=profile.get('reasoning', False) if profile else False,
@@ -2933,7 +2950,8 @@ class NativeTaskRunner:
                 timing.mark('process_spawned')
             answer = process.run(request.instruction, timeout=request.timeout_seconds,
                                  cancelled=cancelled, on_event=emit, inventory_only=inventory_only,
-                                 on_process_started=process_started, answer_format=request.answer_format)
+                                 on_process_started=process_started, answer_format=request.answer_format,
+                                 **({'work_port': work_port} if work_port else {}))
             writer = getattr(self, '_gateway_operation_writer', None)
             issuer = getattr(task_gateway, 'issued_operations', None)
             if frozen_gateway and frozen_gateway['catalog_revision'] and callable(writer) and callable(issuer):
@@ -4206,7 +4224,8 @@ def main():
     # between service restarts. Each task binds its gateway catalog separately;
     # mutable discovery metadata must not invalidate the executor identity.
     lock = json.loads(Path('/opt/general/pi-runtime.lock.json').read_bytes())
-    from capability_agent.runtime import execution_queue
+    from capability_agent.runtime import execution_queue, work_graph, work_journal, work_runtime
+    revision.update(b'autonomous-work=' + str(os.environ.get('CAPSTONE_AUTONOMOUS_WORK') == '1').encode())
     identity = {'engine': 'pi', 'model': provider['model'],
                 'provider': provider['provider'],
                 'pi_commit': lock['source']['commit'], 'config_revision': revision.hexdigest(),
@@ -4224,12 +4243,16 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
+                                 'native_work.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',
                                  'resources/enterprise-graph-state.mjs', 'resources/enterprise-graph-runtime.mjs', 'resources/task-goal-state.mjs', 'resources/task-node-return.mjs', 'resources/research-context-window.mjs',
                                  'resources/graph-context-client.mjs', 'resources/research-products.mjs', 'resources/delivery-review.mjs', 'resources/product-path-policy.json', 'resources/research-policy-catalog.json',
                                  'resources/managed-subagents.mjs', 'resources/delegation-tool.mjs', 'resources/delegation-scheduler.mjs'))
                     + Path(execution_queue.__file__).read_bytes()
+                    + Path(work_graph.__file__).read_bytes()
+                    + Path(work_journal.__file__).read_bytes()
+                    + Path(work_runtime.__file__).read_bytes()
                     + b''.join(path.relative_to(Path(__file__).parent).as_posix().encode() + path.read_bytes()
                         for directory in ('research-runtime', 'subagents')
                         for path in sorted((Path(__file__).parent / 'resources' / directory).rglob('*.mjs')))).hexdigest()}
@@ -4237,6 +4260,7 @@ def main():
         command=('node', '/opt/pi/packages/coding-agent/dist/cli.js'), model=identity['model'],
         relay_origin=f'http://127.0.0.1:{port}', network_policy=network_policy, gateway=gateway, llm_profiles=llm_profiles,
         experimental_llm_pool=os.environ.get('CAPSTONE_EXPERIMENTAL_LLM_POOL', '0') == '1',
+        autonomous_work=os.environ.get('CAPSTONE_AUTONOMOUS_WORK', '0') == '1',
         presentation_api_origin=os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN'))
     runner.gateway_publication = gateway_publication
     runner.gateway_registry = gateway_registry

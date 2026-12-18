@@ -27,11 +27,18 @@ class Access:
     authorization: str
     source: str
     grants: Mapping[str, Grant]
+    publication: Mapping[str, str] | None = None
 
     def binding(self):
+        contracts = {k: v.version for k, v in self.grants.items()}
+        if self.publication is not None:
+            # Exact schemas may arrive after the first turn. Only expand the
+            # frozen host publication, never an unrelated catalog.
+            require(all(self.publication.get(k) == v for k, v in contracts.items()), "Contract outside publication")
+            contracts = dict(self.publication)
         return dict(session=text(self.session), lease=text(self.lease), run=text(self.run),
                     authorization=text(self.authorization), source=text(self.source),
-                    contracts=digest({k: v.version for k, v in self.grants.items()}))
+                    contracts=digest(contracts))
 
 
 def _waiting(state):
@@ -43,7 +50,7 @@ def _issues(state):
     handled = {p for row in nodes.values() if row["status"] not in RETIRED | {"suspended"}
                for p, expected in row.get("when", {}).items() if nodes[p]["status"] == expected}
     return sorted(key for key in state["recent"] if key not in handled
-                  and nodes[key]["status"] in {"gap", "conflict", "error", "unknown", "blocked"})
+                  and nodes[key]["status"] in {"gap", "partial", "conflict", "error", "unknown", "blocked"})
 
 
 def _ready(state):
@@ -127,7 +134,7 @@ class Work:
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], claim=None, result=None, wake="revalidate",
+            updates.update(nodes=nodes, focus=[], recent=[], claim=None, result=None, wake="revalidate", history=None,
                            unresolved={}, diagnostic=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
@@ -151,7 +158,7 @@ class Work:
         revision = expected + 1
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], diagnostic=None,
+                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], diagnostic=None, history=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        model_count=0, read_count=0,
                        max_models=self.max_models, max_reads=self.max_reads, wake="correction" if state else "instruction")
@@ -194,6 +201,12 @@ class Work:
                       instruction=state["instruction"], scope=state["scope"], issues=_issues(state),
                       grants=sorted(access.grants), diagnostic=state["diagnostic"],
                       remaining_reads=state["max_reads"] - state["read_count"])
+        if state.get("history"):
+            packet["history"] = self.history(**state["history"])
+        bindings = {k: {"inputs": dict(v.inputs), "outputs": dict(v.outputs)}
+                    for k, v in access.grants.items() if v.inputs or v.outputs}
+        if bindings:
+            packet["bindings"] = bindings
         # Ongoing reads are explicitly *not* a basis. Their independent results may
         # arrive during this decision, but cannot be cited or silently finalized.
         frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running"}
@@ -224,6 +237,15 @@ class Work:
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "model_failure", request=request)
 
+    def bind_dispatch(self, request, dispatch):
+        """Link a queue reservation to its pre-existing decision. A retry needs a new claim."""
+        state, _ = self._load()
+        claim = self._claimed(state, request)
+        text(dispatch, 128)
+        require("dispatch" not in claim, "Model already queued")
+        self._commit(state, dict(claim=dict(claim, dispatch=dispatch)), "model_queue",
+                     request=request, dispatch=dispatch)
+
     def reject(self, request, diagnostic):
         state, _ = self._load()
         self._claimed(state, request)
@@ -237,15 +259,27 @@ class Work:
         claim = self._claimed(state, request)
         require(not any(set(claim["affected"]).intersection(state["nodes"][k].get("targets", []))
                         for k in state["recent"]), "Affected observations changed")
-        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait"},
+        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "focus", "answer", "wait", "history"}
+                and ("wait" not in proposal or type(proposal["wait"]) is bool),
                 "Invalid decision fields")
+        if "history" in proposal:
+            record = proposal["history"]
+            require(set(proposal) == {"history"} and not external and isinstance(record, dict)
+                    and set(record) == {"key", "through"} and isinstance(record["key"], str)
+                    and record != state.get("history"), "Invalid history selection")
+            self.history(**record)
+            self._commit(state, dict(claim=None, history=record, wake="inspect", recent=claim["recent"] + state["recent"]),
+                         "inspect", request=request, selection=record)
+            return
         changes = proposal.get("changes", [])
         nodes = revise(state["nodes"], changes, grants=access.grants, scope=state["scope"], revision=state["revision"])
         for edit in changes:
             require(edit["id"] not in state["nodes"] or edit["id"] in claim["inputs"],
                     "Cannot edit a concurrent read")
             require(not set(edit.get("refs", [])) - claim["inputs"].keys(), "Unseen observation")
-        focus = refs(proposal.get("focus", [k for k in nodes if k not in state["nodes"]
+            if edit["version"] and nodes[edit["id"]]["version"] > edit["version"]:
+                nodes[edit["id"]]["previous_through"] = state["seq"]
+        focus = refs(proposal.get("focus", [k for k in nodes if nodes[k] != state["nodes"].get(k)
                                             and nodes[k]["kind"] != "read"
                                             and nodes[k]["status"] not in RETIRED][:32]), nodes)
         require(all(nodes[k]["status"] not in RETIRED for k in focus), "Invalid focus")
@@ -258,7 +292,7 @@ class Work:
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
                               author="host", text=call["tool"])
-        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus)
+        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None)
         if "answer" in proposal:
             require(not state["recent"] and not external, "Recheck new observations before answering")
             updates.update(result=_answer(nodes, proposal["answer"]), status="done")

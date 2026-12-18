@@ -1,0 +1,280 @@
+"""Private host side of the state-driven native turn.
+
+The SDK can propose edits and ask for dispatch. Only the owning host can bind
+instruction text, task identity, tool receipts, provider IDs and delivery.
+"""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+from typing import Any
+
+from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, require, text
+from capability_agent.runtime.work_journal import WorkJournal
+from capability_agent.runtime.work_runtime import Access, Work
+
+from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
+from .native_tool_composition import COMPOSITION_POLICY
+
+SCHEMA = "capstone-native-work/1"
+ALIGNMENT_POLICY = (
+    "Work with the user to resolve intent. Keep the original terms. Verify likely spelling variants "
+    "against definitions, object identity, units and source coverage. Continue autonomously when the "
+    "evidence supports one interpretation. Ask via agent_align_checkpoint only for a consequential "
+    "choice that needs the user, with grounded alternatives and a recommendation. A spelling difference "
+    "or missing source alone needs no checkpoint. Report unavailable data and continue independent work. "
+    "Workspace hints are advisory. Verify current facts through the admitted source."
+)
+
+
+def _resource_grants(config, allowed):
+    resources = {r["resource_id"]: r for r in config.get("resourceReferences", ())}
+    if not resources or not config.get("resourceReferencePath"):
+        return {}
+    historical = {r["resource_id"] for r in config.get("resourceOrigins", ())}
+
+    def valid_range(args):
+        resource = resources.get(args["resource_id"]) if isinstance(args.get("resource_id"), str) else None
+        return bool(resource and args["resource_id"] not in historical
+                    and set(args) == {"resource_id", "offset", "length"}
+                    and type(args["offset"]) is int and args["offset"] >= 0
+                    and type(args["length"]) is int and 0 < args["length"] <= config["resourceReadBytes"]
+                    and args["offset"] + args["length"] <= resource["size_bytes"])
+
+    result = {}
+    if "agent_resource_open" in allowed:
+        result["agent_resource_open"] = Grant(digest(resources), (),
+            lambda args: set(args) == {"resource_id"} and isinstance(args["resource_id"], str)
+            and args["resource_id"] in resources, reusable=True)
+    if ("agent_resource_read" in allowed and config.get("resourceReadBytes")
+            and resources.keys() - historical):
+        result["agent_resource_read"] = Grant(digest([resources, sorted(historical)]), (), valid_range, reusable=True)
+    return result
+
+
+def _summary(result, call_id):
+    """Keep bounded source data. A clipped excerpt cannot imply complete coverage."""
+    parts = [p["text"] for p in result.get("content", ()) if isinstance(p, dict)
+             and p.get("type") == "text" and isinstance(p.get("text"), str)]
+    combined = "\n".join(parts)
+    if not combined.strip():
+        return "No text returned. Check the original observation."
+    if len(combined) <= 24000:
+        return combined
+    return json.dumps({"excerpt": combined[:12000], "truncated": True, "observation_ref": call_id,
+                       "notice": "Partial preview only. Inspect the original before using omitted fields."},
+                      ensure_ascii=False)[:32768]
+
+
+class NativeWork:
+    """One private stream per task. It grants no new execution or evidence privileges."""
+
+    def __init__(self, *, root: Path, request, config, gateway, cancelled):
+        self.task = request.task_id
+        self.attempt = request.parent_attempt_id
+        self.config = config
+        self.gateway = gateway
+        self.cancelled = cancelled
+        self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
+        self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
+        self.resources = _resource_grants(config, self.allowed)
+        self.publication = {name: g.version for name, g in self.resources.items()}
+        hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
+        self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
+        self.capacity = COMPOSITION_POLICY["concurrency"]
+        self.calls: dict[str, dict[str, Any]] = {}
+        self.early_errors = {}
+        self.supplements: dict[str, str] = {}
+        self.input = config["input"]["text"]
+        self.sequence = 0
+        self.claim = None
+        self.last_reply = None
+        self.last_hash = None
+        self.workspace = request.managed_workspace or request.task_id
+        self.session = (config.get("context", {}).get("business_context") or {}).get("workspace_id") or self.task
+        self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
+                              config.get("resourceReferences", []),
+                              config.get("domainTools", {}).get("catalog", {}).get("revision")])
+        self.permission = digest([self.workspace, self.session, sorted(self.allowed), request.parent_attempt_id,
+                                  config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})])
+        directory = root / "receipts" / "work" / self.task
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.work = Work(WorkJournal(directory / "events.sqlite3", self.workspace, self.attempt), self.access,
+                         max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
+        self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0)
+
+    def access(self):
+        if self.cancelled():
+            return None
+        grants = dict(self.resources)
+        if self.gateway_names:
+            grants.update(self.gateway.work_grants(self.task, self.allowed & self.gateway_names))
+        return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication)
+
+    def supplement(self, identity, content):
+        """Only called after the application acknowledges an actual user frame."""
+        if identity in self.supplements:
+            require(self.supplements[identity] == content, "Instruction changed")
+            return
+        merged = self.input + "\n" + "\n".join(
+            f"User update ({key}): {value}" for key, value in {**self.supplements, identity: content}.items())
+        self.work.instruct(identity, merged, scope={"instruction": identity},
+                           expected=self.work.snapshot()["revision"])
+        self.supplements[identity] = content
+        self.claim = None
+
+    def _next(self):
+        route = self.work.next(self.capacity)
+        if route["action"] == "execute":
+            calls = self.work.dispatch(self.capacity)
+            for call in calls:
+                self.calls[call["request"]] = call
+            return {"action": "execute", "calls": calls}
+        if route["action"] == "model":
+            claim = self.work.claim(capacity=self.capacity)
+            self.claim = claim["request"]
+            return {"action": "model", **claim}
+        if route["action"] == "wait" and self.claim:
+            raise RuntimeError("Check the original model request before resuming")
+        return route
+
+    def _choose(self, payload):
+        require(set(payload) == {"request", "proposal", "calls"} and payload["request"] == self.claim
+                and self.claim, "Stale model request")
+        proposal, calls = payload["proposal"], payload["calls"]
+        require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history"}
+                and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
+        require(not proposal or not calls, "Use agent_work as a single decision")
+        external = []
+        for call in calls:
+            require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")
+            call_id = text(call["id"], 128)
+            require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
+            require(call_id not in self.calls and not call_id.startswith("read-"), "Duplicate tool identity")
+            external.append(dict(id="t_" + sha256(call_id.encode()).hexdigest()[:16],
+                                 tool=text(call["tool"], 256), request=call_id,
+                                 fingerprint=text(call["fingerprint"], 128)))
+        if any(c["tool"] == "agent_align_checkpoint" for c in external):
+            require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
+        self.work.decide(self.claim, proposal, external=external)
+        for row in external:
+            self.calls[row["request"]] = row
+            if row["request"] in self.early_errors:
+                self.event(self.early_errors.pop(row["request"]))
+        self.claim = None
+        return {"accepted": True}
+
+    def exchange(self, frame):
+        """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
+        require(set(frame) == {"type", "seq", "operation", "payload"} and frame["type"] == "work_request"
+                and type(frame["seq"]) is int and frame["seq"] > 0 and isinstance(frame["payload"], dict),
+                "Invalid work frame")
+        signature = digest(frame)
+        if frame["seq"] == self.sequence and self.last_reply:
+            require(signature == self.last_hash, "Work request identity changed")
+            return self.last_reply
+        require(frame["seq"] == self.sequence + 1, "Unexpected work request")
+        operation, payload = frame["operation"], frame["payload"]
+        if operation == "next" and not payload:
+            result = self._next()
+        elif operation == "choose":
+            try:
+                result = self._choose(payload)
+            except InvalidPlan as error:
+                if not self.claim or payload.get("request") != self.claim:
+                    raise
+                self.work.reject(self.claim, str(error))
+                self.claim = None
+                self.early_errors.clear()
+                result = {"accepted": False, "diagnostic": str(error)}
+        elif operation == "invalid" and set(payload) == {"request", "diagnostic"} and self.claim == payload["request"]:
+            self.work.reject(self.claim, text(payload["diagnostic"], 512))
+            self.claim = None
+            self.early_errors.clear()
+            result = {"accepted": True}
+        elif operation == "yield" and set(payload) == {"request"} and self.claim == payload["request"]:
+            # A proposed early answer must not hide outstanding or newly returned reads.
+            try:
+                self.work.decide(self.claim, {"wait": True})
+            except InvalidPlan as error:
+                self.work.reject(self.claim, str(error))
+            self.claim = None
+            result = {"accepted": True}
+        else:
+            raise ValueError("Unexpected work operation")
+        self.sequence, self.last_hash = frame["seq"], signature
+        self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": result}
+        return self.last_reply
+
+    def event(self, event):
+        """Called only after the normal native event admission and source checks succeed."""
+        if event.get("type") == "model_request_pool" and event.get("kind") == "main":
+            if event.get("status") == "queued":
+                require(self.claim, "No claim for model dispatch")
+                self.work.bind_dispatch(self.claim, event["request_id"])
+            return
+        if event.get("type") != "tool_execution_end":
+            return
+        call_id = event.get("toolCallId")
+        call = self.calls.get(call_id)
+        if not call:
+            if self.claim and event.get("isError") is True and len(self.early_errors) < 128:
+                self.early_errors[call_id] = event
+            return  # A nested leaf is already covered by its admitted parent.
+        name = event.get("toolName")
+        require(name == call["tool"], "Tool identity changed")
+        result = event.get("result") or {}
+        failed = event.get("isError") is True or result.get("isError") is True
+        status, fields = ("error" if failed else "ok"), {}
+        if name in self.gateway_names and not failed:
+            access = self.access()
+            if not access:
+                raise PermissionError("Work access expired")
+            status, fields, args = self.gateway.work_observation(self.task, call_id, name, result,
+                                                                 access.grants.get(name))
+            if "arguments" in call:
+                require(digest(args) == digest(call["arguments"]), "Source request changed")
+            else:
+                fields = {}
+        self.work.observe(call_id, status=status, summary=_summary(result, call_id), ref=call_id, fields=fields)
+        self.calls.pop(call_id, None)
+
+    def finish(self, answer, *, alignment=False):
+        """Save only the existing host-normalized delivery. Never store private reasoning."""
+        state = self.work.journal.load()
+        open_items = [k for k, row in state["nodes"].items() if row["kind"] in {"goal", "question", "commitment"}
+                      and row["status"] in {"open", "suspended", "limited"}]
+        outcome = "needs_input" if alignment else "limited" if open_items else "complete"
+        result = {"text": answer, "outcome": outcome, "limits": open_items}
+        if self.claim:
+            self.work.decide(self.claim, {"answer": result})
+            self.claim = None
+        elif alignment:
+            self.work.deliver(result)
+        else:
+            raise RuntimeError("No decision claim for final answer")
+
+
+def eligible(config):
+    runtime = config.get("researchRuntime", {})
+    return (not config.get("inventoryOnly") and config.get("input", {}).get("kind") == "text"
+            and runtime.get("deepResearch") is False and not config.get("missionTools") and not config.get("debugTools")
+            and (not runtime.get("isolatedTaskExecution") or runtime.get("adaptiveAgentLoop") is True))
+
+
+def configure_work(root, request, config, gateway, cancelled):
+    """Only an explicitly selected interactive aligned instruction uses this path."""
+    if not config.get("alignment") or not eligible(config):
+        return None
+    policy = config["applicationPolicy"]
+    tools = list(policy["allowed_tools"])
+    if config.get("context", {}).get("messages") and "agent_runtime_tools" not in tools:
+        tools.append("agent_runtime_tools")
+    if {"read", "bash"}.intersection(tools) and "agent_observation_read" not in tools:
+        tools.append("agent_observation_read")
+    config["applicationPolicy"] = {**policy, "allowed_tools": tools}
+    port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled)
+    config["workRuntime"] = {"schema": SCHEMA}
+    config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
+    config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}
+    return port

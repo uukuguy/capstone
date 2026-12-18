@@ -1,0 +1,236 @@
+"""The pinned Pi SDK and authenticated gateway receipt adapter run on loopback."""
+
+import asyncio
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import shutil
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from capstone_agent import general_pi_executor
+from capstone_agent.data_gateway_relay import DataGatewayAccess
+from capstone_agent.general_pi_executor import GeneralPiProcess, native_pi_launch
+from capstone_agent.native_work import configure_work
+
+ROOT = Path(__file__).resolve().parents[3]
+SDK = ROOT / ".grid-agent/runtime/pi/source/packages/coding-agent/dist/index.js"
+EXTENSION = Path(general_pi_executor.__file__).parent / "resources/general-context.mjs"
+READ = "data_gateway_lookup"
+QUERY = "Inspect the selected source and report the result."
+REQUEST = SimpleNamespace(task_id="task-1", parent_attempt_id="attempt-1", managed_workspace="workspace-1")
+DONE = {"content": "<capstone-answer>Ready.</capstone-answer>"}
+
+
+def config():
+    return {"sdk": str(SDK), "settings": {}, "contextFiles": [], "allowedSkills": [], "mcp": None,
+            "input": {"kind": "text", "text": QUERY}, "taskId": REQUEST.task_id,
+            "context": {"messages": [], "dependency_results": []},
+            "alignment": {"mode": "aligned", "attemptId": REQUEST.parent_attempt_id,
+                          "prior": "", "snapshot": {"nodes": [], "edges": [], "cards": []}},
+            "applicationPolicy": {"allowed_tools": ["read", "bash", "write", "edit",
+                                                    "agent_workspace_memory", "agent_align_checkpoint"]},
+            "researchRuntime": {"deepResearch": False, "adaptiveAgentLoop": True},
+            "deadlineAt": int(time.time() * 1000) + 30000}
+
+
+def select(name, args, call_id="call_one"):
+    return {"content": "// assistant detail for earlier turn", "tool_calls": [
+        {"index": 0, "id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def gateway_config(cfg, client):
+    tool = {"description": "Retrieve a public identifier.",
+            "inputSchema": {"type": "object", "required": ["key"], "properties": {"key": {"type": "string"}},
+                            "additionalProperties": False},
+            "outputSchema": {"type": "object", "properties": {"next": {"type": "string"}}},
+            "annotations": {"readOnlyHint": True, "idempotentHint": True, "destructiveHint": False}}
+    catalog = {"tools": {READ: tool}, "tool_hashes": {READ: "b" * 64}, "revision": "a" * 64}
+    cfg["applicationPolicy"]["allowed_tools"].append(READ)
+    cfg["dataGateway"] = {"catalog": catalog, "grant": "loopback-only", "taskId": REQUEST.task_id}
+    gateway = DataGatewayAccess(client, catalog)
+    gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {READ})
+    return gateway
+
+
+def run_sdk(root, cfg, responses, gateway=None):
+    assert SDK.is_file(), "Run make install-pi first"
+    node = shutil.which("node")
+    assert node
+    events, requests, failures = [], [], []
+    port = configure_work(root, REQUEST, cfg, gateway, lambda: False)
+    assert port
+
+    class Provider(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/gateway":
+                assert gateway
+                try:
+                    receipt = asyncio.run(gateway.call(REQUEST.task_id, body))
+                except Exception as error:
+                    failures.append(error)
+                    self.send_error(400)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(receipt).encode())
+                return
+            index = len(requests)
+            requests.append(body)
+            if index >= len(responses):
+                self.send_error(400)
+                return
+            answer = responses[index]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            reason = "tool_calls" if "tool_calls" in answer else "stop"
+            for delta, stop in [({"role": "assistant"}, None), (answer, None), ({}, reason)]:
+                chunk = {"id": "loopback", "object": "chat.completion.chunk", "created": 1,
+                         "model": "local-test", "choices": [{"index": 0, "delta": delta, "finish_reason": stop}]}
+                self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
+        thread.start()
+        try:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            if gateway:
+                cfg["dataGateway"]["url"] = origin + "/gateway"
+            workspace = root / "task"
+            argv, env = native_pi_launch(command=(node, "unused"), workspace=workspace, config_root=root,
+                model="local-test", relay_url=origin + "/v1", relay_token="loopback-only",
+                model_reasoning=False, context_extension=EXTENSION, sdk_config=cfg)
+            (workspace / "input.txt").write_text("selected file result")
+            answer = GeneralPiProcess(argv, env, workspace).run(QUERY, timeout=20, cancelled=lambda: False,
+                on_event=events.append, work_port=port)
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+    assert not failures
+    assert answer == "Ready."
+    state = port.work.journal.load()
+    assert state["status"] == "done"
+    assert state["model_count"] == len(requests) == len(responses)
+    assert all(e["type"] != "work_request" for e in events)
+    return requests, events, state
+
+
+def test_pinned_sdk_replaces_transcript_with_admitted_observations(tmp_path):
+    requests, events, state = run_sdk(tmp_path, config(), [select("read", {"path": "input.txt"}), DONE])
+    assert "agent_work" in [row["function"]["name"] for row in requests[0]["tools"]]
+    turn = requests[1]["messages"]
+    assert all(m["role"] in {"user", "developer", "system"} for m in turn)
+    prompt = json.dumps(turn)
+    assert "assistant detail for earlier turn" not in prompt
+    assert QUERY in prompt and "work_view" in prompt and "selected file result" in prompt
+    assert [e["status"] for e in events if e["type"] == "model_request_pool"].count("queued") == 2
+    assert len(state["nodes"]) == 1
+
+
+def test_pinned_sdk_one_decision_drives_three_verified_reads(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "next": "from-" + arguments["key"]}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "first", "version": 0, "tool": READ, "arguments": {"key": "alpha"}},
+            {"id": "side", "version": 0, "tool": READ, "arguments": {"key": "beta"}},
+            {"id": "follow", "version": 0, "tool": READ, "arguments": {}, "bind": {"key": ["first", "next"]}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert sorted(calls) == ["alpha", "beta", "from-alpha"]
+    assert state["read_count"] == 3
+    assert all(node["status"] == "ok" for node in state["nodes"].values())
+    prompt = json.dumps(requests[1]["messages"])
+    assert "from-from-alpha" in prompt and "from-beta" in prompt
+    assert "loopback-only" not in prompt
+
+
+@pytest.mark.parametrize("thin", [True, False])
+def test_prior_conversation_is_indexed_with_on_demand_original(tmp_path, thin):
+    cfg = config()
+    cfg["thinInitialContext"] = thin
+    if thin:
+        cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load"]
+    cfg["context"]["messages"] = [{"role": "assistant", "message_id": "m1",
+                                    "content": "Earlier background " * 300 + "distinctive historical detail"}]
+    requests, _, _ = run_sdk(tmp_path, cfg, [select("agent_runtime_tools", {"history_index": 0}), DONE])
+    assert "earlier_record_count" in json.dumps(requests[0]["messages"])
+    assert "distinctive historical detail" not in json.dumps(requests[0]["messages"])
+    assert "distinctive historical detail" in json.dumps(requests[1]["messages"])
+
+
+def test_invalid_graph_and_sibling_tool_are_rejected_together(tmp_path):
+    model = select("agent_work", {"changes": [{"id": "q", "kind": "question", "text": "why",
+                                              "version": 0, "status": "open"}]})
+    model["tool_calls"].append({**select("read", {"path": "input.txt"}, "other")["tool_calls"][0], "index": 1})
+    requests, _, state = run_sdk(tmp_path, config(), [model, DONE])
+    assert not state["nodes"]
+    assert "repair" in json.dumps(requests[1]["messages"])
+    assert "selected file result" not in json.dumps(requests[1]["messages"])
+
+
+def test_missing_typed_output_blocks_only_its_dependent_branch(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "next": 9007199254740993}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "first", "version": 0, "tool": READ, "arguments": {"key": "alpha"}},
+            {"id": "other", "version": 0, "tool": READ, "arguments": {"key": "beta"}},
+            {"id": "skip", "version": 0, "tool": READ, "arguments": {}, "bind": {"key": ["first", "next"]}}]
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert sorted(calls) == ["alpha", "beta"]
+    assert state["nodes"]["skip"]["status"] == "blocked"
+    assert "Required output unavailable" in json.dumps(requests[1]["messages"])
+
+
+def test_published_read_permissions_and_tampered_receipt(tmp_path):
+    from capstone_agent.data_gateway_mcp import GatewayError
+    from capability_agent.runtime.work_graph import InvalidPlan
+    cfg = config()
+    gateway = gateway_config(cfg, None)
+    port = configure_work(tmp_path, REQUEST, cfg, gateway, lambda: False)
+    assert port
+    original = {"type": "work_request", "operation": "next", "payload": {}, "seq": 1}
+    result = port.exchange(original)
+    assert port.exchange(original) == result
+    with pytest.raises(InvalidPlan):
+        port.exchange(dict(original, payload={"other": "request"}))
+    changes = [{"id": "check", "version": 0, "tool": READ, "arguments": {"key": "root"}}]
+    proposal = {"request": result["result"]["request"], "calls": [], "proposal": {"changes": changes}}
+    port.exchange(dict(original, operation="choose", payload=proposal, seq=2))
+    call, = port.exchange(dict(original, seq=3))["result"]["calls"]
+    with pytest.raises(GatewayError):
+        port.event({"type": "tool_execution_end", "toolName": READ, "toolCallId": call["request"],
+                    "result": {"content": [{"text": "{}"}], "details": {"tool": READ}}})
+    assert not port.work.journal.load()["settled"]
+    gateway.revoke(REQUEST.task_id)
+    active = port.access()
+    assert active and not active.grants
+
+
+@pytest.mark.parametrize("key,value", [("alignment", None), ("inventoryOnly", True),
+    ("researchRuntime", {"deepResearch": True}), ("debugTools", {"active": True}),
+    ("missionTools", {"active": True}), ("input", {"kind": "image"})])
+def test_non_interactive_and_standard_modes_keep_original_runtime(tmp_path, key, value):
+    cfg = {**config(), key: value}
+    assert configure_work(tmp_path, REQUEST, cfg, None, lambda: False) is None
+    assert "workRuntime" not in cfg and "agent_work" not in cfg["applicationPolicy"]["allowed_tools"]
+    assert not (tmp_path / "receipts").exists()

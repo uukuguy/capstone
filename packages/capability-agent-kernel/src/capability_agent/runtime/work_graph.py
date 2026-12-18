@@ -76,7 +76,7 @@ STATES = {
     "commitment": {"open", "resolved", "limited"},
 }
 RETIRED = {"invalidated", "withdrawn", "refuted", "abandoned"}
-CITABLE = {"ok", "gap", "conflict"}
+CITABLE = {"ok", "gap", "conflict", "partial"}
 OBSERVED = CITABLE | {"error", "unknown"}
 GLOBAL = {"goal", "constraint", "commitment"}
 MAX_NODES = 256
@@ -305,6 +305,12 @@ def _scalar(value, tag):
                 and abs(value) < 2**53 and math.isfinite(value)))
 
 
+def bound_fields(grant, source):
+    """A missing or invalid optional scalar blocks only the dependent read."""
+    fields = {k: source[k] for k, tag in grant.outputs.items() if k in source and _scalar(source[k], tag)}
+    return fields if len(fields) <= 16 else {}
+
+
 def admit(nodes, key, *, status, summary, ref, fields, grants):
     """The host calls this after source, request and ownership checks."""
     row = nodes[key]
@@ -323,7 +329,7 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     selected = set(refs(focus, nodes))
     selected.update(recent)
     selected.update(k for k, row in nodes.items() if row["status"] != "invalidated" and
-                    (row["kind"] in GLOBAL or row["status"] in {"gap", "conflict", "refuted", "open", "limited"}))
+                    (row["kind"] in GLOBAL or row["status"] in {"gap", "partial", "conflict", "refuted", "open", "limited"}))
     selected = closure(nodes, selected)
     index, objects, observations, limits, ready = {}, {}, {}, {}, {}
     eligible, opened = [], []
@@ -335,6 +341,8 @@ def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
     for key, row in nodes.items():
         status = classify(nodes, key, ready)
         index[key] = dict(kind=row["kind"], version=row["version"], status=status)
+        if "previous_through" in row and row["kind"] in STATES:
+            index[key]["previous_through"] = row["previous_through"]
         if status == "invalidated":
             continue
         if status in {"open", "suspended", "limited"} and row["kind"] in {"goal", "question", "commitment"}:

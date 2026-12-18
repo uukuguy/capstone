@@ -22,6 +22,7 @@ import {createToolCompositionTool,compositionPolicy} from './tool-composition.mj
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
+import {installWorkLoop,workPolicy,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
 import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -535,7 +536,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     hostEmit({type:'tool_dispatch',tool_name:name,tool_call_id:callId,
       dispatch_receipt:{...receipt,call_id:callId}});
   }});
-  const observationReader=config.thinInitialContext&&config.applicationPolicy.allowed_tools.includes('agent_observation_read')
+  const observationReader=(config.thinInitialContext||config.workRuntime)&&config.applicationPolicy.allowed_tools.includes('agent_observation_read')
     ?createObservationReadTool(config.toolResultCwd??process.cwd(),config.selectedGatewayObservations,{
       useLedger:gatewayUseLedger(config),
       maxReadBytes:config.runtimeLimits?.observation_read_bytes??16000,
@@ -592,6 +593,28 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   const skillTools=config.applicationPolicy.allowed_tools.includes('agent_skill')&&config.taskSkills?.length
     ?[createSkillRecordTool(config.taskSkills,config.contextDiagnosticSources)]:[];
   const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[])].map(wrap);
+  if(config.workRuntime&&!graphBinding){
+    const reads=new Map(customTools.filter(t=>['agent_resource_open','agent_resource_read'].includes(t.name))
+      .map(t=>[t.name,t]));
+    for(const leaf of createDataGatewayTools(config)){
+      if(applicationToolAdmission(config,leaf.name).accepted)reads.set(leaf.name,wrap(leaf));
+    }
+    config.invokeWorkRead=async(name,id,args,signal)=>{
+      const read=reads.get(name);
+      if(!read)throw Error('Read is unavailable in this work');
+      return read.execute(id,args,signal);
+    };
+    config.prepareWorkReads=async(names,signal)=>{
+      const selected=names.filter(name=>reads.has(name)&&Object.hasOwn(config.dataGateway?.catalog.tools??{},name));
+      if(selected.length)await resolveGatewayContracts(config,selected,{signal});
+    };
+    if(!config.thinToolView&&config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')){
+      const history=createThinToolView([],[],undefined,undefined,config.context?.messages,config.input?.text,
+        config.runtimeLimits.history_batch_read_bytes).tool;
+      customTools.push(wrap({...history,description:'Read the admitted history index or selected records by index.'}));
+    }
+    customTools.push(guardToolExecution(workTool(),async()=>applicationToolAdmission(config,workToolName)));
+  }
   for(const [name,label,description,load] of [
     ['agent_capacity_guide','Read runtime capacity guide',
       'Before planning large queries, file processing or long model steps, read the effective task limits and recovery guide. No arguments.',
@@ -1746,6 +1769,14 @@ export function observeModelContext(runtime, kind, nextId, emit=hostEmit, captur
 
 export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   config={...config,contextDiagnosticSources:config.contextDiagnostics===true?new Map():undefined,runtimeLimits:resolveLimits(config.runtimeLimits,{mode:config.runtimeLimitMode})};
+  if(config.workRuntime){
+    if(config.workRuntime.schema!=='capstone-native-work/1'||!config.alignment||!config.modelRequestPool||
+      !config.applicationPolicy?.allowed_tools?.includes(workToolName))throw Error('Work mode is not admitted');
+    // The work journal owns pending requests. SDK compaction and automatic retries
+    // must not generate requests outside that journal.
+    config.settings={...config.settings,compaction:{...config.settings?.compaction,enabled:false},
+      retry:{...config.settings?.retry,enabled:false}};
+  }
   const thin=config.thinInitialContext===true;
   const verifiedEnvironment=config.contextFiles.find(file=>file.path==='verified-programming-environment')?.content;
   const workflowGuide=thin?[nativeBatchGuidance,nativeExecutionGuidance,
@@ -1763,7 +1794,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const domainNames=Object.keys(config.domainTools?.catalog?.tools??{});
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
-      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
+      [...discoveryToolNames,...domainNames,...gatewayNames,'bash','write','agent_tools_execute','agent_presentation_guide','agent_capacity_guide','agent_gateway_guide','agent_observation_read','agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[]),...(config.workRuntime?[workToolName]:[])],
       ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
   }
@@ -1773,7 +1804,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
   if(config.researchRuntime?.deepResearch===false)
     extensionFactories.push(pi=>configureObservationHistory(pi,config.observationHistory));
   if(discovery)extensionFactories.push(pi=>discovery.configure(pi));
-  if(config.alignment)extensionFactories.push(pi=>alignmentHintObserver(pi));
+  if(config.alignment&&!config.workRuntime)extensionFactories.push(pi=>alignmentHintObserver(pi));
   const managedResearch = config.researchRuntime?.enabled === true && Boolean(config.researchChannelPath);
   const graphResearch=managedResearch&&usesEnterpriseGraph(config);
   const adaptiveLoop=graphResearch&&config.researchRuntime.adaptiveAgentLoop===true;
@@ -1898,14 +1929,14 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       (verifiedEnvironment?'For an analysis report artifact, check the runtime guide for the required renderer and deliver the requested format. Validate the saved file and its required facts. If optional conversion fails, use format-native validation and report the rendering limitation. Do not repeat optional conversion with unchanged inputs. ':'')+
       (config.thinExternalAccess===false?'External network access is disabled. Report when live public sources are unavailable. ':'')+
       (config.presentationGuide?'For a new PPTX, call agent_presentation_guide before authoring. ':'')+
-      (config.alignment?(config.alignment.response
+      (config.workRuntime?workPolicy+' ':config.alignment?(config.alignment.response
         ?'Collaborative alignment mode is ON and the user already confirmed the direction in workspace-alignment-policy. Execute directly using that confirmed direction and existing observations; do not ask again unless a new catalog gap blocks execution (reason: gap_fallback). '
         :'Collaborative alignment mode is ON (see workspace-alignment-policy). Before running multi-caliber, broad-scope, or ambiguous data retrieval, check whether the instruction leaves unresolved business choices (multiple candidate metrics/calibers, unspecified object granularity, or unspecified time window), costly fan-out, or a catalog gap. If so, call agent_align_checkpoint ONCE with concrete candidate options from workspace-alignment-policy or 1-2 light probes and wait for user confirmation instead of guessing or pulling every variant. ')
         :'')+
       'Preserve saved files and report any failure or partial result. '+
       'Start each response with a brief single-line // action comment. Put only the final user-facing answer inside <capstone-answer> tags.'
       :organizationOnly?[organizationEnginePolicy,organizationExecutionContract(),organizationSourceCatalog(config),config.systemPrompt].filter(Boolean).join('\n\n'):config.systemPrompt ?? undefined,
-    appendSystemPromptOverride: () => thin?[]:[...(config.appendSystemPrompt??[]),
+    appendSystemPromptOverride: () => thin?[]:[...(config.appendSystemPrompt??[]),...(config.workRuntime?[workPolicy]:[]),
       ...(!organizationOnly?[turnScopeGuidance,nativeShellGuidance,nativeBatchGuidance,nativeExecutionGuidance,savedProductGuidance,
         'For large saved observations, inspect the supplied structure index and bounded preview first. Use actual observed field names. When authorized agent_tools_execute is available and multiple independent requests have complete exact arguments, submit calls:[{id,tool,arguments},...] directly without program or tools fields. The host validates and schedules the set; do not write a serial await loop for known independent requests. Use program/tools for processing issued observations or operations whose arguments require earlier results. Within a program use tools.describe for contracts, tools.batch for independent calls, tools.call for dependencies and saveContext/loadContext for source packages. Use tools.inspect/read on issued refs or full_result objects without fetching data again or using shell. A program may inspect results and continue dependent operations without a model round trip for every field. Return compact observations needed for a real decision. Prefer contract-supported range/aggregate operations over unnecessary fragmented requests. Do not guess semantics or expand queries merely because batching is available. Keep the bounded active tool set needed for the current cohesive work together; agent_tool_load replaces the set, so avoid swapping one tool at a time.',
         ...(config.llmCallPool&&config.researchRuntime?.deepResearch===false?[
@@ -2107,24 +2138,30 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const lines = createInterface({ input: process.stdin });
     const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
     const steering=createInstructionSteering(session,config,emit);
+    const transport=config.workRuntime?workTransport(emit):undefined;
+    const work=transport?installWorkLoop(session,{request:transport.request,
+      invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,emit,project:rpcEvent}):undefined;
     try {
       await new Promise((resolve,reject)=>{
         let started=false,settled=false;
         const fail=error=>{if(!settled){settled=true;reject(error);}};
         lines.on('line',line=>{
           if(settled)return;
-          if(started){steering.accept(line).catch(fail);return;}
+          if(started){
+            try{if(transport?.receive(JSON.parse(line)))return;}catch(error){fail(error);return;}
+            steering.accept(line).catch(fail);return;
+          }
           try{validatePromptFrame(line,config);}catch(error){fail(error);return;}
           started=true;
           runSettledPrompt(session,config.input,config.skillName,emit,
-            async()=>await llmPool?.continuation()??await researchController?.continuationState(),
+            async()=>work?.continuation()??await llmPool?.continuation()??await researchController?.continuationState(),
             {taskId:config.taskId,failure:()=>modelBudgetFailure??diagnosisCorrectionGuard?.failure()??graphGuard?.failure(),delivery:()=>committedDelivery?.delivery()??alignmentFor(config)?.delivery()})
             .then(()=>{settled=true;resolve();},fail);
         });
-        lines.on('close',()=>{if(!started)fail(new Error('Native prompt is missing'));});
+        lines.on('close',()=>{transport?.close();if(!started)fail(new Error('Native prompt is missing'));});
         lines.on('error',fail);
       });
-    } finally {steering.close();lines.close();}
+    } finally {transport?.close();await work?.close();steering.close();lines.close();}
   } finally {
     stopModelTurn();
     stopPoolConsumption();

@@ -186,6 +186,69 @@ class DataGatewayAccess:
             record = self._tasks.get(task_id)
             return record is not None and name in record['allowed_tools']
 
+    def work_grants(self, task_id, allowed):
+        """Only published, replay-safe reads are eligible for a declarative plan."""
+        from capability_agent.runtime.work_graph import Grant
+
+        def fields(schema):
+            scalar = {'string': 'str', 'integer': 'int', 'number': 'number', 'boolean': 'bool'}
+            props = schema.get('properties', {}) if isinstance(schema, dict) else {}
+            if not isinstance(props, dict):
+                return {}
+            return {k: scalar[v['type']] for k, v in props.items()
+                    if isinstance(v, dict) and isinstance(v.get('type'), str) and v['type'] in scalar}
+
+        def preflight(name, args):
+            # Live jobs and preparation handles require their owning protocol.
+            if {'job_ref', 'preparation_ref'}.intersection(args):
+                return False
+            try:
+                return self.validate_batch(task_id, [{'name': name, 'arguments': args}])['valid']
+            except GatewayError:
+                return False
+
+        with self._lock:
+            record = self._tasks.get(task_id)
+            if not record or record.get('failure'):
+                return {}
+            catalog = record['catalog']
+            grants = {}
+            for name in record['allowed_tools'].intersection(allowed):
+                contract = record.get('exact_tools', {}).get(name, catalog['tools'][name])
+                hints = contract.get('annotations') or {}
+                if (not isinstance(contract.get('inputSchema'), dict) or hints.get('readOnlyHint') is not True
+                        or hints.get('idempotentHint') is not True
+                        or hints.get('destructiveHint') is True):
+                    continue
+                grants[name] = Grant(catalog['tool_hashes'][name], None,
+                    lambda args, name=name: preflight(name, args), reusable=True,
+                    inputs=fields(contract.get('inputSchema')), outputs=fields(contract.get('outputSchema')))
+            return grants
+
+    def work_observation(self, task_id, call_id, name, result, grant):
+        """Extract typed values from the verified source, never from a model preview."""
+        raw = result['content'][0]['text']
+        args = self.verified_arguments(task_id, call_id, name, result['details'], raw)
+        body = json.loads(raw)
+        content = body.get('structuredContent') if isinstance(body, dict) else None
+        source = content if isinstance(content, dict) else {}
+        status = source.get('status')
+        if status in ('failed', 'error', 'cancelled', 'denied'):
+            outcome = 'error'
+        elif status == 'conflict':
+            outcome = 'conflict'
+        elif status == 'partial':
+            outcome = 'partial'
+        elif source.get('gaps') or status == 'unavailable':
+            outcome = 'gap'
+        else:
+            outcome = 'ok'
+        fields = {}
+        if outcome == 'ok' and grant:
+            from capability_agent.runtime.work_graph import bound_fields
+            fields = bound_fields(grant, source)
+        return outcome, fields, args
+
     def frozen_catalog(self, revision):
         with self._lock:
             catalog = self._catalogs.get(revision)
