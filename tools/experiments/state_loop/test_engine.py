@@ -133,6 +133,11 @@ def test_in_flight_interruption_marks_unknown_without_replay(tmp_path):
     loop.decide(loop.seq, plan("count"), include_inputs=True)
     loop._commit("dispatch", {"id": "key", "ref": "unfinished"})
     loop = reopen(tmp_path, loop)
+    assert loop.drive(lambda _: pytest.fail())["pending"] == {"key": "unfinished"}
+    assert not loop.step()
+    def lost(_):
+        raise ConnectionError
+    loop.step(collect=lost)
     settle(loop)
     assert [r["status"] for r in loop.state["receipts"].values()] == ["unknown", "blocked"]
     assert loop.db.execute("SELECT count(*) FROM log WHERE kind='dispatch'").fetchone()[0] == 1
@@ -180,8 +185,11 @@ def test_model_timeout_can_resume_at_same_boundary(tmp_path):
     def timeout(view):
         raise TimeoutError("do not save credentials")
 
-    assert loop.drive(timeout)["saved"] == ["key"]
+    interrupted = loop.drive(timeout)
+    assert interrupted["saved"] == ["key"]
     loop = reopen(tmp_path, loop)
+    assert loop.drive(lambda _: pytest.fail())["request"] == interrupted["request"]
+    loop.confirm_failed(interrupted["request"])
     assert loop.view()["reason"] == "resume_decision"
     assert loop.drive(lambda v: {"answer": "北区", "refs": ["key"]})["answer"] == "北区"
     assert loop.db.execute("SELECT count(*) FROM log WHERE kind='dispatch'").fetchone()[0] == 1

@@ -23,7 +23,8 @@ def trial(path, case, arm, complete):
     issued = set()
     calls = []
 
-    def choose(view):
+    def project(current):
+        view = current.view()
         if arm == "A":
             view["choices"] = {k: v for k, v in view["choices"].items()
                                if set(v["requires"]) <= issued}
@@ -41,6 +42,9 @@ def trial(path, case, arm, complete):
             messages = history
         prompt = [{"role": "system", "content": policy}, *messages]
         calls.append(dict(wake=view["reason"], chars=sum(len(m["content"]) for m in prompt)))
+        return prompt
+
+    def choose(prompt):
         choice = complete(prompt)
         if arm in ("A", "B"):
             history.append({"role": "assistant", "content": encode(choice)})
@@ -50,7 +54,7 @@ def trial(path, case, arm, complete):
 
     start = monotonic()
     try:
-        answer = engine.drive(choose, include_inputs=arm == "D")
+        answer = engine.drive(choose, include_inputs=arm == "D", project=project)
         return dict(arm=arm, elapsed=round(monotonic() - start, 3), decisions=calls,
                     reads=[r["id"] for r in engine.state["receipts"].values() if r["status"] != "blocked"],
                     answer=answer.get("answer"), refs=list(answer.get("refs", {})))

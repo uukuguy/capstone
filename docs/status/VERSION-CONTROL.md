@@ -1,3 +1,5 @@
+2026-12-18 [状态驱动调度](../reviews/2026-12-18-state-wake.md)通过 61 项测试和 12 条求解回放。先验证执行主链。持续协作接入延后。#754 已合入，远端类型检查仍报 143 项。
+
 2026-12-18 [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)完成主会话隔离回放与十次模型试验。正式默认值未变。#753 已合入，远端类型检查仍报 143 项。
 
 2026-12-18 [自然语言委托](../reviews/2026-12-18-intent-loop.md)验证 14 次决策、23 次表述对照和四次跨进程接回。未接入正式入口。#752 已合入，远端类型检查仍报 143 项。
@@ -2793,7 +2795,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
-| experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | 合入后关闭，下一步验证宿主发布与来源依据。 | shared-agent |
+| experiment/state-wake | shared-agent → dev | `6834b6993` 状态调度与指令去重。61 项测试、6 条实模轨迹。 | 合入后关闭。下一步验证真实请求身份和恢复。 | shared-agent |
+| experiment/alignment-dialogue | shared-agent → dev | `f49273ea9` 主会话关键进展、纠偏与手动确认。四项测试，桌面与窄屏回放。 | PR #754 已合入，分支已关闭。 | shared-agent |
 | experiment/intent-loop | shared-agent → dev | `116258143` 自然语言委托和跨进程回放，46 项测试通过。 | PR #753 已合入，分支已关闭。 | shared-agent |
 | experiment/grid-loop | shared-agent → dev | `3610f5a08` 电网实验，32 项测试和真实求解回放。 | PR #752 已合入，分支已关闭。 | shared-agent |
 | experiment/long-work | shared-agent → dev | `bcaed119c` 长任务实验与回放，26 项测试通过。 | PR #751 已合入，分支已关闭。 | shared-agent |

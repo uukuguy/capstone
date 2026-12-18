@@ -154,6 +154,10 @@ def test_network_resume_does_not_repeat_total(tmp_path):
     path = tmp_path / "work"
     first = run(path, "signed", "linked", False, interrupted, typed=True)
     assert first["partial"] and first["dispatches"] == 47
+    # The simulated provider confirms failure before authorizing a new request.
+    loop = open_work(path, "signed")
+    loop.confirm_failed(loop.state["claim"]["id"])
+    loop.db.close()
     second = run(path, "signed", "linked", False, choose, resume=True, typed=True)
     assert second["dispatches"] == 49 and second["answer"].startswith("D2|818|signed")
 
