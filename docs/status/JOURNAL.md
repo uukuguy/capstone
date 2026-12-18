@@ -2720,3 +2720,9 @@ check passed. No CI, integration or remote deployment performed.
 - 822b2b446 added versioned judgments and selective context to the work journal. Tests caught hidden refutations. All 73 passed.
 - 5a8c31e76 preserved active evidence and separated execution limits after model failures. Nine trajectories replayed, including one rejection case.
 - 2026-12-18 Cognitive mode retained its view without edits. 79 tests passed in 1.10 s. Twelve traces replayed. One answer misidentified the conflicting sources. Checked the graph at three widths. GitHub used process-local Clash.
+- 2026-12-18 dd8a8a2d5 merged as 8dd4609ae. PR 756 preserved counterexamples. Remote type checks reported 143 existing errors.
+- 2026-12-18 feat/autonomous-work starts the shared runtime. Setup, Pi installation and doctor passed. GitHub used process-local Clash.
+- Focused work graph checks passed. 22 tests and Pyright covered edits, typed bindings, conditional reads and dependency invalidation.
+- f14d9a21e added neutral work graph edits and evidence-aware views. The graph passed three browser widths. Doctor passed.
+- 40 work and boundary tests, 371 application tests and 153 CI routing tests passed. Independent process resumed a synthetic day change.
+- 0be7c7b5e persists model claims, admissions and local decisions. Same-target arrivals require a new review. Other receipts merge.

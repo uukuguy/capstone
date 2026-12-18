@@ -1,0 +1,365 @@
+"""Bounded, versioned work graph. Plans are data, never executable expressions.
+
+The application supplies current grants and admits observations. The graph accepts
+only public judgments, declared reads and host-bound scalar inputs. Nothing in a
+model edit can issue a grant, claim user approval or manufacture an observation.
+"""
+
+from collections.abc import Callable, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+import math
+import re
+from typing import Any
+
+
+class InvalidPlan(ValueError):
+    """An uncommitted proposal needs correction."""
+
+
+def require(condition, message):
+    if not condition:
+        raise InvalidPlan(message)
+
+
+def encode(value):
+    try:
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                          separators=(",", ":")).encode()
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise InvalidPlan("Invalid JSON value") from exc
+
+
+def digest(value):
+    return sha256(encode(value)).hexdigest()
+
+
+def identifier(value):
+    require(isinstance(value, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", value),
+            "Invalid node identity")
+    return value
+
+
+def text(value, limit=1024):
+    require(isinstance(value, str) and value.strip() and len(value) <= limit, "Invalid text")
+    return value
+
+
+def refs(values, allowed, limit=32):
+    require(isinstance(values, list) and len(values) <= limit
+            and all(isinstance(k, str) and k in allowed for k in values)
+            and len(set(values)) == len(values), "Invalid or duplicate reference")
+    return values
+
+
+@dataclass(frozen=True)
+class Grant:
+    """One host-selected read contract. None means every current scope dimension."""
+
+    version: str
+    scope: tuple[str, ...] | None
+    validate: Callable[[dict[str, Any]], bool] = field(repr=False)
+    inputs: Mapping[str, str] = field(default_factory=dict)
+    outputs: Mapping[str, str] = field(default_factory=dict)
+    reusable: bool = False
+
+
+STATES = {
+    "goal": {"open", "resolved", "suspended", "limited"},
+    "question": {"open", "resolved", "suspended", "limited"},
+    "constraint": {"active"},
+    "concept": {"candidate", "matched"},
+    "hypothesis": {"proposed", "supported", "refuted"},
+    "decision": {"selected", "withdrawn"},
+    "commitment": {"open", "resolved", "limited"},
+}
+RETIRED = {"invalidated", "withdrawn", "refuted", "abandoned"}
+CITABLE = {"ok", "gap", "conflict"}
+OBSERVED = CITABLE | {"error", "unknown"}
+GLOBAL = {"goal", "constraint", "commitment"}
+MAX_NODES = 256
+MAX_EDITS = 64
+
+
+def _edges(row):
+    return set(row["depends"]) | set(row["refs"])
+
+
+def closure(nodes, keys):
+    found = set()
+    queue = list(keys)
+    while queue:
+        key = queue.pop()
+        if key not in found:
+            found.add(key)
+            queue.extend(_edges(nodes[key]))
+    return found
+
+
+def _ordered(nodes):
+    pending = {k: _edges(row) | set(row.get("after", [])) for k, row in nodes.items()}
+    while pending:
+        ready = [k for k, parents in pending.items() if not parents.intersection(pending)]
+        require(ready, "Cyclic work dependencies")
+        for key in ready:
+            del pending[key]
+            yield key
+
+
+def _invalidate(nodes, invalid, edited):
+    """Do not propagate order-only dependencies. Explicit replacements win as one batch."""
+    for key in _ordered(nodes):
+        row = nodes[key]
+        if key not in edited and (key in invalid or _edges(row).intersection(invalid)):
+            invalid.add(key)
+            if row["status"] != "invalidated":
+                row["status"] = "invalidated"
+                row["version"] += 1
+                row.pop("receipt", None)
+                row.pop("request", None)
+
+
+def carry_forward(nodes, scope, carry, grants, *, reset=False):
+    """A grant or run change cannot implicitly re-admit prior observations."""
+    selected = set(refs(carry, nodes, MAX_NODES))
+    invalid = set()
+    for key, row in nodes.items():
+        if reset or any(scope.get(k) != v for k, v in row["scope"].items()):
+            invalid.add(key)
+        elif row["kind"] == "read":
+            grant = grants.get(row["tool"])
+            if (not grant or grant.version != row["contract"] or row["status"] not in CITABLE
+                    or grant.scope is None and set(scope) != set(row["scope"])):
+                invalid.add(key)
+        elif key not in selected or row["kind"] == "external":
+            invalid.add(key)
+    updated = deepcopy(nodes)
+    _invalidate(updated, invalid, set())
+    return updated
+
+
+def _read(item, nodes, grants, scope):
+    require(not item.keys() - {"id", "version", "tool", "arguments", "bind", "depends", "after",
+                               "scope", "when", "purpose", "targets"}, "Unexpected action field")
+    tool, args, bindings = item.get("tool"), item.get("arguments"), item.get("bind", {})
+    require(isinstance(tool, str) and tool in grants, "Read not granted")
+    grant = grants[tool]
+    require(isinstance(args, dict) and isinstance(bindings, dict) and len(bindings) <= 16
+            and not args.keys() & bindings.keys() and len(encode(args)) <= 65536, "Invalid arguments")
+    deps = refs(item.get("depends", []), nodes)
+    when = item.get("when", {})
+    require(isinstance(when, dict) and all(k in nodes and isinstance(v, str) and v in CITABLE
+                                         for k, v in when.items()), "Invalid guard")
+    required = set(deps) | set(when)
+    for target, source in bindings.items():
+        require(target in grant.inputs and isinstance(source, list) and len(source) == 2
+                and all(isinstance(k, str) for k in source) and source[0] in nodes, "Invalid binding")
+        required.add(source[0])
+    require(len(required) <= 32, "Too many prerequisites")
+    require(bindings or grant.validate(deepcopy(args)) is True, "Invalid read arguments")
+    dimensions = set(scope if grant.scope is None else grant.scope) | set(refs(item.get("scope", []), scope))
+    require(dimensions <= scope.keys(), "Missing scope")
+    return dict(kind="read", tool=tool, contract=grant.version, arguments=args, bind=bindings,
+                status="planned", depends=sorted(required), after=refs(item.get("after", []), nodes),
+                when=when, scope={k: scope[k] for k in sorted(dimensions)}, refs=[],
+                targets=refs(item.get("targets", []), nodes), text=text(item.get("purpose", tool)))
+
+
+def _judgment(item, nodes, scope):
+    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope"},
+            "Unexpected judgment field")
+    kind, status = item.get("kind"), item.get("status")
+    require(isinstance(kind, str) and kind in STATES and isinstance(status, str)
+            and status in STATES[kind], "Invalid judgment")
+    basis = refs(item.get("refs", []), nodes)
+    if status in {"resolved", "matched", "supported", "refuted"}:
+        require(basis, "A finding needs an observation")
+    return dict(kind=kind, status=status, text=text(item.get("text")), refs=basis,
+                depends=refs(item.get("depends", []), nodes),
+                scope={k: scope[k] for k in refs(item.get("scope", []), scope)})
+
+
+def _check_edges(nodes, row, grants):
+    # A question can cite the result of a read it motivated. Its purpose
+    # is not a prerequisite and must not introduce a cycle on resolution.
+    for key in row.get("targets", []):
+        require(nodes[key]["kind"] in {"goal", "question", "commitment"}, "Invalid purpose")
+    for key in row["refs"]:
+        parent = nodes[key]
+        allowed = {"ok"} if row["status"] in {"matched", "supported"} else CITABLE
+        require(parent["status"] in allowed and "receipt" in parent, "Unverified observation")
+    for key in row["depends"]:
+        parent = nodes[key]
+        require(parent["status"] not in RETIRED, "Inactive prerequisite")
+        if row["kind"] != "read":
+            require(parent["kind"] in STATES, "Use refs for observed results")
+        if key in row.get("when", {}):
+            require(parent["kind"] in {"read", "external"}, "Invalid guard source")
+    for target, (key, output) in row.get("bind", {}).items():
+        parent = nodes[key]
+        grant = grants.get(parent.get("tool"))
+        require(parent["kind"] == "read" and grant and parent["contract"] == grant.version
+                and grant.outputs.get(output) == grants[row["tool"]].inputs[target]
+                and row["when"].get(key, "ok") == "ok", "Incompatible input or source")
+
+
+def _control(row, item):
+    op = item["op"]
+    require(set(item) == {"id", "version", "op", "reason"} and row and
+            row["status"] not in RETIRED and row["kind"] != "external", "Invalid control target")
+    if op == "suspend" and row["status"] == "planned":
+        status = "suspended"
+    elif op == "resume" and row["status"] == "suspended" and row["kind"] == "read":
+        status = "planned"
+    elif op == "abandon" and row["status"] not in OBSERVED and row["kind"] not in GLOBAL:
+        status = "abandoned"
+    else:
+        raise InvalidPlan("Unsupported transition")
+    return dict(row, status=status, reason=text(item["reason"]), version=row["version"] + 1)
+
+
+def revise(nodes, changes, *, grants, scope, revision):
+    """Validate a complete proposal before returning a replacement graph."""
+    require(isinstance(changes, list) and len(changes) <= MAX_EDITS, "Too many edits")
+    changes = deepcopy(changes)
+    proposed = {}
+    for item in changes:
+        require(isinstance(item, dict), "Invalid edit")
+        key = identifier(item.get("id"))
+        require(key not in proposed, "Duplicate edit")
+        require(type(item.get("version")) is int and item["version"] == nodes.get(key, {}).get("version", 0),
+                "Stale node version")
+        proposed[key] = item
+    result = deepcopy(nodes)
+    known = nodes.keys() | proposed.keys()
+    require(len(known) <= MAX_NODES, "Work graph full")
+    modified = set()
+    for key, item in proposed.items():
+        old = nodes.get(key, {})
+        if "op" in item:
+            result[key] = _control(old, item)
+            if item["op"] == "abandon":
+                modified.add(key)
+            continue
+        row = (_read(item, known, grants, scope) if "tool" in item else _judgment(item, known, scope))
+        require(old.get("kind", row["kind"]) == row["kind"], "Node kind changed")
+        if old and old["status"] not in RETIRED and all(
+                encode(old.get(k)) == encode(v) for k, v in row.items() if k != "status" or row["kind"] != "read"):
+            continue
+        result[key] = dict(row, version=item["version"] + 1, revision=revision, author="model")
+        modified.add(key)
+    _invalidate(result, modified.copy(), modified)
+    for key in proposed:
+        if result[key]["status"] not in RETIRED or key in modified:
+            _check_edges(result, result[key], grants)
+    return result
+
+
+def classify(nodes, key, cache=None):
+    """Return a derived readiness state. Never create a receipt for skipped work."""
+    if cache is None:
+        cache = {}
+    if key in cache:
+        return cache[key]
+    row = nodes[key]
+    state = row["status"]
+    if state == "planned":
+        state = "ready"
+        for parent in row["depends"]:
+            value = classify(nodes, parent, cache)
+            if value in {"waiting", "ready", "running", "suspended"}:
+                state = "waiting"
+            elif (value in RETIRED or value == "blocked" or
+                  nodes[parent]["kind"] in {"read", "external"} and value != row["when"].get(parent, "ok")):
+                state = "blocked"
+                break
+        if state == "ready" and any(classify(nodes, p, cache) in {"waiting", "ready", "running", "suspended"}
+                                    for p in row["after"]):
+            state = "waiting"
+    cache[key] = state
+    return state
+
+
+def arguments_for(nodes, key, grants):
+    row = nodes[key]
+    require(classify(nodes, key) == "ready", "Action not ready")
+    grant = grants.get(row["tool"])
+    require(grant and grant.version == row["contract"], "Read contract changed")
+    _check_edges(nodes, row, grants)
+    args = deepcopy(row["arguments"])
+    for target, (producer, field_name) in row["bind"].items():
+        fields = nodes[producer]["receipt"]["fields"]
+        require(field_name in fields, "Required output unavailable")
+        args[target] = fields[field_name]
+    require(grant.validate(deepcopy(args)) is True, "Invalid bound request")
+    return args
+
+
+def _scalar(value, tag):
+    return ((tag == "str" and type(value) is str and len(value) <= 4096)
+            or (tag == "bool" and type(value) is bool)
+            or (tag == "int" and type(value) is int and abs(value) < 2**53)
+            or (tag == "number" and isinstance(value, (int, float)) and not isinstance(value, bool)
+                and abs(value) < 2**53 and math.isfinite(value)))
+
+
+def admit(nodes, key, *, status, summary, ref, fields, grants):
+    """The host calls this after source, request and ownership checks."""
+    row = nodes[key]
+    require(classify(nodes, key) in {"ready", "running"} and status in OBSERVED, "Invalid observation")
+    grant = grants.get(row["tool"]) if row["kind"] == "read" else None
+    if row["kind"] == "read":
+        require(grant and grant.version == row["contract"], "Read contract changed")
+    require(isinstance(fields, dict) and len(fields) <= 16 and (not fields or status == "ok" and grant
+            and all(_scalar(v, grant.outputs.get(k)) for k, v in fields.items())), "Invalid output fields")
+    receipt = dict(ref=text(ref, 256), summary=text(summary, 32768), fields=deepcopy(fields))
+    return {**nodes, key: dict(row, receipt=receipt, status=status)}
+
+
+def view(nodes, *, focus, recent, observation_chars=48000) -> dict[str, Any]:
+    """Compile a decision packet. Include open obligations and all counterevidence."""
+    selected = set(refs(focus, nodes))
+    selected.update(recent)
+    selected.update(k for k, row in nodes.items() if row["status"] != "invalidated" and
+                    (row["kind"] in GLOBAL or row["status"] in {"gap", "conflict", "refuted", "open", "limited"}))
+    selected = closure(nodes, selected)
+    index, objects, observations, limits, ready = {}, {}, {}, {}, {}
+    eligible, opened = [], []
+    # Preserve explicit requests and negative evidence first. Fold only successful
+    # sibling observations, with a visible reference and exact expansion path.
+    required = {k for k in selected if "receipt" in nodes[k] and
+                (nodes[k]["status"] != "ok" or k in focus)}
+    remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
+    for key, row in nodes.items():
+        status = classify(nodes, key, ready)
+        index[key] = dict(kind=row["kind"], version=row["version"], status=status)
+        if status == "invalidated":
+            continue
+        if status in {"open", "suspended", "limited"} and row["kind"] in {"goal", "question", "commitment"}:
+            opened.append(key)
+        if row["kind"] in STATES:
+            if key in selected:
+                objects[key] = {k: row[k] for k in ("text", "status", "depends", "refs", "scope", "author")}
+            continue
+        details = dict(tool=row["tool"], status=status, depends=row["depends"],
+                       targets=row.get("targets", []), purpose=row["text"])
+        if status in CITABLE:
+            eligible.append(key)
+            if key in selected:
+                summary = row["receipt"]["summary"]
+                if key in required or len(summary) <= remaining:
+                    observations[key] = dict(details, summary=summary, ref=row["receipt"]["ref"])
+                    if key not in required:
+                        remaining -= len(summary)
+                else:
+                    observations[key] = dict(details, expand_with_focus=key, ref=row["receipt"]["ref"])
+        else:
+            if "reason" in row:
+                details["reason"] = row["reason"]
+            if "receipt" in row:
+                details["diagnostic"] = row["receipt"]["summary"]
+            limits[key] = details
+    return dict(index=index, objects=objects, observations=observations, limits=limits,
+                open=opened, eligible_refs=eligible)

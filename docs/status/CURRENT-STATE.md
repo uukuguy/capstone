@@ -17,6 +17,7 @@
 - Applications select bindings, providers, public UI/CLI contracts, and compatibility projections.
 - Domain Packs own semantic tools, contracts, policy, guides, execution, projection, and domain state (`pandapower-domain-pack`, `pypsa-*-domain-pack`, `inventory-domain-pack`, `enterprise-research-domain-pack`).
 - The Kernel (`capability-agent-kernel`) owns neutral composition, bounded context, turns, trajectory, artifacts, replay, and neutral rolling execution queues.
+- Its [work runtime](../reviews/2026-12-18-work-runtime.md) owns versioned judgments, read dependencies, decision claims and replay. The application supplies current grants, observations and delivery contracts.
 - Registered Authorities (`grid-simulator`, `pypsa-model-authority`, `inventory-reference-service`) own model access, deterministic facts, revisions, results, and evidence. `pandapower-application` replaces the retired `grid-agent` distribution and CLI.
 
 ### Execution Paths and Control

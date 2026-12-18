@@ -1390,6 +1390,15 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
                            'tools/tests/test_ci_scope.py'}
     if target == 'dev' and kernel_runner in paths and set(paths) <= kernel_runner_paths:
         return 'kernel-runner'
+    work_runtime = {
+        *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{part}.py'
+          for part in ('graph', 'journal', 'runtime')),
+        *(f'packages/capability-agent-kernel/tests/runtime/test_work_{part}.py'
+          for part in ('graph', 'runtime')),
+    }
+    if (target == 'dev' and work_runtime.intersection(paths) and
+            all(path in work_runtime | kernel_runner_paths or path.startswith('docs/') for path in paths)):
+        return 'kernel-runner'
     investigation_sources = {'packages/capstone-agent/src/capstone_agent/' + name
                              for name in ('debug_investigations.py', 'gateway_investigation.py')}
     investigation_export = {

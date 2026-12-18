@@ -9,6 +9,8 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 
 ## Active (read on resume & live project control)
 
+- [自主工作内核验证](../reviews/2026-12-18-work-runtime.md)记录可修改执行图、局部唤醒和恢复的验收范围。
+
 | File | Status | Purpose |
 | --- | --- | --- |
 | [CURRENT-STATE.md](CURRENT-STATE.md) | 🟢 active | Structural project snapshot (architecture, layers, open problems, key files). |
