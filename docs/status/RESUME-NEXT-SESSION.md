@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #765。核验后交接原请求已合入 `a0087372b`。预览、已选读取和需审批三种模拟场景均按条件停止。 `feat/work-convergence` 位于 .worktrees/agent-turns。验证换路、原件隔离、纠偏和新字段可读，复测正式网关。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #766。按原件判断重复检查已合入 `ad3ee9fd7`。改令后回读、复核与换字段通过。 `feat/work-updates` 位于 .worktrees/agent-turns。核对身份、原话、旧版本、重放、纠偏和公私边界。继续安徽原题和新题对照。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

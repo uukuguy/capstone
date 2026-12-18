@@ -18,6 +18,7 @@ from capability_agent.runtime.work_runtime import Access, Work, delivery_limits
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
+from .reader_update import ReaderUpdates
 
 SCHEMA = "capstone-native-work/1"
 INSPECT = "agent_observation_read"
@@ -262,8 +263,9 @@ class NativeWork:
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
-        self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
-                           predecessor=self.predecessor)
+        revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
+                                      predecessor=self.predecessor)
+        self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
     def access(self):
         if self.cancelled():
@@ -319,6 +321,7 @@ class NativeWork:
         self.work.instruct(identity, merged, scope={"instruction": identity},
                            expected=self.work.snapshot()["revision"])
         self.supplements[identity] = content
+        self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
         self.calls.clear()
@@ -464,7 +467,7 @@ class NativeWork:
             return []  # Diagnose the rejected record in the same journal entry.
 
     def _choose(self, payload):
-        require(set(payload) - {"record"} == {"request", "proposal", "calls"} and payload["request"] == self.claim
+        require(set(payload) - {"record", "reader"} == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
@@ -495,7 +498,9 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
-        self.work.decide(self.claim, proposal, external=external, records=records)
+        selection = self.work.decide(self.claim, proposal, external=external, records=records)
+        if "reader" in payload:
+            self.updates.selected(payload["reader"], selection)
         for row in external:
             self.calls[row["request"]] = row
             if row["request"] in self.early_errors:
@@ -627,8 +632,11 @@ class NativeWork:
                             region = dict(source=address["source"], ref=address["ref"],
                                           digest=digest([address["selector"], selected]))
                 outline["result_excerpt"] = summary[:240]
-        self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields, outline=outline,
-                          member=member, region=region)
+        admitted = self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields,
+                                     outline=outline, member=member, region=region)
+        if (admitted and name in self.gateway_names and outline and not outline.get("reused_from")
+                and not result.get("details", {}).get("reused_from")):
+            self.updates.observed(call_id, status, self.work.snapshot)
         self.calls.pop(call_id, None)
 
     def finish(self, answer, *, alignment=False):

@@ -2756,3 +2756,5 @@ check passed. No CI, integration or remote deployment performed.
 - Synthetic preflight p24 stopped but showed complete. Denied reads now retain limits. p25 and 17 focused cases passed.
 - 47abab0ea merged through #765 as a0087372b. Model-selected handoffs now enforce request equality and stop at a refusal.
 - #765 CI passed. Revision fencing and repeated inspections passed 61 Kernel, 704 application and 215 Node checks. 35 skipped.
+- fc9b51a9f merged through #766 as ad3ee9fd7. Repeated inspections identify their original. Corrections fence direct and composed reads.
+- Reader events passed 61 Kernel, 815 application and 215 Node checks. 35 skipped. G6 exposed incorrect list counts.

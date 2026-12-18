@@ -1082,6 +1082,11 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     assert gate(paths) == "work-harness"
     assert gate(paths, target="main") == gate(paths, release=True) == "release"
     assert gate([p for p in paths if not p.endswith("test_native_work.py")]) != "work-harness"
+    assert gate([p for p in paths if not p.endswith("test_reader_update.py")]) != "work-harness"
+    owner = '     packages/capstone-agent/src/capstone_agent/native_work.py \\\n'
+    new = owner + owner.replace("native_work", "reader_update")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new)
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new + "COPY . .")
     assert gate([*paths, "compose.yaml"]) != "work-harness"
     assert gate([*paths, "compose.yaml"], work_harness_deployment=True) == "work-harness"
     assert gate([*paths, "deploy/launch_host_runtime.py"], work_harness_deployment=True) != "work-harness"
