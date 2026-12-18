@@ -449,9 +449,17 @@ def test_link_admitted_checkpoint_reply_to_the_same_work_without_a_forged_source
         assert port.work.journal.load()["work_id"] != original["work_id"]
 
 
-def test_selected_work_follows_its_owner_across_threads_without_transferring_evidence(tmp_path):
+@pytest.mark.parametrize("mission", [False, True])
+def test_selected_work_follows_its_owner_across_threads_without_transferring_evidence(tmp_path, monkeypatch, mission):
+    import sys
     from capstone_agent.general_pi_storage import GeneralPiStorage
+    # The isolated executor cannot import the API or its database entrypoints.
+    for module in ("task_handoff", "thread_protocol", "thread_service"):
+        monkeypatch.setitem(sys.modules, "capstone_agent." + module, None)
     _, original, cfg, request = _prior(tmp_path)
+    if mission:
+        request.native_context["selected_task_records"][0]["task_handoff"].update(
+            mission_id="mission-8", mission_revision=3)
     reopened = GeneralPiStorage(tmp_path / "receipts")
     port = configure_work(tmp_path, request, cfg, None, lambda: False, storage=reopened)
     assert port
@@ -468,7 +476,8 @@ def test_selected_work_follows_its_owner_across_threads_without_transferring_evi
 @pytest.mark.parametrize("change", ["no_selection", "other_workspace", "other_source", "permission", "revision",
                                    "expired", "bad_event", "same_thread", "absent_source", "unselected", "pages",
                                    "page_thread", "attempt", "frozen_thread", "wrong_ref", "state_ref", "work_version",
-                                   "watermark", "duplicate", "not_historical", "mode"])
+                                   "watermark", "duplicate", "not_historical", "mode", "work_id", "mission",
+                                   "mission_version", "unpaired"])
 def test_no_transfer_on_missing_grant_or_changed_source(tmp_path, change):
     import os
     storage, state, cfg, req = _prior(tmp_path)
@@ -501,6 +510,14 @@ def test_no_transfer_on_missing_grant_or_changed_source(tmp_path, change):
         frozen["state"]["revision_ref"] = "other"
     if change == "work_version":
         frozen["work_revision"] = True
+    if change == "work_id":
+        frozen["work_id"] = "NotValid"
+    if change == "mission":
+        frozen.update(mission_id="bad id", mission_revision=7)
+    if change == "mission_version":
+        frozen.update(mission_id="ok", mission_revision=False)
+    if change == "unpaired":
+        frozen["mission_revision"] = 3
     if change == "watermark":
         frozen["through_event_seq"] = -1
     if change == "duplicate":

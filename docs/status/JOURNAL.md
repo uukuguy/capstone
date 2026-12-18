@@ -2783,3 +2783,7 @@ check passed. No CI, integration or remote deployment performed.
 - Verified cross-day handoff and explicit choice. G10 failed the cost and scope checks. Keep alignment optional.
 - Checked frozen source identity, current receipt reuse and early progress. 79 Kernel, 889 application and 217 Node passed. 35 skipped.
 - PR #773 had no hosted runner. Retried the scoped check once after verifying the failed job.
+- 5ae52079a merged through #774 as 5f95e1068. Validate current grants and report the first new result.
+- Found the isolated executor could not import the application handoff parser. Reproduced with the original frozen input.
+- Validate handoff fields inside the executor. Block application imports in the regression test.
+- 79 Kernel, 894 application and 217 Node cases passed. 35 skipped. Checked the original frozen request inside Pi.

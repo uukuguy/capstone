@@ -271,8 +271,6 @@ def _continues_question(state, record, native, source, response, thread):
 
 def _frozen_source(native, source, thread):
     """Match the application's immutable handoff to its admitted source pages."""
-    from .task_handoff import MISSION_FIELDS, SELECTION_FIELDS, parse_task_handoff
-
     pages = native.get("selected_task_records")
     if (not thread or thread == source["thread_id"] or native.get("work_mode") != "aligned"
             or native.get("selected_task_source") != source or not isinstance(pages, list) or not pages):
@@ -285,10 +283,17 @@ def _frozen_source(native, source, thread):
     frozen = pages[0].get("task_handoff")
     if not isinstance(frozen, dict) or not isinstance(frozen.get("state"), dict):
         return False
-    # Public work versions and journal revisions have different owners.
-    # The selected attempt binds them. Neither revision substitutes for the other.
-    selection = parse_task_handoff({k: v for k, v in frozen.items() if k in SELECTION_FIELDS | MISSION_FIELDS})
-    return (selection["thread_id"] == source["thread_id"] and selection["revision_ref"] == source["attempt_id"]
+    # Check the received identities without importing the application database
+    # layer. Public versions do not substitute for the journal revision.
+    identities = ["thread_id", "work_id", "revision_ref"]
+    revisions = ["work_revision"]
+    if "mission_id" in frozen or "mission_revision" in frozen:
+        identities.append("mission_id")
+        revisions.append("mission_revision")
+    if (any(k not in frozen or not identifier(frozen[k]).islower() for k in identities)
+            or any(type(frozen.get(k)) is not int or frozen[k] < 1 for k in revisions)):
+        return False
+    return (frozen["thread_id"] == source["thread_id"] and frozen["revision_ref"] == source["attempt_id"]
             and frozen["state"].get("revision_ref") == source["attempt_id"]
             and type(frozen.get("through_event_seq")) is int and frozen["through_event_seq"] >= 0)
 
