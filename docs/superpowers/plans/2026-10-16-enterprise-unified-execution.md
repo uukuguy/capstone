@@ -9,7 +9,8 @@
 - PR #750 已交付[四组短任务研究](../../reviews/2026-12-18-state-loop.md)。默认运行时未变。
 - PR #751 已交付[跨修订实验](../../reviews/2026-12-18-long-work.md)和八条完整轨迹。
 - PR #752 已交付注册电网求解、异步接回、缺项和三跳引用验收。
-- `experiment/intent-loop` → dev。shared-agent 隔离研究，[委托准入和进程恢复](../../reviews/2026-12-18-intent-loop.md)验证追问范围与单次求解，合入后关闭。下一项验证来源映射与缺项证据。正式入口不变。
+- PR #753 已交付[委托准入和进程恢复](../../reviews/2026-12-18-intent-loop.md)。
+- `experiment/alignment-dialogue` → dev。shared-agent 隔离研究，[协作对齐 2.0](../specs/2026-12-18-alignment-dialogue.md)完成主会话离线回放。合入后关闭。后续依次验证来源绑定和发布、真实运行中纠偏、默认模式对照。正式入口不变。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
