@@ -111,6 +111,24 @@ class _Review:
     joining: tuple[str, ...]
     ready: tuple[str, ...]
     guarded: tuple[str, ...]
+    paused: dict[str, list[str]]
+
+
+def _paused_inputs(nodes, key, cache, memo):
+    """A suspended premise requires a decision even when another read is still running."""
+    if key not in memo:
+        status = classify(nodes, key, cache)
+        if status == "suspended":
+            memo[key] = {key}
+        elif status == "waiting":
+            row = nodes[key]
+            # Ordering can prevent execution without making the predecessor
+            # a source of evidence. Only trace paths that still block a start.
+            memo[key] = {item for parent in [*row["depends"], *row.get("after", ())]
+                         for item in _paused_inputs(nodes, parent, cache, memo)}
+        else:
+            memo[key] = set()
+    return memo[key]
 
 
 def _review(state) -> _Review:
@@ -120,10 +138,11 @@ def _review(state) -> _Review:
     candidates = {k for k in set(state["recent"]).union(state.get("joining", ()))
                   if nodes[k]["status"] in {"gap", "partial", "conflict", "error", "unknown", "blocked"}}
     if not candidates:
-        return _Review((), (), (), ())
+        return _Review((), (), (), (), {})
     handled, guarded, cache = set(), set(), {}
+    stops, memo = {}, {}
     for key, row in nodes.items():
-        if row["status"] in RETIRED | {"suspended", "blocked"}:
+        if row["status"] in RETIRED | {"blocked"}:
             continue
         sources = {p for p, expected in row.get("when", {}).items()
                    if p in candidates and nodes[p]["status"] == expected}
@@ -135,14 +154,21 @@ def _review(state) -> _Review:
             continue
         # Matching one condition is not proof the action can run. Retain
         # the source until dispatch or until another prerequisite rules it out.
-        if row["status"] != "planned":
+        if row["status"] not in {"planned", "suspended"}:
             handled.update(sources)
-        elif state["read_count"] < state["max_reads"] and classify(nodes, key, cache) in {"ready", "waiting"}:
-            guarded.update(sources)
+        elif state["read_count"] < state["max_reads"]:
+            paused = _paused_inputs(nodes, key, cache, memo)
+            if paused:
+                for source in sources:
+                    stops.setdefault(source, set()).update(paused)
+            elif classify(nodes, key, cache) in {"ready", "waiting"}:
+                guarded.update(sources)
     issues = tuple(sorted(candidates - handled - guarded))
     joining = tuple(_awaiting_related(nodes, issues))
     held = set(joining)
-    return _Review(issues, joining, tuple(key for key in issues if key not in held), tuple(sorted(guarded - handled)))
+    ready = tuple(key for key in issues if key not in held)
+    return _Review(issues, joining, ready, tuple(sorted(guarded - handled)),
+                   {key: sorted(stops[key]) for key in ready if key in stops})
 
 
 def _ready(state):
@@ -407,6 +433,7 @@ def _decision_need(state, packet, trigger, questions, grants, window: _Review):
         "awaiting_related": list(window.joining),
         **({"ready_issues": list(window.ready)} if window.ready else {}),
         **({"awaiting_guard": list(window.guarded)} if window.guarded else {}),
+        **({"paused_inputs": window.paused} if window.paused else {}),
         "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
         "pending": [k for k, row in nodes.items() if row["status"] == "running"],
     }
@@ -588,6 +615,12 @@ def _check_local_edits(state, claim, nodes, edits):
     this call, the model cannot resolve it or use it as a basis.
     Ordering alone does not convey evidence.
     """
+    # Revising an upstream input can also invalidate a read the proposal
+    # did not name. Its owner still needs to settle the original request.
+    for key, previous in state["nodes"].items():
+        if nodes[key]["status"] == "invalidated" and previous["status"] != "invalidated":
+            require(previous["status"] != "running" and previous.get("observed_at", 0) <= claim["through"],
+                    "Cannot invalidate a concurrent read. Review the original result first.")
     if not state["recent"]:
         return
     changed = set(state["recent"])

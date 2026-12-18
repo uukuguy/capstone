@@ -1432,6 +1432,94 @@ def test_verified_stale_read_can_clear_its_own_guard_without_reviving_the_old_sc
     assert current["eligible_refs"] == ["retry"] and "old material" not in str(current)
 
 
+@pytest.mark.parametrize("edge", ["depends", "after"])
+@pytest.mark.parametrize("step", ["direct", "chain"])
+@pytest.mark.parametrize("other", [False, True])
+def test_wait_for_a_possible_repair_but_not_a_suspended_path(tmp_path, edge, step, other):
+    w = start(tmp_path)
+    chain = [read("middle") | {edge: ["approval"]}] if step == "chain" else []
+    repair = read("repair", when={"probe": "gap"}) | {edge: ["middle" if chain else "approval"]}
+    alternative = [read("alternate", when={"probe": "gap"}, depends=["go"])] if other else []
+    select(w, question("left"), question("right"), read("probe", targets=["left"]),
+           read("urgent", targets=["right"]), read("tail"), read("go"),
+           read("approval", depends=["go"]), *chain, repair, *alternative)
+    calls = {c["id"]: c for c in w.dispatch(4)}
+    observe(w, calls["probe"], "gap")
+    assert w.next(4)["action"] == "wait"
+    observe(w, calls["urgent"], "conflict")
+    first = w.claim(capacity=4)
+    assert first["view"]["decision_need"]["awaiting_guard"] == ["probe"]
+    w.decide(first["request"], {"changes": [dict(id="approval", version=1, op="suspend", reason="Check scope")]})
+    w = open_work(tmp_path)
+    before = w.journal.load()
+    route = w.next(4)
+    assert route == w.next(4) and before == w.journal.load(replay=True)
+    if other:
+        assert route["action"] == "wait"
+        observe(w, calls["go"])
+        alternate, = w.dispatch(4)
+        assert alternate["id"] == "alternate"
+        observe(w, alternate)
+    else:
+        assert route == {"action": "model", "reason": "exception"}
+        review = w.claim(capacity=4)
+        need = review["view"]["decision_need"]
+        assert need["ready_issues"] == ["probe"] and "awaiting_guard" not in need
+        assert need["paused_inputs"] == {"probe": ["approval"]}
+        assert review["view"]["affected"] == ["left"]
+        w.decide(review["request"], {"changes": [dict(id="approval", version=2, op="resume", reason="Approved")]})
+        assert w.next(4)["action"] == "wait"
+        observe(w, calls["go"])
+        for key in ["approval", *(["middle"] if chain else []), "repair"]:
+            call, = w.dispatch(4)
+            assert call["id"] == key
+            observe(w, call)
+    assert w.next(4) == {"action": "wait", "requests": [calls["tail"]["request"]]}
+    observe(w, calls["tail"])
+    final = w.claim(capacity=4)
+    assert final["view"]["reason"] == "synthesis"
+    assert "paused_inputs" not in final["view"]["decision_need"]
+    assert w.journal.load(replay=True) == w.journal.load()
+
+
+@pytest.mark.parametrize("timing", ["before", "during", "after"])
+@pytest.mark.parametrize("relation", ["direct", "transitive", "order_only"])
+def test_local_revision_cannot_orphan_an_inflight_or_unseen_receipt(tmp_path, timing, relation):
+    w = start(tmp_path)
+    chain = [read("middle", depends=["root"])] if relation == "transitive" else []
+    inputs = {"after": ["root"]} if relation == "order_only" else {"depends": ["middle" if chain else "root"]}
+    select(w, question("left"), question("right"), read("root", targets=["left"]),
+           *chain, read("live", targets=["left"]) | inputs, read("urgent", targets=["right"]))
+    initial = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, initial["root"])
+    if chain:
+        observe(w, w.dispatch(2)[0])
+    live, = w.dispatch(2)
+    observe(w, initial["urgent"], "conflict")
+    if timing == "before":
+        observe(w, live)
+    first = w.claim(capacity=2)
+    if timing == "during":
+        observe(open_work(tmp_path), live)
+    pending = w.journal.load()
+    edit = {"changes": [read("root", version=1, arguments={"q": "new"})]}
+    if timing != "before" and relation != "order_only":
+        with pytest.raises(InvalidPlan, match="concurrent read"):
+            w.decide(first["request"], edit)
+        assert w.journal.load() == pending
+        w.decide(first["request"], {"changes": [read("unrelated", targets=["right"])]})
+        assert w.journal.load()["nodes"]["root"]["version"] == 1
+    else:
+        w.decide(first["request"], edit)
+        assert w.journal.load()["nodes"]["root"]["version"] == 2
+    if timing == "after":
+        assert observe(w, live)
+    state = w.journal.load(replay=True)
+    assert state == w.journal.load() and not state["unresolved"]
+    expected = "invalidated" if timing == "before" and relation != "order_only" else "ok"
+    assert state["nodes"]["live"]["status"] == expected
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

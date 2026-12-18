@@ -2813,3 +2813,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Keep authorized independent reads moving during local decisions. Replayed live checklist permits and verified the saved artifact.
 - 2026-12-19: 82b3f616c merged through #785 as 0d73b43c3. Continue authorized reads for independent goals during local decisions.
 - 2026-12-19: Guard unconfirmed calls across corrections and selected handoffs. Verified late receipts and replay. PR #785 CI passed.
+- 2026-12-19: 3c9a4a322 merged through #786 as 417ad606b. Keep unconfirmed operations fenced after correction and handoff.
+- 2026-12-19: Reopen paused recovery paths. Keep concurrent reads owned. A separate handoff exposed repeated repair without new information.
