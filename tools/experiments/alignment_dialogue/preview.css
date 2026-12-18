@@ -1,0 +1,25 @@
+.preview.thread-conversation-workspace { height:100dvh; display:flex; flex-direction:column; background:#f8f8f4; color:#28483c; --conversation-font-size:15px; }
+.preview > header,.preview > nav,.preview > [role=status] { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; width:min(780px,94%); margin:0 auto; padding:8px 0; font-size:14px; }
+.preview > header { padding-top:18px; }
+.preview > header span {color:#53645c;font-size:13px}
+.preview > nav button { border:1px solid #bdcbc2; border-radius:8px; background:white; min-height:44px; padding:0 14px; color:#254c3d; font:inherit; cursor:pointer; }
+.preview > nav button:nth-child(2) {background:#284d3d;color:white}
+.preview .capstone-chat-activity-frame summary small {color:#49665c;opacity:1}
+.preview > nav button:disabled {opacity:.6;cursor:default}
+.preview > .thread-chat-pane {flex:1; display:flex; flex-direction:column; min-height:0; padding-inline:3%}
+.reader-updates {margin:10px 0; font-size:14px; line-height:1.7; color:#263d35}
+.reader-updates summary {min-height:44px;line-height:44px;cursor:pointer;color:#456557}
+.update-line {border-left:2px solid #89aa9b;padding:2px 12px;margin:12px 0;overflow-wrap:anywhere}
+.update-line span {font-size:12px;font-weight:600;color:#35624f}
+.update-line[data-kind=queued],.update-line[data-kind=limit] {border-color:#af8335}
+.update-line:is([data-kind=queued],[data-kind=limit]) span {color:#87580b}
+.preview .alignment-countdown-setting,
+.preview .capstone-composer-toolbar .thread-input-tools,
+.preview .capstone-chat-activity-preview {display:none!important}
+.preview .capstone-chat-viewport {max-height:none}
+.preview .capstone-instruction-markers,.preview .capstone-composer-toolbar > :not(button),
+.preview[data-stage="5"] :is(.capstone-answer-status,.capstone-chat-activity-frame),
+.preview .capstone-composer-toolbar > button:not(:last-child) {display:none}
+.preview .capstone-chat-activity-frame summary {min-height:36px}
+.preview .capstone-composer-toolbar button {color:#684439;border:0;background:transparent;min-height:44px;cursor:pointer}
+@media(max-width:600px){.preview > nav {gap:4px}.preview > nav button{font-size:12px;padding:0 6px}.preview > header{gap:4px 10px}}
