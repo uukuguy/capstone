@@ -288,6 +288,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
+  const issued=new Set(),completed=new Set();
   let claim,accepted,continuation,closing=false;
   let lifetime=new AbortController();
   async function run(call,signal){
@@ -318,23 +319,26 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       if(step.action==='model')return step;
       if(step.action==='execute'){
         for(const call of step.calls){
-          if(running.has(call.request))throw Error('Duplicate read dispatch');
+          if(issued.has(call.request))throw Error('Duplicate read dispatch');
+          issued.add(call.request);
           const task=run(call,signal).finally(()=>{completed.add(call.request);running.delete(call.request);});
           running.set(call.request,task);
         }
         continue;
       }
       if(step.action==='wait'){
-        // A completion can arrive between emission of the host reply and its
-        // receipt here. Recheck once if the last promise already drained.
-        if(running.size)await steering.waitForRead(running.values());
-        else if(step.requests.some(id=>!completed.has(id)))throw Error('Recover the original work request');
+        // A receipt can cross a wait reply in transit. Recheck that reply
+        // once, even if an independent request is still in flight. An
+        // unknown or repeatedly stale identity requires reconciliation.
+        if(!step.requests.length||step.requests.some(id=>!running.has(id)&&!completed.has(id)))
+          throw Error('Recover the original work request');
+        const settled=step.requests.filter(id=>completed.delete(id));
+        if(!settled.length)await steering.waitForRead(step.requests.map(id=>running.get(id)));
         continue;
       }
       throw Error('No authorized model request remains');
     }
   }
-  const completed=new Set();
   agent.transformContext=async(messages,signal)=>{
     const source=transform?await transform.call(agent,messages,signal):messages;
     claim=await next(signal);

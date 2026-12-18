@@ -2805,3 +2805,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-19: Retain explicit opt-out per conversation. G16 verified named delivery and exposed a separate partial-evidence rejection.
 - 2026-12-19: def3d7fed merged through #781 as 491cd9eff. Remember explicit opt-out without enabling alignment by default.
 - 2026-12-19: Expose receipt limits before each judgment. Replay partial sources and keep the original reference checks.
+- 2026-12-19: df4353c32 merged through #782 as ea0cb3605. Expose active evidence restrictions. Prioritize deterministic wake control over individual timings.
+- 2026-12-19: Preserve independent pending decisions across local choices and stale waits. Verify all four-receipt orders and SDK barriers.

@@ -38,7 +38,8 @@
 - PR #779 交付同一决策内核对返回集合。按签发范围核对集合、重数与顺序。保留原件和快照限制。合成对照完成，默认未变。
 - PR #780 交付正式交付前核验带编号的判断。同一失败声明重放保留全部引用，修正提示与活动记录隔离被拒草稿。
 - PR #781 交付按会话保留显式关闭协作对齐的选择。区分关闭和未设置，能力撤去时保留选择，现有默认不变。
-- `feat/work-source-support` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。由宿主对当前准入回执区分可用范围，把限制交给模型判断，保留原件核验和可追溯的交付。
+- PR #782 交付判断依据适用范围。已通过局部回读、受限原件和混合判断回归。单题时延不作调度验收依据。
+- `feat/work-wake-control` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。优先稳定状态视图驱动的模型调用。按确定性状态转换、故障恢复和重复回放验收。原题保留回归用途，停止按单次时延和调用数调优。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

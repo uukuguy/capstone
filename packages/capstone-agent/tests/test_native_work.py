@@ -611,6 +611,76 @@ def test_unexpected_gap_wakes_decision_before_slow_sibling_and_fences_early_answ
     assert state["nodes"]["slow"]["status"] == "ok"
 
 
+@pytest.mark.parametrize("late_wait", [False, True])
+def test_local_decision_survives_an_independent_join_and_a_late_wait_reply(tmp_path, monkeypatch, late_wait):
+    from capability_agent.runtime.work_runtime import Work
+
+    # Use barriers, not sampling delays. The early wait can reach the SDK
+    # after the very receipt it was waiting for.
+    issued, partial, release, admitted, finish = [threading.Event() for _ in range(5)]
+    observed, route = Work.observe, Work.next
+    previous, delayed, reads = [], [], []
+
+    def next_step(self, capacity=1):
+        step = route(self, capacity)
+        if step["action"] == "wait" and not previous:
+            previous.append(step)
+            issued.set()
+        if late_wait and step.get("reason") == "exception" and not delayed:
+            delayed.append(previous[0])
+            return previous[0]
+        return step
+
+    def accept(self, request, **kwargs):
+        saved = observed(self, request, **kwargs)
+        nodes = self.journal.load()["nodes"]
+        if nodes["probe"]["status"] == "partial":
+            partial.set()
+        if nodes["fields"]["status"] == "ok":
+            admitted.set()
+        return saved
+
+    monkeypatch.setattr(Work, "next", next_step)
+    monkeypatch.setattr(Work, "observe", accept)
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        reads.append(key)
+        event = {"probe": issued, "urgent": partial, "fields": release, "tail": finish}[key]
+        assert event.wait(5), key
+        status = {"probe": "partial", "urgent": "unavailable"}.get(key, "ok")
+        return {"structuredContent": {"status": status, "data": {"value": key}}}
+
+    def choose_local():
+        release.set()
+        assert admitted.wait(5)
+        return select("agent_work", {"changes": [{"id": "local", "kind": "hypothesis", "status": "proposed",
+                      "text": "The second source may be missing.", "refs": ["urgent"]}]}, "local-choice")
+
+    def review_join():
+        finish.set()
+        return select("agent_work", {"wait": True}, "wait-tail")
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    targets = {"probe": "a", "fields": "a", "urgent": "b", "tail": "c"}
+    decision = select("agent_work", {
+        "questions": [{"id": key, "text": "Check " + key} for key in ("a", "b", "c")],
+        "changes": [{"id": key, "tool": READ, "arguments": {"key": key}, "targets": [target]}
+                    for key, target in targets.items()]})
+    requests, _, state = run_sdk(tmp_path, cfg, [decision, choose_local, review_join, DONE], gateway)
+    first, second, final = [work_view(r) for r in requests[1:]]
+    assert bool(delayed) == late_wait and sorted(reads) == sorted(targets)
+    assert first["affected"] == ["b"] and first["decision_need"]["awaiting_related"] == ["probe"]
+    assert first["decision_need"]["ready_issues"] == ["urgent"]
+    assert second["reason"] == "exception" and second["affected"] == ["a"]
+    assert second["decision_need"]["ready_issues"] == ["probe"]
+    assert second["decision_need"]["new"] == ["fields"]
+    assert second["decision_need"]["pending"] == ["tail"]
+    assert final["reason"] == "synthesis" and not final["issues"]
+    assert state["nodes"]["local"]["refs"] == ["urgent"] and state["read_count"] == 4
+
+
 def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     calls = []
 
