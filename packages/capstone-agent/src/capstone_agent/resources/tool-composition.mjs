@@ -98,12 +98,29 @@ const partitionedPagesProgram=String.raw`
   const path=await tools.python(${JSON.stringify(partitionedPagesWriter)},{name:spec.name,report});
   return {...JSON.parse(path),partitions:report};
 `;
-export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],checkpointSources=()=>[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
+export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,admittedNames=Object.keys(catalog.tools),programAdmittedNames=admittedNames,invoke,validateCalls,resolveContracts,scope,useLedger,workSelection,deadlineAt=Infinity,artifactFileBytes,allowedInputs=[],checkpointSources=()=>[],historicalObservations=[],restore=async x=>x,onProgress=()=>{},reuseEligible=(schema)=>schema?.annotations?.readOnlyHint===true&&schema?.annotations?.idempotentHint===true&&schema?.annotations?.destructiveHint!==true}){
   // Session-local issued observations survive program calls, never task grants.
   // A different DR node must receive an explicit saved context package.
   const records=new Map();
   const successfulRequests=new Map(),inFlight=new Map();
-  const resolveRecord=ref=>resolveTaskObservation(records,ref,{cwd,useLedger});
+  function available(ref){
+    if(!workSelection)return true;
+    const {revision,receipts}=workSelection();
+    const record=records.get(ref);
+    return Number.isSafeInteger(revision)&&(
+      record?.workRevision===revision||receipts?.has(record?.receipt?.tool_call_id??ref));
+  }
+  function requireCurrent(ref){
+    if(!available(ref))throw Error('Observation is outside the current work revision. Recheck its scope.');
+  }
+  function reusableRef(key){
+    const ref=successfulRequests.get(key);
+    return ref&&available(ref)?ref:undefined;
+  }
+  const resolveRecord=ref=>{
+    requireCurrent(ref);
+    return resolveTaskObservation(records,ref,{cwd,useLedger});
+  };
   const sourceRecords=async ref=>new Map([[ref,await resolveRecord(ref)]]);
   async function historicalRecords(callId){
     const receipt=historicalObservations.find(item=>item.tool_call_id===callId);
@@ -557,6 +574,8 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
             not:{anyOf:['calls','program','tools','paged_table','partitioned_pages','conditional_coverage'].map(key=>({required:[key]}))}}]:[]),
       ]},
     async execute(callId,input,signal,execution,outputName){
+      // Bind results to the instruction in force at dispatch, including late completions.
+      const workRevision=workSelection?.().revision;
       signal?.throwIfAborted();
       if(execution!==templateExecution&&execution!==resultScriptExecution){
         const allowedRootKeys=new Set(['calls','paged_table','program','tools','purpose','concurrency','max_calls','timeout_ms',
@@ -694,7 +713,10 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                 await validateCalls(prepared.map(item=>({name:item.name,arguments:item.args})),{signal:abort.signal});
                 abort.signal.throwIfAborted();
                 const keys=prepared.map(item=>item.name+':'+createHash('sha256').update(JSON.stringify(canonical(item.args))).digest('hex'));
-                const existing=keys.flatMap((key,index)=>!reason&&successfulRequests.has(key)?[{index,ref:successfulRequests.get(key)}]:[]);
+                const existing=keys.flatMap((key,index)=>{
+                  const ref=!reason&&reusableRef(key);
+                  return ref?[{index,ref}]:[];
+                });
                 const summary={requested_calls:prepared.length,distinct_requests:new Set(keys).size,
                   repeated_arguments:keys.length-new Set(keys).size,existing_observations:existing,
                   remaining_capacity:limit-requests,...(message.options?.purpose?{purpose:message.options.purpose,output:message.options.output,basis}:{}),
@@ -738,7 +760,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                 try{
                   while(reusable&&inFlight.has(failureKey))await inFlight.get(failureKey);
                   abort.signal.throwIfAborted();
-                  const previous=reusable&&!reason?successfulRequests.get(failureKey):undefined;
+                  const previous=reusable&&!reason?reusableRef(failureKey):undefined;
                   if(previous){
                     const record=records.get(previous);
                     reused++;completedCalls.push({ref:previous,tool:message.name,ok:true,reused:true});
@@ -775,7 +797,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                   resourceFailures.set(failureKey,count);
                   if(count>=policy.consecutive_resource_failures)blocked.set(failureKey,{tool:message.name,arguments_sha256:argumentsHash,scope:'unchanged_inputs'});
                   const observedAt=native.details?.observed_at?Date.parse(native.details.observed_at):Date.now();
-                  records.set(ref,{ref,ok,value:observed,receipt:native.details??{},observedAt});
+                  records.set(ref,{ref,ok,value:observed,receipt:native.details??{},observedAt,workRevision});
                   if(reusable&&ok&&observed?.status==='ok')successfulRequests.set(failureKey,ref);
                   const gaps=Array.isArray(observed?.gaps)?observed.gaps:[];
                   const refuseSame=!ok&&gaps.some(gap=>gap?.scope?.retry_same_request===false);
@@ -795,6 +817,7 @@ export function createToolCompositionTool({policy=compositionPolicy,cwd,catalog,
                   throw error;
                 }finally{releaseShared?.();release?.();active--;queue.shift()?.();}
               }else if(message.kind==='read'||message.kind==='inspect'){
+                if(typeof message.ref!=='string')requireCurrent(message.ref?.call_id);
                 value=typeof message.ref==='string'?readObservation(await sourceRecords(message.ref),message.ref,message.pointer):
                   await readSavedObservation(message.ref,message.pointer,{cwd});
                 if(message.kind==='inspect')value=structureIndex(value);

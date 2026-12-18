@@ -745,6 +745,8 @@ def test_inspection_is_reused_and_missing_fields_do_not_become_positive_findings
     repeated, = final["reuse"]["originals"]
     assert final["decision_need"]["new"] == []
     assert state["result"]["outcome"] == "limited"
+    assert final["reason"] == "reconsider"
+    assert final["index"][repeated]["source_node"] == "series"
     assert final["index"][repeated]["status"] == "partial"
     assert final["observations"][repeated]["summary"]["missing_pointers"] == ["/data/absent"]
 
@@ -1046,7 +1048,11 @@ def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_p
         site, old = "site", "dated"
     again = select("agent_work", {"recheck": [site], "decision": "Check the changed period", "changes": [
         {"id": "today", "tool": READ, "arguments": {"key": "day-two"}, "depends": [site]}]}, "revised")
-    requests, _, state = run_sdk(tmp_path, cfg, [first, correction, again, DONE], gateway, poll=poll)
+    stale_read = select("agent_observation_read", {"observation_ref": "also",
+                                                   "pointer": "/data/value"}, "stale")
+    current_read = select("agent_observation_read", {"work_node": site, "pointer": "/data/value"}, "valid")
+    steps = [first, correction, again, *([stale_read] if direct else []), current_read, DONE]
+    requests, _, state = run_sdk(tmp_path, cfg, steps, gateway, poll=poll)
     assert sorted(calls) == ["day-one", "day-two", "site"]
     review = work_view(requests[2])
     assert not review["eligible_refs"] and site in review["prior_scope"]["candidates"]
@@ -1055,10 +1061,15 @@ def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_p
     assert "verified-site" not in json.dumps(review)
     assert "verified-day-one" not in json.dumps(requests[2:]) and "Old reply" not in json.dumps(requests[2:])
     packet = work_view(requests[-1])
+    if direct:
+        assert "outside the current work revision" in json.dumps(work_view(requests[-2])["limits"])
     assert "verified-site" in json.dumps(packet) and "verified-day-two" in json.dumps(packet)
     assert state["nodes"][old]["status"] == "invalidated" and state["nodes"][site]["revision"] == 2
-    assert set(packet["eligible_refs"]) == {"today", site} and packet["index"][site]["rechecked"]["revision"] == 1
-    assert packet["decision_need"]["rechecked"] == [site]
+    inspected, = packet["decision_need"]["expanded"]
+    assert packet["observations"][inspected]["summary"]["value"] == "verified-site"
+    assert set(packet["eligible_refs"]) == {"today", site, inspected}
+    assert packet["index"][site]["rechecked"]["revision"] == 1
+    assert work_view(requests[3])["decision_need"]["rechecked"] == [site]
 
 
 @pytest.mark.parametrize("change", ["refresh", "tamper", "revoke"])
@@ -1280,3 +1291,56 @@ def test_preflight_denied_is_a_limit_even_if_the_transport_succeeded(tmp_path, d
     assert key in view["decision_need"]["coverage_limits"] and view["index"][key]["status"] == "gap"
     if dependent:
         assert view["limits"]["guarded"]["status"] == "blocked"
+
+
+def test_rereading_a_verified_region_changes_the_decision_and_keeps_other_fields_available(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"count": 7, "unit": "kg", "other": 9}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "site"}, "root")
+    see = select("agent_observation_read", {"work_node": "t1_0", "pointers": ["/data/count", "/data/unit"]}, "a")
+    again = select("agent_observation_read", {"observation_ref": "root",
+                                              "pointers": ["/data/unit", "/data/count"]}, "b")
+    fresh = select("agent_work", {"inspect": [{"node": "t5_0", "pointer": "/data/other"}]}, "c")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, see, again, fresh, DONE], gateway)
+    assert calls == ["site"]
+    repeat = work_view(requests[3])
+    assert repeat["reason"] == "reconsider"
+    assert repeat["decision_need"]["new"] == []
+    assert repeat["decision_need"]["seen_before"] == {"t9_0": "t5_0"}
+    assert repeat["index"]["t9_0"]["source_node"] == "t1_0"
+    assert "t9_0" not in repeat["observations"] and "t5_0" in repeat["observations"]
+    assert "agent_observation_read" not in [t["function"]["name"] for t in requests[3]["tools"]]
+    latest = work_view(requests[4])
+    assert "agent_observation_read" in [t["function"]["name"] for t in requests[4]["tools"]]
+    assert latest["reason"] == "synthesis" and latest["decision_need"]["seen_before"] == {}
+    key, = latest["decision_need"]["expanded"]
+    assert latest["observations"][key]["summary"]["value"] == 9
+    assert state["nodes"][key]["depends"] == ["t1_0"]
+
+
+def test_equal_values_from_other_origins_or_different_offsets_are_distinct_material(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"items": [4, 4]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "north"}, "north")
+    first["tool_calls"].append({**select(READ, {"key": "south"}, "south")["tool_calls"][0], "index": 1})
+
+    def inspect(ref, offset, size, call):
+        return select("agent_observation_read", {"observation_ref": ref, "pointer": "/data/items",
+                                                 "offset": offset, "limit": size}, call)
+
+    requests, _, state = run_sdk(tmp_path, cfg, [first, inspect("north", 0, 1, "p1"),
+        inspect("north", 1, 1, "p2"), inspect("south", 1, 1, "p3"), inspect("south", 1, 5, "p4"), DONE], gateway)
+    for request in requests[2:5]:
+        assert not work_view(request)["decision_need"]["seen_before"]
+    assert len(work_view(requests[-1])["decision_need"]["seen_before"]) == 1
+    assert work_view(requests[-1])["reason"] == "reconsider"
+    assert len(state["nodes"]) == 6

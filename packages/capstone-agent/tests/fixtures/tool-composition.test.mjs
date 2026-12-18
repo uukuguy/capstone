@@ -1064,3 +1064,44 @@ test('composition reports exact unsupported top-level key names without dispatch
   assert.match(result.content[0].text,/\{"calls":\[\.\.\.\]\}/);
   assert.equal(dispatched,0);
 }));
+
+
+test('a corrected work revision must re-admit a program observation before reuse',()=>fixture(async cwd=>{
+ const declared=structuredClone(catalog);declared.tools.data_gateway_read.annotations={readOnlyHint:true,idempotentHint:true};
+ let revision=1,calls=0;const receipts=new Set();
+ const t=tool(cwd,async()=>{
+   const result=native({n:++calls});result.details.tool_call_id='leaf-'+calls;return result;
+ },{catalog:declared,workSelection:()=>({revision,receipts})});
+ const input={tools:['read'],program:"const r=await tools.call('read',{});return {ref:r.ref,n:r.data.n};"};
+ const body=result=>JSON.parse(result.content[0].text).result;
+ const old=body(await t.execute('first',input));
+ const read={tools:[],program:"return tools.read("+JSON.stringify(old.ref)+",'/data/n');"};
+ assert.equal(body(await t.execute('same',read)),1);
+ assert.deepEqual(body(await t.execute('reuse',input)),old);
+ revision++;
+ const denied=await t.execute('withdrawn',read);
+ assert.equal(denied.isError,true);assert.match(denied.content[0].text,/current work revision/);
+ assert.equal(body(await t.execute('fresh',input)).n,2);
+ assert.equal(calls,2);
+ receipts.add('leaf-1');
+ assert.equal(body(await t.execute('checked',read)),1);
+}));
+
+test('a full result handle and a ledger id must have a current work receipt',()=>fixture(async cwd=>{
+ const rows=Array.from({length:500},(_,i)=>({id:i,text:'x'.repeat(100)}));
+ const saved=await boundToolResult({content:[{type:'text',text:JSON.stringify({data:{rows}})}]},
+   {cwd,toolName:'dynamic_discovery',callId:'discovery'});
+ const ref=JSON.parse(saved.content[0].text).full_result;
+ const receipts=new Set(),useLedger={record(){},resolve(id){assert.equal(id,'discovery');return {ok:true,reference:ref};}};
+ const t=tool(cwd,async()=>assert.fail('no upstream call'),{useLedger,workSelection:()=>({revision:2,receipts})});
+ for(const source of [ref,'discovery']){
+   const input={tools:[],program:"return tools.read("+JSON.stringify(source)+",'/data/rows/0/id');"};
+   receipts.clear();
+   const blocked=await t.execute('withdrawn',input);
+   assert.equal(blocked.isError,true);assert.match(blocked.content[0].text,/current work revision/);
+   receipts.add('discovery');
+   const checked=await t.execute('checked',input);
+   assert.equal(checked.isError,false,checked.content[0].text);
+   assert.equal(JSON.parse(checked.content[0].text).result,0);
+ }
+}));

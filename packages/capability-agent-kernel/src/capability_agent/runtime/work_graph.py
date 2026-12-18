@@ -142,6 +142,11 @@ def _invalidate(nodes, invalid, edited):
                 row["version"] += 1
                 row.pop("receipt", None)
                 row.pop("request", None)
+    # Equal views each own a receipt. Losing one must neither hide its
+    # surviving peer nor allow a new value to stand in for the old one.
+    for row in nodes.values():
+        if row.get("same_view_as") in invalid:
+            row.pop("same_view_as")
 
 
 def carry_forward(nodes, scope, carry, grants, *, reset=False):
@@ -431,7 +436,7 @@ def bound_fields(grant, source):
     return fields if len(fields) <= 16 else {}
 
 
-def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None):
+def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None, region=None):
     """The host calls this after source, request and ownership checks."""
     row = nodes[key]
     require(classify(nodes, key) in {"ready", "running"} and status in OBSERVED, "Invalid observation")
@@ -445,6 +450,23 @@ def admit(nodes, key, *, status, summary, ref, fields, grants, outline=None):
         # Navigation is display data. Only the typed fields above can supply an input.
         require(isinstance(outline, dict) and len(encode(outline)) <= 4096, "Invalid observation outline")
         receipt["outline"] = deepcopy(outline)
+    if region is not None:
+        # Only the trusted reader adapter supplies a verified address. Never
+        # coalesce equal values from unrelated sources, fields or revisions.
+        require(isinstance(region, dict) and set(region) == {"source", "ref", "digest"}
+                and status in {"ok", "partial"}, "Invalid observation region")
+        root = identifier(region["source"])
+        material = nodes.get(root)
+        require(material and material["status"] in CITABLE and "source_node" not in material
+                and material["receipt"]["ref"] == region["ref"] and root != key
+                and material["revision"] == row["revision"]
+                and key not in closure(nodes, [root]), "Inactive observation source")
+        identity = digest([root, material["version"], region["ref"], text(region["digest"], 128), status])
+        row = dict(row, source_node=root, region=identity, depends=sorted({root, *row["depends"]}))
+        first = next((k for k, other in nodes.items() if k != key and other.get("region") == identity
+                      and other["status"] == status and "same_view_as" not in other), None)
+        if first:
+            row["same_view_as"] = first
     return {**nodes, key: dict(row, receipt=receipt, status=status)}
 
 
@@ -452,6 +474,7 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     """Compile a decision packet. Include open obligations and all counterevidence."""
     selected = set(refs(focus, nodes))
     selected.update(recent)
+    selected.update(nodes[k]["same_view_as"] for k in recent if nodes[k].get("same_view_as"))
     decisions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
     # Preserve the latest direction. Older choices remain addressable, but
     # they cannot silently become new assignments on each subsequent turn.
@@ -470,7 +493,7 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
     eligible, opened = [], []
     # Preserve explicit requests and negative evidence first. Fold only successful
     # sibling observations, with a visible reference and exact expansion path.
-    required = {k for k in selected if "receipt" in nodes[k] and
+    required = {k for k in selected if "receipt" in nodes[k] and (not nodes[k].get("same_view_as") or k in focus) and
                 (nodes[k]["status"] != "ok" or k in focus)}
     remaining = observation_chars - sum(len(nodes[k]["receipt"]["summary"]) for k in required)
     # A new result must not be crowded out by the full body of an older,
@@ -497,6 +520,10 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
                        targets=row.get("targets", []), purpose=row["text"])
         if row.get("member_of"):
             index[key]["member_of"] = row["member_of"]
+        if row.get("source_node"):
+            index[key]["source_node"] = row["source_node"]
+        if row.get("same_view_as"):
+            index[key]["same_view_as"] = row["same_view_as"]
         if row.get("part_of"):
             index[key]["part_of"] = row["part_of"]
         if row.get("rechecked"):
@@ -512,6 +539,9 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
             index[key]["tool"] = row["tool"]
             if row.get("reused_from"):
                 index[key]["reused_from"] = row["reused_from"]
+            if row.get("same_view_as") and key not in focus:
+                index[key].update(ref=receipt["ref"], expand_with_focus=key)
+                continue
             if "outline" not in receipt and row["text"] != row["tool"]:
                 index[key]["purpose"] = row["text"][:160]
             retained = key in working and len(receipt["summary"]) <= remaining

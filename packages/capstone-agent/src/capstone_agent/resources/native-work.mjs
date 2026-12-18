@@ -33,9 +33,15 @@ export const workPolicy='Decide from the current instruction and work_view. Trea
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
-export function projectWorkTools(context,isRead,available={}){
-  const active=context.tools??[];
+export function projectWorkTools(context,isRead,available={},reconsider=false){
+  let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
+  if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){
+    // For one decision, keep inspection on the explicit source-and-field
+    // route. A previous projection cannot silently become a new original.
+    active=active.filter(t=>t.name!=='agent_observation_read');
+    context={...context,tools:active};
+  }
   const catalog=active.filter(isRead).map(({name})=>name);
   const advancing=new Set(Object.values(available).map(a=>a.tool));
   if(!catalog.length&&!advancing.size)return context;
@@ -55,7 +61,7 @@ export function projectWorkTools(context,isRead,available={}){
 export function workReader(reader,config){
   const {historical_call_id:historical,...properties}=reader.parameters.properties;
   return {...reader,
-    description:'Inspect a saved result. For a work_view index entry with an observation_ref use its short node id as work_node. '+
+    description:'Inspect a saved result. Use a short node id as work_node. For an earlier inspection, source_node is its original. All pointers use that original root. '+
       'Use pointers for several fields at the structured root. Use offset, limit and fields only on one array or text pointer.'+
       (config.selectedGatewayObservations?.length?' Use historical_call_id only from the host-admitted history.':''),
     parameters:{...reader.parameters,properties:{
@@ -68,6 +74,10 @@ export function workReader(reader,config){
           return {isError:true,content:[{type:'text',text:'Select exactly one current work node with an observation_ref.'}]};
         }
         args.observation_ref=ref;
+      }
+      const selected=args.observation_ref??args.reference?.call_id;
+      if(selected!==undefined&&!config.workReceipts?.has(selected)){
+        return {isError:true,content:[{type:'text',text:'This observation is outside the current work revision. Select an eligible source or recheck its scope.'}]};
       }
       return reader.execute(callId,args,signal);
     }};
@@ -233,11 +243,16 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     // Keep unchanged selected originals in event order. Changing request
     // identity, remaining budget and latest trigger follow the stable data.
     const packet={observations,findings,objects,limits,index,...other,diagnostic,decision_need};
-    options?.(decision_need.can_advance);
+    const reconsider=claim.view.reason==='reconsider';
+    if(reconsider)packet.review='These fields have already been read. No new source material was obtained. '+
+      'Resolve the business question from the existing results, choose another authorized approach, or report the limitation. '+
+      'For a different field or page use agent_work inspect with its original node. Do not repeat the same selection.';
+    options?.(decision_need.can_advance,reconsider);
     bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{
-      const ref=packet.index[key].outline?.observation_ref;
+      const root=packet.index[key].source_node??key;
+      const ref=packet.index[root]?.outline?.observation_ref??packet.observations[root]?.ref??packet.index[root]?.ref;
       return ref?[[key,ref]]:[];
-    })));
+    })),packet.revision);
     for(const observation of Object.values(packet.observations)){
       if(typeof observation.summary==='string'&&/^[{[]/.test(observation.summary)){
         try{observation.summary=JSON.parse(observation.summary);}catch{/* a text-only result */}

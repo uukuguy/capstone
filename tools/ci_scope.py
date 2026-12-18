@@ -714,7 +714,8 @@ WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
       for name in ('graph', 'runtime', 'journal')),
     *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
         'general_pi_server.py', 'general_pi_executor.py', 'general_pi_storage.py', 'data_gateway_relay.py',
-        'resources/general-sdk.mjs', 'resources/general-context.mjs')),
+        'resources/general-sdk.mjs', 'resources/general-context.mjs', 'resources/tool-composition.mjs')),
+    'packages/capstone-agent/tests/fixtures/tool-composition.test.mjs',
     'packages/capability-agent-kernel/tests/runtime/test_work_runtime.py',
     'packages/capstone-agent/tests/test_native_work.py', 'packages/capstone-agent/tests/test_general_pi_server.py',
     'tools/tests/test_host_runtime_contract.py',
