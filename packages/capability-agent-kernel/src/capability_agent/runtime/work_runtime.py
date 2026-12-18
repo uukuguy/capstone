@@ -46,6 +46,43 @@ def _waiting(state):
     return sorted({row["request"] for row in state["nodes"].values() if row["status"] == "running"})
 
 
+def _direct_key(tool, fingerprint):
+    return digest(["direct", text(tool, 256), text(fingerprint)])
+
+
+def _open_direct(state):
+    # Keep request identity private. Invalidation removes the original
+    # node's request pointer, so save the guard before changing revision.
+    active = {row["request"]: _direct_key(row["tool"], row["fingerprint"])
+              for row in state.get("nodes", {}).values() if row["kind"] == "external"
+              and row["status"] in {"running", "unknown"} and not row.get("member_of")}
+    return {**state.get("retired_direct", {}), **active}
+
+
+def direct_guards(state) -> list[str]:
+    """Host-only equality checks. No argument, result, action or permission transfers."""
+    return sorted([*state.get("prior_direct", ()), *_open_direct(state).values()])
+
+
+def recovery_view(state) -> dict[str, Any]:
+    """Separate known unsent decisions from calls whose outcomes need verification."""
+    claim = state.get("claim")
+    model = "none"
+    if claim:
+        if claim.get("withdrawn"):
+            model = "withdrawn"
+        elif claim.get("permitted"):
+            model = "permitted"
+        elif "dispatch_owner" in claim:
+            model = "queued" if "dispatch" in claim else "claimed"
+        else:
+            model = "unknown"  # Older streams lack a durable pre-send boundary.
+    reads = len(set(state.get("unresolved", {}).values()))
+    direct = len(direct_guards(state))
+    return dict(reads=reads, direct=direct, model=model,
+                unconfirmed=reads + direct + int(model in {"permitted", "unknown"}))
+
+
 def _prior_query(row):
     """A clipped label cannot establish the scope of an independent read."""
     if row["kind"] == "read":
@@ -662,19 +699,24 @@ class Work:
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
             updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], claim=None, result=None, wake="revalidate", history=None,
+                           retired_direct={}, prior_direct=direct_guards(state),
                            unresolved={}, diagnostic=None, correction=None, selection=None,
                            revision=state["revision"] + 1,
                            status="cancelled" if state["status"] == "cancelled" else "active")
         return self._commit(state, updates, "handoff", reset=reset)
 
-    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None):
+    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
         require(isinstance(scope, dict) and len(scope) <= 32 and all(
             identifier(k) and text(v) for k, v in scope.items()), "Invalid instruction scope")
         carry = [] if carry is None else carry
-        signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else []))
+        require(prior_direct is None or predecessor and isinstance(prior_direct, list) and all(
+                isinstance(key, str) and len(key) == 64 and not set(key) - set("0123456789abcdef")
+                for key in prior_direct), "Invalid inherited action guard")
+        signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else [])
+                           + ([prior_direct] if prior_direct else []))
         old = state.get("instructions", {}).get(identity)
         if old:
             require(old["digest"] == signature, "Instruction identity changed")
@@ -698,6 +740,7 @@ class Work:
                        nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[], joining=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
+                       retired_direct=_open_direct(state), prior_direct=state.get("prior_direct", prior_direct or []),
                        model_count=state.get("model_count", 0), read_count=state.get("read_count", 0),
                        max_models=self.max_models, max_reads=self.max_reads,
                        wake="correction" if state else "handoff" if predecessor else "instruction")
@@ -810,6 +853,9 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
+        unconfirmed = len(state.get("prior_direct", ())) + len(_open_direct(state).keys() - set(_waiting(state)))
+        if unconfirmed:
+            packet["decision_need"]["unconfirmed_direct"] = unconfirmed
         evidence = _evidence_use(packet)
         if evidence:
             packet["decision_need"]["evidence"] = evidence
@@ -1025,10 +1071,18 @@ class Work:
                                             and nodes[k]["status"] not in RETIRED][:32]), nodes)
         require(all(nodes[k]["status"] not in RETIRED for k in focus), "Invalid focus")
         require(len(nodes) + len(external) <= MAX_NODES, "Work graph full")
+        pending = set(direct_guards(state)) if external else set()
         for call in external:
             key = identifier(call["id"])
-            require(key not in nodes and not any(row.get("request") == call["request"] for row in nodes.values()),
+            require(key not in nodes and call["request"] not in state.get("retired_direct", {})
+                    and call["request"] not in state["settled"]
+                    and not any(row.get("request") == call["request"] for row in nodes.values()),
                     "Duplicate host request")
+            # Old records used the SDK's original property order. Check that
+            # form on replay, but store only the canonical digest from now on.
+            require(all(_direct_key(call["tool"], call[field]) not in pending for field in
+                        ("fingerprint", "original_fingerprint") if field in call),
+                    "The same action has an unconfirmed outcome. Check its original request before repeating it.")
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
@@ -1150,6 +1204,30 @@ class Work:
                      "dispatch", requests=[c["request"] for c in calls], **({"during": during} if during else {}))
         return calls
 
+    def confirm_retired(self, request, tool, fingerprint):
+        """A trusted owner confirmed a superseded call. Do not admit its old evidence."""
+        state, _ = self._load()
+        pending = dict(state.get("retired_direct", {}))
+        signature = _direct_key(tool, fingerprint)
+        require(pending.get(request) == signature, "Unverified superseded request")
+        del pending[request]
+        self._commit(state, dict(retired_direct=pending, settled={
+            **state["settled"], request: digest(["retired", signature])}), "retired_confirmed", request=request)
+
+    def confirm_retired_read(self, call):
+        """Verify a late read against the original dispatch without applying its content."""
+        state, access = self._load()
+        tool, request = call["tool"], call["request"]
+        grant = access.grants.get(tool)
+        if grant is None or any(row.get("request") == request for row in state["nodes"].values()):
+            raise InvalidPlan("Read is active or no longer granted")
+        signature = _signature(dict(tool=tool, contract=grant.version, scope=call["scope"]), call["arguments"], access)
+        unresolved = dict(state["unresolved"])
+        require(unresolved.get(signature) == request, "Unverified superseded read")
+        del unresolved[signature]
+        self._commit(state, dict(unresolved=unresolved, settled={
+            **state["settled"], request: digest(["retired", signature])}), "retired_confirmed", request=request)
+
     def observe(self, request, *, status, summary, ref, fields=None, reconcile=False, outline=None, member=None,
                 region=None):
         state, access = self._load()
@@ -1190,7 +1268,8 @@ class Work:
             nodes = admit(nodes, key, status=status, summary=summary, ref=ref, fields=fields,
                           grants=access.grants, outline=outline, region=region)
             nodes[key]["observed_at"] = state["seq"] + 1
-            if status != "unknown":
+            if (status != "unknown" and nodes[key]["kind"] == "read"
+                    and unresolved.get(nodes[key]["fingerprint"]) == request):
                 unresolved.pop(nodes[key]["fingerprint"], None)
         added = [_advance(nodes, key, access) for key in keys]
         self._commit(state, dict(nodes=nodes, recent=list(dict.fromkeys([*state["recent"], *added])),

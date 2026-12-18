@@ -1299,6 +1299,139 @@ def test_local_decision_can_edit_unstarted_work_and_revoke_future_progress(tmp_p
     assert not w.dispatch(2) and w.journal.load()["nodes"]["planned"]["status"] == "suspended"
 
 
+def direct_call(key, identity, tool="ordinary", args="same-input"):
+    return {"id": key, "request": identity, "tool": tool, "fingerprint": args}
+
+
+def test_direct_request_survives_correction_but_its_old_result_cannot_be_cited(tmp_path):
+    from capability_agent.runtime.work_runtime import direct_guards, recovery_view
+
+    w = start(tmp_path)
+    w.decide(w.claim()["request"], {}, external=[direct_call("original", "private-id")])
+    before = w.journal.load()
+    guard, = direct_guards(before)
+    assert recovery_view(before)["direct"] == 1
+    w.instruct("changed", "Update the task", scope={"day": "D2"}, expected=1)
+    cold = open_work(tmp_path)
+    claim = cold.claim()
+    assert claim["view"]["decision_need"]["unconfirmed_direct"] == 1
+    assert not any(token in str(claim["view"]) for token in ("same-input", "private-id", guard))
+    assert not w.observe("private-id", status="ok", summary="obsolete", ref="old-ref")
+    with pytest.raises(InvalidPlan, match="unconfirmed"):
+        cold.decide(claim["request"], {}, external=[direct_call("retry", "fresh-id")])
+    with pytest.raises(InvalidPlan):
+        cold.confirm_retired("private-id", "ordinary", "another-input")
+    # A distinct action remains available without granting the old operation.
+    cold.decide(claim["request"], {}, external=[direct_call("other", "second", args="different")])
+    assert recovery_view(cold.journal.load())["direct"] == 2
+    w.observe("second", status="ok", summary="current", ref="current-ref")
+    w.confirm_retired("private-id", "ordinary", "same-input")
+    with pytest.raises(InvalidPlan):
+        w.confirm_retired("private-id", "ordinary", "same-input")
+    assert not direct_guards(w.journal.load(replay=True))
+    later = cold.claim()
+    assert later["view"]["eligible_refs"] == ["other"]
+    assert "unconfirmed_direct" not in later["view"]["decision_need"]
+    assert "obsolete" not in str(later["view"])
+    w.decide(later["request"], {}, external=[direct_call("again", "third")])
+
+
+def test_unknown_direct_response_requires_reconciliation_before_the_same_action(tmp_path):
+    from capability_agent.runtime.work_runtime import direct_guards
+
+    w = start(tmp_path)
+    w.decide(w.claim()["request"], {}, external=[direct_call("original", "request-1")])
+    w.observe("request-1", status="unknown", ref="lost", summary="check owner")
+    local = w.claim()
+    assert local["view"]["decision_need"]["unconfirmed_direct"] == 1
+    with pytest.raises(InvalidPlan, match="unconfirmed"):
+        w.decide(local["request"], {}, external=[direct_call("again", "request-2")])
+    w.decide(local["request"], {"changes": [question("verify")]})
+    w.observe("request-1", status="ok", ref="found", summary="verified", reconcile=True)
+    assert not direct_guards(w.journal.load())
+    w.decide(w.claim()["request"], {}, external=[direct_call("again", "request-2")])
+
+
+def test_guarded_handoff_carries_no_prior_argument_or_grant(tmp_path):
+    from capability_agent.runtime.work_runtime import direct_guards, recovery_view
+
+    w = start(tmp_path)
+    w.decide(w.claim()["request"], {}, external=[direct_call("original", "private-id")])
+    state = w.journal.load()
+    guards = direct_guards(state)
+    moved = Work(WorkJournal(tmp_path / "fresh.db", "ws", "next"), lambda: replace(ACCESS, run="new"))
+    predecessor = dict(work_id=state["work_id"], run="run-1", revision=1, through=state["seq"], digest="historical")
+    moved.instruct("new", "Resume selected work", scope={}, expected=0, predecessor=predecessor, prior_direct=guards)
+    with pytest.raises(InvalidPlan):
+        moved.instruct("new", "Resume selected work", scope={}, expected=0, predecessor=predecessor)
+    assert recovery_view(moved.journal.load())["direct"] == 1
+    fresh = moved.claim()
+    assert "private-id" not in str(fresh) and "same-input" not in str(fresh) and guards[0] not in str(fresh)
+    with pytest.raises(InvalidPlan, match="unconfirmed"):
+        moved.decide(fresh["request"], {}, external=[direct_call("duplicate", "new-id")])
+    moved.decide(fresh["request"], {}, external=[direct_call("different", "new-id", tool="other")])
+    assert len(direct_guards(moved.journal.load())) == 2
+
+
+def test_recovery_distinguishes_unconfirmed_invocations_from_unsent_states(tmp_path):
+    from capability_agent.runtime.work_runtime import recovery_view
+
+    w = start(tmp_path)
+    claim = w.claim(managed=True)
+    args = claim["request"], "request-1", claim["digest"]
+    assert recovery_view(w.journal.load())["model"] == "claimed"
+    w.bind_dispatch(*args[:2])
+    queued = recovery_view(w.journal.load())
+    assert queued["model"] == "queued" and queued["unconfirmed"] == 0
+    w.permit_dispatch(*args)
+    sent = recovery_view(w.journal.load())
+    assert sent["model"] == "permitted" and sent["unconfirmed"] == 1
+    w.withdraw_dispatch(*args)
+    held = recovery_view(w.journal.load())
+    assert held["model"] == "withdrawn" and held["unconfirmed"] == 0
+    w.instruct("change", "Use another scope", scope={}, expected=1)
+    legacy = w.claim()
+    assert recovery_view(w.journal.load())["unconfirmed"] == 1
+    w.decide(legacy["request"], {"changes": [read("a"), read("b", arguments={"q": "a"})]})
+    call, = w.dispatch(2)
+    assert recovery_view(w.journal.load())["reads"] == 1
+    observe(w, call)
+    assert recovery_view(w.journal.load())["unconfirmed"] == 0
+
+
+def test_verified_stale_read_can_clear_its_own_guard_without_reviving_the_old_scope(tmp_path):
+    from capability_agent.runtime.work_runtime import recovery_view
+
+    w = start(tmp_path)
+    select(w, read("old"), read("side"))
+    first, other = w.dispatch(2)
+    with pytest.raises(InvalidPlan):
+        w.confirm_retired_read(first)
+    w.instruct("change", "Reconsider the goal", scope={"day": "D2"}, expected=1)
+    cold = open_work(tmp_path)
+    assert recovery_view(cold.journal.load())["reads"] == 2
+    for forged in (dict(first, request=other["request"]), dict(first, tool="count"),
+                   dict(first, arguments={"q": "different"}), dict(first, scope={"day": "D1"})):
+        with pytest.raises(InvalidPlan):
+            cold.confirm_retired_read(forged)
+    decision = cold.claim()
+    assert not decision["view"]["eligible_refs"]
+    cold.confirm_retired_read(first)
+    assert recovery_view(cold.journal.load(replay=True))["reads"] == 1
+    with pytest.raises(InvalidPlan):
+        cold.confirm_retired_read(first)
+    cold.decide(decision["request"], {"changes": [read("retry", arguments=first["arguments"]),
+                                                read("pending", arguments=other["arguments"])]})
+    again, = cold.dispatch(2)
+    assert again["id"] == "retry" and again["request"] != first["request"]
+    assert cold.journal.load()["nodes"]["pending"]["status"] == "blocked"
+    with pytest.raises(InvalidPlan, match="Receipt identity"):
+        observe(w, first, summary="old material")
+    observe(w, again)
+    current = w.claim()["view"]
+    assert current["eligible_refs"] == ["retry"] and "old material" not in str(current)
+
+
 def test_nested_receipt_must_arrive_under_a_current_external_parent(tmp_path):
     w = start(tmp_path)
     parent = dict(id="outer", tool="container", request="call", fingerprint="original")

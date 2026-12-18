@@ -13,7 +13,7 @@ from typing import Any
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import WorkJournal
-from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, handoff_view
+from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
 
 from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
@@ -360,11 +360,14 @@ def _selected_work(storage, request, config, source_revision):
             return None
         if alignment and not _continues_question(state, record, native, source, alignment, thread):
             return None
+        recovery = recovery_view(state)
         historical = {"historical_only": True, "source_attempt": previous,
                       **handoff_view(state["nodes"]), "prior_stage": state["status"],
-                      "unconfirmed_requests": len(state["unresolved"]) + int(bool(state["claim"])),
+                      "unconfirmed_requests": recovery["unconfirmed"],
                       "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
                                 "Check unconfirmed requests with the original owner before repeating work."}
+        if recovery["unconfirmed"] or recovery["model"] != "none":
+            historical["recovery"] = recovery
         if alignment:
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
@@ -376,7 +379,7 @@ def _selected_work(storage, request, config, source_revision):
                 historical["instruction_excerpt"] = instruction[:2048] + "…" + instruction[-2048:]
                 historical["instruction_incomplete"] = True
         return (dict(work_id=state["work_id"], run=previous, revision=state["revision"], through=state["seq"],
-                     digest=digest(historical)), historical)
+                     digest=digest(historical)), historical, direct_guards(state))
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
         return None
@@ -408,6 +411,7 @@ class NativeWork:
             self.publication[INSPECT] = INSPECT_VERSION
         self.capacity = COMPOSITION_POLICY["concurrency"]
         self.calls: dict[str, dict[str, Any]] = {}
+        self.retiring: dict[str, dict[str, Any]] = {}
         self.early_errors = {}
         self.selections = {}
         self.supplements: dict[str, str] = {}
@@ -434,7 +438,7 @@ class NativeWork:
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
         revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
-                                      predecessor=self.predecessor)
+                                      predecessor=self.predecessor, prior_direct=prior[2] if prior else None)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
     def access(self):
@@ -494,6 +498,7 @@ class NativeWork:
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
+        self.retiring.update(self.calls)
         self.calls.clear()
         self.index.clear()
         self.diagnostics.clear()
@@ -785,13 +790,16 @@ class NativeWork:
             proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
-            require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint"} == {"id", "tool", "fingerprint"},
+                    "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
             require(call_id not in self.calls and not call_id.startswith("read-"), "Duplicate tool identity")
             external.append(dict(id=f"t{self.through}_{len(external)}",
                                  tool=text(call["tool"], 256), request=call_id,
                                  fingerprint=text(call["fingerprint"], 128)))
+            if "original_fingerprint" in call:
+                external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
         selection = self.work.decide(self.claim, proposal, external=external, records=records)
@@ -869,6 +877,31 @@ class NativeWork:
         self.last_reply = {"type": "work_reply", "seq": self.sequence, "result": result}
         return self.last_reply
 
+    def _late_receipt(self, call_id, event):
+        """An admitted success releases only the matching old action. Its data stays out of the new revision."""
+        call = self.retiring[call_id]
+        name = call["tool"]
+        result = event.get("result")
+        if (event.get("toolName") != name or event.get("isError") is not False or not isinstance(result, dict)
+                or result.get("isError") is True or not isinstance(result.get("content"), list) or not result["content"]):
+            return
+        try:
+            if name in self.gateway_names:
+                access = self.access()
+                if not access or not self.gateway.admits_tool(self.task, name):
+                    return
+                status, _, args, _ = self.gateway.work_observation(self.task, call_id, name, result, access.grants.get(name))
+                if status != "ok" or ("arguments" in call and digest(args) != digest(call["arguments"])):
+                    return
+            if "arguments" in call:
+                self.work.confirm_retired_read(call)
+            else:
+                self.work.confirm_retired(call_id, name, call["fingerprint"])
+        except (PermissionError, KeyError, TypeError, ValueError, IndexError) as error:
+            logging.getLogger(__name__).warning("Late receipt not verified. Type %s", type(error).__name__)
+            return
+        del self.retiring[call_id]
+
     def event(self, event, *, preview=None):
         """Called only after the normal native event admission and source checks succeed."""
         if event.get("type") == "model_request_pool" and event.get("kind") == "main":
@@ -888,6 +921,9 @@ class NativeWork:
         if event.get("type") != "tool_execution_end":
             return
         call_id = event.get("toolCallId")
+        if call_id in self.retiring:
+            self._late_receipt(call_id, event)
+            return
         call = self.calls.get(call_id)
         member = None
         name = event.get("toolName")

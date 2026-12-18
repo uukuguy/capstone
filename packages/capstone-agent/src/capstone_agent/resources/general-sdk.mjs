@@ -2206,7 +2206,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const emit=event=>process.stdout.write(JSON.stringify(event)+'\n');
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
-    work=transport?installWorkLoop(session,{request:transport.request,
+    work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       options:(available,reconsider)=>{config.workOptions=available;config.workReconsider=reconsider;},
       bindReferences:(refs,revision,locations)=>{

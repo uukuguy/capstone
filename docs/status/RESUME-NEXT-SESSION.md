@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #784。主模型发送前确认已合入 `3c70ff66a`。发送前由宿主核对工作修订、租约、视图摘要和排队身份。两种写入失败时本机模型端零访问。 `feat/work-independent-progress` 位于 .worktrees/agent-turns。用正式 SDK 的同步屏障验证独立路径持续推进，共享依赖、未知目标、改令、撤权和预算不能越界。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #785。局部推理期间的独立执行已合入 `0d73b43c3`。真实 SDK 和同步屏障验证已选依赖链与条件补救。改令、凭据变化、预算和权限均受控。 `feat/work-recovery-guard` 位于 .worktrees/agent-turns。用中断及晚到回执验证定点阻止同一未决操作，保持独立工作可用。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
