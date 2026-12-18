@@ -2705,3 +2705,4 @@ check passed. No CI, integration or remote deployment performed.
 - Long-work experiment tested corrections, conflict evidence, source selection and deterministic settlement. Eight archived trajectories replayed across revisions.
 - bcaed119c tests evidence visibility and outcome selection after user corrections. All 26 offline tests passed.
 - GitHub used process-local Clash. Direct model timeouts are recorded. Recovery used the process proxy. Doctor and three overview widths passed.
+- Ran registered gridctl cases through isolated work journals. Scoped reads prevented extra rankings. Verified fresh solver replay and evidence.
