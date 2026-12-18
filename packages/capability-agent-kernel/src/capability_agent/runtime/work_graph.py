@@ -80,6 +80,9 @@ class Grant:
     reusable: bool = False
     follow: Callable[[str, str], BoundAction | None] | None = field(default=None, repr=False)
     validate_follow: Callable[[dict[str, Any]], bool] | None = field(default=None, repr=False)
+    # A correction may retain an independent observation only after a
+    # current, host-owned check of the original receipt and its read contract.
+    recheck: Callable[[str], bool] | None = field(default=None, repr=False)
 
 
 STATES = {
@@ -154,6 +157,13 @@ def carry_forward(nodes, scope, carry, grants, *, reset=False):
             invalid.add(key)
     updated = deepcopy(nodes)
     _invalidate(updated, invalid, set())
+    return updated
+
+
+def withdraw_observations(nodes, keys):
+    """The host withdrew a previously re-admitted source. Keep unrelated work."""
+    updated = deepcopy(nodes)
+    _invalidate(updated, set(keys), set())
     return updated
 
 
@@ -463,6 +473,8 @@ def view(nodes, *, focus, recent, working=(), observation_chars=48000) -> dict[s
             index[key]["member_of"] = row["member_of"]
         if row.get("part_of"):
             index[key]["part_of"] = row["part_of"]
+        if row.get("rechecked"):
+            index[key]["rechecked"] = row["rechecked"]
         if row.get("parts") or row.get("stopped"):
             index[key]["continuation"] = dict(parts=row.get("parts", []), stopped=row.get("stopped"),
                                               waited_ms=row.get("waited_ms", 0))

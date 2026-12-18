@@ -534,3 +534,107 @@ def test_cold_continuation_rechecks_declared_action_before_next_dispatch(tmp_pat
     packet = reloaded.claim()["view"]
     assert packet["limits"]["a"]["status"] == "blocked"
     assert len(packet["eligible_refs"]) == 1 and reloaded.snapshot()["read_count"] == 1
+
+
+def test_recheck_only_the_unchanged_independent_read_after_a_new_instruction(tmp_path):
+    allowed = set()
+    grant = replace(GRANTS["lookup"], scope=None, recheck=lambda ref: ref in allowed)
+    access = replace(ACCESS, grants={"lookup": grant})
+    w = open_work(tmp_path, access)
+    w.instruct("original", "Check station on day one", scope={"instruction": "one"}, expected=0)
+    select(w, read("site"), read("window", depends=["site"]))
+    first, = w.dispatch()
+    allowed.add("ref-" + first["request"])
+    observe(w, first, summary="old station value")
+    window, = w.dispatch()
+    allowed.add("ref-" + window["request"])
+    observe(w, window, summary="time series for day one")
+    claim = w.claim()
+    w.instruct("correction", "Use day two", scope={"instruction": "two"}, expected=1)
+    with pytest.raises(InvalidPlan, match="no longer owns"):
+        w.decide(claim["request"], {"answer": {"text": "yesterday"}})
+    w = open_work(tmp_path, access)
+    review = w.claim()
+    packet = review["view"]
+    assert set(packet["prior_scope"]["candidates"]) == {"site"} and not packet["eligible_refs"]
+    assert packet["prior_scope"]["candidates"]["site"]["query_excerpt"] == '{"q":"site"}'
+    assert "time series for day one" not in str(packet) and "old station value" not in str(packet)
+    with pytest.raises(InvalidPlan):
+        w.decide(review["request"], {"recheck": ["window"]})
+    with pytest.raises(InvalidPlan, match="before editing or citing"):
+        w.decide(review["request"], {"recheck": ["site"], "changes": [
+            question("positive", status="resolved", refs=["site"])]})
+    with pytest.raises(InvalidPlan, match="before delivery"):
+        w.decide(review["request"], {"recheck": ["site"], "answer": {"text": "done"}})
+    w.decide(review["request"], {"recheck": ["site"], "changes": [
+        read("window", version=2, arguments={"q": "day two"}, depends=["site"])]})
+    latest, = w.dispatch()
+    assert latest["id"] == "window" and latest["arguments"] == {"q": "day two"}
+    observe(w, latest, summary="current time series")
+    cold = open_work(tmp_path, access)
+    now = cold.claim()["view"]
+    assert "prior_scope" not in now and set(now["eligible_refs"]) == {"site", "window"}
+    assert now["index"]["site"]["rechecked"]["revision"] == 1
+    assert now["decision_need"]["rechecked"] == ["site"] and now["decision_need"]["obtained"] == ["window"]
+    assert now["observations"]["site"]["ref"] == "ref-" + first["request"]
+    assert "current time series" in str(now) and "time series for day one" not in str(now)
+    assert cold.snapshot()["read_count"] == 3
+    assert cold.journal.load(replay=True) == cold.journal.load()
+
+
+def test_prior_read_needs_a_live_lease_and_cannot_cross_replacement(tmp_path):
+    live = [True]
+    grant = replace(GRANTS["lookup"], scope=None, recheck=lambda ref: live[0])
+    access = replace(ACCESS, grants={"lookup": grant})
+    w = open_work(tmp_path, access)
+    w.instruct("v1", "Check inventory", scope={"instruction": "one"}, expected=0)
+    select(w, read("catalog"))
+    observe(w, w.dispatch()[0])
+    w.instruct("v2", "Check another window", scope={"instruction": "two"}, expected=1)
+    claim = w.claim()
+    assert "catalog" in claim["view"]["prior_scope"]["candidates"]
+    live[0] = False
+    with pytest.raises(InvalidPlan, match="no longer current"):
+        w.decide(claim["request"], {"recheck": ["catalog"]})
+    w.reject(claim["request"], "Source changed")
+    assert "prior_scope" not in w.claim()["view"]
+    live[0] = True
+    other = open_work(tmp_path, replace(access, run="other-run", lease="new"))
+    other.attach(expected=w.snapshot()["seq"])
+    assert "prior_scope" not in other.claim()["view"]
+
+
+def test_expiry_after_recheck_withdraws_descendants_without_stopping_independent_work(tmp_path):
+    current = [True]
+    granted = replace(GRANTS["lookup"], scope=None, recheck=lambda ref: current[0])
+    access = replace(ACCESS, grants={"lookup": granted})
+    w = open_work(tmp_path, access)
+    w.instruct("v1", "Check definition", scope={"instruction": "first"}, expected=0)
+    select(w, read("catalog"))
+    observe(w, w.dispatch()[0], summary="prior material")
+    w.instruct("v2", "Move date", scope={"instruction": "second"}, expected=1)
+    w.decide(w.claim()["request"], {"recheck": ["catalog"], "changes": [
+        read("dependent", depends=["catalog"]), read("independent")]})
+    current[0] = False
+    call, = w.dispatch(2)
+    assert call["id"] == "independent"
+    observe(w, call)
+    packet = w.claim()["view"]
+    assert packet["reason"] == "revalidate" and packet["eligible_refs"] == ["independent"]
+    assert packet["index"]["catalog"]["status"] == packet["index"]["dependent"]["status"] == "invalidated"
+    assert "prior material" not in str(packet) and "prior_scope" not in packet
+    current[0] = True
+    w.reject(w.journal.load()["claim"]["request"], "Review other options")
+    assert "prior_scope" not in w.claim()["view"]
+
+
+def test_prior_read_with_incomplete_request_scope_must_be_read_again(tmp_path):
+    granted = replace(GRANTS["lookup"], scope=None, recheck=lambda _: True)
+    w = open_work(tmp_path, replace(ACCESS, grants={"lookup": granted}))
+    w.instruct("v1", "Check inventory", scope={"instruction": "first"}, expected=0)
+    w.decide(w.claim()["request"], {"changes": [read("long", arguments={"q": "x" * 600})]},
+             external=[dict(id="direct", request="txn", tool="lookup", fingerprint="signature")])
+    w.observe("txn", status="ok", summary="original", ref="txn", outline={"query_excerpt": '{"q":"site…'})
+    observe(w, w.dispatch()[0])
+    w.instruct("v2", "Include a new site", scope={"instruction": "next"}, expected=1)
+    assert "prior_scope" not in w.claim()["view"]

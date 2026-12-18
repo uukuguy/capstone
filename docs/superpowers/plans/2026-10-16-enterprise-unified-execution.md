@@ -18,7 +18,8 @@
 - PR #759 处理 [G 第一组对照](../../reviews/2026-12-18-work-validation.md)发现的重复找数和缺少工作索引。第二组仍发生重复回读。
 - PR #760 保留跨决策材料、嵌套网关原件和读取字段位置。第三组在 23 次字段检查后超限。保留全部失败记录。
 - PR #761 交付业务判断依据与按回执接续。实模与模拟源验证了分页和纠错。
-- `feat/work-review` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。G 核对同版本原题和开放任务，验证交付条件和恢复。H 接入即时进展、持续协作和确认。默认启用取决于对照结果。
+- PR #762 交付以新材料和执行限制生成决策视图。实模回环通过，正式网关对照另行记录。
+- `feat/work-correction` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。G 继续真实业务对照和运行中改令验收。H 在状态链路稳定后接入持续协作与主会话进展。默认切换仍需通过验收。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。
