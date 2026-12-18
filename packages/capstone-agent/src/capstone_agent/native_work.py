@@ -414,8 +414,25 @@ class NativeWork:
                               text=text(proposal.pop("decision")), **self._links(proposal.pop("basis", []))))
         return edits
 
+    def _record(self, payload, proposal):
+        """A separate same-turn statement may add judgments, never permissions or operations."""
+        if "record" not in payload:
+            return None
+        record = payload["record"]
+        edits = proposal.get("changes", [])
+        try:
+            require(isinstance(record, dict) and not record.keys() - {"decision", "basis", "findings"}
+                    and not proposal.keys() & {"decision", "basis", "findings", "focus", "history", "wait"}
+                    and isinstance(edits, list)
+                    and not any(isinstance(c, dict) and c.get("kind") in ("decision", "finding")
+                                for c in edits),
+                    "Use one source of business judgments per decision")
+            return self._edits(dict(record))
+        except InvalidPlan:
+            return []  # Diagnose the rejected record in the same journal entry.
+
     def _choose(self, payload):
-        require(set(payload) == {"request", "proposal", "calls"} and payload["request"] == self.claim
+        require(set(payload) - {"record"} == {"request", "proposal", "calls"} and payload["request"] == self.claim
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
@@ -431,6 +448,7 @@ class NativeWork:
             require(not proposal.keys() & {"focus", "history", "wait"} and all(
                 isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
                 for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
+        records = self._record(payload, proposal)
         proposal = dict(proposal)
         if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect", "advance"}:
             proposal["changes"] = self._edits(proposal)
@@ -445,7 +463,7 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
-        self.work.decide(self.claim, proposal, external=external)
+        self.work.decide(self.claim, proposal, external=external, records=records)
         for row in external:
             self.calls[row["request"]] = row
             if row["request"] in self.early_errors:

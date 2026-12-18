@@ -638,3 +638,41 @@ def test_prior_read_with_incomplete_request_scope_must_be_read_again(tmp_path):
     observe(w, w.dispatch()[0])
     w.instruct("v2", "Include a new site", scope={"instruction": "next"}, expected=1)
     assert "prior_scope" not in w.claim()["view"]
+
+
+def test_selection_links_each_batch_without_inventing_a_judgment(tmp_path):
+    w = start(tmp_path)
+    proposal = w.claim()
+    w.decide(proposal["request"], {"changes": [read("early")]}, records=[
+        {"kind": "decision", "text": "Which scope?", "id": "decision", "version": 0, "status": "selected"}])
+    observe(w, w.dispatch()[0])
+    next_claim = w.claim()
+    first = next_claim["view"]["decision_need"]
+    assert first["last_selection"] == {"actions": ["early"], "seen": [], "trigger": "instruction",
+                                       "judgments": ["decision"]}
+    assert first["current_decision"] == "decision"
+    w.decide(next_claim["request"], {"changes": [read("late")]},
+             external=[dict(id="direct", request="direct-call", tool="lookup", fingerprint="signature")])
+    w.observe("direct-call", status="ok", summary="direct response", ref="direct-call")
+    observe(w, w.dispatch(2)[0])
+    cold = open_work(tmp_path)
+    need = cold.claim()["view"]["decision_need"]
+    assert need["last_selection"] == {"actions": ["late", "direct"], "seen": ["early"],
+                                      "trigger": "synthesis", "judgments": []}
+    assert need["current_decision"] is None and cold.journal.load(replay=True) == cold.journal.load()
+    assert cold.journal.load()["nodes"]["direct"]["targets"] == []
+    cold.instruct("new", "Change period", scope={"day": "changed"}, expected=1)
+    assert cold.claim()["view"]["decision_need"]["last_selection"] is None
+
+
+def test_optional_annotation_never_authorizes_a_request_or_repairs_a_bad_plan(tmp_path):
+    w = start(tmp_path)
+    claim = w.claim()
+    note = [{"id": "unselected", "version": 0, "kind": "decision", "tool": "lookup",
+             "arguments": {"q": "injected"}}]
+    with pytest.raises(InvalidPlan):
+        w.decide(claim["request"], {"changes": [read("forbidden", tool="ungranted")]}, records=note)
+    assert w.snapshot()["read_count"] == 0 and not w.journal.load()["nodes"]
+    w.decide(claim["request"], {"changes": [read("admitted")]}, records=note)
+    assert set(w.journal.load()["nodes"]) == {"admitted"}
+    assert [call["id"] for call in w.dispatch()] == ["admitted"]
