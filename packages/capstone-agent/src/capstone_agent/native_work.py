@@ -130,7 +130,8 @@ def _inspection(name, args):
     selection = {k: args[k] for k in keys if k in args}
     if name == "agent_observation_read" and isinstance(args.get("reference"), dict):
         selection["call"] = args["reference"].get("call_id")
-    return {"selection_excerpt": _sample(selection, 420)}
+    return {"selection_excerpt": _sample(selection, 420),
+            "relation": "inspection" if name == INSPECT else "capability"}
 
 
 def _valid_selection(args):
@@ -229,6 +230,10 @@ class NativeWork:
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
         self.index = {}
+        self.diagnostics = set()
+        self.basis = {}
+        self.continuations = {}
+        self.through = 0
         if self.gateway_names and INSPECT in self.allowed:
             self.publication[INSPECT] = INSPECT_VERSION
         self.capacity = COMPOSITION_POLICY["concurrency"]
@@ -289,6 +294,9 @@ class NativeWork:
         # original host trace and cannot enter the new decision.
         self.calls.clear()
         self.index.clear()
+        self.diagnostics.clear()
+        self.basis.clear()
+        self.continuations.clear()
         self.early_errors.clear()
         self.selections.clear()
         self.claim = None
@@ -304,35 +312,79 @@ class NativeWork:
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected[1] if selected and selected[0] == self.predecessor else None
             claim = self.work.claim(capacity=self.capacity, historical=previous)
-            self.index = {key: claim["view"]["index"][key] for key in claim["view"]["eligible_refs"]}
+            packet = claim["view"]
+            self.through = packet["through"]
+            self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
+            self.diagnostics = set(packet["diagnostic_refs"])
+            self.basis = packet["findings"]
+            self.continuations = packet["decision_need"]["can_advance"]
             self.claim = claim["request"]
             return {"action": "model", **claim}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
         return route
 
-    def _edits(self, proposal, request):
+    def _links(self, values):
+        """Resolve obvious references. A diagnosis cannot become a citation."""
+        require(isinstance(values, list) and len(values) <= 32 and all(isinstance(k, str) for k in values),
+                "Use a list of current node ids")
+        verified, failures = {}, {}
+        for key in values:
+            if key in self.index:
+                verified[key] = None
+            elif key in self.diagnostics:
+                failures[key] = None
+            elif key in self.basis:
+                # Referencing a retained judgment reuses only its exact
+                # current basis. The interpretation itself proves nothing.
+                finding = self.basis[key]
+                verified.update(dict.fromkeys(finding["refs"]))
+                failures.update(dict.fromkeys(finding.get("diagnostics", ())))
+            else:
+                raise InvalidPlan("Unknown reference. Use eligible_refs for evidence, diagnostic_refs for failures. "
+                                  "Omit optional findings that have no current basis.")
+        return {"refs": list(verified), **({"diagnostics": list(failures)} if failures else {})}
+
+    def _edits(self, proposal):
         """Normalize work intent before the single atomic graph edit."""
         changes = proposal.get("changes", [])
         require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
                 for item in changes), "Use inspect for stored fields")
         edits = [{"version": 0, **item} for item in changes]
-        prefix = request[6:18]
+        for edit in edits:
+            if "tool" not in edit:
+                continue
+            # Some providers include the read discriminant and default state
+            # from the common schema. Neither can assert an outcome.
+            if edit.get("kind") == "read":
+                edit.pop("kind")
+            if edit.get("status") == "planned":
+                edit.pop("status")
+            if "text" in edit and "purpose" not in edit:
+                edit["purpose"] = edit.pop("text")
+        prefix = str(self.through)
         findings = proposal.pop("findings", [])
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         for i, finding in enumerate(findings):
             require(isinstance(finding, dict) and not finding.keys() - {"text", "status", "refs"},
                     "Invalid finding")
-            refs = finding.get("refs", [])
-            require(isinstance(refs, list) and refs and all(isinstance(k, str) and k in self.index for k in refs),
-                    "Use the exact current observation ids as the basis")
-            status = "supported" if all(self.index[k]["status"] == "ok" for k in refs) else "limited"
-            edits.append(dict(id=f"f_{prefix}_{i}", kind="finding", version=0,
-                              status=finding.get("status", status), text=text(finding.get("text")), refs=refs))
+            links = self._links(finding.get("refs", []))
+            status = ("supported" if not links.get("diagnostics")
+                      and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
+            item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links)
+            if item not in self.basis.values():
+                edits.append(dict(id=f"f{prefix}_{i}", kind="finding", version=0, **item))
+        advance = proposal.pop("advance", [])
+        require(isinstance(advance, list) and len(advance) <= 16
+                and all(isinstance(k, str) and k in self.continuations for k in advance)
+                and len(set(advance)) == len(advance), "Select only current can_advance nodes")
+        for i, key in enumerate(advance):
+            require(not any(item.get("id") == key for item in edits), "The selected source changed")
+            option = self.continuations[key]
+            edits.append(dict(id=f"c{prefix}_{i}", version=0, tool=option["tool"],
+                              follow=dict(node=key, pointer=option["pointer"], max_steps=16)))
         inspections = proposal.pop("inspect", [])
         require(isinstance(inspections, list) and len(inspections) <= 16, "Invalid inspections")
-        if inspections:
-            require("decision" in proposal, "Identify the remaining question before inspecting stored fields")
         for i, selection in enumerate(inspections):
             require(isinstance(selection, dict) and "observation_ref" not in selection,
                     "Only the host can bind an observation")
@@ -354,12 +406,12 @@ class NativeWork:
                     args.setdefault("limit", 20)
             args["observation_ref"] = source.get("outline", {}).get("observation_ref")
             require(_valid_selection(args), "Use a source node and exact field pointers")
-            edits.append(dict(id=f"i_{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
-                              when={key: source["status"]}, purpose=proposal["decision"]))
+            edits.append(dict(id=f"i{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
+                              when={key: source["status"]}, purpose=proposal.get("decision", INSPECT)))
         if "decision" in proposal or "basis" in proposal:
             require("decision" in proposal, "Link basis to a decision")
             edits.append(dict(id="d_" + prefix, kind="decision", version=0, status="selected",
-                              text=text(proposal.pop("decision")), refs=proposal.pop("basis", [])))
+                              text=text(proposal.pop("decision")), **self._links(proposal.pop("basis", []))))
         return edits
 
     def _choose(self, payload):
@@ -367,23 +419,27 @@ class NativeWork:
                 and self.claim, "Stale model request")
         proposal, calls = payload["proposal"], payload["calls"]
         require(isinstance(proposal, dict) and not proposal.keys() - {"changes", "wait", "focus", "history",
-                                                                      "decision", "basis", "findings", "inspect"}
+                                                                      "decision", "basis", "findings", "inspect", "advance"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
+            access = self.access()
+            together = {"agent_tool_search", "agent_tool_load", INSPECT, "agent_gateway_guide", "agent_runtime_tools",
+                        "agent_capacity_guide", "agent_presentation_guide"}
+            if access:
+                together.update(self.gateway_names.intersection(access.grants))
             require(not proposal.keys() & {"focus", "history", "wait"} and all(
-                isinstance(c, dict) and c.get("tool") in ("agent_tool_search", "agent_tool_load", "agent_observation_read",
-                    "agent_gateway_guide", "agent_runtime_tools", "agent_capacity_guide", "agent_presentation_guide")
-                for c in calls), "Only discovery and saved field reads may accompany agent_work")
+                isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
+                for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
         proposal = dict(proposal)
-        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect"}:
-            proposal["changes"] = self._edits(proposal, payload["request"])
+        if proposal.keys() & {"changes", "decision", "basis", "findings", "inspect", "advance"}:
+            proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
             require(isinstance(call, dict) and set(call) == {"id", "tool", "fingerprint"}, "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
             require(call_id not in self.calls and not call_id.startswith("read-"), "Duplicate tool identity")
-            external.append(dict(id="t_" + sha256(call_id.encode()).hexdigest()[:16],
+            external.append(dict(id=f"t{self.through}_{len(external)}",
                                  tool=text(call["tool"], 256), request=call_id,
                                  fingerprint=text(call["fingerprint"], 128)))
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
@@ -491,6 +547,12 @@ class NativeWork:
                 fields = {}
             if source:
                 summary, outline = _gateway_view(source, args, call_id, preview)
+                if status in {"ok", "partial"}:
+                    pointer = self.gateway.work_continuation(self.task, name, call_id, source, access.grants.get(name))
+                    if pointer:
+                        outline["continuation_pointer"] = pointer
+                if result["details"].get("reused_from") and len(_compact(outline).encode()) < 3780:
+                    outline["reused_from"] = result["details"]["reused_from"]
             else:
                 summary = _summary(result, call_id, preview)
         else:

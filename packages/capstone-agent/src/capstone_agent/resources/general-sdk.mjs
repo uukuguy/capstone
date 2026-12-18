@@ -1955,7 +1955,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       'Use exact returned references and keep sources, units, coverage and limitations. Do not replay an operation with an unknown outcome. '+
       'For a requested execution, once the authorized operation name is known, use the active tool or load its exact schema with agent_tool_load. Loading already resolves the exact contract. Use the resulting schema to supply known arguments and call the selected tool. Read additional resource metadata only to resolve a missing required input or material ambiguity. Use its result or read saved fields before considering another source call. '+
       'For a contract-only question, use the admitted resource-specific schema if it answers the question. For missing published contract details, use agent_tool_search with the exact name, exact_contract:true and contract_pointers for only the required fields. Do not explore alternative workflows or load an executor unless the user asks. '+
-      (config.workRuntime?'Use active read contracts in agent_work. ':'Use active tools directly. ')+
+      'Use active tools directly. '+
       'If a necessary tool is absent, use agent_runtime_tools for native tools or agent_tool_search for business tools, then load the needed contracts together with agent_tool_load. Use guide:true when a script needs environment-specific guidance or a multi-step workflow. Set include_tools:true on that call if you also need the native tool directory. '+
       (config.applicationPolicy.allowed_tools.some(name=>name==='write'||name==='bash')
         ? savedProductGuidance +
@@ -2013,7 +2013,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
-      });
+      },config.workOptions);
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
@@ -2183,6 +2183,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     const work=transport?installWorkLoop(session,{request:transport.request,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
+      options:available=>{config.workOptions=available;},
       bindReferences:refs=>{config.workReferences=refs;}}):undefined;
     try {
       await new Promise((resolve,reject)=>{

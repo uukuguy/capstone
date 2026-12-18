@@ -66,13 +66,52 @@ def delivery_limits(nodes):
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
-        if item.get("parts") and item["status"] == "ok" and not item.get("part_of"):
-            resolved.update(item["parts"])
-            resolved.add(item["start"])
+        if item.get("follow") and item["status"] == "ok" and not item.get("part_of"):
+            resolved.update(item.get("parts", []))
+            resolved.add(item.get("start", item["follow"]["node"]))
     return [k for k, row in nodes.items() if
             row["kind"] in {"goal", "question", "commitment"} and row["status"] in {"open", "suspended", "limited"}
             or row["kind"] == "finding" and row["status"] == "limited"
             or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
+
+
+def _decision_need(state, packet, trigger):
+    """Separate new evidence from a closer look at old evidence or a repaired proposal."""
+    nodes = state["nodes"]
+    directions = [k for k, row in nodes.items() if row["kind"] == "decision" and row["status"] == "selected"]
+    current = max(directions, key=lambda k: nodes[k].get("recorded_at", 0), default=None)
+    changes = {"obtained": [], "expanded": [], "reused": [], "capabilities": [], "failed": []}
+    for key in state["recent"]:
+        row = nodes[key]
+        outline = row.get("receipt", {}).get("outline", {})
+        if row.get("reused_from") or outline.get("reused_from"):
+            changes["reused"].append(key)
+        elif row["status"] not in CITABLE:
+            changes["failed"].append(key)
+        elif outline.get("relation") == "inspection":
+            changes["expanded"].append(key)
+        elif outline.get("relation") == "capability":
+            changes["capabilities"].append(key)
+        else:
+            changes["obtained"].append(key)
+    can_advance = {}
+    consumed = {n["follow"]["node"] for n in nodes.values()
+                if n.get("follow") and n["status"] not in RETIRED}
+    for key in packet["eligible_refs"]:
+        row = nodes[key]
+        outline = row["receipt"].get("outline", {})
+        if (key not in consumed and row["status"] in {"ok", "partial"} and "continuation_pointer" in outline
+                and not row.get("part_of") and not row.get("stopped") and not row.get("reused_from")
+                and not outline.get("reused_from")):
+            can_advance[key] = {"tool": row["tool"], "pointer": outline["continuation_pointer"]}
+    return {
+        "trigger": trigger, "current_decision": current,
+        "can_advance": can_advance,
+        "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
+        "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
+        "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
+        "pending": [k for k, row in nodes.items() if row["status"] == "running"],
+    }
 
 
 def _signature(row, args, access):
@@ -272,19 +311,15 @@ class Work:
         require(route["action"] == "model", "No model decision due")
         nodes = state["nodes"]
         packet = view(nodes, focus=state["focus"], recent=state["recent"], working=state.get("working", ()))
-        reported = {k: {field: row[field] for field in ("text", "status", "refs")}
+        reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics") if field in row}
                     for k, row in nodes.items() if row["kind"] == "finding" and row["status"] != "invalidated"}
         for key in reported:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
-        packet["decision_need"] = {
-            "trigger": route["reason"], "new": [k for k in state["recent"] if not nodes[k].get("reused_from")],
-            "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
-            "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
-            "pending": [k for k, row in nodes.items() if row["status"] == "running"],
-        }
-        if state["recent"] and all(nodes[key].get("reused_from") for key in state["recent"]):
-            packet["reuse"] = {"originals": {k: nodes[k]["reused_from"] for k in state["recent"]},
+        packet["decision_need"] = _decision_need(state, packet, route["reason"])
+        if state["recent"] and not packet["decision_need"]["new"]:
+            packet["reuse"] = {"originals": {k: nodes[k].get("reused_from") or
+                                            nodes[k]["receipt"]["outline"]["reused_from"] for k in state["recent"]},
                                "notice": "All reads reused existing observations. No new data was obtained. "
                                          "Read a saved field, revise the question or answer with the known limitations."}
         if state.get("predecessor"):
@@ -371,7 +406,10 @@ class Work:
         for edit in changes:
             require(edit["id"] not in state["nodes"] or edit["id"] in claim["inputs"],
                     "Cannot edit a concurrent read")
-            require(not set(edit.get("refs", [])) - claim["inputs"].keys(), "Unseen observation")
+            require(not set([*edit.get("refs", []), *edit.get("diagnostics", [])]) - claim["inputs"].keys(),
+                    "Unseen observation")
+            if nodes[edit["id"]] != state["nodes"].get(edit["id"]):
+                nodes[edit["id"]]["recorded_at"] = state["seq"] + 1
             if edit["version"] and nodes[edit["id"]]["version"] > edit["version"]:
                 nodes[edit["id"]]["previous_through"] = state["seq"]
         focus = refs(proposal.get("focus", [k for k in nodes if nodes[k] != state["nodes"].get(k)
@@ -386,14 +424,16 @@ class Work:
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
-                              author="host", text=call["tool"])
+                              author="host", text=call["tool"], recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
-        working = []
-        if not any(nodes[e["id"]]["kind"] not in {"read", "external"} for e in changes):
-            working = list(dict.fromkeys(
-                k for k in [*reversed(claim["recent"]), *state.get("working", ())]
-                if nodes[k]["status"] in CITABLE and "outline" in nodes[k].get("receipt", {})))
+        reviewed = {k for r in nodes.values() if r["kind"] == "finding" and r["status"] != "invalidated"
+                    for k in r["refs"]}
+        working = list(dict.fromkeys(
+            k for k in [*reversed(claim["recent"]), *state.get("working", ())]
+            if k not in reviewed and nodes[k]["status"] == "ok"
+            and "outline" in nodes[k].get("receipt", {})
+            and not nodes[k].get("reused_from") and not nodes[k]["receipt"]["outline"].get("reused_from")))
         updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working)
         if "answer" in proposal:
             require(not state["recent"] and not external, "Recheck new observations before answering")

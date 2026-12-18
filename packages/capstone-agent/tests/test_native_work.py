@@ -448,7 +448,7 @@ def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(t
     assert body["result"]["preview_truncated"] and "full_result" not in body["result"]
     assert "payload" * 5000 not in json.dumps(first)
     later = work_view(requests[2])
-    assert key not in later["observations"]
+    assert key in later["observations"]  # A new question has not reviewed the original.
     entry = later["index"][key]
     assert entry["tool"] == READ and "exact-query" in entry["outline"]["query_excerpt"]
     assert "observed-id" in entry["outline"]["result_excerpt"]
@@ -478,8 +478,9 @@ def test_active_reads_use_the_work_catalog_and_retain_model_choices(tmp_path, th
         {"id": "c", "tool": READ, "arguments": {}, "bind": {"key": ["a", "next"]}}]}, "call_two")
     requests, _, state = run_sdk(tmp_path, cfg, [initial, follow, DONE], gateway)
     menu = {row["function"]["name"]: row["function"] for row in requests[0]["tools"]}
-    assert READ not in menu and READ in menu["agent_work"]["description"]
-    assert '"required":["key"]' in menu["agent_work"]["description"]
+    assert READ in menu and READ in menu["agent_work"]["description"]
+    assert menu[READ]["parameters"]["required"] == ["key"]
+    assert '"required":["key"]' not in menu["agent_work"]["description"]
     assert "agent_tool_search" in menu and "agent_tool_load" in menu and "agent_align_checkpoint" in menu
     assert sorted(calls) == ["next-north", "north", "south"]
     assert state["read_count"] == 3
@@ -902,3 +903,110 @@ def test_elected_poll_waits_for_live_receipts_while_an_independent_branch_comple
     assert calls[2][2] - calls[0][2] >= 1.45 and calls[3][2] - calls[2][2] >= 1.45
     assert state["model_count"] == 2 and state["read_count"] == 4
     assert work_view(requests[-1])["observations"]["waiter"]["summary"]["result"]["data"]["state"] == "succeeded"
+
+
+@pytest.mark.parametrize("advance", [True, False])
+def test_typed_read_can_offer_continuation_without_extending_a_preview(tmp_path, advance):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        index = int(arguments["key"])
+        calls.append(index)
+        data: dict = {"page": index, "complete": index == 4}
+        if index < 4:
+            data["next_action"] = {"tool": READ, "arguments": {"key": str(index + 1)}}
+        return {"structuredContent": {"status": "ok", "data": data}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    responses = [select(READ, {"key": "1"})]
+    if advance:
+        responses.append(select("agent_work", {"advance": ["t1_0"]}, "more"))
+    requests, _, state = run_sdk(tmp_path, cfg, [*responses, DONE], gateway)
+    assert calls == ([1, 2, 3, 4] if advance else [1])
+    assert state["result"]["outcome"] == "complete"
+    assert state["model_count"] == (3 if advance else 2)
+    assert READ in {t["function"]["name"] for t in requests[0]["tools"]}
+    assert work_view(requests[1])["decision_need"]["can_advance"] == {
+        "t1_0": {"tool": READ, "pointer": "/data/next_action"}}
+    menu = {t["function"]["name"]: t["function"] for t in requests[1]["tools"]}
+    assert READ not in menu and READ in menu["agent_work"]["description"]
+    if advance:
+        assert not work_view(requests[-1])["decision_need"]["can_advance"]
+        assert READ in {t["function"]["name"] for t in requests[-1]["tools"]}
+
+
+def test_failed_attempt_guides_a_new_read_but_cannot_create_evidence(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        k = arguments["key"]
+        calls.append(k)
+        if k == "first":
+            return {"structuredContent": {"status": "error", "error": {"message": "No such kind"}}}
+        return {"structuredContent": {"status": "ok", "data": {"key": k}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    invalid = select("agent_work", {"findings": [{"text": "The site does not exist", "status": "supported",
+                                                  "refs": ["t1_0"]}]}, "wrong")
+    change = select("agent_work", {"decision": "Check the registered object types", "basis": ["t1_0"],
+        "findings": [{"text": "The first search failed", "refs": ["t1_0"]}]}, "change")
+    change["tool_calls"].append({**select(READ, {"key": "second"}, "sibling")["tool_calls"][0], "index": 1})
+    requests, _, state = run_sdk(tmp_path, cfg, [select(READ, {"key": "first"}), invalid, change, DONE], gateway)
+    assert calls == ["first", "second"]
+    first = work_view(requests[1])
+    assert first["diagnostic_refs"] == ["t1_0"] and not first["eligible_refs"]
+    assert work_view(requests[2])["reason"] == "repair"
+    final = work_view(requests[-1])
+    assert len(final["eligible_refs"]) == 1
+    finding, = final["findings"].values()
+    assert finding["status"] == "limited" and finding["diagnostics"] == ["t1_0"]
+    assert finding["refs"] == [] and state["result"]["references"] == {}
+    decision = final["objects"][final["decision_need"]["current_decision"]]
+    assert decision["diagnostics"] == ["t1_0"] and not decision["refs"]
+
+
+def test_direct_parallel_actions_are_one_decision_and_keep_their_exact_basis(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"label": "unit-" + arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "left"})
+    first["tool_calls"].append({**select(READ, {"key": "right"}, "two")["tool_calls"][0], "index": 1})
+    second = select("agent_work", {"findings": [{"text": "Different units", "refs": ["t1_0", "t1_1"]}],
+                                  "decision": "Which rule applies?", "inspect": [{"node": "t1_1", "pointer": "/data/label"}]}, "plan")
+    third = select("agent_work", {"decision": "Verify the site rule", "basis": ["f6_0"],
+                                   "changes": [{"id": "rule", "tool": READ, "kind": "read", "status": "planned",
+                                                "text": "Find applicable rule", "arguments": {"key": "rule"}}]}, "plan2")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, third, DONE], gateway)
+    assert sorted(calls) == ["left", "right", "rule"]
+    assert state["model_count"] == 4
+    assert set(work_view(requests[1])["decision_need"]["obtained"]) == {"t1_0", "t1_1"}
+    assert len(work_view(requests[2])["decision_need"]["expanded"]) == 1
+    final = work_view(requests[-1])
+    current = final["objects"][final["decision_need"]["current_decision"]]
+    assert current["refs"] == ["t1_0", "t1_1"] and current["text"] == "Verify the site rule"
+    assert state["nodes"]["rule"]["text"] == "Find applicable rule"
+    assert set(state["result"]["references"]) == {"t1_0", "t1_1"}
+
+
+def test_repeated_direct_read_adds_no_new_material_and_identifies_original(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"label": "shared"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    reads = [select(READ, {"key": "site"}, key) for key in ("a", "b")]
+    requests, _, _ = run_sdk(tmp_path, cfg, [*reads, DONE], gateway)
+    assert calls == ["site"]
+    view = work_view(requests[-1])
+    assert not view["decision_need"]["new"]
+    assert list(view["reuse"]["originals"].values()) == ["a"]

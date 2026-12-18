@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)第三组在 #760 的本机重建后超限。`feat/work-actions` 在 .worktrees/agent-turns 增加结论与依据、整组检查、受限分页和异步接续。实模加模拟源已验证。合入并重建 local-dev 后对照原题。未切换默认模式。
+- [业务对照](../reviews/2026-12-18-work-validation.md)第四组在 #761 上超限。标准轮也有范围误述。`feat/work-review` 在 .worktrees/agent-turns 区分新资料和旧资料，核对只读选择、诊断引用和未完操作。合入后重建 local-dev，再按原题核对范围。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

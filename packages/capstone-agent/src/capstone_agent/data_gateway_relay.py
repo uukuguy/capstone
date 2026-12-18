@@ -284,10 +284,9 @@ class DataGatewayAccess:
             # protocol can attest equivalence for a declarative plan.
             if 'preparation_ref' in args:
                 return None
-            for field in ('job_ref', 'preparation_ref'):
-                if field in args and (not isinstance(args[field], str) or data.get(field) != args[field]
-                                      or (field, args[field]) not in record.get('issued_operations', {})):
-                    return None
+            if 'job_ref' in args and (not isinstance(args['job_ref'], str) or data.get('job_ref') != args['job_ref']
+                                      or ('job_ref', args['job_ref']) not in record.get('issued_operations', {})):
+                return None
             waits = [action.get('not_before_seconds', 0), data.get('poll_after_seconds', 0)]
             if not all(type(v) in (float, int) and 0 <= v <= 120 and math.isfinite(v) for v in waits):
                 return None
@@ -297,6 +296,26 @@ class DataGatewayAccess:
             live = 'job_ref' in args
             repeatable = unique and (not live or bool(minimum))
             return BoundAction(deepcopy(args), wait_ms, fresh=live, repeatable=repeatable)
+
+    def work_continuation(self, task_id, name, ref, source, grant):
+        """Offer one issued same-operation continuation. Never choose among business options."""
+        data = source.get('data')
+        if (not isinstance(data, dict) or not grant or not grant.follow or not grant.validate_follow
+                or not (data.get('complete') is False or data.get('has_more') is True
+                        or data.get('state') in ('running', 'queued'))):
+            return None
+        candidates = []
+        for pointer in ('/data/next_action', '/data/next', '/provenance/next_actions/0',
+                        '/provenance/agent_guidance/next_actions/0'):
+            action = self._work_action(task_id, name, ref, pointer)
+            if action is None:
+                continue
+            if not action.repeatable or not grant.validate_follow(action.arguments):
+                return None
+            candidates.append((pointer, fingerprint(action.arguments)))
+        if len({digest for _, digest in candidates}) == 1:
+            return candidates[0][0]
+        return None
 
     def work_observation(self, task_id, call_id, name, result, grant):
         """Extract typed values from the verified source, never from a model preview."""
