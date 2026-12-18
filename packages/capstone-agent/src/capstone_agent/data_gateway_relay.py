@@ -1,6 +1,7 @@
 """Task catalog grants and host-issued gateway observation receipts."""
 from copy import deepcopy
 from collections import OrderedDict
+from dataclasses import replace
 from hashlib import sha256
 import asyncio
 import json
@@ -24,6 +25,61 @@ from capability_agent.runtime.execution_queue import ExecutionQueue
 # It bounds host transport only. Remote execution after cancellation is unknown.
 _DISPATCH_QUEUE = ExecutionQueue(capacity=int(os.environ.get('CAPSTONE_GATEWAY_DISPATCH_CAPACITY', '8')),
     provenance='host_transport')
+
+
+def _checked_request_contract(contract):
+    """Match the gateway's query guard protocol, independent of business tool names."""
+    scope = contract.get('progressive')
+    schema = contract.get('inputSchema')
+    if not isinstance(scope, dict) or not isinstance(schema, dict):
+        return None
+    owner = [scope.get(k) for k in ('provider_id', 'registration_id', 'toolset_id')]
+    props = schema.get('properties')
+    if (not all(isinstance(v, str) and v for v in owner) or not isinstance(props, dict)
+            or not isinstance(props.get('request'), dict) or not isinstance(schema.get('required'), list)
+            or 'request' not in schema['required']
+            or {'job_ref', 'preparation_ref', 'view_ref', 'parent_view_ref'}.intersection(props)):
+        return None
+    takes_guard = 'expected_query_ref' in props
+    if takes_guard:
+        guard = props['expected_query_ref']
+        if (not isinstance(guard, dict) or not (guard.get('type') == 'string'
+                or isinstance(guard.get('anyOf'), list)
+                and any(isinstance(t, dict) and t.get('type') == 'string' for t in guard['anyOf']))):
+            return None
+    # No other input, constraint, reference definition or default may differ.
+    common = {k: v for k, v in schema.items() if k not in ('title', 'properties', 'required')}
+    common['properties'] = {k: v for k, v in props.items() if k != 'expected_query_ref'}
+    common['required'] = [k for k in schema['required'] if k != 'expected_query_ref']
+    return fingerprint([owner, common]), takes_guard
+
+
+def _checked_request_arguments(source, arguments):
+    """Require a successful, bounded preflight for precisely the submitted request."""
+    if not isinstance(source, dict) or source.get('status') != 'ok' or source.get('gaps') or source.get('error'):
+        return None
+    data = source.get('data')
+    request = arguments.get('request')
+    if not isinstance(data, dict) or not isinstance(request, dict) or 'expected_query_ref' in arguments:
+        return None
+    if (data.get('execution_allowed') is not True or data.get('query_executed') is not False
+            or data.get('scan_risk') != 'bounded_or_indexed'
+            or any(data.get(k) for k in ('approval_required', 'requires_confirmation', 'requires_approval',
+                                         'next_actions', 'replan_required', 'cost_exceeded', 'truncated'))
+            or data.get('retry_same_request') is False
+            or not isinstance(data.get('source_revision'), str) or not data['source_revision'].strip()):
+        return None
+    if ('expected_source_revision' in arguments and arguments['expected_source_revision'] != data['source_revision']):
+        return None
+    guard = data.get('query_ref')
+    if not isinstance(guard, str) or not re.fullmatch(r'[a-f0-9]{64}', guard):
+        return None
+    # This protocol hashes canonical ASCII JSON, including nulls, order
+    # within lists, and exact field presence. Never guess omitted defaults.
+    original = json.dumps(request, ensure_ascii=True, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    if data.get('request_sha256') != sha256(original.encode('ascii')).hexdigest():
+        return None
+    return {**deepcopy(arguments), 'expected_query_ref': guard}
 
 
 def _summarize_response_schema(content: object) -> dict | None:
@@ -227,7 +283,42 @@ class DataGatewayAccess:
                     follow=lambda ref, pointer, name=name: self._work_action(task_id, name, ref, pointer),
                     validate_follow=lambda args, name=name: preflight(name, args, issued=True),
                     recheck=lambda ref, name=name: self._work_current(task_id, name, ref))
+            candidates, receivers = {}, {}
+            for name in grants:
+                contract = record.get('exact_tools', {}).get(name, catalog['tools'][name])
+                matched = _checked_request_contract(contract)
+                if matched:
+                    pair, takes_guard = matched
+                    (receivers if takes_guard else candidates).setdefault(pair, []).append(name)
+            for pair, names in receivers.items():
+                for target in names:
+                    sources = {src: lambda ref, src=src, dst=target: self._work_transfer(task_id, src, dst, ref)
+                               for src in candidates.get(pair, ())}
+                    if sources:
+                        grants[target] = replace(grants[target], transfers=sources)
             return grants
+
+    def _work_transfer(self, task_id, origin, target, ref):
+        """The model selected both actions. Recheck their contracts and the original under one lease."""
+        with self._lock:
+            if not self._work_current(task_id, origin, ref):
+                return None
+            record = self._tasks[task_id]
+            if target not in record['allowed_tools']:
+                return None
+            pairs = []
+            for key in (origin, target):
+                contract = record.get('exact_tools', {}).get(key, record['catalog']['tools'][key])
+                hints = contract.get('annotations') or {}
+                if (hints.get('readOnlyHint') is not True or hints.get('idempotentHint') is not True
+                        or hints.get('destructiveHint') is True):
+                    return None
+                pairs.append(_checked_request_contract(contract))
+            if not pairs[0] or pairs[0][1] or pairs[1] != (pairs[0][0], True):
+                return None
+            issued = record['issued'][ref]
+            raw = json.loads(issued['response']['result_json'])
+            return _checked_request_arguments(raw.get('structuredContent'), issued['arguments'])
 
     @staticmethod
     def _work_issued(task_id, record, ref):
@@ -360,13 +451,16 @@ class DataGatewayAccess:
         content = body.get('structuredContent') if isinstance(body, dict) else None
         source = content if isinstance(content, dict) else {}
         status = source.get('status')
+        data = source.get('data')
         if status in ('failed', 'error', 'cancelled', 'denied'):
             outcome = 'error'
         elif status == 'conflict':
             outcome = 'conflict'
         elif status == 'partial':
             outcome = 'partial'
-        elif source.get('gaps') or status == 'unavailable':
+        elif (source.get('gaps') or status == 'unavailable'
+              or isinstance(data, dict) and data.get('query_executed') is False
+              and data.get('execution_allowed') is False):
             outcome = 'gap'
         else:
             outcome = 'ok'

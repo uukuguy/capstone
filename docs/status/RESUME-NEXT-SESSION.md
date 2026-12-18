@@ -2,7 +2,7 @@
 
 > Updated 2026-12-18 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #763。改令后重核独立成果已合入 `b36c55889`。撤权、原件变化和迟到结果测试通过。 `feat/work-decisions` 位于 .worktrees/agent-turns。验证同轮判断、来源绑定和状态视图，复测真实网关。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #764。同轮交接判断与依据已合入 `12b445054`。缺少模型说明时也能恢复选择，正式网关试验单独记录。 `feat/work-bindings` 位于 .worktrees/agent-turns。核对来源、请求等价性、预算和中止条件。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

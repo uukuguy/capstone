@@ -1157,3 +1157,126 @@ def test_ordinary_read_does_not_promote_comments_or_quoted_tags(tmp_path):
     requests, _, state = run_sdk(tmp_path, config(), [read, DONE])
     assert list(state["nodes"]) == ["t1_0"]
     assert all(s not in json.dumps(work_view(requests[-1])) for s in ("secret comment", "hidden thought"))
+
+
+CHECK = "data_gateway_check_rows"
+FETCH = "data_gateway_fetch_rows"
+
+
+def checked_catalog(cfg, upstream, *, same_owner=True):
+    def descriptor(checking):
+        props: dict[str, dict] = {"request": {"type": "object"}, "expected_source_revision": {"type": "string"}}
+        if not checking:
+            props["expected_query_ref"] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        return {"description": "Preflight a request." if checking else "Retrieve the checked rows.",
+                "inputSchema": {"type": "object", "required": ["request"], "properties": props,
+                                "additionalProperties": False},
+                "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+                "progressive": {"provider_id": "sample" if same_owner or checking else "other",
+                                "registration_id": "reads", "toolset_id": "verified"}}
+
+    catalog = {"tools": {CHECK: descriptor(True), FETCH: descriptor(False)},
+               "tool_hashes": {CHECK: "b" * 64, FETCH: "c" * 64}, "revision": "a" * 64}
+    cfg["applicationPolicy"]["allowed_tools"] += [CHECK, FETCH]
+    cfg["dataGateway"] = {"catalog": catalog, "grant": "loopback-only", "taskId": REQUEST.task_id}
+    gateway = DataGatewayAccess(SimpleNamespace(call=upstream), catalog)
+    gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {CHECK, FETCH})
+    return gateway
+
+
+def checked_result(args):
+    from hashlib import sha256
+    original = json.dumps(args["request"], sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return {"status": "ok", "data": {"query_ref": "d" * 64, "request_sha256": sha256(original.encode()).hexdigest(),
+            "source_revision": "version-1", "scan_risk": "bounded_or_indexed",
+            "execution_allowed": True, "query_executed": False}}
+
+
+@pytest.mark.parametrize("execute", [True, False])
+def test_same_model_choice_can_preflight_and_read_an_unchanged_request(tmp_path, execute):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append((name, arguments))
+        if name == CHECK:
+            return {"structuredContent": checked_result(arguments)}
+        return {"structuredContent": {"status": "ok", "data": {"count": 4}}}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream)
+    arguments = {"request": {"table": "records", "fields": ["area", "code"], "value": "一区", "unused": None},
+                 "expected_source_revision": "version-1"}
+    plan = [{"id": "preview", "tool": CHECK, "arguments": arguments}]
+    if execute:
+        plan.append({"id": "rows", "tool": FETCH, "from_request": "preview"})
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
+    assert work_view(requests[0])["transfers"] == {FETCH: [CHECK]}
+    expected = [(CHECK, arguments)]
+    if execute:
+        expected.append((FETCH, {**arguments, "expected_query_ref": "d" * 64}))
+    assert calls == expected and state["model_count"] == 2
+    assert set(work_view(requests[1])["eligible_refs"]) == ({"preview", "rows"} if execute else {"preview"})
+
+
+@pytest.mark.parametrize("change", ["digest", "revision", "permission", "risk", "issued", "approval", "partial",
+                                    "revoked", "refresh", "changed", "owner", "reference", "contract"])
+def test_bound_gateway_request_never_uses_unverified_preflight(tmp_path, change):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(name)
+        source = checked_result(arguments)
+        altered = {"digest": {"request_sha256": "a" * 64}, "revision": {"source_revision": "another"},
+                   "permission": {"execution_allowed": False}, "risk": {"scan_risk": "unbounded"},
+                   "issued": {"query_executed": True}, "approval": {"approval_required": True},
+                   "reference": {"query_ref": 2}}
+        source["data"].update(altered.get(change, {}))
+        if change == "partial":
+            source["status"] = "partial"
+        return {"structuredContent": source}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream, same_owner=change != "owner")
+    task = REQUEST.task_id
+    grant = gateway.work_grants(task, {CHECK, FETCH})[FETCH]
+    if change == "owner":
+        assert not grant.transfers
+        return
+    args = {"request": {"table": "items"}, "expected_source_revision": "version-1"}
+    call = {"call_id": "check1", "name": CHECK, "arguments": args}
+    asyncio.run(gateway.call(task, call))
+    if change == "revoked":
+        gateway.revoke(task)
+    if change == "refresh":
+        asyncio.run(gateway.call(task, {**call, "call_id": "refresh",
+                                      "observation_policy": {"refresh_reason": "Verify revision"}}))
+    if change == "changed":
+        gateway._tasks[task]["issued"]["check1"]["arguments"]["request"]["table"] = "other"
+    if change == "contract":
+        gateway._tasks[task]["catalog"]["tools"][FETCH]["inputSchema"]["properties"]["extra"] = {"type": "string"}
+    assert grant.transfers[CHECK]("check1") is None and set(calls) == {CHECK}
+
+
+@pytest.mark.parametrize("dependent", [True, False])
+def test_preflight_denied_is_a_limit_even_if_the_transport_succeeded(tmp_path, dependent):
+    called = []
+
+    async def upstream(name, arguments, catalog):
+        called.append(name)
+        result = checked_result(arguments)
+        result["data"].update(execution_allowed=False, approval_required=True)
+        return {"structuredContent": result}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream)
+    args = {"request": {"table": "areas"}}
+    first = (select("agent_work", {"changes": [{"id": "review", "tool": CHECK, "arguments": args},
+                                             {"id": "guarded", "tool": FETCH, "from_request": "review"}]})
+             if dependent else select(CHECK, args))
+    requests, _, state = run_sdk(tmp_path, cfg, [first, DONE], gateway)
+    key = "review" if dependent else "t1_0"
+    view = work_view(requests[1])
+    assert called == [CHECK] and state["result"]["outcome"] == "limited"
+    assert key in view["decision_need"]["coverage_limits"] and view["index"][key]["status"] == "gap"
+    if dependent:
+        assert view["limits"]["guarded"]["status"] == "blocked"

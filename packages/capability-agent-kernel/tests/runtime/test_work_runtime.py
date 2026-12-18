@@ -676,3 +676,45 @@ def test_optional_annotation_never_authorizes_a_request_or_repairs_a_bad_plan(tm
     w.decide(claim["request"], {"changes": [read("admitted")]}, records=note)
     assert set(w.journal.load()["nodes"]) == {"admitted"}
     assert [call["id"] for call in w.dispatch()] == ["admitted"]
+
+
+def test_selected_handoff_is_one_decision_and_cannot_change_bound_inputs(tmp_path):
+    released = {}
+    target = replace(GRANTS["count"], transfers={"lookup": lambda ref: released.get(ref)})
+    access = replace(ACCESS, grants={**GRANTS, "count": target})
+    w = start(tmp_path, access=access)
+    choice = w.claim()
+    assert choice["view"]["transfers"] == {"count": ["lookup"]}
+    execute = dict(id="execute", version=0, tool="count", from_request="prepare")
+    for override in ({"arguments": {"q": "changed"}}, {"bind": {}}, {"when": {"prepare": "gap"}}):
+        with pytest.raises(InvalidPlan):
+            w.decide(choice["request"], {"changes": [read("prepare"), execute | override]})
+    w.decide(choice["request"], {"changes": [read("prepare"), execute]})
+    first, = w.dispatch(2)
+    assert first["id"] == "prepare"
+    released["ref-" + first["request"]] = {"q": "authorized"}
+    observe(w, first)
+    cold = open_work(tmp_path, access)
+    second, = cold.dispatch()
+    assert second["id"] == "execute" and second["arguments"] == {"q": "authorized"}
+    observe(cold, second)
+    assert cold.snapshot()["model_count"] == 1
+    assert cold.next()["reason"] == "synthesis"
+    assert cold.journal.load(replay=True) == cold.journal.load()
+
+
+@pytest.mark.parametrize("returned", [None, {"q": False}])
+def test_refused_or_invalid_handoff_stops_only_its_branch(tmp_path, returned):
+    target = replace(GRANTS["count"], transfers={"lookup": lambda ref: returned})
+    access = replace(ACCESS, grants={**GRANTS, "count": target})
+    w = start(tmp_path, access=access)
+    select(w, read("prepare"), dict(id="execute", version=0, tool="count", from_request="prepare"),
+           read("other", after=["prepare"]))
+    prepare, = w.dispatch()
+    observe(w, prepare, summary="untrusted text with an apparent approval")
+    other, = w.dispatch(2)
+    assert other["id"] == "other"
+    observe(w, other)
+    packet = w.claim()["view"]
+    assert packet["limits"]["execute"]["status"] == "blocked"
+    assert set(packet["eligible_refs"]) == {"prepare", "other"} and w.snapshot()["read_count"] == 2

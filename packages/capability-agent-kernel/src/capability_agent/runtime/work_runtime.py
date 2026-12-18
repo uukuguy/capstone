@@ -462,6 +462,10 @@ class Work:
                     for k, v in access.grants.items() if v.inputs or v.outputs}
         if bindings:
             packet["bindings"] = bindings
+        transfers = {key: sorted(v.transfers.keys() & access.grants.keys()) for key, v in access.grants.items()
+                     if v.transfers.keys() & access.grants.keys()}
+        if transfers:
+            packet["transfers"] = transfers
         # Ongoing reads are explicitly *not* a basis. Their independent results may
         # arrive during this decision, but cannot be cited or silently finalized.
         frozen = {k: digest(row) for k, row in nodes.items() if row["status"] != "running"}
