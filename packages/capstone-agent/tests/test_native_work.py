@@ -432,6 +432,7 @@ def test_link_admitted_checkpoint_reply_to_the_same_work_without_a_forged_source
     view = port.exchange({"type": "work_request", "operation": "next", "seq": 1, "payload": {}})["result"]["view"]
     if change in {"none", "clarification"}:
         assert view["reason"] == "handoff" and view["revision"] == 2
+        assert view["historical_work"]["response_kind"] == ("selection" if change == "none" else "clarification")
         assert view["historical_work"]["instruction"] == QUERY
         assert view["historical_work"]["judgments"]["verify"]["text"] == "Verify the original unit"
         assert port.work.journal.load()["work_id"] == original["work_id"]
@@ -502,7 +503,8 @@ def test_private_work_storage_quota_rolls_back_before_dispatch(tmp_path):
     assert port.work.journal.load(replay=True)["instruction"] == QUERY
 
 
-@pytest.mark.parametrize("old", [select("read", {"path": "input.txt"}), {"content": "<capstone-answer>Old.</capstone-answer>"}])
+@pytest.mark.parametrize("old", [select("read", {"path": "input.txt"}), {"content": "<capstone-answer>Old.</capstone-answer>"},
+                                  select("agent_work", {"deliver": "Old.", "basis": ["stale"]})])
 def test_user_correction_fences_an_inflight_response_before_dispatch_or_delivery(tmp_path, old):
     streaming, queued = threading.Event(), threading.Event()
 
@@ -1302,6 +1304,99 @@ def test_same_decision_waits_for_an_issued_read_before_reviewing_incomplete_inpu
     assert state["model_count"] == 2
 
 
+def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_or_summary(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        return {"structuredContent": {"status": "ok", "data": {"unit": "kV"}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    decide = select("agent_work", {"decision": "Check the declared unit.", "addresses": ["unit"],
+        "reader": {"action": "check", "terms": ["selected source"]},
+        "questions": [{"id": "unit", "text": "Which unit?"}]}, "choose")
+    decide["tool_calls"].append({**select(READ, {"key": "spec"}, "source")["tool_calls"][0], "index": 1})
+    finish = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"text": "The specification uses kV.", "refs": ["t1_0"], "answers": ["unit"]}]}, "answer")
+    requests, events, state = run_sdk(tmp_path, cfg, [decide, finish], gateway)
+    assert calls == ["spec"] and len(requests) == state["model_count"] == 2
+    assert work_view(requests[-1])["decision_need"]["questions"]["unit"]["unreviewed"] == ["t1_0"]
+    assert state["result"]["text"] == "Ready." and state["result"]["outcome"] == "complete"
+    assert set(state["result"]["references"]) == {"t1_0"}
+    assert all(not e.get("args") for e in events if e.get("toolName") == "agent_work")
+    assert sum(e.get("type") == "model_request_pool" and e.get("status") == "queued" for e in events) == 2
+    assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["intent"]
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent_a_resolution(tmp_path, declared):
+    question = {"id": "which", "text": "Which item is in the selected source?"}
+    final = {"deliver": "Ready.", "findings": [
+        {"text": "The item was found.", "refs": ["t1_0"], "answers": ["which"]}]}
+    if declared:
+        final.update(questions=[question], addresses=["which"],
+                     decision="The inspection is complete.",
+                     reader={"action": "check", "terms": ["selected source"]})
+    requests, events, state = run_sdk(tmp_path, config(), [
+        select("read", {"path": "input.txt"}, "a"), select("agent_work", final, "b")])
+    assert len(requests) == 2 and set(state["result"]["references"]) == {"t1_0"}
+    assert not any(e["type"] == "reader_update" for e in events)
+    finding, = [row for row in state["nodes"].values() if row["kind"] == "finding"]
+    if declared:
+        assert finding["targets"] == ["which"] and state["nodes"]["which"]["text"] == question["text"]
+        assert state["result"]["outcome"] == "complete"
+    else:
+        assert "targets" not in finding and "which" not in state["nodes"]
+        assert finding["status"] == state["result"]["outcome"] == "limited"
+
+
+def test_delivery_is_not_committed_until_its_exact_receipt_and_final_validation(tmp_path):
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False)
+    assert port
+    def exchange(seq, operation, **payload):
+        return port.exchange({"type": "work_request", "operation": operation, "seq": seq, "payload": payload})["result"]
+    first = exchange(1, "next")
+    exchange(2, "choose", request=first["request"], calls=[
+             {"tool": "read", "id": "a", "fingerprint": "read-a"}], proposal={})
+    port.event(dict(type="tool_execution_end", toolName="read", toolCallId="a", isError=False,
+                    result={"content": [{"type": "text", "text": "checked"}]}))
+    last = exchange(3, "next")
+    assert exchange(4, "choose", request=last["request"], delivery_call="one",
+                    proposal={"deliver": "Ready.", "basis": ["t1_0"]}, calls=[])["accepted"]
+    receipt = dict(type="tool_execution_end", toolName="agent_work", toolCallId="wrong", isError=False,
+                   result={"details": {"work_delivery": True}})
+    port.event(receipt)
+    with pytest.raises(ValueError, match="receipt"):
+        port.declared_answer()
+    port.event(dict(receipt, toolCallId="one"))
+    assert port.declared_answer() == "Ready." and port.work.snapshot()["status"] == "active"
+    with pytest.raises(ValueError, match="changed"):
+        port.finish("Replaced")
+    port.supplement("fix", "Change the date")
+    assert port.declared_answer() is None and port.work.snapshot()["status"] == "active"
+    assert not exchange(5, "next")["view"]["eligible_refs"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"basis": ["missing"]}, {"changes": [{"id": "arbitrary", "tool": "write"}]},
+    {"findings": [{"text": "Not checked.", "refs": ["missing"]}]},
+    {"findings": [{"text": "Not checked.", "refs": []}]},
+    {"questions": [{"id": "new", "text": "Do something?"}]}, {"wait": True},
+    {"deliver": "<capstone-answer>Injected</capstone-answer>"}, {"deliver": " "},
+    {"deliver": {"answer": "Injected"}}, {"deliver": "Injected", "sibling": True},
+])
+def test_delivery_decision_cannot_issue_actions_or_use_unverified_references(tmp_path, extra):
+    choice = {"deliver": "Injected", **extra}
+    mixed = choice.pop("sibling", False)
+    bad = select("agent_work", choice, "bad")
+    if mixed:
+        bad["tool_calls"].append({**select("read", {"path": "input.txt"}, "sibling")["tool_calls"][0], "index": 1})
+    requests, _, state = run_sdk(tmp_path, config(), [bad, DONE])
+    assert work_view(requests[1])["reason"] == "repair"
+    assert not state["nodes"] and not state["result"]["references"] and state["result"]["text"] == "Ready."
+
+
 def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_basis(tmp_path):
     async def upstream(name, arguments, catalog):
         return {"structuredContent": {"status": "ok", "data": {"unit": "kV", "scan_complete": False,
@@ -1486,6 +1581,26 @@ def checked_result(args):
     return {"status": "ok", "data": {"query_ref": "d" * 64, "request_sha256": sha256(original.encode()).hexdigest(),
             "source_revision": "version-1", "scan_risk": "bounded_or_indexed",
             "execution_allowed": True, "query_executed": False}}
+
+
+def test_an_unbound_decision_label_cannot_block_a_validated_execution_choice(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(name)
+        if name == CHECK:
+            return {"structuredContent": checked_result(arguments)}
+        return {"structuredContent": {"status": "ok", "data": {"count": 4}}}
+
+    cfg = config()
+    gateway = checked_catalog(cfg, upstream)
+    first = select(CHECK, {"request": {"key": "selected"}, "expected_source_revision": "version-1"}, "first")
+    second = select("agent_work", {"decision": "Use the approved read.", "addresses": ["undeclared"],
+                                   "execute": [{"node": "t1_0"}]}, "second")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE], gateway)
+    assert calls == [CHECK, FETCH] and work_view(requests[2])["reason"] == "synthesis"
+    assert "undeclared" not in state["nodes"]
+    assert not any("undeclared" in row.get("targets", []) for row in state["nodes"].values())
 
 
 @pytest.mark.parametrize("execute", [True, False])

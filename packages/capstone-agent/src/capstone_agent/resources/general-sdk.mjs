@@ -30,8 +30,8 @@ import {createDiagnosisTools,diagnosisTools,diagnosisDigest,configureDiagnosisCo
 
 const nativeShellGuidance='Native bash uses pipefail: an upstream pipeline failure is a tool failure, including SIGPIPE from expected truncation. Handle expected truncation or recovery explicitly with shell control flow. Errexit is not enabled.';
 const nativeBatchGuidance='Prefer the admitted tool contract\'s batch filters, array parameters (such as multiple targets, metrics, queries, or candidate sources), and server-side aggregation before expanding requests per object or time window. Select the smallest discovery that unlocks the next requested result. Reuse established source identities, definitions, units and coverage observations; save selected bindings and datasets for dependent work. Programming makes calls cheaper to organize, but does not justify a broader investigation. Use multiple tool calls in one model response (or agent_tools_execute calls=[...] when admitted) when their arguments are already known and the operations are independent, rather than serially preparing and fetching one item at a time. The runtime collects the batch results before the next model turn. Batch independent reads of known paths, independent checks and writes to different files. Do not batch a read with a calculation that needs its unseen contents, a file write with its dependent execution, competing edits, or control operations that require references returned by another operation. Do not add tools merely to fill a batch. Treat repeated timeouts as a resource or query-shape problem: retain successful results and missing coverage, then narrow the necessary operation or deliver limited findings instead of expanding the same failing scan. ';
-const workAnswerGuidance='Place the entire public answer inside <capstone-answer>...</capstone-answer>. '+
-  'For newly established findings you may put one <capstone-work> line with findings only immediately before it. Never call a tool just to record the answer. ';
+const workAnswerGuidance='Answer directly inside <capstone-answer>...</capstone-answer> or use agent_work deliver with current findings or basis. '+
+  'Choose one. Do not add text to tool calls. ';
 const executionGuidance=work=>'Within this native task, organize an action around a useful execution intent, not an individual file operation. '+
   (work?workAnswerGuidance:
   'Begin the text of every response with one concise single-line // comment, in the user\'s language, stating the immediate action this response will perform. Put this before tool calls or the answer body. Use a concrete action, not private reasoning or a claim of success. Keep it under 60 characters where possible. Include it in this response; never add a separate model request or tool call for the comment. '+
@@ -828,6 +828,12 @@ export function normalizeTransientProviderStream(stream, signal) {
 
 function workEvent(event){
   const frame=rpcEvent(event);
+  // The decision and any draft delivery travel over the private work port.
+  // Execution progress only needs the identity of this call.
+  if(event.type==='tool_execution_start'&&event.toolName===workToolName)return {...frame,args:{}};
+  if(event.type==='message_update'&&event.assistantMessageEvent?.type==='toolcall_delta'){
+    return {type:event.type,assistantMessageEvent:{type:'toolcall_delta'}};
+  }
   if(event.type!=='tool_execution_end'||!savedToolObservation(event.result))return frame;
   // The original is required by the source verifier. Its task-bound preview
   // and navigation hints are private decision inputs with no evidence status.
