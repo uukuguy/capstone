@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #773。把正式交付和判断放在一次决策中已合入 `b36fcc1c3`。选择和依据按成功回执绑定，改令优先。真实模型在合成来源上一次决策读取四页。 `feat/work-resume-grants` 位于 .worktrees/agent-turns。从新会话接手昨晚版本，检验身份、原件和实际交付，完成原题与陌生题同版比较。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #774。`5f95e1068` 本机重建就绪，首次接续缺少应用模块。`fix/work-handoff-runtime` 在 .worktrees/agent-turns，先核验原始交接输入和独立执行器，再推进业务路径选择。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
