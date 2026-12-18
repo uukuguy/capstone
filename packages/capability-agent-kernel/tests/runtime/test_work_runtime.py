@@ -455,6 +455,109 @@ def test_large_successes_expand_on_demand_without_hiding_refutations(tmp_path):
     assert focused["view"]["observations"]["second"]["summary"] == "second" * 2200
 
 
+def test_explicit_inspections_survive_competing_receipts_without_increasing_the_window(tmp_path):
+    w = start(tmp_path)
+    select(w, read("directory"), read("other"))
+    for call in w.dispatch(2):
+        observe(w, call, "partial", "p" * (8434 if call["id"] == "directory" else 14287))
+    select(w, read("choices"), read("types"), read("background"))
+    calls = {c["id"]: c for c in w.dispatch(3)}
+    for key, size in (("choices", 12386), ("types", 11384), ("background", 6100)):
+        outline = {"relation": "inspection"} if key != "background" else {}
+        w.observe(calls[key]["request"], status="ok", summary=key.ljust(size), ref=key, outline=outline)
+    first = w.claim()
+    shown = first["view"]["observations"]
+    assert all("summary" in shown[k] for k in ("choices", "types", "directory", "other"))
+    assert sum(len(r.get("summary", "")) for r in shown.values()) <= 48000
+    assert shown["background"]["expand_with_focus"] == "background"
+    assert first["view"]["decision_need"]["deferred"] == ["background"]
+    assert set(w.journal.load()["claim"]["presented"]) == {"directory", "other", "choices", "types"}
+    w.fail_model(first["request"], "confirmed_not_sent")
+    again = open_work(tmp_path).claim()
+    assert again["view"]["decision_need"]["deferred"] == ["background"]
+    w.decide(again["request"], {"changes": [read("new")]})
+    observe(w, w.dispatch()[0])
+    fresh = open_work(tmp_path)
+    review = fresh.claim()["view"]
+    assert set(review["decision_need"]["last_selection"]["seen"]) == {"choices", "types"}
+    assert review["observations"]["background"]["summary"].startswith("background")
+    assert "deferred" not in review["decision_need"]
+    assert fresh.journal.load(replay=True) == fresh.journal.load()
+
+
+def test_repeated_inspection_prioritizes_the_saved_result_without_duplicate_dispatch(tmp_path):
+    w = start(tmp_path)
+    select(w, read("source"), read("limit"))
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    observe(w, calls["source"])
+    observe(w, calls["limit"], "conflict", "c" * 24000)
+    select(w, read("window", depends=["source"]))
+    lookup, = w.dispatch()
+    w.observe(lookup["request"], status="ok", summary="r" * 16000, ref="saved",
+              region=dict(source="source", ref="ref-" + calls["source"]["request"], digest="page"),
+              outline={"relation": "inspection"})
+    select(w, read("copy", arguments={"q": "window"}, depends=["source"]), read("other"))
+    other, = w.dispatch(2)
+    assert other["id"] == "other"
+    observe(w, other, summary="x" * 16000)
+    packet = open_work(tmp_path).claim()["view"]
+    assert packet["observations"]["window"]["summary"] == "r" * 16000
+    assert "copy" not in packet["observations"]
+    assert packet["decision_need"]["deferred"] == ["other"]
+    assert packet["decision_need"]["counterevidence"] == ["limit"]
+    assert packet["decision_need"]["seen_before"] == {"copy": "window"}
+
+
+@pytest.mark.parametrize("case", ["independent", "linked", "source_gap", "missing_field", "source_limit"])
+def test_only_an_old_unlinked_local_size_limit_can_fold_and_focus_restores_it(tmp_path, case):
+    w = start(tmp_path)
+    select(w, read("root"))
+    source, = w.dispatch()
+    observe(w, source, status="gap" if case == "source_gap" else "ok")
+    select(w, read("page"))
+    page, = w.dispatch()
+    boundary = dict(complete=False, budget_trimmed=True, offset=0, returned=2, total=4, next_offset=2)
+    region = dict(source="root", ref="ref-" + source["request"], digest="range")
+    outline: dict = dict(relation="inspection")
+    if case != "missing_field":
+        outline["inspection_window"] = boundary
+    w.observe(page["request"], status="partial", summary="i" * 19000, ref="local-page", outline=outline,
+              region=None if case == "source_limit" else region)
+    next_step = read("next", when={"page": "partial"}) if case == "linked" else read("next")
+    inspected = select(w, next_step)
+    assert "summary" in inspected["view"]["observations"]["page"]
+    observe(w, w.dispatch()[0], summary="n" * 30000)
+    packet = w.claim()
+    view = packet["view"]
+    assert "page" in view["decision_need"]["counterevidence"]
+    assert "page" in view["decision_need"]["coverage_limits"]
+    if case == "independent":
+        assert view["observations"]["page"]["expand_with_focus"] == "page"
+        assert view["index"]["page"]["outline"]["inspection_window"] == boundary
+        assert view["observations"]["next"]["summary"] == "n" * 30000
+        w.decide(packet["request"], {"focus": ["page"]})
+        assert w.claim()["view"]["observations"]["page"]["summary"] == "i" * 19000
+    else:
+        assert view["observations"]["page"]["summary"] == "i" * 19000
+        assert view["decision_need"]["deferred"] == ["next"]
+
+
+def test_unshown_receipts_do_not_cross_corrections_or_count_as_seen(tmp_path):
+    w = start(tmp_path)
+    select(w, read("a"), read("b"))
+    for call in w.dispatch(2):
+        observe(w, call, summary=call["id"] * 30000)
+    view = w.claim()
+    hidden, = view["view"]["decision_need"]["deferred"]
+    w.decide(view["request"], {"changes": [read("fresh")]})
+    persisted = w.journal.load()
+    assert persisted["deferred"] == [hidden]
+    assert hidden not in persisted["selection"]["seen"]
+    w.instruct("second", "Change period", scope={"day": "D2"}, expected=1)
+    review = open_work(tmp_path).claim()["view"]
+    assert hidden not in review["observations"] and "deferred" not in review["decision_need"]
+
+
 def test_independent_interpreter_can_resume_saved_work_after_day_change(tmp_path, monkeypatch):
     # Use a synthetic clock jump, not a time-dependent sleep.
     monkeypatch.setattr("capability_agent.runtime.work_journal.time_ns", lambda: 1_700_000_000_000_000_000)

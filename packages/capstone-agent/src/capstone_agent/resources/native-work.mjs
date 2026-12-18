@@ -255,6 +255,9 @@ function decisionBrief(view){
       'Never call it alone to make a plan. For a simple task proceed directly.';
   }
   const review=need.review?'Assess the affected questions in decision_need.review. ': 'Assess the latest results against the request. ';
+  if(need.deferred?.length)return review+'The results in decision_need.deferred have an index entry only. '+
+    'Use agent_work focus with their node ids if needed. Do not repeat the read or infer absence from a missing body. '+
+    'If other evidence suffices, report what it supports and any remaining limits.';
   return review+'If ready, call agent_work with deliver and findings or basis now, including limitations. '+
     (need.questions?'Use the exact question ids. ':'Omit answers when no question ids exist. ')+
     'Otherwise choose only work that can change the answer. Keep findings in that same decision.';

@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #776。把授权能力用途与适用条件纳入决策视图已合入 `5b9b65897`。模型根据发布目录自行选路。权限、原件和证据资格保持独立。 `feat/work-issued-jobs` 位于 .worktrees/agent-turns。核对异名轮询、显式预览、来源边界和错配拒绝，对照实模业务选择。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #777。按选择接续同源异名状态查询已合入 `3ebcf5354`。宿主核验已签发状态、终态和最新请求，严格解析一次交付。真实模型和合成来源验证等待与预览，G12 业务对照未通过。 `fix/work-review-delivery` 位于 .worktrees/agent-turns。按同一预算重放原题，覆盖并发、折叠、反证、重复读取和更正隔离。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
