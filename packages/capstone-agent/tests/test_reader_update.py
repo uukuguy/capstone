@@ -54,6 +54,31 @@ def test_restored_revision_replay_and_steering_need_the_admitted_instruction():
     assert not view.project(applied)
 
 
+@pytest.mark.parametrize("source, fragment", [(QUERY, "首份读取结果"), ("Check the source", "first read result")])
+def test_quiet_task_reports_first_success_before_the_next_batch(source, fragment):
+    notes = ReaderUpdates("task", "attempt", source, 3)
+    view = ReaderProjection("thread", "attempt", "task", source)
+    for n in range(16):
+        for status in ["partial", "error", "ok", "ok"]:
+            notes.observed(str(n), status, lambda: {"seq": n + 1})
+    first, eight, sixteen = [e["reader_update"] for e in notes.drain()]
+    assert [first["count"], eight["count"], sixteen["count"]] == [1, 8, 16]
+    assert first["through"] == 1
+    progress = view.project(first)
+    assert progress and fragment in progress["text"] and progress["author"] == "host"
+    assert not view.project(first) and view.project(eight) and view.project(sixteen)
+
+
+def test_intent_or_correction_already_gives_the_reader_an_initial_update():
+    notes = ReaderUpdates("task", "attempt", QUERY, 1)
+    assert select(notes)
+    notes.observed("new", "ok", lambda: {"seq": 2})
+    assert not notes.drain()
+    notes.applied("update", "只看二月。", {"revision": 2, "seq": 3})
+    notes.observed("new", "ok", lambda: {"seq": 4})
+    assert [e["reader_update"]["kind"] for e in notes.drain()] == ["applied"]
+
+
 def test_progress_counts_only_new_successes_and_coalesces_limits():
     notes = ReaderUpdates("task", "attempt", QUERY, 1)
     view = ReaderProjection("thread", "attempt", "task", QUERY)

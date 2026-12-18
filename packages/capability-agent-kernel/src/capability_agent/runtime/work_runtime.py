@@ -7,7 +7,7 @@ A claim gives permission for one invocation only after the journal commit.
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 from uuid import uuid4
 
 from .work_graph import (
@@ -152,6 +152,45 @@ def _outstanding(nodes, questions):
     return [k for k, row in nodes.items() if row["kind"] in {"goal", "question", "commitment"}
             and row["status"] in {"open", "suspended", "limited"}
             and questions.get(k, {}).get("status") != "answered"]
+
+
+class HandoffView(TypedDict):
+    judgments: dict[str, dict[str, Any]]
+    other_judgments: int
+    other_unresolved: int
+
+
+def handoff_view(nodes) -> HandoffView:
+    """Project active business judgments only. History confers no execution or citation rights."""
+    coverage = _questions(nodes)
+    unresolved = set(_outstanding(nodes, coverage))
+    priority = {}
+    for key, row in nodes.items():
+        kind, status = row["kind"], row["status"]
+        if kind in {"read", "external"} or status in RETIRED - {"refuted"}:
+            continue
+        if kind == "constraint" or key in unresolved:
+            rank = 0
+        elif status in {"refuted", "limited"}:
+            rank = 1
+        elif kind in {"finding", "decision"}:
+            rank = 2
+        else:
+            rank = 3
+        priority[key] = (rank, -row.get("recorded_at", 0), key)
+    keep = sorted(priority, key=priority.__getitem__)[:16]
+    judgments = {}
+    for key in keep:
+        row = nodes[key]
+        entry = {k: row[k] for k in ("kind", "version", "text", "status", "author")}
+        if key in coverage:
+            entry["coverage"] = coverage[key]["status"]
+        targets = [k for k in row.get("targets", ()) if k in keep]
+        if targets:
+            entry["targets"] = targets
+        judgments[key] = entry
+    return HandoffView(judgments=judgments, other_judgments=len(priority) - len(keep),
+                       other_unresolved=len(unresolved.difference(keep)))
 
 
 def delivery_limits(nodes):
@@ -509,6 +548,15 @@ class Work:
         if (old["binding"] != access.binding() or old["revision"] != prior["revision"]
                 or old["work_id"] != state["work_id"]):
             return {}
+        # A reissued read may already have an admitted receipt in this revision.
+        # Match its host identity, never the text or argument resemblance.
+        adopted = set()
+        for current in state["nodes"].values():
+            if (current["kind"] in {"read", "external"} and current["status"] == "ok"
+                    and current["revision"] == state["revision"]):
+                origin = current["receipt"].get("outline", {}).get("reused_from")
+                if isinstance(origin, str) and origin:
+                    adopted.add((current["tool"], origin))
         candidates = {}
         for key, row in old["nodes"].items():
             if (row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
@@ -517,6 +565,10 @@ class Work:
                     or state["nodes"][key]["status"] != "invalidated" or row["revision"] != prior["revision"]
                     or state["nodes"][key]["version"] != row["version"] + 1
                     or state["nodes"][key]["revision"] != row["revision"] or _prior_query(row) is None):
+                continue
+            receipt = row["receipt"]
+            origin = receipt.get("outline", {}).get("reused_from") or receipt["ref"]
+            if isinstance(origin, str) and (row["tool"], origin) in adopted:
                 continue
             grant = access.grants.get(row["tool"])
             if (grant and grant.reusable and grant.recheck and grant.scope is None
@@ -540,9 +592,9 @@ class Work:
             # adoption is its own revision and never revives a descendant.
             renewed: dict[str, Any] = dict(row, scope=state["scope"], version=nodes[key]["version"] + 1,
                                            revision=state["revision"], rechecked=state["correction"],
-                                           recorded_at=state["seq"] + 1, author="host")
+                                           recorded_at=state["seq"] + 1, author="host", targets=[])
             if row["kind"] == "read":
-                renewed.update(targets=[], after=[], fingerprint=_signature(renewed, row["arguments"], access))
+                renewed.update(after=[], fingerprint=_signature(renewed, row["arguments"], access))
             nodes[key] = renewed
         return nodes
 

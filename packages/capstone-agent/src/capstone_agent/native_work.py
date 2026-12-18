@@ -13,7 +13,7 @@ from typing import Any
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import WorkJournal
-from capability_agent.runtime.work_runtime import Access, Work, delivery_limits
+from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, handoff_view
 
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .data_gateway_relay import work_query_label
@@ -269,6 +269,30 @@ def _continues_question(state, record, native, source, response, thread):
         {"alignment_checkpoint_id": reply["checkpoint_id"], "answer": result["text"]})
 
 
+def _frozen_source(native, source, thread):
+    """Match the application's immutable handoff to its admitted source pages."""
+    from .task_handoff import MISSION_FIELDS, SELECTION_FIELDS, parse_task_handoff
+
+    pages = native.get("selected_task_records")
+    if (not thread or thread == source["thread_id"] or native.get("work_mode") != "aligned"
+            or native.get("selected_task_source") != source or not isinstance(pages, list) or not pages):
+        return False
+    for index, page in enumerate(pages):
+        if (not isinstance(page, dict) or page.get("schema") != "capstone-selected-task-records/1"
+                or page.get("historical_only") is not True or page.get("thread_id") != source["thread_id"]
+                or page.get("attempt_id") != source["attempt_id"] or (index and "task_handoff" in page)):
+            return False
+    frozen = pages[0].get("task_handoff")
+    if not isinstance(frozen, dict) or not isinstance(frozen.get("state"), dict):
+        return False
+    # Public work versions and journal revisions have different owners.
+    # The selected attempt binds them. Neither revision substitutes for the other.
+    selection = parse_task_handoff({k: v for k, v in frozen.items() if k in SELECTION_FIELDS | MISSION_FIELDS})
+    return (selection["thread_id"] == source["thread_id"] and selection["revision_ref"] == source["attempt_id"]
+            and frozen["state"].get("revision_ref") == source["attempt_id"]
+            and type(frozen.get("through_event_seq")) is int and frozen["through_event_seq"] >= 0)
+
+
 def _selected_work(storage, request, config, source_revision):
     """Reopen only the historical version authorized by this instruction.
 
@@ -279,8 +303,10 @@ def _selected_work(storage, request, config, source_revision):
     source = context.get("selected_task_source") or {}
     alignment = config["alignment"].get("response") or {}
     workspace = request.managed_workspace
+    if not isinstance(source, dict):
+        return None
     previous = source.get("attempt_id")
-    if (not storage or not workspace or not previous or previous == request.parent_attempt_id
+    if (not storage or not workspace or not isinstance(previous, str) or not previous or previous == request.parent_attempt_id
             or not source.get("thread_id") or not (context.get("task_handoff_selected") is True or alignment)):
         return None
     task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
@@ -290,6 +316,9 @@ def _selected_work(storage, request, config, source_revision):
     if not isinstance(native, dict) or not isinstance(policy, dict):
         return None
     try:
+        thread = (context.get("business_context") or {}).get("workspace_id")
+        if not alignment and not _frozen_source(native, source, thread):
+            return None
         with storage.lock:
             record = storage.load(task)
             if not record or record.get("expired") or not record.get("result"):
@@ -310,16 +339,10 @@ def _selected_work(storage, request, config, source_revision):
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
                 or state["binding"]["session"] != source["thread_id"] or state["binding"]["source"] != source_revision):
             return None
-        if alignment and not _continues_question(state, record, native, source, alignment,
-                (context.get("business_context") or {}).get("workspace_id")):
+        if alignment and not _continues_question(state, record, native, source, alignment, thread):
             return None
-        items = [(key, row) for key, row in state["nodes"].items()
-                 if row["kind"] not in {"read", "external"} and row["status"] != "invalidated"]
-        items.sort(key=lambda item: item[1]["status"] not in {"limited", "open", "refuted", "suspended"})
-        judgments = {key: {k: row[k] for k in ("kind", "version", "text", "status", "author")}
-                     for key, row in items[:16]}
-        historical = {"historical_only": True, "source_attempt": previous, "judgments": judgments,
-                      "other_judgments": len(items) - len(judgments), "prior_stage": state["status"],
+        historical = {"historical_only": True, "source_attempt": previous,
+                      **handoff_view(state["nodes"]), "prior_stage": state["status"],
                       "unconfirmed_requests": len(state["unresolved"]) + int(bool(state["claim"])),
                       "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
                                 "Check unconfirmed requests with the original owner before repeating work."}

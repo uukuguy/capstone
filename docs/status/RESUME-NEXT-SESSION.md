@@ -2,7 +2,7 @@
 
 > Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #772。交付问题、关联原件与同轮判断已合入 `f9c3b88c9`。问题按新材料重新打开，最终回答可同轮补记依据。前版真实改令与跨会话通过，日期确认后仍超预算。 `feat/work-decisions` 位于 .worktrees/agent-turns。核对模型是否实际使用状态，检查更正、跨会话和确认后的收尾，继续同版对照。
+- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #773。把正式交付和判断放在一次决策中已合入 `b36fcc1c3`。选择和依据按成功回执绑定，改令优先。真实模型在合成来源上一次决策读取四页。 `feat/work-resume-grants` 位于 .worktrees/agent-turns。从新会话接手昨晚版本，检验身份、原件和实际交付，完成原题与陌生题同版比较。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 

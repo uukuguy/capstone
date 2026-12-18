@@ -960,3 +960,67 @@ def test_execution_choices_respect_read_budget(tmp_path):
     select(w, read("preview"))
     observe(w, w.dispatch()[0])
     assert "can_execute" not in w.claim()["view"]["decision_need"]
+
+
+def test_handoff_selects_live_questions_and_counterevidence_before_old_completed_work():
+    from capability_agent.runtime.work_runtime import handoff_view
+
+    def judgment(kind, status, seq, **detail):
+        return dict(kind=kind, version=1, text=f"{kind} {seq}", status=status, author="model", recorded_at=seq,
+                    refs=[], **detail)
+
+    nodes: dict[str, dict] = {
+        "source": dict(kind="external", status="ok", receipt={"ref": "private", "summary": "raw source"})}
+    for i in range(19):
+        nodes[f"q{i}"] = judgment("question", "open", 1)
+        nodes[f"f{i}"] = dict(judgment("finding", "supported", i + 2, targets=[f"q{i}"]), refs=["source"])
+    nodes.update({
+        "unanswered": judgment("question", "open", 25),
+        "disproved": judgment("hypothesis", "refuted", 6),
+        "restriction": judgment("constraint", "active", 5),
+        "use": judgment("decision", "selected", 26, targets=["unanswered"]),
+        "dropped": judgment("decision", "withdrawn", 27),
+        "inactive": judgment("finding", "invalidated", 30),
+        "incomplete": dict(kind="external", status="gap", targets=["q17"],
+                           receipt={"ref": "diagnostic"}, recorded_at=23, observed_at=24),
+    })
+    selected = handoff_view(nodes)
+    history = selected["judgments"]
+    assert len(history) == 16 and selected["other_judgments"] == 26
+    assert selected["other_unresolved"] == 0
+    assert history["unanswered"]["coverage"] == "open" and history["q17"]["coverage"] == "review"
+    assert history["use"]["targets"] == ["unanswered"]
+    assert {"restriction", "disproved", "f18", "f17"} <= history.keys()
+    assert history["f17"]["targets"] == ["q17"] and "targets" not in history["f18"]
+    assert not {"dropped", "inactive", "source", "incomplete", "q0"} & history.keys()
+    assert not any(x in str(selected) for x in ["private", "raw source", "diagnostic", "refs"])
+    full = handoff_view({**nodes, **{f"live{i}": judgment("question", "open", 32 + i) for i in range(20)}})
+    assert full["other_unresolved"] == 22 - len([v for v in full["judgments"].values()
+                                               if v["kind"] == "question"])
+
+
+@pytest.mark.parametrize("status, origin, gone", [
+    ("ok", "original", True), ("ok", "different", False), ("error", "original", False)])
+def test_fresh_receipt_can_retire_an_old_lead_only_by_its_verified_origin(tmp_path, status, origin, gone):
+    access = replace(ACCESS, grants={"lookup": replace(GRANTS["lookup"], scope=None, recheck=lambda _: True)})
+    w = open_work(tmp_path, access)
+    w.instruct("task", "Check these objects", scope={"day": "first"}, expected=0)
+    w.decide(w.claim()["request"], {"changes": [question("old"),
+             dict(id="choose", version=0, kind="decision", status="selected", targets=["old"], text="Read both")]},
+             external=[dict(id=k, request=k + "-req", tool="lookup", fingerprint=k) for k in ["site", "other"]])
+    for key in ["site", "other"]:
+        w.observe(key + "-req", status="ok", ref=key + "-req", summary="prior value",
+                  outline={"query_excerpt": key, "reused_from": "original" if key == "site" else "another"})
+    assert w.journal.load()["nodes"]["site"]["targets"] == ["old"]
+    w.instruct("update", "Change day", scope={"day": "next"}, expected=1)
+    claim = w.claim()
+    assert set(claim["view"]["prior_scope"]["candidates"]) == {"site", "other"}
+    w.decide(claim["request"], {}, external=[dict(id="current", request="new", tool="lookup", fingerprint="site")])
+    w.observe("new", status=status, ref="new", summary="current receipt",
+              outline={"query_excerpt": "site", "reused_from": origin})
+    cold = open_work(tmp_path, access)
+    review = cold.claim()
+    assert set(review["view"]["prior_scope"]["candidates"]) == ({"other"} if gone else {"site", "other"})
+    assert "prior value" not in str(review["view"])
+    cold.decide(review["request"], {"recheck": ["other"]})
+    assert cold.journal.load(replay=True)["nodes"]["other"]["targets"] == []
