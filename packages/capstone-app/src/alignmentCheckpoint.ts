@@ -1,3 +1,5 @@
+import type { EventEnvelope } from './threadProtocol'
+
 export type AlignmentDecisionOption = {
   id: string
   label: string
@@ -19,7 +21,7 @@ export type AlignmentAnchor = {
 }
 
 export type AlignmentCheckpointPayload = {
-  schema: 'capstone-alignment-checkpoint/1'
+  schema: 'capstone-alignment-checkpoint/1' | 'capstone-alignment-checkpoint/2'
   checkpoint_id: string
   source_attempt_id: string
   reason: 'ambiguity' | 'cost_scope' | 'gap_fallback'
@@ -84,10 +86,13 @@ export function validAlignmentResponse(value: unknown): value is AlignmentRespon
   if (!root) return false
   if (typeof root.checkpoint_id !== 'string' || !CHECKPOINT_ID.test(root.checkpoint_id)) return false
   if (!Array.isArray(root.decisions) || root.decisions.length > 3) return false
+  const seen = new Set<string>()
   for (const item of root.decisions) {
     const decision = exactObject(item, ['decision_id', 'title', 'option_ids', 'option_labels'])
     if (!decision) return false
     if (typeof decision.decision_id !== 'string' || !IDENTIFIER.test(decision.decision_id)) return false
+    if (seen.has(decision.decision_id)) return false
+    seen.add(decision.decision_id)
     if (!cleanText(decision.title, 1, 40)) return false
     if (!Array.isArray(decision.option_ids) || !Array.isArray(decision.option_labels)) return false
     if (decision.option_ids.length < 1 || decision.option_ids.length > 5) return false
@@ -97,6 +102,7 @@ export function validAlignmentResponse(value: unknown): value is AlignmentRespon
     if (decision.option_labels.some(label => !cleanText(label, 1, 40))) return false
   }
   if (root.note !== undefined && root.note !== null && !cleanText(root.note, 1, 300)) return false
+  if (!root.decisions.length && (!root.note || root.remember_card)) return false
   if (root.remember_card !== undefined && typeof root.remember_card !== 'boolean') return false
   return true
 }
@@ -108,7 +114,7 @@ function checkedCheckpointPayload(value: unknown): AlignmentCheckpointPayload | 
     ['confirmed_anchors', 'estimated_scope', 'remember_default'],
   )
   if (!root) return null
-  if (root.schema !== 'capstone-alignment-checkpoint/1') return null
+  if (root.schema !== 'capstone-alignment-checkpoint/1' && root.schema !== 'capstone-alignment-checkpoint/2') return null
   if (typeof root.checkpoint_id !== 'string' || !CHECKPOINT_ID.test(root.checkpoint_id)) return null
   const sourceAttemptId = cleanText(root.source_attempt_id, 1, 128)
   if (!sourceAttemptId) return null
@@ -161,10 +167,10 @@ function checkedCheckpointPayload(value: unknown): AlignmentCheckpointPayload | 
       if (!label || (opt.hint !== undefined && !hint)) return null
       options.push({ id: opt.id, label, ...(hint ? { hint } : {}) })
     }
-    if (!Array.isArray(dec.recommended) || dec.recommended.length < 1 || dec.recommended.length > 5) return null
+    if (!Array.isArray(dec.recommended) || (root.schema === 'capstone-alignment-checkpoint/1' && !dec.recommended.length) || dec.recommended.length > 5) return null
     if (new Set(dec.recommended).size !== dec.recommended.length) return null
     if (dec.recommended.some(id => typeof id !== 'string' || !optionIds.has(id))) return null
-    if (dec.multi_select !== true && dec.recommended.length !== 1) return null
+    if (dec.multi_select !== true && dec.recommended.length > 1) return null
     decisions.push({
       id: dec.id,
       title,
@@ -176,7 +182,7 @@ function checkedCheckpointPayload(value: unknown): AlignmentCheckpointPayload | 
 
   if (root.remember_default !== undefined && typeof root.remember_default !== 'boolean') return null
   return {
-    schema: 'capstone-alignment-checkpoint/1',
+    schema: root.schema,
     checkpoint_id: root.checkpoint_id,
     source_attempt_id: sourceAttemptId,
     reason: root.reason,
@@ -203,9 +209,63 @@ export function parseCheckpointFence(markdown: string): { before: string; payloa
   const payload = checkedCheckpointPayload(raw)
   if (!payload) return null
   const start = match.index + (markdown[match.index] === '\n' ? 1 : 0)
-  const before = markdown.slice(0, start).trimEnd()
+  let before = markdown.slice(0, start).trimEnd()
+  // Keep ordinary prose. Only remove the exact text fallback for this rendered card.
+  if (payload.schema === 'capstone-alignment-checkpoint/2') {
+    const lines = payload.decisions.map(decision => {
+      const labels = decision.recommended.map(id => decision.options.find(option => option.id === id)?.label)
+      return labels.length ? `- ${decision.title}（建议选「${labels.join('、')}」）` : `- ${decision.title}`
+    })
+    const fallback = `**需要确认方向**：${payload.summary}\n\n${lines.join('\n')}\n\n请明确选择，或在输入框补充要求。等待期间不会自动选择。`
+    if (before.endsWith(fallback)) before = before.slice(0, -fallback.length).trimEnd()
+  }
   const after = markdown.slice(match.index + match[0].length).trimStart()
   return { before, payload, after }
+}
+
+export function pendingCheckpoint(markdown: string, attemptId: unknown, events: readonly EventEnvelope[]) {
+  const card = parseCheckpointFence(markdown)?.payload
+  if (!card || card.schema !== 'capstone-alignment-checkpoint/2' || card.source_attempt_id !== attemptId) return
+  const terminal = events.find(event => event.visibility === 'public' && event.attemptId === attemptId &&
+    event.eventType === 'attempt_completed' && event.payload.alignment_checkpoint_id === card.checkpoint_id)
+  if (terminal && !alignmentChoices(events).has(attemptId+'-'+card.checkpoint_id)) return card
+}
+
+export function alignmentChoices(events: readonly EventEnvelope[]) {
+  const result = new Map<string, ReadonlyMap<string, string[]>>()
+  const terminals = new Map<string, EventEnvelope>()
+  const relevant = events.filter(e => e.visibility === 'public' &&
+    (e.eventType === 'attempt_completed' && e.payload.alignment_checkpoint_id ||
+      e.eventType === 'command_accepted' && e.payload.alignment_choice))
+  for (const event of relevant.sort((a,b) => a.eventSeq - b.eventSeq)) {
+    if (event.eventType === 'attempt_completed') {
+      const id = event.payload.alignment_checkpoint_id
+      if (event.attemptId && typeof id === 'string' && CHECKPOINT_ID.test(id)) {
+        terminals.set(event.attemptId+'-'+id, event)
+      }
+      continue
+    }
+    if (event.payload.work_mode !== 'aligned') continue
+    const choice = exactObject(event.payload.alignment_choice, ['source_attempt_id', 'checkpoint_id', 'decisions'])
+    if (!choice || typeof choice.source_attempt_id !== 'string' || typeof choice.checkpoint_id !== 'string' ||
+        !CHECKPOINT_ID.test(choice.checkpoint_id) || !Array.isArray(choice.decisions) || choice.decisions.length > 3) continue
+    const key = choice.source_attempt_id+'-'+choice.checkpoint_id
+    const terminal = terminals.get(key)
+    if (!terminal || terminal.threadId !== event.threadId || terminal.runId !== event.runId ||
+        terminal.eventSeq >= event.eventSeq || result.has(key)) continue
+    const selected = new Map<string, string[]>()
+    for (const row of choice.decisions) {
+      const decision = exactObject(row, ['decision_id', 'option_ids'])
+      if (!decision || typeof decision.decision_id !== 'string' || !IDENTIFIER.test(decision.decision_id) ||
+          selected.has(decision.decision_id) || !Array.isArray(decision.option_ids) ||
+          !decision.option_ids.length || decision.option_ids.length > 5 ||
+          new Set(decision.option_ids).size !== decision.option_ids.length ||
+          decision.option_ids.some(id => typeof id !== 'string' || !IDENTIFIER.test(id))) break
+      selected.set(decision.decision_id, [...decision.option_ids])
+    }
+    if (selected.size === choice.decisions.length) result.set(key, selected)
+  }
+  return result
 }
 
 export function buildAlignmentReplyText(decisions: AlignmentResponseDecision[], note?: string): string {
@@ -243,57 +303,6 @@ export function buildAlignmentCardCandidate(
   }
 }
 
-export const DEFAULT_ALIGNMENT_AUTO_CONTINUE_SECONDS = 30
-export const ALIGNMENT_AUTO_CONTINUE_OPTIONS = [0, 15, 30, 60, 120] as const
-export const ALIGNMENT_AUTO_CONTINUE_KEY = 'capstone.alignment.auto-continue-seconds'
-export const ALIGNMENT_AUTO_CONTINUE_EVENT = 'capstone-alignment-auto-continue'
-
 export function isValidAutoContinueSeconds(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 600
-}
-
-function parseSavedAutoContinue(raw: string | null): number | undefined {
-  if (!raw || !/^\d+$/.test(raw.trim())) return undefined
-  const parsed = Number.parseInt(raw.trim(), 10)
-  return isValidAutoContinueSeconds(parsed) ? parsed : undefined
-}
-
-export function hasSavedAlignmentAutoContinue(): boolean {
-  try {
-    return parseSavedAutoContinue(localStorage.getItem(ALIGNMENT_AUTO_CONTINUE_KEY)) !== undefined
-  } catch {
-    return false
-  }
-}
-
-export function readAlignmentAutoContinueSeconds(fallback = DEFAULT_ALIGNMENT_AUTO_CONTINUE_SECONDS): number {
-  try {
-    const saved = parseSavedAutoContinue(localStorage.getItem(ALIGNMENT_AUTO_CONTINUE_KEY))
-    if (saved !== undefined) return saved
-  } catch {
-    /* Fall back to catalog or default value. */
-  }
-  return isValidAutoContinueSeconds(fallback) ? fallback : DEFAULT_ALIGNMENT_AUTO_CONTINUE_SECONDS
-}
-
-export function writeAlignmentAutoContinueSeconds(seconds: number): void {
-  if (!isValidAutoContinueSeconds(seconds)) return
-  try {
-    localStorage.setItem(ALIGNMENT_AUTO_CONTINUE_KEY, String(seconds))
-  } catch {
-    /* Live state still updates via custom event. */
-  }
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(ALIGNMENT_AUTO_CONTINUE_EVENT, { detail: seconds }))
-  }
-}
-
-export function formatAutoContinueOption(seconds: number): string {
-  return seconds === 0 ? '不自动继续' : `${seconds} 秒`
-}
-
-export function autoContinueOptionList(current: number): number[] {
-  const values = new Set<number>(ALIGNMENT_AUTO_CONTINUE_OPTIONS)
-  if (isValidAutoContinueSeconds(current)) values.add(current)
-  return [...values].sort((a, b) => a - b)
 }

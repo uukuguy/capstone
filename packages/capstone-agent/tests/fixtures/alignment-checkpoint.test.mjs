@@ -42,11 +42,23 @@ test('checkpoint returns terminate with an exact fenced payload and a committed 
   assert.equal(delivery.outcome,'needs_alignment');
   assert.match(delivery.checkpoint.checkpoint_id,/^acp_[a-f0-9]{20}$/);
   assert.equal(delivery.checkpoint.source_attempt_id,'attempt-1');
-  assert.equal(delivery.checkpoint.remember_default,true);
+  assert.equal(delivery.checkpoint.schema,'capstone-alignment-checkpoint/2');
+  assert.equal(delivery.checkpoint.remember_default,false);
   const fence=/```capstone-alignment-checkpoint\n(.*)\n```$/s.exec(delivery.summary);
   assert.deepEqual(JSON.parse(fence[1]),delivery.checkpoint);
-  assert.match(delivery.summary,/- 归属口径：推荐「调度省网归属」/);
+  assert.match(delivery.summary,/- 归属口径（建议选「调度省网归属」）/);
   assert.equal(checkpointMarkdown(delivery.checkpoint),delivery.summary);
+});
+
+test('a consequential choice can remain entirely neutral and never requests silent memory',async()=>{
+  const c=config(),args=valid({remember_default:true});
+  delete args.decisions[0].recommended;
+  const result=await tools(c).agent_align_checkpoint.execute('manual',args);
+  const {checkpoint,summary}=result.details.result.delivery;
+  assert.deepEqual(checkpoint.decisions[0].recommended,[]);
+  assert.equal(checkpoint.remember_default,false);
+  assert.doesNotMatch(summary,/建议选|推荐/);
+  assert.match(summary,/不会自动选择/);
 });
 
 test('only one checkpoint is allowed per task',async()=>{
@@ -57,8 +69,14 @@ test('only one checkpoint is allowed per task',async()=>{
   assert.equal(parse(again).code,'checkpoint_already_shown');
 });
 
-test('a resumed task may ask again only for a catalog gap',async()=>{
-  const response={checkpoint_id:'acp_'+'a'.repeat(20),decisions:[]};
+test('a written clarification grants no option and leaves unresolved choices available',async()=>{
+  const response={checkpoint_id:'acp_'+'a'.repeat(20),decisions:[],note:'先解释两种口径的差异。'};
+  const next=await tools(config({response})).agent_align_checkpoint.execute('call-1',valid());
+  assert.equal(next.terminate,true);
+});
+
+test('a resumed task with a confirmed choice may ask again only for a catalog gap',async()=>{
+  const response={checkpoint_id:'acp_'+'a'.repeat(20),decisions:[{decision_id:'scope',option_ids:['dispatch']}]};
   const denied=await tools(config({response})).agent_align_checkpoint.execute('call-1',valid());
   assert.equal(denied.isError,true);
   assert.equal(parse(denied).code,'checkpoint_not_allowed');

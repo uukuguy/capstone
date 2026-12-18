@@ -939,7 +939,7 @@ describe('CapstoneAssistantThread', () => {
     })
     try {
       const checkpoint: AlignmentCheckpointPayload = {
-        schema: 'capstone-alignment-checkpoint/1',
+        schema: 'capstone-alignment-checkpoint/2',
         checkpoint_id: 'acp_' + 'a'.repeat(20),
         source_attempt_id: 'attempt_cp_1',
         reason: 'ambiguity',
@@ -967,6 +967,7 @@ describe('CapstoneAssistantThread', () => {
         <CapstoneAssistantThread
           events={initialEvents}
           activity={projectAssistantActivity(initialEvents)}
+          inlineExecution
           disabled={false}
           isRunning={false}
           activeAlignmentCheckpoint={checkpoint}
@@ -981,6 +982,9 @@ describe('CapstoneAssistantThread', () => {
         scrollHeight: { configurable: true, value: 1200 },
       })
       viewport.scrollTop = 200
+      expect(screen.getByText('待确认')).toBeTruthy()
+      expect(screen.queryByText('已完成')).toBeNull()
+      fireEvent.click(screen.getByRole('radio', {name:/调度口径/}))
       fireEvent.click(screen.getByRole('button', { name: /按此继续/ }))
       await waitFor(() => expect(respond).toHaveBeenCalledOnce())
       expect(viewport.scrollTop).toBe(700)

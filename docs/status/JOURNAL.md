@@ -2763,3 +2763,7 @@ check passed. No CI, integration or remote deployment performed.
 - Alignment passed 617 Python and 44 Node checks. 43 skipped. Chrome replay passed at 1440 and 390 pixels.
 - fbb52727f merged through #768 as f61fc4d6e. Reader progress stays with the answer across corrections and replay.
 - CI passed for #768. Verified 63 Kernel, 215 Node and 182 application cases for issued fields and execution choices.
+- ae92d3420 merged through #769 as 7ba217d37. Exact item counts and authorized options support the next business decision.
+- G7 paired three tasks on 7ba217d37. Fewer model calls did not ensure lower latency or valid coverage claims.
+- GitHub could not assign a macOS runner for #769. Retried the same scoped job through the existing proxy.
+- Explicit choices passed SDK, HTTP, Worker, PostgreSQL and Chrome replay. 634 Python, 46 Node and 328 App checks passed.

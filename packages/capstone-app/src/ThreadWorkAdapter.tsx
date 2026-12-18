@@ -24,7 +24,7 @@ import ManagedResourcesPanel from './ManagedResourcesPanel'
 import {instructionProductScopesFromEvents,type InstructionProductScope} from './instructionProducts'
 import {isWorkspaceActive} from './workspaceName'
 import { applicationCapacity,rethrowDebugCapacity } from './applicationCapacity'
-import { buildAlignmentCardCandidate, buildAlignmentReplyText, parseCheckpointFence, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
+import { buildAlignmentCardCandidate, buildAlignmentReplyText, pendingCheckpoint, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
 import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { isArtifactsEnabled, subscribeThreadLaneInfo } from './threadAccess'
 import { currentWorkspaceName } from './workspaceName'
@@ -682,6 +682,18 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       if (command.kind === 'resume_goal') setNotice('恢复请求已接收。')
       if (command.kind === 'revise_goal_objective') setNotice('目标修订已保存。')
       if (command.kind === 'record_task_decision') setNotice('已记录本轮结果的验收决定。')
+      if (command.kind === 'send_message' && activeAlignmentCheckpoint) {
+        const sent = command.payload as Partial<InputSubmission> & {source_attempt_id?: string}
+        const reply = sent.alignment_response
+        if (reply?.remember_card && reply.decisions.length && reply.checkpoint_id === activeAlignmentCheckpoint.checkpoint_id &&
+            sent.source_attempt_id === activeAlignmentCheckpoint.source_attempt_id) {
+          try {
+            await transport.saveAlignmentCard(currentId,buildAlignmentCardCandidate(currentId,activeAlignmentCheckpoint,reply.decisions,reply.note))
+          } catch {
+            if (mounted.current) setNotice('已接收本次选择。保存口径卡失败。')
+          }
+        }
+      }
       await store.refreshWorkSnapshot().catch(cause => { if (mounted.current) setError(cause.message) })
       if (!mounted.current) return
       if (command.target.kind==='work' && selected === 'new' && typeof receipt.target?.id === 'string' && receipt.target.id !== 'new') {
@@ -738,6 +750,12 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     try{await dispatch(operation.command!);rememberMission(undefined)}catch(cause){if(cause instanceof CommandRejectedError)rememberMission({...operation,command:undefined});throw new MessageNotSentError(cause instanceof Error?cause.message:'规划请求结果待确认。请重试原请求。')}
   }
   async function send(text: string,submission?:InputSubmission,sourceAttemptIdOverride?:string) {
+    if(submission?.alignment_response && pendingMessage){
+      const previous = pendingMessage.payload as Partial<InputSubmission> & {source_attempt_id?: string}
+      if(pendingMessage.kind !== 'send_message' || previous.source_attempt_id !== activeAlignmentCheckpoint?.source_attempt_id ||
+         JSON.stringify(previous.alignment_response) !== JSON.stringify(submission.alignment_response))
+        throw new MessageNotSentError('上次发送的结果尚未确认，请先重试原请求。')
+    }
     try{
       const start=/^\/debug\s+([\s\S]+)$/.exec(text)
       if(start&&!/^(status|stop|close|report|compare|replay)(?:\s|$)/.test(start[1].trim())){
@@ -946,25 +964,13 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     const last=conversation.messages.at(-1)
     if(!last||last.role!=='assistant'||last.status?.type!=='complete')return undefined
     const text=typeof last.content==='string'?last.content:Array.isArray(last.content)?last.content.map(part=>part&&typeof part==='object'&&'text' in part&&typeof part.text==='string'?part.text:'').join(''):''
-    return parseCheckpointFence(text)?.payload
-  },[active,conversation.messages])
-  const activeAlignmentCheckpointOccurredAt=useMemo(()=>{
-    if(!activeAlignmentCheckpoint)return undefined
-    const match=sessionEvents.find(event=>event.eventType==='attempt_completed'&&event.attemptId===activeAlignmentCheckpoint.source_attempt_id)??
-      [...sessionEvents].reverse().find(event=>event.eventType==='attempt_completed')
-    if(!match?.occurredAt)return undefined
-    const ts=Date.parse(match.occurredAt)
-    return Number.isFinite(ts)?ts:undefined
-  },[activeAlignmentCheckpoint,sessionEvents])
+    return pendingCheckpoint(text,last.metadata?.custom?.attemptId,conversation.events)
+  },[active,conversation.messages,conversation.events])
   const isAlignedRunning=active&&(observedInputDraft?.work_mode==='aligned'||(latestAcceptedInstruction?.payload as Record<string,unknown>|undefined)?.work_mode==='aligned')
   const respondToAlignmentCheckpoint=useCallback(async(payload:AlignmentCheckpointPayload,decisions:AlignmentResponseDecision[],note:string|undefined,remember:boolean)=>{
-    if(remember){
-      try{
-        await transport.saveAlignmentCard(currentId,buildAlignmentCardCandidate(currentId,payload,decisions,note))
-      }catch{
-        setNotice('口径卡保存失败，已继续按本次确认执行。')
-      }
-    }
+    if(!activeAlignmentCheckpoint || payload.checkpoint_id!==activeAlignmentCheckpoint.checkpoint_id ||
+       payload.source_attempt_id!==activeAlignmentCheckpoint.source_attempt_id)
+      throw new MessageNotSentError('确认点已变更，请查看最新回复。')
     const text=buildAlignmentReplyText(decisions,note)
     await send(text,{
       input:{kind:'text',text},
@@ -979,7 +985,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       ...(observedInputDraft?.llm_profile_id?{llm_profile_id:observedInputDraft.llm_profile_id}:{}),
       ...(observedInputDraft?.material_refs?{material_refs:observedInputDraft.material_refs}:{}),
     },payload.source_attempt_id)
-  },[currentId,observedInputDraft,transport,send])
+  },[activeAlignmentCheckpoint,observedInputDraft,send])
   const declaredAttemptId=selectedWork?.latestAttemptId||currentAttempt?.attemptId
   const latestInstructionAttempt=latestAcceptedInstruction&&(!declaredAttemptId||latestAcceptedInstruction.eventSeq>(snapshot?.lastEventSeq??0))?latestAcceptedInstruction.attemptId:declaredAttemptId
   const viewProposal=useMemo(()=>selectThreadViewProposal({events:store.publicEvents,networkTasks:store.networkTasks,attemptId:latestInstructionAttempt,currentContext:professional?.activeModelContext}),[store,projection,latestInstructionAttempt,professional?.activeModelContext])
@@ -1720,7 +1726,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       emptyState={<div className="capstone-chat-empty"><strong>{snapshot?.sessionType==='enterprise-research'?'从资料或研究问题开始':snapshot?.sessionType==='general-chat'?'有什么想聊的？':'有什么工作需要完成？'}</strong><p>{snapshot?.sessionType==='enterprise-research'?'上传资料，提出你关心的问题；可以边分析边明确需要的报告、图表或其他成果。':snapshot?.sessionType==='general-chat'?'直接提问、讨论想法，或接着追问。':'描述目标、已有资料与期望交付。'}</p></div>}
       onSend={(_, text,submission) => send(text,submission)} onCancel={cancel} canRerunCompleted={false}
       activeAlignmentCheckpoint={nativeChat&&!viewingLegacy&&!readOnlyViewer?activeAlignmentCheckpoint:undefined}
-      activeAlignmentCheckpointOccurredAt={nativeChat&&!viewingLegacy&&!readOnlyViewer?activeAlignmentCheckpointOccurredAt:undefined}
       alignmentCheckpointRespond={nativeChat&&!viewingLegacy&&!readOnlyViewer?respondToAlignmentCheckpoint:undefined}
       alignmentReplyDismissed={dismissedCheckpointId!==undefined&&dismissedCheckpointId===activeAlignmentCheckpoint?.checkpoint_id}
       onDismissAlignmentReply={()=>{if(activeAlignmentCheckpoint)setDismissedCheckpointId(activeAlignmentCheckpoint.checkpoint_id)}}

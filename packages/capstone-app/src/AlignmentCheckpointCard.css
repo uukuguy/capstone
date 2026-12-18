@@ -433,103 +433,11 @@
   margin-top: 4px;
 }
 
-.alignment-countdown-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 8px;
-  background: #f5f4ec;
-  border: 1px solid #e4e1d3;
-  font-size: 12px;
-  color: #364940;
-}
-
-.alignment-countdown-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.alignment-countdown-main svg {
-  color: var(--enterprise-accent, #284d3d);
-  flex-shrink: 0;
-}
-
-.alignment-countdown-status {
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-}
-
-.alignment-countdown-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid #cfd6ca;
-  background: #ffffff;
-  color: #274438;
-  font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.alignment-countdown-toggle:hover:not(:disabled) {
-  border-color: var(--enterprise-accent, #284d3d);
-  background: #edf3ef;
-}
-
-.alignment-countdown-toggle:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.alignment-countdown-setting {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: #4f5e56;
-}
-
-.alignment-countdown-setting select {
-  min-height: 24px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  border: 1px solid #cfd6ca;
-  background: #ffffff;
-  color: #1c2923;
-  font-family: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.alignment-countdown-progress {
-  flex-basis: 100%;
-  height: 3px;
-  border-radius: 999px;
-  background: #e2e4d9;
-  overflow: hidden;
-}
-
-.alignment-countdown-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--enterprise-accent, #284d3d);
-  transition: width 220ms linear;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .alignment-countdown-progress-fill {
-    transition: none;
-  }
+.alignment-choice-hint {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--enterprise-muted, #475f57);
 }
 
 .alignment-card-footer {

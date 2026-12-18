@@ -16,15 +16,6 @@ from .runtime_resources import content_hash, resolve_resource_profile
 from .thread_protocol import AttemptSnapshot
 
 
-def _alignment_auto_continue_seconds() -> int:
-    raw = os.environ.get('CAPSTONE_ALIGNMENT_AUTO_CONTINUE_SECONDS', '30').strip()
-    try:
-        value = int(raw, 10)
-    except ValueError:
-        return 30
-    return value if 0 <= value <= 600 else 30
-
-
 def input_catalog_document(snapshot, profiles: dict, historical: list[dict], *, family_available=False) -> dict:
     context = snapshot.active_model_context
     current = None if context is None else {'object_id': context.id, 'model_id': context.model_id,
@@ -53,7 +44,7 @@ def input_catalog_document(snapshot, profiles: dict, historical: list[dict], *, 
         'session_skills': dict(snapshot.session_skills or {'revision': 0, 'skills': []}),
         'alignment_mode': {
             'enabled': os.environ.get('CAPSTONE_ALIGNMENT_MODE', '1') != '0',
-            'auto_continue_seconds': _alignment_auto_continue_seconds(),
+            'auto_continue_seconds': 0,  # Historical clients must also wait for an explicit choice.
         },
         'coverage': {'full_model_tables': False, 'history': 'bounded', 'material_status': 'unavailable'}}
     return {**public, 'revision': content_hash(public)}

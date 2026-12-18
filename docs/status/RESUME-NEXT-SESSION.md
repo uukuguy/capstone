@@ -1,13 +1,13 @@
 # Live Session Checkpoint
 
-> Updated 2026-12-18 CST. Session active.
+> Updated 2026-12-19 CST. Session active.
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #768。主会话保留关键进展已合入 `f61fc4d6e`。主会话、断线重放、逐页历史与回放截图通过。真实任务仍有无效查看。 `feat/work-affordances` 位于 .worktrees/agent-turns。检查原件边界、拒绝与过期、重复请求和业务对照。
+- [业务对照](../reviews/2026-12-18-work-validation.md)已记录 #769 六次真实测量。对齐路径在原题中错误地把未完成扫描的末日当成覆盖上限。`feat/alignment-choice` 已通过 SDK、HTTP、Worker、数据库和 Chrome 组件回放。在 .worktrees/agent-turns 继续验证同一目标尚有待回执时的唤醒与业务交付边界。
 
 - PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
 
 - 以[自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)为准。[认知状态首批验证](../reviews/2026-12-18-cognition.md)覆盖 A、B 和局部修订。记录在 runs/atlas-1218/cognitive-*/。接下来验证计划替换、开放问题及交付覆盖、慢分支下的局部决策和跨会话恢复。真实请求池接入移至 F。核心研发可离线推进。
-- [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)保留离线原型。现阶段只预留指令身份、修订和只读进度快照。正式会话接入、纠偏和默认切换均延后。
+- [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)已接入正式进展事件和主会话。重大选择须明确提交。G7 两项耗时增加，未切换默认。保留核心链路优先级。
 
 - managed / shared-agent。[独立工作状态](../reviews/2026-12-18-state-loop.md)、[跨修订任务](../reviews/2026-12-18-long-work.md)与[注册电网](../reviews/2026-12-18-grid-loop.md)均为隔离研究。local-dev 仍为 254278dc6，无云端或 demo 变更。
 - 电网实验有 12 份模型与 gridctl 对照。32 项本地测试和三个新求解回放通过。原件在 runs/atlas-1218/grid-scope-* 和 runs/grid-loop-*。仅线路的早期越范围读取已保留为失败诊断。

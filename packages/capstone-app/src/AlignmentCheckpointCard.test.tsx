@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import AlignmentCheckpointCard, { AlignmentAutoContinueSetting, AlignmentInteractionContext } from './AlignmentCheckpointCard'
+import AlignmentCheckpointCard, { AlignmentInteractionContext } from './AlignmentCheckpointCard'
 import AlignmentModeToggle from './AlignmentModeToggle'
 import MarkdownContent from './MarkdownContent'
 import ContextWorkbench from './ContextWorkbench'
@@ -14,7 +14,7 @@ afterEach(() => {
 })
 
 const PAYLOAD: AlignmentCheckpointPayload = {
-  schema: 'capstone-alignment-checkpoint/1',
+  schema: 'capstone-alignment-checkpoint/2',
   checkpoint_id: 'acp_' + 'b'.repeat(20),
   source_attempt_id: 'attempt_source_1',
   reason: 'ambiguity',
@@ -37,7 +37,7 @@ const PAYLOAD: AlignmentCheckpointPayload = {
 }
 
 describe('AlignmentCheckpointCard & AlignmentModeToggle', () => {
-  it('preselects recommended options and submits in one click', async () => {
+  it('requires a choice and keeps memory off even when a suggestion exists', async () => {
     const respond = vi.fn(async () => {})
     render(
       <AlignmentInteractionContext.Provider value={{ activeCheckpointId: PAYLOAD.checkpoint_id, respond }}>
@@ -46,9 +46,14 @@ describe('AlignmentCheckpointCard & AlignmentModeToggle', () => {
     )
 
     const radios = screen.getAllByRole('radio')
-    expect(radios[0].getAttribute('aria-checked')).toBe('true')
+    expect(radios[0].getAttribute('aria-checked')).toBe('false')
     expect(radios[1].getAttribute('aria-checked')).toBe('false')
-    expect((screen.getByRole('checkbox', { name: /记住此口径/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: /记住此口径/ }) as HTMLInputElement).checked).toBe(false)
+    const submit = screen.getByRole('button',{name:/按此继续/}) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    fireEvent.keyDown(radios[0],{key:'Enter',metaKey:true})
+    expect(respond).not.toHaveBeenCalled()
+    fireEvent.click(radios[0])
 
     fireEvent.click(screen.getByRole('button', { name: /按此继续/ }))
     await waitFor(() => expect(respond).toHaveBeenCalledOnce())
@@ -56,7 +61,7 @@ describe('AlignmentCheckpointCard & AlignmentModeToggle', () => {
       PAYLOAD,
       [{ decision_id: 'scope', title: '归属口径', option_ids: ['dispatch'], option_labels: ['调度省网归属'] }],
       undefined,
-      true,
+      false,
     )
   })
 
@@ -83,7 +88,7 @@ describe('AlignmentCheckpointCard & AlignmentModeToggle', () => {
       PAYLOAD,
       [{ decision_id: 'scope', title: '归属口径', option_ids: ['admin'], option_labels: ['行政省份归属'] }],
       '只看昨天 24 点前',
-      false,
+      true,
     )
   })
 
@@ -193,101 +198,63 @@ describe('AlignmentCheckpointCard & AlignmentModeToggle', () => {
     expect(screen.queryByText('千松坝站归属查询')).toBeNull()
   })
 
-  it('auto-continues with recommended defaults after timeout without saving a card silently', async () => {
+  it.each(['ambiguity','cost_scope','gap_fallback'] as const)('never accepts %s after an idle period', reason => {
     vi.useFakeTimers()
-    const respond = vi.fn(async () => {})
-    render(
-      <AlignmentInteractionContext.Provider
-        value={{ activeCheckpointId: PAYLOAD.checkpoint_id, respond, defaultAutoContinueSeconds: 15 }}
-      >
-        <AlignmentCheckpointCard payload={PAYLOAD} />
-      </AlignmentInteractionContext.Provider>,
-    )
-
-    expect(screen.getByRole('status').textContent).toContain('15 秒后按推荐继续')
-    await vi.advanceTimersByTimeAsync(15_200)
-    expect(respond).toHaveBeenCalledOnce()
-    expect(respond).toHaveBeenCalledWith(
-      PAYLOAD,
-      [{ decision_id: 'scope', title: '归属口径', option_ids: ['dispatch'], option_labels: ['调度省网归属'] }],
-      undefined,
-      false,
-    )
-  })
-
-  it('pauses auto-continue on user interaction, note opening, or manual pause', async () => {
-    vi.useFakeTimers()
-    const respond = vi.fn(async () => {})
-    render(
-      <AlignmentInteractionContext.Provider
-        value={{ activeCheckpointId: PAYLOAD.checkpoint_id, respond, defaultAutoContinueSeconds: 15 }}
-      >
-        <AlignmentCheckpointCard payload={PAYLOAD} />
-      </AlignmentInteractionContext.Provider>,
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: '暂停' }))
-    expect(screen.getByText('已暂停自动继续')).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(20_000)
-    expect(respond).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: '恢复' }))
-    expect(screen.getByRole('status').textContent).toContain('15 秒后按推荐继续')
-    fireEvent.click(screen.getByRole('radio', { name: /行政省份归属/ }))
-    expect(screen.getByText('已暂停自动继续')).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(20_000)
+    localStorage.setItem('capstone.alignment.auto-continue-seconds','30')
+    const respond = vi.fn()
+    const payload = {...PAYLOAD,reason,decisions:[{...PAYLOAD.decisions[0],recommended:[]}]}
+    render(<AlignmentInteractionContext.Provider value={{activeCheckpointId:payload.checkpoint_id,respond}}>
+      <AlignmentCheckpointCard payload={payload} />
+    </AlignmentInteractionContext.Provider>)
+    vi.advanceTimersByTime(1_800_000)
+    expect(screen.getAllByRole('radio').every(radio=>radio.getAttribute('aria-checked')==='false')).toBe(true)
+    fireEvent.click(screen.getAllByRole('radio')[1])
+    vi.advanceTimersByTime(1_800_000)
     expect(respond).not.toHaveBeenCalled()
   })
 
-  it('persists configured wait time across card selector and settings control, and supports manual-only (0s)', async () => {
-    vi.useFakeTimers()
-    const respond = vi.fn(async () => {})
-    render(
-      <>
-        <AlignmentAutoContinueSetting defaultSeconds={30} />
-        <AlignmentInteractionContext.Provider
-          value={{ activeCheckpointId: PAYLOAD.checkpoint_id, respond, defaultAutoContinueSeconds: 30 }}
-        >
-          <AlignmentCheckpointCard payload={PAYLOAD} />
-        </AlignmentInteractionContext.Provider>
-      </>,
-    )
-
-    const cardSelect = screen.getByLabelText('自动继续等待时间') as HTMLSelectElement
-    const settingsSelect = screen.getByLabelText('确认卡自动继续等待时间') as HTMLSelectElement
-    expect(cardSelect.value).toBe('30')
-    expect(settingsSelect.value).toBe('30')
-
-    fireEvent.change(cardSelect, { target: { value: '60' } })
-    expect(localStorage.getItem('capstone.alignment.auto-continue-seconds')).toBe('60')
-    expect(settingsSelect.value).toBe('60')
-
-    fireEvent.change(settingsSelect, { target: { value: '0' } })
-    expect(cardSelect.value).toBe('0')
-    expect(screen.getByText('等待手动确认')).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(respond).not.toHaveBeenCalled()
+  it('unlocks on failure and never duplicates a submission', async () => {
+    const respond = vi.fn().mockRejectedValueOnce(new Error('发送失败')).mockResolvedValue(undefined)
+    render(<AlignmentInteractionContext.Provider value={{activeCheckpointId:PAYLOAD.checkpoint_id,respond}}>
+      <AlignmentCheckpointCard payload={PAYLOAD} />
+    </AlignmentInteractionContext.Provider>)
+    fireEvent.click(screen.getAllByRole('radio')[0])
+    fireEvent.click(screen.getByRole('button',{name:/按此继续/}))
+    expect((await screen.findByRole('alert')).textContent).toBe('发送失败')
+    const button = screen.getByRole('button',{name:/按此继续/})
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await screen.findByText('已提交')
+    fireEvent.keyDown(button,{key:'Enter',metaKey:true})
+    expect(respond).toHaveBeenCalledTimes(2)
   })
 
-  it('starts paused for stale historical checkpoints', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date('2026-12-08T12:00:00Z'))
-    const respond = vi.fn(async () => {})
-    render(
-      <AlignmentInteractionContext.Provider
-        value={{
-          activeCheckpointId: PAYLOAD.checkpoint_id,
-          respond,
-          defaultAutoContinueSeconds: 30,
-          checkpointOccurredAt: Date.now() - 180_000,
-        }}
-      >
-        <AlignmentCheckpointCard payload={PAYLOAD} />
-      </AlignmentInteractionContext.Provider>,
-    )
+  it('can clear all optional selections and cannot carry them to a different question', () => {
+    const show = (id: string) => <AlignmentInteractionContext.Provider value={{activeCheckpointId:id,respond:vi.fn()}}>
+      <AlignmentCheckpointCard payload={{...PAYLOAD,checkpoint_id:id,decisions:[{...PAYLOAD.decisions[0],multi_select:true}]}} />
+    </AlignmentInteractionContext.Provider>
+    const view = render(show(PAYLOAD.checkpoint_id))
+    const enabled = () => !(screen.getByRole('button',{name:/按此继续/}) as HTMLButtonElement).disabled
+    const option = screen.getByRole('checkbox',{name:/行政省份归属/})
+    fireEvent.click(option)
+    expect(enabled()).toBe(true)
+    fireEvent.click(option)
+    expect(enabled()).toBe(false)
+    fireEvent.click(option)
+    view.rerender(show('acp_'+'e'.repeat(20)))
+    expect(enabled()).toBe(false)
+  })
 
-    expect(screen.getByText('历史确认点 · 等待手动确认')).toBeTruthy()
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(respond).not.toHaveBeenCalled()
+  it.each([true,false])('replays the admitted response without guessing from recommendations (%s)', selected => {
+    const choices = new Map(selected ? [['scope',['admin']]] : [])
+    const receipts = new Map([[PAYLOAD.source_attempt_id+'-'+PAYLOAD.checkpoint_id,choices]])
+    render(<AlignmentInteractionContext.Provider value={{activeCheckpointId:PAYLOAD.checkpoint_id,receipts,respond:vi.fn()}}>
+      <AlignmentCheckpointCard payload={PAYLOAD} />
+    </AlignmentInteractionContext.Provider>)
+    fireEvent.click(screen.getByRole('button',{name:/确认点 · 归属口径/}))
+    expect(screen.getByText(selected ? '已确认' : '已补充说明')).toBeTruthy()
+    expect(screen.queryByText(/已选择「调度省网归属」/)).toBeNull()
+    expect(!!screen.queryByText(/已选择「行政省份归属」/)).toBe(selected)
+    expect(screen.queryByRole('radio')).toBeNull()
   })
 })

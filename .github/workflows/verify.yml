@@ -746,6 +746,8 @@ jobs:
             packages/capstone-agent/src/capstone_agent/grid_source_http.py \
             packages/capstone-agent/src/capstone_agent/host_api.py \
             packages/capstone-agent/src/capstone_agent/native_task_context.py \
+            packages/capstone-agent/src/capstone_agent/native_work.py \
+            packages/capstone-agent/tests/test_native_work.py \
             packages/capstone-agent/src/capstone_agent/thread_input.py \
             packages/capstone-agent/src/capstone_agent/thread_input_catalog.py \
             packages/capstone-agent/src/capstone_agent/thread_management.py \
@@ -754,6 +756,8 @@ jobs:
           python3 deploy/canary_compatibility_guard.py --check-compose --base "$BASE_SHA" --head "$HEAD_SHA"
           uv run --project packages/capstone-agent pytest -q \
             packages/capstone-agent/tests/test_alignment_memory.py \
+            packages/capstone-agent/tests/test_native_work.py::test_pinned_sdk_checkpoint_stops_on_one_decision_and_binds_the_exact_question \
+            packages/capstone-agent/tests/test_native_work.py::test_sdk_question_crosses_host_http_worker_and_thread_before_continuation \
             packages/capstone-agent/tests/test_reader_update.py \
             packages/capstone-agent/tests/test_thread_management.py \
             packages/capstone-agent/tests/test_thread_postgres.py::test_postgres_conversation_cursor_skips_execution_without_skipping_messages \

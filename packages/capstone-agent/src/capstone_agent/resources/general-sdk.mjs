@@ -1970,9 +1970,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       (verifiedEnvironment?'For an analysis report artifact, check the runtime guide for the required renderer and deliver the requested format. Validate the saved file and its required facts. If optional conversion fails, use format-native validation and report the rendering limitation. Do not repeat optional conversion with unchanged inputs. ':'')+
       (config.thinExternalAccess===false?'External network access is disabled. Report when live public sources are unavailable. ':'')+
       (config.presentationGuide?'For a new PPTX, call agent_presentation_guide before authoring. ':'')+
-      (config.workRuntime?workPolicy+' ':config.alignment?(config.alignment.response
+      (config.workRuntime?workPolicy+' ':config.alignment?(config.alignment.response?.decisions?.length
         ?'Collaborative alignment mode is ON and the user already confirmed the direction in workspace-alignment-policy. Execute directly using that confirmed direction and existing observations; do not ask again unless a new catalog gap blocks execution (reason: gap_fallback). '
-        :'Collaborative alignment mode is ON (see workspace-alignment-policy). Before running multi-caliber, broad-scope, or ambiguous data retrieval, check whether the instruction leaves unresolved business choices (multiple candidate metrics/calibers, unspecified object granularity, or unspecified time window), costly fan-out, or a catalog gap. If so, call agent_align_checkpoint ONCE with concrete candidate options from workspace-alignment-policy or 1-2 light probes and wait for user confirmation instead of guessing or pulling every variant. ')
+        :'Collaborative alignment mode is ON (see workspace-alignment-policy). Verify plausible wording and resolve intent from the available evidence. Ask once via agent_align_checkpoint only for a consequential choice that still needs the user. A written clarification does not accept a recommendation. ')
         :'')+
       'Preserve saved files and report any failure or partial result. '+
       (config.workRuntime?workAnswerGuidance:

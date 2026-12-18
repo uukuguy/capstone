@@ -42,7 +42,7 @@ export function checkedCheckpointArguments(args){
     throw new Error('decisions must have 1 to 3 items');
   const decisionIds=new Set();
   payload.decisions=args.decisions.map(item=>{
-    exactKeys(item,'decision',['id','title','options','recommended'],['multi_select']);
+    exactKeys(item,'decision',['id','title','options'],['multi_select','recommended']);
     const id=identifier(item.id,'decision id');
     if(decisionIds.has(id))throw new Error('decision ids must be unique');
     decisionIds.add(id);
@@ -54,25 +54,26 @@ export function checkedCheckpointArguments(args){
         ...(option.hint===undefined?{}:{hint:clean(option.hint,'option hint',80)})};
     });
     if(new Set(options.map(option=>option.id)).size!==options.length)throw new Error('option ids must be unique');
-    if(!Array.isArray(item.recommended)||item.recommended.length<1||item.recommended.length>5
-        ||new Set(item.recommended).size!==item.recommended.length
-        ||item.recommended.some(rec=>!options.some(option=>option.id===rec)))
+    const recommended=item.recommended===undefined?[]:item.recommended;
+    if(!Array.isArray(recommended)||recommended.length>5
+        ||new Set(recommended).size!==recommended.length
+        ||recommended.some(rec=>!options.some(option=>option.id===rec)))
       throw new Error('recommended must name existing options');
-    if(item.multi_select!==true&&item.recommended.length!==1)throw new Error('a single choice needs exactly one recommended option');
+    if(item.multi_select!==true&&recommended.length>1)throw new Error('a single choice permits at most one recommended option');
     return {id,title:clean(item.title,'decision title',40),multi_select:item.multi_select===true,
-      recommended:[...item.recommended],options};
+      recommended:[...recommended],options};
   });
   if(args.remember_default!==undefined&&typeof args.remember_default!=='boolean')throw new Error('remember_default must be a boolean');
-  payload.remember_default=args.remember_default??payload.reason==='ambiguity';
+  payload.remember_default=false;
   return payload;
 }
 
 export function checkpointMarkdown(payload){
   const lines=payload.decisions.map(decision=>{
     const labels=decision.recommended.map(id=>decision.options.find(option=>option.id===id).label);
-    return `- ${decision.title}：推荐「${labels.join('、')}」`;
+    return labels.length?`- ${decision.title}（建议选「${labels.join('、')}」）`:`- ${decision.title}`;
   });
-  return `**需要确认方向**：${payload.summary}\n\n${lines.join('\n')}\n\n确认后将沿用已查到的信息继续，不重复探查。\n\n`
+  return `**需要确认方向**：${payload.summary}\n\n${lines.join('\n')}\n\n请明确选择，或在输入框补充要求。等待期间不会自动选择。\n\n`
     +'```capstone-alignment-checkpoint\n'+JSON.stringify(payload)+'\n```';
 }
 
@@ -144,30 +145,31 @@ function memoryTool(config){
 
 function checkpointTool(config,state){
   return {name:'agent_align_checkpoint',label:'Confirm direction with the user',
-    description:'Ask the user to confirm direction once. Use only before a real business ambiguity, a costly fan-out, or a catalog gap, and only with concrete probed facts and a recommended default. The task stops until the user answers.',
+    description:'Ask once when materially different options remain after verification, or a costly scope requires consent. Supply concrete options. Recommend only with a verified basis. Omit recommended if no option is preferable. A spelling variation or unavailable source alone does not require a choice.',
     parameters:{type:'object',additionalProperties:false,required:['reason','summary','decisions'],properties:{
       reason:{type:'string',enum:['ambiguity','cost_scope','gap_fallback']},
       summary:{type:'string',minLength:10,maxLength:180},
       confirmed_anchors:{type:'array',maxItems:6,items:{type:'object',additionalProperties:false,required:['label','value'],
         properties:{label:{type:'string',minLength:1,maxLength:20},value:{type:'string',minLength:1,maxLength:60},source_ref:{type:'string',minLength:1,maxLength:128}}}},
       estimated_scope:{type:'string',minLength:1,maxLength:80},
-      decisions:{type:'array',minItems:1,maxItems:3,items:{type:'object',additionalProperties:false,required:['id','title','options','recommended'],properties:{
+      decisions:{type:'array',minItems:1,maxItems:3,items:{type:'object',additionalProperties:false,required:['id','title','options'],properties:{
         id:{type:'string',pattern:'^[a-z0-9_-]{1,32}$'},title:{type:'string',minLength:1,maxLength:40},multi_select:{type:'boolean'},
-        recommended:{type:'array',minItems:1,maxItems:5,items:{type:'string',pattern:'^[a-z0-9_-]{1,32}$'}},
+        recommended:{type:'array',minItems:0,maxItems:5,items:{type:'string',pattern:'^[a-z0-9_-]{1,32}$'}},
         options:{type:'array',minItems:2,maxItems:5,items:{type:'object',additionalProperties:false,required:['id','label'],
           properties:{id:{type:'string',pattern:'^[a-z0-9_-]{1,32}$'},label:{type:'string',minLength:1,maxLength:40},hint:{type:'string',minLength:1,maxLength:80}}}}}}},
       remember_default:{type:'boolean'}}},
     async execute(callId,args){
       if(state.committed)
-        return reply({code:'checkpoint_already_shown',message:'A checkpoint was already shown in this task. Continue with the recommended direction.'},true);
-      if(config.alignment.response&&args?.reason!=='gap_fallback')
+        return reply({code:'checkpoint_already_shown',message:'A checkpoint was already shown in this task. Wait for the user to choose.'},true);
+      if(config.alignment.response?.decisions?.length&&args?.reason!=='gap_fallback')
         return reply({code:'checkpoint_not_allowed',message:'The user already confirmed a direction for this task. Continue with it. Ask again only for a new catalog gap, with reason gap_fallback.'},true);
       let payload;
       try{payload=checkedCheckpointArguments(args);}
       catch(error){return reply({code:'checkpoint_invalid',message:String(error.message)},true);}
-      const checkpointId='acp_'+createHash('sha256').update(String(config.taskId)+':'+callId).digest('hex').slice(0,20);
-      const checkpoint={schema:'capstone-alignment-checkpoint/1',checkpoint_id:checkpointId,
-        source_attempt_id:config.alignment.attemptId,...payload};
+      const question={schema:'capstone-alignment-checkpoint/2',source_attempt_id:config.alignment.attemptId,...payload};
+      const checkpointId='acp_'+createHash('sha256')
+        .update(JSON.stringify([config.taskId,callId,question])).digest('hex').slice(0,20);
+      const checkpoint={...question,checkpoint_id:checkpointId};
       state.committed={outcome:'needs_alignment',summary:checkpointMarkdown(checkpoint),checkpoint};
       return {content:[{type:'text',text:'Checkpoint shown to the user. Stop now.'}],
         details:{ok:true,result:{delivery:state.committed}},terminate:true};

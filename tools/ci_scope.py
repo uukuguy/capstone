@@ -824,7 +824,25 @@ READER_PROGRESS_FILES = READER_PROGRESS_REQUIRED | {
 }
 
 
+EXPLICIT_ALIGNMENT_REQUIRED = {
+    'packages/capstone-agent/src/capstone_agent/alignment_memory.py',
+    'packages/capstone-agent/src/capstone_agent/resources/alignment-checkpoint.mjs',
+    'packages/capstone-agent/src/capstone_agent/thread_service.py',
+    'packages/capstone-agent/tests/test_alignment_memory.py',
+    'packages/capstone-agent/tests/test_native_work.py',
+    'packages/capstone-app/src/AlignmentCheckpointCard.tsx',
+    'packages/capstone-app/src/AlignmentCheckpointCard.test.tsx',
+}
+EXPLICIT_ALIGNMENT_FILES = ALIGNED_WORK_MODE_FILES | EXPLICIT_ALIGNMENT_REQUIRED | {
+    'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'tools/experiments/alignment_dialogue/preview.jsx',
+}
+
+
 def aligned_work_mode_paths(paths: list[str]) -> bool:
+    if EXPLICIT_ALIGNMENT_REQUIRED.issubset(paths):
+        return all('..' not in PurePosixPath(path).parts
+                   and (path in EXPLICIT_ALIGNMENT_FILES or _control_path(path)) for path in paths)
     if READER_PROGRESS_REQUIRED.issubset(paths):
         return all('..' not in PurePosixPath(path).parts
                    and (path in READER_PROGRESS_FILES or _control_path(path)) for path in paths)
