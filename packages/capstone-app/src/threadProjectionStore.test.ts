@@ -1669,3 +1669,20 @@ describe('ThreadProjectionStore', () => {
 })
 
 afterEach(()=>initializeApplicationCapacity())
+
+
+it('keeps reader updates with the conversation when tool receipts exhaust the diagnostic cache',async()=>{
+ initializeApplicationCapacity({schema:'capstone-capacity-profile/1',mode:'debug',limits:{event_buffer_count:2,event_buffer_bytes:3600}})
+ const update={schema:'capstone-reader-update/1',id:'update-'+'a'.repeat(24),kind:'intent',author:'model',
+  revision:1,sequence:1,thread_id:'thr_demo_39',attempt_id:'attempt_0',text:'我会核对适用范围。'}
+ const events=[
+  conversationalEvent(1,'runtime_event',0,{native_type:'reader_update',reader_update:update}),
+  ...Array.from({length:12},(_,i)=>conversationalEvent(i+2,'runtime_event',0,{native_type:'tool_execution_end',summary:'x'.repeat(600)})),
+ ]
+ const fixture={...idleFixture,snapshot:{...idleFixture.snapshot,last_event_seq:13}}
+ const store=new ThreadProjectionStore(new CapstoneThreadClient({...createFixtureTransport(fixture),readHistory:pagedHistory(events,13)}))
+ await store.load('thr_demo_39')
+ await store.restoreConversationHistory()
+ expect(store.conversationEvents.filter(e=>e.eventSeq===1).map(e=>e.payload.reader_update)).toEqual([update])
+ expect(store.conversationEvents.some(e=>e.eventSeq===2)).toBe(false)
+})

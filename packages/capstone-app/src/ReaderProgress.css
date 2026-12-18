@@ -1,0 +1,66 @@
+.reader-progress {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--enterprise-text, #284943);
+  font: inherit;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.reader-progress[data-state="complete"] { margin-bottom: 8px; }
+.reader-progress[data-state="stopped"] { margin-bottom: 10px; }
+.reader-progress summary {
+  width: fit-content;
+  color: var(--enterprise-muted, #536e67);
+  font-size: 12px;
+  cursor: pointer;
+  padding-block: 3px;
+}
+.reader-progress summary:focus-visible, .reader-jump:focus-visible {
+  outline: 2px solid var(--enterprise-accent, #217569);
+  outline-offset: 3px;
+}
+.reader-progress details[open] > summary { margin-bottom: 5px; }
+.reader-progress details .reader-update { color: var(--enterprise-muted, #516862); margin-block: 5px; }
+.reader-update {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+}
+.reader-update-label, .reader-progress-sync {
+  flex-shrink: 0;
+  color: var(--enterprise-accent, #166d61);
+  font-size: 11px;
+  font-weight: 600;
+}
+.reader-update[data-kind="limit"] .reader-update-label, .reader-progress-sync { color: #925018; }
+.reader-progress-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.capstone-chat-composer:has(.reader-jump) { position: relative; }
+.reader-jump {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  padding: 6px 13px;
+  border-radius: 18px;
+  border: 1px solid var(--enterprise-line, #c8dcd8);
+  background: var(--enterprise-surface, white);
+  color: var(--enterprise-accent, #166d61);
+  box-shadow: 0 2px 9px #233e381a;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  .reader-progress summary { padding-block: 6px; }
+  .reader-update { display: block; }
+  .reader-update-label { margin-inline-end: 7px; }
+}

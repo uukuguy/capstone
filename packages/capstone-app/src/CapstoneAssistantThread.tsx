@@ -7,6 +7,8 @@ import {serverNow} from './serverClock'
 import WelcomeConnections from './WelcomeConnections'
 import {instructionProductScopes,instructionProductLabel,type InstructionProductScope} from './instructionProducts'
 import ResearchProgressSummary from './ResearchProgressSummary'
+import ReaderProgress from './ReaderProgress'
+import {readerUpdate, readerUpdates, type ReaderUpdate} from './readerUpdates'
 import {applicationCapacity,observeCapacity} from './applicationCapacity'
 import {capacityFailureNotice} from './capacityFailure'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,type RefObject } from 'react'
@@ -71,6 +73,8 @@ type SendMode = 'automatic' | 'ordinary' | 'professional'
 
 const InstructionProductsContext=createContext<{scopes:Map<string,InstructionProductScope>;open?:(scope:InstructionProductScope)=>void}>({scopes:new Map()})
 const AnswerReadingContext = createContext<{
+  connected?: boolean
+  silentThrough?: number
   collapsed: ReadonlySet<string>
   toggle: (id: string, control: HTMLButtonElement) => void
   restoreAnchor: (id: string) => void
@@ -517,6 +521,10 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       if (key) ensureAssistant(key, event.occurredAt)
       continue
     }
+    if (event.attemptId && event.threadId === events[0]?.threadId && readerUpdate(event)) {
+      ensureAssistant(event.attemptId)
+      continue
+    }
     if(event.eventType==='native_artifact_published'&&projectNativeArtifacts([event]).length){
       ensureAssistant(event.attemptId!)
       continue
@@ -610,6 +618,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
     const attemptId = typeof custom.attemptId === 'string' ? custom.attemptId : undefined
     const attemptEvents = eventsByAttempt.get(attemptId) ?? []
+    const updates = attemptId ? readerUpdates(attemptEvents, events[0]?.threadId, attemptId) : []
     const runtimeMode = attemptId ? runtimeModes.get(attemptId) || 'capstone' : 'capstone'
     const activities = attemptId ? projectAssistantActivity(attemptEvents) : []
     const acceptedContext = attemptEvents.find(event => event.eventType === 'turn_plan_created')?.payload.accepted_context
@@ -673,7 +682,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       else if(initialProjection&&!initialProjection.handedOff)initialProjection.text+=previewText
     }
     const initialThinking=nativeAttempts.has(attemptId)&&initialProjection?.handedOff&&modelRequests.some(call=>call.thinking)?undefined:initialProjection
-    const withMetadata = { ...message, metadata: { custom: { ...custom, activities, modelRequests, compactions, initialThinking, nativeGraphFocus: nativeGraphFocus(executionGraph) ?? (nativeAttempts.has(attemptId) ? 'tools' : undefined), runtimeMode, acceptedContext, failureResults, researchGoal, retainedResearchGoal, researchSnapshot, toolExecutions, taskProgress, taskSteps, stepDiagnostics, researchBranches, executionGraph, stepStorageKey: `${events[0]?.threadId ?? ''}:${attemptId ?? ''}` } } }
+    const withMetadata = { ...message, metadata: { custom: { ...custom, readerUpdates: updates, activities, modelRequests, compactions, initialThinking, nativeGraphFocus: nativeGraphFocus(executionGraph) ?? (nativeAttempts.has(attemptId) ? 'tools' : undefined), runtimeMode, acceptedContext, failureResults, researchGoal, retainedResearchGoal, researchSnapshot, toolExecutions, taskProgress, taskSteps, stepDiagnostics, researchBranches, executionGraph, stepStorageKey: `${events[0]?.threadId ?? ''}:${attemptId ?? ''}` } } }
     return typeof message.content === 'string'
       ? { ...withMetadata, content: [{ type: 'text' as const, text: message.content }] }
       : withMetadata
@@ -840,7 +849,7 @@ function TaskProgressItems({ items }: { items: readonly TaskProgress[] }) {
   </section>)}</div>
 }
 
-function AttemptActivity({ onOpenDetails, modelContextAction, activities, modelRequests = [], compactions = [], initialThinking, nativeGraphFocus: selectedGraphFocus, executionGraph, diagnostics: legacyDiagnostics = [], branches: legacyBranches = [], progress: legacyProgress = [], steps: legacySteps = [], stepStorageKey = '', goal, running, phase, open, onOpenChange, startedAt, durationMs, detailsRef, auxiliary, hasAuxiliary = false }: { onOpenDetails?: () => void; modelContextAction?:(dispatchId:string,close:()=>void)=>ReactNode; activities: ChatActivity[]; modelRequests?: ProcessModelCall[]; compactions?: ProcessCompaction[]; initialThinking?: InitialThinking; nativeGraphFocus?: 'tools' | 'tasks'; executionGraph?: ExecutionGraph; diagnostics?: readonly TaskStepDiagnostic[]; branches?: readonly ResearchBranch[]; progress?: readonly TaskProgress[]; steps?: readonly TaskStep[]; stepStorageKey?: string; goal?: string; running: boolean; phase?: string; open: boolean; onOpenChange: (open: boolean) => void; startedAt?: string; durationMs?: number; detailsRef: React.RefObject<HTMLDetailsElement | null>; auxiliary?: ReactNode; hasAuxiliary?: boolean }) {
+function AttemptActivity({ readerActive = false, onOpenDetails, modelContextAction, activities, modelRequests = [], compactions = [], initialThinking, nativeGraphFocus: selectedGraphFocus, executionGraph, diagnostics: legacyDiagnostics = [], branches: legacyBranches = [], progress: legacyProgress = [], steps: legacySteps = [], stepStorageKey = '', goal, running, phase, open, onOpenChange, startedAt, durationMs, detailsRef, auxiliary, hasAuxiliary = false }: { readerActive?: boolean; onOpenDetails?: () => void; modelContextAction?:(dispatchId:string,close:()=>void)=>ReactNode; activities: ChatActivity[]; modelRequests?: ProcessModelCall[]; compactions?: ProcessCompaction[]; initialThinking?: InitialThinking; nativeGraphFocus?: 'tools' | 'tasks'; executionGraph?: ExecutionGraph; diagnostics?: readonly TaskStepDiagnostic[]; branches?: readonly ResearchBranch[]; progress?: readonly TaskProgress[]; steps?: readonly TaskStep[]; stepStorageKey?: string; goal?: string; running: boolean; phase?: string; open: boolean; onOpenChange: (open: boolean) => void; startedAt?: string; durationMs?: number; detailsRef: React.RefObject<HTMLDetailsElement | null>; auxiliary?: ReactNode; hasAuxiliary?: boolean }) {
   const steps = executionGraph ? [] : legacySteps.filter(step=>!isExecutionLifecycleStep(step.id))
   const lifecycleSteps = executionGraph ? [] : legacySteps.filter(step=>isExecutionLifecycleStep(step.id))
   const branches = executionGraph ? [] : legacyBranches
@@ -877,7 +886,7 @@ function AttemptActivity({ onOpenDetails, modelContextAction, activities, modelR
   const busSummary=serviceBusSummary([...toolActivities.map(item=>({id:callId(item),serviceBusCalls:item.serviceBusCalls})),...(executionGraph?.executions.flatMap(execution=>execution.tools)??[])])
   const busStatistics=(busSummary.count!==undefined||busSummary.unknown>0)&&<span title="只统计本轮已返回工具调用的服务总线尝试次数。历史复用不重复计数，后台任务累计值不计入。"> · 服务总线 {busSummary.count===undefined?'—':`${busSummary.unknown?'≥ ':''}${busSummary.count} 次`}{busSummary.unknown?`（${busSummary.unknown} 次工具未提供统计）`:''}</span>
   const focus = selectedGraphFocus === 'tools' && !executionGraph ? (toolCount > 0 ? 'tools' : 'thinking') : executionGraph && selectedGraphFocus ? selectedGraphFocus : executionGraph || steps.length > 0 || branches.length > 0 ? 'tasks' : toolCount > 0 ? 'tools' : 'thinking'
-  const followLightweight=running&&!['completed','failed','cancelled','interrupted'].includes(phase??'')&&(selectedGraphFocus==='tools'||focus==='thinking')
+  const followLightweight=running&&!readerActive&&!['completed','failed','cancelled','interrupted'].includes(phase??'')&&(selectedGraphFocus==='tools'||focus==='thinking')
   const processOpen=open||followLightweight
   const processWasOpened=useRef(false)
   useLayoutEffect(()=>{if(processOpen)processWasOpened.current=true},[processOpen])
@@ -1054,7 +1063,7 @@ function AttemptActivity({ onOpenDetails, modelContextAction, activities, modelR
   </AnswerDetailSheet>}{!hasProcess ? <button type="button" className="capstone-process-auxiliary-entry" aria-label="放大阅读执行过程" title="查看任务资料与记录" onClick={openReader}><Maximize2 aria-hidden="true" />任务资料与记录</button> : <div className={`capstone-chat-activity-frame${running ? ' is-running' : ' is-settled'}`} aria-busy={running}>{branches.some(branch => !steps.some(step => step.id === branch.parentStepId)) && <div aria-label="父步骤未在当前记录中的子分支"><ResearchBranchItems branches={branches.filter(branch => !steps.some(step => step.id === branch.parentStepId))} storageKey={stepStorageKey} /></div>}<details ref={detailsRef} className={`capstone-chat-activity capstone-chat-activity-attached${terminalClass}`} open={processOpen} onToggle={event=>{if(followLightweight&&!event.currentTarget.open){event.currentTarget.open=true;return}if(event.currentTarget.open===processOpen)return;onOpenChange(event.currentTarget.open)}}>
     <summary onClick={event=>{const target=event.target;if(target instanceof Element&&target.closest('button,a'))return;event.preventDefault();if(!followLightweight)onOpenChange(!open)}}><Activity aria-hidden="true" /><span title={toolCount===0?'当前记录未提供可核对的工具调用数量，可查看执行过程。':undefined}>{queued ? '排队中' : running ? '正在执行' : terminalLabel} {focus === 'thinking' ? (queued?'等待开始':running&&parentModels.length===0?'准备执行':'思考状态') : <>{focus === 'tasks' && foldSteps.length > 0 ? `${foldSteps.length} 个任务步骤 · ` : ''}{toolCount>0?`${toolCount} 次工具调用`:'工具调用数未记录'}</>}{busStatistics}{modelSummary}{elapsed === undefined ? '' : ` · 总耗时 ${formatDuration(elapsed)}`}</span>{traceIssues.length > 0 && <button type="button" className="capstone-process-trace-warning" aria-label="定位工具记录缺失" onClick={event => { event.preventDefault(); event.stopPropagation(); openReader(); setTraceFocus(previous => ({ ...traceIssues[0], revision: (previous?.revision ?? 0) + 1 })) }}><AlertTriangle aria-hidden="true" />工具记录缺失 · {traceIssues.reduce((sum, issue) => sum + issue.missingToolIds.length, 0)}项</button>}{!open && <small>查看执行过程</small>}<span className="capstone-process-toolbar">{processOpen&&focus==='tools'&&toolCount>0&&toolControls(false)}{open && focus === 'tasks' && foldSteps.length > 0 && <span className="capstone-process-controls" role="group" aria-label="步骤显示"><button type="button" aria-label="展开步骤" title="展开全部步骤" disabled={foldSteps.every(step => isStepOpen(step.id))} onClick={event => { event.preventDefault(); event.stopPropagation(); foldAll(true) }}><ChevronsUpDown aria-hidden="true" /></button><button type="button" aria-label="折叠步骤" title="折叠全部步骤" disabled={foldSteps.every(step => !isStepOpen(step.id))} onClick={event => { event.preventDefault(); event.stopPropagation(); foldAll(false) }}><ChevronsDownUp aria-hidden="true" /></button></span>}<button type="button" className="capstone-process-enlarge" title="放大阅读执行过程" aria-label="放大阅读执行过程" onClick={event => { event.preventDefault(); event.stopPropagation(); openReader() }}><Maximize2 aria-hidden="true" /></button></span></summary>
     {(processOpen || (!running && processWasOpened.current)) && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-complete-process"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}
-  </details>{executionGraph&&<ResearchProgressSummary nodes={executionGraph.current.nodes} limitations={[...progress.filter(item=>item.kind==='limitation').map(item=>item.text),...executionGraph.executions.flatMap(item=>item.tools.flatMap(tool=>tool.returnLimitations?.notes??[]))]} running={running}/ >}{lastWork && <div className="capstone-chat-activity-preview" aria-label="中断前的工作记录"><p className="capstone-task-goal">中断前的工作记录（不代表任务已完成）</p><TaskProgressItems items={[lastWork]} /></div>}{running && !processOpen && !executionGraph && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-chat-activity-preview" aria-label="执行过程预览"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}</div>}</>
+  </details>{executionGraph&&<ResearchProgressSummary nodes={executionGraph.current.nodes} limitations={[...progress.filter(item=>item.kind==='limitation').map(item=>item.text),...executionGraph.executions.flatMap(item=>item.tools.flatMap(tool=>tool.returnLimitations?.notes??[]))]} running={running}/ >}{lastWork && <div className="capstone-chat-activity-preview" aria-label="中断前的工作记录"><p className="capstone-task-goal">中断前的工作记录（不代表任务已完成）</p><TaskProgressItems items={[lastWork]} /></div>}{running && !readerActive && !processOpen && !executionGraph && <div ref={processViewport} onScroll={observeProcessScroll} className="capstone-chat-activity-preview" aria-label="执行过程预览"><TaskProgressItems items={progress.filter(item => !item.stepId && item.kind !== 'goal')} />{process()}</div>}</div>}</>
 }
 
 function LegacyActivity({ activities, running }: { activities: ChatActivity[]; running: boolean }) {
@@ -1162,12 +1171,13 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const role = useAuiState((state) => state.message.role)
   const content = useAuiState((state) => state.message.content)
   const id = useAuiState((state) => state.message.id)
-  const { restoreAnchor, preserveControl, finishedAttempt } = useContext(AnswerReadingContext)
+  const { restoreAnchor, preserveControl, finishedAttempt, connected = true, silentThrough = 0 } = useContext(AnswerReadingContext)
   const footerRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => restoreAnchor(id), [id, restoreAnchor])
   const status = useAuiState((state) => state.message.status)
   const custom = useAuiState((state) => state.message.metadata?.custom) as Record<string, unknown> | undefined
   const taskIssues = custom?.taskIssues as ReturnType<typeof reportedTaskIssues> | undefined
+  const updates = Array.isArray(custom?.readerUpdates) ? custom.readerUpdates as ReaderUpdate[] : []
   const author = custom?.runtimeMode === 'pi_reference' ? 'Pi' : 'CAPSTONE'
   const rawText=messageText({content})
   const text=role==='assistant'&&rawText.split(/\r?\n/,1)[0].trim().startsWith('//')
@@ -1268,7 +1278,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const terminalNotice = typeof custom?.terminalNotice === 'string' ? custom.terminalNotice : undefined
   const completedAnswer = !terminalNotice && hasText && role === 'assistant' && status?.type === 'complete'
   const processContent = <>
-    {role === 'assistant' && (showActivity || status?.type === 'running' || hasAuxiliary) && <AttemptActivity onOpenDetails={status?.type !== 'running' ? () => openHistoricalProcess?.(attemptId) : undefined} modelContextAction={(dispatchId,close)=>{
+    {role === 'assistant' && (showActivity || status?.type === 'running' || hasAuxiliary) && <AttemptActivity readerActive={updates.length > 0} onOpenDetails={status?.type !== 'running' ? () => openHistoricalProcess?.(attemptId) : undefined} modelContextAction={(dispatchId,close)=>{
       const contextId=attemptId&&resolveRequestContext?.(attemptId,dispatchId)
       return contextId&&onOpenInstructionContext?<button type="button" className="capstone-request-context-action" data-context-request={dispatchId} aria-pressed={linkedContextAttempt===attemptId&&linkedContextDispatch===dispatchId} aria-label="查看此请求上下文" title="查看此请求上下文" onClick={()=>{close();onOpenInstructionContext(attemptId,contextId)}}><Layers size={15} aria-hidden="true"/></button>:null
     }} activities={activities} compactions={Array.isArray(custom?.compactions) ? custom.compactions as ProcessCompaction[] : []} modelRequests={Array.isArray(custom?.modelRequests) ? custom.modelRequests as ProcessModelCall[] : []} initialThinking={custom?.initialThinking as InitialThinking|undefined} nativeGraphFocus={custom?.nativeGraphFocus === 'tools' || custom?.nativeGraphFocus === 'tasks' ? custom.nativeGraphFocus : undefined} executionGraph={custom?.executionGraph as ExecutionGraph | undefined} diagnostics={Array.isArray(custom?.stepDiagnostics) ? custom.stepDiagnostics as TaskStepDiagnostic[] : []} branches={Array.isArray(custom?.researchBranches) ? custom.researchBranches as ResearchBranch[] : []} steps={Array.isArray(custom?.taskSteps) ? custom.taskSteps as TaskStep[] : []} stepStorageKey={typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId} progress={Array.isArray(custom?.taskProgress) ? custom.taskProgress as TaskProgress[] : []} goal={typeof custom?.researchGoal === 'string' ? custom.researchGoal : undefined} phase={typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : undefined} running={status?.type === 'running'} open={activityOpen} onOpenChange={(open) => { if (open) selectPanel('process'); else if (activePanel === 'process') selectPanel(null) }} startedAt={startedAt} durationMs={durationMs} detailsRef={activityRef} hasAuxiliary={hasAuxiliary} auxiliary={<>
@@ -1303,13 +1313,15 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
         <p>{custom.retainedResearchGoal}</p>
       </details>}
       {custom?.recoveredDelivery === true && <ThreadSystemNotice tone="info">执行中断后已恢复交付。</ThreadSystemNotice>}
+      {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough}
+        state={messageState === 'running' ? 'running' : completedAnswer ? 'complete' : 'stopped'}/>}
       {terminalNotice ? <>
         {typeof custom?.partialText === 'string' && custom.partialText && <MarkdownMessage>{custom.partialText}</MarkdownMessage>}
         <ThreadSystemNotice tone={custom?.terminalPhase === 'failed' ? 'error' : 'info'}><MarkdownMessage>{terminalNotice}</MarkdownMessage></ThreadSystemNotice>
       </> : completedAnswer ? <FoldableAnswer id={id} attemptId={attemptId} text={text} author={author} finishedAt={finishedAt}
         summary={inlineExecution ? coreReply : undefined} toolbar={inlineExecution ? toolbar : undefined} /> : hasText
         ? role==='assistant'?<MarkdownMessage>{text}</MarkdownMessage>:debugTurn?<><p>/debug {debugTurn[2]}</p><details><summary>查看本轮调查输入</summary><pre>{text}</pre></details></>:<MessagePrimitive.Parts components={{Text:()=> <MessagePartPrimitive.Text smooth={false} component="p" />}}/>
-        : role === 'assistant' && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
+        : role === 'assistant' && (!updates.length || terminalWithoutText) && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
     </div>
     {role === 'assistant' && !!taskIssues?.length && <aside className="capstone-task-issues" aria-label="本轮仍需处理">
       <strong>本轮仍需处理</strong>
@@ -1453,7 +1465,7 @@ function ComposerSurface({ initialRestoreError, productReferenceReader, disabled
       onClickCapture={event => { if (event.target instanceof Element && event.target.closest('.capstone-chat-send') && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}
       onKeyDownCapture={event => { if (event.target instanceof HTMLTextAreaElement && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229 && !reserveSend()) { event.preventDefault(); event.stopPropagation() } }}>
       {storageError&&<p role="alert">{storageError}</p>}
-      <ComposerPrimitive.Input ref={inputRef} autoFocus aria-label={label} placeholder={recovery ? '可暂存草稿。返回当前对话后可发送新指令。' : textOnly ? '描述目标、已有资料与期望交付…' : isRunning ? '可先写下一条任务，完成后发送…' : disabled ? '可继续编辑草稿，当前操作完成后发送…' : placeholder ?? '描述你的任务，或输入 / 查看操作…'} disabled={lockDraft} submitMode="enter" />
+      <ComposerPrimitive.Input ref={inputRef} autoFocus aria-label={label} placeholder={recovery ? '可暂存草稿。返回当前对话后可发送新指令。' : textOnly ? placeholder ?? '描述目标、已有资料与期望交付…' : isRunning ? '可先写下一条任务，完成后发送…' : disabled ? '可继续编辑草稿，当前操作完成后发送…' : placeholder ?? '描述你的任务，或输入 / 查看操作…'} disabled={lockDraft} submitMode="enter" />
       <div className="capstone-composer-footer"><div className="capstone-composer-toolbar" aria-label="输入工具栏">{leadingControls}{inputTools}{controls}</div><div className="capstone-composer-actions">
         {isRunning && canCancel ? <ComposerPrimitive.Cancel className="capstone-chat-stop" aria-label={cancelLabel} title={cancelLabel} disabled={cancelDisabled} onMouseDown={(event) => event.preventDefault()}><Square aria-hidden="true" /></ComposerPrimitive.Cancel> : <ComposerPrimitive.Send className="capstone-chat-send" aria-label={sendLabel} title={sendLabel} disabled={disabled || isEmpty || (!textOnly && !recovery && Boolean(inputDraftError(inputDraft, inputCatalog)))} onMouseDown={(event) => event.preventDefault()}><ArrowUp aria-hidden="true" /></ComposerPrimitive.Send>}
       </div></div>
@@ -1643,6 +1655,40 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     }
   }
   const viewportRef = useRef<HTMLDivElement>(null)
+  const readingAbove = useRef(false)
+  const [readerNotice, setReaderNotice] = useState(false)
+  const lastUpdate = useMemo(() => {
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      const reply = allMessages[i]
+      if (reply.role !== 'assistant') continue
+      const rows = reply.metadata?.custom?.readerUpdates as ReaderUpdate[] | undefined
+      return rows?.at(-1)
+    }
+  }, [allMessages])
+  const noticeCursor = useRef({key: storageKey, through: lastUpdate?.eventSeq ?? 0})
+  // The message store can deliver restored metadata after the connection
+  // becomes live. Use the owner's sequence before handing it to that store.
+  const connected = !connectionState || connectionState === 'live'
+  const replay = useRef({connected:false, key:storageKey, through:0})
+  const silentThrough = connected && replay.current.connected && replay.current.key === storageKey
+    ? replay.current.through : lastUpdate?.eventSeq ?? 0
+  useLayoutEffect(() => {
+    replay.current = {connected, key:storageKey, through:silentThrough}
+  }, [connected, storageKey, silentThrough])
+  useEffect(() => {
+    const previous = noticeCursor.current
+    const through = lastUpdate?.eventSeq ?? 0
+    if (previous.key !== storageKey) {
+      readingAbove.current = false
+      setReaderNotice(false)
+      noticeCursor.current = {key: storageKey, through}
+      return
+    }
+    if (through > previous.through) {
+      previous.through = through
+      if (readingAbove.current && historyAtLatest && through > silentThrough) setReaderNotice(true)
+    }
+  }, [lastUpdate, storageKey, historyAtLatest, silentThrough])
   const savedPosition=useHasSavedSessionPosition('conversation')
   const [restoringSessionPosition,setRestoringSessionPosition]=useState(savedPosition)
   useLayoutEffect(()=>{if(savedPosition)setRestoringSessionPosition(true)},[savedPosition])
@@ -1656,6 +1702,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     terminalCursor.current.seq=latest.eventSeq
     setFinishedAttempt({id:latest.attemptId,sequence:latest.eventSeq})
     requestAnimationFrame(()=>{
+      if (readingAbove.current && lastUpdate) return
       const viewport=viewportRef.current
       const answer=[...viewport?.querySelectorAll<HTMLElement>('[aria-label="智能体回答"]')??[]].find(node=>node.dataset.attemptId===latest.attemptId)
       const instruction=answer&&[...viewport?.querySelectorAll<HTMLElement>('[aria-label="用户指令"]')??[]].filter(node=>Boolean(node.compareDocumentPosition(answer)&Node.DOCUMENT_POSITION_FOLLOWING)).at(-1)
@@ -1984,12 +2031,18 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     onScroll: (event: React.UIEvent<HTMLElement>) => {
       const position = readingScroll.current
       const top = event.currentTarget.scrollTop
+      if (position.engaged) {
+        readingAbove.current = event.currentTarget.scrollHeight - event.currentTarget.clientHeight - top > 48
+        if (!readingAbove.current) setReaderNotice(false)
+      }
       if (position.engaged && top < position.top) prefetchOlder(event.currentTarget)
       position.top = top
     },
     onKeyDown: cancelReadingScrollIntentForKey,
   }
   function returnToLatest() {
+    readingAbove.current = false
+    setReaderNotice(false)
     setRestoringSessionPosition(false)
     setHistoryError(null)
     requestLatestScroll()
@@ -2119,7 +2172,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     <SystemActionContext.Provider value={onSystemAction}>
     <AttemptRecordsContext.Provider value={onReadAttemptRecords}>
     <HistoricalProcessContext.Provider value={onOpenHistoryDetails}>
-    <AnswerReadingContext.Provider value={{ collapsed: collapsedAnswers, toggle: toggleAnswer, restoreAnchor: restoreReadingAnchor, preserveControl,finishedAttempt }}>
+    <AnswerReadingContext.Provider value={{ collapsed: collapsedAnswers, toggle: toggleAnswer, restoreAnchor: restoreReadingAnchor, preserveControl,finishedAttempt, connected, silentThrough }}>
     <InstructionProductsContext.Provider value={{scopes:providedInstructionScopes??instructionProductScopes(allMessages),open:onOpenInstructionProducts}}>
     <ChatMessageContext.Provider value={{ requestLocation, onOpenInstructionContext, resolveRequestContext, contextAttempts, linkedContextAttempt, linkedContextOrigin, linkedContextLabel, linkedContextDispatch, inlineExecution, selectedNetworkAttempt, networkAttemptIds, onShowNetwork, onRegenerate: isRunning ? undefined : onRegenerate, onFollowup: isRunning ? undefined : onFollowup, canRerunCompleted, modelSummary, showActivity, resultProjections, onFocusElement, onOpenResultProduct, onOpenTaskResults, nativeArtifacts, onOpenNativeArtifact, readInstructionFile, saveInstructionFile }}>
     <div className="capstone-assistant-thread" data-testid="assistant-ui-chat" onClickCapture={event => {
@@ -2153,6 +2206,9 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         <InstructionMarkers viewportRef={viewportRef} />
         {legacyActivity && normalizedActivity.length > 0 && <LegacyActivity activities={normalizedActivity} running={isRunning} />}
         {!readOnly && <div className="capstone-chat-composer">
+          {readerNotice && historyAtLatest && <button type="button" className="reader-jump" onClick={returnToLatest}>
+            {isRunning ? '有新进展' : '查看最新回复'} ↓
+          </button>}
           {(productReferenceError||restoredText.error)&&<p role="alert">{productReferenceError||restoredText.error}</p>}
           {activeAlignmentCheckpoint && !alignmentReplyDismissed && !isRunning && (
             <div className="alignment-reply-chip-bar">

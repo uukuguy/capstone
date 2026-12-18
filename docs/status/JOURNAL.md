@@ -2758,3 +2758,6 @@ check passed. No CI, integration or remote deployment performed.
 - #765 CI passed. Revision fencing and repeated inspections passed 61 Kernel, 704 application and 215 Node checks. 35 skipped.
 - fc9b51a9f merged through #766 as ad3ee9fd7. Repeated inspections identify their original. Corrections fence direct and composed reads.
 - Reader events passed 61 Kernel, 815 application and 215 Node checks. 35 skipped. G6 exposed incorrect list counts.
+- 7d3dd0aa5 merged through #767 as ee99e2b95. A checked intent can reach the thread without extra requests.
+- CI passed for #766 and #767. Reader history passed 28 database checks and 324 App checks.
+- Alignment passed 617 Python and 44 Node checks. 43 skipped. Chrome replay passed at 1440 and 390 pixels.

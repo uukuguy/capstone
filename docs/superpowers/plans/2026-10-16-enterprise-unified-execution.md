@@ -23,7 +23,8 @@
 - PR #764 交付同轮交接判断与依据。缺少模型说明时也能恢复选择，正式网关试验单独记录。
 - PR #765 交付核验后交接原请求。预览、已选读取和需审批三种模拟场景均按条件停止。
 - PR #766 交付按原件判断重复检查。改令后回读、复核与换字段通过。
-- `feat/work-updates` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。接入主会话进展的宿主发布和事件传递。验证权限、重放、纠偏与无新增模型请求。继续业务对照。
+- PR #767 交付核准后发布关键进展。同次决策与会话回环通过。安徽原题尚未收敛。
+- `feat/reader-progress` → dev。shared-agent 按[自主推理架构基线](../specs/2026-12-18-autonomous-reasoning.md)推进。按[协作对齐设计](../specs/2026-12-18-alignment-dialogue.md)接入主会话进展。保持进展、诊断与回答分离。继续验证计数与执行选择。
 
 - `fix/atlas-observations` 、`fix/gateway-decision-context` 和 `fix/gateway-reference-preflight` 已通过 PR #736–#738 合入 dev。范围包括压缩预览、按授权读取建议、按物理分区证据停止重复探索。依赖当前任务的网关契约与不可变回执。
 - `docs/atlas-regression` → dev。验收按[本机回归记录](../../reviews/2026-12-18-gateway-observations.md)逐轮核对口径、同源缺口、独立来源及拒绝虚构数值。范围限本机，保留副驾与 M4 原计划。

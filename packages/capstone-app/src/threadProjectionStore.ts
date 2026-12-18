@@ -1,3 +1,4 @@
+import {readerUpdate} from './readerUpdates'
 import {applicationCapacity,CapacityError,observeCapacity,rethrowDebugCapacity,assertCapacity} from './applicationCapacity'
 import { parseContext, parseThreadSnapshot, type CommandReceipt, type EventEnvelope, type EventPage, type ModelContextSnapshot, type ThreadSnapshot } from './threadProtocol'
 import { parseNetworkDiagram, parseNetworkView } from './networkValidation'
@@ -429,7 +430,10 @@ export class ThreadProjectionStore {
 
   private retainConversation(events:readonly EventEnvelope[], projected = false):void {
     for(const event of events){
-      if(event.visibility==='public'&&['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)){
+      if(readerUpdate(event)){
+        // Public paragraphs survive eviction of large process records.
+        this.conversationArchive.set(event.eventSeq,event)
+      }else if(event.visibility==='public'&&['runtime_action','runtime_event','assistant_thinking_delta'].includes(event.eventType)){
         if(!this.conversationDiagnostics.has(event.eventSeq)){
           const bytes=new TextEncoder().encode(JSON.stringify(event)).byteLength
           this.conversationDiagnostics.set(event.eventSeq,event)

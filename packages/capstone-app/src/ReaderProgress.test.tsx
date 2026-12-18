@@ -1,0 +1,120 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
+import {readerUpdates, type ReaderUpdate} from './readerUpdates'
+import type {EventEnvelope} from './threadProtocol'
+import CapstoneAssistantThread, {projectAssistantMessages} from './CapstoneAssistantThread'
+
+afterEach(() => {cleanup(); localStorage.clear(); sessionStorage.clear()})
+
+function envelope(seq:number, type:string, payload:Record<string,unknown>={}):EventEnvelope {
+  return {eventId:'e'+seq,eventSeq:seq,eventType:type,threadId:'thr',attemptId:'run1',eventVersion:1,runId:'r',
+    occurredAt:'2026-12-18T12:00:00Z',visibility:'public',payload}
+}
+function note(seq:number, text:string, kind:ReaderUpdate['kind']='intent', revision=1, extra:Record<string,unknown>={}){
+  return envelope(seq,'runtime_event',{native_type:'reader_update',reader_update:{
+    schema:'capstone-reader-update/1',id:'update-'+String(seq).padStart(24,'0'),sequence:seq,thread_id:'thr',attempt_id:'run1',
+    revision,kind,author:kind==='intent'?'model':'host',text,...(kind==='applied'?{instruction_id:'u1'}:{}),...extra}})
+}
+const start=envelope(1,'attempt_started')
+const finished=envelope(10,'attempt_completed',{answer:'正式答复。'})
+const props={disabled:false,activity:[],onSend:async()=>{},onCancel:async()=>{},inlineExecution:true}
+
+it('accepts only same-thread, current, ordered public paragraphs and ends at the first terminal',()=>{
+  const first=note(2,'可见')
+  const events=[finished,note(11,'终态后'),note(9,'旧范围','intent',1),note(8,'已采纳','applied',2),
+    note(7,'已撤回','intent',1,{sequence:1}),note(6,'含有内部字段','intent',1,{debug:'raw'}),
+    note(5,'<b>无效</b>'),note(4,'伪造数量','progress',1,{author:'model'}),note(3,'异源','limit',1,{attempt_id:'other'}),
+    {...first,threadId:'other'}, first, {...first,eventSeq:4}, {...note(6,'调试'),visibility:'diagnostic' as const},
+    envelope(7,'assistant_process_delta',{text:'不公开'}),envelope(8,'assistant_thinking_delta',{text:'不公开'})]
+  expect(readerUpdates(events,'thr','run1').map(row=>row.text)).toEqual(['可见','已采纳'])
+  expect(readerUpdates(events,'other','run1')).toEqual([])
+})
+
+it('keeps the two latest updates and current limit in the answer without moving keyboard focus',async()=>{
+  const initial=[start,note(2,'已检查第一项。'),note(3,'本次缺少部分资料。','limit'),note(4,'收到八份。','progress')]
+  const {container,rerender}=render(<CapstoneAssistantThread {...props} isRunning events={initial}/>)
+  const live=()=>container.querySelector('.reader-progress-live')?.textContent
+  expect(live()).toBe('')
+  const input=screen.getByLabelText('Thread 指令')
+  act(()=>input.focus())
+  const latest=[...initial,note(5,'已收到十六份。','progress'),note(6,'接下来核对单位。')]
+  rerender(<CapstoneAssistantThread {...props} isRunning events={latest}/>)
+  const section=screen.getByLabelText('关键进展')
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(3)
+  expect(section.querySelector(':scope > [data-kind=limit]')?.textContent).toContain('本次缺少')
+  expect(section.textContent).not.toContain('收到八份。')
+  expect(section.querySelector('summary')?.textContent).toContain('较早进展')
+  expect(document.activeElement).toBe(input)
+  expect(container.querySelector('.capstone-chat-placeholder')).toBeNull()
+  await waitFor(()=>expect(live()).toBe('已收到十六份。 接下来核对单位。'))
+  rerender(<CapstoneAssistantThread {...props} isRunning connectionState="reconnecting" events={latest}/>)
+  expect(section.textContent).toContain('正在同步进展')
+  rerender(<CapstoneAssistantThread {...props} isRunning connectionState="live" events={[...latest,note(7,'补齐历史。')]}/>)
+  await waitFor(()=>expect(live()).toBe(''))
+  expect(section.textContent).toContain('补齐历史。')
+  expect(document.activeElement).toBe(input)
+  rerender(<CapstoneAssistantThread {...props} isRunning connectionState="live"
+    events={[...latest,note(7,'补齐历史。'),note(8,'新的核对方向。')]}/>)
+  await waitFor(()=>expect(live()).toBe('新的核对方向。'))
+})
+
+it('leaves the trace available on demand and does not preview diagnostics under an update',()=>{
+  const events = [start, envelope(2,'runtime_action',{phase:'started'}), note(3,'检查范围。'), envelope(4,'runtime_action',{
+    phase:'response_completed',response_kind:'tools',response_intent:'核对指标定义',
+  })]
+  const {container}=render(<CapstoneAssistantThread {...props} isRunning events={events}/>)
+  const trace = container.querySelector<HTMLDetailsElement>('details.capstone-chat-activity')!
+  expect(trace.open).toBe(false)
+  expect(screen.queryByLabelText('执行过程预览')).toBeNull()
+  expect(screen.queryByText('核对指标定义')).toBeNull()
+  fireEvent.click(trace.querySelector('summary')!)
+  expect(trace.open).toBe(true)
+  expect(screen.getByText('核对指标定义')).toBeTruthy()
+  fireEvent.click(trace.querySelector('summary')!)
+  expect(trace.open).toBe(false)
+  expect(screen.queryByLabelText('执行过程预览')).toBeNull()
+})
+
+it('folds the transcript on success and copies only the answer',async()=>{
+  const events=[start,note(2,'检查范围。'),finished,note(11,'过期更新。')]
+  const copy=vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copy}})
+  const messages=projectAssistantMessages(events)
+  expect(messages).toHaveLength(1)
+  expect(messages[0].content).toEqual([{type:'text',text:'正式答复。'}])
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events}/>)
+  const section=screen.getByLabelText('关键进展')
+  const history=section.querySelector('details')!
+  expect(history.open).toBe(false)
+  expect(section.textContent).not.toContain('过期更新')
+  fireEvent.click(history.querySelector('summary')!)
+  expect(history.open).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'复制回答'}))
+  await waitFor(()=>expect(copy).toHaveBeenCalledWith('正式答复。'))
+})
+
+it('keeps the corrected scope after interruption without restoring a stale limit',()=>{
+  const events=[start,note(2,'旧限制','limit'),note(3,'按新范围核对','applied',2),note(4,'新月份','intent',2),
+    envelope(5,'attempt_cancelled',{answer:'已停止。'})]
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events}/>)
+  const section=screen.getByLabelText('关键进展')
+  expect(section.dataset.state).toBe('stopped')
+  expect(section.querySelector(':scope > [data-kind=limit]')).toBeNull()
+  expect(section.querySelector('details')?.textContent).toContain('旧限制')
+  expect(section.querySelector(':scope > [data-kind=applied]')?.textContent).toContain('按新范围核对')
+  expect(section.querySelector(':scope > [data-kind=intent]')?.textContent).toContain('新月份')
+})
+
+it('keeps the reading position and offers a jump when a live update arrives below it',()=>{
+  const {rerender}=render(<CapstoneAssistantThread {...props} isRunning events={[start]}/>)
+  const panel=screen.getByRole('region',{name:'会话内容'})
+  Object.defineProperties(panel,{clientHeight:{value:250},scrollHeight:{value:1500}})
+  panel.scrollTop=250
+  fireEvent.wheel(panel,{deltaY:-25})
+  panel.scrollTop=225
+  fireEvent.scroll(panel)
+  rerender(<CapstoneAssistantThread {...props} isRunning events={[start,note(2,'新记录')]}/>)
+  expect(panel.scrollTop).toBe(225)
+  fireEvent.click(screen.getByRole('button',{name:/有新进展/}))
+  expect(panel.scrollTop).toBe(1250)
+})

@@ -64,6 +64,7 @@ from .task_record_reader import (
 from .network_diagram import normalize_network_diagram
 from .result_projection import ResultProjection, normalize_result_projection, validate_artifact_reference
 from .thread_management import (
+    CONVERSATION_EVENT_SQL, conversation_event,
     CONVERSATION_HISTORY_PAGE_ITEMS, CONVERSATION_HISTORY_TYPES, history_cursor, history_page,
     network_context_page, thread_descriptor, thread_list_page, validate_limit,
 )
@@ -2011,7 +2012,7 @@ class InMemoryThreadService(NativeExecutionOwner):
             cursor = history_cursor(self._snapshot, before)
             events = list(islice((event for event in reversed(self._events)
                 if event.event_seq < cursor and event.visibility == "public"
-                and (not conversation or event.event_type in CONVERSATION_HISTORY_TYPES)), limit + 1))
+                and (not conversation or conversation_event(event))), limit + 1))
             return history_page(thread_id, cursor, events, limit, conversation=conversation)
 
     def read_network_events(self, thread_id: str, *, context_id: str | None = None, attempt_id: str | None = None) -> dict[str, Any]:
@@ -4626,11 +4627,11 @@ class PostgresThreadService(NativeExecutionOwner):
         cursor = history_cursor(self.snapshot(thread_id), before)
         with self._connect() as connection:
             rows = connection.execute(
-                """WITH candidates AS (
+                f"""WITH candidates AS (
                      SELECT event_seq, octet_length(payload::text) + 1024 AS bytes
                      FROM capstone_thread_events
                      WHERE thread_id = %s AND event_seq < %s AND visibility = 'public'
-                       AND COALESCE(event_type = ANY(%s::text[]), TRUE)
+                       AND {CONVERSATION_EVENT_SQL}
                      ORDER BY event_seq DESC LIMIT %s
                    ), budget AS (
                      SELECT event_seq, sum(bytes) OVER (ORDER BY event_seq DESC) AS total,
@@ -4647,7 +4648,7 @@ class PostgresThreadService(NativeExecutionOwner):
             if page["events"]:
                 remaining = connection.execute(
                     "SELECT EXISTS(SELECT 1 FROM capstone_thread_events WHERE thread_id = %s AND event_seq < %s "
-                    "AND visibility = 'public' AND COALESCE(event_type = ANY(%s::text[]), TRUE)) AS more",
+                    f"AND visibility = 'public' AND {CONVERSATION_EVENT_SQL}) AS more",
                     (thread_id, page["next_before_event_seq"], types),
                 ).fetchone()
                 assert remaining is not None

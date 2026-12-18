@@ -18,6 +18,24 @@ CONVERSATION_HISTORY_TYPES = (
 )
 CONVERSATION_HISTORY_PAGE_ITEMS = 12
 
+# Match the same narrow projection before LIMIT and when checking the next
+# cursor. Ordinary runtime events remain in the execution record only.
+CONVERSATION_EVENT_SQL = """(COALESCE(event_type = ANY(%s::text[]), TRUE) OR (
+    event_type = 'runtime_event' AND payload->>'native_type' = 'reader_update'
+    AND payload->'reader_update'->>'schema' = 'capstone-reader-update/1'
+    AND payload->'reader_update'->>'thread_id' = thread_id
+    AND payload->'reader_update'->>'attempt_id' = attempt_id))"""
+
+
+def conversation_event(event: EventEnvelope) -> bool:
+    if event.event_type in CONVERSATION_HISTORY_TYPES:
+        return True
+    update = event.payload.get("reader_update")
+    return bool(event.event_type == "runtime_event" and event.payload.get("native_type") == "reader_update"
+                and isinstance(update, dict) and update.get("schema") == "capstone-reader-update/1"
+                and event.attempt_id and update.get("thread_id") == event.thread_id
+                and update.get("attempt_id") == event.attempt_id)
+
 
 def validate_limit(limit: int, maximum: int) -> None:
     if type(limit) is not int or not 1 <= limit <= maximum:

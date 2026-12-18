@@ -9,7 +9,7 @@ from capstone_agent.reader_update import ReaderProjection, ReaderUpdates
 from capstone_agent.thread_service import InMemoryThreadService
 from capstone_agent.thread_worker import run_pending_attempt
 from test_enterprise_normal_chat import native_executor
-from test_thread_postgres import _snapshot
+from test_thread_postgres import _command, _snapshot, postgres_thread_service
 from test_thread_work_execution import command
 
 QUERY = "核对调度口径风电与调度风电是否同义，再查一月。"
@@ -135,3 +135,47 @@ def test_host_http_worker_and_thread_publish_only_aligned_admitted_intent(tmp_pa
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("postgres", [False, True])
+def test_history_keeps_only_bound_public_updates_before_applying_the_cursor(request, postgres):
+    if postgres:
+        service, thread_id = request.getfixturevalue("postgres_thread_service")
+        service.create_thread(_snapshot(thread_id))
+    else:
+        thread_id = "thr_reader_history"
+        service = InMemoryThreadService(_snapshot(thread_id))
+    service.submit_command(_command(thread_id))
+    claim = service.claim_attempt("reader", 30)
+    assert claim
+    attempt = claim.attempt.attempt_id
+    view = ReaderProjection(thread_id, attempt, "task", QUERY)
+    note, = select(ReaderUpdates("task", attempt, QUERY, 1))
+    update = view.project(note)
+    assert update
+    for payload, visibility in [
+        ({"native_type": "reader_update", "reader_update": update}, "public"),
+        ({"native_type": "reader_update", "reader_update": update}, "diagnostic"),
+        ({"native_type": "reader_update", "reader_update": {**update, "attempt_id": "other"}}, "public"),
+        ({"native_type": "reader_update", "reader_update": {**update, "thread_id": "other"}}, "public"),
+        ({"native_type": "reader_update", "reader_update": {**update, "schema": "unknown"}}, "public"),
+        ({"native_type": "tool_execution_end", "reader_update": update}, "public"),
+        ({"native_type": "reader_update_omitted"}, "public"),
+    ]:
+        service.append_runtime_event(claim, event_type="runtime_event", payload=payload, visibility=visibility)
+    service.finish_attempt(claim, phase="completed", payload={"answer": "done"})
+    events = []
+    cursor = None
+    for _ in range(12):
+        page = service.read_history(thread_id, before=cursor, limit=1, conversation=True)
+        assert len(page["events"]) == 1
+        events.extend(page["events"])
+        if not page["has_more"]:
+            break
+        cursor = page["next_before_event_seq"]
+    assert [e["event_type"] for e in events] == [
+        "attempt_completed", "runtime_event", "attempt_started", "command_accepted"]
+    assert events[1]["payload"]["reader_update"] == update
+    raw = service.read_history(thread_id)["events"]
+    assert sum(row["event_type"] == "runtime_event" and "native_type" in row["payload"] for row in raw) == 6
+    assert all(row["visibility"] == "public" for row in raw)

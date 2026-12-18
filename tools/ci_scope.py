@@ -804,7 +804,30 @@ ALIGNED_WORK_MODE_FILES = ALIGNED_WORK_MODE_ANCHORS | {
 }
 
 
+READER_PROGRESS_REQUIRED = {
+    'packages/capstone-agent/tests/test_reader_update.py',
+    'packages/capstone-app/src/ReaderProgress.tsx',
+    'packages/capstone-app/src/ReaderProgress.test.tsx',
+}
+READER_PROGRESS_FILES = READER_PROGRESS_REQUIRED | {
+    'packages/capstone-agent/src/capstone_agent/host_api.py',
+    'packages/capstone-agent/src/capstone_agent/thread_management.py',
+    'packages/capstone-agent/src/capstone_agent/thread_service.py',
+    *(f'packages/capstone-app/src/{name}' for name in (
+        'CapstoneAssistantThread.tsx', 'ReaderProgress.css', 'readerUpdates.ts',
+        'threadProjectionStore.ts', 'threadProjectionStore.test.ts',
+    )),
+    *(f'tools/experiments/alignment_dialogue/{name}' for name in (
+        'prepare.py', 'preview.jsx', 'preview.css',
+    )),
+    '.github/workflows/verify.yml', 'tools/ci_scope.py', 'tools/tests/test_ci_scope.py',
+}
+
+
 def aligned_work_mode_paths(paths: list[str]) -> bool:
+    if READER_PROGRESS_REQUIRED.issubset(paths):
+        return all('..' not in PurePosixPath(path).parts
+                   and (path in READER_PROGRESS_FILES or _control_path(path)) for path in paths)
     return bool(ALIGNED_WORK_MODE_ANCHORS.intersection(paths) and all(
         '..' not in PurePosixPath(path).parts
         and (path in ALIGNED_WORK_MODE_FILES or _control_path(path))
