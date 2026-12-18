@@ -1,14 +1,16 @@
 # Live Session Checkpoint
 
-> Updated 2026-12-19 CST. Session active.
+> Updated: 2026-12-19 05:04 CST. **Session remains active.**
 
-- [业务对照](../reviews/2026-12-18-work-validation.md)更新至 #789。复用回执和异常优先级已合入 `580a5570e`。已验证重复命名、真实后继、新失败及不同授权接手。 `fix/work-native-observations` 位于 .worktrees/agent-turns。检查原始诊断、当前状态视图和重新打开的工作。保留业务原文及已准入的原件。
+## 当前边界
 
-- PR #757 合入 dev 4738cabcd，远端重跑通过。内核在 [A–E 验证报告](../reviews/2026-12-18-work-runtime.md)。真实 SDK 与本机模拟源验证一个决策驱动三次读取，已覆盖授权接手与并发冲突。
+- `dev` 的执行代码已到 #790 `a306731b0`。本机 local-dev 使用该提交，显式开启自主工作及请求池。部署来源查[版本登记](VERSION-CONTROL.md)。普通入口保持既有默认，未发布到云端或用户试用。
+- [自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)的 A 至 E 已进入[内核](../reviews/2026-12-18-work-runtime.md)。F 已接入[正式 Pi 执行器](../reviews/2026-12-18-work-harness.md)。模型确定业务目标、选择和修改计划。宿主校验、执行、等待、唤醒和恢复。
+- G 的[开放业务与授权对照](../reviews/2026-12-18-work-validation.md)保留正例和失败。H 已有关键进展、重大分歧选择和按会话关闭。持续协作其余交互后置。
+- 本次 `docs/work-control-verification` 仅用于汇总验证与更新控制图，通过 PR 合入后关闭。开发工作按[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)继续。此次没有新的并行研发分支。
 
-- 以[自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)为准。[认知状态首批验证](../reviews/2026-12-18-cognition.md)已扩展到 A 至 E。F 已接入[正式执行器](../reviews/2026-12-18-work-harness.md)、请求池和本机网关。核心和回放可离线验证，实模业务对照需要模型与所选来源可达。
-- [协作对齐 2.0](../superpowers/specs/2026-12-18-alignment-dialogue.md)已接入主会话即时进展、明确确认点和显式关闭选择。H 部分完成。按 G 的正确性、重复对照和开销决定能否切换默认。
+## 复核与恢复
 
-- managed / shared-agent。[独立工作状态](../reviews/2026-12-18-state-loop.md)、[跨修订任务](../reviews/2026-12-18-long-work.md)与[注册电网](../reviews/2026-12-18-grid-loop.md)均为隔离研究。本机当前来源见[版本登记](VERSION-CONTROL.md)。云端和 demo 保持原状。
-- 电网实验有 12 份模型与 gridctl 对照。32 项本地测试和三个新求解回放通过。原件在 runs/atlas-1218/grid-scope-* 和 runs/grid-loop-*。仅线路的早期越范围读取已保留为失败诊断。
-- [自然语言委托](../reviews/2026-12-18-intent-loop.md)已完成 14 次模型决策、23 次表述对照及四次跨进程求解接回。46 项测试通过。安徽原题两种分母写法、完整目录、正向单日、歧义确认、改令与换会话接续均有实模轨迹。原题与改令的正确性及耗时仍需验证。
+- 最新执行代码通过[720 条交错轨迹](../reviews/2026-12-19-work-schedules.md)，本机与执行器镜像的分类一致。重建后核对五个关键文件的摘要。只选历史和授权原件的记录均可重放，分别对应受限和完整核验。资料保存在本机 `runs/atlas-1218/`。
+- 只选历史不挂载旧文件。上一工作未确认的调用由原持有者核对。继续时核验当前授权、来源和修订。不得将原答复作为当前原件证据。
+- 后续先按[八项验收](../reviews/2026-12-18-work-runtime.md)检查新反馈是否暴露真实的状态错误或业务缺口。优先复现调度和依据条件。保留安徽题回归，停止以单题调用数或延迟的小幅变化修改协议。未通过实质性业务验收前保持默认值。
