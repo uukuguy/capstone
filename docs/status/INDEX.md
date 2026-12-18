@@ -17,7 +17,8 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 | [INDEX.md](INDEX.md) | 🟢 active | This discovery hub. |
 | [VERSION-CONTROL.md](VERSION-CONTROL.md) | 🟢 active | Canonical branch, PR, and deployment register. |
 | [2026-12-18-agent-execution-research.md](../reviews/2026-12-18-agent-execution-research.md) | 🟢 active | 复测复盘、论文与工程对照。 |
-| [2026-12-18-decision-execution.md](../superpowers/specs/2026-12-18-decision-execution.md) | proposal | 业务决策、连续执行与对照实验，未实施。 |
+| [2026-12-18-decision-replay.md](../reviews/2026-12-18-decision-replay.md) | 🟢 active | 离线执行与真实模型受控对照。 |
+| [2026-12-18-decision-execution.md](../superpowers/specs/2026-12-18-decision-execution.md) | proposal | 业务决策与执行，尚未上线。 |
 | [PROJECT-OVERVIEW.html](PROJECT-OVERVIEW.html) | 🟢 active | Generated visual overview snapshot (`tools/render_project_overview.py`). |
 | [DECISIONS.md](DECISIONS.md) | 🟢 active | Architectural decisions and rationale. |
 | [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | 🟢 active | Known runtime, coverage, and acceptance gaps. |

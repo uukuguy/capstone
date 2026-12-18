@@ -46,6 +46,24 @@ const program = (execute, cap) => `
     evidence:answer.ref};
 `;
 
+// Map the experimental tool's closed choice to a trusted program. The tool
+// arguments cannot set the request, authorization or scan limit.
+function selectDelivery(args, mayRead) {
+  if (!args || Object.keys(args).length !== 1 || !Object.hasOwn(args, 'deliverable') ||
+      !['plan_only', 'counts'].includes(args.deliverable)) throw Error('Invalid deliverable');
+  const execute = args.deliverable === 'counts';
+  if (execute && mayRead !== true) throw Error('Read not granted');
+  return {tools: names, program: program(execute, 1000), max_calls: 3};
+}
+
+test('delivery selection cannot override the grant, query or scan budget', () => {
+  assert.throws(() => selectDelivery({deliverable: 'counts'}, false), /not granted/);
+  for (const args of [{}, {deliverable: 'other'}, {deliverable: 'counts', cap: 2000},
+    {deliverable: 'counts', request}]) {
+    assert.throws(() => selectDelivery(args, true), /Invalid deliverable/);
+  }
+});
+
 async function replay(options, verify) {
   const cwd = await mkdtemp(join(tmpdir(), 'decision-replay-'));
   const issued = [];
@@ -66,9 +84,10 @@ async function replay(options, verify) {
         return {isError: value.status === 'error', content: [{type: 'text', text: JSON.stringify(value)}]};
       },
     });
-    const response = await tool.execute('decision', options.input ?? {
-      tools: names, program: program(options.execute ?? true, 1000), max_calls: options.limit ?? 3,
-    });
+    const input = options.input ?? selectDelivery({
+      deliverable: options.execute === false ? 'plan_only' : 'counts',
+    }, options.execute !== false);
+    const response = await tool.execute('decision', options.limit ? {...input, max_calls: options.limit} : input);
     return await verify({issued, response, tool});
   } finally {
     await rm(cwd, {recursive: true, force: true});
