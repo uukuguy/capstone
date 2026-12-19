@@ -10,12 +10,22 @@ const sampleView = {
   schema: 'capstone-answer-view/1' as const,
   verdict: '2026-12-01 安徽电网新能源出力渗透率最大 64.7909%（12:53）。',
   metrics: [
-    {label: '渗透率最大值', value: '64.7909%', note: '12:53（北京时间）'},
-    {label: '最大值时新能源总出力', value: '28845.16407', note: '风电 940.19507 + 光伏 27904.969'},
-    {label: '最大值时发受电电力', value: '44520.38', note: '含低压分布式口径'},
+    {label: '全天均值', value: '20.10%', primary: false},
+    {label: '渗透率最大值', value: '64.7909%', note: '12:53（北京时间）', primary: true},
+    {label: '最大值时新能源总出力', value: '28845.16407', note: '风电 940.19507 + 光伏 27904.969', primary: true},
+    {label: '最大值时发受电电力', value: '44520.38', note: '含低压分布式口径', primary: true},
   ],
+  table: {
+    title: '分项对比',
+    columns: ['分项', '12:53 数值'],
+    rows: [['风电', '940.19507'], ['光伏', '27904.969']],
+  },
+  items: {
+    title: '工程说明',
+    entries: ['渗透率比值与同源量纲无关。'],
+  },
   findings: ['新能源总出力全天最大 28924.2433（12:48），非渗透率最大时刻。'],
-  limits: ['源未声明单位，数值为原始读数。'],
+  limits: ['源接口未显式返回单位字段；按国调有功功率常规量纲一般为 MW，计算采用同源原值。'],
   basis: [
     {label: '对象', value: '安徽电网（0101340000）'},
     {label: '数据源与口径', value: '0021340000 · PwrgridConMeasure'},
@@ -29,7 +39,7 @@ it('validates capstone-answer-view/1 strictly and ignores invalid payloads', () 
   expect(parseAnswerView('plain text')).toBeUndefined()
 })
 
-it('renders completed structured answer folded by default and expands full basis on click', async () => {
+it('renders completed structured answer folded by default with primary metrics and text toggle', async () => {
   const formalMarkdown = '**2026-12-01 安徽电网新能源出力渗透率最大 64.7909%（12:53）。**\n\n| 指标 | 结果 |\n| :--- | ---: |\n| 渗透率最大值 | **64.7909%** |'
   const copy = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: copy}})
@@ -42,19 +52,26 @@ it('renders completed structured answer folded by default and expands full basis
     }},
   ]
   render(<CapstoneAssistantThread disabled={false} isRunning={false} activity={[]} events={events} inlineExecution onSend={async () => {}} onCancel={async () => {}} />)
-  // Default state is folded even for a single completed answer.
+  // Default state is folded with explicit visible toggle label and only primary metrics.
   const answerCard = document.querySelector('.capstone-answer') as HTMLElement
   expect(answerCard.dataset.answerState).toBe('collapsed')
+  const expandBtn = screen.getByRole('button', {name: '展开完整回答'})
+  expect(expandBtn.textContent).toBe('展开完整回答')
   expect(screen.getByText(sampleView.verdict)).toBeTruthy()
   expect(screen.getByText('64.7909%')).toBeTruthy()
-  expect(screen.getByText('源未声明单位，数值为原始读数。')).toBeTruthy()
-  // Findings & technical basis stay hidden while folded.
+  expect(screen.getByText('44520.38')).toBeTruthy()
+  // Secondary metric, table, items, findings & basis stay hidden while folded.
+  expect(screen.queryByText('全天均值')).toBeNull()
+  expect(screen.queryByText('分项对比')).toBeNull()
   expect(screen.queryByText('口径与依据')).toBeNull()
-  expect(screen.queryByText('0101340000')).toBeNull()
 
-  // Expanding reveals findings and full basis.
-  fireEvent.click(screen.getByRole('button', {name: '展开完整回答'}))
+  // Expanding reveals secondary metrics, composable table/items, findings, basis, and text toggle.
+  fireEvent.click(expandBtn)
   expect(answerCard.dataset.answerState).toBe('expanded')
+  expect(screen.getByRole('button', {name: '折叠回答'}).textContent).toBe('折叠完整回答')
+  expect(screen.getByText('全天均值')).toBeTruthy()
+  expect(screen.getByText('分项对比')).toBeTruthy()
+  expect(screen.getByText('工程说明')).toBeTruthy()
   expect(screen.getByText('补充发现')).toBeTruthy()
   expect(screen.getByText('口径与依据')).toBeTruthy()
   expect(screen.getByText('安徽电网（0101340000）')).toBeTruthy()

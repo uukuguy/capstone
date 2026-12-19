@@ -1,4 +1,4 @@
-"""Deterministic ASD-STE100 (~80%) layout engine for structured formal answers and folded summaries."""
+"""Deterministic ASD-STE100 (~80%) composable layout engine for structured answers and executive summaries."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,15 +11,28 @@ from .ste_vocabulary import apply_replacements
 SCHEMA = "capstone-answer-view/1"
 STRUCTURED_ANSWER_VIEW_INSTRUCTION = (
     '完成工具调用后，把整个 JSON 对象放在唯一一对 <capstone-answer> 和 </capstone-answer> 内，不要使用 Markdown 代码围栏，闭合标签后不要输出内容。'
-    '统一输出结构化结果对象（宿主将用本地确定性脚本同时生成折叠摘要与正式排版）：'
-    '{"schema":"capstone-answer-view/1","verdict":"一句话直接结论","metrics":[{"label":"指标名","value":"精确数值与单位","note":"时间或口径说明"}],'
-    '"findings":["精炼补充发现（可选）"],"limits":["影响结论的限制或单位缺失说明（如有）"],"basis":[{"label":"对象/窗口/数据源/计算式","value":"保留精确编码与方法"}]}。'
-    '表达遵循 ASD-STE100 精炼技术风格：直接结论前置、主动短句、通俗受控术语，不写长篇报告背景套话，不暴露内部工具名或原始 JSON 黑话；'
-    '所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
+    '统一输出通用可组合结构化结果对象（宿主用本地确定性脚本同时渲染折叠直答卡与完整展开视图）：'
+    '{"schema":"capstone-answer-view/1","verdict":"一句话直接结论（必填）",'
+    '"summary_points":["非数值类任务的 1–3 条核心直答要点（可选）"],'
+    '"metrics":[{"label":"指标名","value":"干净精确数值","note":"时间或口径说明","primary":true}],'
+    '"table":{"title":"表题（排名/对比/清单类按需选用）","columns":["列1","列2"],"rows":[["值1","值2"]]},'
+    '"items":{"title":"要点标题（建议/排查/步骤类按需选用）","entries":["精炼短句"]},'
+    '"findings":["补充发现（可选）"],"limits":["影响结论的限制（如有）"],'
+    '"basis":[{"label":"对象/窗口/数据源/计算式","value":"保留精确编码与方法"}]}。'
+    '规则：(1) 仅选填本任务需要的区块，简单问题可只填 verdict；'
+    '(2) 直接回答用户原问的核心指标请标 "primary":true（确保折叠态就是完整直答而非截断），其余参考统计（如全天均值/谷值/其他时刻极值）标 false 或省略；'
+    '(3) 表达遵循 ASD-STE100 精炼技术风格：直接结论前置、主动短句、通俗受控术语、无长篇报告套话；'
+    '(4) 禁止在每个数值后反复加「（源单位未核实）」「（源单位未知）」：若源接口未显式返回单位字段，数值保持干净，仅在 limits 或 basis 中专业说明一次（可客观补充行业/国调常规参考量纲如 MW，并注明源字段未显式返回、同源比值不受量纲影响）；'
+    '(5) 所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
 )
+
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
-_ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "metrics", "findings", "limits", "basis"})
+_ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "summary_points", "metrics", "table", "items", "findings", "limits", "basis"})
 _UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
+_VALUE_UNIT_CLUTTER = re.compile(
+    r"\s*[（(]\s*(?:源单位未核实|源单位未知|单位未核实|单位未知|源未声明单位|unit\s*[=:]?\s*unknown)\s*[）)]\s*",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,25 +62,81 @@ def _escape_table_cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ").strip()
 
 
-def _parse_metric(item: Any, *, zh: bool) -> dict[str, str] | None:
+def _parse_metric(item: Any, *, zh: bool) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
-    if not {"label", "value"} <= set(item) or set(item) - {"label", "value", "note"}:
+    if not {"label", "value"} <= set(item) or set(item) - {"label", "value", "note", "primary"}:
         return None
     label = _clean_text(item.get("label"), max_len=80, zh=zh, normalize_jargon=True)
-    # Preserve exact numeric/code value without altering digits or units.
     val_raw = item.get("value")
     if isinstance(val_raw, (int, float)) and not isinstance(val_raw, bool):
         val_raw = str(val_raw)
+    if isinstance(val_raw, str):
+        val_raw = _VALUE_UNIT_CLUTTER.sub("", val_raw).strip()
     value = _clean_text(val_raw, max_len=120, zh=zh, normalize_jargon=False)
     if not label or not value:
         return None
-    entry = {"label": label, "value": value}
+    entry: dict[str, Any] = {"label": label, "value": value}
     if item.get("note") is not None:
         note = _clean_text(item.get("note"), max_len=140, zh=zh, normalize_jargon=True)
         if note:
             entry["note"] = note
+    if isinstance(item.get("primary"), bool):
+        entry["primary"] = item["primary"]
     return entry
+
+
+def _parse_table(raw_table: Any, *, zh: bool) -> dict[str, Any] | None:
+    if not isinstance(raw_table, dict):
+        return None
+    raw_cols = raw_table.get("columns")
+    raw_rows = raw_table.get("rows")
+    if not isinstance(raw_cols, list) or not 1 <= len(raw_cols) <= 6 or not isinstance(raw_rows, list) or not raw_rows:
+        return None
+    columns = [_clean_text(col, max_len=48, zh=zh, normalize_jargon=True) for col in raw_cols]
+    if any(not col for col in columns):
+        return None
+    rows: list[list[str]] = []
+    for raw_row in raw_rows[:20]:
+        if not isinstance(raw_row, list) or len(raw_row) != len(columns):
+            continue
+        cleaned_row: list[str] = []
+        for cell in raw_row:
+            if isinstance(cell, (int, float)) and not isinstance(cell, bool):
+                cell = str(cell)
+            cell_text = _clean_text(cell, max_len=120, zh=zh, normalize_jargon=False)
+            cleaned_row.append(cell_text or "—")
+        rows.append(cleaned_row)
+    if not rows:
+        return None
+    title = _clean_text(raw_table.get("title"), max_len=80, zh=zh, normalize_jargon=True)
+    return {
+        **({"title": title} if title else {}),
+        "columns": columns,
+        "rows": rows,
+    }
+
+
+def _parse_items(raw_items: Any, *, zh: bool) -> dict[str, Any] | None:
+    title = None
+    raw_entries = None
+    if isinstance(raw_items, dict):
+        title = _clean_text(raw_items.get("title"), max_len=80, zh=zh, normalize_jargon=True)
+        raw_entries = raw_items.get("entries")
+    elif isinstance(raw_items, list):
+        raw_entries = raw_items
+    if not isinstance(raw_entries, list):
+        return None
+    entries = [
+        cleaned for item in raw_entries[:12]
+        if (cleaned := _clean_text(item, max_len=240, zh=zh, normalize_jargon=True))
+    ]
+    if not entries:
+        return None
+    return {
+        **({"title": title} if title else {}),
+        "entries": entries,
+    }
 
 
 def _parse_basis(raw_basis: Any, *, zh: bool) -> list[dict[str, str]]:
@@ -137,13 +206,23 @@ def parse_answer_view(raw: str) -> dict[str, Any] | None:
     if not verdict:
         return None
 
-    metrics: list[dict[str, str]] = []
+    summary_points: list[str] = []
+    if isinstance(decoded.get("summary_points"), list):
+        for item in decoded["summary_points"][:4]:
+            cleaned = _clean_text(item, max_len=160, zh=zh, normalize_jargon=True)
+            if cleaned:
+                summary_points.append(cleaned)
+
+    metrics: list[dict[str, Any]] = []
     raw_metrics = decoded.get("metrics")
     if isinstance(raw_metrics, list):
         for item in raw_metrics[:16]:
             parsed = _parse_metric(item, zh=zh)
             if parsed is not None:
                 metrics.append(parsed)
+
+    table = _parse_table(decoded.get("table"), zh=zh)
+    items = _parse_items(decoded.get("items"), zh=zh)
 
     findings: list[str] = []
     raw_findings = decoded.get("findings")
@@ -166,12 +245,21 @@ def parse_answer_view(raw: str) -> dict[str, Any] | None:
     view: dict[str, Any] = {
         "schema": SCHEMA,
         "verdict": verdict,
+        **({"summary_points": summary_points} if summary_points else {}),
         "metrics": metrics,
+        **({"table": table} if table else {}),
+        **({"items": items} if items else {}),
         "findings": findings,
         "limits": limits,
         "basis": basis,
     }
     return view
+
+
+def _summary_metrics(view: dict[str, Any]) -> list[dict[str, Any]]:
+    metrics = view.get("metrics") or []
+    primaries = [row for row in metrics if row.get("primary") is True]
+    return primaries[:6] if primaries else metrics[:4]
 
 
 def render_formal_markdown(view: dict[str, Any]) -> str:
@@ -198,6 +286,23 @@ def render_formal_markdown(view: dict[str, Any]) -> str:
                 lines.append(f"| {label} | **{value}** |")
         sections.append("\n".join(lines))
 
+    table = view.get("table")
+    if isinstance(table, dict) and table.get("columns") and table.get("rows"):
+        cols = table["columns"]
+        lines = []
+        if table.get("title"):
+            lines.append(f"#### {table['title']}")
+        lines.append("| " + " | ".join(_escape_table_cell(c) for c in cols) + " |")
+        lines.append("| " + " | ".join(":---" for _ in cols) + " |")
+        for row in table["rows"]:
+            lines.append("| " + " | ".join(_escape_table_cell(c) for c in row) + " |")
+        sections.append("\n".join(lines))
+
+    items = view.get("items")
+    if isinstance(items, dict) and items.get("entries"):
+        title = f"#### {items['title']}" if items.get("title") else ("#### 核心要点" if zh else "#### Key Points")
+        sections.append(title + "\n" + "\n".join(f"- {entry}" for entry in items["entries"]))
+
     findings = view.get("findings") or []
     if findings:
         title = "#### 补充发现" if zh else "#### Key Findings"
@@ -211,28 +316,34 @@ def render_formal_markdown(view: dict[str, Any]) -> str:
     basis = view.get("basis") or []
     if basis:
         title = "#### 口径与依据" if zh else "#### Scope & Basis"
-        sections.append(title + "\n" + "\n".join(f"- **{row['label']}**：{row['value']}" if zh else f"- **{row['label']}**: {row['value']}" for row in basis))
+        sections.append(title + "\n" + "\n".join(
+            f"- **{row['label']}**：{row['value']}" if zh else f"- **{row['label']}**: {row['value']}"
+            for row in basis
+        ))
 
     return "\n\n".join(sections)
 
 
 def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> str:
-    """Deterministically render a compact folded summary from the exact same verified view."""
+    """Deterministically render a self-contained executive summary (never an arbitrary cut-off)."""
     zh = _is_zh(view["verdict"])
     lines: list[str] = [f"**{view['verdict']}**"]
 
-    for row in (view.get("metrics") or [])[:4]:
-        note = f"（{row['note']}）" if (row.get("note") and zh) else (f" ({row['note']})" if row.get("note") else "")
+    for row in _summary_metrics(view):
         sep = "：" if zh else ": "
-        candidate = f"- {row['label']}{sep}**{row['value']}**{note}"
+        candidate = f"- {row['label']}{sep}**{row['value']}**"
+        if len("\n".join(lines + [candidate])) <= max_chars:
+            lines.append(candidate)
+
+    for point in (view.get("summary_points") or [])[:3]:
+        candidate = f"- {point}"
         if len("\n".join(lines + [candidate])) <= max_chars:
             lines.append(candidate)
 
     limits = view.get("limits") or []
     if limits:
-        prefix = "限制：" if zh else "Limits: "
-        joined = ("；" if zh else "; ").join(limits[:2])
-        candidate = f"- {prefix}{joined}"
+        prefix = "说明：" if zh else "Note: "
+        candidate = f"- {prefix}{limits[0]}"
         if len("\n".join(lines + [candidate])) <= max_chars:
             lines.append(candidate)
 

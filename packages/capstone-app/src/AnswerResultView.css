@@ -91,6 +91,41 @@
   font-size: 13px;
   line-height: 1.55;
 }
+.answer-view-summary-points {
+  font-size: 12.5px;
+  color: var(--enterprise-text, #233f38);
+}
+
+.answer-view-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--enterprise-line, #d8e1dc);
+  border-radius: 8px;
+  background: var(--enterprise-surface, #ffffff);
+}
+.answer-view-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.answer-view-table th {
+  text-align: left;
+  padding: 7px 10px;
+  background: rgba(31, 107, 84, 0.045);
+  color: var(--enterprise-muted, #4f6861);
+  font-weight: 600;
+  border-bottom: 1px solid var(--enterprise-line, #d8e1dc);
+  white-space: nowrap;
+}
+.answer-view-table td {
+  padding: 7px 10px;
+  color: var(--enterprise-text, #1d3630);
+  border-bottom: 1px solid rgba(213, 222, 216, 0.65);
+}
+.answer-view-table tbody tr:last-child td {
+  border-bottom: 0;
+}
 
 .answer-view-limits {
   padding: 8px 11px;

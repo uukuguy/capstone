@@ -2659,7 +2659,7 @@ class NativeTaskRunner:
                         'Check published input/output and composition conditions before combining results; do not infer compatibility from similar names. '
                         'These explicit data grants do not enable arbitrary external web lookup. '
                         'Retain validation references required by the published operation contract. '
-                        'Do not guess units, source IDs, joins, availability or missing values. '
+                        'Do not fabricate source IDs, joins, availability or missing values. When a source omits an explicit unit column, present exact numbers cleanly without repeating "(unit unknown)" on every value; note the missing source unit field once in scope or limits and clearly separate any standard domain reference convention (such as MW for national-dispatch active power) from source-declared metadata. '
                         'Save retrieved data and analysis as named task products when needed for subsequent analysis. '
                         'The gateway owns all backend selection. Only published tools in the current task grant are enabled. Gateway observations do not become registered Authority results or evidence without explicit admission.'})
                 if request.domain_tools:

@@ -52,3 +52,45 @@ def test_ignores_plain_text_and_unknown_schemas_safely():
     assert parse_answer_view(json.dumps({"answer": "legacy", "summary": "ok"})) is None
     assert parse_answer_view(json.dumps({"schema": SCHEMA, "verdict": "ok", "extra": 1})) is None
     assert resolve_answer_layout("```json\n" + json.dumps({"schema": SCHEMA, "verdict": "Check completed."}) + "\n```") is not None
+
+
+def test_composable_blocks_primary_selection_and_value_unit_decluttering():
+    raw = json.dumps({
+        "schema": SCHEMA,
+        "verdict": "前三条重载线路负载率均超过 75%。",
+        "summary_points": ["最高负载线路为 Line-21（84.2%）。"],
+        "metrics": [
+            {"label": "全网平均负载率", "value": "42.1%", "primary": False},
+            {"label": "最高线路负载率", "value": "84.2%", "note": "Line-21", "primary": True},
+            {"label": "对应有功功率", "value": "28845.16（源单位未核实）", "primary": True},
+        ],
+        "table": {
+            "title": "重载线路明细",
+            "columns": ["线路", "负载率", "状态"],
+            "rows": [
+                ["Line-21", "84.2%", "重点关注"],
+                ["Line-11", "78.5%", "重点关注"],
+            ],
+        },
+        "items": {
+            "title": "后续建议",
+            "entries": ["核查 Line-21 断面稳控策略。", "校核 N-1 预想故障裕度。"],
+        },
+        "limits": ["源接口未显式返回单位字段；按国调有功功率常规量纲一般为 MW，本计算采用同源原值。"],
+    }, ensure_ascii=False)
+
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    # Repetitive unit clutter stripped from metric value, while limit keeps clear engineering note once.
+    assert layout.view["metrics"][2]["value"] == "28845.16"
+    assert "源单位未核实" not in layout.formal_markdown
+    # Summary selects primary metrics (even when secondary metric came first) + summary_points.
+    assert "最高线路负载率：**84.2%**" in layout.summary_markdown
+    assert "28845.16" in layout.summary_markdown
+    assert "全网平均负载率" not in layout.summary_markdown
+    assert "最高负载线路为 Line-21" in layout.summary_markdown
+    # Formal Markdown renders table & items blocks cleanly.
+    assert "#### 重载线路明细" in layout.formal_markdown
+    assert "| Line-21 | 84.2% | 重点关注 |" in layout.formal_markdown
+    assert "#### 后续建议" in layout.formal_markdown
+    assert "- 核查 Line-21 断面稳控策略。" in layout.formal_markdown

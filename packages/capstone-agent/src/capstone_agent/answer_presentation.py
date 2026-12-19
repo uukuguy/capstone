@@ -36,7 +36,7 @@ def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     if value is None:
         return None
     if (value.get('schema') == 'capstone-answer-view/1'
-            and set(value) <= {'schema', 'verdict', 'metrics', 'findings', 'limits', 'basis'}
+            and set(value) <= {'schema', 'verdict', 'summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis'}
             and isinstance(value.get('verdict'), str) and value['verdict'].strip()):
         return value
     if ({'answer', 'summary'} <= set(value) <= _ALLOWED_KEYS
