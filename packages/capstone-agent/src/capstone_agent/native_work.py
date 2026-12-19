@@ -65,6 +65,28 @@ def _compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _is_metadata_delivery(value: str) -> bool:
+    stripped = value.strip()
+    if not stripped.startswith(("{", "[")):
+        return False
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return False
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("answer"), str) and parsed["answer"].strip():
+            return False
+        meta_keys = {
+            "basis", "findings", "refs", "changes", "decision", "addresses", "questions",
+            "deliver", "reader", "resolves", "answers", "status", "id", "limits",
+            "outcome", "references",
+        }
+        return not parsed or set(parsed) <= meta_keys
+    if isinstance(parsed, list):
+        return not parsed or all(isinstance(x, str) and len(x) <= 64 and " " not in x for x in parsed)
+    return False
+
+
 def final_record(message):
     """Only a separate declaration before a unique, complete answer can add findings."""
     from .answer_presentation import AnswerPresentationError
@@ -777,6 +799,9 @@ class NativeWork:
                 raise InvalidPlan("Give one complete answer") from error
         require("<capstone-" not in answer and "</capstone-" not in answer,
                 "Give the answer without control tags")
+        require(not _is_metadata_delivery(answer),
+                'deliver must contain the reader-facing answer text in the user language, '
+                'not JSON metadata such as {"basis": [...]}; put node ids in basis or findings.')
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
         findings = choice.get("findings", [])

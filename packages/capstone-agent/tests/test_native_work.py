@@ -3363,3 +3363,21 @@ def test_work_continuation_ignores_string_next_action_and_follows_provenance(tmp
     assert work_view(requests[1])["decision_need"]["can_advance"]
     assert calls == ["initial", "from-source"]
     assert state["result"]["outcome"] == "complete"
+
+
+def test_deliver_rejects_json_metadata_envelope_and_allows_prose_retry(tmp_path):
+    read = select("read", {"path": "input.txt"}, "first")
+    meta_deliver = select("agent_work", {
+        "deliver": '{"basis": ["t1_0"]}',
+        "findings": [{"text": "Checked input.", "refs": ["t1_0"]}],
+    }, "meta-deliver")
+    good_deliver = select("agent_work", {
+        "deliver": "Ready.",
+        "findings": [{"text": "Checked input.", "refs": ["t1_0"]}],
+    }, "good-deliver")
+    requests, _, state = run_sdk(tmp_path, config(), [read, meta_deliver, good_deliver])
+    repair = work_view(requests[2])
+    assert repair["reason"] == "repair"
+    assert "reader-facing answer text" in repair["diagnostic"]
+    assert state["result"]["outcome"] == "complete"
+    assert state["result"]["text"] == "Ready."
