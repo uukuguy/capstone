@@ -30,8 +30,8 @@ import {createDiagnosisTools,diagnosisTools,diagnosisDigest,configureDiagnosisCo
 
 const nativeShellGuidance='Native bash uses pipefail: an upstream pipeline failure is a tool failure, including SIGPIPE from expected truncation. Handle expected truncation or recovery explicitly with shell control flow. Errexit is not enabled.';
 const nativeBatchGuidance='Prefer the admitted tool contract\'s batch filters, array parameters (such as multiple targets, metrics, queries, or candidate sources), and server-side aggregation before expanding requests per object or time window. Select the smallest discovery that unlocks the next requested result. Reuse established source identities, definitions, units and coverage observations; save selected bindings and datasets for dependent work. Programming makes calls cheaper to organize, but does not justify a broader investigation. Use multiple tool calls in one model response (or agent_tools_execute calls=[...] when admitted) when their arguments are already known and the operations are independent, rather than serially preparing and fetching one item at a time. The runtime collects the batch results before the next model turn. Batch independent reads of known paths, independent checks and writes to different files. Do not batch a read with a calculation that needs its unseen contents, a file write with its dependent execution, competing edits, or control operations that require references returned by another operation. Do not add tools merely to fill a batch. Treat repeated timeouts as a resource or query-shape problem: retain successful results and missing coverage, then narrow the necessary operation or deliver limited findings instead of expanding the same failing scan. ';
-const workAnswerGuidance='For a result or limitation from current observations, use agent_work deliver with findings or basis. '+
-  'For an answer needing no evidence use <capstone-answer>...</capstone-answer>. Do not add text to tool calls. ';
+const workAnswerGuidance='Put the final reader-facing answer inside <capstone-answer>...</capstone-answer> tags once the request is answered or confirmed limited. '+
+  'Optionally precede <capstone-answer> with one single-line <capstone-work>{"findings":[...]}</capstone-work> record to cite node refs or resolve prior limits. Do not add text to tool calls. ';
 const executionGuidance=work=>'Within this native task, organize an action around a useful execution intent, not an individual file operation. '+
   (work?workAnswerGuidance:
   'Begin the text of every response with one concise single-line // comment, in the user\'s language, stating the immediate action this response will perform. Put this before tool calls or the answer body. Use a concrete action, not private reasoning or a claim of success. Keep it under 60 characters where possible. Include it in this response; never add a separate model request or tool call for the comment. '+
@@ -2043,7 +2043,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
-      },config.workOptions,config.workReconsider,config.workLocations,config.workExecutions);
+      },config.workOptions,config.workReconsider,config.workLocations,config.workExecutions,config.workFlags);
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
@@ -2214,10 +2214,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),
-      options:(available,reconsider,executions)=>{
+      options:(available,reconsider,executions,flags)=>{
         config.workOptions=available;
         config.workReconsider=reconsider;
         config.workExecutions=executions;
+        config.workFlags=flags;
       },
       bindReferences:(refs,revision,locations)=>{
         config.workReferences=refs;

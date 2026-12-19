@@ -260,7 +260,13 @@ def test_pinned_sdk_replaces_transcript_with_admitted_observations(tmp_path):
     requests, events, state = run_sdk(tmp_path, config(), [select("read", {"path": "input.txt"}), DONE])
     assert "agent_work" in [row["function"]["name"] for row in requests[0]["tools"]]
     turn = requests[1]["messages"]
-    assert all(m["role"] in {"user", "developer", "system"} for m in turn)
+    assert all(m["role"] in {"user", "developer", "system", "assistant", "tool"} for m in turn)
+    assistants = [m for m in turn if m["role"] == "assistant"]
+    assert len(assistants) == 1 and not assistants[0].get("content")
+    assert assistants[0]["tool_calls"][0]["function"]["name"] == "read"
+    assert json.loads(assistants[0]["tool_calls"][0]["function"]["arguments"]) == {"path": "input.txt"}
+    tool_msgs = [m for m in turn if m["role"] == "tool"]
+    assert len(tool_msgs) == 1 and "selected file result" in tool_msgs[0]["content"]
     prompt = json.dumps(turn)
     assert "assistant detail for earlier turn" not in prompt
     assert QUERY in prompt and "work_view" in prompt and "selected file result" in prompt
@@ -3381,3 +3387,55 @@ def test_deliver_rejects_json_metadata_envelope_and_allows_prose_retry(tmp_path)
     assert "reader-facing answer text" in repair["diagnostic"]
     assert state["result"]["outcome"] == "complete"
     assert state["result"]["text"] == "Ready."
+
+
+def test_causal_state_view_projects_arguments_denoises_telemetry_and_persists_active_tools(tmp_path):
+    async def upstream(name, arguments, catalog):
+        if arguments["key"] == "bad":
+            return {"isError": True, "content": [{"type": "text", "text": json.dumps({
+                "status": "error",
+                "data": None,
+                "gaps": [{"reason": "invalid_query", "message": "Provide data_source_id"}],
+                "provenance": {"provider_id": "test-bus", "service_bus_calls": {"attempt_count": 3, "details": [1, 2, 3]}},
+            })}]}
+        return {"structuredContent": {
+            "status": "ok",
+            "data": {"value": arguments["key"], "catalog_changed_shards": 88, "excluded_unfresh_shards": 200},
+            "provenance": {"provider_id": "test-bus", "service_bus_calls": {"attempt_count": 1}},
+        }}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    cfg["thinInitialContext"] = True
+
+    load = select("agent_tool_load", {"names": [READ]}, "load-1")
+    bad_call = select(READ, {"key": "bad"}, "call-bad")
+    good_call = select(READ, {"key": "good"}, "call-good")
+    good_call_2 = select(READ, {"key": "good2"}, "call-good-2")
+    requests, _, state = run_sdk(tmp_path, cfg, [load, bad_call, good_call, good_call_2, DONE], gateway)
+    assert state["result"]["outcome"] == "complete"
+    assert state["result"]["text"] == "Ready."
+
+    # Request 2 sees active_tools + compacted load + failed call with its exact {"key": "bad"} arguments & denoised output
+    view2 = work_view(requests[2])
+    assert READ in view2["active_tools"]
+    assert view2["observations"]["t1_0"]["projected_above"] is True
+    assert "service_bus_calls" not in json.dumps(requests[2]["messages"])
+    r2_assistants = [m for m in requests[2]["messages"] if m["role"] == "assistant"]
+    assert len(r2_assistants) == 1
+    assert r2_assistants[0]["tool_calls"][0]["function"]["name"] == READ
+    assert json.loads(r2_assistants[0]["tool_calls"][0]["function"]["arguments"]) == {"key": "bad"}
+
+    # Request 4 sees active_tools, prior ok observations compacted in work_view, and all prior calls in causal turns without telemetry boilerplate
+    view4 = work_view(requests[4])
+    assert READ in view4["active_tools"]
+    good_node, = view4["decision_need"]["new"]
+    older = [k for k in view4["observations"] if k != good_node]
+    assert len(older) >= 2 and all(view4["observations"][k]["projected_above"] is True for k in older)
+    assert view4["limits"]["t6_0"]["status"] == "error"
+    assert "catalog_changed_shards" not in json.dumps(requests[4]["messages"])
+    assert "excluded_unfresh_shards" not in json.dumps(requests[4]["messages"])
+    r4_assistants = [m for m in requests[4]["messages"] if m["role"] == "assistant"]
+    assert [m["tool_calls"][0]["function"]["name"] for m in r4_assistants] == [READ, READ, READ]

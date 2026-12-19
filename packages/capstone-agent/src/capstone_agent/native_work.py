@@ -178,6 +178,49 @@ def _locators(source):
             "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
 
 
+_NOISE_DATA_KEYS = frozenset({
+    "catalog_changed_shards",
+    "excluded_unfresh_shards",
+    "maximum_objects",
+    "maximum_points_per_source_shard",
+    "metric_defaults_version",
+    "background_workers",
+})
+
+
+def _denoise_gateway_value(value):
+    """Strip static/transport telemetry from model-facing gateway previews."""
+    if not isinstance(value, dict):
+        return value
+    cleaned = dict(value)
+    if isinstance(cleaned.get("provenance"), dict):
+        prov = {k: v for k, v in cleaned["provenance"].items() if k != "service_bus_calls"}
+        cleaned["provenance"] = prov
+    if isinstance(cleaned.get("data"), dict):
+        cleaned["data"] = {k: v for k, v in cleaned["data"].items() if k not in _NOISE_DATA_KEYS}
+    if isinstance(cleaned.get("structuredContent"), dict):
+        cleaned["structuredContent"] = _denoise_gateway_value(cleaned["structuredContent"])
+    if isinstance(cleaned.get("content"), list):
+        parts = []
+        for part in cleaned["content"]:
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                stripped = part["text"].lstrip()
+                if stripped.startswith("{"):
+                    try:
+                        inner = json.loads(part["text"])
+                    except ValueError:
+                        inner = None
+                    if isinstance(inner, dict):
+                        part = {**part, "text": _compact(_denoise_gateway_value(inner))}
+            parts.append(part)
+        cleaned["content"] = parts
+    if isinstance(cleaned.get("preview"), dict):
+        cleaned["preview"] = _denoise_gateway_value(cleaned["preview"])
+    if isinstance(cleaned.get("result"), dict):
+        cleaned["result"] = _denoise_gateway_value(cleaned["result"])
+    return cleaned
+
+
 def _gateway_view(source, arguments, call_id, preview):
     """Preserve the task-issued read path, independent of the transport envelope."""
     body, hints = source, {}
@@ -197,19 +240,20 @@ def _gateway_view(source, arguments, call_id, preview):
                     break
         except (ValueError, TypeError, AttributeError):
             pass  # A missing preview cannot overwrite the verified observation.
-    data = source.get("data", source)
+    denoised_source = _denoise_gateway_value(source)
+    data = denoised_source.get("data", denoised_source)
     outline = {"observation_ref": call_id, "query_excerpt": _sample(work_query_label(arguments), 320),
                "result_excerpt": _sample(data, 260)}
-    if source.get("gaps"):
-        outline["gaps_excerpt"] = _sample(source["gaps"], 220)
-    outline.update(_locators(source))
+    if denoised_source.get("gaps"):
+        outline["gaps_excerpt"] = _sample(denoised_source["gaps"], 220)
+    outline.update(_locators(denoised_source))
     # Reserve space for the issued continuation and replay identity.
     for field in ("fields_at", "result_excerpt", "query_excerpt", "returned_items", "gaps_excerpt"):
         if len(_compact(outline).encode()) <= 3456:
             break
         outline.pop(field, None)
         outline["index_partial"] = True
-    document = {"result": body, "observation_ref": call_id}
+    document = {"result": _denoise_gateway_value(body), "observation_ref": call_id}
     if hints:
         document["navigation"] = hints
     if len(_compact(document)) > 32768:
@@ -997,6 +1041,11 @@ class NativeWork:
             # Match the display hints only after the host accepts that call.
             key = (event.get("toolCallId"), event.get("toolName"))
             selection = _inspection(key[1], event.get("args"))
+            if selection is None and isinstance(event.get("args"), dict):
+                if key[1] in self.gateway_names:
+                    selection = {"query_excerpt": _sample(work_query_label(event["args"]), 420)}
+                elif key[1] in {"read", "write", "edit"} and isinstance(event["args"].get("path"), str):
+                    selection = {"selection_excerpt": _sample({"path": event["args"]["path"]}, 240)}
             if selection and (self.claim or key[0] in self.calls) and len(self.selections) < 128:
                 address = self._inspection_address(event.get("args")) if key[1] == INSPECT else None
                 self.selections[key] = (selection, address)
@@ -1062,9 +1111,23 @@ class NativeWork:
                 summary = _summary(result, call_id, preview)
         else:
             if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
+                prior_excerpt = outline.get("selection_excerpt") if isinstance(outline, dict) else None
                 preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
                                                       failed=failed, tool=name)
+                if prior_excerpt is not None:
+                    outline = {**(outline or {}), "selection_excerpt": prior_excerpt}
             summary = _summary(result, call_id, preview)
+            if name in self.gateway_names and failed:
+                denoised_lines = []
+                for line in summary.splitlines():
+                    try:
+                        parsed_err = json.loads(line)
+                    except ValueError:
+                        parsed_err = None
+                    denoised_lines.append(
+                        _compact(_denoise_gateway_value(parsed_err)) if isinstance(parsed_err, dict) else line
+                    )
+                summary = "\n".join(denoised_lines)
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):
                     # Inspection returns JSON, followed by an optional transport receipt.
