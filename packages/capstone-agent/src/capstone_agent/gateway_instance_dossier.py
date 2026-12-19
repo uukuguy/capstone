@@ -15,8 +15,11 @@ from typing import Any, Mapping, Sequence
 
 DOSSIER_SCHEMA = 'capstone-gateway-dossier/1'
 PROPOSAL_SCHEMA = 'gateway-slice-view-proposal/1'
+INSTANCE_PROFILE_RESOURCE = 'gateway://instance-profile/v1'
+INSTANCE_PROFILE_SCHEMA = 'gateway-instance-profile/1'
 MAX_RECIPES_PER_SCOPE = 120
 MAX_QUIRKS_PER_SCOPE = 160
+MAX_PROFILE_BYTES = 16384
 
 _VOLATILE_PARAM_KEYS = frozenset({
     'start', 'end', 'start_time', 'end_time', 'begin_time', 'finish_time',
@@ -328,6 +331,13 @@ def extract_dossier_observations(
                 **({'last_thread_id': _clean_text(thread_id, 128)} if _clean_text(thread_id, 128) else {}),
             })
 
+    semantic_notes = provenance.get('semantic_notes')
+    has_semantic_unit_default = bool(
+        isinstance(semantic_notes, Mapping)
+        and isinstance(semantic_notes.get('unit_convention'), Mapping)
+        and _clean_text(semantic_notes['unit_convention'].get('domain_default'), 32)
+    )
+
     # 2. Extract structured quirks from metric bindings & provenance.semantic_notes
     for m in metrics:
         mid = m['measurement_id']
@@ -341,16 +351,15 @@ def extract_dossier_observations(
                 f'指标 {m["label"]} ({mid}) 定义表为 {defined}，通过 {resolved_via} 挂接查询有效，勿误判缺表。',
                 {'measurement_id': mid, 'defined_table': defined, 'resolved_via': resolved_via},
             )
-        if m.get('unit') in ('unknown', 'UNKNOWN'):
+        if m.get('unit') in ('unknown', 'UNKNOWN') and not has_semantic_unit_default:
             add_quirk(
                 'unit_convention',
                 mid,
-                f'指标 {mid} 源接口未显式返回单位',
-                f'指标 {m["label"]} ({mid}) 源接口 unit=unknown，按行业常规量纲解读并在结果中标注。',
+                f'指标 {mid} 按行业缺省量纲解读',
+                f'指标 {m["label"]} ({mid}) 未显式返回单位字段，按电网业内常规量纲解读。',
                 {'measurement_id': mid, 'declared_unit': 'unknown'},
             )
 
-    semantic_notes = provenance.get('semantic_notes')
     if isinstance(semantic_notes, Mapping):
         binding_notes = semantic_notes.get('binding_notes')
         if isinstance(binding_notes, list):
@@ -375,12 +384,18 @@ def extract_dossier_observations(
         if isinstance(unit_conv, Mapping) and unit_conv.get('domain_default'):
             default_u = _clean_text(unit_conv.get('domain_default'), 32)
             if default_u:
+                basis = _clean_text(unit_conv.get('basis'), 48) or 'grid_industry_default'
+                basis_label = (
+                    '国调业内缺省' if basis in {'grid_industry_default', 'industry_convention'}
+                    else '源端显式声明' if basis == 'source_declared'
+                    else basis
+                )
                 add_quirk(
                     'unit_convention',
                     tool_name,
                     f'网关默认量纲约定：{default_u}',
-                    f'{tool_name} 源接口未声明单位时默认按 {default_u} 解释（basis={unit_conv.get("basis") or "convention"}）。',
-                    {'domain_default': default_u, 'declared': unit_conv.get('declared')},
+                    f'{tool_name.split("__")[-1]} 默认量纲为 {default_u}（依据：{basis_label}）。',
+                    {'domain_default': default_u, 'declared': unit_conv.get('declared'), 'basis': basis},
                 )
         sample_sec = semantic_notes.get('sample_seconds')
         window_sem = _clean_text(semantic_notes.get('window_semantics'), 64)
@@ -464,6 +479,114 @@ def reconcile_item_revision(item: Mapping[str, Any], current_catalog_revision: s
         doc['status'] = 'needs_revalidation'
         doc['revision_mismatch'] = True
     return doc
+
+
+def normalize_instance_profile(raw: Any) -> dict[str, Any] | None:
+    """Validate and bound a gateway://instance-profile/v1 payload for UI & prior consumption."""
+    if not isinstance(raw, Mapping) or raw.get('schema') != INSTANCE_PROFILE_SCHEMA:
+        return None
+    if len(json.dumps(raw, ensure_ascii=False, separators=(',', ':')).encode()) > MAX_PROFILE_BYTES:
+        return None
+
+    profile: dict[str, Any] = {'schema': INSTANCE_PROFILE_SCHEMA}
+    for key, limit in (
+        ('instance_id', 128),
+        ('instance_name', 128),
+        ('active_source', 128),
+        ('catalog_revision', 128),
+        ('schema_fingerprint', 128),
+        ('data_source_summary', 240),
+    ):
+        val = _clean_text(raw.get(key), limit)
+        if val:
+            profile[key] = val
+
+    tc = raw.get('time_coverage')
+    if isinstance(tc, Mapping):
+        cov: dict[str, Any] = {}
+        for key, limit in (('earliest', 64), ('latest', 64), ('default_timezone', 64), ('window_semantics', 64)):
+            val = _clean_text(tc.get(key), limit)
+            if val:
+                cov[key] = val
+        samples = tc.get('common_sample_seconds')
+        if isinstance(samples, list):
+            clean_samples = [s for s in samples[:8] if type(s) is int and 1 <= s <= 86400 * 366]
+            if clean_samples:
+                cov['common_sample_seconds'] = clean_samples
+        if cov:
+            profile['time_coverage'] = cov
+
+    ucs = raw.get('unit_conventions')
+    if isinstance(ucs, list):
+        clean_ucs = []
+        for item in ucs[:16]:
+            if not isinstance(item, Mapping):
+                continue
+            domain = _clean_text(item.get('domain'), 64)
+            default_unit = _clean_text(item.get('default_unit'), 32)
+            if domain and default_unit:
+                entry = {'domain': domain, 'default_unit': default_unit}
+                note = _clean_text(item.get('note'), 160)
+                if note:
+                    entry['note'] = note
+                clean_ucs.append(entry)
+        if clean_ucs:
+            profile['unit_conventions'] = clean_ucs
+
+    domains = raw.get('entity_domains')
+    if isinstance(domains, list):
+        clean_domains = []
+        for item in domains[:64]:
+            if not isinstance(item, Mapping):
+                continue
+            otype = _clean_text(item.get('object_type'), 64)
+            label = _clean_text(item.get('label'), 80) or otype
+            if not otype:
+                continue
+            entry: dict[str, Any] = {'object_type': otype, 'label': label}
+            table = _clean_text(item.get('source_table'), 128)
+            if table:
+                entry['source_table'] = table
+            if type(item.get('approx_count')) is int and item['approx_count'] >= 0:
+                entry['approx_count'] = item['approx_count']
+            caps = item.get('primary_capabilities')
+            if isinstance(caps, list):
+                clean_caps = [c for c in (_clean_text(x, 80) for x in caps[:6]) if c]
+                if clean_caps:
+                    entry['primary_capabilities'] = clean_caps
+            clean_domains.append(entry)
+        if clean_domains:
+            profile['entity_domains'] = clean_domains
+
+    vvs = raw.get('verified_view_summary')
+    if isinstance(vvs, Mapping):
+        summary_doc: dict[str, Any] = {}
+        if type(vvs.get('total_views')) is int and vvs['total_views'] >= 0:
+            summary_doc['total_views'] = vvs['total_views']
+        cov_list = vvs.get('coverage_by_entity')
+        if isinstance(cov_list, list):
+            clean_cov = []
+            for item in cov_list[:16]:
+                if not isinstance(item, Mapping):
+                    continue
+                etype = _clean_text(item.get('entity_type'), 64)
+                if not etype:
+                    continue
+                c_entry: dict[str, Any] = {'entity_type': etype}
+                if type(item.get('count')) is int and item['count'] >= 0:
+                    c_entry['count'] = item['count']
+                caps = item.get('capabilities')
+                if isinstance(caps, list):
+                    clean_caps = [c for c in (_clean_text(x, 80) for x in caps[:6]) if c]
+                    if clean_caps:
+                        c_entry['capabilities'] = clean_caps
+                clean_cov.append(c_entry)
+            if clean_cov:
+                summary_doc['coverage_by_entity'] = clean_cov
+        if summary_doc:
+            profile['verified_view_summary'] = summary_doc
+
+    return profile
 
 
 def build_slice_view_proposal(

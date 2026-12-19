@@ -369,3 +369,62 @@ def test_recall_prior_deduplicates_atlas_nodes_and_projects_structured_prior_hit
     bad = {**raw_update, 'prior': {**raw_update['prior'], 'gateway': '<script>x</script>'}}
     assert checked_update(bad, task='task_1', attempt='att_1', revision=1,
                           instruction_id='task_1', source=query) is None
+
+
+def test_instance_profile_normalization_and_grid_industry_default_units() -> None:
+    from capstone_agent.gateway_instance_dossier import INSTANCE_PROFILE_SCHEMA, normalize_instance_profile
+
+    profile = normalize_instance_profile({
+        'schema': INSTANCE_PROFILE_SCHEMA,
+        'instance_id': 'sg-dky3-trial',
+        'instance_name': '三区试用网关',
+        'active_source': 'epri-national-dispatch-bus',
+        'catalog_revision': 'rev_20261220_01',
+        'data_source_summary': '国调历史库只读接入（SG-D5000）',
+        'time_coverage': {
+            'earliest': '2025-01-01T00:00:00+08:00',
+            'latest': '2026-12-20T00:00:00+08:00',
+            'default_timezone': 'Asia/Shanghai',
+            'window_semantics': 'left_closed_right_open',
+            'common_sample_seconds': [60, 900, 3600],
+        },
+        'unit_conventions': [
+            {'domain': 'active_power', 'default_unit': 'MW', 'note': '国调有功功率业内缺省'},
+            {'domain': 'voltage', 'default_unit': 'kV'},
+        ],
+        'verified_view_summary': {
+            'total_views': 3,
+            'coverage_by_entity': [{'entity_type': 'substation', 'count': 2, 'capabilities': ['双口径归属']}],
+        },
+    })
+    assert profile is not None
+    assert profile['active_source'] == 'epri-national-dispatch-bus'
+    assert profile['time_coverage']['common_sample_seconds'] == [60, 900, 3600]
+    assert len(profile['unit_conventions']) == 2
+    assert profile['verified_view_summary']['total_views'] == 3
+    assert normalize_instance_profile({'schema': 'wrong/1'}) is None
+
+    # When provenance.semantic_notes supplies grid_industry_default, no noisy unit_unknown quirk is emitted
+    extracted = extract_dossier_observations(
+        {
+            'status': 'ok',
+            'data': {
+                'object_ref': {'object_type': 'pwrgrid', 'object_id': '0101340000', 'label': '安徽电网'},
+                'series': [
+                    {'measurement_id': '16012001', 'label': '调度口径风电有功功率', 'unit': 'unknown', 'points': [[1, 100.0]]},
+                ],
+            },
+            'provenance': {
+                'catalog_revision': 'rev_20261220_01',
+                'semantic_notes': {
+                    'unit_convention': {'declared': None, 'domain_default': 'MW', 'basis': 'grid_industry_default'},
+                },
+            },
+        },
+        {'tool': 'query_object_measure_series', 'observed_at': '2026-12-20T04:00:00Z'},
+        call_trace={'tool_name': 'query_object_measure_series', 'arguments': {}},
+    )
+    unit_quirks = [q for q in extracted['quirks'] if q['quirk_type'] == 'unit_convention']
+    assert len(unit_quirks) == 1
+    assert '国调业内缺省' in unit_quirks[0]['summary']
+    assert 'unknown' not in unit_quirks[0]['summary']

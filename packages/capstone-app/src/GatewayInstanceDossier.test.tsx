@@ -155,4 +155,42 @@ describe('GatewayInstanceDossier', () => {
     fireEvent.click(screen.getByRole('button', { name: '返回会话' }))
     expect(onClose).toHaveBeenCalledOnce()
   })
+
+  it('displays gateway://instance-profile/v1 time coverage, unit conventions and verified view summary when available', async () => {
+    const base = mockTransport()
+    const baseData = await base.gatewayKnowledgeDossier('conn_dky3', 'inst_dky3')
+    base.gatewayKnowledgeDossier = vi.fn(async () => ({
+      ...baseData,
+      instance_profile: {
+        schema: 'gateway-instance-profile/1' as const,
+        active_source: 'epri-national-dispatch-bus',
+        data_source_summary: '国调历史库只读接入（SG-D5000）',
+        time_coverage: {
+          earliest: '2025-01-01T00:00:00+08:00',
+          latest: '2026-12-20T00:00:00+08:00',
+          default_timezone: 'Asia/Shanghai',
+          common_sample_seconds: [60, 900, 3600],
+        },
+        unit_conventions: [
+          { domain: 'active_power', default_unit: 'MW', note: '国调有功功率业内缺省' },
+          { domain: 'voltage', default_unit: 'kV' },
+        ],
+        verified_view_summary: {
+          total_views: 3,
+          coverage_by_entity: [{ entity_type: 'substation', count: 2 }],
+        },
+      },
+    }))
+
+    render(<GatewayInstanceDossier transport={base} entry={sampleEntry} onClose={vi.fn()} />)
+    await waitFor(() => expect(base.gatewayKnowledgeDossier).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('tab', { name: /国调 Atlas 总览/ }))
+
+    expect(screen.getByText('单源 · epri-national-dispatch-bus')).toBeTruthy()
+    expect(screen.getByText('国调历史库只读接入（SG-D5000）')).toBeTruthy()
+    expect(screen.getByText(/2025-01-01 ~ 2026-12-20 · Asia\/Shanghai（1m \/ 15m \/ 1h）/)).toBeTruthy()
+    expect(screen.getByText(/3 项（substation×2）/)).toBeTruthy()
+    expect(screen.getByText('active_power: MW')).toBeTruthy()
+    expect(screen.getByText('voltage: kV')).toBeTruthy()
+  })
 })

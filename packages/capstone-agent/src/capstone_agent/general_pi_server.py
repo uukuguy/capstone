@@ -3323,6 +3323,31 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     return {}
 
                 return run_http(_read_directory_facts())
+            if document['operation'] == 'instance_profile':
+                if document['arguments'] is not None:
+                    raise GatewayError('gateway_connection_input_invalid')
+                from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
+
+                async def _read_instance_profile():
+                    from pydantic import AnyUrl
+                    try:
+                        async with asyncio.timeout(5):
+                            async with access.client.connect() as conn:
+                                session = getattr(conn, 'session', conn)
+                                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
+                                contents = getattr(res, 'contents', ()) or ()
+                                raw_text = getattr(contents[0], 'text', None) if contents else None
+                                if not isinstance(raw_text, str):
+                                    return {}
+                                parsed = json.loads(raw_text)
+                                normalized = normalize_instance_profile(parsed)
+                                if normalized is not None:
+                                    return normalized
+                    except Exception:
+                        return {}
+                    return {}
+
+                return run_http(_read_instance_profile())
             with host._lock:
                 providers = session_source_providers.setdefault(access, (GridSourceProvider(access), ElectricalViewProvider(access)))
             operations = {'catalog': providers[0].catalog, 'scopes': providers[0].scopes,

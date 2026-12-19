@@ -472,27 +472,62 @@ export default function GatewayInstanceDossier({
         {/* TAB 4: GATEWAY ATLAS OVERVIEW & PROFILE */}
         {tab === 'profile' && (() => {
           const atlas = dossier?.atlas
+          const profile = dossier?.instance_profile ?? null
           const q = atlasFilter.trim().toLowerCase()
           const filteredDomains = (atlas?.object_types ?? []).filter(d => {
             if (atlasExploredOnly && d.objects_count === 0 && d.metrics_count === 0 && d.recipes_count === 0) return false
             if (!q) return true
             return `${d.label} ${d.object_type} ${d.source_table} ${d.description}`.toLowerCase().includes(q)
           })
+          const tc = profile?.time_coverage
+          const coverageText = tc?.earliest || tc?.latest
+            ? `${(tc.earliest || '未知').slice(0, 10)} ~ ${(tc.latest || '至今').slice(0, 10)}${tc.default_timezone ? ` · ${tc.default_timezone}` : ''}`
+            : null
+          const sampleText = tc?.common_sample_seconds?.length
+            ? tc.common_sample_seconds.map(s => (s >= 3600 ? `${s / 3600}h` : s >= 60 ? `${s / 60}m` : `${s}s`)).join(' / ')
+            : null
+          const vvs = profile?.verified_view_summary
           return (
             <div className="gid-panel" role="tabpanel">
               <article className="gid-item-card">
                 <div className="gid-item-top">
                   <strong>网关实例与国调 Atlas 底座</strong>
-                  <span className="gid-pill is-verified">data-gateway 权威目录</span>
+                  <span className="gid-pill is-verified">
+                    {profile?.active_source ? `单源 · ${profile.active_source}` : 'data-gateway 权威目录'}
+                  </span>
                 </div>
                 <dl className="gid-kv-list">
-                  <div><dt>实例名称</dt><dd>{label}</dd></div>
-                  <div><dt>数据源</dt><dd>{entry.identity?.data_source_label || '未声明'}</dd></div>
+                  <div><dt>实例名称</dt><dd>{profile?.instance_name || label}</dd></div>
+                  <div><dt>数据源</dt><dd>{profile?.data_source_summary || entry.identity?.data_source_label || '未声明'}</dd></div>
                   <div><dt>MCP 服务</dt><dd>{[entry.identity?.server_name, entry.identity?.server_version].filter(Boolean).join(' ') || '未声明'}</dd></div>
-                  <div><dt>契约版本指纹</dt><dd>{catalogRevision || '尚未同步'}</dd></div>
+                  <div><dt>契约版本指纹</dt><dd>{profile?.catalog_revision || catalogRevision || '尚未同步'}</dd></div>
                   <div><dt>Atlas 对象域覆盖</dt><dd>已探索 {atlas?.explored_object_types ?? 0} / {atlas?.total_object_types ?? 0} 域 · {atlas?.total_type_relations ?? 0} 条表级关系</dd></div>
+                  {coverageText && <div><dt>数据时间覆盖</dt><dd>{coverageText}{sampleText ? `（${sampleText}）` : ''}</dd></div>}
+                  {vvs?.total_views !== undefined && (
+                    <div>
+                      <dt>已发布切片视图</dt>
+                      <dd>
+                        {vvs.total_views} 项
+                        {vvs.coverage_by_entity?.length
+                          ? `（${vvs.coverage_by_entity.map(c => `${c.entity_type}×${c.count ?? 1}`).join('、')}）`
+                          : ''}
+                      </dd>
+                    </div>
+                  )}
                   <div><dt>最近检测</dt><dd>{formatTime(entry.checked_at)}</dd></div>
                 </dl>
+                {profile?.unit_conventions && profile.unit_conventions.length > 0 && (
+                  <div className="gid-profile-units" aria-label="默认量纲约定">
+                    <span className="gid-profile-units-label">默认量纲约定</span>
+                    <div className="gid-domain-rels">
+                      {profile.unit_conventions.map((u, idx) => (
+                        <span key={`${u.domain}-${idx}`} className="gid-rel-chip" title={u.note || undefined}>
+                          {u.domain}: {u.default_unit}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </article>
 
               <div className="gid-atlas-toolbar">

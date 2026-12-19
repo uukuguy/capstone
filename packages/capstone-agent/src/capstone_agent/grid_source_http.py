@@ -16,6 +16,8 @@ from .grid_electrical_view import ElectricalViewError, checked_electrical_reques
 _BOOTSTRAP_POPULATED_TTL = 3600.0
 _BOOTSTRAP_EMPTY_TTL = 300.0
 _BOOTSTRAP_CACHE_LIMIT = 512
+_PROFILE_POPULATED_TTL = 60.0
+_PROFILE_EMPTY_TTL = 30.0
 
 
 def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None,
@@ -24,6 +26,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
     knowledge_auth = authorize_knowledge or authorize
     bootstrap_lock = threading.Lock()
     bootstrap_checked: dict[tuple[str, str, str], float] = {}
+    profile_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
     def session_binding(request):
         thread_id = request.path_params.get('thread_id') if request is not None else None
         if thread_id is None:
@@ -358,6 +361,31 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             bootstrap_checked[cache_key] = now + ttl
         return populated
 
+    def _read_instance_profile(binding: dict[str, str]) -> dict | None:
+        if not binding.get('connection_id') or not binding.get('instance_id'):
+            return None
+        cache_key = (str(binding['connection_id']), str(binding['instance_id']))
+        now = time.monotonic()
+        with bootstrap_lock:
+            cached = profile_cache.get(cache_key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+        profile = None
+        try:
+            executor = executor_provider()
+            if hasattr(executor, 'session_grid_source'):
+                from .gateway_instance_dossier import normalize_instance_profile
+                raw_profile = executor.session_grid_source(binding, 'instance_profile', None)
+                profile = normalize_instance_profile(raw_profile)
+        except Exception:
+            profile = None
+        ttl = _PROFILE_POPULATED_TTL if profile is not None else _PROFILE_EMPTY_TTL
+        with bootstrap_lock:
+            if len(profile_cache) >= _BOOTSTRAP_CACHE_LIMIT:
+                profile_cache.clear()
+            profile_cache[cache_key] = (now + ttl, profile)
+        return profile
+
     def _read_all_map_items(ws: str, binding: dict[str, str], *, bootstrap: bool = True) -> tuple[list[dict], list[dict]]:
         if gateway_map_store is None:
             return [], []
@@ -527,6 +555,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             )
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
             atlas = _build_atlas_overview(nodes, edges, items['recipes'])
+            instance_profile = _read_instance_profile(binding)
             return {
                 'schema': 'capstone-gateway-dossier/1',
                 'connection_id': binding['connection_id'],
@@ -539,6 +568,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                     'cards': len(cards),
                 },
                 'atlas': atlas,
+                **({'instance_profile': instance_profile} if instance_profile is not None else {}),
                 'recipes': items['recipes'],
                 'quirks': items['quirks'],
                 'cards': cards,

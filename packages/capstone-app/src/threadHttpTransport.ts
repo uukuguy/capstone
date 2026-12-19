@@ -105,6 +105,35 @@ export type GatewayAtlasOverview = {
   object_types: GatewayAtlasDomain[]
 }
 
+export type GatewayInstanceProfile = {
+  schema: 'gateway-instance-profile/1'
+  instance_id?: string
+  instance_name?: string
+  active_source?: string
+  catalog_revision?: string
+  schema_fingerprint?: string
+  data_source_summary?: string
+  time_coverage?: {
+    earliest?: string
+    latest?: string
+    default_timezone?: string
+    window_semantics?: string
+    common_sample_seconds?: number[]
+  }
+  unit_conventions?: Array<{ domain: string; default_unit: string; note?: string }>
+  entity_domains?: Array<{
+    object_type: string
+    label: string
+    source_table?: string
+    approx_count?: number
+    primary_capabilities?: string[]
+  }>
+  verified_view_summary?: {
+    total_views?: number
+    coverage_by_entity?: Array<{ entity_type: string; count?: number; capabilities?: string[] }>
+  }
+}
+
 export type GatewayInstanceDossierResponse = {
   schema: 'capstone-gateway-dossier/1'
   connection_id: string
@@ -112,6 +141,7 @@ export type GatewayInstanceDossierResponse = {
   catalog_revision: string
   summary: GatewayKnowledgeCounts
   atlas?: GatewayAtlasOverview
+  instance_profile?: GatewayInstanceProfile | null
   recipes: GatewayDossierRecipe[]
   quirks: GatewayDossierQuirk[]
   cards: AlignmentCard[]

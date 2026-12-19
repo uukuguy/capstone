@@ -6,22 +6,29 @@
 
 ---
 
-## 一、背景与目标
+## 一、背景与四条核心架构原则
 
 当前每次在 Capstone 中开启新会话访问同一 `data-gateway` 实例时，智能体仍需重复执行目录发现、表结构探测、量测绑定排查和异常试错。真实业务场景中，用户对同一数据网关实例的认知应当**随使用递增、跨会话共享、并在表结构变更时安全重验**。
 
+双方已确认并固化以下 **4 条核心架构原则**：
+
+1. **单会话单源**：客户端一个会话只会连接一个数据网关实例及其当前单一活跃源；
+2. **国调总线权威且默认业内量纲**：国调总线（`epri-national-dispatch-bus`）是实际生产数据源，权威性最高；即使源端未显式返回单位字段，也按电网 `MEAS_TYPE`/物理量业内缺省生效（如 `2001→MW`、`2002→MVar`、`2003→MVA`、`1001→Hz`、`2203-2205→kV`、`2401-2404→kA`、电量 `MWh`），**不再输出 `unit_unknown`**；
+3. **SQLite 仅作本地离线辅助**：SQLite 仅用于本地离线联调辅助，不得干扰或混入国调总线；当国调总线在线时，目录、画像与工具回执均只呈现国调单源；
+4. **实例认知严格单源隔离**：Capstone 的数据认知只面向当前所连数据网关的单源，不同源（例如离线 SQLite 与在线国调总线）必须使用独立的 `instance_id`（并在 `instance-profile/v1` 标明 `active_source`），避免产生跨源混合认知。
+
 双方严格遵循权威边界分工：
 
-- **`data-gateway`（权威事实与受控视图所有者）**：发布实例级权威数据画像、紧凑表结构、去重归并后的量测目录、双口径关系边、受控只读切片视图与版本指纹（`catalog_revision` / `schema_fingerprint`）。
+- **`data-gateway`（权威事实与受控视图所有者）**：发布当前单源的权威实例画像、去重归并且自带单位的量测目录、双口径关系边、受控只读切片视图与版本指纹（`catalog_revision` / `schema_fingerprint`）。
 - **Capstone（工作空间 × 实例级渐进认知层）**：按 `(workspace, connection_id, instance_id)` 自动沉淀目录图谱、已验证取数配方（Verified Recipes）、数据特征与避坑记录（Data Quirks / Pitfalls）、用户确认口径卡（Alignment Cards），在后续新会话首轮以 `advisory_prior_knowledge=true, authority_evidence=false` 注入先验线索并在执行进展首行向用户透明展示命中明细，**绝不冒充当轮 Authority 证据**；高频验证路径可导出标准化提案回流给 `data-gateway` 审核晋升为正式只读切片视图。
 
 ### 协同事项优先级总览
 
 | 优先级 | 协同项 | 契约/资源标识 | 收益 | Capstone 侧现状 |
 | --- | --- | --- | --- | --- |
-| **P0** | 工具回执轻量语义标注 | `provenance.semantic_notes` | 将单位约定、采样粒度、跨表匹配说明转为权威确定性沉淀 | 已兼容读取；缺省时启发式兜底 |
-| **P1** | 实例运行画像资源 | `gateway://instance-profile/v1` | 冷启动即获时间覆盖、对象域规模、量纲约定与切片视图总览 | 已预留接入位；当前用 `directory-facts/v1` 预热 |
-| **P1** | 量测目录同编码单位归并 | `gateway://directory-facts/v1` / 目录工具 | 消除 `业务表` 与 `SG_SYS_MEAS_B` 重复节点，主表直接带单位 | 已在先验召回层做同编码合并兜底 |
+| **P0** | 国调业内缺省单位 + 回执语义标注 | `MEAS_TYPE` 缺省表 + `provenance.semantic_notes` | 消除 `unit_unknown`，将量纲、采样粒度与跨表匹配转为权威确定性沉淀 | 已兼容消费；`grid_industry_default` 与 `source_declared` 直接入库 |
+| **P1** | 实例运行画像资源 | `gateway://instance-profile/v1` | 冷启动即获单源时间覆盖、对象域规模、量纲约定与切片视图总览 | 已实现自动读取与「实例数据认知中心」展示（无该资源时静默降级） |
+| **P1** | 单源量测目录单位与唯一性 | `gateway://directory-facts/v1` / 目录工具 | 单源内 `source_instance` 唯一且补齐单位、`compatible_object_types` | 已在先验召回层做同编码合并兜底 |
 | **P2** | 切片视图候选提案与版本失效 | `gateway-slice-view-proposal/1` + 失效信号 | 高频验证路径回流晋升受控视图；变更自动标旧重验 | 已支持提案导出与 `[待重验]` 自动降级 |
 
 ---
@@ -37,6 +44,7 @@
   "schema": "gateway-instance-profile/1",
   "instance_id": "sg-dky3-trial",
   "instance_name": "三区试用网关",
+  "active_source": "epri-national-dispatch-bus",
   "catalog_revision": "rev_20261220_01",
   "schema_fingerprint": "sha256:...",
   "data_source_summary": "国调历史库只读接入（SG-D5000）",
@@ -104,7 +112,7 @@
       "unit_convention": {
         "declared": null,
         "domain_default": "MW",
-        "basis": "industry_convention"
+        "basis": "grid_industry_default"
       },
       "binding_notes": [
         {
@@ -197,7 +205,7 @@
 
 `data-gateway` 侧无需等待 Capstone 额外排期，以下消费能力已在 Capstone 侧实现并验证：
 
-1. **Atlas 目录自动预热**：打开或查询实例认知中心时，自动读取当前已发布的 `gateway://directory-facts/v1` 并持久化对象域与关系边；
+1. **Atlas 目录与实例画像自动预热**：打开实例认知中心时，自动读取 `gateway://directory-facts/v1` 持久化对象域与关系边，并自动尝试读取 `gateway://instance-profile/v1` 在「国调 Atlas 总览」页签展示当前单源的时间覆盖、量纲约定与切片视图汇总（网关未发布该资源时静默降级）；
 2. **全模式跨会话先验召回与展示**：标准模式与协作对齐模式均自动按当前指令召回「本空间已验证经验」与「国调 Atlas 目录底座」双层先验（`2.8 KB` 有界预算 + 语义去重 + 对象/指标均衡），并在执行进展首行向用户提供可展开的先验命中明细；
 3. **配方/特征自动沉淀与版本校验**：对成功数据查询回执自动提取配方与特征（如 `unit_unknown`、`catalog_table_mismatch`），并在 `catalog_revision` 变更或出现 `revalidation_required` 时自动标旧；
 4. **提案导出入口**：在「实例数据认知中心 → 已验证配方」中一键导出 `gateway-slice-view-proposal/1` 标准 JSON。
