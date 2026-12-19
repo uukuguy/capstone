@@ -101,6 +101,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/action_proposals.py \
      packages/capstone-agent/src/capstone_agent/gateway_diagnostics.py \
      packages/capstone-agent/src/capstone_agent/gateway_discovery_map.py \
+     packages/capstone-agent/src/capstone_agent/gateway_instance_dossier.py \
      packages/capstone-agent/src/capstone_agent/alignment_memory.py \
      packages/capstone-agent/src/capstone_agent/grid_source_topology.py \
      packages/capstone-agent/src/capstone_agent/grid_electrical_view.py \
