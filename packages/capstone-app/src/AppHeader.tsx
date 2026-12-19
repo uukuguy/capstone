@@ -77,13 +77,7 @@ export function AppVersion({ build, deployment }: { build: AppBuildIdentity; dep
     ? `${sourceRevision.slice(0, 8)}${build.dirty ? ' *' : ''}`
     : null
   const deployedSummary = deployment?.revision?.slice(0, 8) ?? localDevFallback ?? '部署版本未登记'
-  const revision = deployment?.revision
-  const sourceSummary = !build.sourceId ? deployedSummary
-    : build.dirty ? '源码有改动'
-    : !revision || !deployment.backend || !deployment.executor ? '源码待核对'
-    : revision !== deployment.backend || revision !== deployment.executor ? '组件版本不一致'
-    : revision !== sourceRevision && revision !== build.sourceBase ? 'App 来源待核对'
-    : `源码 ${build.sourceId.slice(0, 12)}`
+  const sourceSummary = build.sourceId ? build.sourceId.slice(0, 12) : deployedSummary
   const details = [
     ...(build.sourceId ? [`App 源码指纹（SHA-256）：${build.sourceId}`, '仅比对已提交源码与构建输入，不含环境、数据或模型配置。'] : []),
     `环境：${environment}`, `部署版本：${deployment?.revision ?? (localDevFallback ? '未登记（本地开发工作区）' : '未登记')}`,
