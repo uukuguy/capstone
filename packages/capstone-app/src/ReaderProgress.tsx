@@ -126,6 +126,7 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
   const latest = rows.at(-1)
   const cursor = useRef({through:latest?.eventSeq ?? 0, connected})
   const [announcement, announce] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
   useEffect(() => {
     const previous = cursor.current
     const through = latest?.eventSeq ?? 0
@@ -138,18 +139,42 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
   }, [rows, latest, connected, running, silentThrough])
   if (!latest) return null
   const baseIso = startedAt || rows[0]?.startedAt || rows[0]?.occurredAt
-  // Keep every step of the current scope visible (never fade or fold away on
-  // completion). Earlier superseded revisions stay neatly grouped above.
+  // Keep every step of the current scope visible by default (never fade away on
+  // completion), while allowing the user to fold/unfold the timeline on demand.
   const current = coalesceRepeatedLimits(rows.filter(row => row.revision === latest.revision))
   const priorRevisions = coalesceRepeatedLimits(rows.filter(row => row.revision !== latest.revision))
-  return <section className="reader-progress" aria-label="关键进展" data-state={state}>
-    {priorRevisions.length > 0 && <details className="reader-progress-prior">
+  const totalElapsed = formatElapsed(latest.occurredAt, baseIso)
+  const latestLabel = latest.kind === 'step' && latest.action ? latest.action : latest.text
+  return <section className={`reader-progress${collapsed ? ' is-collapsed' : ''}`} aria-label="关键进展" data-state={state} data-collapsed={collapsed ? 'true' : 'false'}>
+    <div className="reader-progress-bar">
+      <button
+        type="button"
+        className="reader-progress-toggle"
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? '展开执行进展' : '收起执行进展'}
+        onClick={() => setCollapsed(prev => !prev)}
+      >
+        <span className="reader-progress-toggle-meta">
+          <span className="reader-progress-toggle-title">执行进展</span>
+          <span className="reader-progress-toggle-count">{current.length} 步</span>
+          {totalElapsed && <span className="reader-progress-toggle-elapsed">{totalElapsed}</span>}
+          {collapsed && latestLabel && <span className="reader-progress-toggle-preview">{latestLabel}</span>}
+        </span>
+        <span className="reader-progress-toggle-action">
+          <span>{collapsed ? '展开' : '收起'}</span>
+          <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {collapsed ? <path d="M3 4.5 6 7.5 9 4.5" /> : <path d="M3 7.5 6 4.5 9 7.5" />}
+          </svg>
+        </span>
+      </button>
+    </div>
+    {!collapsed && priorRevisions.length > 0 && <details className="reader-progress-prior">
       <summary>较早范围进展 · {priorRevisions.length}</summary>
       <div className="reader-progress-list">
         {priorRevisions.map(row => renderRow(row, baseIso, false))}
       </div>
     </details>}
-    {current.map(row => renderRow(row, baseIso, running))}
+    {!collapsed && current.map(row => renderRow(row, baseIso, running))}
     {running && !connected && <span className="reader-progress-sync" role="status">连接中断，正在同步进展…</span>}
     <span className="reader-progress-live" aria-live="polite" aria-atomic="true">{announcement}</span>
   </section>

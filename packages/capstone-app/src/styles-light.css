@@ -1264,7 +1264,9 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-conversation-workspace .capstone-chat-runtime { min-height: 0; }
 .thread-conversation-workspace .capstone-chat-viewport { min-height: 0; padding: 30px max(0px, calc((100% - 780px) / 2)); }
 .thread-conversation-workspace .capstone-chat-message, .thread-conversation-workspace .capstone-chat-message.is-assistant { align-self: flex-start; width: 100%; max-width: 780px; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-radius: 7px; padding: 12px 16px; }
+.thread-conversation-workspace .capstone-chat-message.is-user { display: flex; flex-direction: column; align-items: flex-end; width: 100%; max-width: 780px; }
+.thread-conversation-workspace .capstone-chat-message.is-user:not(:first-child) { margin-top: 16px; padding-top: 22px; border-top: 1px solid var(--sg-line, #cfd9d3); }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { max-width: min(78%, 620px); width: fit-content; border-radius: 14px 14px 4px 14px; padding: 10px 15px; box-shadow: 0 1px 4px rgba(16, 40, 61, 0.06); }
 .thread-conversation-workspace .capstone-assistant-runtime-label { flex-shrink: 0; color: #66716b; padding: 12px 0; border: 0; }
 .thread-conversation-workspace .capstone-chat-body, .thread-conversation-workspace .capstone-chat-body p, .thread-conversation-workspace .capstone-chat-markdown { color: #22352e; }
 .thread-conversation-workspace .capstone-chat-body,
@@ -1282,8 +1284,18 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .thread-conversation-workspace .capstone-chat-markdown table { font-size: 1em; line-height: 1.6; }
 .thread-conversation-workspace .capstone-chat-markdown :is(th, td) { padding: 6px 8px; }
 .thread-conversation-workspace .capstone-composer-root textarea { font-size: 12px; line-height: 1.55; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-color: #dde1d9; background: #eaf0e8; }
-.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) { border-color: #c8c9e2; border-inline-start: 3px solid #66649c; background: #f2f1fa; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border: 1px solid #bad0e2; background: #e3edf5; color: #10283d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body p { color: #10283d; font-weight: 500; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-instruction-meta .capstone-instruction-time { color: #5f788d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) { border-color: #c8c9e2; border-inline-start: 3px solid #66649c; background: #f2f1fa; color: #26234d; }
+.thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body:has(> .capstone-goal-instruction-label) p { color: #26234d; }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user:not(:first-child) { border-top-color: rgba(213, 222, 216, 0.14); }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { border-color: #2f4e68; background: #1a2d3d; color: #e4eff8; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22); }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body p { color: #e4eff8; }
+[data-theme="dark"] .thread-conversation-workspace .capstone-chat-message.is-user .capstone-instruction-meta .capstone-instruction-time { color: #8da8bf; }
+@media (max-width: 620px) {
+  .thread-conversation-workspace .capstone-chat-message.is-user .capstone-chat-body { max-width: 90%; }
+}
 .capstone-goal-instruction-label { display: block; margin-bottom: 4px; color: #514f83; font-size: 11px; font-weight: 600; }
 .thread-conversation-workspace .capstone-chat-composer { width: min(780px, 100%); margin: 0 auto; padding: 16px 0 0; flex-shrink: 0; background: transparent; border-color: #dde1d9; }
 .thread-conversation-workspace .capstone-composer-root { background: #fff; border-color: #dde1d9; border-radius: 10px; }

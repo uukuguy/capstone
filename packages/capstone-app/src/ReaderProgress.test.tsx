@@ -159,3 +159,33 @@ it('coalesces consecutive identical limited retry steps into a single counted ro
   expect(rows[0].textContent).toContain('受限待调整 ×3')
   expect(rows[1].textContent).toContain('观测到未收敛（已记录）')
 })
+
+it('allows folding and unfolding the progress timeline while keeping a compact summary visible', () => {
+  const events = [
+    envelope(1, 'attempt_started', {}, '2026-12-19T12:00:00.000Z'),
+    note(2, '核对指标来源 · 返回 8 项', 'step', 1, {step: 1, phase: 'done', action: '核对指标来源', outcome: '返回 8 项'}, '2026-12-19T12:00:04.200Z'),
+    note(3, '本地多序列对齐计算 · 对齐 1440 点', 'step', 1, {step: 2, phase: 'done', action: '本地多序列对齐计算', outcome: '对齐 1440 点'}, '2026-12-19T12:00:16.400Z'),
+    finished,
+  ]
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events} />)
+  const section = screen.getByLabelText('关键进展')
+  expect(section.dataset.collapsed).toBe('false')
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(2)
+
+  // Fold timeline.
+  const collapseBtn = screen.getByRole('button', {name: '收起执行进展'})
+  expect(collapseBtn.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(collapseBtn)
+  expect(section.dataset.collapsed).toBe('true')
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(0)
+  const expandBtn = screen.getByRole('button', {name: '展开执行进展'})
+  expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
+  expect(expandBtn.textContent).toContain('2 步')
+  expect(expandBtn.textContent).toContain('+16.4s')
+  expect(expandBtn.textContent).toContain('本地多序列对齐计算')
+
+  // Unfold timeline again.
+  fireEvent.click(expandBtn)
+  expect(section.dataset.collapsed).toBe('false')
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(2)
+})

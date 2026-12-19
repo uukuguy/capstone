@@ -11,6 +11,94 @@
 .reader-progress[data-state="complete"] { margin-bottom: 10px; }
 .reader-progress[data-state="stopped"] { margin-bottom: 10px; }
 
+.reader-progress-bar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 2px;
+}
+.reader-progress.is-collapsed .reader-progress-bar {
+  margin-bottom: 0;
+}
+.reader-progress-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--enterprise-muted, #536e67);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.reader-progress.is-collapsed .reader-progress-toggle {
+  background: rgba(31, 107, 84, 0.045);
+  border-color: var(--enterprise-line, #d5ded8);
+}
+.reader-progress-toggle:hover {
+  background: rgba(31, 107, 84, 0.065);
+  border-color: var(--enterprise-line, #d5ded8);
+  color: var(--enterprise-text, #223b35);
+}
+.reader-progress-toggle:focus-visible {
+  outline: 2px solid var(--enterprise-accent, #1f6b54);
+  outline-offset: 2px;
+}
+.reader-progress-toggle-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.reader-progress-toggle-title {
+  font-weight: 600;
+  color: var(--enterprise-muted, #4f6962);
+  white-space: nowrap;
+}
+.reader-progress-toggle-count,
+.reader-progress-toggle-elapsed {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--enterprise-muted, #627a73);
+  white-space: nowrap;
+}
+.reader-progress-toggle-preview {
+  color: var(--enterprise-muted, #627a73);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.reader-progress-toggle-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--enterprise-accent, #1f6b54);
+  white-space: nowrap;
+}
+[data-theme="dark"] .reader-progress.is-collapsed .reader-progress-toggle {
+  background: rgba(106, 215, 195, 0.07);
+  border-color: rgba(213, 222, 216, 0.14);
+}
+[data-theme="dark"] .reader-progress-toggle:hover {
+  background: rgba(106, 215, 195, 0.11);
+  border-color: rgba(213, 222, 216, 0.18);
+  color: #e4f0ec;
+}
+[data-theme="dark"] .reader-progress-toggle-action {
+  color: #6ad7c3;
+}
+
 .reader-progress-prior {
   margin-bottom: 4px;
 }
