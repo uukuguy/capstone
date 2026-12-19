@@ -1232,7 +1232,8 @@ class Work:
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
-                              author="host", text=call["tool"], targets=targets, recorded_at=state["seq"] + 1)
+                              author="host", text=text(call.get("purpose") or call["tool"], 240),
+                              targets=targets, recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
         reviewed = {k for r in nodes.values() if r["kind"] == "finding" and r["status"] != "invalidated"

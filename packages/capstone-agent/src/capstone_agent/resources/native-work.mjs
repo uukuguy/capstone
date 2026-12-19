@@ -6,6 +6,26 @@ import {setTimeout as delay} from 'node:timers/promises';
 export const workToolName='agent_work';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const list={type:'array',items:{type:'string'},maxItems:32,uniqueItems:true};
+const secretKeyRe=/token|secret|password|passwd|auth|credential|cookie|api_?key/i;
+function summarizeCallArgs(name,args){
+  if(!args||typeof args!=='object'||Array.isArray(args))return undefined;
+  const parts=[];
+  for(const [k,v] of Object.entries(args)){
+    if(parts.length>=6)break;
+    if(typeof k!=='string'||!k||secretKeyRe.test(k))continue;
+    let rendered;
+    if(typeof v==='boolean'||typeof v==='number'){rendered=String(v);}
+    else if(typeof v==='string'){
+      const s=v.replace(/\s+/g,' ').trim();
+      if(!s||s.length>48||s.includes('://'))continue;
+      rendered=s;
+    }else continue;
+    parts.push(`${k}=${rendered}`);
+  }
+  if(!parts.length)return undefined;
+  const label=`${name}(${parts.join(', ')})`;
+  return label.length<=200?label:label.slice(0,197)+'...';
+}
 const bounds={pointer:{type:'string',maxLength:512},max_steps:{type:'integer',minimum:1,maximum:16},
   max_wait_ms:{type:'integer',minimum:0,maximum:120000}};
 const judgmentStates='goal/question/commitment: open, resolved or limited; constraint: active; concept: candidate or matched; hypothesis: proposed, supported or refuted; decision: selected or withdrawn.';
@@ -625,7 +645,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
         calls:calls.filter(c=>c.name!==workToolName).map(c=>{
           const args=c.arguments??{},fingerprint=hash(canonicalize(args)),original=hash(args);
-          return {id:c.id,tool:c.name,fingerprint,...(original===fingerprint?{}:{original_fingerprint:original})};
+          const purpose=summarizeCallArgs(c.name,args);
+          return {id:c.id,tool:c.name,fingerprint,
+            ...(original===fingerprint?{}:{original_fingerprint:original}),
+            ...(purpose?{purpose}:{})};
         })});
     }
     if(steering.workPending())return {block:true,reason:'User correction pending'};

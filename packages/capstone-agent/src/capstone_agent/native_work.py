@@ -1315,7 +1315,7 @@ class NativeWork:
             proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
-            require(isinstance(call, dict) and set(call) - {"original_fingerprint"} == {"id", "tool", "fingerprint"},
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "purpose"} == {"id", "tool", "fingerprint"},
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
@@ -1325,6 +1325,8 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
+            if isinstance(call.get("purpose"), str) and call["purpose"].strip():
+                external[-1]["purpose"] = text(call["purpose"], 240)
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
         selection = self.work.decide(self.claim, proposal, external=external, records=records)

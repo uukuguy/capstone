@@ -616,7 +616,7 @@ def view(nodes, *, focus, recent, working=(), deferred=(), observation_chars=480
             if row.get("same_view_as") and key not in focus:
                 index[key].update(ref=receipt["ref"], expand_with_focus=key)
                 continue
-            if "outline" not in receipt and row["text"] != row["tool"]:
+            if row["text"] != row["tool"]:
                 index[key]["purpose"] = row["text"][:160]
             retained = key in working and len(receipt["summary"]) <= remaining
             if key not in selected and not retained:
@@ -630,6 +630,9 @@ def view(nodes, *, focus, recent, working=(), deferred=(), observation_chars=480
                 else:
                     observations[key] = dict(details, expand_with_focus=key, ref=row["receipt"]["ref"])
         else:
+            index[key]["tool"] = row["tool"]
+            if row["text"] != row["tool"]:
+                index[key]["purpose"] = row["text"][:160]
             if "reason" in row:
                 details["reason"] = row["reason"]
             if "receipt" in row:

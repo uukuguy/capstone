@@ -345,3 +345,35 @@ def test_non_converged_domain_error_is_recognized_as_valid_finding():
         {"content": [{"type": "text", "text": "Validation failed: max_iteration"}]},
         None,
     ) is False
+
+
+def test_external_call_purpose_preserved_in_work_view_limits_and_index(tmp_path):
+    from capability_agent.runtime.work_journal import WorkJournal
+    from capability_agent.runtime.work_runtime import Access, Work
+
+    access = Access("session-1", "run-1", "lease-1", "scope-1", "catalog-1", {})
+    work = Work(WorkJournal(tmp_path / "state.db", "ws", "work"), lambda: access)
+    work.instruct("first", "复现病态11节点算例", scope={"workspace": "default"}, expected=0)
+    claimed = work.claim()
+    work.decide(
+        claimed["request"],
+        {},
+        external=[{
+            "id": "t1_0",
+            "tool": "grid_analysis_powerflow_ac",
+            "request": "call-1",
+            "fingerprint": "fp-1",
+            "purpose": "grid_analysis_powerflow_ac(algorithm=iwamoto_nr, init=flat, max_iteration=100)",
+        }],
+    )
+    work.observe(
+        "call-1",
+        status="error",
+        summary="Pandapower AC power flow did not converge; code=powerflow_non_converged",
+        ref="call-1",
+        fields={},
+    )
+    view = work.claim()["view"]
+    assert view["limits"]["t1_0"]["purpose"] == "grid_analysis_powerflow_ac(algorithm=iwamoto_nr, init=flat, max_iteration=100)"
+    assert view["index"]["t1_0"]["tool"] == "grid_analysis_powerflow_ac"
+    assert view["index"]["t1_0"]["purpose"] == "grid_analysis_powerflow_ac(algorithm=iwamoto_nr, init=flat, max_iteration=100)"
