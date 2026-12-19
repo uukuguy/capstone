@@ -648,7 +648,7 @@ class DataGatewayAccess:
                 or not (data.get('complete') is False or data.get('has_more') is True
                         or data.get('state') in ('running', 'queued'))):
             return None
-        pointers = ['/data/' + key for key in ('next_action', 'next') if data.get(key) is not None]
+        pointers = ['/data/' + key for key in ('next_action', 'next') if isinstance(data.get(key), dict)]
         provenance = source.get('provenance') or {}
         if not isinstance(provenance, dict):
             return None

@@ -187,3 +187,12 @@ uv run --project packages/pandapower-application pyright packages/capability-age
 - **能力激活唤醒与决策视图**：当本轮新增回执全部为成功的 `capability` 关系（如 `agent_tool_load` 或 `agent_tool_search`）且没有待处理局部异常时，内核路由返回 `reason: "capability"`，不再以 `synthesis` 催促交付。`native-work.mjs` 从 `discovery.activeToolNames()` 与 `thinToolView.loadedToolNames()` 读取当前激活集合，在 `work_view.activation` 暴露 `active_tools` 与可在 `changes` 中规划的 `plannable_reads`，并在 `decisionBrief` 中引导模型直接调用已激活工具或提交授权读取。
 - **依据解除历史限制**：工作图支持 `supported` 结论上的 `findings[].resolves`，仅允许引用与旧限制不同的完整 `ok` 原件（非 `capability` 载入，也非仅基于 `partial`/`gap` 原件的局部字段读取）；`unknown` 观察与原件撤回/改令失效后的悬空引用均受保护。当既有 `question` 由更新的完整 `ok` 原件回答并生成 `supported` 结论时，对应的旧 `limited` 结论与问题级非 `unknown` 限制一并从 `coverage_limits`、`delivery_limits` 和 `counterevidence` 解除；撤回新 `ok` 原件时自动重新暴露原限制。
 - **本机聚焦验证**：内核与边界测试 176 项通过；原生工作 SDK 回归 `test_native_work.py` 322 项通过；`tool-discovery.test.mjs` 47 项通过；改动 Python 模块 `pyright` 零错误；720 条调度交错复查全部通过。未修改 `main`、未部署远端，也未更改既有默认开关。
+
+
+## 2026-12-19 只记录不阻断与 dky3-dev 对齐模式四类根因修复
+
+- **只记录不阻断（移除 `held` / `no_progress` 宿主提前终止）**：提案被拒仅记录诊断与恢复阶段（`correct` -> `replan`）及累计 `attempts`，不再在连续三次拒绝后经 `held` 路由 `no_progress` 中断任务；`finish_limit` 仅在 `model_budget` 等真实资源边界触发。
+- **放宽工作图附带工具与声明约束**：`agent_work` 允许同一回合内并存已授权的直接调用工具（取消 `together` 白名单限制）；仅提交 `basis` 或 `addresses` 时自动补全默认决策说明；工作图 `_read` 与 `native-work.mjs` 的报错明确引导模型直接调用已激活工具，避免固定套话误导 `deliver`。
+- **修复精简视图重复装载空转与大契约截断丢摘要**：`createToolDiscovery` 暴露 `ownsTool`，使 `createThinToolView.loader` 将所属外部/发现工具即使处于 `stable` 也交由发现器处理并返回 `already_active` 及 `active_tools`；`boundToolResult` 截断超长 `agent_tool_load` 输出时保留顶层 `activation`、`loaded` 与 `active_tools` 摘要；本地常驻工具同样在 `already_active` 中如实回报。
+- **修复字符串 `data.next_action` 阻塞延续发现**：`DataGatewayAccess.work_continuation` 仅将字典结构的 `data.next_action` / `data.next` 纳入指针候选，忽略纯字符串动作名，避免屏蔽 `/provenance/next_actions/0` 导致 `can_advance` 为空。
+- **本机聚焦验证**：内核与边界测试 176 项通过；`pyright` 类型检查零错误；`tool-discovery.test.mjs` 48 项通过；`test_native_work.py` 与 `test_data_gateway_relay.py` 共 382 项通过；720 条调度交错复查全部通过。未推送或部署远端。

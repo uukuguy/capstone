@@ -305,7 +305,7 @@ def test_prior_conversation_is_indexed_with_on_demand_original(tmp_path, thin):
 
 def test_invalid_graph_and_sibling_tool_are_rejected_together(tmp_path):
     model = select("agent_work", {"changes": [{"id": "q", "kind": "question", "text": "why",
-                                              "version": 0, "status": "open"}]})
+                                              "version": 99, "status": "open"}]})
     model["tool_calls"].append({**select("read", {"path": "input.txt"}, "other")["tool_calls"][0], "index": 1})
     requests, _, state = run_sdk(tmp_path, config(), [model, DONE])
     assert not state["nodes"]
@@ -1049,17 +1049,29 @@ def rejected_call(i):
     return select("agent_work", {"deliver": "Private invalid draft", "basis": ["missing"]}, f"bad-{i}")
 
 
-def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path):
+def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path, monkeypatch):
+    from capstone_agent import native_work as nw
+
+    read = select("read", {"path": "input.txt"}, "original")
+    unblocked_requests, _, unblocked_state = run_sdk(
+        tmp_path / "unblocked", config(), [read, *(rejected_call(i) for i in range(3)), DONE])
+    assert unblocked_state["result"]["outcome"] == "complete"
+    assert [work_view(r)["reason"] for r in unblocked_requests] == [
+        "instruction", "synthesis", "repair", "replan", "replan"]
+    assert work_view(unblocked_requests[-1])["decision_need"]["recovery"]["attempts"] == 3
+    assert "Private invalid draft" not in json.dumps(unblocked_state)
+
+    real_work = nw.Work
+    monkeypatch.setattr(nw, "Work", lambda journal, access, **kw: real_work(journal, access, **{**kw, "max_models": 4}))
     returned = []
 
     def verify(answer, events):
         returned.append(answer)
-        assert "未能" in answer and "已保存" in answer and "继续" in answer
+        assert "模型调用上限" in answer and "已保存" in answer and "继续" in answer
         assert "Private" not in answer and "missing" not in answer
         assert not any(e.get("type") == "reader_update" and "Private" in str(e) for e in events)
 
-    read = select("read", {"path": "input.txt"}, "original")
-    requests, events, state = run_sdk(tmp_path, config(), [read, *(rejected_call(i) for i in range(3))],
+    requests, events, state = run_sdk(tmp_path / "budget", config(), [read, *(rejected_call(i) for i in range(3))],
                                       on_checkpoint=verify)
     assert state["result"]["outcome"] == "limited" and not state["result"]["references"]
     assert returned == [state["result"]["text"]]
@@ -1108,10 +1120,11 @@ def test_pending_user_update_wins_at_the_host_limit_boundary(tmp_path, monkeypat
 
     def limited(self):
         nonlocal ready
-        result = original(self)
-        if result["action"] == "limited":
+        snap = self.work.snapshot()
+        if not ready and snap["model_count"] >= 3:
             ready = True
-        return result
+            return {"action": "limited", "reason": "model_budget", "through": snap["seq"]}
+        return original(self)
 
     def poll():
         nonlocal sent
@@ -3280,3 +3293,73 @@ def test_final_work_record_supports_valid_resolves_and_omits_invalid_resolves(tm
     else:
         assert state["result"]["outcome"] == "limited"
         assert state["result"]["limits"] == ["t1_0"]
+
+
+def test_basis_or_addresses_defaults_decision_and_active_tools_run_with_work(tmp_path):
+    first = select("read", {"path": "input.txt"}, "first")
+    with_work = select("agent_work", {"changes": [{"id": "q1", "kind": "question", "text": "Verify", "version": 0, "status": "open"}],
+                                       "basis": ["t1_0"], "addresses": ["q1"]}, "work-only")
+    with_work["tool_calls"].append({**select("write", {"path": "note.txt", "content": "ok"}, "write-1")["tool_calls"][0], "index": 1})
+    final = {"content": '<capstone-work>{"findings":[{"text":"Verified.","refs":["t1_0"],"answers":["q1"]}]}</capstone-work>\n' + DONE["content"]}
+    requests, _, state = run_sdk(tmp_path, config(), [first, with_work, final])
+    assert state["result"]["outcome"] == "complete"
+    assert any(node.get("kind") == "decision" and node.get("text") == "Record current work step"
+               for node in state["nodes"].values())
+    assert any(node.get("receipt", {}).get("ref") == "write-1" for node in state["nodes"].values())
+    assert "repair" not in [work_view(r)["reason"] for r in requests]
+
+
+def test_thin_tool_view_repeated_gateway_load_and_truncated_preview_preserve_activation(tmp_path):
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {"value": arguments["key"]}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["dataGateway"]["catalog"]["tools"][READ]["outputSchema"] = {
+        "type": "object",
+        "properties": {f"col_{i}": {"type": "string", "description": "x" * 180} for i in range(40)},
+    }
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    cfg["thinInitialContext"] = True
+
+    first_load = select("agent_tool_load", {"names": [READ]}, "load-1")
+    second_load = select("agent_tool_load", {"names": [READ]}, "load-2")
+    call_gateway = select(READ, {"key": "alpha"}, "call-gateway")
+    requests, events, state = run_sdk(tmp_path, cfg, [first_load, second_load, call_gateway, DONE], gateway)
+    assert state["result"]["outcome"] == "complete"
+    first_payload = work_view(requests[1])["observations"]["t1_0"]["summary"]
+    assert first_payload["preview_truncated"] is True
+    assert first_payload["activation"] == "next_turn"
+    assert first_payload["loaded"] == [READ]
+    assert READ in first_payload["active_tools"]
+    second_end = next(e for e in events if e.get("type") == "tool_execution_end" and e.get("toolCallId") == "load-2")
+    second_payload = json.loads(second_end["result"]["content"][0]["text"])
+    assert second_payload["activation"] == "already_active"
+    assert READ in second_payload["active_tools"]
+    assert work_view(requests[1])["reason"] == "capability"
+    assert READ in work_view(requests[1])["activation"]["active_tools"]
+
+
+def test_work_continuation_ignores_string_next_action_and_follows_provenance(tmp_path):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments["key"])
+        if arguments["key"] == "initial":
+            return {"structuredContent": {
+                "status": "partial",
+                "data": {"has_more": True, "next_action": "fetch_next_page"},
+                "provenance": {"next_actions": [{"tool": READ, "arguments": {"key": "from-source"}}]},
+            }}
+        return {"structuredContent": {"status": "ok", "next": "resolved"}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [{"id": "start", "tool": READ, "arguments": {"key": "initial"}}]
+    follow = {"id": "selected", "tool": READ, "follow": {"node": "start", "pointer": "/provenance/next_actions/0"}}
+    requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}),
+                                                  select("agent_work", {"changes": [follow]}), DONE], gateway)
+    assert work_view(requests[1])["decision_need"]["can_advance"]
+    assert calls == ["initial", "from-source"]
+    assert state["result"]["outcome"] == "complete"

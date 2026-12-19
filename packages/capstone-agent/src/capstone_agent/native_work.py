@@ -602,9 +602,8 @@ class NativeWork:
         """The host owns this receipt. Never publish a rejected model draft."""
         require(not self.claim and not self.calls and not self.terminal, "Work is still running")
         reason = route["reason"]
-        require(reason in {"no_progress", "model_budget"}, "Unknown work limit")
-        message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
-                   "本次任务已达到模型调用上限，尚未完成全部要求。")
+        require(reason == "model_budget", "Unknown work limit")
+        message = "本次任务已达到模型调用上限，尚未完成全部要求。"
         message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
         return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity)
 
@@ -731,10 +730,11 @@ class NativeWork:
             edits.append(dict(id=f"i{prefix}_{i}", version=0, tool=INSPECT, arguments=args,
                               when={key: source["status"]}, purpose=proposal.get("decision", INSPECT)))
         if "decision" in proposal or "basis" in proposal or "addresses" in proposal:
-            require("decision" in proposal, "Link basis to a decision")
+            decision_text = proposal.pop("decision", None)
             edits.append(dict(id="d_" + prefix, kind="decision", version=0, status="selected",
                               **({"targets": proposal.pop("addresses")} if "addresses" in proposal else {}),
-                              text=text(proposal.pop("decision")), **self._links(proposal.pop("basis", []))))
+                              text=text(decision_text) if decision_text is not None else "Record current work step",
+                              **self._links(proposal.pop("basis", []))))
         return edits
 
     def _record(self, payload, proposal):
@@ -830,14 +830,8 @@ class NativeWork:
                                                                       "execute", "recheck", "questions", "addresses"}
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
-            access = self.access()
-            together = {"agent_tool_search", "agent_tool_load", INSPECT, "agent_gateway_guide", "agent_runtime_tools",
-                        "agent_capacity_guide", "agent_presentation_guide"}
-            if access:
-                together.update(self.gateway_names.intersection(access.grants))
-            require(not proposal.keys() & {"focus", "history", "wait"} and all(
-                isinstance(c, dict) and isinstance(c.get("tool"), str) and c["tool"] in together
-                for c in calls), "Only discovery, inspection and granted reads can accompany a work decision")
+            require(not proposal.keys() & {"focus", "history", "wait"},
+                    "Focus, history and wait run without concurrent tool calls")
         proposal = dict(proposal)
         # A short explanation of a selected operation is optional. A
         # versioned change, explicit dependency or read target is part of

@@ -275,8 +275,8 @@ function relationBrief(need){
 
 function decisionBrief(view){
   const need=view.decision_need;
-  if(need.recovery?.stage==='replan')return 'No proposed correction was admitted. Choose a different authorized path '+
-    'or report the verified progress and what remains unavailable. Do not repeat the rejected choice. '+
+  if(need.recovery?.stage==='replan')return 'The previous proposal did not pass validation. You can try another authorized tool directly, '+
+    'adjust your work edits, or report verified progress and remaining gaps. '+
     (need.pending.length?'Independent requests are still running. You can wait. Do not deliver yet.':'');
   if(need.pending.length)return 'Some operations remain in flight. Resolve the affected branch, select independent work or wait. Do not deliver yet.';
   if(need.remaining_decisions===0)return 'Final decision within the current budget. Report verified results and any remaining limitations now.';
@@ -532,7 +532,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
       const diagnostic=calls.some(c=>c.name===workToolName)
-        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs text and current refs. Optional fields are id, status and answers.'
+        ?'Invalid work decision. Check the schema and pass deliver, changes, or other authorized fields cleanly; call active non-plan tools directly.'
         :String(toolResults?.[0]?.content?.[0]?.text??'No selected action passed validation').slice(0,512);
       await request('invalid',{request:claim.request,diagnostic});
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){

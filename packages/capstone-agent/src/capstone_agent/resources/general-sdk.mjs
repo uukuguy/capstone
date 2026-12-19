@@ -437,7 +437,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         ...[...loaded].flatMap(name=>contracts.has(name)?[contracts.get(name)]:[]),
       ]};
     },
-    loader(external){
+    loader(external,ownsExternal){
       return {
         name:'agent_tool_load',label:'Load admitted tools',
         description:'Load the exact input schemas for tools you intend to call. This activates them for the next request and includes available usage and output details. Use an active tool directly. Set replace:true to replace the on-demand selection while retaining resident tools.',
@@ -445,10 +445,12 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           replace:{type:'boolean'}},
           required:['names'],additionalProperties:false},
         async execute(callId,args,signal){
-          const local=[],additional=[];
+          const local=[],additional=[],alreadyStable=[];
           for(const name of args.names){
-            if(contracts.has(name)){
-              if(!stable.has(name))local.push(name);
+            if(ownsExternal?.(name))additional.push(name);
+            else if(contracts.has(name)){
+              if(stable.has(name))alreadyStable.push(name);
+              else local.push(name);
             }else additional.push(name);
           }
           const next=new Set(args.replace===true?local:[...loaded,...local]);
@@ -459,11 +461,12 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           if(result?.isError)return result;
           signal?.throwIfAborted();
           const newlyLoaded=local.filter(name=>!loaded.has(name));
-          const alreadyActive=local.filter(name=>loaded.has(name));
+          const alreadyActive=[...local.filter(name=>loaded.has(name)),...alreadyStable];
           loaded.clear();
           for(const name of next)loaded.add(name);
           return {...result,content:[...(result?.content??[]),
-            ...(local.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive})]:[])]};
+            ...(local.length||alreadyStable.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive,
+              ...(alreadyStable.length&&!additional.length&&!local.length?{activation:'already_active',guidance:'Requested tools are already active. Call them directly now.'}:{})})]:[])]};
         },
       };
     },
@@ -535,7 +538,8 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   if(discovery)externalTools.push(...discovery.guardedTools,
     ...discovery.tools.filter(tool=>!config.thinToolView||tool.name!=='agent_tool_load'));
   if(config.thinToolView)externalTools.push(config.thinToolView.loader(
-    discovery?.tools.find(tool=>tool.name==='agent_tool_load')));
+    discovery?.tools.find(tool=>tool.name==='agent_tool_load'),
+    discovery?.ownsTool));
   const dispatcher=applicationToolDispatcher(config,compositionPolicy.concurrency,{observe:(receipt,name)=>{
     const callId=graphBinding?graphChildCallId(graphBinding.action.id,receipt.call_id):receipt.call_id;
     hostEmit({type:'tool_dispatch',tool_name:name,tool_call_id:callId,

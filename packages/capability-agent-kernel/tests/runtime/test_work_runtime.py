@@ -1541,23 +1541,41 @@ def test_repair_without_committed_progress_requires_a_new_event(tmp_path, diagno
     assert correction["reason"] == "repair" and correction["decision_need"]["recovery"]["stage"] == "correct"
     assert alternate["reason"] == "replan"
     assert alternate["decision_need"]["recovery"] == dict(stage="replan", since=first["through"],
-                                                          repeated=diagnostics[0] == diagnostics[1])
+                                                          repeated=diagnostics[0] == diagnostics[1],
+                                                          attempts=2)
     assert alternate["eligible_refs"] == first["eligible_refs"] == ["input"]
     cold = open_work(tmp_path)
     saved = cold.journal.load()
-    for _ in range(4):
-        assert cold.next() == {"action": "limited", "reason": "no_progress"}
-        with pytest.raises(InvalidPlan, match="No model decision due"):
-            cold.claim()
-    assert saved == cold.journal.load(replay=True) == cold.journal.load()
+    for i in range(4):
+        assert cold.next() == {"action": "model", "reason": "replan"}
+        next_round = rejected_round(cold, diagnostics[2])
+        assert next_round["decision_need"]["recovery"] == dict(
+            stage="replan", since=first["through"], repeated=(diagnostics[1] if i == 0 else diagnostics[2]) == diagnostics[2],
+            attempts=3 + i)
+    assert open_work(tmp_path).next() == {"action": "model", "reason": "replan"}
     with pytest.raises(InvalidPlan):
-        cold.finish_limit("limited", expected=saved["seq"] - 1, capacity=3)
-    cold.finish_limit("Saved the work. More information is needed.", expected=saved["seq"], capacity=3)
-    result = cold.next()["result"]
+        open_work(tmp_path).finish_limit("spoof", expected=saved["seq"], capacity=3)
+
+    (tmp_path / "budget").mkdir()
+    limited = start(tmp_path / "budget", max_models=3)
+    select(limited, question("open"), read("input"))
+    observe(limited, limited.dispatch()[0])
+    for msg in diagnostics[:2]:
+        rejected_round(limited, msg)
+    cold_budget = open_work(tmp_path / "budget", max_models=3)
+    saved_budget = cold_budget.journal.load()
+    assert cold_budget.next() == {"action": "limited", "reason": "model_budget"}
+    with pytest.raises(InvalidPlan, match="No model decision due"):
+        cold_budget.claim()
+    assert saved_budget == cold_budget.journal.load(replay=True) == cold_budget.journal.load()
+    with pytest.raises(InvalidPlan):
+        cold_budget.finish_limit("limited", expected=saved_budget["seq"] - 1, capacity=3)
+    cold_budget.finish_limit("Saved the work. Model budget reached.", expected=saved_budget["seq"], capacity=3)
+    result = cold_budget.next()["result"]
     assert result["outcome"] == "limited" and result["limits"] == ["open"] and not result["references"]
-    assert cold.journal.load()["nodes"] == saved["nodes"]
+    assert cold_budget.journal.load()["nodes"] == saved_budget["nodes"]
     with pytest.raises(InvalidPlan):
-        cold.finish_limit("duplicate", expected=saved["seq"], capacity=3)
+        cold_budget.finish_limit("duplicate", expected=saved_budget["seq"], capacity=3)
 
 
 @pytest.mark.parametrize("change", ["correction", "choice", "new_input", "concurrent_input"])
@@ -1586,7 +1604,7 @@ def test_verified_progress_reopens_repair_without_changing_the_global_budget(tmp
             with pytest.raises(InvalidPlan):
                 w.finish_limit("wrong", expected=old, capacity=3)
         elif change == "new_input":
-            assert w.next(3) == dict(action="wait", requests=[calls["side"]["request"]])
+            assert w.next(3) == dict(action="model", reason="replan")
             observe(w, calls["side"])
         if "input" in change:
             assert w.next(3)["action"] == "execute"
@@ -1636,7 +1654,10 @@ def test_renaming_the_same_visible_reuse_is_not_new_progress(tmp_path):
                                          **optional})
         assert w.journal.load() == prior
         w.reject(choice["request"], str(rejection.value))
-    assert w.next() == dict(action="limited", reason="no_progress")
+    assert w.next() == dict(action="model", reason="replan")
+    assert w.journal.load()["repair"]["attempts"] == 3
+    with pytest.raises(InvalidPlan):
+        w.finish_limit("stop", expected=w.snapshot()["seq"], capacity=3)
     assert w.snapshot()["read_count"] == 1
     assert set(w.journal.load(replay=True)["nodes"]) == {"source", "again"}
 

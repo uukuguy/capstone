@@ -651,12 +651,6 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "execute", "ready": ready}
     if during is not None:
         return {"action": "wait", "requests": [during]}
-    if (state.get("repair") or {}).get("stage") == "held":
-        # A rejected proposal is not new information. A receipt can still
-        # open another decision, and ready actions above always run first.
-        if pending:
-            return {"action": "wait", "requests": pending}
-        return {"action": "limited", "reason": "no_progress"}
     window = window or _review(state)
     # A final decision cannot deliver while any request is outstanding.
     if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
@@ -990,7 +984,8 @@ class Work:
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
         if state.get("repair"):
             packet["decision_need"]["recovery"] = {
-                key: state["repair"][key] for key in ("stage", "since", "repeated")}
+                key: state["repair"][key] for key in ("stage", "since", "repeated", "attempts")
+                if key in state["repair"]}
         unconfirmed = len(state.get("prior_direct", ())) + len(_open_direct(state).keys() - set(_waiting(state)))
         if unconfirmed:
             packet["decision_need"]["unconfirmed_direct"] = unconfirmed
@@ -1137,12 +1132,13 @@ class Work:
         claim = self._claimed(state, request, response=True)
         diagnostic = text(diagnostic)
         previous = state.get("repair") or {}
-        stage = {None: "correct", "correct": "replan", "replan": "held"}[previous.get("stage")]
+        stage = "correct" if previous.get("stage") is None else "replan"
         # A proposal made before a concurrent receipt did not get a chance
         # to consider it. Charge no failed correction to the new view.
         recovery = None if state["recent"] else dict(
             stage=stage, since=previous.get("since", claim["through"]), constraint=digest(diagnostic),
-            repeated=previous.get("constraint") == digest(diagnostic))
+            repeated=previous.get("constraint") == digest(diagnostic),
+            attempts=previous.get("attempts", 0) + 1)
         self._commit(state, dict(claim=None, wake="replan" if recovery and stage == "replan" else "repair",
                                  repair=recovery, diagnostic=diagnostic,
                                  recent=list(dict.fromkeys([*claim["recent"], *state["recent"]]))),
@@ -1295,7 +1291,7 @@ class Work:
         require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
                 "Work changed before the limited reply")
         route = _route(state, capacity)
-        require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
+        require(route["action"] == "limited" and route["reason"] == "model_budget"
                 and not _waiting(state), "Work can still progress")
         result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=delivery_limits(state["nodes"])))
         self._commit(state, dict(result=result, status="done"), "delivery", author="host", reason=route["reason"])

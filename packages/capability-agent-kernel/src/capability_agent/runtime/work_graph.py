@@ -199,7 +199,8 @@ def _read(item, nodes, grants, scope):
                                "scope", "when", "purpose", "targets", "follow", "repeat", "from_request"},
             "Unexpected action field")
     tool, args, bindings = item.get("tool"), item.get("arguments", {}), item.get("bind", {})
-    require(isinstance(tool, str) and tool in grants, f"Read not granted for {item['id']}. Check the active read catalog.")
+    require(isinstance(tool, str) and tool in grants,
+            f"Tool not in declarative read plan for {item['id']}. If this tool is active, call it directly instead of placing it in agent_work changes.")
     grant = grants[tool]
     require(isinstance(args, dict) and isinstance(bindings, dict) and len(bindings) <= 16
             and not args.keys() & bindings.keys() and len(encode(args)) <= 65536, "Invalid arguments")
