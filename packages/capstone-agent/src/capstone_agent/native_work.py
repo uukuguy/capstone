@@ -498,6 +498,143 @@ def _selected_work(storage, request, config, source_revision):
         return None
 
 
+_LOW_PRIORITY_SESSION_TOOLS = frozenset({
+    "agent_workspace_memory",
+    "data_gateway_discover_national_bus",
+    "data_gateway_search_national_directory",
+})
+
+
+def _same_session_work(storage, request, config, source_revision):
+    """Project verified completed-turn observations from earlier attempts in the same session."""
+    context = config.get("context", {})
+    if context.get("task_handoff_selected") is True or (config.get("alignment", {}).get("response") or {}):
+        return None
+    workspace = request.managed_workspace
+    thread = (context.get("business_context") or {}).get("workspace_id")
+    source = context.get("selected_task_source")
+    if not (storage and workspace and isinstance(thread, str) and thread and isinstance(source, dict)):
+        return None
+    if source.get("thread_id") != thread:
+        return None
+    from .native_task_context import public_document
+    native = public_document(request.native_context or {})
+    policy = native.get("policy") if isinstance(native, dict) else None
+    if (not isinstance(native, dict) or not isinstance(policy, dict)
+            or native.get("work_mode") != "aligned"):
+        return None
+    seen = {request.parent_attempt_id}
+    prev_id = source.get("attempt_id")
+    prior_turns = []
+    observations = []
+    try:
+        for _ in range(4):
+            if not isinstance(prev_id, str) or not prev_id or prev_id in seen:
+                break
+            seen.add(prev_id)
+            task = "pi-" + sha256((prev_id + "\0conversation").encode()).hexdigest()
+            with storage.lock:
+                record = storage.load(task)
+                if not record or record.get("expired") or not record.get("result"):
+                    break
+                original = record["request"]
+                prior = original.get("native_context") or {}
+                if (request_hash(original) != record["request_hash"] or original["task_id"] != task
+                        or original["parent_attempt_id"] != prev_id
+                        or original.get("managed_workspace") != workspace
+                        or (original.get("business_context") or {}).get("workspace_id") != thread
+                        or prior.get("work_mode") != "aligned"
+                        or prior.get("gateway_binding") != native.get("gateway_binding")
+                        or not set((prior.get("policy") or {}).get("allowed_tools", ())) <= set(policy["allowed_tools"])):
+                    break
+                path = storage.root / "work" / task / "events.sqlite3"
+                if not path.is_file():
+                    break
+                state = WorkJournal(path, workspace, prev_id, read_only=True).load()
+            if (not state or state["binding"]["run"] != prev_id or state["binding"]["lease"] != task
+                    or state["binding"]["session"] != thread or state["binding"]["source"] != source_revision):
+                break
+            result = state.get("result") or {}
+            outcome = result.get("outcome")
+            if state.get("status") != "done" or outcome not in {"complete", "limited"}:
+                break
+            prior_turns.append({
+                "attempt_id": prev_id,
+                "instruction": _sample(state.get("instruction", ""), 600),
+                "outcome": outcome,
+                "answer_excerpt": _sample(result.get("text", ""), 1200),
+            })
+            attempt_obs = []
+            nodes = state.get("nodes") or {}
+            ordered_nodes = sorted(
+                nodes.items(),
+                key=lambda item: (item[1].get("observed_at", item[1].get("recorded_at", 0)), item[0]),
+            )
+            for nid, row in ordered_nodes:
+                if row.get("kind") not in {"read", "external"} or row.get("status") not in {"ok", "partial"}:
+                    continue
+                receipt = row.get("receipt")
+                if not isinstance(receipt, dict):
+                    continue
+                tool = receipt.get("tool") or row.get("tool")
+                if not isinstance(tool, str) or tool in {"agent_tool_load", "agent_tool_search"}:
+                    continue
+                raw_summary = receipt.get("summary")
+                parsed = raw_summary
+                if isinstance(raw_summary, str) and raw_summary.lstrip().startswith(("{", "[")):
+                    try:
+                        parsed = json.loads(raw_summary)
+                    except ValueError:
+                        parsed = raw_summary
+                if isinstance(parsed, dict):
+                    parsed = _denoise_gateway_value(parsed)
+                elif isinstance(parsed, list):
+                    parsed = [_denoise_gateway_value(item) for item in parsed]
+                compact_summary = _compact(parsed)
+                if len(compact_summary) <= 4096:
+                    summary_value = parsed
+                else:
+                    summary_value = {"truncated": True, "result_excerpt": _sample(parsed, 1200)}
+                outline = receipt.get("outline") or {}
+                query_excerpt = outline.get("query_excerpt") if isinstance(outline, dict) else None
+                if not query_excerpt and isinstance(row.get("arguments"), dict):
+                    query_excerpt = _sample(work_query_label(row["arguments"]), 320)
+                attempt_obs.append({
+                    "attempt_id": prev_id,
+                    "node": nid,
+                    "tool": tool,
+                    "status": row["status"],
+                    **({"query_excerpt": query_excerpt} if query_excerpt else {}),
+                    "summary": summary_value,
+                })
+            observations = attempt_obs + observations
+            next_source = prior.get("selected_task_source") or {}
+            if not isinstance(next_source, dict) or next_source.get("thread_id") != thread:
+                break
+            prev_id = next_source.get("attempt_id")
+    except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
+        logging.getLogger(__name__).warning("Same-session prior work unavailable. Type %s", type(error).__name__)
+        return None
+    if not prior_turns and not observations:
+        return None
+    prior_turns.reverse()
+    while len(observations) > 12 or len(_compact(observations).encode()) > 24576:
+        drop_idx = next(
+            (i for i, item in enumerate(observations)
+             if item["tool"] in _LOW_PRIORITY_SESSION_TOOLS
+             or (isinstance(item["summary"], dict) and item["summary"].get("truncated") is True)),
+            0,
+        )
+        observations.pop(drop_idx)
+    return {
+        "scope": "same_session_verified_prior_work",
+        "thread_id": thread,
+        "source_attempts": [turn["attempt_id"] for turn in prior_turns],
+        "prior_turns": prior_turns,
+        "observations": observations,
+    }
+
+
 class NativeWork:
     """One private stream per task. It grants no new execution or evidence privileges."""
 
@@ -551,6 +688,7 @@ class NativeWork:
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
+        self.session_work = None if self.predecessor else _same_session_work(storage, request, config, self.source)
         revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
@@ -657,7 +795,7 @@ class NativeWork:
             self.continuations = packet["decision_need"]["can_advance"]
             self.executions = packet["decision_need"].get("can_execute", {})
             self.claim = claim["request"]
-            return {"action": "model", **claim}
+            return {"action": "model", **claim, **({"session_work": self.session_work} if self.session_work else {})}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
         if route["action"] == "limited":

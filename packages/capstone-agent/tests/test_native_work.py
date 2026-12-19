@@ -57,7 +57,7 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0, workspace=None):
+            task=REQUEST, on_request=None, unsent=0, workspace=None, storage=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -70,7 +70,7 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, task, cfg, gateway, lambda: False)
+    port = configure_work(root, task, cfg, gateway, lambda: False, storage=storage)
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -3439,3 +3439,163 @@ def test_causal_state_view_projects_arguments_denoises_telemetry_and_persists_ac
     assert "excluded_unfresh_shards" not in json.dumps(requests[4]["messages"])
     r4_assistants = [m for m in requests[4]["messages"] if m["role"] == "assistant"]
     assert [m["tool_calls"][0]["function"]["name"] for m in r4_assistants] == [READ, READ, READ]
+
+
+def test_same_session_verified_work_projects_prior_observations_and_enforces_boundaries(tmp_path):
+    from hashlib import sha256
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+
+    storage = GeneralPiStorage(tmp_path / "receipts")
+
+    def make_req(attempt_id, *, workspace="ws-1", thread_id="session-1", gateway_binding=None,
+                 source_attempt=None, allowed_tools=None):
+        task_id = "pi-" + sha256((attempt_id + "\0conversation").encode()).hexdigest()
+        base_tools = list(allowed_tools) if allowed_tools is not None else [
+            "read", "bash", "write", "edit", "agent_workspace_memory", "agent_align_checkpoint", READ]
+        native = {
+            "work_mode": "aligned",
+            "policy": {"allowed_tools": base_tools},
+            **({"gateway_binding": gateway_binding} if gateway_binding is not None else {}),
+            **({"selected_task_source": {"thread_id": thread_id, "attempt_id": source_attempt}}
+               if source_attempt is not None else {}),
+        }
+        return SimpleNamespace(task_id=task_id, parent_attempt_id=attempt_id,
+                               managed_workspace=workspace, native_context=native)
+
+    def make_cfg(*, attempt_id, req, thread_id="session-1", source_attempt=None, allowed_tools=None,
+                 catalog_rev="a" * 64):
+        cfg = config()
+        cfg["taskId"] = req.task_id
+        cfg["alignment"]["attemptId"] = attempt_id
+        if allowed_tools is not None:
+            cfg["applicationPolicy"]["allowed_tools"] = list(allowed_tools)
+        cfg["dataGateway"] = {"catalog": {"tools": {}, "tool_hashes": {}, "revision": catalog_rev}, "taskId": req.task_id}
+        cfg["context"]["business_context"] = {"workspace_id": thread_id}
+        if source_attempt is not None:
+            cfg["context"]["selected_task_source"] = {"thread_id": thread_id, "attempt_id": source_attempt}
+        return cfg
+
+    # 1. Complete Attempt 1 in session-1 with a verified gateway observation and denoised payload.
+    attempt1 = "attempt-session-1"
+    req1 = make_req(attempt1, gateway_binding={"connection_id": "dky3-trial"})
+    cfg1 = make_cfg(attempt_id=attempt1, req=req1)
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {
+            "status": "ok",
+            "data": {"peak_pct": 64.79, "catalog_changed_shards": ["ignored"]},
+            "provenance": {"service_bus_calls": [{"n": 1}]},
+        }}
+    gw1 = gateway_config(cfg1, SimpleNamespace(call=upstream))
+    cfg1["dataGateway"]["taskId"] = req1.task_id
+    gw1.bind(req1.task_id, attempt1, {READ})
+    req1 = SimpleNamespace(**{**vars(req1), "native_context": {
+        **req1.native_context,
+        "policy": {"allowed_tools": list(cfg1["applicationPolicy"]["allowed_tools"])},
+    }})
+    _, _, state1 = run_sdk(
+        tmp_path, cfg1,
+        [select(READ, {"key": "anhui-2026-12-01"}, "call-obs-1"),
+         {"content": "<capstone-answer>Ready.</capstone-answer>"}],
+        gw1, task=req1, storage=storage,
+    )
+    orig1 = {**vars(req1), "business_context": cfg1["context"]["business_context"]}
+    storage.save(orig1, {"status": "completed", "answer": "Ready.", "task_id": req1.task_id, "parent_attempt_id": attempt1})
+
+    # 2. Attempt 2 in the SAME session runs through run_sdk and answers in 1 turn without repeating tools.
+    attempt2 = "attempt-session-2"
+    req2 = make_req(attempt2, gateway_binding={"connection_id": "dky3-trial"}, source_attempt=attempt1)
+    cfg2 = make_cfg(attempt_id=attempt2, req=req2, source_attempt=attempt1)
+    gw2 = gateway_config(cfg2, SimpleNamespace(call=upstream))
+    cfg2["dataGateway"]["taskId"] = req2.task_id
+    gw2.bind(req2.task_id, attempt2, {READ})
+    req2 = SimpleNamespace(**{**vars(req2), "native_context": {
+        **req2.native_context,
+        "policy": {"allowed_tools": list(cfg2["applicationPolicy"]["allowed_tools"])},
+    }})
+    reused_answer = {"content": "<capstone-answer>Ready.</capstone-answer>"}
+    requests2, _, state2 = run_sdk(tmp_path / "run2", cfg2, [reused_answer], gw2, task=req2, storage=storage)
+    assert len(requests2) == 1
+    assert state2["work_id"] != state1["work_id"]
+    assert state2["result"]["outcome"] == "complete"
+    view2 = work_view(requests2[0])
+    assert view2["observations"] == {} and view2["eligible_refs"] == []
+    prior_frames = [
+        json.loads(part["text"])["same_session_verified_work"]
+        for m in requests2[0]["messages"] if m["role"] == "user"
+        for part in (m["content"] if isinstance(m["content"], list) else [])
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+        and part["text"].lstrip().startswith("{") and "same_session_verified_work" in part["text"]
+    ]
+    assert len(prior_frames) == 1
+    projected = prior_frames[0]
+    assert projected["source_attempts"] == [attempt1]
+    assert any(obs["tool"] == READ and obs["node"] == "t1_0" and "64.79" in json.dumps(obs["summary"])
+               for obs in projected["observations"])
+    assert "catalog_changed_shards" not in json.dumps(projected)
+    assert "service_bus_calls" not in json.dumps(projected)
+    assert "same_session_verified_work" in requests2[0]["messages"][-1]["content"][0]["text"]
+
+    # Save Attempt 2 (0 reads) to verify multi-turn chain inheritance in Attempt 3.
+    orig2 = {**vars(req2), "business_context": cfg2["context"]["business_context"]}
+    # Copy Attempt 2 journal path under storage.root / "work" so _same_session_work walks Attempt 2 -> Attempt 1
+    storage.save(orig2, {"status": "completed", "answer": "Ready.", "task_id": req2.task_id, "parent_attempt_id": attempt2})
+    from capability_agent.runtime.work_journal import WorkJournal
+    attempt2_journal_src = (tmp_path / "run2" / "receipts" / "work" / req2.task_id / "events.sqlite3")
+    assert WorkJournal(attempt2_journal_src, req2.managed_workspace, attempt2, read_only=True).load(replay=True) == state2
+    attempt2_journal_dst = (tmp_path / "receipts" / "work" / req2.task_id / "events.sqlite3")
+    attempt2_journal_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(attempt2_journal_src, attempt2_journal_dst)
+
+    attempt3 = "attempt-session-3"
+    req3 = make_req(attempt3, gateway_binding={"connection_id": "dky3-trial"}, source_attempt=attempt2,
+                    allowed_tools=cfg2["applicationPolicy"]["allowed_tools"])
+    cfg3 = make_cfg(attempt_id=attempt3, req=req3, source_attempt=attempt2,
+                    allowed_tools=cfg2["applicationPolicy"]["allowed_tools"])
+    port3 = configure_work(tmp_path, req3, cfg3, None, lambda: False, storage=storage)
+    assert port3
+    assert port3.session_work is not None
+    assert port3.session_work["source_attempts"] == [attempt1, attempt2]
+    assert any(obs["attempt_id"] == attempt1 and obs["node"] == "t1_0" for obs in port3.session_work["observations"])
+
+    # 3. Verify isolation boundaries: any mismatch must disable session_work.
+    for idx, kw in enumerate((
+        {"thread_id": "other-session"},
+        {"workspace": "ws-other"},
+        {"gateway_binding": {"connection_id": "other-gw"}},
+        {"catalog_rev": "c" * 64},
+        {"allowed_tools": ("read",)},
+    )):
+        bad_req = make_req(
+            "attempt-bad",
+            workspace=kw.get("workspace", "ws-1"),
+            thread_id=kw.get("thread_id", "session-1"),
+            gateway_binding=kw.get("gateway_binding", {"connection_id": "dky3-trial"}),
+            source_attempt=attempt1,
+            allowed_tools=kw.get("allowed_tools", cfg2["applicationPolicy"]["allowed_tools"]),
+        )
+        # Keep selected_task_source referencing session-1 unless thread_id itself changed; both mismatch cases must block.
+        bad_cfg = make_cfg(
+            attempt_id="attempt-bad",
+            req=bad_req,
+            thread_id=kw.get("thread_id", "session-1"),
+            source_attempt=attempt1,
+            allowed_tools=kw.get("allowed_tools", cfg2["applicationPolicy"]["allowed_tools"]),
+            catalog_rev=kw.get("catalog_rev", "a" * 64),
+        )
+        bad_req = SimpleNamespace(**{**vars(bad_req), "native_context": {
+            **bad_req.native_context,
+            "selected_task_source": {"thread_id": "session-1", "attempt_id": attempt1},
+        }})
+        bad_cfg["context"]["selected_task_source"] = {"thread_id": "session-1", "attempt_id": attempt1}
+        if "allowed_tools" in kw:
+            bad_cfg.pop("dataGateway", None)
+            gw_bad = None
+        else:
+            if "catalog_rev" not in kw:
+                bad_cfg["dataGateway"]["catalog"] = cfg1["dataGateway"]["catalog"]
+            gw_bad = gateway_config(bad_cfg, SimpleNamespace(call=upstream))
+            if "catalog_rev" in kw:
+                bad_cfg["dataGateway"]["catalog"]["revision"] = kw["catalog_rev"]
+        bad_port = configure_work(tmp_path / f"bad-{idx}", bad_req, bad_cfg, gw_bad, lambda: False, storage=storage)
+        assert bad_port is not None
+        assert bad_port.session_work is None, kw
