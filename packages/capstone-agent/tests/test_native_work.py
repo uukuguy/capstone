@@ -1439,7 +1439,8 @@ def test_revoked_publication_cannot_supply_navigation_to_a_later_decision(tmp_pa
     assert "capabilities" not in later["view"] and READ not in later["view"]["grants"]
 
 
-def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
+@pytest.mark.parametrize("finish", ["read", "plain", "catalog"])
+def test_progressive_publication_resolves_only_model_selected_read(tmp_path, finish):
     calls, resolved = [], []
 
     async def upstream(name, arguments, catalog):
@@ -1468,7 +1469,19 @@ def test_progressive_publication_resolves_only_model_selected_read(tmp_path):
     gateway.bind(REQUEST.task_id, REQUEST.parent_attempt_id, {READ})
     load = select("agent_tool_load", {"names": [READ]})
     plan = select("agent_work", {"changes": [{"id": "a", "tool": READ, "arguments": {"key": "choice"}}]}, "second")
-    requests, _, state = run_sdk(tmp_path, cfg, [load, plan, DONE], gateway)
+    replies = {"read": [plan, DONE], "plain": [DONE],
+               "catalog": [select("agent_work", {"deliver": "Ready.", "basis": ["t1_0"]}, "catalog")]}
+    requests, _, state = run_sdk(tmp_path, cfg, [load, *replies[finish]], gateway)
+    assert "activation" in work_view(requests[1])
+    for req in requests:
+        schema = next(t["function"]["parameters"] for t in req["tools"] if t["function"]["name"] == "agent_work")
+        assert not {"advance", "execute"}.intersection(schema["properties"])
+    if finish != "read":
+        assert not calls
+        assert state["result"]["outcome"] == ("limited" if finish == "plain" else "complete")
+        assert state["result"]["limits"] == (["t1_0"] if finish == "plain" else [])
+        return
+    assert state["result"]["outcome"] == "complete"
     menus = [next(row["function"]["description"] for row in req["tools"]
                   if row["function"]["name"] == "agent_work") for req in requests]
     assert READ not in menus[0] and READ in menus[1]
@@ -2000,6 +2013,9 @@ def test_typed_read_can_offer_continuation_without_extending_a_preview(tmp_path,
         responses.append(select("agent_work", {"advance": ["t1_0"]}, "more"))
     requests, _, state = run_sdk(tmp_path, cfg, [*responses, DONE], gateway)
     assert calls == ([1, 2, 3, 4] if advance else [1])
+    for req in requests:
+        schema = next(t["function"]["parameters"] for t in req["tools"] if t["function"]["name"] == "agent_work")
+        assert ("advance" in schema["properties"]) == bool(work_view(req)["decision_need"]["can_advance"])
     assert state["result"]["outcome"] == "complete"
     assert state["model_count"] == (3 if advance else 2)
     assert READ in {t["function"]["name"] for t in requests[0]["tools"]}
@@ -2723,6 +2739,9 @@ def test_same_model_choice_can_preflight_and_read_an_unchanged_request(tmp_path,
         plan.append({"id": "rows", "tool": FETCH, "from_request": "preview"})
     requests, _, state = run_sdk(tmp_path, cfg, [select("agent_work", {"changes": plan}), DONE], gateway)
     assert work_view(requests[0])["transfers"] == {FETCH: [CHECK]}
+    for req in requests:
+        schema = next(t["function"]["parameters"] for t in req["tools"] if t["function"]["name"] == "agent_work")
+        assert ("execute" in schema["properties"]) == bool(work_view(req)["decision_need"].get("can_execute"))
     expected = [(CHECK, arguments)]
     if execute:
         expected.append((FETCH, {**arguments, "expected_query_ref": "d" * 64}))
