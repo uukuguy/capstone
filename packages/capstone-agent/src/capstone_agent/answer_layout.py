@@ -178,24 +178,30 @@ def _parse_basis(raw_basis: Any, *, zh: bool) -> list[dict[str, str]]:
     return rows
 
 
-def parse_answer_view(raw: str) -> dict[str, Any] | None:
-    """Parse and validate a capstone-answer-view/1 JSON object; return None for non-view text."""
+def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str]:
+    """Decode a leading capstone-answer-view/1 JSON object even if domain evidence/tables follow it."""
     if not isinstance(raw, str) or not raw.strip():
-        return None
+        return None, ""
     stripped = raw.strip()
     fenced = _CODE_FENCE.fullmatch(stripped)
     candidate = fenced.group(1).strip() if fenced is not None else stripped
     if not candidate.startswith("{"):
-        return None
-    try:
-        decoded = json.loads(candidate)
-    except ValueError:
+        return None, ""
+    decoded: Any = None
+    end_idx = 0
+    for strict in (True, False):
         try:
-            decoded = json.loads(candidate, strict=False)
+            decoded, end_idx = json.JSONDecoder(strict=strict).raw_decode(candidate)
+            break
         except ValueError:
-            return None
+            continue
     if not isinstance(decoded, dict):
-        return None
+        return None, ""
+    appendix = candidate[end_idx:].strip()
+    return decoded, appendix
+
+
+def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str, Any] | None:
     if decoded.get("schema") != SCHEMA or set(decoded) - _ALLOWED_TOP_KEYS:
         return None
     raw_verdict = decoded.get("verdict")
@@ -241,6 +247,17 @@ def parse_answer_view(raw: str) -> dict[str, Any] | None:
                 limits.append(cleaned)
 
     basis = _parse_basis(decoded.get("basis"), zh=zh)
+    if appendix:
+        existing_blob = " ".join(row["value"] for row in basis)
+        extra_ev = [
+            ref for ref in dict.fromkeys(re.findall(r"evidence:sha256:[a-f0-9]{16,64}", appendix))
+            if ref not in existing_blob
+        ]
+        if extra_ev and len(basis) < 12:
+            basis.append({
+                "label": "仿真证据" if zh else "Evidence",
+                "value": "、".join(extra_ev[:4])[:360],
+            })
 
     view: dict[str, Any] = {
         "schema": SCHEMA,
@@ -254,6 +271,14 @@ def parse_answer_view(raw: str) -> dict[str, Any] | None:
         "basis": basis,
     }
     return view
+
+
+def parse_answer_view(raw: str) -> dict[str, Any] | None:
+    """Parse and validate a capstone-answer-view/1 JSON object; return None for non-view text."""
+    decoded, appendix = _decode_json_with_appendix(raw)
+    if decoded is None:
+        return None
+    return _parse_view_dict(decoded, appendix=appendix)
 
 
 def _summary_metrics(view: dict[str, Any]) -> list[dict[str, Any]]:
@@ -355,11 +380,17 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
 
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
     """Parse capstone-answer-view/1 and produce deterministic formal + summary Markdown + view dict."""
-    view = parse_answer_view(raw)
+    decoded, appendix = _decode_json_with_appendix(raw)
+    if decoded is None:
+        return None
+    view = _parse_view_dict(decoded, appendix=appendix)
     if view is None:
         return None
+    formal = render_formal_markdown(view)
+    if appendix and not view.get("table"):
+        formal = f"{formal}\n\n{appendix}"
     return RenderedAnswerLayout(
-        formal_markdown=render_formal_markdown(view),
+        formal_markdown=formal,
         summary_markdown=render_summary_markdown(view, max_chars=summary_max_chars),
         view=view,
     )

@@ -94,3 +94,26 @@ def test_composable_blocks_primary_selection_and_value_unit_decluttering():
     assert "| Line-21 | 84.2% | 重点关注 |" in layout.formal_markdown
     assert "#### 后续建议" in layout.formal_markdown
     assert "- 核查 Line-21 断面稳控策略。" in layout.formal_markdown
+
+
+def test_parse_answer_view_handles_trailing_domain_evidence_appendix():
+    raw = json.dumps(
+        {
+            "schema": "capstone-answer-view/1",
+            "verdict": "已复现病态 11 节点算例：交流潮流不收敛，直流潮流收敛。",
+            "summary_points": ["交流潮流（含 Iwamoto 算法）均返回不收敛，直流潮流收敛。"],
+            "metrics": [{"label": "算例规模", "value": "11 母线 / 11 线路", "primary": True}],
+            "table": {
+                "title": "诊断摘要",
+                "columns": ["检查项", "数量"],
+                "rows": [["implausible_impedance_values", "2"]],
+            },
+            "basis": [{"label": "模型", "value": "case11_iwamoto"}],
+        },
+        ensure_ascii=False,
+    ) + "\n\n| index | check |\n| --- | --- |\n| 0 | implausible_impedance_values |\n\n证据：evidence:sha256:63b2c5ed36eb4e1ece8aa0dad790ef937c6f37d4f287d248bd03efe9ae4bcd24"
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    assert layout.view["verdict"].startswith("已复现病态 11 节点算例")
+    assert any("evidence:sha256:63b2c5ed36eb4e1e" in row["value"] for row in layout.view["basis"])
+    assert not layout.formal_markdown.lstrip().startswith("{")
