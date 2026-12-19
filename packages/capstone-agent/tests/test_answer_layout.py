@@ -117,3 +117,29 @@ def test_parse_answer_view_handles_trailing_domain_evidence_appendix():
     assert layout.view["verdict"].startswith("已复现病态 11 节点算例")
     assert any("evidence:sha256:63b2c5ed36eb4e1e" in row["value"] for row in layout.view["basis"])
     assert not layout.formal_markdown.lstrip().startswith("{")
+
+
+def test_resolve_answer_layout_repairs_missing_table_brace_and_hoists_sections():
+    # Regression test for real model output that omitted '}' after table.rows before "items".
+    broken = (
+        '{"schema":"capstone-answer-view/1",'
+        '"verdict":"有条件可行：国调目录提供了拓扑与设备表，但缺线路电气参数。",'
+        '"summary_points":["拓扑骨架齐备。","线路缺少阻抗参数。"],'
+        '"table":{"title":"表映射","columns":["国调表","pandapower"],"rows":[["SG_CON_PWRGRID_P_NODE","bus"]],'
+        '"items":{"title":"落地路径","entries":["1) 补齐线路参数","2) 导出标准模型"]},'
+        '"findings":["发现多张分区域拓扑表。"],'
+        '"limits":["回放窗口限制。"],'
+        '"basis":[{"label":"模型表","value":"SG_CON_PWRGRID_B"}]}'
+    )
+    layout = resolve_answer_layout(broken)
+    assert layout is not None
+    assert layout.view["verdict"].startswith("有条件可行")
+    assert layout.view["table"]["title"] == "表映射"
+    assert layout.view["items"]["title"] == "落地路径"
+    assert len(layout.view["items"]["entries"]) == 2
+    assert layout.view["findings"] == ["发现多张分区域拓扑表。"]
+    assert layout.view["limits"] == ["回放窗口限制。"]
+    assert layout.view["basis"][0]["value"] == "SG_CON_PWRGRID_B"
+    assert "#### 表映射" in layout.formal_markdown
+    assert "#### 落地路径" in layout.formal_markdown
+    assert not layout.formal_markdown.lstrip().startswith("{")

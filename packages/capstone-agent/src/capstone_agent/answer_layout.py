@@ -44,13 +44,17 @@ class RenderedAnswerLayout:
     view: dict[str, Any]
 
 
-def _clean_text(value: Any, *, max_len: int, zh: bool, normalize_jargon: bool = True) -> str | None:
+def _clean_text(value: Any, *, max_len: int, zh: bool, normalize_jargon: bool = True, truncate: bool = False) -> str | None:
     if not isinstance(value, str):
         return None
     text = _UNSAFE_CONTROL.sub("", value).strip()
     text = re.sub(r"\s+", " ", text)
-    if not text or len(text) > max_len:
+    if not text:
         return None
+    if len(text) > max_len:
+        if not truncate:
+            return None
+        text = text[: max(1, max_len - 1)].rstrip() + "…"
     if normalize_jargon:
         text = apply_replacements(text, zh=zh)
     return text or None
@@ -80,7 +84,7 @@ def _parse_metric(item: Any, *, zh: bool) -> dict[str, Any] | None:
         return None
     entry: dict[str, Any] = {"label": label, "value": value}
     if item.get("note") is not None:
-        note = _clean_text(item.get("note"), max_len=140, zh=zh, normalize_jargon=True)
+        note = _clean_text(item.get("note"), max_len=180, zh=zh, normalize_jargon=True, truncate=True)
         if note:
             entry["note"] = note
     if isinstance(item.get("primary"), bool):
@@ -93,25 +97,25 @@ def _parse_table(raw_table: Any, *, zh: bool) -> dict[str, Any] | None:
         return None
     raw_cols = raw_table.get("columns")
     raw_rows = raw_table.get("rows")
-    if not isinstance(raw_cols, list) or not 1 <= len(raw_cols) <= 6 or not isinstance(raw_rows, list) or not raw_rows:
+    if not isinstance(raw_cols, list) or not 1 <= len(raw_cols) <= 8 or not isinstance(raw_rows, list) or not raw_rows:
         return None
-    columns = [_clean_text(col, max_len=48, zh=zh, normalize_jargon=True) for col in raw_cols]
+    columns = [_clean_text(col, max_len=64, zh=zh, normalize_jargon=True, truncate=True) for col in raw_cols]
     if any(not col for col in columns):
         return None
     rows: list[list[str]] = []
-    for raw_row in raw_rows[:20]:
+    for raw_row in raw_rows[:24]:
         if not isinstance(raw_row, list) or len(raw_row) != len(columns):
             continue
         cleaned_row: list[str] = []
         for cell in raw_row:
             if isinstance(cell, (int, float)) and not isinstance(cell, bool):
                 cell = str(cell)
-            cell_text = _clean_text(cell, max_len=120, zh=zh, normalize_jargon=False)
+            cell_text = _clean_text(cell, max_len=200, zh=zh, normalize_jargon=False, truncate=True)
             cleaned_row.append(cell_text or "—")
         rows.append(cleaned_row)
     if not rows:
         return None
-    title = _clean_text(raw_table.get("title"), max_len=80, zh=zh, normalize_jargon=True)
+    title = _clean_text(raw_table.get("title"), max_len=100, zh=zh, normalize_jargon=True, truncate=True)
     return {
         **({"title": title} if title else {}),
         "columns": columns,
@@ -123,7 +127,7 @@ def _parse_items(raw_items: Any, *, zh: bool) -> dict[str, Any] | None:
     title = None
     raw_entries = None
     if isinstance(raw_items, dict):
-        title = _clean_text(raw_items.get("title"), max_len=80, zh=zh, normalize_jargon=True)
+        title = _clean_text(raw_items.get("title"), max_len=100, zh=zh, normalize_jargon=True, truncate=True)
         raw_entries = raw_items.get("entries")
     elif isinstance(raw_items, list):
         raw_entries = raw_items
@@ -131,7 +135,7 @@ def _parse_items(raw_items: Any, *, zh: bool) -> dict[str, Any] | None:
         return None
     entries = [
         cleaned for item in raw_entries[:12]
-        if (cleaned := _clean_text(item, max_len=240, zh=zh, normalize_jargon=True))
+        if (cleaned := _clean_text(item, max_len=360, zh=zh, normalize_jargon=True, truncate=True))
     ]
     if not entries:
         return None
@@ -148,8 +152,8 @@ def _parse_basis(raw_basis: Any, *, zh: bool) -> list[dict[str, str]]:
         for item in raw_basis[:12]:
             if not isinstance(item, dict):
                 continue
-            label = _clean_text(item.get("label"), max_len=64, zh=zh, normalize_jargon=True)
-            value = _clean_text(item.get("value"), max_len=360, zh=zh, normalize_jargon=False)
+            label = _clean_text(item.get("label"), max_len=80, zh=zh, normalize_jargon=True, truncate=True)
+            value = _clean_text(item.get("value"), max_len=480, zh=zh, normalize_jargon=False, truncate=True)
             if label and value:
                 rows.append({"label": label, "value": value})
     elif isinstance(raw_basis, dict):
@@ -173,11 +177,84 @@ def _parse_basis(raw_basis: Any, *, zh: bool) -> list[dict[str, str]]:
         for key, raw_val in list(raw_basis.items())[:12]:
             if not isinstance(key, str):
                 continue
-            label = labels.get(key.strip().lower()) or _clean_text(key, max_len=64, zh=zh, normalize_jargon=True)
-            value = _clean_text(raw_val, max_len=360, zh=zh, normalize_jargon=False)
+            label = labels.get(key.strip().lower()) or _clean_text(key, max_len=80, zh=zh, normalize_jargon=True, truncate=True)
+            value = _clean_text(raw_val, max_len=480, zh=zh, normalize_jargon=False, truncate=True)
             if label and value:
                 rows.append({"label": label, "value": value})
     return rows
+
+
+_CONTAINER_OWNED_KEYS: dict[str, frozenset[str]] = {
+    "table": frozenset({"title", "columns", "rows"}),
+    "items": frozenset({"title", "entries"}),
+    "report": frozenset({"worthy", "title", "formats", "reason"}),
+}
+_HOISTABLE_TOP_KEYS = _ALLOWED_TOP_KEYS - {"schema", "verdict"}
+
+
+def _repair_unclosed_json(candidate: str) -> str | None:
+    """Close missing trailing quote / brackets / braces on a capstone-answer-view/1 JSON object."""
+    if not candidate.startswith("{") or SCHEMA not in candidate:
+        return None
+    stack: list[str] = []
+    in_str = False
+    esc = False
+    for ch in candidate:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in "}]":
+            if stack and stack[-1] == ch:
+                stack.pop()
+            else:
+                return None
+    if not stack and not in_str:
+        return None
+    repaired = candidate
+    if in_str:
+        if esc:
+            repaired = repaired[:-1]
+        repaired += '"'
+    repaired = re.sub(r"[,:\s]+$", "", repaired)
+    repaired += "".join(reversed(stack))
+    return repaired
+
+
+def _hoist_misnested_sections(decoded: dict[str, Any]) -> dict[str, Any]:
+    """Recover top-level schema keys accidentally nested inside table/items/report due to a missing '}'."""
+    if decoded.get("schema") != SCHEMA:
+        return decoded
+    result = dict(decoded)
+    for _ in range(3):
+        moved = False
+        for container_key, owned in _CONTAINER_OWNED_KEYS.items():
+            sub = result.get(container_key)
+            if not isinstance(sub, dict):
+                continue
+            stray = [k for k in list(sub.keys()) if k not in owned and k in _HOISTABLE_TOP_KEYS]
+            if not stray:
+                continue
+            cleaned_sub = dict(sub)
+            for k in stray:
+                val = cleaned_sub.pop(k)
+                if k not in result:
+                    result[k] = val
+                moved = True
+            result[container_key] = cleaned_sub
+        if not moved:
+            break
+    return result
 
 
 def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str]:
@@ -198,7 +275,18 @@ def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str]:
         except ValueError:
             continue
     if not isinstance(decoded, dict):
+        repaired = _repair_unclosed_json(candidate)
+        if repaired is not None:
+            for strict in (True, False):
+                try:
+                    decoded, end_idx = json.JSONDecoder(strict=strict).raw_decode(repaired)
+                    end_idx = len(candidate)
+                    break
+                except ValueError:
+                    continue
+    if not isinstance(decoded, dict):
         return None, ""
+    decoded = _hoist_misnested_sections(decoded)
     appendix = candidate[end_idx:].strip()
     return decoded, appendix
 
@@ -232,14 +320,14 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
     if not isinstance(raw_verdict, str) or not raw_verdict.strip():
         return None
     zh = _is_zh(raw_verdict)
-    verdict = _clean_text(raw_verdict, max_len=320, zh=zh, normalize_jargon=True)
+    verdict = _clean_text(raw_verdict, max_len=600, zh=zh, normalize_jargon=True, truncate=True)
     if not verdict:
         return None
 
     summary_points: list[str] = []
     if isinstance(decoded.get("summary_points"), list):
         for item in decoded["summary_points"][:4]:
-            cleaned = _clean_text(item, max_len=160, zh=zh, normalize_jargon=True)
+            cleaned = _clean_text(item, max_len=280, zh=zh, normalize_jargon=True, truncate=True)
             if cleaned:
                 summary_points.append(cleaned)
 
@@ -258,7 +346,7 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
     raw_findings = decoded.get("findings")
     if isinstance(raw_findings, list):
         for item in raw_findings[:12]:
-            cleaned = _clean_text(item, max_len=240, zh=zh, normalize_jargon=True)
+            cleaned = _clean_text(item, max_len=360, zh=zh, normalize_jargon=True, truncate=True)
             if cleaned:
                 findings.append(cleaned)
 
@@ -266,7 +354,7 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
     raw_limits = decoded.get("limits")
     if isinstance(raw_limits, list):
         for item in raw_limits[:12]:
-            cleaned = _clean_text(item, max_len=240, zh=zh, normalize_jargon=True)
+            cleaned = _clean_text(item, max_len=360, zh=zh, normalize_jargon=True, truncate=True)
             if cleaned:
                 limits.append(cleaned)
 

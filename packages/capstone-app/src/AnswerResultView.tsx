@@ -41,33 +41,110 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const nonEmpty = (v: unknown, max: number): v is string =>
   typeof v === 'string' && v.trim().length > 0 && v.length <= max
 
-export function parseAnswerView(raw: unknown): AnswerView | undefined {
-  if (!isRecord(raw) || raw.schema !== 'capstone-answer-view/1' || !nonEmpty(raw.verdict, 360)) return
+const clipText = (v: unknown, max: number): string | undefined => {
+  if (typeof v !== 'string') return undefined
+  const t = v.trim()
+  if (!t) return undefined
+  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`
+}
+
+const CONTAINER_OWNED_KEYS: Record<string, ReadonlySet<string>> = {
+  table: new Set(['title', 'columns', 'rows']),
+  items: new Set(['title', 'entries']),
+  report: new Set(['worthy', 'title', 'formats', 'reason']),
+}
+const HOISTABLE_TOP_KEYS = new Set(['summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis', 'report'])
+
+function hoistMisnestedSections(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw.schema !== 'capstone-answer-view/1') return raw
+  const out: Record<string, unknown> = { ...raw }
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false
+    for (const [containerKey, owned] of Object.entries(CONTAINER_OWNED_KEYS)) {
+      const sub = out[containerKey]
+      if (!isRecord(sub)) continue
+      const stray = Object.keys(sub).filter(k => !owned.has(k) && HOISTABLE_TOP_KEYS.has(k))
+      if (stray.length === 0) continue
+      const cleanedSub: Record<string, unknown> = { ...sub }
+      for (const k of stray) {
+        const val = cleanedSub[k]
+        delete cleanedSub[k]
+        if (!(k in out)) out[k] = val
+        moved = true
+      }
+      out[containerKey] = cleanedSub
+    }
+    if (!moved) break
+  }
+  return out
+}
+
+function repairUnclosedAnswerJson(candidate: string): string | undefined {
+  if (!candidate.startsWith('{') || !candidate.includes('capstone-answer-view/1')) return undefined
+  const stack: string[] = []
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i]
+    if (inString) {
+      if (escaped) { escaped = false }
+      else if (ch === '\\') { escaped = true }
+      else if (ch === '"') { inString = false }
+      continue
+    }
+    if (ch === '"') { inString = true; continue }
+    if (ch === '{') { stack.push('}') }
+    else if (ch === '[') { stack.push(']') }
+    else if (ch === '}' || ch === ']') {
+      if (stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop()
+      } else {
+        return undefined
+      }
+    }
+  }
+  if (stack.length === 0 && !inString) return undefined
+  let repaired = candidate
+  if (inString) {
+    if (escaped) repaired = repaired.slice(0, -1)
+    repaired += '"'
+  }
+  repaired = repaired.replace(/[,:\s]+$/, '')
+  return repaired + stack.reverse().join('')
+}
+
+export function parseAnswerView(rawInput: unknown): AnswerView | undefined {
+  if (!isRecord(rawInput) || rawInput.schema !== 'capstone-answer-view/1') return
+  const raw = hoistMisnestedSections(rawInput)
+  const verdict = clipText(raw.verdict, 600)
+  if (!verdict) return
   const summaryPoints = Array.isArray(raw.summary_points)
-    ? raw.summary_points.slice(0, 4).filter((item): item is string => nonEmpty(item, 180)).map(item => item.trim())
+    ? raw.summary_points.slice(0, 4).map(item => clipText(item, 280)).filter((item): item is string => Boolean(item))
     : []
   const metrics: AnswerViewMetric[] = []
   if (Array.isArray(raw.metrics)) {
     for (const item of raw.metrics.slice(0, 16)) {
       if (!isRecord(item) || !nonEmpty(item.label, 80) || !nonEmpty(item.value, 120)) continue
+      const note = clipText(item.note, 180)
       metrics.push({
         label: item.label.trim(),
         value: item.value.trim(),
-        ...(nonEmpty(item.note, 140) ? { note: item.note.trim() } : {}),
+        ...(note ? { note } : {}),
         ...(typeof item.primary === 'boolean' ? { primary: item.primary } : {}),
       })
     }
   }
   let table: AnswerViewTable | undefined
   if (isRecord(raw.table) && Array.isArray(raw.table.columns) && Array.isArray(raw.table.rows)) {
-    const columns = raw.table.columns.slice(0, 6).filter((c): c is string => nonEmpty(c, 64)).map(c => c.trim())
+    const columns = raw.table.columns.slice(0, 8).map(c => clipText(c, 64)).filter((c): c is string => Boolean(c))
     if (columns.length > 0 && columns.length === raw.table.columns.length) {
-      const rows = raw.table.rows.slice(0, 20)
+      const rows = raw.table.rows.slice(0, 24)
         .filter((r): r is unknown[] => Array.isArray(r) && r.length === columns.length)
-        .map(r => r.map(cell => (typeof cell === 'string' && cell.trim()) ? cell.trim().slice(0, 120) : '—'))
+        .map(r => r.map(cell => (typeof cell === 'string' && cell.trim()) ? clipText(cell, 200) ?? '—' : '—'))
       if (rows.length > 0) {
+        const title = clipText(raw.table.title, 100)
         table = {
-          ...(nonEmpty(raw.table.title, 80) ? { title: raw.table.title.trim() } : {}),
+          ...(title ? { title } : {}),
           columns,
           rows,
         }
@@ -76,30 +153,33 @@ export function parseAnswerView(raw: unknown): AnswerView | undefined {
   }
   let items: AnswerViewItems | undefined
   if (isRecord(raw.items) && Array.isArray(raw.items.entries)) {
-    const entries = raw.items.entries.slice(0, 12).filter((e): e is string => nonEmpty(e, 260)).map(e => e.trim())
+    const entries = raw.items.entries.slice(0, 12).map(e => clipText(e, 360)).filter((e): e is string => Boolean(e))
     if (entries.length > 0) {
+      const title = clipText(raw.items.title, 100)
       items = {
-        ...(nonEmpty(raw.items.title, 80) ? { title: raw.items.title.trim() } : {}),
+        ...(title ? { title } : {}),
         entries,
       }
     }
   }
   const findings = Array.isArray(raw.findings)
-    ? raw.findings.slice(0, 12).filter((item): item is string => nonEmpty(item, 260)).map(item => item.trim())
+    ? raw.findings.slice(0, 12).map(item => clipText(item, 360)).filter((item): item is string => Boolean(item))
     : []
   const limits = Array.isArray(raw.limits)
-    ? raw.limits.slice(0, 12).filter((item): item is string => nonEmpty(item, 260)).map(item => item.trim())
+    ? raw.limits.slice(0, 12).map(item => clipText(item, 360)).filter((item): item is string => Boolean(item))
     : []
   const basis: AnswerViewBasisItem[] = []
   if (Array.isArray(raw.basis)) {
     for (const item of raw.basis.slice(0, 12)) {
-      if (!isRecord(item) || !nonEmpty(item.label, 64) || !nonEmpty(item.value, 360)) continue
-      basis.push({ label: item.label.trim(), value: item.value.trim() })
+      if (!isRecord(item)) continue
+      const label = clipText(item.label, 80)
+      const value = clipText(item.value, 480)
+      if (label && value) basis.push({ label, value })
     }
   }
   return {
     schema: 'capstone-answer-view/1',
-    verdict: raw.verdict.trim(),
+    verdict,
     ...(summaryPoints.length > 0 ? { summaryPoints } : {}),
     metrics,
     ...(table ? { table } : {}),
@@ -136,9 +216,10 @@ export function parseAnswerViewFromText(text: unknown): AnswerView | undefined {
       if (depth === 0) { end = i + 1; break }
     }
   }
-  if (end <= 0) return
+  const slice = end > 0 ? candidate.slice(0, end) : repairUnclosedAnswerJson(candidate)
+  if (!slice) return
   try {
-    return parseAnswerView(JSON.parse(candidate.slice(0, end)))
+    return parseAnswerView(JSON.parse(slice))
   } catch {
     return undefined
   }

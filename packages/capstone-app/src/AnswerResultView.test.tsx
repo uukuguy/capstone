@@ -96,3 +96,36 @@ it('recovers structured AnswerResultView from raw JSON text with trailing eviden
   expect(screen.getByText(sampleView.verdict)).toBeTruthy()
   expect(screen.queryByText(/"schema":/)).toBeNull()
 })
+
+it('repairs unclosed capstone-answer-view/1 JSON with misnested sibling sections instead of dumping raw JSON', () => {
+  const broken =
+    '{"schema":"capstone-answer-view/1",' +
+    '"verdict":"有条件可行：目录提供了拓扑与设备表，但缺线路电气参数。",' +
+    '"summary_points":["拓扑骨架齐备。","线路缺阻抗参数。"],' +
+    '"table":{"title":"表映射","columns":["国调表","pandapower"],"rows":[["SG_CON_PWRGRID_P_NODE","bus"]],' +
+    '"items":{"title":"落地路径","entries":["补齐线路参数"]},' +
+    '"findings":["发现多张拓扑表。"],' +
+    '"limits":["回放窗口限制。"],' +
+    '"basis":[{"label":"模型表","value":"SG_CON_PWRGRID_B"}]}'
+  const parsed = parseAnswerViewFromText(broken)
+  expect(parsed).toBeTruthy()
+  expect(parsed?.table?.title).toBe('表映射')
+  expect(parsed?.items?.title).toBe('落地路径')
+  expect(parsed?.findings).toEqual(['发现多张拓扑表。'])
+  expect(parsed?.limits).toEqual(['回放窗口限制。'])
+  expect(parsed?.basis).toEqual([{label: '模型表', value: 'SG_CON_PWRGRID_B'}])
+
+  const events: EventEnvelope[] = [
+    {eventId: 'e1', eventSeq: 1, eventType: 'attempt_started', threadId: 'thr', attemptId: 'run3', eventVersion: 1, runId: 'r', occurredAt: '2026-12-20T05:05:00Z', visibility: 'public', payload: {}},
+    {eventId: 'e2', eventSeq: 2, eventType: 'attempt_completed', threadId: 'thr', attemptId: 'run3', eventVersion: 1, runId: 'r', occurredAt: '2026-12-20T05:05:42Z', visibility: 'public', payload: {
+      answer: broken,
+    }},
+  ]
+  render(<CapstoneAssistantThread disabled={false} isRunning={false} activity={[]} events={events} inlineExecution onSend={async () => {}} onCancel={async () => {}} />)
+  expect(screen.getByText(/有条件可行/)).toBeTruthy()
+  expect(screen.queryByText(/"schema":/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name: '展开完整回答'}))
+  expect(screen.getByText('表映射')).toBeTruthy()
+  expect(screen.getByText('落地路径')).toBeTruthy()
+  expect(screen.getByText('SG_CON_PWRGRID_B')).toBeTruthy()
+})
