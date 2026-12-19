@@ -50,6 +50,8 @@ export default function GatewayInstanceDossier({
   const label = entry.label || entry.identity?.instance_name || entry.url
 
   const [tab, setTab] = useState<DossierTab>('atlas')
+  const [atlasFilter, setAtlasFilter] = useState('')
+  const [atlasExploredOnly, setAtlasExploredOnly] = useState(false)
   const [dossier, setDossier] = useState<GatewayInstanceDossierResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -265,7 +267,7 @@ export default function GatewayInstanceDossier({
             口径与特征 ({cards.length + quirks.length})
           </button>
           <button type="button" role="tab" aria-selected={tab === 'profile'} className={`gid-tab${tab === 'profile' ? ' is-active' : ''}`} onClick={() => setTab('profile')}>
-            网关画像
+            国调 Atlas 总览 ({dossier?.atlas?.total_object_types ?? summary?.object_types ?? 0})
           </button>
         </div>
 
@@ -467,31 +469,90 @@ export default function GatewayInstanceDossier({
           </div>
         )}
 
-        {/* TAB 4: GATEWAY PROFILE */}
-        {tab === 'profile' && (
-          <div className="gid-panel" role="tabpanel">
-            <article className="gid-item-card">
-              <div className="gid-item-top">
-                <strong>网关连接与实例画像</strong>
-                <span className="gid-pill is-verified">data-gateway 权威身份</span>
+        {/* TAB 4: GATEWAY ATLAS OVERVIEW & PROFILE */}
+        {tab === 'profile' && (() => {
+          const atlas = dossier?.atlas
+          const q = atlasFilter.trim().toLowerCase()
+          const filteredDomains = (atlas?.object_types ?? []).filter(d => {
+            if (atlasExploredOnly && d.objects_count === 0 && d.metrics_count === 0 && d.recipes_count === 0) return false
+            if (!q) return true
+            return `${d.label} ${d.object_type} ${d.source_table} ${d.description}`.toLowerCase().includes(q)
+          })
+          return (
+            <div className="gid-panel" role="tabpanel">
+              <article className="gid-item-card">
+                <div className="gid-item-top">
+                  <strong>网关实例与国调 Atlas 底座</strong>
+                  <span className="gid-pill is-verified">data-gateway 权威目录</span>
+                </div>
+                <dl className="gid-kv-list">
+                  <div><dt>实例名称</dt><dd>{label}</dd></div>
+                  <div><dt>数据源</dt><dd>{entry.identity?.data_source_label || '未声明'}</dd></div>
+                  <div><dt>MCP 服务</dt><dd>{[entry.identity?.server_name, entry.identity?.server_version].filter(Boolean).join(' ') || '未声明'}</dd></div>
+                  <div><dt>契约版本指纹</dt><dd>{catalogRevision || '尚未同步'}</dd></div>
+                  <div><dt>Atlas 对象域覆盖</dt><dd>已探索 {atlas?.explored_object_types ?? 0} / {atlas?.total_object_types ?? 0} 域 · {atlas?.total_type_relations ?? 0} 条表级关系</dd></div>
+                  <div><dt>最近检测</dt><dd>{formatTime(entry.checked_at)}</dd></div>
+                </dl>
+              </article>
+
+              <div className="gid-atlas-toolbar">
+                <input
+                  type="search"
+                  className="gid-atlas-search"
+                  placeholder="筛选 Atlas 对象域、表名（如 SG_CON_PWRGRID_B / 变电站）…"
+                  value={atlasFilter}
+                  onChange={e => setAtlasFilter(e.target.value)}
+                />
+                <label className="gid-atlas-toggle">
+                  <input type="checkbox" checked={atlasExploredOnly} onChange={e => setAtlasExploredOnly(e.target.checked)} />
+                  <span>仅看本空间已探索域</span>
+                </label>
               </div>
-              <dl className="gid-kv-list">
-                <div><dt>实例名称</dt><dd>{label}</dd></div>
-                <div><dt>实例标识</dt><dd>{instanceId}</dd></div>
-                <div><dt>连接地址</dt><dd>{entry.url}</dd></div>
-                <div><dt>运行环境</dt><dd>{entry.identity?.environment_label || '未声明'}</dd></div>
-                <div><dt>数据源</dt><dd>{entry.identity?.data_source_label || '未声明'}</dd></div>
-                <div><dt>MCP 服务与版本</dt><dd>{[entry.identity?.server_name, entry.identity?.server_version].filter(Boolean).join(' ') || '未声明'}</dd></div>
-                <div><dt>契约版本指纹</dt><dd>{catalogRevision || '尚未同步'}</dd></div>
-                <div><dt>最近检测时间</dt><dd>{formatTime(entry.checked_at)}</dd></div>
-              </dl>
-              <p className="gid-hero-note" style={{ marginTop: 10 }}>
-                协同边界：<strong>data-gateway</strong> 负责权威目录、对象/量测事实、受控切片视图与 <code>gateway://instance-profile/v1</code> 画像发布；
-                <strong>Capstone</strong> 负责按工作空间×实例持续积累取数配方、数据特征与用户口径卡，并在版本变更时自动标旧重验。
-              </p>
-            </article>
-          </div>
-        )}
+
+              {filteredDomains.length === 0 ? (
+                <p className="gid-empty-inline">
+                  {atlas?.total_object_types ? '当前筛选条件下无匹配的对象域。' : '尚未从网关同步到国调 Atlas 对象域目录（gateway://directory-facts/v1）。'}
+                </p>
+              ) : (
+                <div className="gid-domain-grid">
+                  {filteredDomains.map(domain => {
+                    const isExplored = domain.objects_count > 0 || domain.metrics_count > 0 || domain.recipes_count > 0
+                    return (
+                      <article key={domain.object_type} className={`gid-domain-card${isExplored ? ' is-explored' : ''}`}>
+                        <div className="gid-domain-top">
+                          <div>
+                            <strong className="gid-domain-label">{domain.label}</strong>
+                            <span className="gid-domain-code">{domain.object_type}</span>
+                          </div>
+                          <span className={`gid-pill ${isExplored ? 'is-verified' : 'is-knowledge'}`}>
+                            {isExplored
+                              ? `${domain.objects_count}对象 · ${domain.metrics_count}指标${domain.recipes_count ? ` · ${domain.recipes_count}配方` : ''}`
+                              : 'Atlas 底座'}
+                          </span>
+                        </div>
+                        {domain.source_table && (
+                          <div className="gid-domain-table">基表：{domain.source_table}</div>
+                        )}
+                        {domain.description && (
+                          <p className="gid-domain-desc">{domain.description}</p>
+                        )}
+                        {domain.relations.length > 0 && (
+                          <div className="gid-domain-rels">
+                            {domain.relations.map((rel, idx) => (
+                              <span key={`${rel.relation}-${rel.target_type}-${idx}`} className="gid-rel-chip" title={`${rel.field ? rel.field + ' -> ' : ''}${rel.target_type}`}>
+                                {rel.field ? `${rel.field} ` : ''}{rel.relation} → {rel.target_label}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )
+        })()}
       </div>
     </section>
   )

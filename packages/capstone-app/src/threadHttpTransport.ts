@@ -87,12 +87,31 @@ export type GatewayDossierQuirk = {
   last_observed_at?: string
 }
 
+export type GatewayAtlasDomain = {
+  object_type: string
+  label: string
+  source_table: string
+  description: string
+  objects_count: number
+  metrics_count: number
+  recipes_count: number
+  relations: Array<{ relation: string; target_type: string; target_label: string; field: string }>
+}
+
+export type GatewayAtlasOverview = {
+  total_object_types: number
+  explored_object_types: number
+  total_type_relations: number
+  object_types: GatewayAtlasDomain[]
+}
+
 export type GatewayInstanceDossierResponse = {
   schema: 'capstone-gateway-dossier/1'
   connection_id: string
   instance_id: string
   catalog_revision: string
   summary: GatewayKnowledgeCounts
+  atlas?: GatewayAtlasOverview
   recipes: GatewayDossierRecipe[]
   quirks: GatewayDossierQuirk[]
   cards: AlignmentCard[]

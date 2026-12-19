@@ -34,6 +34,36 @@ function mockTransport() {
       instance_id: 'inst_dky3',
       catalog_revision: 'rev_20261219_01',
       summary: { objects: 18, metrics: 42, object_types: 4, edges: 21, recipes: 1, quirks: 1, cards: 1 },
+      atlas: {
+        total_object_types: 2,
+        explored_object_types: 1,
+        total_type_relations: 2,
+        object_types: [
+          {
+            object_type: 'substation',
+            label: '变电站',
+            source_table: 'SG_CON_SUBSTATION_B',
+            description: '国调变电站主表',
+            objects_count: 5,
+            metrics_count: 12,
+            recipes_count: 1,
+            relations: [
+              { relation: 'dispatch_grid_jurisdiction', target_type: 'pwrgrid', target_label: '电网', field: 'PG_ID' },
+              { relation: 'administrative_region', target_type: 'region', target_label: '行政区划', field: 'REGION' },
+            ],
+          },
+          {
+            object_type: 'pwrgrid',
+            label: '电网',
+            source_table: 'SG_CON_PWRGRID_B',
+            description: '调度电网层级',
+            objects_count: 0,
+            metrics_count: 0,
+            recipes_count: 0,
+            relations: [],
+          },
+        ],
+      },
       recipes: [
         {
           id: 'rcp_anhui',
@@ -97,7 +127,7 @@ describe('GatewayInstanceDossier', () => {
     expect(screen.getByRole('tab', { name: /数据导图/ })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /已验证配方 \(1\)/ })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /口径与特征 \(2\)/ })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: /网关画像/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /国调 Atlas 总览/ })).toBeTruthy()
 
     // Switch to Recipes tab, pin & export proposal
     fireEvent.click(screen.getByRole('tab', { name: /已验证配方/ }))
@@ -114,10 +144,12 @@ describe('GatewayInstanceDossier', () => {
     expect(screen.getByText('国调新能源渗透率口径')).toBeTruthy()
     expect(screen.getByText('指标 51032001 目录表不一致')).toBeTruthy()
 
-    // Switch to Gateway Profile tab
-    fireEvent.click(screen.getByRole('tab', { name: /网关画像/ }))
+    // Switch to Gateway Atlas Overview tab
+    fireEvent.click(screen.getByRole('tab', { name: /国调 Atlas 总览/ }))
     expect(screen.getByText('国调历史库')).toBeTruthy()
     expect(screen.getByText('data-gateway 0.9.0')).toBeTruthy()
+    expect(screen.getByText('基表：SG_CON_SUBSTATION_B')).toBeTruthy()
+    expect(screen.getByText(/PG_ID dispatch_grid_jurisdiction → 电网/)).toBeTruthy()
 
     // Return button closes dossier
     fireEvent.click(screen.getByRole('button', { name: '返回会话' }))

@@ -140,7 +140,13 @@ def test_recall_prior_includes_recipes_quirks_and_proposal(tmp_path: Path) -> No
         catalog_revision='rev_1',
     )
     listed = store.list_items('enterprise', binding, current_catalog_revision='rev_1')
-    recalled = recall_prior([], [], [], '计算安徽电网新能源渗透率', recipes=listed['recipes'], quirks=listed['quirks'])
+    recalled = recall_prior(
+        [{'id': 'ot_1', 'kind': 'object_type', 'identity': ['inst', 'pwrgrid'], 'label': '电网', 'source_table': 'SG_CON_PWRGRID_B'}],
+        [], [], '计算安徽电网新能源渗透率', recipes=listed['recipes'], quirks=listed['quirks'],
+    )
+    assert '【本空间已验证经验】' in recalled['prior_text']
+    assert '【国调 Atlas 目录底座】' in recalled['prior_text']
+    assert 'SG_CON_PWRGRID_B' in recalled['prior_text']
     assert '已验证配方' in recalled['prior_text']
     assert '0101340000' in recalled['prior_text']
     assert '51032001' in recalled['prior_text']

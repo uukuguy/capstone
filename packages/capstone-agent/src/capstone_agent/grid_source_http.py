@@ -276,8 +276,13 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
         ws = request.state.workspace_name
         if gateway_map_store is not None:
+            def _read_map_page():
+                page = gateway_map_store.page(ws, binding, after, limit)
+                if after == 0 and _ensure_atlas_bootstrap(ws, binding, page.get('nodes', [])):
+                    page = gateway_map_store.page(ws, binding, after, limit)
+                return page
             try:
-                return await run_in_threadpool(gateway_map_store.page, ws, binding, after, limit)
+                return await run_in_threadpool(_read_map_page)
             except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
                 raise HTTPException(503, 'gateway_map_unavailable') from None
         args = {'workspace': ws, 'after': after, 'limit': limit}
@@ -323,16 +328,140 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             raise HTTPException(404, 'alignment_card_not_found')
         return {'deleted': card_id}
 
-    def _map_summary_counts(ws: str, binding: dict[str, str]) -> dict[str, int]:
-        counts = {'objects': 0, 'metrics': 0, 'object_types': 0, 'edges': 0}
+    def _ensure_atlas_bootstrap(ws: str, binding: dict[str, str], nodes: list[dict]) -> bool:
+        if gateway_map_store is None or not binding.get('connection_id') or not binding.get('instance_id'):
+            return False
+        if any(isinstance(n, dict) and n.get('kind') == 'object_type' for n in nodes):
+            return False
+        cache_key = (ws, str(binding['connection_id']), str(binding['instance_id']))
+        now = time.monotonic()
+        with bootstrap_lock:
+            until = bootstrap_checked.get(cache_key, 0.0)
+        if now < until:
+            return False
+        populated = False
+        try:
+            executor = executor_provider()
+            if hasattr(executor, 'session_grid_source'):
+                facts = executor.session_grid_source(binding, 'directory_facts', None)
+                obs = bootstrap_directory_observation(facts)
+                if obs is not None:
+                    content, receipt = obs
+                    gateway_map_store.observe(ws, binding, content, receipt)
+                    populated = True
+        except Exception:
+            populated = False
+        ttl = _BOOTSTRAP_POPULATED_TTL if populated else _BOOTSTRAP_EMPTY_TTL
+        with bootstrap_lock:
+            if len(bootstrap_checked) >= _BOOTSTRAP_CACHE_LIMIT:
+                bootstrap_checked.clear()
+            bootstrap_checked[cache_key] = now + ttl
+        return populated
+
+    def _read_all_map_items(ws: str, binding: dict[str, str], *, bootstrap: bool = True) -> tuple[list[dict], list[dict]]:
         if gateway_map_store is None:
-            return counts
+            return [], []
         all_items = getattr(gateway_map_store, 'all_items', None)
         if callable(all_items):
-            nodes, edges = all_items(ws, binding, limit=2000)
+            nodes, edges = all_items(ws, binding, limit=2500)
         else:
             page = gateway_map_store.page(ws, binding, 0, 100)
             nodes, edges = page.get('nodes', []), page.get('edges', [])
+        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes):
+            if callable(all_items):
+                nodes, edges = all_items(ws, binding, limit=2500)
+            else:
+                page = gateway_map_store.page(ws, binding, 0, 100)
+                nodes, edges = page.get('nodes', []), page.get('edges', [])
+        return list(nodes), list(edges)
+
+    def _build_atlas_overview(nodes: list[dict], edges: list[dict], recipes: list[dict]) -> dict:
+        by_id: dict[str, dict] = {}
+        type_entries: dict[str, dict] = {}
+        object_counts: dict[str, int] = {}
+        metric_counts: dict[str, int] = {}
+        recipe_counts: dict[str, int] = {}
+        for r in recipes:
+            for anchor in (r.get('entity_anchors') or ()):
+                if isinstance(anchor, dict) and anchor.get('object_type'):
+                    ot = str(anchor['object_type'])
+                    recipe_counts[ot] = recipe_counts.get(ot, 0) + 1
+        for node in nodes:
+            if not isinstance(node, dict) or not node.get('id'):
+                continue
+            by_id[node['id']] = node
+            kind = node.get('kind')
+            ident = node.get('identity') if isinstance(node.get('identity'), list) else []
+            if kind == 'object_type' and len(ident) >= 2:
+                otype = str(ident[1])
+                type_entries[otype] = {
+                    'id': node['id'],
+                    'object_type': otype,
+                    'label': str(node.get('label') or otype),
+                    'source_table': str(node.get('source_table') or ''),
+                    'description': str(node.get('description') or ''),
+                    'relations': [],
+                }
+            elif kind == 'object' and len(ident) >= 2:
+                otype = str(ident[1])
+                object_counts[otype] = object_counts.get(otype, 0) + 1
+            elif kind == 'metric' and len(ident) >= 2:
+                otype = str(ident[1])
+                metric_counts[otype] = metric_counts.get(otype, 0) + 1
+
+        total_type_relations = 0
+        for edge in edges:
+            if not isinstance(edge, dict) or edge.get('kind') != 'type_relation':
+                continue
+            src = by_id.get(str(edge.get('source') or ''))
+            tgt = by_id.get(str(edge.get('target') or ''))
+            if not src or not tgt:
+                continue
+            s_ident = src.get('identity') if isinstance(src.get('identity'), list) else []
+            t_ident = tgt.get('identity') if isinstance(tgt.get('identity'), list) else []
+            if len(s_ident) >= 2 and len(t_ident) >= 2:
+                s_type = str(s_ident[1])
+                entry = type_entries.get(s_type)
+                if entry is not None:
+                    entry['relations'].append({
+                        'relation': str(edge.get('relation') or ''),
+                        'target_type': str(t_ident[1]),
+                        'target_label': str(tgt.get('label') or t_ident[1]),
+                        'field': str(edge.get('field') or ''),
+                    })
+                    total_type_relations += 1
+
+        domains = []
+        explored = 0
+        for otype, entry in type_entries.items():
+            obj_n = object_counts.get(otype, 0)
+            met_n = metric_counts.get(otype, 0)
+            rcp_n = recipe_counts.get(otype, 0)
+            if obj_n > 0 or met_n > 0 or rcp_n > 0:
+                explored += 1
+            domains.append({
+                'object_type': otype,
+                'label': entry['label'],
+                'source_table': entry['source_table'],
+                'description': entry['description'],
+                'objects_count': obj_n,
+                'metrics_count': met_n,
+                'recipes_count': rcp_n,
+                'relations': entry['relations'][:12],
+            })
+        domains.sort(key=lambda d: (-(d['recipes_count'] * 10 + d['objects_count'] + d['metrics_count']), -len(d['relations']), d['label']))
+        return {
+            'total_object_types': len(domains),
+            'explored_object_types': explored,
+            'total_type_relations': total_type_relations,
+            'object_types': domains[:150],
+        }
+
+    def _map_summary_counts(ws: str, binding: dict[str, str], *, nodes_edges: tuple[list[dict], list[dict]] | None = None) -> dict[str, int]:
+        counts = {'objects': 0, 'metrics': 0, 'object_types': 0, 'edges': 0}
+        if gateway_map_store is None:
+            return counts
+        nodes, edges = nodes_edges if nodes_edges is not None else _read_all_map_items(ws, binding)
         counts['edges'] = len(edges)
         for node in nodes:
             if not isinstance(node, dict):
@@ -388,7 +517,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         ws = request.state.workspace_name
 
         def _read_dossier():
-            map_counts = _map_summary_counts(ws, binding)
+            nodes, edges = _read_all_map_items(ws, binding)
+            map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
             items = (
                 gateway_dossier_store.list_items(
                     ws, binding, current_catalog_revision=catalog_revision, limit=limit
@@ -396,6 +526,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
+            atlas = _build_atlas_overview(nodes, edges, items['recipes'])
             return {
                 'schema': 'capstone-gateway-dossier/1',
                 'connection_id': binding['connection_id'],
@@ -407,6 +538,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                     'quirks': len(items['quirks']),
                     'cards': len(cards),
                 },
+                'atlas': atlas,
                 'recipes': items['recipes'],
                 'quirks': items['quirks'],
                 'cards': cards,

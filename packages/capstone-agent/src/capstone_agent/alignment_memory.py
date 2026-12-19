@@ -364,7 +364,7 @@ def _size(value) -> int:
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode())
 
 
-def _node_line(doc):
+def _node_line(doc, *, rich=False):
     label = str(doc.get('label') or '')
     identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
     kind = doc.get('kind')
@@ -374,8 +374,17 @@ def _node_line(doc):
         return f'对象：{label}（{kind_label} · id={code}）'
     if kind == 'metric':
         unit = doc.get('unit')
+        if rich:
+            code = identity[2] if len(identity) > 2 else ''
+            bits = [bit for bit in (f'id={code}' if code else '', unit or '', doc.get('source_table') or '') if bit]
+            return f'指标：{label}（{" · ".join(bits)}）' if bits else f'指标：{label}'
         return f'指标：{label}（{unit}）' if unit else f'指标：{label}'
     if kind == 'object_type':
+        if rich:
+            table = doc.get('source_table') or ''
+            otype = identity[1] if len(identity) > 1 else ''
+            bits = [bit for bit in (otype, f'表={table}' if table else '') if bit]
+            return f'对象域：{label}（{" · ".join(bits)}）' if bits else f'对象域：{label}'
         return f'类型：{label}'
     return f'节点：{label}'
 
@@ -520,24 +529,40 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
     snapshot_edges = [edge for edge in map_edges or ()
                       if isinstance(edge, dict) and edge.get('source') in labels and edge.get('target') in labels][:400]
 
-    lines = []
+    dynamic_lines = []
     used_cards = matched_cards[:3]
     for card in used_cards:
         choices = '；'.join(f"{decision['title']}={'、'.join(decision['choice_labels'])}"
                             for decision in card.get('decisions', ()))
-        lines.append(f"口径卡：{card.get('intent_summary')}；选择：{choices}")
+        dynamic_lines.append(f"口径卡：{card.get('intent_summary')}；选择：{choices}")
     for recipe in matched_recipes[:3]:
-        lines.append(_recipe_line(recipe))
+        dynamic_lines.append(_recipe_line(recipe))
     for quirk in matched_quirks[:4]:
-        lines.append(_quirk_line(quirk))
+        dynamic_lines.append(_quirk_line(quirk))
+
+    layered = recipes is not None or quirks is not None
+    atlas_lines = []
     top_nodes = matched[:8]
-    lines.extend(_node_line(doc) for doc in top_nodes)
+    atlas_lines.extend(_node_line(doc, rich=layered) for doc in top_nodes)
     top_ids = {doc['id'] for doc in top_nodes}
     for edge in snapshot_edges:
-        if len([line for line in lines if line.startswith('关系：')]) >= 6:
+        if len([line for line in atlas_lines if line.startswith('关系：')]) >= 6:
             break
         if edge.get('source') in top_ids and edge.get('target') in top_ids and edge.get('relation'):
-            lines.append(f"关系：{labels[edge['source']]} —{edge['relation']}→ {labels[edge['target']]}")
+            field = f" [{edge['field']}]" if layered and edge.get('field') else ''
+            atlas_lines.append(f"关系：{labels[edge['source']]} —{edge['relation']}{field}→ {labels[edge['target']]}")
+
+    lines = []
+    if layered:
+        if dynamic_lines:
+            lines.append('【本空间已验证经验】')
+            lines.extend(dynamic_lines)
+        if atlas_lines:
+            lines.append('【国调 Atlas 目录底座】')
+            lines.extend(atlas_lines)
+    else:
+        lines.extend(dynamic_lines)
+        lines.extend(atlas_lines)
     prior_lines, used = [], 0
     for line in lines:
         cost = len(line.encode()) + 1
@@ -545,6 +570,8 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
             break
         prior_lines.append(line)
         used += cost
+    while prior_lines and prior_lines[-1].startswith('【') and prior_lines[-1].endswith('】'):
+        prior_lines.pop()
 
     snapshot = {'nodes': [_snapshot_node(doc) for doc in snapshot_nodes],
                 'edges': [{key: edge[key] for key in ('source', 'target', 'kind', 'relation', 'field') if key in edge}
