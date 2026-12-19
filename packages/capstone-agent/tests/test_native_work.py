@@ -3513,10 +3513,12 @@ def test_same_session_verified_work_projects_prior_observations_and_enforces_bou
         "policy": {"allowed_tools": list(cfg2["applicationPolicy"]["allowed_tools"])},
     }})
     reused_answer = {"content": "<capstone-answer>Ready.</capstone-answer>"}
-    requests2, _, state2 = run_sdk(tmp_path / "run2", cfg2, [reused_answer], gw2, task=req2, storage=storage)
+    requests2, events2, state2 = run_sdk(tmp_path / "run2", cfg2, [reused_answer], gw2, task=req2, storage=storage)
     assert len(requests2) == 1
     assert state2["work_id"] != state1["work_id"]
     assert state2["result"]["outcome"] == "complete"
+    reused_updates = [e["reader_update"] for e in events2 if e.get("type") == "reader_update"]
+    assert len(reused_updates) == 1 and reused_updates[0]["reused"] is True
     view2 = work_view(requests2[0])
     assert view2["observations"] == {} and view2["eligible_refs"] == []
     prior_frames = [

@@ -23,7 +23,7 @@ from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
-from .reader_update import ReaderUpdates
+from .reader_update import ReaderUpdates, clean_label
 
 SCHEMA = "capstone-native-work/2"
 INSPECT = "agent_observation_read"
@@ -221,6 +221,34 @@ def _denoise_gateway_value(value):
     if isinstance(cleaned.get("result"), dict):
         cleaned["result"] = _denoise_gateway_value(cleaned["result"])
     return cleaned
+
+
+def _tool_progress_label(config, name):
+    """Derive a generic progress label purely from the host-published tool catalog."""
+    tools = (config.get("dataGateway", {}).get("catalog", {}).get("tools") or {})
+    spec = tools.get(name) if isinstance(tools, dict) else None
+    if not isinstance(spec, dict):
+        return None
+    meta = spec.get("_meta")
+    cap = meta.get("data-gateway/capability") if isinstance(meta, dict) else None
+    sem = cap.get("semantics") if isinstance(cap, dict) else None
+    purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
+    return clean_label(purpose)
+
+
+def _observation_items_count(source, outline):
+    """Extract a bounded integer result size without exposing raw data strings."""
+    if isinstance(source, dict) and isinstance(source.get("data"), dict):
+        data = source["data"]
+        for key in ("aligned_count", "valid_count", "point_count"):
+            value = data.get(key)
+            if type(value) is int and 1 <= value <= 10000000:
+                return value
+    if isinstance(outline, dict) and isinstance(outline.get("returned_items"), dict):
+        counts = [v for v in outline["returned_items"].values() if type(v) is int and 1 <= v <= 10000000]
+        if counts:
+            return max(counts)
+    return None
 
 
 def _gateway_view(source, arguments, call_id, preview):
@@ -1242,7 +1270,7 @@ class NativeWork:
         if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
             preview = None
         outline, address = self.selections.pop((call_id, name), (None, None))
-        status, fields, region = ("error" if failed else "ok"), {}, None
+        status, fields, region, source = ("error" if failed else "ok"), {}, None, None
         if name in self.gateway_names and not failed:
             access = self.access()
             if not access:
@@ -1311,7 +1339,11 @@ class NativeWork:
                                      outline=outline, member=member, region=region)
         if (admitted and name in self.gateway_names and outline and not outline.get("reused_from")
                 and not result.get("details", {}).get("reused_from")):
-            self.updates.observed(call_id, status, self.work.snapshot)
+            self.updates.observed(
+                call_id, status, self.work.snapshot,
+                label=_tool_progress_label(self.config, name),
+                items=_observation_items_count(source, outline),
+            )
         self.calls.pop(call_id, None)
 
     @staticmethod
@@ -1354,6 +1386,8 @@ class NativeWork:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
             self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
                              build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
+            if self.session_work and not self.updates.received and not alignment:
+                self.updates.reused_session(self.through)
             self.claim = None
             self.terminal = None
         elif alignment:

@@ -36,6 +36,28 @@ def _intent(value, source):
             and len(set(terms)) == len(terms))
 
 
+def _label(value):
+    return (isinstance(value, str) and 1 <= len(value) <= 64 and value.strip() == value
+            and value.isprintable() and not re.search(r'[<>{}@"“”「」\x60\r\n]|://', value)
+            and any(c.isalnum() for c in value))
+
+
+def clean_label(raw):
+    """Extract a bounded, safe single-clause label from host-published tool metadata."""
+    if not isinstance(raw, str):
+        return None
+    text = re.split(r'[。;\；\r\n]|\.\s', raw.strip(), maxsplit=1)[0].strip().rstrip(".。，,;；:：")
+    if len(text) > 36:
+        clause = re.split(r'[，,]', text, maxsplit=1)[0].strip()
+        if len(clause) >= 6:
+            text = clause
+    text = re.sub(r'[<>{}@"“”「」\x60]', "", text)
+    text = re.sub(r'\s+', " ", text).strip()
+    if len(text) > 48:
+        text = text[:48].rstrip(".。，,;；:： ")
+    return text if _label(text) else None
+
+
 def checked_update(value, *, task, attempt, revision, instruction_id, source):
     """Check the wire contract again at the isolated host and at the worker."""
     if not isinstance(value, dict) or not _FIELDS <= value.keys():
@@ -52,10 +74,21 @@ def checked_update(value, *, task, attempt, revision, instruction_id, source):
         if not _intent(extra, source):
             return None
     elif kind == "progress":
-        if set(extra) != {"count"} or type(extra["count"]) is not int or not 1 <= extra["count"] <= 1000000:
+        if extra == {"reused": True}:
+            pass
+        else:
+            if not {"count"} <= extra.keys() or extra.keys() - {"count", "label", "items"}:
+                return None
+            if type(extra["count"]) is not int or not 1 <= extra["count"] <= 1000000:
+                return None
+            if "label" in extra and not _label(extra["label"]):
+                return None
+            if "items" in extra and (type(extra["items"]) is not int or not 1 <= extra["items"] <= 10000000):
+                return None
+    elif kind == "limit":
+        if extra and (set(extra) != {"label"} or not _label(extra["label"])):
             return None
-    elif kind not in ("applied", "limit") or extra or kind == "applied" and (
-            instruction_id == task or value["revision"] <= 1):
+    elif kind != "applied" or extra or instruction_id == task or value["revision"] <= 1:
         return None
     if value["id"] != _id({k: v for k, v in value.items() if k != "id"}):
         return None
@@ -72,6 +105,7 @@ class ReaderUpdates:
         self.pending = []
         self.seen = set()
         self.received = set()
+        self.last_label: str | None = None
 
     def _add(self, kind, through, **detail):
         self.sequence += 1
@@ -97,16 +131,32 @@ class ReaderUpdates:
         self.received.clear()
         self._add("applied", snapshot["seq"])
 
-    def observed(self, call_id, status, snapshot):
+    def observed(self, call_id, status, snapshot, *, label=None, items=None):
         # Count admitted source replies, not files, facts, intermediate model
         # messages, reused results, or a forecast of how many operations remain.
-        if status == "gap" and "limit" not in self.seen:
-            self.seen.add("limit")
-            self._add("limit", snapshot()["seq"])
+        safe_label = clean_label(label) if isinstance(label, str) else None
+        safe_items = items if type(items) is int and 1 <= items <= 10000000 else None
+        if status == "gap":
+            limit_key = ("limit", safe_label) if safe_label else "limit"
+            if limit_key not in self.seen:
+                self.seen.add(limit_key)
+                self._add("limit", snapshot()["seq"], **({"label": safe_label} if safe_label else {}))
         if status == "ok" and call_id not in self.received:
             self.received.add(call_id)
-            if self.sequence == 0 or len(self.received) % 8 == 0:
-                self._add("progress", snapshot()["seq"], count=len(self.received))
+            stage_changed = bool(safe_label and self.last_label is not None and safe_label != self.last_label)
+            if self.sequence == 0 or stage_changed or len(self.received) % 8 == 0:
+                if safe_label:
+                    self.last_label = safe_label
+                self._add(
+                    "progress", snapshot()["seq"], count=len(self.received),
+                    **({"label": safe_label} if safe_label else {}),
+                    **({"items": safe_items} if safe_items else {}),
+                )
+
+    def reused_session(self, through):
+        if self.sequence == 0 and not self.received and "reused" not in self.seen:
+            self.seen.add("reused")
+            self._add("progress", max(1, int(through)), reused=True)
 
     def drain(self):
         events, self.pending = self.pending, []
@@ -156,15 +206,29 @@ class ReaderProjection:
             text = ("已按你的补充更新任务。我会重新核对受影响的部分。" if zh else
                     "I’ve applied your update. I’ll recheck the affected work.")
         elif kind == "limit":
-            key = kind
-            text = ("一次读取没有取得可用结果。我会检查这会影响哪些结论。" if zh else
-                    "One read yielded no usable result. I’ll check which conclusions this affects.")
+            label = item.get("label")
+            key = (kind, label) if label else kind
+            if label:
+                text = (f"「{label}」未取得可用结果，正在核对影响范围。" if zh else
+                        f"“{label}” yielded no usable result; checking its impact.")
+            else:
+                text = ("一次读取没有取得可用结果。我会检查这会影响哪些结论。" if zh else
+                        "One read yielded no usable result. I’ll check which conclusions this affects.")
+        elif item.get("reused") is True:
+            key = (kind, "reused")
+            text = ("已复用本会话稍早核验的读取结果，无需重复拉取源端。" if zh else
+                    "Reused verified results from earlier in this session without re-fetching from the source.")
         else:
             if item["count"] <= self.count:
                 return None
             self.count = item["count"]
-            key = (kind, self.count)
-            if self.count == 1:
+            label, items = item.get("label"), item.get("items")
+            key = (kind, self.count, label, items)
+            if label:
+                suffix = (f"（返回 {items} 项）" if zh else f" ({items} items)") if items else ""
+                text = (f"已完成第 {self.count} 项读取：{label}{suffix}。" if zh else
+                        f"Completed read {self.count}: {label}{suffix}.")
+            elif self.count == 1:
                 text = ("已收到首份读取结果。我会核对它能支持哪些结论。" if zh else
                         "I’ve received the first read result. I’ll check which conclusions it supports.")
             else:

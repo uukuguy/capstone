@@ -28,6 +28,12 @@
   gap: 9px;
   min-width: 0;
 }
+.reader-update-time {
+  flex-shrink: 0;
+  color: var(--enterprise-muted, #536e67);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .reader-update-label, .reader-progress-sync {
   flex-shrink: 0;
   color: var(--enterprise-accent, #166d61);

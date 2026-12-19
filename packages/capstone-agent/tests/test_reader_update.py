@@ -204,3 +204,40 @@ def test_history_keeps_only_bound_public_updates_before_applying_the_cursor(requ
     raw = service.read_history(thread_id)["events"]
     assert sum(row["event_type"] == "runtime_event" and "native_type" in row["payload"] for row in raw) == 6
     assert all(row["visibility"] == "public" for row in raw)
+
+
+def test_stage_labeled_progress_limits_and_session_reuse_projection():
+    from capstone_agent.reader_update import checked_update, clean_label
+
+    assert clean_label("准备国调原始量测任务。附带详细说明") == "准备国调原始量测任务"
+    assert clean_label("https://example.org/evil") is None
+
+    notes = ReaderUpdates("task", "attempt", QUERY, 1)
+    view = ReaderProjection("thread", "attempt", "task", QUERY)
+    notes.observed("c1", "ok", lambda: {"seq": 2}, label="国调电网运行业务地图入口。详细说明")
+    notes.observed("c2", "ok", lambda: {"seq": 3}, label="准备国调原始量测任务", items=1440)
+    # Repeated call to the same stage does not spam a duplicate update before count % 8 == 0.
+    notes.observed("c3", "ok", lambda: {"seq": 4}, label="准备国调原始量测任务", items=1440)
+    notes.observed("c4", "gap", lambda: {"seq": 5}, label="准备国调原始量测任务")
+    notes.observed("c5", "ok", lambda: {"seq": 6}, label="纯本地只读多序列对齐派生计算（零总线请求）", items=1440)
+    emitted = [e["reader_update"] for e in notes.drain()]
+    assert len(emitted) == 4
+    p1 = view.project(emitted[0])
+    p2 = view.project(emitted[1])
+    lim = view.project(emitted[2])
+    p3 = view.project(emitted[3])
+    assert p1 and p1["text"] == "已完成第 1 项读取：国调电网运行业务地图入口。"
+    assert p2 and p2["text"] == "已完成第 2 项读取：准备国调原始量测任务（返回 1440 项）。"
+    assert lim and lim["kind"] == "limit" and lim["text"] == "「准备国调原始量测任务」未取得可用结果，正在核对影响范围。"
+    assert p3 and p3["text"] == "已完成第 4 项读取：纯本地只读多序列对齐派生计算（零总线请求）（返回 1440 项）。"
+    # Wire check rejects unsafe injected labels or forged fields.
+    assert checked_update({**emitted[0], "label": "<script>"}, task="task", attempt="attempt",
+                          revision=1, instruction_id="task", source=QUERY) is None
+
+    reused_notes = ReaderUpdates("task2", "attempt2", QUERY, 1)
+    reused_view = ReaderProjection("thread", "attempt2", "task2", QUERY)
+    reused_notes.reused_session(1)
+    reused_event, = [e["reader_update"] for e in reused_notes.drain()]
+    projected = reused_view.project(reused_event)
+    assert projected and projected["kind"] == "progress"
+    assert projected["text"] == "已复用本会话稍早核验的读取结果，无需重复拉取源端。"

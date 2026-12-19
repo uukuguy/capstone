@@ -8,6 +8,7 @@ export type ReaderUpdate = {
   revision: number
   sequence: number
   eventSeq: number
+  occurredAt: string
   kind: 'intent' | 'progress' | 'applied' | 'limit'
   text: string
 }
@@ -33,7 +34,7 @@ export function readerUpdate(event: EventEnvelope): ReaderUpdate | undefined {
       Object.keys(value).some(key => !fields.has(key) && !(kind === 'applied' && key === 'instruction_id'))) return
   if (kind === 'applied' && (revision < 2 || typeof value.instruction_id !== 'string' ||
       !value.instruction_id || value.instruction_id.length > 256)) return
-  return {id, kind, text: text.trim(), revision, sequence, eventSeq: event.eventSeq}
+  return {id, kind, text: text.trim(), revision, sequence, eventSeq: event.eventSeq, occurredAt: event.occurredAt}
 }
 
 export function readerUpdates(events: readonly EventEnvelope[], thread: string, attempt: string): ReaderUpdate[] {
@@ -49,10 +50,6 @@ export function readerUpdates(events: readonly EventEnvelope[], thread: string, 
     seen.add(note.id)
     revision = note.revision
     sequence = note.sequence
-    if (note.kind === 'progress') {
-      const prior = rows.findIndex(row => row.revision === revision && row.kind === 'progress')
-      if (prior >= 0) rows.splice(prior, 1)
-    }
     if (!rows.some(row => row.revision === revision && row.kind === note.kind && row.text === note.text)) {
       rows.push(note)
     }

@@ -30,7 +30,7 @@ it('accepts only same-thread, current, ordered public paragraphs and ends at the
   expect(readerUpdates(events,'other','run1')).toEqual([])
 })
 
-it('keeps the two latest updates and current limit in the answer without moving keyboard focus',async()=>{
+it('keeps all current-scope updates visible with timestamps without moving keyboard focus',async()=>{
   const initial=[start,note(2,'已检查第一项。'),note(3,'本次缺少部分资料。','limit'),note(4,'收到八份。','progress')]
   const {container,rerender}=render(<CapstoneAssistantThread {...props} isRunning events={initial}/>)
   const live=()=>container.querySelector('.reader-progress-live')?.textContent
@@ -40,10 +40,12 @@ it('keeps the two latest updates and current limit in the answer without moving 
   const latest=[...initial,note(5,'已收到十六份。','progress'),note(6,'接下来核对单位。')]
   rerender(<CapstoneAssistantThread {...props} isRunning events={latest}/>)
   const section=screen.getByLabelText('关键进展')
-  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(3)
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(5)
+  expect(section.querySelectorAll(':scope > .reader-update time.reader-update-time')).toHaveLength(5)
+  expect(section.querySelector(':scope > .reader-update time.reader-update-time')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
   expect(section.querySelector(':scope > [data-kind=limit]')?.textContent).toContain('本次缺少')
-  expect(section.textContent).not.toContain('收到八份。')
-  expect(section.querySelector('summary')?.textContent).toContain('较早进展')
+  expect(section.textContent).toContain('收到八份。')
+  expect(section.textContent).toContain('已收到十六份。')
   expect(document.activeElement).toBe(input)
   expect(container.querySelector('.capstone-chat-placeholder')).toBeNull()
   await waitFor(()=>expect(live()).toBe('已收到十六份。 接下来核对单位。'))
@@ -75,7 +77,7 @@ it('leaves the trace available on demand and does not preview diagnostics under 
   expect(screen.queryByLabelText('执行过程预览')).toBeNull()
 })
 
-it('folds the transcript on success and copies only the answer',async()=>{
+it('keeps current progress visible after completion and copies only the answer',async()=>{
   const events=[start,note(2,'检查范围。'),finished,note(11,'过期更新。')]
   const copy=vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copy}})
@@ -84,11 +86,11 @@ it('folds the transcript on success and copies only the answer',async()=>{
   expect(messages[0].content).toEqual([{type:'text',text:'正式答复。'}])
   render(<CapstoneAssistantThread {...props} isRunning={false} events={events}/>)
   const section=screen.getByLabelText('关键进展')
-  const history=section.querySelector('details')!
-  expect(history.open).toBe(false)
+  expect(section.querySelector('details')).toBeNull()
+  expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(1)
+  expect(section.textContent).toContain('检查范围。')
+  expect(section.querySelector('time.reader-update-time')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
   expect(section.textContent).not.toContain('过期更新')
-  fireEvent.click(history.querySelector('summary')!)
-  expect(history.open).toBe(true)
   fireEvent.click(screen.getByRole('button',{name:'复制回答'}))
   await waitFor(()=>expect(copy).toHaveBeenCalledWith('正式答复。'))
 })
