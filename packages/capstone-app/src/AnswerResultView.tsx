@@ -203,18 +203,12 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
         </ul>
       </section>
     )}
-    {view.limits.length > 0 && (
-      <aside className={`answer-view-limits${folded ? ' is-compact' : ''}`} aria-label={isZh ? '边界与限制' : 'Limits'}>
-        {folded ? (
-          <p className="answer-view-limit-line">{view.limits[0]}</p>
-        ) : (
-          <>
-            <h4 className="answer-view-heading is-limit">{isZh ? '边界与限制' : 'Limits'}</h4>
-            <ul className="answer-view-list">
-              {view.limits.map((item, index) => <li key={index}>{item}</li>)}
-            </ul>
-          </>
-        )}
+    {!folded && view.limits.length > 0 && (
+      <aside className="answer-view-limits" aria-label={isZh ? '边界与限制' : 'Limits'}>
+        <h4 className="answer-view-heading is-limit">{isZh ? '边界与限制' : 'Limits'}</h4>
+        <ul className="answer-view-list">
+          {view.limits.map((item, index) => <li key={index}>{item}</li>)}
+        </ul>
       </aside>
     )}
     {!folded && view.basis.length > 0 && (

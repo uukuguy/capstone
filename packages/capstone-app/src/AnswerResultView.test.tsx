@@ -60,12 +60,13 @@ it('renders completed structured answer folded by default with primary metrics a
   expect(screen.getByText(sampleView.verdict)).toBeTruthy()
   expect(screen.getByText('64.7909%')).toBeTruthy()
   expect(screen.getByText('44520.38')).toBeTruthy()
-  // Secondary metric, table, items, findings & basis stay hidden while folded.
+  // Secondary metric, table, items, findings, limits & basis stay hidden while folded.
   expect(screen.queryByText('全天均值')).toBeNull()
   expect(screen.queryByText('分项对比')).toBeNull()
+  expect(screen.queryByText(/源接口未显式返回单位字段/)).toBeNull()
   expect(screen.queryByText('口径与依据')).toBeNull()
 
-  // Expanding reveals secondary metrics, composable table/items, findings, basis, and text toggle.
+  // Expanding reveals secondary metrics, composable table/items, findings, limits, basis, and text toggle.
   fireEvent.click(expandBtn)
   expect(answerCard.dataset.answerState).toBe('expanded')
   expect(screen.getByRole('button', {name: '折叠回答'}).textContent).toBe('折叠完整回答')
@@ -73,6 +74,7 @@ it('renders completed structured answer folded by default with primary metrics a
   expect(screen.getByText('分项对比')).toBeTruthy()
   expect(screen.getByText('工程说明')).toBeTruthy()
   expect(screen.getByText('补充发现')).toBeTruthy()
+  expect(screen.getByText(/源接口未显式返回单位字段/)).toBeTruthy()
   expect(screen.getByText('口径与依据')).toBeTruthy()
   expect(screen.getByText('安徽电网（0101340000）')).toBeTruthy()
 

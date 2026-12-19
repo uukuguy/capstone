@@ -365,13 +365,6 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
         if len("\n".join(lines + [candidate])) <= max_chars:
             lines.append(candidate)
 
-    limits = view.get("limits") or []
-    if limits:
-        prefix = "说明：" if zh else "Note: "
-        candidate = f"- {prefix}{limits[0]}"
-        if len("\n".join(lines + [candidate])) <= max_chars:
-            lines.append(candidate)
-
     rendered = "\n".join(lines)
     if len(rendered) > max_chars:
         rendered = rendered[: max_chars - 1].rstrip() + "…"
