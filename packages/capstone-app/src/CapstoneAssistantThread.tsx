@@ -2207,8 +2207,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     }}>
       <div className="capstone-assistant-runtime-label">{runtimeMode === 'capstone'&&<span role="img" aria-label={connectionState==='live'?'会话实时连接已连接':'会话实时连接未连接'} title={connectionState==='live'?'会话实时连接已连接':'会话实时连接未连接'} className={`assistant-live-dot${connectionState==='live'?' is-live':''}`}/>}{runtimeMode === 'pi_reference' ? 'Pi' : 'CAPSTONE'}{runtimeMode === 'capstone' && <span>· HARNESS</span>}<small>{runtimeStatus??'实时响应'}</small></div>
       <ThreadPrimitive.Root className="capstone-chat-runtime">
-        {(hasOlderHistory || !historyAtLatest || historyError) && <div className="capstone-chat-history-controls" aria-label="消息历史">
-          {hasOlderHistory && <button type="button" disabled={historyLoading} onClick={() => void olderMessages()}>{historyLoading ? '正在加载…' : '查看之前的对话'}</button>}
+        {(!historyAtLatest || historyError) && <div className="capstone-chat-history-controls" aria-label="消息历史">
           {!historyAtLatest && <button type="button" onClick={returnToLatest}>返回最新对话</button>}
           {historyError && <span role="alert">{historyError}</span>}
         </div>}

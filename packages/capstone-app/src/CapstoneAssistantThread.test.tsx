@@ -1484,14 +1484,17 @@ describe('CapstoneAssistantThread', () => {
     // accessibility queries; it does not define a browser response-time limit.
   }, 10_000)
 
-  it('loads older history into the same conversation without hiding newer messages', async () => {
+  it('loads older history into the same conversation without showing a manual load button', async () => {
     const older = [event('attempt_completed', 1, { answer: '更早回答。' }, 'older')]
     const newer = [event('attempt_completed', 2, { answer: '最新回答。' }, 'newer')]
     const onLoadOlder = vi.fn().mockResolvedValue(undefined)
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={newer} hasOlderHistory />)
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    expect(screen.queryByRole('button', { name: '查看之前的对话' })).toBeNull()
+    const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+    viewport.scrollTop = 0
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     rerender(<CapstoneAssistantThread {...props} events={[...older, ...newer]} hasOlderHistory={false} />)
 
@@ -1604,7 +1607,7 @@ describe('CapstoneAssistantThread', () => {
     const onLoadOlder = vi.fn(() => new Promise<void>((resolve) => { finishLoad = resolve }))
     const newer = [event('attempt_completed', 2, { answer: '最新回答。'.repeat(20) }, 'newer')]
     const older = [event('attempt_completed', 1, { answer: '更早回答。' }, 'older')]
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={newer} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1612,21 +1615,21 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/最新回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[...older, ...newer]} hasOlderHistory={false} />)
     await waitFor(() => expect(screen.getByText('更早回答。')).toBeTruthy())
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('keeps the older-load anchor when live messages arrive before the older page', async () => {
@@ -1635,7 +1638,7 @@ describe('CapstoneAssistantThread', () => {
     const currentAnswer = event('attempt_completed', 2, { answer: '当前回答。'.repeat(20) }, 'current')
     const liveAnswer = event('attempt_completed', 3, { answer: '实时回答。' }, 'live')
     const olderAnswer = event('attempt_completed', 1, { answer: '更早回答。' }, 'older')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[currentAnswer]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1643,22 +1646,22 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/当前回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     rerender(<CapstoneAssistantThread {...props} events={[currentAnswer, liveAnswer]} hasOlderHistory />)
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[olderAnswer, currentAnswer, liveAnswer]} hasOlderHistory={false} />)
     await waitFor(() => expect(screen.getByText('更早回答。')).toBeTruthy())
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('restores the older-load anchor when the message count does not change', async () => {
@@ -1666,7 +1669,7 @@ describe('CapstoneAssistantThread', () => {
     const onLoadOlder = vi.fn(() => new Promise<void>((resolve) => { finishLoad = resolve }))
     const terminal = event('attempt_completed', 2, { answer: '完整回答。'.repeat(20) }, 'same')
     const olderDelta = event('assistant_text_delta', 1, { text: '较早片段。' }, 'same')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[terminal]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1674,21 +1677,21 @@ describe('CapstoneAssistantThread', () => {
     Object.defineProperty(viewport, 'clientHeight', { configurable: true, value: 400 })
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const current = screen.getByText(/完整回答。/).closest('[data-message-id]') as HTMLElement
-    let currentBaseTop = 420
+    let currentBaseTop = 220
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(currentBaseTop - viewport.scrollTop, 240))
-    viewport.scrollTop = 300
+    viewport.scrollTop = 100
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    currentBaseTop = 620
+    currentBaseTop = 420
     finishLoad?.()
     await onLoadOlder.mock.results[0].value
     rerender(<CapstoneAssistantThread {...props} events={[olderDelta, terminal]} hasOlderHistory={false} />)
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 
     expect(screen.getAllByLabelText('智能体回答')).toHaveLength(1)
-    expect(viewport.scrollTop).toBe(500)
+    expect(viewport.scrollTop).toBe(300)
   })
 
   it('keeps the middle of a long answer in place while loading older history', async () => {
@@ -1697,7 +1700,7 @@ describe('CapstoneAssistantThread', () => {
     const question = event('command_accepted', 2, { kind: 'send_auto', payload: { text: '阅读长回答' } }, 'long')
     const answer = event('attempt_completed', 3, { answer: '长回答。'.repeat(300) }, 'long')
     const olderAnswer = event('attempt_completed', 1, { answer: '更早回答。' }, 'older')
-    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder }
+    const props = { disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {}, onLoadOlder, prefetchOlderOnScroll: true }
     const { rerender } = render(<CapstoneAssistantThread {...props} events={[question, answer]} hasOlderHistory />)
     const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 500, width: 500, x: 0, y: top, toJSON: () => ({}) })
@@ -1712,7 +1715,7 @@ describe('CapstoneAssistantThread', () => {
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(answerBaseTop - viewport.scrollTop, 1800))
     viewport.scrollTop = 0
 
-    fireEvent.click(screen.getByRole('button', { name: '查看之前的对话' }))
+    fireEvent.wheel(viewport, { deltaY: -80 })
     await waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1))
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     answerBaseTop = -300
