@@ -1467,7 +1467,9 @@ describe('CapstoneAssistantThread', () => {
   it('keeps loaded history continuous while folding answers and retaining individual overrides', () => {
     const events = Array.from({ length: 60 }, (_, index) => event('attempt_completed', index + 1, { answer: `历史 ${index}。` + '完整条件。'.repeat(100) }, `history_${index}`))
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.getByText(/历史 0。/)).toBeTruthy()
+    // By default, historical answers (0..58) start folded while the latest answer (59) remains expanded.
+    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(59)
+    expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(1)
     expect(screen.getByText(/历史 59。/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
     fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
@@ -1475,6 +1477,10 @@ describe('CapstoneAssistantThread', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '展开完整回答' }).at(-1)!)
     expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(59)
+    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
+    expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(60)
+    expect(screen.getByText(/历史 0。/)).toBeTruthy()
     // This state regression renders sixty long answers and performs repeated
     // accessibility queries; it does not define a browser response-time limit.
   }, 10_000)
@@ -1762,8 +1768,12 @@ describe('CapstoneAssistantThread', () => {
     const events = [event('command_accepted', 1, { kind: 'send_auto', text: '窗口边界的用户指令' }, 'first'), event('attempt_completed', 2, { answer: '边界回答。'.repeat(160) }, 'first'), ...Array.from({length:49}, (_, i) => event('attempt_completed', i + 3, { answer: `其他回答 ${i}` }, `other_${i}`))]
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     expect(screen.getByText('窗口边界的用户指令')).toBeTruthy()
+    // Historical long answer starts folded by default; expand then collapse while preserving focus.
+    const expandToggle = screen.getByRole('button', { name: '展开完整回答' })
+    expandToggle.focus()
+    fireEvent.click(expandToggle)
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('折叠回答')
     const toggle = screen.getByRole('button', { name: '折叠回答' })
-    toggle.focus()
     fireEvent.click(toggle)
     expect(screen.getByText('窗口边界的用户指令')).toBeTruthy()
     expect(document.activeElement?.getAttribute('aria-label')).toBe('展开完整回答')
@@ -2078,6 +2088,8 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 1, {answer:'本轮已生成草稿。', work}, 'attempt_1'),
       event('attempt_completed', 2, {answer:'普通问答。'}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
     const first = screen.getByText('本轮已生成草稿。').closest('.capstone-chat-message') as HTMLElement
     expect(within(first).getByText('补充签署件')).toBeTruthy()
     expect(screen.getAllByText('正式提交缺少授权')).toHaveLength(1)

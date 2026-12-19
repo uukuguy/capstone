@@ -1652,14 +1652,21 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     return [...rows,{id:`user-${submittingThinking.id}`,role:'user' as const,content:submittingThinking.text,metadata:{custom:{source:'optimistic-submit'}}},{id:submittingThinking.id,role:'assistant' as const,content:'',status:{type:'running' as const},metadata:{custom:{source:'optimistic-submit',initialThinking:{text:'',phase:'queued',handedOff:false,startedAt:submittingThinking.at} satisfies InitialThinking,stepStorageKey:submittingThinking.id}}}]
   }, [thinkingPreviews, projectedMessages, events, instructionModels, systemNotices, historyAtLatest,submittingThinking,inputCatalog?.stored_resources])
   const firstPublicEventSeq = useMemo(() => events.reduce((first, event) => event.visibility === 'public' ? Math.min(first, event.eventSeq) : first, Number.POSITIVE_INFINITY), [events])
-  const [foldState, setFoldState] = useSessionViewState<{ thread: string | undefined; ids: string[]; through?: number; expanded?: string[] }>('conversation.folds',{ thread: storageKey, ids: [] })
-  const collapsedAnswers = new Set(foldState.thread === storageKey ? foldState.ids : [])
-  if (foldState.thread === storageKey && foldState.through !== undefined) {
-    const expanded = new Set(foldState.expanded)
+  const [foldState, setFoldState] = useSessionViewState<{ thread: string | undefined; ids: string[]; through?: number; expanded?: string[]; mode?: 'default' | 'folded' | 'unfolded' }>('conversation.folds',{ thread: storageKey, ids: [] })
+  const completedAnswers = allMessages.filter((message) => message.role === 'assistant' && message.status?.type === 'complete' && !message.metadata?.custom?.systemNotice)
+  const isSameFoldThread = foldState.thread === storageKey
+  const foldMode = isSameFoldThread ? (foldState.mode ?? 'default') : 'default'
+  const collapsedAnswers = new Set(isSameFoldThread ? foldState.ids : [])
+  const expandedAnswers = new Set(isSameFoldThread ? foldState.expanded : [])
+  if (foldMode === 'default') {
+    for (const message of completedAnswers.slice(0, -1)) {
+      if (message.id && !expandedAnswers.has(message.id)) collapsedAnswers.add(message.id)
+    }
+  } else if (isSameFoldThread && foldState.through !== undefined) {
     for (const message of allMessages) {
       const sequence = message.metadata?.custom?.completionSequence
       if (message.id && message.status?.type === 'complete' && typeof sequence === 'number' &&
-          sequence <= foldState.through && !expanded.has(message.id)) collapsedAnswers.add(message.id)
+          sequence <= foldState.through && !expandedAnswers.has(message.id)) collapsedAnswers.add(message.id)
     }
   }
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -1919,10 +1926,10 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
       if (collapsedAnswers.has(id)) { ids.delete(id); expanded.add(id) }
       else { ids.add(id); expanded.delete(id) }
       return { thread: storageKey, ids:[...ids], expanded:[...expanded],
-        through: state.thread === storageKey ? state.through : undefined }
+        through: state.thread === storageKey ? state.through : undefined,
+        mode: state.thread === storageKey ? (state.mode ?? 'default') : 'default' }
     })
   }
-  const completedAnswers = allMessages.filter((message) => message.role === 'assistant' && message.status?.type === 'complete' && !message.metadata?.custom?.systemNotice)
   function organizeHistory(fold: boolean) {
     if (completedAnswers.some((message) => message.id && collapsedAnswers.has(message.id) !== fold)) {
       captureHistoryAnchor()
@@ -1930,7 +1937,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     }
     const ids = fold ? completedAnswers.flatMap((message) => message.id ? [message.id] : []) : []
     const through = fold ? events.reduce((seq, event) => Math.max(seq, event.eventSeq), 0) : undefined
-    setFoldState({ thread: storageKey, ids, through })
+    setFoldState({ thread: storageKey, ids, through, mode: fold ? 'folded' : 'unfolded' })
   }
   const messages = allMessages
   const [locatingInstruction, setLocatingInstruction] = useState(false)
