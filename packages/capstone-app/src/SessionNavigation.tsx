@@ -203,10 +203,9 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
         </div>
         {onOpenQuickPalette && <button type="button" className="nav-palette-trigger" aria-label="快捷面板" title="打开工作空间快捷面板 (⌘K)" onClick={onOpenQuickPalette}>⌘K</button>}
       </div>
-      {!archiveView && <div className="nav-filter-pills" role="group" aria-label="筛选会话状态">
+      {!archiveView && Boolean(activeThreadIds?.size) && <div className="nav-filter-pills" role="group" aria-label="筛选会话状态">
         <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='all'} onClick={()=>setNavFilter('all')}>全部</button>
-        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='pinned'} onClick={()=>setNavFilter('pinned')}>专题</button>
-        {Boolean(activeThreadIds?.size) && <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='active'} onClick={()=>setNavFilter('active')}>运行中 ({activeThreadIds!.size})</button>}
+        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='active'} onClick={()=>setNavFilter('active')}>运行中 ({activeThreadIds!.size})</button>
       </div>}
     </div>
     <div className="session-navigation-scroll" ref={list}>
@@ -220,9 +219,9 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
                   <span className="rail-zone-bar" aria-hidden="true"/>
                   <span>长期专题</span>
                   <span className="rail-zone-count">{topicItems.length}</span>
+                  <span className="rail-zone-chevron" aria-hidden="true">{topicsCollapsed?'▸':'▾'}</span>
                 </button>
               </h2>
-              <span className="rail-zone-chevron" aria-hidden="true">{topicsCollapsed?'▸':'▾'}</span>
             </div>
             {!topicsCollapsed && (topicItems.length ? rows(topicItems,{topic:true}) : <p className="rail-zone-empty">悬停会话点 ★ 可升为长期专题</p>)}
           </section>
@@ -233,9 +232,9 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
                   <span className="rail-zone-bar" aria-hidden="true"/>
                   <span>临时会话</span>
                   <span className="rail-zone-count">{ephemeralItems.length}</span>
+                  <span className="rail-zone-chevron" aria-hidden="true">{ephemeralCollapsed?'▸':'▾'}</span>
                 </button>
               </h2>
-              <span className="rail-zone-chevron" aria-hidden="true">{ephemeralCollapsed?'▸':'▾'}</span>
             </div>
             {!ephemeralCollapsed && (ephemeralItems.length ? bucketDefs.map(({key,label})=>{
               const bucketRows=groupedEphemeral[key]

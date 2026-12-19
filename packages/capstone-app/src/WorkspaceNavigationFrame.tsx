@@ -18,7 +18,7 @@ import {sessionManagement} from './sessionManagement'
 import {WorkspaceNavigationContext} from './workspaceNavigationContext'
 import './workspaceNavigation.css'
 import './enterpriseWorkspace.css'
-import {WorkspaceGatewayStatus} from './WorkspaceConnectionStatus'
+import {WorkspaceGatewaySync} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
 import WorkspaceSwitcher from './WorkspaceSwitcher'
@@ -61,8 +61,8 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     try{localStorage.setItem(`${layoutStorage}.copilot-width`,String(next))}catch{/* Keep live width. */}
   },[layoutStorage])
   const resetCopilotWidth=useCallback(()=>resizeCopilot(420),[resizeCopilot])
-  const [gateway,setGateway]=useState<{threadId:string;value:GatewayConnectionStatus|undefined}>()
-  const connectionChanged=useCallback((value:GatewayConnectionStatus|undefined)=>setGateway({threadId:currentId,value}),[currentId])
+  const [gateway,setGateway]=useState<{threadId:string;value:GatewayConnectionStatus|undefined;locked:boolean}>()
+  const connectionChanged=useCallback((value:GatewayConnectionStatus|undefined,locked=false)=>setGateway({threadId:currentId,value,locked}),[currentId])
   const dragging=useRef(false),shell=useRef<HTMLDivElement>(null)
   const [transport,setTransport]=useState<HttpThreadTransport>()
   const [reviewOpen,setReviewOpen]=useState(false)
@@ -310,6 +310,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
             knowledgeSlot={transport?<GatewayKnowledgeSection
               transport={transport}
               dossierOpen={Boolean(dossierEntry)}
+              threadLocked={Boolean(gateway?.threadId===currentId&&gateway.locked)}
               filterConnectionId={filterConnectionId}
               onOpenDossier={entry=>setDossierEntry(entry)}
               onFilterConnection={setFilterConnectionId}
@@ -319,7 +320,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
         </nav>
         <footer className="workspace-navfoot">
           {auth.mode==='account'&&auth.authenticated&&auth.user&&<AccountMenu apiOrigin={origin} user={auth.user} onLoggedOut={handleLoggedOut}/>}
-          <div className="workspace-navigation-gateway">{transport&&<WorkspaceGatewayStatus transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}</div>
+          {transport&&<WorkspaceGatewaySync transport={transport} threadId={currentId==='new'?undefined:currentId} onConnection={connectionChanged}/>}
           <div className="workspace-navfoot-meta"><CompanionLaneSwitcher workspace={workspace} threadId={currentId==='new'?undefined:currentId}/><FamilySystemLinks/><WorkspaceBuildStatus/></div>
         </footer>
       </aside>

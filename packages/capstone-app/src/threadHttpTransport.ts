@@ -313,35 +313,35 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   workspaceGatewayMapPage(connectionId:string, instanceId:string, after:number, signal:AbortSignal) {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId, after:String(after)})
-    return this.request(`/api/v1/gateway-knowledge/map?${query}`,{signal},4*1024*1024,'event_page_bytes')
+    return this.request(`/api/v1/gateway-knowledge/map?${query}`,{signal},4*1024*1024,'event_page_bytes',false)
   }
   gatewayKnowledgeSummary(connectionId:string, instanceId:string, signal?:AbortSignal):Promise<GatewayKnowledgeSummary> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
-    return this.request(`/api/v1/gateway-knowledge/summary?${query}`,{signal}) as Promise<GatewayKnowledgeSummary>
+    return this.request(`/api/v1/gateway-knowledge/summary?${query}`,{signal},undefined,undefined,false) as Promise<GatewayKnowledgeSummary>
   }
   gatewayKnowledgeDossier(connectionId:string, instanceId:string, catalogRevision?:string, signal?:AbortSignal):Promise<GatewayInstanceDossierResponse> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
     if (catalogRevision) query.set('catalog_revision', catalogRevision)
-    return this.request(`/api/v1/gateway-knowledge/dossier?${query}`,{signal}) as Promise<GatewayInstanceDossierResponse>
+    return this.request(`/api/v1/gateway-knowledge/dossier?${query}`,{signal},undefined,undefined,false) as Promise<GatewayInstanceDossierResponse>
   }
   patchGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string, patch:{pinned?:boolean;user_note?:string|null;status?:'active'|'needs_revalidation'}):Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
     return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{
       method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch),
-    }) as Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}>
+    },undefined,undefined,false) as Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}>
   }
   deleteGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
-    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{method:'DELETE'}) as Promise<{deleted:string}>
+    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{method:'DELETE'},undefined,undefined,false) as Promise<{deleted:string}>
   }
   deleteWorkspaceAlignmentCard(cardId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
-    return this.request(`/api/v1/gateway-knowledge/alignment-cards/${encodeURIComponent(cardId)}?${query}`,{method:'DELETE'}) as Promise<{deleted:string}>
+    return this.request(`/api/v1/gateway-knowledge/alignment-cards/${encodeURIComponent(cardId)}?${query}`,{method:'DELETE'},undefined,undefined,false) as Promise<{deleted:string}>
   }
   exportRecipeSliceViewProposal(itemId:string, connectionId:string, instanceId:string, catalogRevision?:string):Promise<Record<string,unknown>> {
     const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
     if (catalogRevision) query.set('catalog_revision', catalogRevision)
-    return this.request(`/api/v1/gateway-knowledge/dossier/recipe/${encodeURIComponent(itemId)}/proposal?${query}`,{method:'POST'}) as Promise<Record<string,unknown>>
+    return this.request(`/api/v1/gateway-knowledge/dossier/recipe/${encodeURIComponent(itemId)}/proposal?${query}`,{method:'POST'},undefined,undefined,false) as Promise<Record<string,unknown>>
   }
   listAlignmentCards(thread:string, signal?:AbortSignal):Promise<{cards:AlignmentCard[]}>{
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards`,{signal}) as Promise<{cards:AlignmentCard[]}>

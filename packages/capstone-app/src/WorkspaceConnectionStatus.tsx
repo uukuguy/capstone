@@ -7,6 +7,24 @@ import type {GatewayConnectionStatus} from './threadInput'
 import {useEffect} from 'react'
 import './WorkspaceConnectionStatus.css'
 
+export function WorkspaceGatewaySync({transport,threadId,onConnection}:{transport:HttpThreadTransport;threadId?:string;onConnection?:(gateway:GatewayConnectionStatus|undefined,locked:boolean)=>void}){
+  const connection=useWorkspaceConnections(transport)
+  const scoped=useMemo(()=>!threadId?transport:{
+    workspaceConnectionsScope:{},
+    gatewayConnections:()=>transport.threadGatewayConnections(threadId),
+    selectGatewayConnection:(id:string)=>transport.selectThreadGatewayConnection(threadId,id),
+    refreshGatewayConnections:()=>transport.refreshThreadGatewayConnections(threadId),
+    probeGatewayConnection:transport.probeGatewayConnection.bind(transport),addGatewayConnection:transport.addGatewayConnection.bind(transport),
+  },[transport,threadId])
+  const instances=useGatewayConnections(scoped)
+  useEffect(()=>{
+    const selected=instances.data?.entries.find(entry=>entry.id===instances.data?.selected_id)
+    const identity=selected?.identity??instances.data?.bound_instance??(!threadId?connection.data?.data_gateway:undefined)
+    onConnection?.(selected?{...identity,instance_name:selected.label,endpoint:selected.url,available:selected.status==='connected'}:identity, Boolean(instances.data?.locked))
+  },[instances.data,connection.data,threadId,onConnection])
+  return null
+}
+
 export function WorkspaceGatewayStatus({transport,threadId,onConnection}:{transport:HttpThreadTransport;threadId?:string;onConnection?:(gateway:GatewayConnectionStatus|undefined)=>void}){
   const connection=useWorkspaceConnections(transport)
   const scoped=useMemo(()=>!threadId?transport:{

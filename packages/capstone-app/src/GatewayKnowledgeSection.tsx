@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Database, Filter, RefreshCw } from 'lucide-react'
+import { ChevronDown, Filter, Lock, RefreshCw } from 'lucide-react'
 import { useGatewayConnections } from './gatewayConnectionsStore'
 import type { GatewayConnectionEntry } from './gatewayConnectionTypes'
 import type { GatewayKnowledgeCounts, HttpThreadTransport } from './threadHttpTransport'
@@ -8,6 +8,7 @@ import './GatewayKnowledgeSection.css'
 export default function GatewayKnowledgeSection({
   transport,
   dossierOpen = false,
+  threadLocked = false,
   filterConnectionId = null,
   onOpenDossier,
   onFilterConnection,
@@ -15,6 +16,7 @@ export default function GatewayKnowledgeSection({
 }: {
   transport: HttpThreadTransport
   dossierOpen?: boolean
+  threadLocked?: boolean
   filterConnectionId?: string | null
   onOpenDossier: (entry: GatewayConnectionEntry) => void
   onFilterConnection?: (connectionId: string | null) => void
@@ -144,15 +146,18 @@ export default function GatewayKnowledgeSection({
               <span className="gks-card-left">
                 <span className={`gks-dot is-${activeEntry.status}`} aria-hidden="true" />
                 <span className="gks-card-name">{label}</span>
+                {threadLocked && (
+                  <span className="gks-card-lock" title="当前会话已锁定该网关">
+                    <Lock size={11} aria-hidden="true" />
+                  </span>
+                )}
               </span>
               <span className="gks-card-arrow">查看 →</span>
             </div>
             <div className="gks-card-stats">
-              {counts ? (
-                <span>{counts.objects} 对象 · {counts.metrics} 指标 · {counts.cards + counts.quirks} 口径/特征</span>
-              ) : (
-                <span><Database size={11} aria-hidden="true" /> 查看数据导图与实例认知</span>
-              )}
+              {counts
+                ? `${counts.objects} 对象 · ${counts.metrics} 指标 · ${counts.cards + counts.quirks} 口径`
+                : '查看数据导图与实例认知'}
             </div>
           </button>
 
