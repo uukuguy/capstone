@@ -1101,6 +1101,14 @@ def test_lightweight_gates_skip_redundant_full_setup_install_pi_and_doctor():
         assert f"steps.scope.outputs.gate != '{gate}'" in doctor
 
 
+def test_archived_source_badge_gate_requires_the_exporter_and_rejects_unrelated_files():
+    from tools.ci_scope import classify
+    paths = ['deploy/prepare_app_source.py', 'packages/capstone-app/src/dev/sourceInputs.json']
+    assert classify(paths) == 'intranet-deploy'
+    assert classify(paths[1:]) != 'intranet-deploy'
+    assert classify([*paths, 'packages/capstone-app/src/App.tsx']) != 'intranet-deploy'
+
+
 def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope():
     from tools.ci_scope import WORK_HARNESS_FILES, classify as gate, work_harness_deployment_document
 
