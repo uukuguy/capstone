@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Redo2, Sparkles, Trash2, Undo2, X } from 'lucide-react'
 import PptxPreview from './PptxPreview'
 import type { PptxOutline, PptxPatch, PptxSlideOutline } from './threadProducts'
+import { useUndoHistory } from './useUndoHistory'
 import './ProductInlineEditor.css'
 
 export type PptxInlineEditorProps = {
@@ -25,25 +26,31 @@ export default function PptxInlineEditor({
   onCancel,
   onAgentRevise,
 }: PptxInlineEditorProps) {
-  const [slides, setSlides] = useState<PptxSlideOutline[]>(() => structuredClone(outline.slides))
+  const history = useUndoHistory<PptxSlideOutline[]>(() => structuredClone(outline.slides))
   const [selectedPos, setSelectedPos] = useState(0)
   const [summary, setSummary] = useState('')
 
   useEffect(() => {
-    setSlides(structuredClone(outline.slides))
+    history.reset(structuredClone(outline.slides))
     setSelectedPos(0)
   }, [outline])
 
-  const activeSlide = slides[selectedPos] ?? slides[0]
+  const slides = history.value
+  const safeSelectedPos = Math.max(0, Math.min(selectedPos, Math.max(0, slides.length - 1)))
+  const activeSlide = slides[safeSelectedPos] ?? slides[0]
 
   const updateActiveSlide = (updater: (slide: PptxSlideOutline) => PptxSlideOutline) => {
-    setSlides(prev => prev.map((sl, idx) => (idx === selectedPos ? updater(sl) : sl)))
+    history.set(prev => prev.map((sl, idx) => (idx === safeSelectedPos ? updater(sl) : sl)))
+  }
+
+  const selectSlide = (pos: number) => {
+    setSelectedPos(pos)
   }
 
   const moveSlide = (pos: number, delta: -1 | 1) => {
     const target = pos + delta
     if (target < 0 || target >= slides.length) return
-    setSlides(prev => {
+    history.commit(prev => {
       const next = [...prev]
       const [moved] = next.splice(pos, 1)
       next.splice(target, 0, moved)
@@ -54,7 +61,7 @@ export default function PptxInlineEditor({
 
   const deleteSlide = (pos: number) => {
     if (slides.length <= 1) return
-    setSlides(prev => prev.filter((_, idx) => idx !== pos))
+    history.commit(prev => prev.filter((_, idx) => idx !== pos))
     setSelectedPos(prev => Math.max(0, Math.min(prev, slides.length - 2)))
   }
 
@@ -74,9 +81,39 @@ export default function PptxInlineEditor({
   }
 
   return (
-    <section className="wb-inline-editor" aria-label={`轻量编辑演示文稿：${fileName}`}>
+    <section
+      className="wb-inline-editor"
+      aria-label={`轻量编辑演示文稿：${fileName}`}
+      onKeyDown={event => {
+        if (event.target instanceof HTMLInputElement && event.target.classList.contains('wb-inline-summary-input')) {
+          return
+        }
+        history.handleKeyDown(event)
+      }}
+    >
       <div className="wb-inline-editor-bar">
         <div className="wb-inline-editor-tools">
+          <button
+            type="button"
+            className="wb-inline-tool-btn"
+            aria-label="撤销"
+            title="撤销 (⌘Z / Ctrl+Z)"
+            disabled={!history.canUndo}
+            onClick={history.undo}
+          >
+            <Undo2 size={13} aria-hidden="true" />撤销
+          </button>
+          <button
+            type="button"
+            className="wb-inline-tool-btn"
+            aria-label="重做"
+            title="重做 (⌘⇧Z / Ctrl+Y)"
+            disabled={!history.canRedo}
+            onClick={history.redo}
+          >
+            <Redo2 size={13} aria-hidden="true" />重做
+          </button>
+          <span className="wb-inline-divider" aria-hidden="true" />
           <span className="wb-badge">共 {slides.length} 页</span>
           <span className="wb-inline-foot-hint">原母版、配色、字体、图表与插图将无损保留</span>
         </div>
@@ -84,7 +121,7 @@ export default function PptxInlineEditor({
           <button
             type="button"
             className="wb-inline-tool-btn"
-            onClick={() => onAgentRevise(`第 ${selectedPos + 1} 页「${activeSlide.title || '无标题'}」`)}
+            onClick={() => onAgentRevise(`第 ${safeSelectedPos + 1} 页「${activeSlide.title || '无标题'}」`)}
           >
             <Sparkles size={12} />让智能体修订此页
           </button>
@@ -102,8 +139,8 @@ export default function PptxInlineEditor({
             {slides.map((sl, pos) => (
               <li
                 key={sl.index}
-                className={`wb-pptx-slide-item${pos === selectedPos ? ' is-selected' : ''}`}
-                onClick={() => setSelectedPos(pos)}
+                className={`wb-pptx-slide-item${pos === safeSelectedPos ? ' is-selected' : ''}`}
+                onClick={() => selectSlide(pos)}
               >
                 <span className="wb-pptx-slide-num">{pos + 1}</span>
                 <span className="wb-pptx-slide-title" title={sl.title || `第 ${pos + 1} 页`}>
@@ -147,7 +184,7 @@ export default function PptxInlineEditor({
           {activeSlide ? (
             <>
               <div className="wb-pptx-preserve-note">
-                正在编辑第 {selectedPos + 1} 页（原第 {activeSlide.index + 1} 页）。保存后将在原 PPTX 上按节点原位替换文字、表格与备注，生成新版本。
+                正在编辑第 {safeSelectedPos + 1} 页（原第 {activeSlide.index + 1} 页）。保存后将在原 PPTX 上按节点原位替换文字、表格与备注，生成新版本。
               </div>
 
               <div className="wb-pptx-field">

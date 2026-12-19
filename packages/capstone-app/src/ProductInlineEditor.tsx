@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Check, Code2, Columns2, Eye, Plus, Sparkles, Trash2, Wand2, X } from 'lucide-react'
+import { Check, Code2, Columns2, Eye, Plus, Redo2, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react'
 import type { EditableProductFormat } from './ProductPrintExport'
+import { isRedoShortcut, isUndoShortcut, useUndoHistory } from './useUndoHistory'
 import './ProductInlineEditor.css'
 
 export type ProductInlineEditorProps = {
@@ -107,24 +108,79 @@ export default function ProductInlineEditor({
   onCancel,
   onAgentRevise,
 }: ProductInlineEditorProps) {
-  const [text, setText] = useState(initialText)
+  const isTabular = format === 'csv' || format === 'tsv'
+  const textHistory = useUndoHistory<string>(initialText)
+  const csvHistory = useUndoHistory<string[][]>(() =>
+    isTabular ? parseCsvRows(initialText, format === 'tsv' ? '\t' : ',') : [],
+  )
+
+  const text = textHistory.value
+  const csvRows = csvHistory.value
+  const canUndo = isTabular ? csvHistory.canUndo : textHistory.canUndo
+  const canRedo = isTabular ? csvHistory.canRedo : textHistory.canRedo
+
   const [summary, setSummary] = useState('')
   const [mdMode, setMdMode] = useState<'edit' | 'split'>('split')
   const [htmlMode, setHtmlMode] = useState<'visual' | 'source'>('visual')
-  const [csvRows, setCsvRows] = useState<string[][]>(() =>
-    format === 'csv' || format === 'tsv' ? parseCsvRows(initialText, format === 'tsv' ? '\t' : ',') : [],
-  )
+  // Visual HTML iframe renders from this snapshot so typing in the iframe never reloads srcDoc.
+  const [visualHtmlSnapshot, setVisualHtmlSnapshot] = useState(initialText)
+  const [visualSyncPending, setVisualSyncPending] = useState(false)
   const [localError, setLocalError] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const htmlFrameRef = useRef<HTMLIFrameElement>(null)
+  const iframeCleanupRef = useRef<(() => void) | null>(null)
+  const textRef = useRef(text)
+  textRef.current = text
 
   useEffect(() => {
-    setText(initialText)
+    textHistory.reset(initialText)
+    setVisualHtmlSnapshot(initialText)
     setLocalError('')
-    if (format === 'csv' || format === 'tsv') {
-      setCsvRows(parseCsvRows(initialText, format === 'tsv' ? '\t' : ','))
+    if (isTabular) {
+      csvHistory.reset(parseCsvRows(initialText, format === 'tsv' ? '\t' : ','))
     }
   }, [initialText, format])
+
+  useEffect(() => () => {
+    iframeCleanupRef.current?.()
+    iframeCleanupRef.current = null
+  }, [])
+
+  // When undo/redo ran while in HTML visual mode, push the restored text back into the iframe snapshot.
+  useEffect(() => {
+    if (!visualSyncPending) return
+    setVisualSyncPending(false)
+    if (format === 'html' && htmlMode === 'visual') {
+      setVisualHtmlSnapshot(text)
+    }
+  }, [visualSyncPending, text, format, htmlMode])
+
+  const triggerUndo = () => {
+    if (isTabular) {
+      csvHistory.undo()
+      return
+    }
+    textHistory.undo()
+    if (format === 'html' && htmlMode === 'visual') {
+      setVisualSyncPending(true)
+    }
+  }
+
+  const triggerRedo = () => {
+    if (isTabular) {
+      csvHistory.redo()
+      return
+    }
+    textHistory.redo()
+    if (format === 'html' && htmlMode === 'visual') {
+      setVisualSyncPending(true)
+    }
+  }
+
+  const triggerUndoRef = useRef(triggerUndo)
+  const triggerRedoRef = useRef(triggerRedo)
+  triggerUndoRef.current = triggerUndo
+  triggerRedoRef.current = triggerRedo
 
   const jsonValidation = useMemo(() => {
     if (format !== 'json') return { ok: true, message: '' }
@@ -139,14 +195,14 @@ export default function ProductInlineEditor({
   const insertMarkdownSnippet = (prefix: string, suffix = '', placeholder = '') => {
     const el = textareaRef.current
     if (!el) {
-      setText(prev => `${prev}${prefix}${placeholder}${suffix}`)
+      textHistory.commit(prev => `${prev}${prefix}${placeholder}${suffix}`)
       return
     }
     const start = el.selectionStart ?? text.length
     const end = el.selectionEnd ?? text.length
     const selected = text.slice(start, end) || placeholder
     const next = `${text.slice(0, start)}${prefix}${selected}${suffix}${text.slice(end)}`
-    setText(next)
+    textHistory.commit(next)
     requestAnimationFrame(() => {
       el.focus()
       const cursor = start + prefix.length + selected.length
@@ -155,6 +211,8 @@ export default function ProductInlineEditor({
   }
 
   const handleHtmlIframeLoad = () => {
+    iframeCleanupRef.current?.()
+    iframeCleanupRef.current = null
     const doc = htmlFrameRef.current?.contentDocument
     if (!doc) return
     const selectors = 'h1, h2, h3, h4, p, li, th, td, figcaption, blockquote'
@@ -164,12 +222,34 @@ export default function ProductInlineEditor({
         el.setAttribute('data-ce-editable', '1')
       }
     })
+    const onInput = () => {
+      const cleaned = extractCleanHtmlFromIframe(htmlFrameRef.current, textRef.current)
+      textHistory.set(cleaned)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isUndoShortcut(event)) {
+        event.preventDefault()
+        triggerUndoRef.current()
+      } else if (isRedoShortcut(event)) {
+        event.preventDefault()
+        triggerRedoRef.current()
+      }
+    }
+    doc.addEventListener('input', onInput)
+    doc.addEventListener('keydown', onKeyDown)
+    iframeCleanupRef.current = () => {
+      doc.removeEventListener('input', onInput)
+      doc.removeEventListener('keydown', onKeyDown)
+    }
   }
 
   const switchHtmlMode = (nextMode: 'visual' | 'source') => {
     if (nextMode === htmlMode) return
     if (htmlMode === 'visual' && nextMode === 'source') {
-      setText(extractCleanHtmlFromIframe(htmlFrameRef.current, text))
+      const latest = extractCleanHtmlFromIframe(htmlFrameRef.current, text)
+      textHistory.commit(latest)
+    } else if (htmlMode === 'source' && nextMode === 'visual') {
+      setVisualHtmlSnapshot(text)
     }
     setHtmlMode(nextMode)
   }
@@ -177,7 +257,7 @@ export default function ProductInlineEditor({
   const handleFormatJson = () => {
     try {
       const parsed = JSON.parse(text)
-      setText(JSON.stringify(parsed, null, 2) + '\n')
+      textHistory.commit(JSON.stringify(parsed, null, 2) + '\n')
       setLocalError('')
     } catch {
       setLocalError('当前 JSON 存在语法错误，请修正后再格式化。')
@@ -193,18 +273,57 @@ export default function ProductInlineEditor({
     let outputText = text
     if (format === 'html' && htmlMode === 'visual') {
       outputText = extractCleanHtmlFromIframe(htmlFrameRef.current, text)
-    } else if (format === 'csv' || format === 'tsv') {
+    } else if (isTabular) {
       outputText = serializeCsvRows(csvRows, format === 'tsv' ? '\t' : ',')
     }
     void onSave(outputText, summary.trim() || `就地编辑 ${fileName}`)
   }
 
-  const visualHtmlDoc = useMemo(() => (format === 'html' ? buildEditableHtmlDoc(text) : ''), [format, text])
+  const visualHtmlDoc = useMemo(
+    () => (format === 'html' ? buildEditableHtmlDoc(visualHtmlSnapshot) : ''),
+    [format, visualHtmlSnapshot],
+  )
 
   return (
-    <section className="wb-inline-editor" aria-label={`轻量编辑：${fileName}`}>
+    <section
+      className="wb-inline-editor"
+      aria-label={`轻量编辑：${fileName}`}
+      onKeyDown={event => {
+        if (event.target instanceof HTMLInputElement && event.target.classList.contains('wb-inline-summary-input')) {
+          return
+        }
+        if (isUndoShortcut(event)) {
+          event.preventDefault()
+          triggerUndo()
+        } else if (isRedoShortcut(event)) {
+          event.preventDefault()
+          triggerRedo()
+        }
+      }}
+    >
       <div className="wb-inline-editor-bar">
         <div className="wb-inline-editor-tools">
+          <button
+            type="button"
+            className="wb-inline-tool-btn"
+            aria-label="撤销"
+            title="撤销 (⌘Z / Ctrl+Z)"
+            disabled={!canUndo}
+            onClick={triggerUndo}
+          >
+            <Undo2 size={13} aria-hidden="true" />撤销
+          </button>
+          <button
+            type="button"
+            className="wb-inline-tool-btn"
+            aria-label="重做"
+            title="重做 (⌘⇧Z / Ctrl+Y)"
+            disabled={!canRedo}
+            onClick={triggerRedo}
+          >
+            <Redo2 size={13} aria-hidden="true" />重做
+          </button>
+          <span className="wb-inline-divider" aria-hidden="true" />
           {format === 'md' && (
             <>
               <button type="button" className="wb-inline-tool-btn" onClick={() => insertMarkdownSnippet('\n# ', '', '一级标题')}>H1</button>
@@ -243,11 +362,11 @@ export default function ProductInlineEditor({
               )}
             </>
           )}
-          {(format === 'csv' || format === 'tsv') && (
+          {isTabular && (
             <button
               type="button"
               className="wb-inline-tool-btn"
-              onClick={() => setCsvRows(prev => [...prev, Array(prev[0]?.length || 2).fill('')])}
+              onClick={() => csvHistory.commit(prev => [...prev, Array(prev[0]?.length || 2).fill('')])}
             >
               <Plus size={13} />新增行
             </button>
@@ -282,7 +401,7 @@ export default function ProductInlineEditor({
                 className="wb-inline-textarea"
                 aria-label="Markdown 编辑器"
                 value={text}
-                onChange={e => setText(e.target.value)}
+                onChange={e => textHistory.set(e.target.value)}
               />
               <div className="wb-inline-md-preview" aria-label="Markdown 实时预览">
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
@@ -294,7 +413,7 @@ export default function ProductInlineEditor({
               className="wb-inline-textarea"
               aria-label="Markdown 编辑器"
               value={text}
-              onChange={e => setText(e.target.value)}
+              onChange={e => textHistory.set(e.target.value)}
             />
           )
         )}
@@ -314,12 +433,12 @@ export default function ProductInlineEditor({
               className="wb-inline-textarea"
               aria-label="HTML 源码编辑器"
               value={text}
-              onChange={e => setText(e.target.value)}
+              onChange={e => textHistory.set(e.target.value)}
             />
           )
         )}
 
-        {(format === 'csv' || format === 'tsv') && (
+        {isTabular && (
           <div className="wb-csv-editor-wrap">
             <table className="wb-csv-table" aria-label="表格数据编辑器">
               <thead>
@@ -331,7 +450,7 @@ export default function ProductInlineEditor({
                         value={col}
                         onChange={e => {
                           const val = e.target.value
-                          setCsvRows(prev => prev.map((r, ri) => (ri === 0 ? r.map((c, idx) => (idx === ci ? val : c)) : r)))
+                          csvHistory.set(prev => prev.map((r, ri) => (ri === 0 ? r.map((c, idx) => (idx === ci ? val : c)) : r)))
                         }}
                       />
                     </th>
@@ -351,7 +470,7 @@ export default function ProductInlineEditor({
                             value={cell}
                             onChange={e => {
                               const val = e.target.value
-                              setCsvRows(prev => prev.map((r, rowIdx) => (rowIdx === ri ? r.map((c, colIdx) => (colIdx === ci ? val : c)) : r)))
+                              csvHistory.set(prev => prev.map((r, rowIdx) => (rowIdx === ri ? r.map((c, colIdx) => (colIdx === ci ? val : c)) : r)))
                             }}
                           />
                         </td>
@@ -362,7 +481,7 @@ export default function ProductInlineEditor({
                           className="wb-icon-btn"
                           aria-label={`删除第 ${ri} 行`}
                           title="删除此行"
-                          onClick={() => setCsvRows(prev => (prev.length > 2 ? prev.filter((_, idx) => idx !== ri) : prev))}
+                          onClick={() => csvHistory.commit(prev => (prev.length > 2 ? prev.filter((_, idx) => idx !== ri) : prev))}
                         >
                           <Trash2 size={13} />
                         </button>
@@ -380,7 +499,7 @@ export default function ProductInlineEditor({
             className="wb-inline-textarea"
             aria-label={format === 'json' ? 'JSON 编辑器' : '文本编辑器'}
             value={text}
-            onChange={e => setText(e.target.value)}
+            onChange={e => textHistory.set(e.target.value)}
           />
         )}
       </div>

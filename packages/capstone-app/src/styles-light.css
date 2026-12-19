@@ -446,7 +446,7 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-instruction-markers:focus-within button[aria-current] .capstone-instruction-marker-tip { color: #285e4e; background: #edf6f1; border-color: #bad7cb; }
 @media (prefers-reduced-motion: reduce) { .capstone-instruction-markers .capstone-instruction-marker-tip { transition: none; } }
 .capstone-instruction-markers button:focus-visible { outline: 2px solid #167d75; border-radius: 3px; }
-.capstone-chat-viewport { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 250px; overflow-y: auto; padding: 18px 16px 20px; }
+.capstone-chat-viewport { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 250px; overflow-y: auto; overflow-anchor: none; padding: 18px 16px 20px; }
 .capstone-chat-empty { display: grid; place-items: center; gap: 7px; min-height: 220px; padding: 28px; text-align: center; color: #5e7772; }
 .capstone-chat-empty strong { color: #2a504d; font-size: 15px; }
 .capstone-chat-empty span { max-width: 340px; font-size: 11px; line-height: 1.7; }

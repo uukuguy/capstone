@@ -1756,7 +1756,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     repair()
     return()=>{observer?.disconnect();cancelAnimationFrame(frame)}
   },[storageKey,readingTailSpace])
-  type ReadingAnchor = { id: string; top: number; control?: HTMLButtonElement; instructionId?: string; element?: HTMLElement }
+  type ReadingAnchor = { id: string; top: number; control?: HTMLButtonElement; instructionId?: string; element?: HTMLElement; mode?: 'control' | 'history' }
   const scrollAnchor = useRef<ReadingAnchor | null>(null)
   const historyAnchor = useRef<ReadingAnchor | null>(null)
   const historyLoadToken = useRef(0)
@@ -1808,16 +1808,12 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   function captureScrollAnchor(id: string, control: HTMLButtonElement) {
     const viewport = viewportRef.current
     if (!viewport) return
-    const nodes = Array.from(viewport.querySelectorAll<HTMLElement>('[data-message-id]'))
     setReadingLayoutChanging(true)
-    const instructionId = allMessages.find((message) => message.id === id)?.metadata?.custom?.instructionMessageId
-    const instructionIndex = typeof instructionId === 'string' ? allMessages.findIndex((message) => message.id === instructionId) : -1
-    scrollAnchor.current = { id, top: control.getBoundingClientRect().top, control,
-      instructionId: instructionIndex >= 0 ? instructionId as string : undefined }
+    scrollAnchor.current = { id, top: control.getBoundingClientRect().top, control, mode: 'control' }
   }
   function preserveControl(id: string, element: HTMLElement) {
     if (!viewportRef.current) return
-    scrollAnchor.current = { id, top: element.getBoundingClientRect().top, element }
+    scrollAnchor.current = { id, top: element.getBoundingClientRect().top, element, mode: 'control' }
     historyAnchor.current = null
     setReadingLayoutChanging(true)
   }
@@ -1863,22 +1859,34 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     const control = anchor.control?.isConnected ? anchor.control : anchor.control ? answer?.querySelector<HTMLButtonElement>('.capstone-answer-toggle') : undefined
     const node = control || (anchor.element?.isConnected ? anchor.element : answer)
     if (anchor && node && viewport) {
-      let desired = viewport.scrollTop + node.getBoundingClientRect().top - anchor.top
-      const instruction = nodes.find((item) => item.dataset.messageId === anchor.instructionId)
+      let desired = Math.max(0, viewport.scrollTop + node.getBoundingClientRect().top - anchor.top)
+      const instruction = anchor.mode !== 'control'
+        ? nodes.find((item) => item.dataset.messageId === anchor.instructionId)
+        : undefined
       if (instruction) {
         const view = viewport.getBoundingClientRect()
         const question = instruction.getBoundingClientRect()
         const upper = viewport.scrollTop + question.top - view.top - 8
         const lower = viewport.scrollTop + question.bottom - view.bottom + 8
-        // Keep both ends of the associated instruction in view. An unusually
-        // tall instruction falls back to its start instead of another message.
+        // Keep both ends of the associated instruction in view for bulk history actions.
         desired = lower <= upper ? Math.min(upper, Math.max(lower, desired)) : upper
       }
-      const maximum = viewport.scrollHeight - viewport.clientHeight
-      // Collapsing the final reply can remove the scroll range required to
-      // keep its control in place. Preserve only the missing reading space.
-      if (desired > maximum + 1) setReadingTailSpace(readingTailSpace + desired - maximum)
-      else viewport.scrollTop = desired
+      const maximum = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+      // Collapsing a reply near the bottom can remove the scroll range required
+      // to keep its control pinned under the cursor. Add only the exact deficit,
+      // and reclaim surplus tail space smoothly without snapping.
+      if (desired > maximum + 1) {
+        const maxAllowedTail = Math.max(0, viewport.clientHeight - 80)
+        const nextTail = Math.min(maxAllowedTail, readingTailSpace + Math.ceil(desired - maximum))
+        viewport.scrollTop = maximum
+        if (nextTail > readingTailSpace) setReadingTailSpace(nextTail)
+      } else {
+        viewport.scrollTop = desired
+        if (readingTailSpace > 0) {
+          const surplus = Math.floor(maximum - desired)
+          if (surplus > 0) setReadingTailSpace(Math.max(0, readingTailSpace - surplus))
+        }
+      }
       control?.focus({ preventScroll: true })
     }
   }
@@ -1891,20 +1899,28 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }, [firstPublicEventSeq, historyAnchorRevision])
   useEffect(() => {
     if (!readingLayoutChanging) return
-    // Assistant-ui follows height changes while at the latest reply. Pause that
-    // behavior until the stable control and content resize settle.
+    // Pause auto-scroll and re-pin the active control across paint + late layout resizes.
     let second: number | undefined
+    const viewport = viewportRef.current
+    const anchor = scrollAnchor.current
+    const targetMessage = anchor && viewport
+      ? viewport.querySelector<HTMLElement>(`[data-message-id="${anchor.id}"]`)
+      : null
+    const resizeObserver = targetMessage && typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => restoreReadingAnchor())
+      : undefined
+    if (targetMessage && resizeObserver) resizeObserver.observe(targetMessage)
     const first = window.requestAnimationFrame(() => {
       restoreReadingAnchor()
       second = window.requestAnimationFrame(() => {
         restoreReadingAnchor()
-        const anchor = scrollAnchor.current
-        if (anchor && historyAnchor.current === anchor) {
+        const currentAnchor = scrollAnchor.current
+        if (currentAnchor && historyAnchor.current === currentAnchor) {
           const nodes = Array.from(viewportRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') || [])
-          const node = anchor.element?.isConnected ? anchor.element : nodes.find((item) => item.dataset.messageId === anchor.id)
+          const node = currentAnchor.element?.isConnected ? currentAnchor.element : nodes.find((item) => item.dataset.messageId === currentAnchor.id)
           // At a scroll boundary, the browser rounds the requested position.
           // Hold its actual landing point during the next history action.
-          if (node) historyAnchor.current = { ...anchor, top: node.getBoundingClientRect().top }
+          if (node) historyAnchor.current = { ...currentAnchor, top: node.getBoundingClientRect().top }
         }
         const pending = pendingHistoryAnchor.current
         const waitingForHistory = pending && (!pending.settled || firstPublicEventSeq >= pending.baselineFirstEventSeq)
@@ -1913,7 +1929,11 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         setReadingLayoutChanging(false)
       })
     })
-    return () => { window.cancelAnimationFrame(first); if (second !== undefined) window.cancelAnimationFrame(second) }
+    return () => {
+      resizeObserver?.disconnect()
+      window.cancelAnimationFrame(first)
+      if (second !== undefined) window.cancelAnimationFrame(second)
+    }
   }, [readingLayoutChanging, foldState, readingTailSpace, firstPublicEventSeq])
   const previousStorageKey=useRef(storageKey)
   useEffect(() => {
@@ -1925,9 +1945,9 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   }, [storageKey])
   function toggleAnswer(id: string, control: HTMLButtonElement) {
     historyAnchor.current = null
+    cancelReadingScrollIntent()
     control.focus({ preventScroll: true })
     captureScrollAnchor(id, control)
-    setReadingTailSpace(0)
     setFoldState((state) => {
       const ids = new Set(state.thread === storageKey ? state.ids : [])
       const expanded = new Set(state.thread === storageKey ? state.expanded : [])
@@ -2053,12 +2073,16 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
     onPointerDown: (event: React.PointerEvent<HTMLElement>) => engageReadingScroll(event.currentTarget),
     onScroll: (event: React.UIEvent<HTMLElement>) => {
       const position = readingScroll.current
-      const top = event.currentTarget.scrollTop
+      const target = event.currentTarget
+      const top = target.scrollTop
       if (position.engaged) {
-        readingAbove.current = event.currentTarget.scrollHeight - event.currentTarget.clientHeight - top > 48
+        readingAbove.current = target.scrollHeight - target.clientHeight - top > 48
         if (!readingAbove.current) setReaderNotice(false)
+        if (readingTailSpace > 0 && top + target.clientHeight <= target.scrollHeight - readingTailSpace) {
+          setReadingTailSpace(0)
+        }
       }
-      if (position.engaged && top < position.top) prefetchOlder(event.currentTarget)
+      if (position.engaged && top < position.top) prefetchOlder(target)
       position.top = top
     },
     onKeyDown: cancelReadingScrollIntentForKey,
@@ -2220,7 +2244,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}
           {readingTailSpace > 0 && <div aria-hidden="true" style={{ height: readingTailSpace, flexShrink: 0 }} />}
-        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} {...readerEvents}>
+        </div> : <ThreadPrimitive.Viewport ref={viewportRef} data-reading-key="conversation" className="capstone-chat-viewport" role="region" aria-label="会话内容" tabIndex={0} autoScroll={isRunning&&!restoringSessionPosition&&!readingLayoutChanging&&!locatingInstruction} scrollToBottomOnInitialize={false} scrollToBottomOnRunStart={false} {...readerEvents}>
           {messages.length === 0 && <>{emptyState ?? <EmptyThreadState disabled={disabled} />}{(inputCatalog||inputCatalogLoading)&&<WelcomeConnections catalog={inputCatalog} gateway={welcomeGateway} profileId={activeInput.llm_profile_id} loading={inputCatalogLoading}/>}</>}
           <ThreadPrimitive.Messages components={{ Message: ThreadChatMessage }} />
           {historyAtLatest && transcriptStatus}

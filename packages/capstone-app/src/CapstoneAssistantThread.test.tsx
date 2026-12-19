@@ -1785,6 +1785,32 @@ describe('CapstoneAssistantThread', () => {
     expect(document.activeElement?.getAttribute('aria-label')).toBe('展开完整回答')
   })
 
+  it('pins the clicked answer toggle in place without yanking back to an offscreen instruction', () => {
+    render(<CapstoneAssistantThread events={[
+      event('command_accepted', 1, { kind: 'send_auto', text: '已经滚出顶部的长指令' }, 'first'),
+      event('attempt_completed', 2, { answer: '长回答内容。'.repeat(200) }, 'first'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    const viewport = document.querySelector('.capstone-chat-viewport') as HTMLElement
+    const question = document.querySelector('[data-message-id="user-evt_1"]') as HTMLElement
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 600, width: 600, x: 0, y: top, toJSON: () => ({}) })
+    Object.defineProperties(viewport, { clientHeight: { configurable: true, value: 500 }, scrollHeight: { configurable: true, value: 4000 } })
+    viewport.scrollTop = 600
+    vi.spyOn(viewport, 'getBoundingClientRect').mockImplementation(() => rect(0, 500))
+    // User scrolled past the instruction box (top is -240px above viewport) while clicking toggle at y=120
+    vi.spyOn(question, 'getBoundingClientRect').mockImplementation(() => rect(360 - viewport.scrollTop, 80))
+    vi.spyOn(toggle, 'getBoundingClientRect').mockImplementation(() => rect(720 - viewport.scrollTop, 28))
+
+    fireEvent.click(toggle)
+    // ScrollTop stays at 600 so toggle remains pinned at y=120 instead of jumping back to instruction (y=360 -> scrollTop=352)
+    expect(viewport.scrollTop).toBe(600)
+    expect(toggle.getBoundingClientRect().top).toBe(120)
+
+    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(viewport.scrollTop).toBe(600)
+    expect(toggle.getBoundingClientRect().top).toBe(120)
+  })
+
   it('keeps toggle focus when its instruction is not loaded instead of choosing another question', () => {
     render(<CapstoneAssistantThread events={[
       event('command_accepted', 1, { kind: 'send_auto', text: '无关用户指令' }, 'other'),

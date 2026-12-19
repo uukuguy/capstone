@@ -131,9 +131,21 @@
   cursor: pointer;
 }
 
-.wb-inline-tool-btn:hover {
+.wb-inline-tool-btn:hover:not(:disabled) {
   border-color: var(--wb-accent, #0f766e);
   color: var(--wb-accent, #0f766e);
+}
+
+.wb-inline-tool-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.wb-inline-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--wb-border, #d6e0da);
 }
 
 .wb-inline-tool-btn.is-active {

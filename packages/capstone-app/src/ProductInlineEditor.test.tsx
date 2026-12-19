@@ -51,6 +51,59 @@ describe('ProductInlineEditor', () => {
     expect(onAgentRevise).toHaveBeenCalledTimes(1)
   })
 
+  it('supports undo and redo via toolbar buttons and keyboard shortcuts in Markdown and CSV editors', () => {
+    const onSave = vi.fn()
+    const { unmount } = render(
+      <ProductInlineEditor
+        fileName="安徽分析.md"
+        format="md"
+        initialText="# 初始标题"
+        saving={false}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    )
+    const undoBtn = screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement
+    const redoBtn = screen.getByRole('button', { name: '重做' }) as HTMLButtonElement
+    const editor = screen.getByLabelText('Markdown 编辑器') as HTMLTextAreaElement
+    expect(undoBtn.disabled).toBe(true)
+    expect(redoBtn.disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: '加粗' }))
+    expect(editor.value).toContain('**加粗文本**')
+    expect(undoBtn.disabled).toBe(false)
+
+    // Keyboard Undo (Cmd+Z)
+    fireEvent.keyDown(editor, { key: 'z', metaKey: true })
+    expect(editor.value).toBe('# 初始标题')
+    expect(undoBtn.disabled).toBe(true)
+    expect(redoBtn.disabled).toBe(false)
+
+    // Keyboard Redo (Cmd+Shift+Z)
+    fireEvent.keyDown(editor, { key: 'z', metaKey: true, shiftKey: true })
+    expect(editor.value).toContain('**加粗文本**')
+    expect(redoBtn.disabled).toBe(true)
+    unmount()
+
+    render(
+      <ProductInlineEditor
+        fileName="metrics.csv"
+        format="csv"
+        initialText={'区域,渗透率\n安徽,64.79\n江苏,52.10\n'}
+        saving={false}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: '删除第 2 行' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('button', { name: '重做' }))
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+  })
+
   it('edits CSV rows inline and serializes back cleanly', () => {
     const onSave = vi.fn()
     render(
@@ -145,5 +198,39 @@ describe('PptxInlineEditor', () => {
     const editedFirst = patch.slides.find((s: { index: number }) => s.index === 0)
     expect(editedFirst.title).toBe('修订封面标题')
     expect(editedFirst.notes).toBe('强调午间光伏峰值')
+  })
+
+  it('supports undo and redo for PPTX slide deletion and reordering', () => {
+    render(
+      <PptxInlineEditor
+        fileName="专题汇报.pptx"
+        outline={sampleOutline}
+        saving={false}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    const undoBtn = screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement
+    const redoBtn = screen.getByRole('button', { name: '重做' }) as HTMLButtonElement
+    expect(undoBtn.disabled).toBe(true)
+
+    // Clicking another slide should NOT dirty undo history
+    fireEvent.click(screen.getByText('核心数据'))
+    expect(undoBtn.disabled).toBe(true)
+
+    // Delete slide 2 -> 1 slide remaining
+    fireEvent.click(screen.getByRole('button', { name: '删除第 2 页' }))
+    expect(screen.getByText('共 1 页')).toBeTruthy()
+    expect(undoBtn.disabled).toBe(false)
+
+    // Undo restores deleted slide 2
+    fireEvent.click(undoBtn)
+    expect(screen.getByText('共 2 页')).toBeTruthy()
+    expect(screen.getByText('核心数据')).toBeTruthy()
+    expect(redoBtn.disabled).toBe(false)
+
+    // Redo deletes slide 2 again
+    fireEvent.click(redoBtn)
+    expect(screen.getByText('共 1 页')).toBeTruthy()
   })
 })
