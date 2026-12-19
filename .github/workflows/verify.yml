@@ -794,6 +794,12 @@ jobs:
           git diff --check "$BASE_SHA" "$HEAD_SHA"
           python3 tools/ci_scope.py --base "$BASE_SHA" --head "$HEAD_SHA" --check-docs
           uv run --no-project --with pytest python -m pytest tools/tests/test_intranet_incremental_build.py -q
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- deploy/prepare_app_source.py packages/capstone-app; then
+            uv run --no-project --with pytest python -m pytest tools/tests/test_prepare_app_source.py tools/tests/test_ci_scope.py -q
+            npm ci --prefix packages/capstone-app
+            npm test --prefix packages/capstone-app -- src/AppHeader.test.tsx src/dev/localBuildIdentity.test.ts
+            npm run build --prefix packages/capstone-app
+          fi
       - name: Verify concise failure delivery
         if: steps.scope.outputs.gate == 'failure-delivery'
         timeout-minutes: 5

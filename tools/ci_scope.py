@@ -1167,6 +1167,13 @@ INTRANET_DEPLOY_FILES = {
 
 
 def intranet_deploy_paths(paths: list[str]) -> bool:
+    # An archived App and Vite must derive the same source identity.
+    badge = {f'packages/capstone-app/{name}' for name in (
+        'vite.config.ts', 'src/appBuild.ts', 'src/AppHeader.tsx', 'src/AppHeader.test.tsx',
+        'src/dev/sourceInputs.json', 'src/dev/localBuildIdentity.ts', 'src/dev/localBuildIdentity.test.ts')}
+    if ('deploy/prepare_app_source.py' in paths and badge.intersection(paths)
+            and set(paths) <= badge | INTRANET_DEPLOY_FILES | {'tools/tests/test_prepare_app_source.py'}):
+        return True
     return (bool(INTRANET_DEPLOY_ANCHORS.intersection(paths)) and all(
         '..' not in PurePosixPath(path).parts
         and (path in INTRANET_DEPLOY_FILES or _control_path(path))

@@ -17,6 +17,22 @@ it.each<AppEnvironment | null>(['local-dev', 'local-demo', 'intranet-dev', 'dky3
   expect(badge.title).toContain('含未提交修改')
 })
 
+it('compares source independently of deployment commits and flags mismatches', () => {
+  const sourceId = 'f'.repeat(64)
+  const identity = { ...build, sourceId, dirty: false, environment: 'local-dev' as const }
+  const receipt = (sha: string) => ({ revision: sha, backend: sha, executor: sha })
+  const {rerender} = render(<AppVersion build={identity} deployment={receipt(build.repositoryRevision)} />)
+  const badge = screen.getByLabelText('App 版本')
+  expect(badge.textContent).toContain('源码 ffffffffffff')
+  expect(badge.title).toContain(sourceId)
+  rerender(<AppVersion build={{...identity, environment: 'dky3-dev', repositoryRevision: undefined}} deployment={receipt(build.revision)} />)
+  expect(badge.textContent).toContain('源码 ffffffffffff')
+  rerender(<AppVersion build={identity} deployment={deployment} />)
+  expect(badge.textContent).toContain('组件版本不一致')
+  rerender(<AppVersion build={{...identity, dirty: true}} deployment={receipt(build.repositoryRevision)} />)
+  expect(badge.textContent).toContain('源码有改动')
+})
+
 it('identifies the static local trial environment', () => {
   vi.stubEnv('PROD', true)
   render(<AppVersion build={{ ...build, environment: 'local-dev' }} deployment={deployment} />)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -87,6 +88,15 @@ def prepare_app_source(root: Path, revision: str, environment: str, api_origin: 
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(_git(root, 'cat-file', 'blob', blob))
         target.chmod(0o755 if mode == '100755' else 0o644)
+    inputs = output / 'src/dev/sourceInputs.json'
+    if inputs.exists():
+        paths = json.loads(inputs.read_text())
+        if not isinstance(paths, list) or not paths or not all(
+                isinstance(p, str) and re.fullmatch(r'[.a-zA-Z0-9_-]+', p) and p not in {'.', '..'} for p in paths):
+            raise ValueError('Invalid source identity inputs')
+        tree = _git(root, 'ls-tree', '-z', revision, '--', *paths)
+        (inputs.parent / 'source-receipt.json').write_text(json.dumps({
+            'revision': revision, 'sourceId': hashlib.sha256(tree).hexdigest()}))
     receipt = {'schema': 'capstone-app-environment/1', 'environment': environment,
                'source_revision': revision, 'api_origin': origin}
     (output / 'build-revision.txt').write_text(revision + '\n')
