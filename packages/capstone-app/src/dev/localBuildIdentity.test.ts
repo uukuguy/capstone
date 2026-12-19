@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { localBuildIdentity } from './localBuildIdentity'
+import { localBuildIdentity, sourceIdentity } from './localBuildIdentity'
 
 const roots: string[] = []
 function fixture() {
@@ -30,6 +30,18 @@ it('marks uncommitted runtime changes and advances after committing them', () =>
   const f = fixture(); f.write('packages/capstone-app/src/main.tsx', 'changed')
   expect(localBuildIdentity(f.root)).toMatchObject({ revision: f.revision, dirty: true })
   const revision = f.commit(); expect(localBuildIdentity(f.root)).toEqual({ revision, repositoryRevision: revision, dirty: false })
+})
+
+it('compares tree content across documentation commits and detects runtime edits and reversions', () => {
+  const f = fixture()
+  const original = sourceIdentity(f.root, f.revision)
+  f.write('docs/report.md', 'deployment')
+  expect(sourceIdentity(f.root, f.commit())).toEqual(original)
+  f.write('packages/capstone-app/src/main.tsx', 'changed')
+  expect(sourceIdentity(f.root, f.revision).dirty).toBe(true)
+  expect(sourceIdentity(f.root, f.commit()).sourceId).not.toBe(original.sourceId)
+  f.write('packages/capstone-app/src/main.tsx', 'product')
+  expect(sourceIdentity(f.root, f.commit()).sourceId).toBe(original.sourceId)
 })
 
 it('includes domain guides, dependency pins and deployment code', () => {

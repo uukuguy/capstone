@@ -1,4 +1,5 @@
 import importlib.util
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -50,6 +51,23 @@ def test_helper_exports_exact_source_and_public_receipt_without_secrets(source, 
     assert not (output / '.git').exists()
     assert (output / '.dockerignore').read_text() == 'node_modules\ndist\n.env*\n'
     assert (root / 'packages/capstone-app/src/App.tsx').read_text().endswith('"dirty"\n')
+
+
+def test_source_receipt_uses_selected_tree_even_when_checkout_changes(source):
+    root, _ = source
+    inputs = root / 'packages/capstone-app/src/dev/sourceInputs.json'
+    inputs.parent.mkdir()
+    inputs.write_text('["packages"]')
+    subprocess.run(['git', 'add', str(inputs)], cwd=root, check=True)
+    subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                    'commit', '-qm', 'manifest'], cwd=root, check=True)
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+    tree = subprocess.check_output(['git', 'ls-tree', '-z', sha, '--', 'packages'], cwd=root)
+    inputs.write_text('[]')
+    output = root / '.capstone-agent/app-builds/selected'
+    prepare(root, sha, 'dky3-dev', '', output)
+    assert json.loads((output / 'src/dev/source-receipt.json').read_text()) == {
+        'sourceId': hashlib.sha256(tree).hexdigest(), 'revision': sha}
 
 
 def test_helper_does_not_overwrite_an_existing_output(source):

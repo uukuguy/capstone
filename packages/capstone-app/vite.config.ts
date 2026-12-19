@@ -5,7 +5,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseEnv } from 'node:util'
 import { isLocalContextRead } from './src/dev/localContextAccess'
-import { localBuildIdentity } from './src/dev/localBuildIdentity'
+import { localBuildIdentity, sourceIdentity } from './src/dev/localBuildIdentity'
 import { formatWorkspaceTitle, type AppEnvironment } from './src/appBuild'
 
 // Release archives carry a non-secret source receipt. Local development reads Git.
@@ -66,12 +66,20 @@ function buildEnvironment(env: Record<string, string>, revision: string, develop
 }
 
 function buildIdentity(env: Record<string, string>, development = false) {
-  let local: { dirty: boolean; repositoryRevision?: string } = { dirty: false }
+  let local: { dirty: boolean; repositoryRevision?: string; sourceId?: string } = { dirty: false }
   if (development) {
-    try { local = localBuildIdentity('../..') }
+    try {
+      const current = localBuildIdentity('../..')
+      local = { ...current, ...sourceIdentity('../..', current.repositoryRevision) }
+    }
     catch { /* A source-only checkout has no Git worktree. */ }
   }
   const revision = buildRevision()
+  if (!development && existsSync('src/dev/source-receipt.json')) {
+    const receipt = JSON.parse(readFileSync('src/dev/source-receipt.json', 'utf8'))
+    if (receipt.revision !== revision || !/^[0-9a-f]{64}$/.test(receipt.sourceId)) throw Error('Invalid source identity')
+    local.sourceId = receipt.sourceId
+  }
   return { version: JSON.parse(readFileSync('package.json', 'utf8')).version, revision, ...local,
     environment: buildEnvironment(env, revision, development) }
 }
