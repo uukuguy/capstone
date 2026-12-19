@@ -18,16 +18,18 @@ STRUCTURED_ANSWER_VIEW_INSTRUCTION = (
     '"table":{"title":"表题（排名/对比/清单类按需选用）","columns":["列1","列2"],"rows":[["值1","值2"]]},'
     '"items":{"title":"要点标题（建议/排查/步骤类按需选用）","entries":["精炼短句"]},'
     '"findings":["补充发现（可选）"],"limits":["影响结论的限制（如有）"],'
-    '"basis":[{"label":"对象/窗口/数据源/计算式","value":"保留精确编码与方法"}]}。'
+    '"basis":[{"label":"对象/窗口/数据源/计算式","value":"保留精确编码与方法"}],'
+    '"report":{"worthy":true,"title":"精炼中文报告标题（可选）","formats":["md","html"]}}。'
     '规则：(1) 仅选填本任务需要的区块，简单问题可只填 verdict；'
     '(2) 直接回答用户原问的核心指标请标 "primary":true（确保折叠态就是完整直答而非截断），其余参考统计（如全天均值/谷值/其他时刻极值）标 false 或省略；'
     '(3) 表达遵循 ASD-STE100 精炼技术风格：直接结论前置、主动短句、通俗受控术语、无长篇报告套话；'
     '(4) 禁止在每个数值后反复加「（源单位未核实）」「（源单位未知）」：若源接口未显式返回单位字段，数值保持干净，仅在 limits 或 basis 中专业说明一次（可客观补充行业/国调常规参考量纲如 MW，并注明源字段未显式返回、同源比值不受量纲影响）；'
-    '(5) 所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
+    '(5) 若任务为多步分析、算例基准、对比诊断或用户要求沉淀报告，请填 "report":{"worthy":true,"title":"..."}（若用户指定只要某格式或不要报告，请通过 formats/worthy 准确体现）；简单问答或概念解释请设 worthy:false 或省略；'
+    '(6) 所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
 )
 
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
-_ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "summary_points", "metrics", "table", "items", "findings", "limits", "basis"})
+_ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "summary_points", "metrics", "table", "items", "findings", "limits", "basis", "report"})
 _UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 _VALUE_UNIT_CLUTTER = re.compile(
     r"\s*[（(]\s*(?:源单位未核实|源单位未知|单位未核实|单位未知|源未声明单位|unit\s*[=:]?\s*unknown)\s*[）)]\s*",
@@ -201,6 +203,28 @@ def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str]:
     return decoded, appendix
 
 
+def _parse_report_meta(raw_report: Any, *, zh: bool) -> dict[str, Any] | None:
+    if not isinstance(raw_report, dict):
+        return None
+    if set(raw_report) - {"worthy", "title", "formats", "reason"}:
+        return None
+    out: dict[str, Any] = {}
+    if isinstance(raw_report.get("worthy"), bool):
+        out["worthy"] = raw_report["worthy"]
+    title = _clean_text(raw_report.get("title"), max_len=64, zh=zh, normalize_jargon=True)
+    if title:
+        out["title"] = title
+    raw_formats = raw_report.get("formats")
+    if isinstance(raw_formats, list):
+        fmts = [f for f in dict.fromkeys(str(x).strip().lower() for x in raw_formats) if f in {"md", "html"}]
+        if fmts:
+            out["formats"] = fmts
+    reason = _clean_text(raw_report.get("reason"), max_len=140, zh=zh, normalize_jargon=True)
+    if reason:
+        out["reason"] = reason
+    return out or None
+
+
 def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str, Any] | None:
     if decoded.get("schema") != SCHEMA or set(decoded) - _ALLOWED_TOP_KEYS:
         return None
@@ -259,6 +283,8 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
                 "value": "、".join(extra_ev[:4])[:360],
             })
 
+    report = _parse_report_meta(decoded.get("report"), zh=zh)
+
     view: dict[str, Any] = {
         "schema": SCHEMA,
         "verdict": verdict,
@@ -269,6 +295,7 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
         "findings": findings,
         "limits": limits,
         "basis": basis,
+        **({"report": report} if report else {}),
     }
     return view
 

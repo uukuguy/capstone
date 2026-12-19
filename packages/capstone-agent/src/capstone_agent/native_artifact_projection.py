@@ -288,6 +288,19 @@ def publish_native_artifact(objects, executor, item, *, check=lambda: None):
     return _verified_stored_prefix(objects, key, item, check)
 
 
+def publish_host_generated_artifact(objects, item, data: bytes, *, check=lambda: None):
+    """Store and verify a host-synthesized artifact (e.g., deterministic report) directly into object storage."""
+    check()
+    require_capacity('artifact_file_bytes', len(data), phase='artifact.projection')
+    verified = _verified_bytes(item, data)
+    if objects is None:
+        return None
+    key = artifact_object_key(item)
+    objects.put(key, verified, item['media_type'])
+    check()
+    return _verified_stored_prefix(objects, key, item, check)
+
+
 def _matches_frozen_descriptor(item, expected):
     actual = dict(item)
     # Older ledger descriptors predate this display timestamp. All ownership,

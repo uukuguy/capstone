@@ -316,6 +316,8 @@ class DelegatedRuntime:
         transfers = self._incremental_artifact_transfers(on_event, control)
         opening_text = ''
         pending_tools: dict[str, str] = {}
+        collected_step_snapshots: list[dict] = []
+        started_at_ms = int(time.time() * 1000)
 
         def native(event):
             nonlocal opening_text
@@ -333,6 +335,7 @@ class DelegatedRuntime:
                 from .reader_update import checked_step_snapshot
                 snap = checked_step_snapshot(event.get('work_step_snapshot'), task=task_id, attempt=parent)
                 if snap is not None:
+                    collected_step_snapshots.append(snap)
                     self._emit(on_event, {'native_type': 'work_step_snapshot', 'work_step_snapshot': snap})
                 return
             if kind == 'runtime_action' and event.get('phase') == 'started':
@@ -673,6 +676,8 @@ class DelegatedRuntime:
                                        capacity['phase'],mode='debug')
         # Separate receipts stay below the Thread event bound even when a
         # result has many sources.
+        authority_result_refs: list[str] = []
+        authority_evidence_refs: list[str] = []
         for kind in ('sources', 'artifacts'):
             for reference in document[kind]:
                 metadata = reference['metadata']
@@ -683,8 +688,14 @@ class DelegatedRuntime:
                     continue
                 if (kind == 'sources' and reference['kind'] == AUTHORITY_REFERENCE_SOURCE
                         and result.status == 'completed'):
-                    self._emit(on_event, {'goal_id': goal['goal_id'],
-                        **checked_authority_references(metadata)})
+                    checked_refs = checked_authority_references(metadata)
+                    for ref in checked_refs.get('result_refs') or ():
+                        if isinstance(ref, str) and ref not in authority_result_refs:
+                            authority_result_refs.append(ref)
+                    for ref in checked_refs.get('evidence_refs') or ():
+                        if isinstance(ref, str) and ref not in authority_evidence_refs:
+                            authority_evidence_refs.append(ref)
+                    self._emit(on_event, {'goal_id': goal['goal_id'], **checked_refs})
                     continue
                 reference = {**reference, 'metadata': bounded_metadata(metadata),
                     'metadata_sha256': sha256(json.dumps(metadata, ensure_ascii=False,
@@ -697,6 +708,19 @@ class DelegatedRuntime:
             from .answer_layout import resolve_answer_layout
             layout = resolve_answer_layout(result.answer, summary_max_chars=480)
             if layout is not None:
+                self._publish_report_artifacts(
+                    result=result,
+                    request=request,
+                    document=document,
+                    view=layout.view,
+                    step_snapshots=collected_step_snapshots,
+                    started_at_ms=started_at_ms,
+                    duration_ms=max(0, int(time.time() * 1000) - started_at_ms),
+                    evidence_refs=authority_evidence_refs,
+                    result_refs=authority_result_refs,
+                    on_event=on_event,
+                    control=control,
+                )
                 self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
                 self.answer_view_bundle = (layout.formal_markdown, layout.view)
                 return result.status, layout.formal_markdown
@@ -741,6 +765,67 @@ class DelegatedRuntime:
             control = NodeControl(control.check, time.monotonic() + request.timeout_seconds)
         artifacts = project_native_artifacts(self._claim, result, expected_parent_attempt_id=request.parent_attempt_id)
         self._publish_artifact_descriptors(artifacts, result.task_id, on_event, control)
+
+    def _publish_report_artifacts(
+        self,
+        *,
+        result,
+        request,
+        document: dict,
+        view: dict,
+        step_snapshots: list[dict],
+        started_at_ms: int,
+        duration_ms: int,
+        evidence_refs: list[str],
+        result_refs: list[str],
+        on_event,
+        control=None,
+    ):
+        """Deterministically synthesize & publish dual-format (.html + .md) reports for complex runs; never block answer delivery."""
+        if self._artifact_store is None:
+            return
+        try:
+            from .native_artifact_projection import project_native_artifacts, publish_host_generated_artifact
+            from .report_artifacts import synthesize_report_artifacts
+            existing = project_native_artifacts(
+                self._claim, result, expected_parent_attempt_id=request.parent_attempt_id
+            )
+            revision = None
+            exec_id = document.get('executor_identity')
+            if isinstance(exec_id, dict):
+                revision = exec_id.get('source_revision') or exec_id.get('revision')
+            _, generated = synthesize_report_artifacts(
+                claim=self._claim,
+                task_id=result.task_id,
+                executor_identity=exec_id if isinstance(exec_id, dict) else {},
+                view=view,
+                instruction=str(getattr(self._claim, 'instruction', '') or ''),
+                step_snapshots=step_snapshots,
+                existing_artifacts=existing,
+                started_at_ms=started_at_ms,
+                duration_ms=duration_ms,
+                revision=revision,
+                evidence_refs=evidence_refs,
+                result_refs=result_refs,
+                parent_attempt_id=request.parent_attempt_id,
+            )
+            check = control.checkpoint if control is not None else (lambda: None)
+            for descriptor, data in generated:
+                prefix = publish_host_generated_artifact(self._artifact_store, descriptor, data, check=check)
+                published = {**descriptor, 'verified_prefix': prefix} if prefix is not None else descriptor
+                on_event({
+                    'event_type': 'native_artifact_published',
+                    'runtime_mode': self.runtime_mode,
+                    'visibility': 'public',
+                    'payload': {'artifact': published},
+                })
+        except Exception as error:
+            import logging
+            logging.getLogger(__name__).warning(
+                'Deterministic report artifact publication skipped: %s: %s',
+                type(error).__name__,
+                error,
+            )
 
     def _incremental_artifact_transfers(self, on_event, control):
         from .incremental_artifact_transfers import IncrementalArtifactTransfers
