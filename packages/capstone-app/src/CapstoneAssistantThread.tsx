@@ -2104,7 +2104,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const normalizedActivity = activity.map((item) => typeof item === 'string' ? { id: item, label: item, source: 'capstone-harness', status: 'completed' as const } : item)
   const legacyActivity = activity.some((item) => typeof item === 'string')
   const waitingForAlignment = composerMode !== 'text' && inputCatalogLoading === true && !inputCatalog &&
-    activeInput.work_mode === 'aligned' && !lockDraft
+    activeInput.work_mode !== 'standard' && !lockDraft
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     convertMessage: (message) => message,
@@ -2120,7 +2120,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
         try {
         if (composerMode === 'text') {
           const sent=inputDraft
-          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs}));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
+          if(activeInput.context_product_refs?.length){await onSend('automatic',text.trim(),buildInputSubmission(text.trim(),{...emptyInputDraft(runtimeMode),context_product_refs:activeInput.context_product_refs},false));setInputDraft(current=>current===sent?{...current,context_product_refs:[]}:current)}
           else await onSend('automatic', text.trim())
           returnToLatest()
           return

@@ -2482,38 +2482,55 @@ const alignmentCatalog = {
   objects:[],materials:[],resource_profiles:{},operations:[],alignment_mode:{enabled:true},
 }
 
-it('retains an explicit opt-out through receipt recovery, sends and reload without changing other sessions',async()=>{
+it('defaults to aligned execution without a composer toggle and retains an explicit classic fallback opt-out per session',async()=>{
   const onSend=vi.fn().mockResolvedValue(undefined)
   const props={events:[],disabled:false,isRunning:false,activity:[],onSend,onCancel:async()=>{},inputCatalog:alignmentCatalog}
   const key='work-choice'
-  const toggle=()=>screen.getByRole('button',{name:'协作对齐'})
+  const settingsBtn=()=>screen.getByRole('button',{name:'对话设置'})
+  const toggleClassic=()=>{
+    fireEvent.click(settingsBtn())
+    fireEvent.click(screen.getByRole('button',{name:'经典执行模式（回退）'}))
+  }
   const text=()=>screen.getByLabelText('Thread 指令') as HTMLTextAreaElement
   const saved=(session=key)=>JSON.parse(sessionStorage.getItem(session+'.input')||'{}')
   const view=render(<CapstoneAssistantThread {...props} storageKey={key}/>)
-  expect(toggle().getAttribute('aria-pressed')).toBe('false')
+  // No prominent "协作对齐" toggle in composer; default new session sends work_mode='aligned'.
+  expect(screen.queryByRole('button',{name:'协作对齐'})).toBeNull()
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
   expect(saved().work_mode).toBeUndefined()
-  fireEvent.click(toggle())
-  expect(saved().work_mode).toBe('aligned')
-  fireEvent.click(toggle())
-  expect(saved().work_mode).toBe('standard')
-  fireEvent.change(text(),{target:{value:'first'}})
+  fireEvent.change(text(),{target:{value:'default-new'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
-  expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
+  expect(onSend.mock.calls[0][2]).toEqual(expect.objectContaining({work_mode:'aligned'}))
+  await waitFor(()=>expect(text().value).toBe(''))
+
+  // Opt out to classic fallback via Settings menu; pill appears and opt-out persists through sends & recovery.
+  toggleClassic()
+  expect(saved().work_mode).toBe('standard')
+  expect(screen.getByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeTruthy()
+  fireEvent.change(text(),{target:{value:'first'}})
+  fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
+  await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(2))
+  expect(onSend.mock.calls[1][2]).not.toHaveProperty('work_mode')
   await waitFor(()=>expect(text().value).toBe(''))
   expect(saved().work_mode).toBe('standard')
   fireEvent.change(text(),{target:{value:'recovered'}})
-  const accepted={commandId:'c1',text:'recovered',submission:buildInputSubmission('recovered',emptyInputDraft('capstone'))}
+  const accepted={commandId:'c1',text:'recovered',submission:buildInputSubmission('recovered',emptyInputDraft('capstone'),false)}
   view.rerender(<CapstoneAssistantThread {...props} storageKey={key} acceptedDraft={accepted}/>)
   await waitFor(()=>expect(text().value).toBe(''))
   expect(saved().work_mode).toBe('standard')
+
+  // Other sessions remain on default aligned mode independently.
   view.rerender(<CapstoneAssistantThread key="new" {...props} storageKey="other"/>)
   expect(saved('other').work_mode).toBeUndefined()
-  fireEvent.click(toggle())
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
+
+  // Returning to original session keeps its classic fallback until dismissed via pill.
   view.rerender(<CapstoneAssistantThread key="back" {...props} storageKey={key}/>)
-  expect(toggle().getAttribute('aria-pressed')).toBe('false')
   expect(saved().work_mode).toBe('standard')
-  expect(saved('other').work_mode).toBe('aligned')
+  fireEvent.click(screen.getByRole('button',{name:'退出经典模式，恢复默认执行'}))
+  expect(saved().work_mode).toBeUndefined()
+  expect(screen.queryByRole('button',{name:'退出经典模式，恢复默认执行'})).toBeNull()
 })
 
 it('does not activate an old aligned draft while its capability is unavailable',async()=>{
@@ -2533,7 +2550,6 @@ it('does not activate an old aligned draft while its capability is unavailable',
   await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(1))
   expect(onSend.mock.calls[0][2]).not.toHaveProperty('work_mode')
   view.rerender(<CapstoneAssistantThread {...props} inputCatalog={alignmentCatalog}/>)
-  expect(screen.getByRole('button',{name:'协作对齐'}).getAttribute('aria-pressed')).toBe('true')
   fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'with'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledWith('automatic','with',expect.objectContaining({work_mode:'aligned'})))

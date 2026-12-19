@@ -1,10 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode,type RefObject } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { CircleCheck, CircleAlert } from 'lucide-react'
+import { CircleCheck, CircleAlert, X } from 'lucide-react'
 import { parseInputCommand, skillCompatible, inputDraftError, type InputCatalog, type InputDraft, type SkillChoice, type SkillRole } from './threadInput'
 import ThreadContextPanel from './ThreadContextPanel'
 import LlmProfileMenu from './LlmProfileMenu'
-import AlignmentModeToggle from './AlignmentModeToggle'
 import {missionObjectiveFromInput} from './missions'
 import {goalObjectiveFromInput} from './goalMode'
 import {isHandoffInstruction,isTakeoverInstruction} from './threadWorkProtocol'
@@ -17,6 +16,15 @@ export type SkillCatalogAction = {
 }
 const SkillCatalogActionContext = createContext<SkillCatalogAction | null>(null)
 export const useSkillCatalogAction = () => useContext(SkillCatalogActionContext)
+
+export type ExecutionModeAction = {
+  enabled: boolean
+  isClassicFallback: boolean
+  disabled: boolean
+  setClassicFallback: (classic: boolean) => void
+}
+const ExecutionModeActionContext = createContext<ExecutionModeAction | null>(null)
+export const useExecutionModeAction = () => useContext(ExecutionModeActionContext)
 
 export const DebugCommandAvailable=createContext(false)
 const debugCommand={text:"/debug",label:"让 Pi 排查当前会话的问题"}
@@ -118,9 +126,27 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     return () => document.removeEventListener('pointerdown', outside)
   }, [panel, candidates.length, text])
   const draftError = inputDraftError(draft, catalog)
+  const alignmentCapable = Boolean(catalog?.alignment_mode?.enabled) && draft.mode === 'capstone'
+  const isClassicFallback = alignmentCapable && draft.work_mode === 'standard'
+  const setClassicFallback = (classic: boolean) => {
+    if (onBeforeChange?.() === false) return
+    onChange({ ...draft, work_mode: classic ? 'standard' : undefined })
+  }
   const inputTools = <div className="thread-input-tools">
       <LlmProfileMenu catalog={catalog?.llm_profiles} value={draft.llm_profile_id} disabled={disabled||loading} onChange={id=>{if(onBeforeChange?.()!==false)onChange({...draft,llm_profile_id:id})}}/>
-      <AlignmentModeToggle enabled={catalog?.alignment_mode?.enabled} active={draft.work_mode==='aligned'} disabled={disabled||loading} onToggle={next=>{if(onBeforeChange?.()!==false)onChange({...draft,work_mode:next?'aligned':'standard'})}}/>
+      {isClassicFallback && (
+        <button
+          type="button"
+          className="thread-classic-fallback-pill"
+          disabled={disabled || loading}
+          aria-label="退出经典模式，恢复默认执行"
+          title="当前会话已临时切回经典直连模式，点击恢复默认状态视图执行"
+          onClick={() => setClassicFallback(false)}
+        >
+          <span>经典模式</span>
+          <X size={11} aria-hidden="true" />
+        </button>
+      )}
     </div>
   return <div ref={root} className="thread-input-controls" style={panelHeight === undefined ? undefined : { '--thread-input-panel-space': `${panelHeight}px` } as CSSProperties} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
     onClickCapture={event => {
@@ -168,7 +194,9 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     {panel === 'context' && <ThreadContextPanel disabled={disabled} catalog={catalog} value={draft.context} materialRefs={draft.material_refs} onMaterialRefsChange={material_refs=>{if(onBeforeChange?.()!==false)onChange({...draft,material_refs})}} onRemoveMaterial={onRemoveMaterial} onChange={context => { if (onBeforeChange?.() !== false) onChange({ ...draft, context }) }} onClose={close} />}
     {panel === 'unknown' && <section role="dialog" aria-label="未知命令" className="thread-settings-popover thread-input-panel"><p>未识别此命令。可使用 /skills 或 /context，或按普通文本发送。</p><button disabled={disabled} type="button" onClick={() => { if (onBeforeChange?.() === false) return; onChange({ ...draft, literal: true, skill: undefined }); close() }}>按普通文本发送</button></section>}
     <SkillCatalogActionContext.Provider value={{ open: () => open('skills'), isOpen: panel === 'skills', disabled: Boolean(disabled) }}>
-      {typeof children === 'function' ? children(inputTools, () => open('context')) : children}
+      <ExecutionModeActionContext.Provider value={{ enabled: alignmentCapable, isClassicFallback, disabled: Boolean(disabled || loading), setClassicFallback }}>
+        {typeof children === 'function' ? children(inputTools, () => open('context')) : children}
+      </ExecutionModeActionContext.Provider>
     </SkillCatalogActionContext.Provider>
   </div>
 }
