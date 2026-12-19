@@ -4,12 +4,14 @@ The SDK can propose edits and ask for dispatch. Only the owning host can bind
 instruction text, task identity, tool receipts, provider IDs and delivery.
 """
 
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import logging
 from pathlib import Path
 import re
 import sqlite3
+import time
 from typing import Any
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
@@ -551,6 +553,17 @@ def _same_session_work(storage, request, config, source_revision):
                 if not path.is_file():
                     break
                 state = WorkJournal(path, workspace, prev_id, read_only=True).load()
+                completed_ts = path.stat().st_mtime
+                try:
+                    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+                        last_row = conn.execute("SELECT body FROM work_events ORDER BY seq DESC LIMIT 1").fetchone()
+                    if last_row and last_row[0]:
+                        last_body = last_row[0].decode() if isinstance(last_row[0], (bytes, bytearray)) else last_row[0]
+                        at_ns = json.loads(last_body).get("at_ns")
+                        if isinstance(at_ns, (int, float)) and at_ns > 0:
+                            completed_ts = float(at_ns) / 1e9
+                except (OSError, sqlite3.Error, ValueError, TypeError):
+                    pass
             if (not state or state["binding"]["run"] != prev_id or state["binding"]["lease"] != task
                     or state["binding"]["session"] != thread or state["binding"]["source"] != source_revision):
                 break
@@ -558,10 +571,15 @@ def _same_session_work(storage, request, config, source_revision):
             outcome = result.get("outcome")
             if state.get("status") != "done" or outcome not in {"complete", "limited"}:
                 break
+            completed_at = datetime.fromtimestamp(completed_ts, timezone.utc).isoformat(timespec="seconds")
+            age_seconds = max(0, int(time.time() - completed_ts))
             prior_turns.append({
                 "attempt_id": prev_id,
                 "instruction": _sample(state.get("instruction", ""), 600),
                 "outcome": outcome,
+                "completed_at": completed_at,
+                "age_seconds": age_seconds,
+                "limits": list(result.get("limits") or ()),
                 "answer_excerpt": _sample(result.get("text", ""), 1200),
             })
             attempt_obs = []

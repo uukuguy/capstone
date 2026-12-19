@@ -3529,6 +3529,9 @@ def test_same_session_verified_work_projects_prior_observations_and_enforces_bou
     assert len(prior_frames) == 1
     projected = prior_frames[0]
     assert projected["source_attempts"] == [attempt1]
+    assert isinstance(projected["prior_turns"][0]["completed_at"], str) and projected["prior_turns"][0]["completed_at"]
+    assert isinstance(projected["prior_turns"][0]["age_seconds"], int) and projected["prior_turns"][0]["age_seconds"] >= 0
+    assert projected["prior_turns"][0]["limits"] == []
     assert any(obs["tool"] == READ and obs["node"] == "t1_0" and "64.79" in json.dumps(obs["summary"])
                for obs in projected["observations"])
     assert "catalog_changed_shards" not in json.dumps(projected)
