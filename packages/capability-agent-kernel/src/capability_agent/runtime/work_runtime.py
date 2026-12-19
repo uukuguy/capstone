@@ -288,18 +288,64 @@ def handoff_view(nodes) -> HandoffView:
                        other_unresolved=len(unresolved.difference(keep)))
 
 
-def delivery_limits(nodes):
-    """Conservative coverage for a plain-text delivery without an explicit resolution."""
-    outstanding = set(_outstanding(nodes, _questions(nodes)))
+def _resolved_limits(nodes, questions):
+    """Identify prior limitations superseded by verified complete observations."""
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
         if item.get("follow") and item["status"] == "ok" and not item.get("part_of"):
             resolved.update(item.get("parts", []))
             resolved.add(item.get("start", item["follow"]["node"]))
+    # Explicit resolutions on active supported findings backed by complete non-capability observations.
+    for item in nodes.values():
+        if item["kind"] == "finding" and item["status"] == "supported" and item.get("resolves"):
+            if item["refs"] and all(
+                    nodes[nodes[r].get("source_node", r)]["status"] == "ok"
+                    and nodes[r].get("receipt", {}).get("outline", {}).get("relation") != "capability"
+                    for r in item["refs"]):
+                resolved.update(k for k in item["resolves"] if k in nodes and nodes[k]["status"] != "unknown")
+    # Question-scoped non-unknown limited observations superseded by answered targets.
+    for key, row in nodes.items():
+        if (row["kind"] in {"read", "external"}
+                and row["status"] in {"partial", "conflict", "gap", "blocked"}
+                and row.get("targets")):
+            observed_at = row.get("observed_at", row.get("recorded_at", 0))
+            if all(
+                (t in nodes and nodes[t]["status"] == "resolved")
+                or (
+                    questions.get(t, {}).get("status") == "answered"
+                    and questions[t]["findings"]
+                    and all(
+                        key not in {nodes[r].get("source_node", r) for r in nodes[f]["refs"]}
+                        and nodes[f].get("recorded_at", 0) >= observed_at
+                        for f in questions[t]["findings"]
+                    )
+                )
+                for t in row["targets"]
+            ):
+                resolved.add(key)
+    superseded_findings = {
+        key
+        for key, row in nodes.items()
+        if row["kind"] == "finding" and row["status"] == "limited" and row.get("targets")
+        and all(
+            (t in nodes and nodes[t]["status"] == "resolved")
+            or (t in questions and key not in questions[t]["findings"])
+            for t in row["targets"]
+        )
+    }
+    return resolved, superseded_findings
+
+
+def delivery_limits(nodes, questions=None):
+    """Conservative coverage for a plain-text delivery without an explicit resolution."""
+    questions = _questions(nodes) if questions is None else questions
+    outstanding = set(_outstanding(nodes, questions))
+    resolved, superseded_findings = _resolved_limits(nodes, questions)
     return [k for k, row in nodes.items() if
             k in outstanding
             or row["kind"] == "finding" and row["status"] == "limited"
+            and k not in resolved and k not in superseded_findings
             or k not in resolved and row["status"] in {"partial", "conflict", "gap", "unknown", "blocked"}]
 
 
@@ -419,6 +465,7 @@ def _decision_need(state, packet, trigger, questions, grants, window: _Review):
     recent = set(state["recent"]).union(window.ready)
     review = {key: new for key, item in questions.items()
               if (new := [k for k in item["unreviewed"] if k in recent])}
+    resolved, _ = _resolved_limits(nodes, questions)
     return {
         "trigger": trigger, "current_decision": current,
         "remaining_decisions": state["max_models"] - state["model_count"] - 1,
@@ -429,12 +476,16 @@ def _decision_need(state, packet, trigger, questions, grants, window: _Review):
         "last_selection": selection,
         "can_advance": can_advance,
         "new": [k for k in state["recent"] if k not in changes["reused"]], **changes,
-        "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes),
+        "unresolved": packet["open"], "coverage_limits": delivery_limits(nodes, questions),
         "awaiting_related": list(window.joining),
         **({"ready_issues": list(window.ready)} if window.ready else {}),
         **({"awaiting_guard": list(window.guarded)} if window.guarded else {}),
         **({"paused_inputs": window.paused} if window.paused else {}),
-        "counterevidence": [k for k, row in nodes.items() if row["status"] in {"partial", "gap", "conflict", "refuted"}],
+        "counterevidence": [
+            k for k, row in nodes.items()
+            if row["status"] == "refuted"
+            or row["status"] in {"partial", "gap", "conflict"} and k not in resolved
+        ],
         "pending": [k for k, row in nodes.items() if row["status"] == "running"],
     }
 
@@ -622,6 +673,10 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
                 r.get("same_view_as") or r.get("reused_from") or
                 r.get("receipt", {}).get("outline", {}).get("reused_from") for r in received):
             return {"action": "model", "reason": "reconsider"}
+        if not window.ready and received and all(
+                r["status"] == "ok" and r.get("receipt", {}).get("outline", {}).get("relation") == "capability"
+                for r in received):
+            return {"action": "model", "reason": "capability"}
     return {"action": "model", "reason": state["wake"] or (
         "exception" if window.ready else "read_budget" if ready else "synthesis")}
 
@@ -680,7 +735,7 @@ def _check_local_edits(state, claim, nodes, edits):
         require(key not in changed, "Affected observations changed")
         seen.add(key)
         row = nodes[key]
-        for field in ("targets", "depends", "refs", "diagnostics"):
+        for field in ("targets", "depends", "refs", "diagnostics", "resolves"):
             todo.extend(row.get(field, ()))
 
 
@@ -694,7 +749,7 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
     remaining = {"decision": 1, "question": 8, "finding": 16}
     for item in records:
         require(isinstance(item, dict) and item.get("kind") in ("decision", "finding", "question")
-                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets"}
+                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets", "resolves"}
                 and item.get("version") == 0 and identifier(item.get("id")) not in reserved
                 and (item["kind"] != "question" or item.get("status") == "open")
                 and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
@@ -705,7 +760,7 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
             if item["kind"] == "question":
                 require(any(isinstance(r, dict) and r.get("kind") == "finding" and isinstance(r.get("targets"), list)
                             and item["id"] in r["targets"] for r in records), "Unassessed final question")
-        for field in ("refs", "diagnostics"):
+        for field in ("refs", "diagnostics", "resolves"):
             for key in refs(item.get(field, []), claim["inputs"]):
                 require(nodes[key] == state["nodes"][key], "Judgment basis changed")
     annotated = revise(nodes, records, grants=access.grants, scope=state["scope"], revision=state["revision"])
@@ -927,7 +982,7 @@ class Work:
         for key, coverage in questions.items():
             packet["objects"][key]["coverage"] = coverage["status"]
         packet["open"] = _outstanding(nodes, questions)
-        reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics", "targets") if field in row}
+        reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics", "targets", "resolves") if field in row}
                     for k, row in nodes.items() if row["kind"] == "finding" and row["status"] != "invalidated"}
         for key in reported:
             packet["objects"].pop(key, None)
@@ -1149,7 +1204,7 @@ class Work:
             require(not prior or edit["id"] in claim["inputs"] or (
                     prior["status"] == "planned" and claim.get("continuing", {}).get(edit["id"]) == digest(prior)),
                     "Cannot edit a concurrent read")
-            require(not set([*edit.get("refs", []), *edit.get("diagnostics", [])]) - claim["inputs"].keys(),
+            require(not set([*edit.get("refs", []), *edit.get("diagnostics", []), *edit.get("resolves", [])]) - claim["inputs"].keys(),
                     "Unseen observation")
             if nodes[edit["id"]] != state["nodes"].get(edit["id"]):
                 nodes[edit["id"]]["recorded_at"] = state["seq"] + 1

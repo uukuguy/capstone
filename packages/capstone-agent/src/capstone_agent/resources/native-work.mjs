@@ -34,6 +34,7 @@ export const workPolicy='Use the current instruction and work_view. Observations
   'Use index[node].outline.returned_items for the exact length of each returned array. Never infer a source total from a page. '+
   'Use fields_at and the exact array pointers in returned_items. The root starts at the source, outside summary/result. '+
   'Inspect missing fields together using their issued node ids. If a field is absent check the actual contract or change the approach. '+
+  'When new complete ok evidence resolves a prior limitation in decision_need.coverage_limits, list its node id in findings[].resolves alongside the new refs. '+
   'Cite only eligible_refs. Failed actions explain a limitation but establish no business fact. When work is pending add independent work or wait.';
 
 // Change only the model-facing menu. The dispatcher, authority and exact
@@ -166,6 +167,7 @@ export function workTool(reader){
           properties:{id:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',description:'Optional new finding id.'},
             text:{type:'string',minLength:1,maxLength:1024},refs:{...list,minItems:1},
             answers:{...list,maxItems:8,description:'Question ids this assessment answers.'},
+            resolves:{...list,maxItems:16,description:'Optional prior node ids in decision_need.coverage_limits (non-unknown observations or limited findings) superseded by new complete ok evidence in refs.'},
             status:{type:'string',enum:['supported','limited','refuted'],
               description:'Normally omit. The host checks every ref and marks an incomplete basis limited. Use limited for other gaps or refuted for counterevidence.'}}}},
       decision:{type:'string',minLength:1,maxLength:1024,description:'The specific unanswered question or choice that affects the answer. Use the user language.'},
@@ -245,8 +247,8 @@ function workRecord(message){
          !record.questions.every(q=>keys(q,['id','text'])&&typeof q.id==='string'&&typeof q.text==='string')))||
        (record.decision!==undefined&&typeof record.decision!=='string')||
        (record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>4||
-         !record.findings.every(f=>keys(f,['id','text','refs','status','answers'])&&(f.id===undefined||typeof f.id==='string')&&
-           typeof f.text==='string'&&ids(f.refs)&&ids(f.answers)&&
+         !record.findings.every(f=>keys(f,['id','text','refs','status','answers','resolves'])&&(f.id===undefined||typeof f.id==='string')&&
+           typeof f.text==='string'&&ids(f.refs)&&ids(f.answers)&&ids(f.resolves)&&
            (f.status===undefined||typeof f.status==='string')))))return {record:null};
     const update=Object.hasOwn(record,'reader')?{reader:record.reader}:{};
     delete record.reader;
@@ -291,16 +293,27 @@ function decisionBrief(view){
       'Use agent_work with questions (one id and text per independently answerable part), decision, addresses and reader alongside your reads. '+
       'Never call it alone to make a plan. For a simple task proceed directly.';
   }
+  if(view.reason==='capability'){
+    const loaded=need.capabilities?.some(key=>view.index[key]?.tool==='agent_tool_load');
+    return loaded
+      ?'Activated tool contracts are now available in this turn. Loading does not run a tool. '+
+        'Call the relevant active tool directly with its published arguments, or submit granted reads in agent_work changes to obtain required evidence. '+
+        'Do not deliver before gathering evidence unless the instruction asks only about capabilities or contracts; for that case cite the load node in agent_work deliver.'
+      :'Capability discovery completed without business data. Load needed inactive contracts together with agent_tool_load or call an already active tool. '+
+        'Deliver only if the catalog result already answers the request or confirms no authorized source exists.';
+  }
   const review=need.review?'Assess the affected questions in decision_need.review. ': 'Assess the latest results against the request. ';
   if(need.deferred?.length)return review+'The results in decision_need.deferred have an index entry only. '+
     'Use agent_work focus with their node ids if needed. Do not repeat the read or infer absence from a missing body. '+
     'If other evidence suffices, report what it supports and any remaining limits.';
-  return review+'If ready, call agent_work with deliver and findings or basis now, including limitations. '+
+  const activationNote=need.new.some(key=>view.index[key]?.tool==='agent_tool_load')
+    ?'Newly loaded tool contracts are now active in this turn; call them if required data remain missing. ':'';
+  return activationNote+review+'If ready, call agent_work with deliver and findings or basis now, including limitations. '+
     (need.questions?'Use the exact question ids. ':'Omit answers when no question ids exist. ')+
     'Otherwise choose only work that can change the answer. Keep findings in that same decision.';
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,canonicalize}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,activeTools,canonicalize}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -415,8 +428,15 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     options?.(decision_need.can_advance,reconsider&&Object.keys(decision_need.seen_before??{}).length>0,
       decision_need.can_execute);
     if(decision_need.new.some(key=>packet.index[key]?.tool==='agent_tool_load')){
-      packet.activation='Loading a contract does not run it. Choose a relevant active tool directly with its published arguments, '+
-        'or plan reads in changes. For a catalog answer cite the load. If blocked, report a limited finding.';
+      const activeLoaded=activeTools?.()??[];
+      const plannable=activeLoaded.filter(name=>packet.grants.includes(name));
+      packet.activation={
+        ...(activeLoaded.length?{active_tools:activeLoaded}:{}),
+        ...(plannable.length?{plannable_reads:plannable}:{}),
+        notice:'Activated contracts are now available in this turn. Loading does not run a tool. '+
+          'Choose a relevant active tool directly with its published arguments, or plan granted reads in agent_work changes. '+
+          'For a catalog-only answer cite the load. If blocked, report a limited finding.',
+      };
     }
     const locations=new Map();
     bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{

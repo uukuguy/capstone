@@ -1472,7 +1472,11 @@ def test_progressive_publication_resolves_only_model_selected_read(tmp_path, fin
     replies = {"read": [plan, DONE], "plain": [DONE],
                "catalog": [select("agent_work", {"deliver": "Ready.", "basis": ["t1_0"]}, "catalog")]}
     requests, _, state = run_sdk(tmp_path, cfg, [load, *replies[finish]], gateway)
-    assert "activation" in work_view(requests[1])
+    activated = work_view(requests[1])
+    assert activated["reason"] == "capability"
+    assert activated["activation"]["active_tools"] == [READ]
+    assert activated["activation"]["plannable_reads"] == [READ]
+    assert "Activated tool contracts" in str(requests[1]["messages"][-1]["content"])
     for req in requests:
         schema = next(t["function"]["parameters"] for t in req["tools"] if t["function"]["name"] == "agent_work")
         assert not {"advance", "execute"}.intersection(schema["properties"])
@@ -3200,3 +3204,79 @@ def test_repair_retains_the_evidence_boundary_and_cites_only_the_corrected_choic
     assert original["decision_need"]["evidence"] == repair["decision_need"]["evidence"]
     assert "Unverified draft" not in json.dumps(repair)
     assert state["result"]["references"] == {"t1_0": "a"} and state["result"]["outcome"] == "limited"
+
+
+def test_delivery_resolves_prior_limitations_only_with_new_verified_evidence(tmp_path):
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        if key == "first":
+            return {"structuredContent": {"status": "ok", "data": {}, "gaps": [{"code": "missing"}]}}
+        return {"structuredContent": {"status": "ok", "data": {"value": 42}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "first"}, "call-first")
+    second = select("agent_work", {"changes": [{"id": "second", "tool": READ, "arguments": {"key": "second"}}]}, "plan-second")
+    bad_resolve = select("agent_work", {"deliver": "Bad.", "findings": [
+        {"text": "Invalid resolve.", "refs": ["second"], "resolves": ["second"]}]}, "bad")
+    good_resolve = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"text": "Verified from second source.", "refs": ["second"], "resolves": ["t1_0"]}]}, "good")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, bad_resolve, good_resolve], gateway)
+    assert work_view(requests[2])["reason"] == "synthesis"
+    assert work_view(requests[3])["reason"] == "repair"
+    assert state["result"]["outcome"] == "complete"
+    assert state["result"]["limits"] == []
+    assert set(state["result"]["references"]) == {"second"}
+
+
+def test_delivery_keeps_unresolved_second_limit_and_rejects_capability_resolve(tmp_path):
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        if key in {"first", "extra"}:
+            return {"structuredContent": {"status": "partial", "data": {"key": key}}}
+        return {"structuredContent": {"status": "ok", "data": {"value": 99}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load"]
+    cfg["thinInitialContext"] = True
+    load = select("agent_tool_load", {"names": [READ]}, "load")
+    pair = select("agent_work", {"changes": [
+        {"id": "first", "tool": READ, "arguments": {"key": "first"}},
+        {"id": "extra", "tool": READ, "arguments": {"key": "extra"}}]}, "pair")
+    bad_cap_resolve = select("agent_work", {"deliver": "Bad.", "findings": [
+        {"text": "Load cannot resolve.", "refs": ["t1_0"], "resolves": ["first"]}]}, "bad-cap")
+    third = select("agent_work", {"changes": [
+        {"id": "third", "tool": READ, "arguments": {"key": "third"}}]}, "third")
+    partial_resolve = select("agent_work", {"deliver": "Ready.", "findings": [
+        {"text": "Resolved first only.", "refs": ["third"], "resolves": ["first"]}]}, "partial")
+    requests, _, state = run_sdk(tmp_path, cfg, [load, pair, bad_cap_resolve, third, partial_resolve], gateway)
+    assert work_view(requests[3])["reason"] == "repair"
+    assert state["result"]["outcome"] == "limited"
+    assert state["result"]["limits"] == ["extra"]
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_final_work_record_supports_valid_resolves_and_omits_invalid_resolves(tmp_path, valid):
+    async def upstream(name, arguments, catalog):
+        if arguments["key"] == "first":
+            return {"structuredContent": {"status": "ok", "data": {}, "gaps": [{"code": "missing"}]}}
+        return {"structuredContent": {"status": "ok", "data": {"value": 7}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    first = select(READ, {"key": "first"}, "call-first")
+    second = select("agent_work", {"changes": [
+        {"id": "second", "tool": READ, "arguments": {"key": "second"}}]}, "call-second")
+    resolves = ["t1_0"] if valid else ["missing_node"]
+    final = {"content": "<capstone-work>" + json.dumps({
+        "findings": [{"text": "Checked.", "refs": ["second"], "resolves": resolves}]
+    }) + "</capstone-work>\n" + DONE["content"]}
+    _, _, state = run_sdk(tmp_path, cfg, [first, second, final], gateway)
+    if valid:
+        assert state["result"]["outcome"] == "complete"
+        assert state["result"]["limits"] == []
+        assert set(state["result"]["references"]) == {"second"}
+    else:
+        assert state["result"]["outcome"] == "limited"
+        assert state["result"]["limits"] == ["t1_0"]

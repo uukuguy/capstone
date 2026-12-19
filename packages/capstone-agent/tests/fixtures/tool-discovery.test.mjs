@@ -885,4 +885,10 @@ test('agent_tool_load with appendLoads auto-includes companions unless legacy mo
 
   const legacyOptIn=JSON.parse((await legacyController.tools[1].execute('load-opt-in',{names:['data_gateway_list_slice_views'],include_companions:true})).content[0].text);
   assert.ok(legacyOptIn.auto_included_companions.includes('data_gateway_describe_slice_view'));
+
+  const hooks=new Map();
+  legacyController.configure({on:(name,fn)=>hooks.set(name,fn),getActiveTools:()=>[],setActiveTools:()=>{}});
+  assert.deepEqual(legacyController.activeToolNames(),[]);
+  hooks.get('turn_end')?.();
+  assert.deepEqual(legacyController.activeToolNames(),['data_gateway_describe_slice_view','data_gateway_list_slice_views','data_gateway_run_slice_view']);
 });

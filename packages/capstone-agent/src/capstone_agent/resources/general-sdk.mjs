@@ -419,6 +419,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   let contracts=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
+    loadedToolNames:()=>[...loaded].sort(),
     project(context){
       const current=new Map((context.tools??[]).filter(tool=>grants.has(tool.name))
         .map(tool=>[tool.name,tool]));
@@ -2208,6 +2209,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
+      activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),
       options:(available,reconsider,executions)=>{
         config.workOptions=available;
         config.workReconsider=reconsider;

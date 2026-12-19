@@ -180,3 +180,10 @@ uv run --project packages/pandapower-application pyright packages/capability-age
 `dev` 的自主工作代码至 #790 `a306731b0`。#788、#789 和 #790 三个受检提交的文件树分别与合入结果一致。三次 macOS 聚焦检查均通过。#790 的[首次检查](https://github.com/uukuguy/capstone/actions/runs/50383900481/attempts/1)未获得执行器，排队 15 分 2 秒后取消，执行步骤为零。[原提交重试](https://github.com/uukuguy/capstone/actions/runs/50383900481/attempts/2)中，正式 Pi 及直接使用方的聚焦步骤用时 5 分 58 秒。
 
 远端内核 172 项通过，应用 1034 项通过、36 项跳过。应用测试本机 1035 项通过、35 项跳过。远端多跳过的一项检查历史翻页时是否只显示已绑定的公开进展。按远端顺序定位到 PostgreSQL 参数组。在无数据库连接时复现跳过。为本机提供专用临时 PostgreSQL 后，内存和数据库两个参数组都通过。未运行完整发布检查。
+
+
+## 2026-12-19 能力激活唤醒与证据解除旧限制
+
+- **能力激活唤醒与决策视图**：当本轮新增回执全部为成功的 `capability` 关系（如 `agent_tool_load` 或 `agent_tool_search`）且没有待处理局部异常时，内核路由返回 `reason: "capability"`，不再以 `synthesis` 催促交付。`native-work.mjs` 从 `discovery.activeToolNames()` 与 `thinToolView.loadedToolNames()` 读取当前激活集合，在 `work_view.activation` 暴露 `active_tools` 与可在 `changes` 中规划的 `plannable_reads`，并在 `decisionBrief` 中引导模型直接调用已激活工具或提交授权读取。
+- **依据解除历史限制**：工作图支持 `supported` 结论上的 `findings[].resolves`，仅允许引用与旧限制不同的完整 `ok` 原件（非 `capability` 载入，也非仅基于 `partial`/`gap` 原件的局部字段读取）；`unknown` 观察与原件撤回/改令失效后的悬空引用均受保护。当既有 `question` 由更新的完整 `ok` 原件回答并生成 `supported` 结论时，对应的旧 `limited` 结论与问题级非 `unknown` 限制一并从 `coverage_limits`、`delivery_limits` 和 `counterevidence` 解除；撤回新 `ok` 原件时自动重新暴露原限制。
+- **本机聚焦验证**：内核与边界测试 176 项通过；原生工作 SDK 回归 `test_native_work.py` 322 项通过；`tool-discovery.test.mjs` 47 项通过；改动 Python 模块 `pyright` 零错误；720 条调度交错复查全部通过。未修改 `main`、未部署远端，也未更改既有默认开关。

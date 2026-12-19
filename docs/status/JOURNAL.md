@@ -2839,3 +2839,4 @@ check passed. No CI, integration or remote deployment performed.
 - 15:05 Deployed c2c0a6f76 to limit unsupported delivery. Replayed both gateway trials. [#793](../reviews/2026-12-19-dky3-work.md)
 - 15:05 Deployed de180f7e9 to compare source inputs. Both development badges show c1ea39cca019. [#794](../reviews/2026-12-19-dky3-work.md)
 - 15:30 Recorded verified deployment identities and gateway retests [180d29e59]. Approved handoff prioritizes post-load execution and resolving stale limits.
+- 15:52 Implemented capability-activation wake/view and evidence-backed limitation resolution on fix/work-wake-activation-limits-20261219; 176 kernel, 322 native-work, 47 discovery, pyright, and 720 schedule checks pass.

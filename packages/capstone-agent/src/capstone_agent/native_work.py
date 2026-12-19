@@ -664,7 +664,7 @@ class NativeWork:
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         identities = set()
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "status", "refs", "answers"},
+            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "status", "refs", "answers", "resolves"},
                     "Invalid finding")
             key = identifier(finding.get("id", f"f{prefix}_{i}"))
             require(key not in identities, "Use a distinct id for each finding")
@@ -673,7 +673,8 @@ class NativeWork:
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
             item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links,
-                        **({"targets": finding["answers"]} if "answers" in finding else {}))
+                        **({"targets": finding["answers"]} if "answers" in finding else {}),
+                        **({"resolves": finding["resolves"]} if "resolves" in finding else {}))
             if key in self.basis:
                 require(self.basis[key] == item, "Use a new finding id for a changed assessment")
             elif "id" in finding or item not in self.basis.values():

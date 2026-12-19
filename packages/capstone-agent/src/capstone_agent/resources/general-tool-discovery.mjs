@@ -484,6 +484,7 @@ export function createToolDiscovery({tools,publications,contractHashes={},admitt
     return tool.execute(...args);
   }};}
   return {tools:[search,load],initialToolNames,installSession,close,
+    activeToolNames:()=>[...active].sort(),
     setLoadedWrapper:fn=>{wrapLoaded=fn;},
     admittedTools:[...entries.values()].map(({tool})=>tool),
     guardedTools:[...entries].filter(([,entry])=>!entry.publication.progressive||Object.hasOwn(entry.publication,'inputSchema')).map(([name,{tool}])=>({...tool,async execute(...args){
