@@ -2,9 +2,11 @@ import {useEffect,useState} from 'react'
 import type {PresentationData,SlideData} from '@office-kit/pptx'
 
 /** Verified private file bytes only. SVG is displayed as an image, never active DOM. */
-export default function PptxPreview({name,url}:{name:string;url?:string}) {
+export default function PptxPreview({name,url,controlledPage}:{name:string;url?:string;controlledPage?:number}) {
   const [deck,setDeck]=useState<{url:string;presentation:PresentationData;slides:readonly SlideData[]}>()
-  const [page,setPage]=useState(0),[error,setError]=useState(''),[image,setImage]=useState<{url:string;page:number;src:string}>()
+  const [internalPage,setPage]=useState(0),[error,setError]=useState(''),[image,setImage]=useState<{url:string;page:number;src:string}>()
+  const maxPage=deck?Math.max(0,deck.slides.length-1):0
+  const page=controlledPage!==undefined?Math.max(0,Math.min(controlledPage,maxPage)):internalPage
   useEffect(()=>{
     const controller=new AbortController();setError('');setPage(0);setDeck(undefined)
     if(!url?.startsWith('blob:')){setError('演示文稿暂不可预览，请下载原文件查看。');return}

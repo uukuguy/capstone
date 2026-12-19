@@ -29,7 +29,7 @@ export type ThreadCommand = {
 
 export type ThreadTransportState = 'live' | 'reconnecting' | 'resync_required' | 'offline'
 
-import type {ProductIndex,ProductQuery,ProductRef,ProductResolution} from './threadProducts'
+import type {PptxOutline,ProductConvertOptions,ProductConvertResult,ProductEditPayload,ProductEntry,ProductIndex,ProductQuery,ProductRef,ProductResolution} from './threadProducts'
 import type {BlockReader} from './productBlocks'
 import type {SeriesClient} from './productSeries'
 
@@ -39,6 +39,9 @@ export interface ThreadTransport extends Partial<SeriesClient>, Partial<RowClien
   readProductMetadata?(ref:ProductRef,signal?:AbortSignal):Promise<Pick<ProductResolution,'entry'>>
   resolveProduct?(ref:ProductRef,signal?:AbortSignal):Promise<ProductResolution>
   downloadProductsBundle?(threadId:string,refs:readonly ProductRef[],bundleName?:string,signal?:AbortSignal):Promise<{blob:Blob;fileName:string}>
+  convertProduct?(threadId:string,ref:ProductRef,targetFormat:string,options?:ProductConvertOptions,signal?:AbortSignal):Promise<ProductConvertResult>
+  readPptxOutline?(threadId:string,ref:ProductRef,signal?:AbortSignal):Promise<PptxOutline>
+  editProduct?(threadId:string,payload:ProductEditPayload,signal?:AbortSignal):Promise<{product:ProductEntry}>
   uploadThreadMaterial?(threadId:string,file:File,signal?:AbortSignal):Promise<unknown>
   removeThreadMaterial?(threadId:string,materialId:string,signal?:AbortSignal):Promise<unknown>
   readNativeArtifacts?(threadId:string,attemptId:string,after?:number,signal?:AbortSignal):Promise<NativeArtifactPage>
@@ -104,6 +107,8 @@ export class CapstoneThreadClient {
   prepareResultRows:RowClient['prepareResultRows']=(...args)=>{if(!this.transport.prepareResultRows)throw new Error('当前服务不支持行引用');return this.transport.prepareResultRows(...args)}
   get supportsProductIndex():boolean{return Boolean(this.transport.readProductIndex&&this.transport.resolveProduct)}
   get supportsProductBundle():boolean{return Boolean(this.transport.downloadProductsBundle)}
+  get supportsProductConvert():boolean{return Boolean(this.transport.convertProduct)}
+  get supportsProductEdit():boolean{return Boolean(this.transport.editProduct)}
   get supportsProductBlocks():boolean{return Boolean(this.transport.readProductBlocks)}
   get supportsProductSeries():boolean{return Boolean(this.transport.discoverProductSeries&&this.transport.commandProductSeries&&this.transport.compareProducts&&this.transport.productSources&&this.transport.seriesMembers)}
   discoverProductSeries:SeriesClient['discoverProductSeries']=(...args)=>{if(!this.transport.discoverProductSeries)throw new Error('当前服务不支持成果系列');return this.transport.discoverProductSeries(...args)}
@@ -130,6 +135,18 @@ export class CapstoneThreadClient {
   async downloadProductsBundle(threadId:string,refs:readonly ProductRef[],bundleName?:string,signal?:AbortSignal):Promise<{blob:Blob;fileName:string}>{
     if(!this.transport.downloadProductsBundle)throw new Error('当前服务暂不支持打包下载')
     return this.transport.downloadProductsBundle(threadId,refs,bundleName,signal)
+  }
+  async convertProduct(threadId:string,ref:ProductRef,targetFormat:string,options?:ProductConvertOptions,signal?:AbortSignal):Promise<ProductConvertResult>{
+    if(!this.transport.convertProduct)throw new Error('当前服务暂不支持格式转换')
+    return this.transport.convertProduct(threadId,ref,targetFormat,options,signal)
+  }
+  async readPptxOutline(threadId:string,ref:ProductRef,signal?:AbortSignal):Promise<PptxOutline>{
+    if(!this.transport.readPptxOutline)throw new Error('当前服务暂不支持 PPTX 大纲读取')
+    return this.transport.readPptxOutline(threadId,ref,signal)
+  }
+  async editProduct(threadId:string,payload:ProductEditPayload,signal?:AbortSignal):Promise<{product:ProductEntry}>{
+    if(!this.transport.editProduct)throw new Error('当前服务暂不支持制品就地编辑')
+    return this.transport.editProduct(threadId,payload,signal)
   }
 
   async uploadThreadMaterial(threadId:string,file:File,signal?:AbortSignal) {

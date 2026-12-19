@@ -1297,6 +1297,20 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     if(!trimmed)return
     setInjectedDraft({text:trimmed,nonce:++draftNonceRef.current})
   },[])
+  const reviseProductWithAgent=useCallback((entry:ProductEntry,hint?:string)=>{
+    const fileName=(typeof entry.source.file_name==='string'&&entry.source.file_name)||entry.title
+    if(entry.capabilities.select){
+      setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context'},nonce:Date.now()})
+    }else if(entry.capabilities.select_excerpt){
+      setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',excerpt:{max_bytes:applicationCapacity('product_excerpt_bytes')}},nonce:Date.now()})
+    }
+    const versionSuffix=entry.ref.revision?` (v${entry.ref.revision})`:''
+    const targetPart=hint?`的${hint}`:''
+    setInjectedDraft({
+      text:`请基于制品《${fileName}${versionSuffix}》${targetPart}进行修订：`,
+      nonce:++draftNonceRef.current,
+    })
+  },[])
   const artifactsView = artifactsEnabled ? {
     id: 'artifacts',
     label: '制品工坊',
@@ -1338,9 +1352,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     }}
     onReference={(entry,excerpt,local,row)=>setRequestedReference({selection:{ref:entry.ref,purpose:'historical-context',...(excerpt?{excerpt}:{}),...(local?{local_selection:local}:{}),...(row?{row_selection:row}:{})},nonce:Date.now()})}
     onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}} onPublishedDelivery={()=>{notifyWorkspace('capstone-session-renamed')}} onLocate={attemptId=>void locateInstruction(attemptId)} onBrowse={entry=>{if(entry.ref.attempt_id!==latestInstructionAttempt)markManualView();else setRequestedProduct(undefined)}} onInspect={setInspectedProductAttempt}
-    onOpenInArtifacts={artifactsEnabled ? entry => { void openProductInArtifacts(entry) } : undefined}
-    openingInArtifacts={convertingProduct}
-    artifactOpenError={artifactConvertError}
+    onAgentRevise={reviseProductWithAgent}
     fallback={<><details open={requestedProduct?.origin==='native_file'}><summary>指令文件</summary>{filesPanel}</details><details><summary>任务交付</summary><TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision}/></details><details><summary>过程记录</summary>{processPanel}</details></>}/>
   const materials=inputCatalog?.materials||[]
   const remainingMaterialBytes=Math.max(0,applicationCapacity('inline_material_bytes')-materials.reduce((sum,item)=>sum+(item.size_bytes||0),0))
@@ -1578,7 +1590,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={requestedSourceView.scope_id} transport={transport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace storageKey={`${namespace}.${currentId}.electrical-view`} transport={transport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
-      artifactsView,
+      artifactsView: resourceView === 'artifacts' ? artifactsView : null,
       debugView,
     })}
     selectedResourceView={resourceView} onResourceViewChange={selectResourceView}

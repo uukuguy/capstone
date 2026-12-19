@@ -15,7 +15,7 @@ import { parseProcessProducts } from './processProducts'
 import {parseInstructionTakeover,type WorkCommand} from './threadWorkProtocol'
 import {parseNativeArtifact,parseNativeArtifacts,type NativeArtifact} from './nativeArtifacts'
 import {recordAnswerArrival} from './answerRenderTiming'
-import {compareRowIds,parseProductIndex,parseProductRef,parseProductResolution,parseProductMetadata,parseContextProductRefs,type ProductQuery,type ProductRef} from './threadProducts'
+import {compareRowIds,parseProductEntry,parseProductIndex,parseProductRef,parseProductResolution,parseProductMetadata,parseContextProductRefs,type PptxOutline,type ProductConvertOptions,type ProductConvertResult,type ProductEditPayload,type ProductEntry,type ProductQuery,type ProductRef} from './threadProducts'
 import {object,parseSeries,parseComparison,type SeriesCommand} from './productSeries'
 import {parseBlockJob,parseBlockPage} from './productBlocks'
 import {transferResource,parseStoredResources} from './resourceUploads'
@@ -990,6 +990,94 @@ export class HttpThreadTransport implements ThreadTransport {
       blob: await response.blob(),
       fileName: match?.[1] || 'capstone-products.zip',
     }
+  }
+
+  async convertProduct(
+    threadId: string,
+    ref: ProductRef,
+    targetFormat: string,
+    options: ProductConvertOptions = {},
+    signal?: AbortSignal,
+  ): Promise<ProductConvertResult> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/convert`
+    const response = await this.fetcher(this.base + path, {
+      signal,
+      method: 'POST',
+      credentials: this.requestCredentials,
+      cache: 'no-store',
+      headers: {
+        ...this.workspaceHeaders,
+        ...this.csrfHeaders,
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        [THREAD_VERSION_HEADER]: this.protocolVersion,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        ref,
+        target_format: targetFormat,
+        save_as_product: Boolean(options.saveAsProduct),
+        ...(options.template ? { template: options.template } : {}),
+      }),
+    })
+    await this.checkWorkspace(response)
+    await checkResponseVersion(response, this.protocolVersion)
+    if (!response.ok) {
+      const text = await response.text()
+      let body: unknown
+      try { body = JSON.parse(text) as unknown } catch { body = undefined }
+      throw responseError(response.status, body, this.accountMode)
+    }
+    if (options.saveAsProduct) {
+      const data = await response.json() as { product: unknown; file_name: string; media_type: string; byte_size: number }
+      return {
+        saved: true,
+        product: parseProductEntry(data.product, threadId),
+        fileName: data.file_name,
+        mediaType: data.media_type,
+        byteSize: data.byte_size,
+      }
+    }
+    const disposition = response.headers.get('content-disposition') || ''
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;\s]+)/i)
+    const asciiMatch = disposition.match(/filename="([^"]+)"/)
+    let fileName = `converted.${targetFormat}`
+    if (utf8Match?.[1]) {
+      try { fileName = decodeURIComponent(utf8Match[1]) } catch { fileName = asciiMatch?.[1] || fileName }
+    } else if (asciiMatch?.[1]) {
+      fileName = asciiMatch[1]
+    }
+    return {
+      saved: false,
+      blob: await response.blob(),
+      fileName,
+      mediaType: response.headers.get('content-type') || 'application/octet-stream',
+    }
+  }
+
+  async readPptxOutline(threadId: string, ref: ProductRef, signal?: AbortSignal): Promise<PptxOutline> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/pptx-outline`
+    const body = await this.request(path, {
+      method: 'POST',
+      body: JSON.stringify({ ref }),
+      signal,
+    }) as PptxOutline
+    if (!body || body.schema !== 'capstone-pptx-outline/1' || !Array.isArray(body.slides)) {
+      throw new Error('PPTX 结构读取失败')
+    }
+    return body
+  }
+
+  async editProduct(threadId: string, payload: ProductEditPayload, signal?: AbortSignal): Promise<{ product: ProductEntry }> {
+    const path = `${this.resourcePath}/${encodeURIComponent(threadId)}/products/edit`
+    const body = await this.request(path, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }) as { schema?: string; product?: unknown }
+    if (!body || body.schema !== 'capstone-product-edited/1') {
+      throw new Error('保存修订版本失败')
+    }
+    return { product: parseProductEntry(body.product, threadId) }
   }
 
   async uploadThreadMaterial(threadId:string,file:File,signal?:AbortSignal):Promise<unknown> {
