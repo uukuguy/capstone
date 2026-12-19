@@ -305,7 +305,8 @@ def test_recall_prior_deduplicates_atlas_nodes_and_projects_structured_prior_hit
          'identity': ['object', 'pwrgrid', '0101340000']},
         {'id': 'm1', 'kind': 'metric', 'label': '调度口径风电有功功率', 'source_table': 'SG_CON_PWRGRID_B',
          'identity': ['metric', 'pwrgrid', '16012001']},
-        {'id': 'm2', 'kind': 'metric', 'label': '调度口径风电有功功率', 'source_table': 'SG_CON_PWRGRID_B',
+        {'id': 'm2', 'kind': 'metric', 'label': '调度口径风电有功功率', 'unit': 'MW',
+         'source_table': 'SG_DATACENTER.SG_SYS_MEAS_B',
          'identity': ['metric', 'pwrgrid', '16012001']},
     ]
     recipes = [{
@@ -338,6 +339,9 @@ def test_recall_prior_deduplicates_atlas_nodes_and_projects_structured_prior_hit
     assert hits['experience'][0]['kind'] == 'recipe'
     assert hits['experience'][0]['hit_count'] == 3
     assert len(hits['atlas']) == 2
+    assert hits['atlas'][0]['kind'] == 'object'
+    assert hits['atlas'][1]['kind'] == 'metric'
+    assert 'MW' in hits['atlas'][1]['detail'] and 'SG_CON_PWRGRID_B' in hits['atlas'][1]['detail']
 
     query = '查询安徽电网调度口径风电有功功率'
     notes = ReaderUpdates('task_1', 'att_1', query, 1)

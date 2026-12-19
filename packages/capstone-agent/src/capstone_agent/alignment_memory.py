@@ -519,6 +519,52 @@ def _hit_quirk(quirk: dict) -> dict:
     }
 
 
+def _semantic_node_key(doc: dict) -> tuple[str, str]:
+    kind = str(doc.get('kind') or 'node')
+    identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
+    if kind in {'object', 'metric'} and len(identity) > 2 and identity[2]:
+        return (kind, str(identity[2]))
+    if kind == 'object_type' and len(identity) > 1 and identity[1]:
+        return (kind, str(identity[1]))
+    return (kind, str(doc.get('label') or doc.get('id') or ''))
+
+
+def _merge_duplicate_node(primary: dict, duplicate: dict) -> dict:
+    """Merge complementary metadata (e.g. unit from SG_SYS_MEAS_B + domain table from SG_CON_PWRGRID_B)."""
+    merged = dict(primary)
+    if not merged.get('unit') and duplicate.get('unit'):
+        merged['unit'] = duplicate['unit']
+    p_table = str(merged.get('source_table') or '')
+    d_table = str(duplicate.get('source_table') or '')
+    if d_table and (not p_table or ('SYS_MEAS' in p_table.upper() and 'SYS_MEAS' not in d_table.upper())):
+        merged['source_table'] = d_table
+    if not merged.get('type_label') and duplicate.get('type_label'):
+        merged['type_label'] = duplicate['type_label']
+    return merged
+
+
+def _select_balanced_atlas_nodes(matched: list[dict], *, limit: int = 8) -> list[dict]:
+    """Deduplicate by semantic identity (merging unit/table) and balance objects with metrics."""
+    deduped: list[dict] = []
+    index_by_key: dict[tuple[str, str], int] = {}
+    for doc in matched:
+        key = _semantic_node_key(doc)
+        if key in index_by_key:
+            idx = index_by_key[key]
+            deduped[idx] = _merge_duplicate_node(deduped[idx], doc)
+        else:
+            index_by_key[key] = len(deduped)
+            deduped.append(doc)
+    objects = [doc for doc in deduped if doc.get('kind') == 'object']
+    others = [doc for doc in deduped if doc.get('kind') != 'object']
+    if objects and others:
+        picked_objects = objects[:3]
+        picked_ids = {doc['id'] for doc in picked_objects}
+        rest = [doc for doc in deduped if doc['id'] not in picked_ids]
+        return [*picked_objects, *rest[: max(0, limit - len(picked_objects))]]
+    return deduped[:limit]
+
+
 def _hit_atlas_node(doc: dict) -> dict:
     label = str(doc.get('label') or '')
     identity = doc.get('identity') if isinstance(doc.get('identity'), list) else []
@@ -658,15 +704,13 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
 
     atlas_entries: list[tuple[str, str, dict, str | None]] = []
     top_nodes: list[dict] = []
-    for doc in matched:
+    for doc in _select_balanced_atlas_nodes(matched, limit=8):
         line = _node_line(doc, rich=layered)
         if line in seen_lines:
             continue
         seen_lines.add(line)
         top_nodes.append(doc)
         atlas_entries.append((line, 'atlas', _hit_atlas_node(doc), None))
-        if len(top_nodes) >= 8:
-            break
     top_ids = {doc['id'] for doc in top_nodes}
     edge_count = 0
     for edge in snapshot_edges:
