@@ -175,6 +175,15 @@ describe('GatewayInstanceDossier', () => {
           { domain: 'active_power', default_unit: 'MW', note: '国调有功功率业内缺省' },
           { domain: 'voltage', default_unit: 'kV' },
         ],
+        entity_domains: [
+          {
+            object_type: 'pwrgrid',
+            label: '电网',
+            source_table: 'SG_CON_PWRGRID_B',
+            approx_count: 2610,
+            primary_capabilities: ['省网/区域分钟级新能源、负荷与发电时序查询'],
+          },
+        ],
         verified_view_summary: {
           total_views: 3,
           coverage_by_entity: [{ entity_type: 'substation', count: 2 }],
@@ -192,5 +201,7 @@ describe('GatewayInstanceDossier', () => {
     expect(screen.getByText(/3 项（substation×2）/)).toBeTruthy()
     expect(screen.getByText('active_power: MW')).toBeTruthy()
     expect(screen.getByText('voltage: kV')).toBeTruthy()
+    expect(screen.getByText('约 2,610 条')).toBeTruthy()
+    expect(screen.getByText('省网/区域分钟级新能源、负荷与发电时序查询')).toBeTruthy()
   })
 })

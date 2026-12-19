@@ -110,6 +110,9 @@ export type GatewayInstanceProfile = {
   instance_id?: string
   instance_name?: string
   active_source?: string
+  provider_id?: string
+  source_instance?: string
+  data_environment?: string
   catalog_revision?: string
   schema_fingerprint?: string
   data_source_summary?: string

@@ -487,6 +487,11 @@ export default function GatewayInstanceDossier({
             ? tc.common_sample_seconds.map(s => (s >= 3600 ? `${s / 3600}h` : s >= 60 ? `${s / 60}m` : `${s}s`)).join(' / ')
             : null
           const vvs = profile?.verified_view_summary
+          const profileDomainMap = new Map(
+            (profile?.entity_domains ?? []).map(d => [d.object_type, d] as const),
+          )
+          const formatApproxCount = (n: number): string =>
+            n >= 10000 ? `约 ${(n / 10000).toFixed(1)} 万条` : `约 ${n.toLocaleString()} 条`
           return (
             <div className="gid-panel" role="tabpanel">
               <article className="gid-item-card">
@@ -552,6 +557,7 @@ export default function GatewayInstanceDossier({
                 <div className="gid-domain-grid">
                   {filteredDomains.map(domain => {
                     const isExplored = domain.objects_count > 0 || domain.metrics_count > 0 || domain.recipes_count > 0
+                    const profDomain = profileDomainMap.get(domain.object_type)
                     return (
                       <article key={domain.object_type} className={`gid-domain-card${isExplored ? ' is-explored' : ''}`}>
                         <div className="gid-domain-top">
@@ -562,14 +568,23 @@ export default function GatewayInstanceDossier({
                           <span className={`gid-pill ${isExplored ? 'is-verified' : 'is-knowledge'}`}>
                             {isExplored
                               ? `${domain.objects_count}对象 · ${domain.metrics_count}指标${domain.recipes_count ? ` · ${domain.recipes_count}配方` : ''}`
-                              : 'Atlas 底座'}
+                              : profDomain?.approx_count !== undefined
+                                ? formatApproxCount(profDomain.approx_count)
+                                : 'Atlas 底座'}
                           </span>
                         </div>
-                        {domain.source_table && (
-                          <div className="gid-domain-table">基表：{domain.source_table}</div>
+                        {(domain.source_table || profDomain?.approx_count !== undefined) && (
+                          <div className="gid-domain-table">
+                            {domain.source_table ? `基表：${domain.source_table}` : ''}
+                            {isExplored && profDomain?.approx_count !== undefined ? ` · 全量${formatApproxCount(profDomain.approx_count)}` : ''}
+                          </div>
                         )}
-                        {domain.description && (
-                          <p className="gid-domain-desc">{domain.description}</p>
+                        {(domain.description || profDomain?.primary_capabilities?.length) && (
+                          <p className="gid-domain-desc">
+                            {profDomain?.primary_capabilities?.length
+                              ? profDomain.primary_capabilities.join('；')
+                              : domain.description}
+                          </p>
                         )}
                         {domain.relations.length > 0 && (
                           <div className="gid-domain-rels">

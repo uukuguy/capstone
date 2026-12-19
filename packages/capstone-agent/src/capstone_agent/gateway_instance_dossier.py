@@ -493,6 +493,9 @@ def normalize_instance_profile(raw: Any) -> dict[str, Any] | None:
         ('instance_id', 128),
         ('instance_name', 128),
         ('active_source', 128),
+        ('provider_id', 128),
+        ('source_instance', 128),
+        ('data_environment', 64),
         ('catalog_revision', 128),
         ('schema_fingerprint', 128),
         ('data_source_summary', 240),
@@ -587,6 +590,45 @@ def normalize_instance_profile(raw: Any) -> dict[str, Any] | None:
             profile['verified_view_summary'] = summary_doc
 
     return profile
+
+
+def format_instance_profile_prior(profile: Mapping[str, Any] | None) -> str:
+    """Format a compact L0 cold-start summary from gateway://instance-profile/v1 (<= 600 bytes)."""
+    if not isinstance(profile, Mapping) or profile.get('schema') != INSTANCE_PROFILE_SCHEMA:
+        return ''
+    lines: list[str] = []
+    head_parts = []
+    if profile.get('active_source'):
+        head_parts.append(f"活跃单源={profile['active_source']}")
+    if profile.get('data_source_summary'):
+        head_parts.append(str(profile['data_source_summary']))
+    if profile.get('catalog_revision'):
+        head_parts.append(f"rev={profile['catalog_revision']}")
+    if head_parts:
+        lines.append('【当前网关单源画像】' + ' · '.join(head_parts))
+    tc = profile.get('time_coverage')
+    if isinstance(tc, Mapping):
+        bits = []
+        if tc.get('earliest') or tc.get('latest'):
+            bits.append(f"{str(tc.get('earliest') or '')[:10]}~{str(tc.get('latest') or '')[:10]}")
+        if tc.get('default_timezone'):
+            bits.append(str(tc['default_timezone']))
+        if tc.get('window_semantics'):
+            bits.append(str(tc['window_semantics']))
+        samples = tc.get('common_sample_seconds')
+        if isinstance(samples, list) and samples:
+            bits.append('采样=' + '/'.join(
+                f"{s // 3600}h" if s >= 3600 and s % 3600 == 0 else f"{s // 60}m" if s >= 60 and s % 60 == 0 else f"{s}s"
+                for s in samples[:6]
+            ))
+        if bits:
+            lines.append('时间覆盖与窗口：' + ' · '.join(bits))
+    ucs = profile.get('unit_conventions')
+    if isinstance(ucs, list) and ucs:
+        unit_str = '、'.join(f"{u['domain']}={u['default_unit']}" for u in ucs[:8] if isinstance(u, Mapping) and u.get('domain') and u.get('default_unit'))
+        if unit_str:
+            lines.append(f'业内缺省量纲：{unit_str}')
+    return '\n'.join(lines)
 
 
 def build_slice_view_proposal(

@@ -331,12 +331,27 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             raise HTTPException(404, 'alignment_card_not_found')
         return {'deleted': card_id}
 
-    def _ensure_atlas_bootstrap(ws: str, binding: dict[str, str], nodes: list[dict]) -> bool:
+    def _ensure_atlas_bootstrap(
+        ws: str,
+        binding: dict[str, str],
+        nodes: list[dict],
+        *,
+        active_source_instance: str | None = None,
+    ) -> bool:
         if gateway_map_store is None or not binding.get('connection_id') or not binding.get('instance_id'):
             return False
-        if any(isinstance(n, dict) and n.get('kind') == 'object_type' for n in nodes):
+        if active_source_instance:
+            has_current_types = any(
+                isinstance(n, dict) and n.get('kind') == 'object_type'
+                and isinstance(n.get('identity'), list) and len(n['identity']) >= 2
+                and str(n['identity'][0]) == active_source_instance
+                for n in nodes
+            )
+            if has_current_types:
+                return False
+        elif any(isinstance(n, dict) and n.get('kind') == 'object_type' for n in nodes):
             return False
-        cache_key = (ws, str(binding['connection_id']), str(binding['instance_id']))
+        cache_key = (ws, str(binding['connection_id']), f"{binding['instance_id']}:{active_source_instance or ''}")
         now = time.monotonic()
         with bootstrap_lock:
             until = bootstrap_checked.get(cache_key, 0.0)
@@ -386,7 +401,35 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             profile_cache[cache_key] = (now + ttl, profile)
         return profile
 
-    def _read_all_map_items(ws: str, binding: dict[str, str], *, bootstrap: bool = True) -> tuple[list[dict], list[dict]]:
+    def _filter_active_source_graph(
+        nodes: list[dict],
+        edges: list[dict],
+        active_source_instance: str | None,
+    ) -> tuple[list[dict], list[dict]]:
+        """Isolate Atlas/map projection to the current single active source when present."""
+        if not active_source_instance:
+            return nodes, edges
+        scoped_nodes = [
+            n for n in nodes
+            if isinstance(n, dict) and isinstance(n.get('identity'), list)
+            and n['identity'] and str(n['identity'][0]) == active_source_instance
+        ]
+        if not scoped_nodes:
+            return nodes, edges
+        kept_ids = {n['id'] for n in scoped_nodes if n.get('id')}
+        scoped_edges = [
+            e for e in edges
+            if isinstance(e, dict) and e.get('source') in kept_ids and e.get('target') in kept_ids
+        ]
+        return scoped_nodes, scoped_edges
+
+    def _read_all_map_items(
+        ws: str,
+        binding: dict[str, str],
+        *,
+        bootstrap: bool = True,
+        active_source_instance: str | None = None,
+    ) -> tuple[list[dict], list[dict]]:
         if gateway_map_store is None:
             return [], []
         all_items = getattr(gateway_map_store, 'all_items', None)
@@ -395,13 +438,13 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         else:
             page = gateway_map_store.page(ws, binding, 0, 100)
             nodes, edges = page.get('nodes', []), page.get('edges', [])
-        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes):
+        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes, active_source_instance=active_source_instance):
             if callable(all_items):
                 nodes, edges = all_items(ws, binding, limit=2500)
             else:
                 page = gateway_map_store.page(ws, binding, 0, 100)
                 nodes, edges = page.get('nodes', []), page.get('edges', [])
-        return list(nodes), list(edges)
+        return _filter_active_source_graph(list(nodes), list(edges), active_source_instance)
 
     def _build_atlas_overview(nodes: list[dict], edges: list[dict], recipes: list[dict]) -> dict:
         by_id: dict[str, dict] = {}
@@ -514,7 +557,10 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         ws = request.state.workspace_name
 
         def _read_summary():
-            map_counts = _map_summary_counts(ws, binding)
+            instance_profile = _read_instance_profile(binding)
+            active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
+            nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src)
+            map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
             dossier_counts = (
                 gateway_dossier_store.counts(ws, binding)
                 if gateway_dossier_store is not None else {'recipes': 0, 'quirks': 0}
@@ -545,22 +591,24 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         ws = request.state.workspace_name
 
         def _read_dossier():
-            nodes, edges = _read_all_map_items(ws, binding)
+            instance_profile = _read_instance_profile(binding)
+            active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
+            nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src)
             map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
+            effective_rev = catalog_revision or (instance_profile.get('catalog_revision') if isinstance(instance_profile, dict) else None)
             items = (
                 gateway_dossier_store.list_items(
-                    ws, binding, current_catalog_revision=catalog_revision, limit=limit
+                    ws, binding, current_catalog_revision=effective_rev, limit=limit
                 )
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
             atlas = _build_atlas_overview(nodes, edges, items['recipes'])
-            instance_profile = _read_instance_profile(binding)
             return {
                 'schema': 'capstone-gateway-dossier/1',
                 'connection_id': binding['connection_id'],
                 'instance_id': binding['instance_id'],
-                'catalog_revision': catalog_revision or '',
+                'catalog_revision': effective_rev or '',
                 'summary': {
                     **map_counts,
                     'recipes': len(items['recipes']),
@@ -675,25 +723,20 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         ws = request.state.workspace_name
 
         def _recall_sync():
-            nodes, edges = [], []
-            if gateway_map_store is not None:
-                all_items = getattr(gateway_map_store, 'all_items', None)
-                if callable(all_items):
-                    recalled_items = all_items(ws, binding, limit=2000)
-                    if isinstance(recalled_items, tuple) and len(recalled_items) == 2:
-                        nodes, edges = recalled_items
-                else:
-                    page = gateway_map_store.page(ws, binding, 0, 100)
-                    nodes, edges = page.get('nodes', []), page.get('edges', [])
+            instance_profile = _read_instance_profile(binding)
+            active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
+            nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src)
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
+            effective_rev = catalog_revision or (instance_profile.get('catalog_revision') if isinstance(instance_profile, dict) else None)
             dossier_items = (
-                gateway_dossier_store.list_items(ws, binding, current_catalog_revision=catalog_revision)
+                gateway_dossier_store.list_items(ws, binding, current_catalog_revision=effective_rev)
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
             from .alignment_memory import recall_prior
             recalled = recall_prior(
                 nodes, edges, cards, q,
                 recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+                source_instance=active_src,
             )
             return {
                 'schema': 'capstone-gateway-knowledge-recall/1',

@@ -190,7 +190,7 @@ _GATEWAY_KNOWLEDGE_POLICY = (
 
 
 def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str,
-                     *, catalog_revision: str | None = None) -> tuple[str, dict, dict | None]:
+                     *, catalog_revision: str | None = None, source_instance: str | None = None) -> tuple[str, dict, dict | None]:
     origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
     token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
     if origin and token:
@@ -198,6 +198,8 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
                    'binding': binding, 'query': query}
         if isinstance(catalog_revision, str) and catalog_revision.strip():
             payload['catalog_revision'] = catalog_revision.strip()
+        if isinstance(source_instance, str) and source_instance.strip():
+            payload['source_instance'] = source_instance.strip()
         with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
             response = client.post(origin.rstrip('/') + '/api/v1/internal/alignment-prior',
                 json=payload,
@@ -222,14 +224,40 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
     result = recall_prior(
         nodes, edges, card_store.list(workspace, binding), query,
         recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+        source_instance=source_instance,
     )
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
     return result['prior_text'], result['snapshot'], result.get('prior_hits')
 
 
+def _read_gateway_instance_profile_sync(task_gateway: Any) -> dict[str, Any] | None:
+    """Fail-soft read of gateway://instance-profile/v1 for L0 cold-start preheat."""
+    client = getattr(task_gateway, 'client', None)
+    if client is None or not hasattr(client, 'connect'):
+        return None
+    from .gateway_instance_dossier import INSTANCE_PROFILE_RESOURCE, normalize_instance_profile
+    from pydantic import AnyUrl
+
+    async def _fetch():
+        async with asyncio.timeout(3):
+            async with client.connect() as conn:
+                session = getattr(conn, 'session', conn)
+                res = await session.read_resource(AnyUrl(INSTANCE_PROFILE_RESOURCE))
+                contents = getattr(res, 'contents', ()) or ()
+                raw_text = getattr(contents[0], 'text', None) if contents else None
+                if not isinstance(raw_text, str):
+                    return None
+                return normalize_instance_profile(json.loads(raw_text))
+
+    try:
+        return asyncio.run(_fetch())
+    except Exception:
+        return None
+
+
 def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
-                                 *, gateway_label: str | None = None) -> None:
+                                 *, gateway_label: str | None = None, instance_profile: dict[str, Any] | None = None) -> None:
     """Attach bounded advisory instance prior & read-only memory tool for ALL gateway-bound tasks."""
     policy = sdk_config.get('applicationPolicy')
     if not isinstance(policy, dict) or 'allowed_tools' not in policy:
@@ -243,17 +271,22 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
              or getattr(request, 'instruction', '') or '')[:8192]
     binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     catalog_revision = frozen_gateway.get('catalog_revision')
+    source_instance = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
     prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
     if query.strip():
         try:
             prior_text, snapshot, prior_hits = _alignment_prior(
-                root, request.managed_workspace, binding, query, catalog_revision=catalog_revision
+                root, request.managed_workspace, binding, query,
+                catalog_revision=catalog_revision, source_instance=source_instance,
             )
         except Exception as error:  # Prior knowledge must never block the task.
             logging.getLogger(__name__).warning('Gateway instance prior unavailable; exception_type=%s', type(error).__name__)
             prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
+    from .gateway_instance_dossier import format_instance_profile_prior
+    profile_prior = format_instance_profile_prior(instance_profile)
+    combined_prior = '\n\n'.join(part for part in (profile_prior, prior_text) if part)
     has_any_memory = bool(
-        prior_text
+        combined_prior
         or any(snapshot.get(k) for k in ('nodes', 'cards', 'recipes', 'quirks'))
     )
     if not has_any_memory:
@@ -263,16 +296,16 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
         'allowed_tools': list(dict.fromkeys([*policy['allowed_tools'], 'agent_workspace_memory'])),
     }
     sdk_config['gatewayKnowledge'] = {
-        'prior': prior_text,
+        'prior': combined_prior,
         'snapshot': snapshot,
         'catalog_revision': catalog_revision or '',
         **({'hits': prior_hits} if isinstance(prior_hits, dict) else {}),
         **({'gateway_label': gateway_label} if isinstance(gateway_label, str) and gateway_label.strip() else {}),
     }
-    if prior_text:
+    if combined_prior:
         sdk_config.setdefault('contextFiles', []).append({
             'path': 'gateway-instance-knowledge',
-            'content': _GATEWAY_KNOWLEDGE_POLICY + '\n\n当前网关实例已知线索（参考先验，非本轮证据）：\n' + prior_text,
+            'content': _GATEWAY_KNOWLEDGE_POLICY + '\n\n当前网关实例已知线索（参考先验，非本轮证据）：\n' + combined_prior,
         })
 
 
@@ -3045,7 +3078,28 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
-            _configure_gateway_knowledge(self.root, request, sdk_config, frozen_gateway, gateway_label=gateway_label)
+            instance_profile = None
+            if not inventory_only and frozen_gateway and task_gateway is not None:
+                profile_cache = getattr(self, '_instance_profile_cache', None)
+                if profile_cache is None:
+                    profile_cache = {}
+                    self._instance_profile_cache = profile_cache
+                p_key = (frozen_gateway.get('connection_id'), frozen_gateway.get('instance_id'), frozen_gateway.get('catalog_revision'))
+                now_mono = time.monotonic()
+                with self._lock:
+                    cached_p = profile_cache.get(p_key)
+                if cached_p is not None and now_mono < cached_p[0]:
+                    instance_profile = cached_p[1]
+                else:
+                    instance_profile = _read_gateway_instance_profile_sync(task_gateway)
+                    with self._lock:
+                        if len(profile_cache) >= 64:
+                            profile_cache.clear()
+                        profile_cache[p_key] = (now_mono + (120.0 if instance_profile else 30.0), instance_profile)
+            _configure_gateway_knowledge(
+                self.root, request, sdk_config, frozen_gateway,
+                gateway_label=gateway_label, instance_profile=instance_profile,
+            )
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
             work_port = None

@@ -428,3 +428,23 @@ def test_instance_profile_normalization_and_grid_industry_default_units() -> Non
     assert len(unit_quirks) == 1
     assert '国调业内缺省' in unit_quirks[0]['summary']
     assert 'unknown' not in unit_quirks[0]['summary']
+
+    from capstone_agent.alignment_memory import recall_prior
+    from capstone_agent.gateway_instance_dossier import format_instance_profile_prior
+
+    l0 = format_instance_profile_prior(profile)
+    assert 'epri-national-dispatch-bus' in l0
+    assert '2025-01-01~2026-12-20' in l0
+    assert 'active_power=MW' in l0
+
+    # Single-source isolation filters out legacy SQLite/catalog ghosts when active source_instance has nodes
+    mixed_nodes = [
+        {'id': 'legacy_1', 'kind': 'metric', 'label': '含低压分布式口径光伏有功功率', 'unit': 'MW',
+         'source_table': 'SG_DATACENTER.SG_SYS_MEAS_B', 'identity': ['sg_datacenter', 'pwrgrid', '51112001']},
+        {'id': 'r32_1', 'kind': 'metric', 'label': '含低压分布式口径光伏有功功率', 'unit': 'MW',
+         'source_table': 'SG_CON_PWRGRID_B', 'identity': ['src_r32_hash', 'pwrgrid', '51112001']},
+    ]
+    scoped = recall_prior(mixed_nodes, [], [], '光伏有功功率', recipes=[], quirks=[], source_instance='src_r32_hash')
+    assert 'SG_CON_PWRGRID_B' in scoped['prior_text']
+    assert 'SG_SYS_MEAS_B' not in scoped['prior_text']
+    assert len(scoped['prior_hits']['atlas']) == 1

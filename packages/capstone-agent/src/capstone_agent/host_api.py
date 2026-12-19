@@ -1216,6 +1216,7 @@ def create_host_app(
                 result = recall_prior(
                     nodes, edges, cards, document['query'],
                     recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+                    source_instance=document.get('source_instance'),
                 )
                 if card_store is not None and result['card_ids']:
                     card_store.touch(document['workspace'], document['binding'], result['card_ids'])

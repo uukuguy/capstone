@@ -234,6 +234,10 @@ def checked_prior_request(value) -> dict:
         rev = str(value['catalog_revision']).strip()
         if rev:
             result['catalog_revision'] = _text(rev, 'catalog_revision', 128)
+    if value.get('source_instance') is not None:
+        src = str(value['source_instance']).strip()
+        if src:
+            result['source_instance'] = _text(src, 'source_instance', 128)
     return result
 
 
@@ -601,8 +605,22 @@ def _hit_atlas_edge(edge: dict, labels: dict) -> dict:
 
 
 def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirks=None,
+                 source_instance: str | None = None,
                  prior_bytes=2800, snapshot_bytes=49152) -> dict:
     """Return advisory prior text, structured prior_hits, and a bounded in-memory snapshot."""
+    if source_instance:
+        scoped_nodes = [
+            doc for doc in (map_nodes or ())
+            if isinstance(doc, dict) and isinstance(doc.get('identity'), list)
+            and doc['identity'] and str(doc['identity'][0]) == source_instance
+        ]
+        if scoped_nodes:
+            scoped_ids = {doc['id'] for doc in scoped_nodes if doc.get('id')}
+            map_nodes = scoped_nodes
+            map_edges = [
+                edge for edge in (map_edges or ())
+                if isinstance(edge, dict) and edge.get('source') in scoped_ids and edge.get('target') in scoped_ids
+            ]
     query = _tokens(query_text)
     scored = []
     for doc in map_nodes or ():
