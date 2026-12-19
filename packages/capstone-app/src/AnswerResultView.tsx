@@ -110,6 +110,40 @@ export function parseAnswerView(raw: unknown): AnswerView | undefined {
   }
 }
 
+export function parseAnswerViewFromText(text: unknown): AnswerView | undefined {
+  if (typeof text !== 'string') return
+  let candidate = text.trim()
+  if (candidate.startsWith('```')) {
+    candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
+  }
+  if (!candidate.startsWith('{') || !candidate.includes('capstone-answer-view/1')) return
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let end = -1
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i]
+    if (inString) {
+      if (escaped) { escaped = false }
+      else if (ch === '\\') { escaped = true }
+      else if (ch === '"') { inString = false }
+      continue
+    }
+    if (ch === '"') { inString = true; continue }
+    if (ch === '{') { depth++ }
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) { end = i + 1; break }
+    }
+  }
+  if (end <= 0) return
+  try {
+    return parseAnswerView(JSON.parse(candidate.slice(0, end)))
+  } catch {
+    return undefined
+  }
+}
+
 export default function AnswerResultView({ view, folded }: { view: AnswerView; folded: boolean }) {
   const isZh = /[\u3400-\u9fff]/.test(view.verdict)
   const primaryMetrics = view.metrics.filter(metric => metric.primary === true)

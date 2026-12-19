@@ -8,7 +8,7 @@ import WelcomeConnections from './WelcomeConnections'
 import {instructionProductScopes,instructionProductLabel,type InstructionProductScope} from './instructionProducts'
 import ResearchProgressSummary from './ResearchProgressSummary'
 import ReaderProgress from './ReaderProgress'
-import AnswerResultView, {parseAnswerView, type AnswerView} from './AnswerResultView'
+import AnswerResultView, {parseAnswerView, parseAnswerViewFromText, type AnswerView} from './AnswerResultView'
 import {readerUpdate, readerUpdates, type ReaderUpdate} from './readerUpdates'
 import {applicationCapacity,observeCapacity} from './applicationCapacity'
 import {capacityFailureNotice} from './capacityFailure'
@@ -577,7 +577,9 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             coreReply: event.visibility === 'public' && completed
               ? (typeof event.payload.answer_core_summary === 'string' ? event.payload.answer_core_summary.trim() : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
-            answerView: event.visibility === 'public' && completed ? parseAnswerView(event.payload.answer_view) : undefined,
+            answerView: event.visibility === 'public' && completed
+              ? (parseAnswerView(event.payload.answer_view) ?? parseAnswerViewFromText(answer))
+              : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
             selectionRevision: event.selectionRevision || (key ? contextByAttempt.get(key)?.selectionRevision : undefined),

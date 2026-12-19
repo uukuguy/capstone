@@ -1,6 +1,6 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
-import {parseAnswerView} from './AnswerResultView'
+import {parseAnswerView, parseAnswerViewFromText} from './AnswerResultView'
 import CapstoneAssistantThread from './CapstoneAssistantThread'
 import type {EventEnvelope} from './threadProtocol'
 
@@ -79,4 +79,18 @@ it('renders completed structured answer folded by default with primary metrics a
   // Copy action copies clean deterministic formal Markdown.
   fireEvent.click(screen.getByRole('button', {name: '复制回答'}))
   await waitFor(() => expect(copy).toHaveBeenCalledWith(formalMarkdown))
+})
+
+it('recovers structured AnswerResultView from raw JSON text with trailing evidence appendix', () => {
+  const rawWithAppendix = `${JSON.stringify(sampleView, null, 2)}\n\n| index | check |\n| --- | --- |\n| 0 | test |\n\n证据：evidence:sha256:63b2c5ed36eb4e1ece8aa0dad790ef937c6f37d4f287d248bd03efe9ae4bcd24`
+  expect(parseAnswerViewFromText(rawWithAppendix)?.verdict).toBe(sampleView.verdict)
+  const events: EventEnvelope[] = [
+    {eventId: 'e1', eventSeq: 1, eventType: 'attempt_started', threadId: 'thr', attemptId: 'run2', eventVersion: 1, runId: 'r', occurredAt: '2026-12-19T12:00:00Z', visibility: 'public', payload: {}},
+    {eventId: 'e2', eventSeq: 2, eventType: 'attempt_completed', threadId: 'thr', attemptId: 'run2', eventVersion: 1, runId: 'r', occurredAt: '2026-12-19T12:00:33Z', visibility: 'public', payload: {
+      answer: rawWithAppendix,
+    }},
+  ]
+  render(<CapstoneAssistantThread disabled={false} isRunning={false} activity={[]} events={events} inlineExecution onSend={async () => {}} onCancel={async () => {}} />)
+  expect(screen.getByText(sampleView.verdict)).toBeTruthy()
+  expect(screen.queryByText(/"schema":/)).toBeNull()
 })
