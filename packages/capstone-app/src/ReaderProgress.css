@@ -188,6 +188,14 @@
 .reader-step-node.is-applied {
   background: rgba(31, 107, 84, 0.12);
 }
+.reader-step-node.is-prior {
+  background: rgba(29, 91, 122, 0.12);
+  color: #1d5b7a;
+}
+[data-theme="dark"] .reader-step-node.is-prior {
+  background: rgba(122, 200, 236, 0.16);
+  color: #7ac8ec;
+}
 .reader-step-ring {
   width: 7px;
   height: 7px;
@@ -259,6 +267,219 @@
 .reader-step-outcome.is-applied {
   background: rgba(31, 107, 84, 0.08);
   color: var(--enterprise-accent, #1f6b54);
+}
+
+/* Instance prior-hit row & inline expandable detail card */
+.reader-step-body.is-prior-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.reader-prior-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.reader-prior-gateway {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(29, 91, 122, 0.09);
+  color: #1d5b7a;
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: baseline;
+}
+.reader-prior-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid rgba(29, 91, 122, 0.22);
+  border-radius: 999px;
+  background: rgba(29, 91, 122, 0.06);
+  color: #1d5b7a;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.reader-prior-toggle:hover,
+.reader-prior-toggle.is-open {
+  background: rgba(29, 91, 122, 0.12);
+  border-color: rgba(29, 91, 122, 0.36);
+}
+.reader-prior-toggle:focus-visible {
+  outline: 2px solid #1d5b7a;
+  outline-offset: 2px;
+}
+.reader-prior-summary {
+  font-variant-numeric: tabular-nums;
+}
+.reader-prior-caret {
+  font-size: 11px;
+  opacity: 0.85;
+}
+.reader-prior-panel {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(29, 91, 122, 0.18);
+  border-left: 3px solid #1d5b7a;
+  border-radius: 8px;
+  background: rgba(29, 91, 122, 0.035);
+  font-size: 12px;
+}
+.reader-prior-group {
+  display: grid;
+  gap: 5px;
+}
+.reader-prior-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #1d5b7a;
+}
+.reader-prior-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.reader-prior-item {
+  display: grid;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--enterprise-surface, #ffffff);
+  border: 1px solid var(--enterprise-line, #dce5e1);
+}
+.reader-prior-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.reader-prior-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+.reader-prior-tag.is-recipe {
+  background: rgba(31, 107, 84, 0.11);
+  color: #1f6b54;
+}
+.reader-prior-tag.is-card {
+  background: rgba(29, 91, 122, 0.11);
+  color: #1d5b7a;
+}
+.reader-prior-tag.is-quirk {
+  background: rgba(146, 80, 24, 0.12);
+  color: #8b4713;
+}
+.reader-prior-tag.is-atlas-object,
+.reader-prior-tag.is-atlas-metric,
+.reader-prior-tag.is-atlas-object_type,
+.reader-prior-tag.is-atlas-relation {
+  background: rgba(29, 91, 122, 0.08);
+  color: #295b73;
+}
+.reader-prior-item-title {
+  font-weight: 600;
+  color: var(--enterprise-text, #223b35);
+  min-width: 0;
+}
+.reader-prior-stale {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(146, 80, 24, 0.12);
+  color: #8b4713;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.reader-prior-hits {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--enterprise-muted, #5a726b);
+}
+.reader-prior-item-detail {
+  color: var(--enterprise-muted, #516862);
+  font-size: 11.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.reader-prior-note {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(29, 91, 122, 0.18);
+  color: var(--enterprise-muted, #5a726b);
+  font-size: 11px;
+}
+
+[data-theme="dark"] .reader-prior-gateway {
+  background: rgba(122, 200, 236, 0.14);
+  color: #8fd2f0;
+}
+[data-theme="dark"] .reader-prior-toggle {
+  border-color: rgba(122, 200, 236, 0.28);
+  background: rgba(122, 200, 236, 0.1);
+  color: #8fd2f0;
+}
+[data-theme="dark"] .reader-prior-toggle:hover,
+[data-theme="dark"] .reader-prior-toggle.is-open {
+  background: rgba(122, 200, 236, 0.18);
+  border-color: rgba(122, 200, 236, 0.44);
+}
+[data-theme="dark"] .reader-prior-panel {
+  border-color: rgba(122, 200, 236, 0.22);
+  border-left-color: #7ac8ec;
+  background: rgba(122, 200, 236, 0.06);
+}
+[data-theme="dark"] .reader-prior-group-title {
+  color: #8fd2f0;
+}
+[data-theme="dark"] .reader-prior-item {
+  background: rgba(14, 24, 28, 0.6);
+  border-color: rgba(213, 222, 216, 0.12);
+}
+[data-theme="dark"] .reader-prior-tag.is-recipe {
+  background: rgba(106, 215, 195, 0.16);
+  color: #6ad7c3;
+}
+[data-theme="dark"] .reader-prior-tag.is-card,
+[data-theme="dark"] .reader-prior-tag.is-atlas-object,
+[data-theme="dark"] .reader-prior-tag.is-atlas-metric,
+[data-theme="dark"] .reader-prior-tag.is-atlas-object_type,
+[data-theme="dark"] .reader-prior-tag.is-atlas-relation {
+  background: rgba(122, 200, 236, 0.14);
+  color: #8fd2f0;
+}
+[data-theme="dark"] .reader-prior-tag.is-quirk,
+[data-theme="dark"] .reader-prior-stale {
+  background: rgba(242, 181, 102, 0.16);
+  color: #f2b566;
+}
+[data-theme="dark"] .reader-prior-item-title {
+  color: #e4f0ec;
+}
+[data-theme="dark"] .reader-prior-item-detail,
+[data-theme="dark"] .reader-prior-hits,
+[data-theme="dark"] .reader-prior-note {
+  color: #9cb2ac;
 }
 
 .reader-progress-sync {

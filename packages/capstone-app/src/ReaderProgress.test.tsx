@@ -189,3 +189,67 @@ it('allows folding and unfolding the progress timeline while keeping a compact s
   expect(section.dataset.collapsed).toBe('false')
   expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(2)
 })
+
+it('renders a collapsed instance prior row and expands inline to show experience and Atlas details', () => {
+  const priorPayload = {
+    gateway: '本机联调',
+    counts: {recipes: 1, cards: 0, quirks: 1, atlas: 2},
+    experience: [
+      {
+        kind: 'recipe',
+        title: '安徽电网新能源出力查询',
+        detail: '工具 query_object_measure_series · 对象 安徽电网(0101340000) · 指标 16012001:调度口径风电有功功率',
+        status: 'active',
+        hit_count: 3,
+      },
+      {
+        kind: 'quirk',
+        title: '单位未显式返回',
+        detail: '16012001 源端未显式返回 unit，行业常规为 MW',
+        status: 'stale',
+      },
+    ],
+    atlas: [
+      {kind: 'object', title: '安徽电网', detail: '电网 · id=0101340000'},
+      {kind: 'metric', title: '调度口径风电有功功率', detail: 'id=16012001 · SG_CON_PWRGRID_B'},
+    ],
+  }
+  const events = [
+    envelope(1, 'attempt_started', {}, '2026-12-20T12:00:00.000Z'),
+    note(2, '载入实例先验（本机联调）：1 条配方 · 1 条特征 · 2 项 Atlas 锚点', 'prior', 1, {prior: priorPayload}, '2026-12-20T12:00:00.100Z'),
+    note(3, '查询安徽电网时序 · 返回 1440 点', 'step', 1, {step: 1, phase: 'done', action: '查询安徽电网时序', outcome: '返回 1440 点'}, '2026-12-20T12:00:03.200Z'),
+    finished,
+  ]
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events} />)
+  const section = screen.getByLabelText('关键进展')
+  const priorRow = section.querySelector(':scope > [data-kind="prior"]')
+  expect(priorRow).toBeTruthy()
+  expect(priorRow?.textContent).toContain('载入实例先验')
+  expect(priorRow?.textContent).toContain('本机联调')
+  expect(priorRow?.textContent).toContain('1 配方 · 1 特征 · 2 Atlas 锚点')
+  // Collapsed by default: detail panel not rendered yet
+  expect(screen.queryByRole('region', {name: '本轮载入的实例先验详情'})).toBeNull()
+
+  // Expand inline detail panel
+  const toggleBtn = screen.getByRole('button', {name: '展开实例先验详情'})
+  expect(toggleBtn.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggleBtn)
+  const panel = screen.getByRole('region', {name: '本轮载入的实例先验详情'})
+  expect(panel.textContent).toContain('本空间已验证经验')
+  expect(panel.textContent).toContain('安徽电网新能源出力查询')
+  expect(panel.textContent).toContain('复用 3 次')
+  expect(panel.textContent).toContain('待重验')
+  expect(panel.textContent).toContain('国调 Atlas 目录底座')
+  expect(panel.textContent).toContain('SG_CON_PWRGRID_B')
+  expect(panel.textContent).toContain('非本轮权威证据')
+
+  // Collapse again
+  fireEvent.click(screen.getByRole('button', {name: '收起实例先验详情'}))
+  expect(screen.queryByRole('region', {name: '本轮载入的实例先验详情'})).toBeNull()
+
+  // Reject malformed prior payload (e.g. HTML injection)
+  const badEvent = note(2, '载入实例先验', 'prior', 1, {
+    prior: {...priorPayload, gateway: '<img onerror=1>'},
+  })
+  expect(readerUpdates([envelope(1, 'attempt_started'), badEvent], 'thr', 'run1')).toEqual([])
+})

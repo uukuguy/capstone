@@ -291,3 +291,77 @@ def test_discovery_list_tools_are_not_saved_as_recipes() -> None:
         call_trace={'tool_name': 'list_objects', 'arguments': {}},
     )
     assert extracted['recipes'] == []
+
+
+def test_recall_prior_deduplicates_atlas_nodes_and_projects_structured_prior_hits() -> None:
+    from capstone_agent.alignment_memory import recall_prior
+    from capstone_agent.reader_update import ReaderProjection, ReaderUpdates, checked_update
+
+    # Duplicate nodes from two source_instances (catalog vs sg_datacenter)
+    nodes = [
+        {'id': 'n1', 'kind': 'object', 'label': '安徽电网', 'type_label': '电网',
+         'identity': ['object', 'pwrgrid', '0101340000']},
+        {'id': 'n2', 'kind': 'object', 'label': '安徽电网', 'type_label': '电网',
+         'identity': ['object', 'pwrgrid', '0101340000']},
+        {'id': 'm1', 'kind': 'metric', 'label': '调度口径风电有功功率', 'source_table': 'SG_CON_PWRGRID_B',
+         'identity': ['metric', 'pwrgrid', '16012001']},
+        {'id': 'm2', 'kind': 'metric', 'label': '调度口径风电有功功率', 'source_table': 'SG_CON_PWRGRID_B',
+         'identity': ['metric', 'pwrgrid', '16012001']},
+    ]
+    recipes = [{
+        'id': 'rec_anhui_1',
+        'title': '安徽电网新能源出力查询',
+        'tool': 'query_object_measure_series',
+        'entity_anchors': [{'label': '安徽电网', 'object_id': '0101340000', 'object_type': 'pwrgrid'}],
+        'metric_bindings': [{'measurement_id': '16012001', 'label': '调度口径风电有功功率'}],
+        'parameter_template': {'sample_grain': '1m'},
+        'hit_count': 3,
+        'status': 'active',
+        'pinned': False,
+    }]
+    quirks = [{
+        'id': 'qrk_unit_1',
+        'quirk_type': 'unit_unknown',
+        'target': '16012001',
+        'title': '单位未显式返回',
+        'summary': '16012001 源端未显式返回 unit，行业常规为 MW',
+        'tool': 'query_object_measure_series',
+        'status': 'active',
+    }]
+
+    res = recall_prior(nodes, [], [], '查询安徽电网调度口径风电有功功率', recipes=recipes, quirks=quirks)
+    assert res['prior_text'].count('对象：安徽电网（电网 · id=0101340000）') == 1
+    assert res['prior_text'].count('指标：调度口径风电有功功率') == 1
+    hits = res['prior_hits']
+    assert hits['counts'] == {'recipes': 1, 'cards': 0, 'quirks': 1, 'atlas': 2}
+    assert len(hits['experience']) == 2
+    assert hits['experience'][0]['kind'] == 'recipe'
+    assert hits['experience'][0]['hit_count'] == 3
+    assert len(hits['atlas']) == 2
+
+    query = '查询安徽电网调度口径风电有功功率'
+    notes = ReaderUpdates('task_1', 'att_1', query, 1)
+    notes.prior_loaded(hits, gateway_label='本机联调', through=1)
+    drained = notes.drain()
+    assert len(drained) == 1
+    raw_update = drained[0]['reader_update']
+    assert raw_update['kind'] == 'prior'
+    assert checked_update(raw_update, task='task_1', attempt='att_1', revision=1,
+                          instruction_id='task_1', source=query) == raw_update
+
+    proj = ReaderProjection('thr_1', 'att_1', 'task_1', query)
+    projected = proj.project(raw_update)
+    assert projected is not None
+    assert projected['kind'] == 'prior'
+    assert projected['author'] == 'host'
+    assert '载入实例先验（本机联调）' in projected['text']
+    assert '1 条配方' in projected['text']
+    assert '2 项 Atlas 锚点' in projected['text']
+    assert projected['prior']['gateway'] == '本机联调'
+    assert len(projected['prior']['experience']) == 2
+    assert len(projected['prior']['atlas']) == 2
+
+    # Malformed XSS payload is rejected strictly by checked_update
+    bad = {**raw_update, 'prior': {**raw_update['prior'], 'gateway': '<script>x</script>'}}
+    assert checked_update(bad, task='task_1', attempt='att_1', revision=1,
+                          instruction_id='task_1', source=query) is None

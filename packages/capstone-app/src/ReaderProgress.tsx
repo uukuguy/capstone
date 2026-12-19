@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import type {ReaderUpdate} from './readerUpdates'
+import type {PriorAtlasItem, PriorExperienceItem, ReaderPriorDetail, ReaderUpdate} from './readerUpdates'
 import './ReaderProgress.css'
 
 type Props = {
@@ -48,7 +48,14 @@ function stepTooltip(row: ReaderUpdate): string {
   return clock
 }
 
-function StatusGlyph({phase, kind}: {phase: 'active' | 'done' | 'limited' | 'applied'; kind: ReaderUpdate['kind']}) {
+function StatusGlyph({phase, kind}: {phase: 'active' | 'done' | 'limited' | 'applied' | 'prior'; kind: ReaderUpdate['kind']}) {
+  if (phase === 'prior' || kind === 'prior') {
+    return <span className="reader-step-node is-prior" aria-hidden="true">
+      <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M2.5 3.2c0-.5.4-.9.9-.9h5.2c.5 0 .9.4.9.9v6.6L6 7.9 2.5 9.8V3.2Z" />
+      </svg>
+    </span>
+  }
   if (phase === 'active') {
     return <span className="reader-step-node is-active" aria-hidden="true"><span className="reader-step-dot" /></span>
   }
@@ -96,9 +103,96 @@ function coalesceRepeatedLimits(rows: readonly ReaderUpdate[]): DisplayRow[] {
   return out
 }
 
-function renderRow(row: DisplayRow, baseIso: string | undefined, running: boolean) {
+const PRIOR_EXP_LABELS: Record<PriorExperienceItem['kind'], string> = {
+  recipe: '配方',
+  card: '口径卡',
+  quirk: '特征',
+}
+
+const PRIOR_ATLAS_LABELS: Record<PriorAtlasItem['kind'], string> = {
+  object: '对象',
+  metric: '指标',
+  object_type: '对象域',
+  relation: '关系',
+}
+
+function priorCountSummary(prior: ReaderPriorDetail): string {
+  const parts: string[] = []
+  if (prior.counts.recipes > 0) parts.push(`${prior.counts.recipes} 配方`)
+  if (prior.counts.cards > 0) parts.push(`${prior.counts.cards} 口径`)
+  if (prior.counts.quirks > 0) parts.push(`${prior.counts.quirks} 特征`)
+  if (prior.counts.atlas > 0) parts.push(`${prior.counts.atlas} Atlas 锚点`)
+  return parts.join(' · ')
+}
+
+function renderRow(
+  row: DisplayRow,
+  baseIso: string | undefined,
+  running: boolean,
+  expandedPriors: Record<string, boolean>,
+  togglePrior: (id: string) => void,
+) {
   const elapsed = formatElapsed(row.occurredAt, baseIso)
   const tooltip = stepTooltip(row)
+  if (row.kind === 'prior' && row.prior) {
+    const prior = row.prior
+    const open = Boolean(expandedPriors[row.id])
+    const summary = priorCountSummary(prior)
+    return <div className="reader-update is-prior-row" data-kind="prior" data-phase="prior" key={row.id}>
+      {elapsed && <time className="reader-update-time" dateTime={row.occurredAt} title={tooltip || undefined}>{elapsed}</time>}
+      <span className="reader-step-rail" aria-hidden="true">
+        <StatusGlyph phase="prior" kind="prior" />
+      </span>
+      <span className="reader-step-body is-prior-body">
+        <span className="reader-prior-head">
+          <span className="reader-step-action">
+            载入实例先验
+            {prior.gateway && <span className="reader-prior-gateway">{prior.gateway}</span>}
+          </span>
+          <button
+            type="button"
+            className={`reader-prior-toggle${open ? ' is-open' : ''}`}
+            aria-expanded={open}
+            aria-label={open ? '收起实例先验详情' : '展开实例先验详情'}
+            onClick={() => togglePrior(row.id)}
+          >
+            {summary && <span className="reader-prior-summary">{summary}</span>}
+            <span className="reader-prior-caret">{open ? '收起 ▴' : '详情 ▾'}</span>
+          </button>
+        </span>
+        {open && <div className="reader-prior-panel" role="region" aria-label="本轮载入的实例先验详情">
+          {prior.experience.length > 0 && <div className="reader-prior-group">
+            <div className="reader-prior-group-title">本空间已验证经验</div>
+            <ul className="reader-prior-list">
+              {prior.experience.map((item, idx) => <li key={`${item.kind}-${idx}`} className="reader-prior-item">
+                <div className="reader-prior-item-head">
+                  <span className={`reader-prior-tag is-${item.kind}`}>{PRIOR_EXP_LABELS[item.kind]}</span>
+                  <span className="reader-prior-item-title">{item.title}</span>
+                  {item.status === 'stale' && <span className="reader-prior-stale">待重验</span>}
+                  {item.hit_count && item.hit_count > 1 && <span className="reader-prior-hits">复用 {item.hit_count} 次</span>}
+                </div>
+                <div className="reader-prior-item-detail">{item.detail}</div>
+              </li>)}
+            </ul>
+          </div>}
+          {prior.atlas.length > 0 && <div className="reader-prior-group">
+            <div className="reader-prior-group-title">国调 Atlas 目录底座</div>
+            <ul className="reader-prior-list">
+              {prior.atlas.map((item, idx) => <li key={`${item.kind}-${idx}`} className="reader-prior-item">
+                <div className="reader-prior-item-head">
+                  <span className={`reader-prior-tag is-atlas-${item.kind}`}>{PRIOR_ATLAS_LABELS[item.kind]}</span>
+                  <span className="reader-prior-item-title">{item.title}</span>
+                </div>
+                <div className="reader-prior-item-detail">{item.detail}</div>
+              </li>)}
+            </ul>
+          </div>}
+          <div className="reader-prior-note">参考先验 · 非本轮权威证据（本轮数值仍由数据网关实时核验）</div>
+        </div>}
+      </span>
+    </div>
+  }
+
   const rawPhase = row.kind === 'step' ? (row.phase ?? 'done') : row.kind === 'limit' ? 'limited' : row.kind === 'applied' ? 'applied' : 'done'
   const effectivePhase = rawPhase === 'active' && !running ? 'done' : rawPhase
   const primaryText = row.kind === 'step' && row.action ? row.action : row.text
@@ -127,6 +221,8 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
   const cursor = useRef({through:latest?.eventSeq ?? 0, connected})
   const [announcement, announce] = useState('')
   const [collapsed, setCollapsed] = useState(false)
+  const [expandedPriors, setExpandedPriors] = useState<Record<string, boolean>>({})
+  const togglePrior = (id: string) => setExpandedPriors(prev => ({...prev, [id]: !prev[id]}))
   useEffect(() => {
     const previous = cursor.current
     const through = latest?.eventSeq ?? 0
@@ -171,10 +267,10 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
     {!collapsed && priorRevisions.length > 0 && <details className="reader-progress-prior">
       <summary>较早范围进展 · {priorRevisions.length}</summary>
       <div className="reader-progress-list">
-        {priorRevisions.map(row => renderRow(row, baseIso, false))}
+        {priorRevisions.map(row => renderRow(row, baseIso, false, expandedPriors, togglePrior))}
       </div>
     </details>}
-    {!collapsed && current.map(row => renderRow(row, baseIso, running))}
+    {!collapsed && current.map(row => renderRow(row, baseIso, running, expandedPriors, togglePrior))}
     {running && !connected && <span className="reader-progress-sync" role="status">连接中断，正在同步进展…</span>}
     <span className="reader-progress-live" aria-live="polite" aria-atomic="true">{announcement}</span>
   </section>

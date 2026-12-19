@@ -918,6 +918,9 @@ class NativeWork:
         revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
+        gk = config.get("gatewayKnowledge")
+        if isinstance(gk, dict) and isinstance(gk.get("hits"), dict):
+            self.updates.prior_loaded(gk["hits"], gateway_label=gk.get("gateway_label"), through=1)
         self._shared_prefixes = _shared_catalog_prefixes(config)
         self._zh = bool(re.search(r"[\u3400-\u9fff]", self.input))
         self._wake_reason = "instruction"

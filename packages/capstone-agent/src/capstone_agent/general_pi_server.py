@@ -190,7 +190,7 @@ _GATEWAY_KNOWLEDGE_POLICY = (
 
 
 def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str,
-                     *, catalog_revision: str | None = None) -> tuple[str, dict]:
+                     *, catalog_revision: str | None = None) -> tuple[str, dict, dict | None]:
     origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
     token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
     if origin and token:
@@ -209,7 +209,8 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
                 or any(not isinstance(snapshot.get(key), list) for key in ('nodes', 'edges', 'cards'))
                 or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 98304):
             raise ValueError('invalid alignment prior response')
-        return body['prior_text'], snapshot
+        prior_hits = body.get('prior_hits') if isinstance(body.get('prior_hits'), dict) else None
+        return body['prior_text'], snapshot, prior_hits
     from .alignment_memory import SqliteAlignmentCardStore, recall_prior
     from .gateway_discovery_map import GatewayMapStore
     from .gateway_instance_dossier import SqliteGatewayDossierStore
@@ -224,10 +225,11 @@ def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query:
     )
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
-    return result['prior_text'], result['snapshot']
+    return result['prior_text'], result['snapshot'], result.get('prior_hits')
 
 
-def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any) -> None:
+def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any,
+                                 *, gateway_label: str | None = None) -> None:
     """Attach bounded advisory instance prior & read-only memory tool for ALL gateway-bound tasks."""
     policy = sdk_config.get('applicationPolicy')
     if not isinstance(policy, dict) or 'allowed_tools' not in policy:
@@ -241,15 +243,15 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
              or getattr(request, 'instruction', '') or '')[:8192]
     binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     catalog_revision = frozen_gateway.get('catalog_revision')
-    prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+    prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
     if query.strip():
         try:
-            prior_text, snapshot = _alignment_prior(
+            prior_text, snapshot, prior_hits = _alignment_prior(
                 root, request.managed_workspace, binding, query, catalog_revision=catalog_revision
             )
         except Exception as error:  # Prior knowledge must never block the task.
             logging.getLogger(__name__).warning('Gateway instance prior unavailable; exception_type=%s', type(error).__name__)
-            prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+            prior_text, snapshot, prior_hits = '', _EMPTY_ALIGNMENT_SNAPSHOT, None
     has_any_memory = bool(
         prior_text
         or any(snapshot.get(k) for k in ('nodes', 'cards', 'recipes', 'quirks'))
@@ -264,6 +266,8 @@ def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str,
         'prior': prior_text,
         'snapshot': snapshot,
         'catalog_revision': catalog_revision or '',
+        **({'hits': prior_hits} if isinstance(prior_hits, dict) else {}),
+        **({'gateway_label': gateway_label} if isinstance(gateway_label, str) and gateway_label.strip() else {}),
     }
     if prior_text:
         sdk_config.setdefault('contextFiles', []).append({
@@ -304,7 +308,7 @@ def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], f
         snapshot = existing_gk.get('snapshot') or _EMPTY_ALIGNMENT_SNAPSHOT
     elif request.managed_workspace and binding and query.strip():
         try:
-            prior_text, snapshot = _alignment_prior(
+            prior_text, snapshot, _ = _alignment_prior(
                 root, request.managed_workspace, binding, query,
                 catalog_revision=frozen_gateway.get('catalog_revision') if isinstance(frozen_gateway, dict) else None,
             )
@@ -1303,7 +1307,8 @@ class GeneralPiHost:
                               else record['instructions'][identity]['text'])
                 checked = checked_update(event.get('reader_update'), task=request.task_id,
                     attempt=request.parent_attempt_id, revision=None, instruction_id=identity, source=source)
-                if (kind == 'reader_update' and checked and native and native.get('work_mode') == 'aligned'):
+                is_aligned_mode = bool(native and native.get('work_mode') == 'aligned')
+                if kind == 'reader_update' and checked and (is_aligned_mode or checked.get('kind') == 'prior'):
                     payload = {'type': kind, 'reader_update': checked}
                 else:
                     payload = {'type': 'reader_update_omitted'}
@@ -2478,6 +2483,7 @@ class NativeTaskRunner:
                     'informational; editing it does not change host-enforced limits. '
                     'Tool JSON schemas and published composition limits also apply before execution.'})
             task_gateway = self.gateway
+            gateway_label: str | None = None
             gateway_contract_context = None
             frozen_gateway = (document.get('native_context') or {}).get('gateway_binding')
             if frozen_gateway is not None:
@@ -2486,7 +2492,9 @@ class NativeTaskRunner:
                 else:
                     if self.gateway_registry is None:
                         raise ValueError('gateway_bound_instance_unavailable')
-                    _, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
+                    gateway_entry, task_gateway = self.gateway_registry.access_for(frozen_gateway['connection_id'], frozen_gateway['instance_id'])
+                    if isinstance(gateway_entry, dict) and isinstance(gateway_entry.get('name'), str) and gateway_entry['name'].strip():
+                        gateway_label = gateway_entry['name'].strip()
             self.task_gateways[request.task_id] = task_gateway
             gateway_publication = task_gateway.publication() if task_gateway else (self.gateway_publication if frozen_gateway is None else {'available': False, 'reason': 'not_configured'})
             if frozen_gateway is not None and frozen_gateway['catalog_revision'] is not None:
@@ -3037,7 +3045,7 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
-            _configure_gateway_knowledge(self.root, request, sdk_config, frozen_gateway)
+            _configure_gateway_knowledge(self.root, request, sdk_config, frozen_gateway, gateway_label=gateway_label)
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
             work_port = None
@@ -3103,6 +3111,18 @@ class NativeTaskRunner:
                                 'forbidden_tools': ('bash', 'read', 'write', 'edit', 'grep', 'find', 'ls')}
             process = GeneralPiProcess(argv, environment, workspace, uid=uid, **role_options)
             timing.mark('process_launch_requested')
+            if not inventory_only:
+                if work_port is not None:
+                    for initial_update in work_port.updates.drain():
+                        emit(initial_update)
+                else:
+                    gk = sdk_config.get('gatewayKnowledge')
+                    if isinstance(gk, dict) and isinstance(gk.get('hits'), dict):
+                        from .reader_update import ReaderUpdates
+                        initial_notes = ReaderUpdates(request.task_id, request.parent_attempt_id, request.instruction, 1)
+                        initial_notes.prior_loaded(gk['hits'], gateway_label=gk.get('gateway_label'), through=1)
+                        for initial_update in initial_notes.drain():
+                            emit(initial_update)
             def process_started() -> None:
                 timing.mark('process_spawned')
             answer = process.run(request.instruction, timeout=request.timeout_seconds,

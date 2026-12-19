@@ -54,6 +54,57 @@ def clean_label(raw, *, shared_prefixes=(), zh: bool = True):
     return normalize_ste_phrase(raw, shared_prefixes=shared_prefixes, zh=zh, max_len=48)
 
 
+_PRIOR_EXP_KINDS = frozenset({"recipe", "card", "quirk"})
+_PRIOR_ATLAS_KINDS = frozenset({"object", "metric", "object_type", "relation"})
+_PRIOR_COUNT_KEYS = frozenset({"recipes", "cards", "quirks", "atlas"})
+
+
+def _safe_prior_str(value, max_len: int) -> bool:
+    return (isinstance(value, str) and 1 <= len(value) <= max_len and value.strip() == value
+            and value.isprintable() and not re.search(r'[<>{\}\r\n\u202a-\u202e\u2066-\u2069]', value))
+
+
+def _valid_prior(value) -> bool:
+    if not isinstance(value, dict) or not {"counts", "experience", "atlas"} <= value.keys():
+        return False
+    if value.keys() - {"gateway", "counts", "experience", "atlas"}:
+        return False
+    if "gateway" in value and not _safe_prior_str(value["gateway"], 64):
+        return False
+    counts = value["counts"]
+    if not isinstance(counts, dict) or set(counts) != _PRIOR_COUNT_KEYS:
+        return False
+    if any(type(counts[k]) is not int or not 0 <= counts[k] <= 100 for k in _PRIOR_COUNT_KEYS):
+        return False
+    if sum(counts.values()) < 1:
+        return False
+    exp = value["experience"]
+    atlas = value["atlas"]
+    if not isinstance(exp, list) or len(exp) > 6 or not isinstance(atlas, list) or len(atlas) > 8:
+        return False
+    if not exp and not atlas:
+        return False
+    for item in exp:
+        if not isinstance(item, dict) or not {"kind", "title", "detail"} <= item.keys():
+            return False
+        if item.keys() - {"kind", "title", "detail", "status", "hit_count"}:
+            return False
+        if (item["kind"] not in _PRIOR_EXP_KINDS or not _safe_prior_str(item["title"], 80)
+                or not _safe_prior_str(item["detail"], 180)):
+            return False
+        if "status" in item and item["status"] not in {"active", "stale"}:
+            return False
+        if "hit_count" in item and (type(item["hit_count"]) is not int or not 1 <= item["hit_count"] <= 100000):
+            return False
+    for item in atlas:
+        if not isinstance(item, dict) or set(item) != {"kind", "title", "detail"}:
+            return False
+        if (item["kind"] not in _PRIOR_ATLAS_KINDS or not _safe_prior_str(item["title"], 80)
+                or not _safe_prior_str(item["detail"], 180)):
+            return False
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()) <= 4096
+
+
 def _valid_outcome(value):
     if not isinstance(value, dict) or not value or value.keys() - (_OUTCOME_INT_KEYS | _OUTCOME_BOOL_KEYS):
         return False
@@ -164,6 +215,9 @@ def checked_update(value, *, task, attempt, revision, instruction_id, source):
     elif kind == "limit":
         if extra and (set(extra) != {"label"} or not _label(extra["label"])):
             return None
+    elif kind == "prior":
+        if set(extra) != {"prior"} or not _valid_prior(extra["prior"]):
+            return None
     elif kind != "applied" or extra or instruction_id == task or value["revision"] <= 1:
         return None
     if value["id"] != _id({k: v for k, v in value.items() if k != "id"}):
@@ -207,6 +261,23 @@ class ReaderUpdates:
         self.received.clear()
         self.last_label = None
         self._add("applied", snapshot["seq"])
+
+    def prior_loaded(self, prior_hits, *, gateway_label: str | None = None, through: int = 1):
+        """Emit one bounded advisory prior-hit summary at attempt start when hits matched."""
+        if not isinstance(prior_hits, dict):
+            return
+        payload = {
+            "counts": prior_hits.get("counts"),
+            "experience": prior_hits.get("experience"),
+            "atlas": prior_hits.get("atlas"),
+        }
+        if isinstance(gateway_label, str):
+            cleaned_gw = re.sub(r'[\r\n\t\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069<>{}]+', ' ', gateway_label).strip()[:64]
+            if cleaned_gw:
+                payload["gateway"] = cleaned_gw
+        if not _valid_prior(payload):
+            return
+        self._add("prior", through, prior=payload)
 
     def step_started(self, step, action, through, *, wake_reason="results", parent_step=None):
         zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
@@ -354,6 +425,28 @@ class ReaderProjection:
             key = (item["action"], *sorted(item["terms"]))
             quoted = ("和" if zh else " and ").join(f"「{t}」" if zh else f"“{t}”" for t in item["terms"])
             text = _ACTIONS[item["action"]][0 if zh else 1].format(quoted)
+        elif kind == "prior":
+            prior = item["prior"]
+            counts = prior["counts"]
+            gw = prior.get("gateway")
+            parts = []
+            if counts["recipes"]:
+                parts.append(f"{counts['recipes']} 条配方" if zh else f"{counts['recipes']} recipe(s)")
+            if counts["cards"]:
+                parts.append(f"{counts['cards']} 条口径" if zh else f"{counts['cards']} card(s)")
+            if counts["quirks"]:
+                parts.append(f"{counts['quirks']} 条特征" if zh else f"{counts['quirks']} quirk(s)")
+            if counts["atlas"]:
+                parts.append(f"{counts['atlas']} 项 Atlas 锚点" if zh else f"{counts['atlas']} Atlas anchor(s)")
+            summary = " · ".join(parts)
+            if zh:
+                prefix = f"载入实例先验（{gw}）" if gw else "载入实例先验"
+                text = f"{prefix}：{summary}" if summary else prefix
+            else:
+                prefix = f"Loaded instance prior ({gw})" if gw else "Loaded instance prior"
+                text = f"{prefix}: {summary}" if summary else prefix
+            key = (kind, gw, tuple(counts[k] for k in ("recipes", "cards", "quirks", "atlas")))
+            extra_public = {"prior": prior}
         elif kind == "applied":
             key = kind
             text = ("已按补充更新范围，重新核验受影响项。" if zh else
