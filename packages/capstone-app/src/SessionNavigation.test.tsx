@@ -11,11 +11,10 @@ it('anchors deletion confirmation beside its menu instead of the screen center',
   expect(screen.getByRole('alertdialog').style.left).toBe('160px')
   expect(screen.getByRole('alertdialog').style.top).toBe('120px')
 })
-it('offers a hover delete action for archived sessions and requires confirmation',async()=>{
-  const actions={rename:vi.fn(),archive:vi.fn(),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[{...items[2],archived:true}],hasMore:false,nextBeforeThreadId:null}))}
-  render(<SessionNavigation items={items.slice(0,1)} actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(await screen.findByRole('button',{name:'删除会话：会话c'}))
+it('offers a hover delete action for sessions and requires confirmation',async()=>{
+  const actions={rename:vi.fn(),archive:vi.fn(),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[],hasMore:false,nextBeforeThreadId:null}))}
+  render(<SessionNavigation items={items} actions={actions}/>)
+  fireEvent.click(screen.getByRole('button',{name:'删除会话：会话c'}))
   expect(actions.remove).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(within(screen.getByRole('alertdialog')).getByRole('button',{name:'删除'}))
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'删除'}))
@@ -78,18 +77,12 @@ it('keeps all pinned descriptors when concurrent navigation views have different
   await act(async()=>finish[1](items))
   expect(first.getAllByRole('link').map(link=>link.textContent)).toEqual(['会话b','会话c','会话a'])
 })
-it('does not navigate after an archive response arrives in another workspace',async()=>{
-  window.history.replaceState({},'','/?workspace=A')
-  let finish!:()=>void
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(()=>new Promise<void>(resolve=>{finish=resolve})),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[{...items[2],archived:true}],hasMore:false,nextBeforeThreadId:null}))}
-  render(<SessionNavigation items={items.slice(0,2)} currentId="b" actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(await screen.findByRole('link',{name:'会话c'}))
-  await waitFor(()=>expect(actions.archive).toHaveBeenCalled())
-  window.history.replaceState({},'','/?workspace=B')
-  await act(async()=>finish())
-  expect(new URLSearchParams(location.search).get('workspace')).toBe('B')
-  expect(new URLSearchParams(location.search).get('thread')).toBeNull()
+it('places compact session cleanup inline in the ephemeral header without a separate archive bar',()=>{
+  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[],hasMore:false,nextBeforeThreadId:null}))}
+  render(<SessionNavigation items={items} currentId="b" actions={actions}/>)
+  expect(screen.queryByRole('button',{name:'已归档会话'})).toBeNull()
+  const ephemeralZone=screen.getByRole('region',{name:'临时会话'})
+  expect(within(ephemeralZone).getByRole('button',{name:'清理会话'})).toBeTruthy()
 })
 beforeEach(()=>{
   vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockReturnValue(200)
@@ -160,22 +153,6 @@ it('transfers the live global position between retained Activity lists before ro
   fireEvent.pointerDown(lists[1]);lists[1].scrollTop=210;fireEvent.scroll(lists[1])
   fireEvent.click(within(lists[1]).getByRole('link',{name:'会话a'}))
   expect(lists[0].scrollTop).toBe(210)
-})
-it('defers archived position restoration until asynchronous rows can contain it',async()=>{
-  let finish!:(page:{threads:typeof items;hasMore:boolean;nextBeforeThreadId:null})=>void
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn(()=>new Promise<{threads:typeof items;hasMore:boolean;nextBeforeThreadId:null}>(resolve=>{finish=resolve}))}
-  sessionStorage.setItem('capstone.session-navigation.scroll:workspace:archived','640')
-  const view=render(<SessionNavigation items={items} actions={actions}/>)
-  const list=view.container.querySelector('.session-navigation-scroll') as HTMLElement
-  clampScroll(list)
-  fireEvent.wheel(list);list.scrollTop=140;fireEvent.scroll(list)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.scroll(list)
-  expect(sessionStorage.getItem('capstone.session-navigation.scroll:workspace:archived')).toBe('640')
-  await act(async()=>finish({threads:items,hasMore:false,nextBeforeThreadId:null}))
-  await waitFor(()=>expect(list.scrollTop).toBe(640))
-  fireEvent.click(screen.getByRole('button',{name:'返回最近会话'}))
-  expect(list.scrollTop).toBe(140)
 })
 it('defers an active position until late rows arrive instead of overwriting it with a clamped zero',async()=>{
   sessionStorage.setItem('capstone.session-navigation.scroll:workspace:active','640')
@@ -280,81 +257,14 @@ it('shows the host update timestamp in the session tooltip without substituting 
   expect(title).not.toContain('2020')
   expect(screen.getByRole('link',{name:'会话b'}).getAttribute('title')).toContain('最后更新：暂无记录')
 })
-it('loads older archived sessions and retains the first page',async()=>{
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn()
-    .mockResolvedValueOnce({threads:[items[0]],hasMore:true,nextBeforeThreadId:'a'})
-    .mockResolvedValueOnce({threads:[items[2]],hasMore:false,nextBeforeThreadId:null})}
-  render(<SessionNavigation items={items} actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(await screen.findByRole('button',{name:'读取更多归档会话'}))
-  await waitFor(()=>expect(actions.archived).toHaveBeenLastCalledWith('a'))
-  expect(await screen.findByRole('link',{name:'会话c'})).toBeTruthy()
-  expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
-  expect(screen.queryByRole('button',{name:'读取更多归档会话'})).toBeNull()
-})
-it('restores an archived session before navigating and returns it to recent sessions',async()=>{
-  let finish!:()=>void
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(()=>new Promise<void>(resolve=>{finish=resolve})),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[{...items[2],archived:true}],hasMore:false,nextBeforeThreadId:null}))}
-  render(<SessionNavigation items={items.slice(0,2)} currentId="b" actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(await screen.findByRole('link',{name:'会话c'}))
-  await waitFor(()=>expect(actions.archive).toHaveBeenCalledWith('c',false))
-  expect(new URLSearchParams(location.search).get('thread')).toBeNull()
-  await act(async()=>finish())
-  await waitFor(()=>expect(new URLSearchParams(location.search).get('thread')).toBe('c'))
-  expect(screen.getByRole('heading',{name:/临时会话/})).toBeTruthy()
-  expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
-  expect(screen.queryByRole('button',{name:'返回最近会话'})).toBeNull()
-})
-it('keeps the archive and location unchanged when restoring a session fails',async()=>{
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{throw new Error('offline')}),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[{...items[2],archived:true}],hasMore:false,nextBeforeThreadId:null}))}
-  render(<SessionNavigation items={items.slice(0,2)} currentId="b" actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(await screen.findByRole('link',{name:'会话c'}))
-  expect((await screen.findByRole('alert')).textContent).toContain('会话恢复失败')
-  expect(screen.getByRole('button',{name:'返回最近会话'})).toBeTruthy()
-  expect(new URLSearchParams(location.search).get('thread')).toBeNull()
-})
-it('restores active list scroll after visiting archived sessions',async()=>{
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[items[2]],hasMore:false,nextBeforeThreadId:null}))}
-  const view=render(<SessionNavigation items={items} actions={actions}/>)
-  const list=view.container.querySelector('.session-navigation-scroll') as HTMLDivElement
-  fireEvent.wheel(list);list.scrollTop=140;fireEvent.scroll(list)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  await screen.findByRole('link',{name:'会话c'})
-  fireEvent.wheel(list);list.scrollTop=20;fireEvent.scroll(list)
-  fireEvent.click(screen.getByRole('button',{name:'返回最近会话'}))
-  expect(list.scrollTop).toBe(140)
-})
-it('ignores an older archive response after reopening the archive',async()=>{
-  let resolveOld!:(page:{threads:typeof items;hasMore:boolean;nextBeforeThreadId:null})=>void
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn()
-    .mockImplementationOnce(()=>new Promise(resolve=>{resolveOld=resolve}))
-    .mockResolvedValueOnce({threads:[items[2]],hasMore:false,nextBeforeThreadId:null})}
-  render(<SessionNavigation items={items} actions={actions}/>)
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  fireEvent.click(screen.getByRole('button',{name:'返回最近会话'}))
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  await screen.findByRole('link',{name:'会话c'})
-  await act(async()=>resolveOld({threads:[items[0]],hasMore:false,nextBeforeThreadId:null}))
-  expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
-  expect(screen.queryByRole('link',{name:'会话a'})).toBeNull()
-})
-it('double-clicks to rename without navigation and supports archive recovery and confirmed deletion',async()=>{
-  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[items[2]],hasMore:false,nextBeforeThreadId:null}))}
+it('double-clicks to rename without navigation and supports confirmed deletion',async()=>{
+  const actions={rename:vi.fn(async()=>{}),archive:vi.fn(async()=>{}),remove:vi.fn(async()=>{}),archived:vi.fn(async()=>({threads:[],hasMore:false,nextBeforeThreadId:null}))}
   render(<SessionNavigation items={items} currentId="b" actions={actions}/>)
   fireEvent.doubleClick(screen.getByRole('link',{name:'会话a'}))
   fireEvent.change(screen.getByRole('textbox',{name:'会话名称'}),{target:{value:'新的会话名称'}})
   fireEvent.submit(screen.getByRole('textbox',{name:'会话名称'}).closest('form')!)
   await waitFor(()=>expect(actions.rename).toHaveBeenCalledWith('a','新的会话名称'))
   expect(await screen.findByRole('link',{name:'新的会话名称'})).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'已归档会话'}))
-  await waitFor(()=>expect(actions.archived).toHaveBeenCalled())
-  const archived=await screen.findByRole('link',{name:'会话c'})
-  fireEvent.contextMenu(archived)
-  fireEvent.click(screen.getByRole('menuitem',{name:'恢复会话'}))
-  await waitFor(()=>expect(actions.archive).toHaveBeenCalledWith('c',false))
-  fireEvent.click(screen.getByRole('button',{name:'返回最近会话'}))
   fireEvent.contextMenu(screen.getByRole('link',{name:'会话c'}))
   fireEvent.click(screen.getByRole('menuitem',{name:'删除'}))
   expect(actions.remove).not.toHaveBeenCalled()

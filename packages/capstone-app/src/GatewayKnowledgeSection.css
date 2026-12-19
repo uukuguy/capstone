@@ -108,6 +108,7 @@ button.rail-zone-title-btn:hover {
 button.rail-zone-action {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   min-height: 22px;
   height: 22px;
   border: 0;

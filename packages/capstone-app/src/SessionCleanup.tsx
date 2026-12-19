@@ -15,10 +15,11 @@ export function cleanupCandidates(items:readonly SessionNavItem[],pins:readonly 
   })
 }
 
-export default function SessionCleanup({items,storageKey,currentId,scopeLabel,remove,onRemoved,loadItems}:{
+export default function SessionCleanup({items,storageKey,currentId,scopeLabel,remove,onRemoved,loadItems,compact=false}:{
   items:readonly SessionNavItem[];storageKey:string;currentId?:string;scopeLabel:string
   remove:(id:string)=>Promise<void>;onRemoved:(ids:string[])=>void
   loadItems?:(signal:AbortSignal)=>Promise<readonly SessionNavItem[]>
+  compact?:boolean
 }){
   const {pins}=useSessionPins(storageKey)
   const [open,setOpen]=useState(false),[days,setDays]=useState(30),[openedAt,setOpenedAt]=useState(0)
@@ -29,12 +30,21 @@ export default function SessionCleanup({items,storageKey,currentId,scopeLabel,re
   const mounted=useRef(true)
   const deleting=useRef(false)
   const anchor=useRef<HTMLButtonElement>(null),popup=useRef<HTMLDivElement>(null),popupId=useId()
-  const [position,setPosition]=useState({left:8,bottom:8})
+  const [position,setPosition]=useState<{left:number;top?:number;bottom?:number}>({left:8,bottom:8})
   useEffect(()=>{mounted.current=true;setBusy(deleting.current);return()=>{mounted.current=false;request.current?.abort()}},[])
   function close(restoreFocus=true){request.current?.abort();setOpen(false);if(restoreFocus)anchor.current?.focus({preventScroll:true})}
   useLayoutEffect(()=>{
     if(!open)return
-    const place=()=>{const rect=anchor.current?.getBoundingClientRect();if(rect)setPosition({left:Math.max(8,Math.min(rect.left,window.innerWidth-328)),bottom:Math.max(8,window.innerHeight-rect.top+8)})}
+    const place=()=>{
+      const rect=anchor.current?.getBoundingClientRect()
+      if(!rect)return
+      const left=Math.max(8,Math.min(rect.left,window.innerWidth-328))
+      if(rect.top<360){
+        setPosition({left,top:Math.min(rect.bottom+8,Math.max(8,window.innerHeight-340))})
+      }else{
+        setPosition({left,bottom:Math.max(8,window.innerHeight-rect.top+8)})
+      }
+    }
     const outside=(event:PointerEvent)=>{if(event.target instanceof Node&&!popup.current?.contains(event.target)&&!anchor.current?.contains(event.target))close(false)}
     const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close()}}
     place();popup.current?.querySelector<HTMLInputElement>('input')?.focus({preventScroll:true})
@@ -74,13 +84,13 @@ export default function SessionCleanup({items,storageKey,currentId,scopeLabel,re
       setCompleted(true)
     }finally{deleting.current=false;if(mounted.current)setBusy(false)}
   }
-  return <><button ref={anchor} type="button" className="session-cleanup-entry" aria-label="清理会话" aria-haspopup="dialog" aria-expanded={open} aria-controls={open?popupId:undefined} title="按创建时间清理会话" onClick={()=>open?close():void show()}><Trash2 size={14} aria-hidden="true"/><span>清理会话</span></button>
+  return <><button ref={anchor} type="button" className={compact?'rail-zone-action session-cleanup-inline':'session-cleanup-entry'} aria-label="清理会话" aria-haspopup="dialog" aria-expanded={open} aria-controls={open?popupId:undefined} title="按创建时间批量清理临时会话" onClick={event=>{event.stopPropagation();if(open)close();else void show()}}><Trash2 size={compact?11:14} aria-hidden="true"/><span>{compact?'清理':'清理会话'}</span></button>
     {open&&createPortal(<div ref={popup} id={popupId} role="dialog" aria-label="清理会话" className="session-cleanup-popover" style={position}>
       <header><strong>清理会话</strong><button type="button" aria-label="关闭清理会话" onClick={()=>close()}><X size={14} aria-hidden="true"/></button></header>
       <p className="session-cleanup-scope">{scopeLabel}{loading?'':` · 共 ${inventory.length} 条`}</p>
       <label className="session-cleanup-age">创建于 <input aria-label="天数" type="number" min="1" max="36500" value={Number.isNaN(days)?'':days} disabled={busy||completed} onChange={event=>setDays(event.target.valueAsNumber)}/> 天前</label>
       <div className="session-cleanup-presets">{[7,30,90].map(value=><button type="button" key={value} aria-pressed={days===value} disabled={busy||completed} onClick={()=>setDays(value)}>{value} 天</button>)}</div>
-      <p>置顶和当前会话已排除。删除后无法恢复。</p>
+      <p>长期专题和当前会话已排除。删除后无法恢复。</p>
       {loadError&&<p role="alert">{loadError}</p>}
       {loading&&<div className="session-cleanup-loading" role="status" aria-live="polite"><LoaderCircle size={15} aria-hidden="true"/><span>正在查找可清理会话…</span></div>}
       {!completed&&!loading&&!loadError&&<><p>{candidates.length} 个会话将被删除</p><ul className="session-cleanup-preview">{candidates.map(item=><li key={item.threadId}><span>{sessionName(item)}</span><time>{new Date(item.createdAt!).toLocaleDateString('zh-CN')}</time></li>)}</ul></>}
