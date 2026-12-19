@@ -2835,3 +2835,4 @@ check passed. No CI, integration or remote deployment performed.
 - 04:50 Verified the documented schedule replay on a fresh temporary ledger. Counts matched local macOS and Pi Linux [a306731b0].
 - 04:51 Verified two Python and three Node snapshot tests. Local-dev stays ready after the isolated test database stopped.
 - 05:04 PR #790 passed on retry after runner capacity cancellation. Local PostgreSQL verified the extra remote skip [a306731b0].
+- 14:43 Deployed 8d1d02042 to dky3-dev only. [Three gateway trials](../reviews/2026-12-19-dky3-work.md) passed replay. Two missed the data read. Check completion evidence before wider use. Pi fetch succeeded via the process proxy after a timeout.
