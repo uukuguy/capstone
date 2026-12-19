@@ -1574,6 +1574,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| dky3-work-1219 | 三区试用网关真实数据验证。仅开发环境启用状态调度。 |
 | work-access-view-1219 | 状态视图区分当前工作区未找到与无权读取。保留操作回执和诊断额度。授权交接不得把历史说明当成原件。 |
 | work-repair-progress-1219 | #786–#788 核对未决请求，保护在途读取。没有新进展时进入修正、改选和受限交付。 |
 | work-independent-progress-1219 | #783–#785 按就绪问题唤醒模型。发送前核验修订，模型判断期间可推进获准的独立后继。 |
@@ -1614,6 +1615,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| dky3-work-1219 | 8d1d02042 | main | 三区开发环境启用状态调度 | 四端健康，五份源码摘要一致 | [验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | work-access-view-1219 | a306731b0 | main | 工作区访问限制与诊断分离 | 本机就绪，macOS 聚焦检查通过 | PR #790。[调度记录](../reviews/2026-12-18-work-runtime.md) | shared-agent |
 | work-reused-decisions-1219 | 580a5570e | main | 复用回执和异常优先级 | 本机就绪与调度回归通过 | PR #789。[调度记录](../reviews/2026-12-18-work-runtime.md) | shared-agent |
 | work-repair-progress-1219 | 90a616fd7 | main | 未决操作与无进展恢复 | 本机与 macOS 聚焦检查通过 | PR #786–#788。[恢复验证](../reviews/2026-12-18-work-runtime.md) | shared-agent |
@@ -2041,6 +2043,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| dky3-work-1219 | dky3-dev 部署来源 | dev | 新架构接入三区试用网关；核验量测回执 | 仅开发环境。调度回放与业务完成分开验证。 |
 | work-access-view-1219 | local-dev 部署来源 | dev | 工作区限制只作诊断；保留已准入原件与独立行动 | #790 已合入。本机与远端聚焦检查通过。 |
 | work-reused-decisions-1219 | 历史部署 | dev | 接纳新目标与新后继；复用提示让位于新异常 | PR #789 已合入。本机调度回归通过。 |
 | work-repair-progress-1219 | 纠错与恢复 | dev | 在途操作按原身份确认；无进展时保留成果并说明限制 | #788 本机与远端通过。默认未切换。 |
@@ -2077,7 +2080,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | decision-baseline-1218 | 开发基线 | dev | 恢复原有工具组合与会话上下文；保留失败记录和新设计提案 | PR #747 已合入。本机就绪，基线断言和类型检查仍有失败。 |
 | agent-turns-1218 | 已回退的历史试验 | dev | 按精确字段读取已保存结果；缺分区时精简下一轮工具菜单 | PR #741–#745 已合入。PR #747 已撤回。 |
 | gateway-observations-1218 | 历史部署 | dev | 保留声明与准入动作指针；同版映射复用缺分区证据 | PR #736–#738 已合入。定向测试通过。自主会话详见联调记录。 |
-| preview-compact-compose-20261217 | dky3-dev 部署来源 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
+| preview-compact-compose-20261217 | 历史部署 | dev | 预览重数组折叠保留多源聚合；组合工具显式报出多余顶层键 | PR #733 合入 8f92fde33；local-dev 与 dky3-dev 增量构建与冒烟通过；canary/stable 留守 77becf9d2。 |
 | gateway-execution-tuning-20261217 | 历史部署 | dev | 终态 `succeeded` 即停与大观测优先保留摘要键；引导显式叫停、批量并行与禁 `wait=0` 空轮询 | PR #730 合入 169ab34a9；曾验证并上线 local-dev 与 dky3-dev（已演进至 8f92fde33）。 |
 | intranet-incremental-build-ci-slim | 工程提速关键合入 | dev | 新增内网离线源码增量构建器（125.33s），取消多 GB 整包搬运；瘦身轻量 CI 门禁并增加 npm 缓存与治理测试解耦 | PR #727 合入 a7c449a45，macOS intranet-deploy 1m49s 通过；运行部署维持原版本。 |
 | provider-stream-abort-recovery | 历史部署 | dev | 中继诊断非标准中断、错误帧与空输出；SDK 自动重试并持久化脱敏失败回执 | PR #725 合入 5511bff40；曾验证并上线 local-dev 与 dky3-dev（已演进至 169ab34a9）。 |
@@ -3211,7 +3214,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | --- | --- | --- | --- |
 | local-dev | App、API、Worker 与执行器 `a306731b0` | API 与三个 Worker 同镜像 `3b675297bbff`，`general-pi` 为 `e13013131fc3`。就绪与 App 身份通过，开启自主工作验证。 | App http://127.0.0.1:5174/。[业务对照](../reviews/2026-12-18-work-validation.md)。 |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | App、API、Worker 与执行器 `8f92fde33` | `dky3-dev` 增量构建（88.58s）并滚动更新至 `8f92fde33`（后端/Worker 同镜像 `84384d2e97f0`，执行器 `7f73baba56ce`，App `d4731e65f6d0`）；`dky3-canary` 与 `dky3-stable` 保持 `77becf9d2` 不变。共享库保留 83 会话、127 次执行。 | dev http://192.168.72.66:5176/（canary :5175 与 stable :5173 保持 77becf9d2）。隔离预检、`Qwen4-35B-A3B` 真实冒烟（`thr_3c9fbd5f91051e1beb76`）、四端就绪与 401 鉴权通过；回执在 `runs/dky3-8f92fde33/`。 |
+| dky3-dev | App、API、Worker 与执行器 `8d1d02042` | API 与 Worker 同镜像 `8143d12d0af9`，执行器 `ba8073e4471a`，App `04e147c242c4`。仅 dev 开启自主工作与模型池。canary、stable 未变。 | 开发入口 http://192.168.72.66:5176/ 及[三区验证记录](../reviews/2026-12-19-dky3-work.md)。 |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |
