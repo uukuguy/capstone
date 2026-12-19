@@ -1,12 +1,12 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-19 14:43 CST. **Session remains active.**
+> Updated: 2026-12-19 15:05 CST. **Session remains active.**
 
-[三区验证](../reviews/2026-12-19-dky3-work.md)已启动。dky3-dev 为 8d1d02042。先检查取数前提前完成和工具加载后无进展。
+[三区复测和版本核对](../reviews/2026-12-19-dky3-work.md)已执行。local-dev 与 dky3-dev 均为 de180f7e9。下一步核对加载后未取数和后续证据能否解除既有限制。
 
 ## 当前边界
 
-- `dev` 的执行代码已到 #790 `a306731b0`。本机 local-dev 使用该提交，显式开启自主工作及请求池。部署来源查[版本登记](VERSION-CONTROL.md)。普通入口保持既有默认，未发布到云端或用户试用。
+- #793 状态调度和 #794 源码指纹已合入。两端显式启用自主工作及请求池。部署来源查[版本登记](VERSION-CONTROL.md)。云端及其他试用环境未变。
 - [自主推理架构](../superpowers/specs/2026-12-18-autonomous-reasoning.md)的 A 至 E 已进入[内核](../reviews/2026-12-18-work-runtime.md)。F 已接入[正式 Pi 执行器](../reviews/2026-12-18-work-harness.md)。模型确定业务目标、选择和修改计划。宿主校验、执行、等待、唤醒和恢复。
 - G 的[开放业务与授权对照](../reviews/2026-12-18-work-validation.md)保留正例和失败。H 已有关键进展、重大分歧选择和按会话关闭。持续协作其余交互后置。
 - 本次 `docs/work-control-verification` 仅用于汇总验证与更新控制图，通过 PR 合入后关闭。开发工作按[统一清单](../superpowers/plans/2026-10-16-enterprise-unified-execution.md)继续。此次没有新的并行研发分支。
