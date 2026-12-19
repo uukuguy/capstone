@@ -60,3 +60,15 @@ def test_audit_flags_jargon_without_blocking():
 
     clean = audit_ste_text("已完成安徽电网量测对齐计算。对齐 1440 点。")
     assert clean["compliant"]
+
+
+def test_purpose_prefix_and_domain_simulator_phrases_normalize_cleanly():
+    assert normalize_ste_phrase(
+        "Purpose: Run pandapower 3.4.0 AC load flow for an immutable opened network context and persist a normalized result artifact."
+    ) == "运行交流潮流计算"
+    assert normalize_ste_phrase(
+        "Purpose: Create a deterministic context reference for a supported pandapower network model. Request include_overview..."
+    ) == "打开算例模型上下文"
+    assert normalize_ste_phrase(
+        "Purpose: Select, filter, sort, page and aggregate only fields declared by model.dataset.describe."
+    ) == "查询模型静态参数数据"

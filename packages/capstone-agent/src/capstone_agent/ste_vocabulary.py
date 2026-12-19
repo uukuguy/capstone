@@ -10,6 +10,7 @@ from typing import Any
 SCHEMA = "capstone-ste-vocabulary/1"
 
 _SENTENCE_SPLIT = re.compile(r"[。;；\r\n]+|\.\s+")
+_LEADING_PURPOSE = re.compile(r"^(?:purpose|用途)\s*[:：]\s*", re.IGNORECASE)
 _UNSAFE_CHARS = re.compile(r'[<>{}@"“”「」`\r\n\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|://')
 
 _FALLBACK_VOCABULARY: dict[str, Any] = {
@@ -107,27 +108,41 @@ def normalize_ste_phrase(
     if "://" in raw:
         return None
     sentences = [
-        part.strip().rstrip(".。，,;；:：")
+        _LEADING_PURPOSE.sub("", part.strip()).rstrip(".。，,;；:：")
         for part in _SENTENCE_SPLIT.split(raw.strip())
         if part.strip()
     ]
+    sentences = [s for s in sentences if s]
     if not sentences:
         return None
-    prefix_set = {p.strip().rstrip(".。，,;；:：") for p in shared_prefixes if isinstance(p, str) and p.strip()}
+    prefix_set = {
+        _LEADING_PURPOSE.sub("", p.strip()).rstrip(".。，,;；:：")
+        for p in shared_prefixes
+        if isinstance(p, str) and p.strip()
+    }
     chosen = sentences[0]
     for sentence in sentences:
         if sentence not in prefix_set:
             chosen = sentence
             break
-    if len(chosen) > 40:
-        clause = re.split(r"[，,]", chosen, maxsplit=1)[0].strip()
-        if len(clause) >= 6:
-            chosen = clause
     chosen = apply_replacements(chosen, zh=zh)
+    if "，" in chosen and len(chosen) > 22:
+        zh_clause = chosen.split("，", 1)[0].strip()
+        if len(zh_clause) >= 6:
+            chosen = zh_clause
+    elif "," in chosen and len(chosen) > 40:
+        en_clause = chosen.split(",", 1)[0].strip()
+        if len(en_clause) >= 18:
+            chosen = en_clause
     chosen = re.sub(r'[<>{}@"“”「」`]', "", chosen)
     chosen = re.sub(r"\s+", " ", chosen).strip().rstrip(".。，,;；:： ")
     if len(chosen) > max_len:
-        chosen = chosen[:max_len].rstrip(".。，,;；:： ")
+        cut = chosen[:max_len]
+        if chosen[max_len:max_len + 1].isascii() and chosen[max_len:max_len + 1].isalnum() and " " in cut:
+            word_cut = cut.rsplit(" ", 1)[0]
+            if len(word_cut) >= max_len // 2:
+                cut = word_cut
+        chosen = cut.rstrip(".。，,;；:： ")
     if not chosen or not chosen.isprintable() or _UNSAFE_CHARS.search(chosen) or not any(c.isalnum() for c in chosen):
         return None
     return chosen

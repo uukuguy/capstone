@@ -303,6 +303,27 @@ def _domain_tool_outline(result) -> dict[str, Any] | None:
     return outline if len(_compact(outline).encode()) <= 1600 else {"keys": outline["keys"][:12]}
 
 
+def _is_non_converged_observation(
+    name: str,
+    domain_names: set[str] | frozenset[str],
+    result: Any,
+    outline: dict[str, Any] | None,
+) -> bool:
+    """Detect domain solver non-convergence (a valid engineering finding, not a tool/task failure)."""
+    if isinstance(outline, dict) and outline.get("converged") is False:
+        return True
+    if name not in domain_names:
+        return False
+    parts = _result_text(result) if isinstance(result, dict) else []
+    blob = " ".join(parts).lower()
+    return (
+        "powerflow_non_converged" in blob
+        or "opf_non_converged" in blob
+        or "non_converged" in blob
+        or "did not converge" in blob
+    )
+
+
 def _tool_progress_label(config, name, *, shared_prefixes=(), zh: bool = True):
     """Derive a generic ASD-STE100 action label purely from the host-published tool catalogs."""
     builtin = {
@@ -1596,8 +1617,11 @@ class NativeWork:
             step["pending_calls"].discard(call_id)
             metrics = _observation_metrics(name, source, outline, result)
             stats = step["stats"]
-            if status == "ok":
+            non_converged = _is_non_converged_observation(name, self.domain_names, result, outline)
+            if status == "ok" or non_converged:
                 stats["ok"] = stats.get("ok", 0) + 1
+                if non_converged:
+                    stats["non_converged"] = stats.get("non_converged", 0) + 1
             elif status == "partial":
                 stats["partial"] = stats.get("partial", 0) + 1
             else:
@@ -1613,8 +1637,6 @@ class NativeWork:
                 stats["aligned"] = True
             if metrics.get("items"):
                 stats["items"] = max(stats.get("items", 0), metrics["items"])
-            if isinstance(outline, dict) and outline.get("converged") is False and status == "ok":
-                stats["non_converged"] = stats.get("non_converged", 0) + 1
             now_ms = int(time.time() * 1000)
             op_entry: dict[str, Any] = {
                 "call_id": str(call_id)[:128],

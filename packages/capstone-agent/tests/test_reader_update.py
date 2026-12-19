@@ -325,3 +325,23 @@ def test_domain_tool_outline_preserves_handles_and_non_convergence_as_valid_find
     assert outline["converged"] is False
     assert outline["returned_items"] == {"operations": 2}
     assert "large_payload" not in str(outline) or len(json.dumps(outline)) <= 1600
+
+
+def test_non_converged_domain_error_is_recognized_as_valid_finding():
+    from capstone_agent.native_work import _is_non_converged_observation
+
+    err_result = {
+        "content": [{"type": "text", "text": "Pandapower AC power flow did not converge；code=powerflow_non_converged"}],
+    }
+    assert _is_non_converged_observation(
+        "grid_analysis_powerflow_ac",
+        {"grid_analysis_powerflow_ac"},
+        err_result,
+        None,
+    ) is True
+    assert _is_non_converged_observation(
+        "grid_analysis_powerflow_ac",
+        {"grid_analysis_powerflow_ac"},
+        {"content": [{"type": "text", "text": "Validation failed: max_iteration"}]},
+        None,
+    ) is False
