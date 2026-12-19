@@ -33,7 +33,13 @@ def _json_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
 
 def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     value = _json_object(text, strict=strict)
-    if (value is not None and {'answer', 'summary'} <= set(value) <= _ALLOWED_KEYS
+    if value is None:
+        return None
+    if (value.get('schema') == 'capstone-answer-view/1'
+            and set(value) <= {'schema', 'verdict', 'metrics', 'findings', 'limits', 'basis'}
+            and isinstance(value.get('verdict'), str) and value['verdict'].strip()):
+        return value
+    if ({'answer', 'summary'} <= set(value) <= _ALLOWED_KEYS
             and isinstance(value['answer'], str) and value['answer'].strip()
             and isinstance(value['summary'], str) and value['summary'].strip()
             and ('task_state_report' not in value or isinstance(value['task_state_report'], dict))):

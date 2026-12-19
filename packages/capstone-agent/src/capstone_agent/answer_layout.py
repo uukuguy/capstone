@@ -9,6 +9,14 @@ from typing import Any
 from .ste_vocabulary import apply_replacements
 
 SCHEMA = "capstone-answer-view/1"
+STRUCTURED_ANSWER_VIEW_INSTRUCTION = (
+    '完成工具调用后，把整个 JSON 对象放在唯一一对 <capstone-answer> 和 </capstone-answer> 内，不要使用 Markdown 代码围栏，闭合标签后不要输出内容。'
+    '统一输出结构化结果对象（宿主将用本地确定性脚本同时生成折叠摘要与正式排版）：'
+    '{"schema":"capstone-answer-view/1","verdict":"一句话直接结论","metrics":[{"label":"指标名","value":"精确数值与单位","note":"时间或口径说明"}],'
+    '"findings":["精炼补充发现（可选）"],"limits":["影响结论的限制或单位缺失说明（如有）"],"basis":[{"label":"对象/窗口/数据源/计算式","value":"保留精确编码与方法"}]}。'
+    '表达遵循 ASD-STE100 精炼技术风格：直接结论前置、主动短句、通俗受控术语，不写长篇报告背景套话，不暴露内部工具名或原始 JSON 黑话；'
+    '所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
+)
 _CODE_FENCE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
 _ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "metrics", "findings", "limits", "basis"})
 _UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")

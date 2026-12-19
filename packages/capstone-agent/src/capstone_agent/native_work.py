@@ -288,21 +288,21 @@ def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: 
 
 def _extract_points_from_data(data: dict[str, Any]) -> tuple[int | None, bool]:
     aligned = bool(data.get("alignment"))
-    for key in ("aligned_count", "valid_count", "point_count"):
+    for key in ("aligned_valid_count", "aligned_count", "valid_count", "point_count"):
         value = data.get(key)
         if type(value) is int and 1 <= value <= 10000000:
-            return value, aligned or key == "aligned_count"
+            return value, aligned or key in {"aligned_valid_count", "aligned_count"}
     results = data.get("results")
     candidates: list[int] = []
     entries = results.values() if isinstance(results, dict) else results if isinstance(results, list) else ()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        for key in ("aligned_count", "valid_count", "point_count"):
+        for key in ("aligned_valid_count", "aligned_count", "valid_count", "point_count"):
             value = entry.get(key)
             if type(value) is int and 1 <= value <= 10000000:
                 candidates.append(value)
-                if key == "aligned_count":
+                if key in {"aligned_valid_count", "aligned_count"}:
                     aligned = True
                 break
     return (max(candidates), aligned) if candidates else (None, aligned)

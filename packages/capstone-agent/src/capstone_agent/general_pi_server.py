@@ -2930,6 +2930,11 @@ class NativeTaskRunner:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+            if work_port and request.answer_format == 'formal-and-core/1':
+                from .answer_layout import STRUCTURED_ANSWER_VIEW_INSTRUCTION
+                for source in sdk_config.get('contextFiles', ()):
+                    if source.get('path') == 'answer-format':
+                        source['content'] = STRUCTURED_ANSWER_VIEW_INSTRUCTION
             if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':
