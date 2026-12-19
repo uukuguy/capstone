@@ -1090,6 +1090,14 @@ class NativeWork:
                 basis[row["source_node"]] = None
             if row.get("tool") == INSPECT and row["kind"] == "read":
                 basis.update(dict.fromkeys(row["when"]))
+        # Activation establishes availability only. A plain reply after
+        # loading contracts must not implicitly certify a result. A model
+        # can still answer a catalog question by citing the load itself.
+        if not alignment and not basis and not open_items:
+            observed = {key: row for key, row in nodes.items() if row.get("observed_at") is not None}
+            latest = max((row["observed_at"] for row in observed.values()), default=None)
+            open_items = [key for key, row in observed.items()
+                          if row["observed_at"] == latest and row.get("tool") == "agent_tool_load"]
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
         return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
 

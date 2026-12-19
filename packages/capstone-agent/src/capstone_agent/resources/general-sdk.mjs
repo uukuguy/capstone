@@ -2038,7 +2038,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
-      },config.workOptions,config.workReconsider,config.workLocations);
+      },config.workOptions,config.workReconsider,config.workLocations,config.workExecutions);
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");
@@ -2208,7 +2208,11 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
-      options:(available,reconsider)=>{config.workOptions=available;config.workReconsider=reconsider;},
+      options:(available,reconsider,executions)=>{
+        config.workOptions=available;
+        config.workReconsider=reconsider;
+        config.workExecutions=executions;
+      },
       bindReferences:(refs,revision,locations)=>{
         config.workReferences=refs;
         config.workLocations=locations;

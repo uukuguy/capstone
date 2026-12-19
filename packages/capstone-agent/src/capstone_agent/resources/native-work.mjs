@@ -38,18 +38,20 @@ export const workPolicy='Use the current instruction and work_view. Observations
 
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
-export function projectWorkTools(context,isRead,available={},reconsider=false,locations){
+export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={}){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
-  if(locations?.size===0){
-    // A saved execution summary does not confer an issued field reader.
-    active=active.map(tool=>{
-      if(tool.name!==workToolName||!tool.parameters?.properties?.inspect)return tool;
-      const {inspect,...properties}=tool.parameters.properties;
-      return {...tool,parameters:{...tool.parameters,properties}};
-    });
-    context={...context,tools:active};
-  }
+  // Rebuild from the registered schema for each claim. Never carry an
+  // execution handle or a continuation across state transitions.
+  active=active.map(tool=>{
+    if(tool.name!==workToolName||!tool.parameters?.properties)return tool;
+    const properties={...tool.parameters.properties};
+    if(locations?.size===0)delete properties.inspect;
+    if(!Object.keys(available).length)delete properties.advance;
+    if(!Object.keys(executions).length)delete properties.execute;
+    return {...tool,parameters:{...tool.parameters,properties}};
+  });
+  context={...context,tools:active};
   if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){
     // For one decision, keep inspection on the explicit source-and-field
     // route. A previous projection cannot silently become a new original.
@@ -410,7 +412,12 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       'For a different field or page use an available reader on the original source. Do not repeat the same selection.';
     // Only a repeated field view needs the one-turn inspection menu.
     // Reusing a whole read must leave the ordinary reader available.
-    options?.(decision_need.can_advance,reconsider&&Object.keys(decision_need.seen_before??{}).length>0);
+    options?.(decision_need.can_advance,reconsider&&Object.keys(decision_need.seen_before??{}).length>0,
+      decision_need.can_execute);
+    if(decision_need.new.some(key=>packet.index[key]?.tool==='agent_tool_load')){
+      packet.activation='Loading a contract does not run it. Choose a relevant active tool directly with its published arguments, '+
+        'or plan reads in changes. For a catalog answer cite the load. If blocked, report a limited finding.';
+    }
     const locations=new Map();
     bindReferences?.(new Map(packet.eligible_refs.flatMap(key=>{
       const root=packet.index[key].source_node??key;
