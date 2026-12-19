@@ -1,7 +1,10 @@
 import type { EventEnvelope } from './threadProtocol'
 
 const closed = new Set(['attempt_completed','attempt_failed','attempt_cancelled','attempt_interrupted','attempt_delivery_recovered'])
-const fields = new Set(['schema','id','thread_id','attempt_id','author','revision','sequence','kind','text'])
+const baseFields = new Set(['schema','id','thread_id','attempt_id','author','revision','sequence','kind','text'])
+const stepExtraFields = new Set(['step','phase','action','outcome','wake_reason','parent_step'])
+const stepPhases = new Set(['active','done','limited'])
+const wakeReasons = new Set(['instruction','results','capability','repair','correction','reuse'])
 
 export type ReaderUpdate = {
   id: string
@@ -9,12 +12,23 @@ export type ReaderUpdate = {
   sequence: number
   eventSeq: number
   occurredAt: string
-  kind: 'intent' | 'progress' | 'applied' | 'limit'
+  startedAt?: string
+  kind: 'intent' | 'progress' | 'applied' | 'limit' | 'step'
+  step?: number
+  phase?: 'active' | 'done' | 'limited'
+  action?: string
+  outcome?: string
+  wakeReason?: 'instruction' | 'results' | 'capability' | 'repair' | 'correction' | 'reuse'
+  parentStep?: number
   text: string
 }
 
 const positive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+
+const safeText = (value: unknown, maxLen: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && Array.from(value).length <= maxLen &&
+  !/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 
 /** Never synthesize a public statement from a process comment, tool result or thinking delta. */
 export function readerUpdate(event: EventEnvelope): ReaderUpdate | undefined {
@@ -27,13 +41,40 @@ export function readerUpdate(event: EventEnvelope): ReaderUpdate | undefined {
   if (value.schema !== 'capstone-reader-update/1' || value.thread_id !== event.threadId ||
       value.attempt_id !== event.attemptId || typeof id !== 'string' || !/^update-[0-9a-f]{24}$/.test(id) ||
       !positive(revision) || !positive(sequence) ||
-      (kind !== 'intent' && kind !== 'progress' && kind !== 'limit' && kind !== 'applied') ||
+      (kind !== 'intent' && kind !== 'progress' && kind !== 'limit' && kind !== 'applied' && kind !== 'step') ||
       value.author !== (kind === 'intent' ? 'model' : 'host') ||
-      typeof text !== 'string' || !text.trim() || Array.from(text).length > 240 ||
-      /[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text) ||
-      Object.keys(value).some(key => !fields.has(key) && !(kind === 'applied' && key === 'instruction_id'))) return
+      !safeText(text, 240)) return
+  for (const key of Object.keys(value)) {
+    if (baseFields.has(key)) continue
+    if (kind === 'applied' && key === 'instruction_id') continue
+    if (kind === 'step' && stepExtraFields.has(key)) continue
+    return
+  }
   if (kind === 'applied' && (revision < 2 || typeof value.instruction_id !== 'string' ||
       !value.instruction_id || value.instruction_id.length > 256)) return
+  if (kind === 'step') {
+    const {step, phase, action, outcome, wake_reason, parent_step} = value
+    if (!positive(step) || step > 1000 || typeof phase !== 'string' || !stepPhases.has(phase) || !safeText(action, 120)) return
+    if (outcome !== undefined && !safeText(outcome, 120)) return
+    if (wake_reason !== undefined && (typeof wake_reason !== 'string' || !wakeReasons.has(wake_reason))) return
+    if (parent_step !== undefined && (!positive(parent_step) || parent_step >= step)) return
+    return {
+      id,
+      kind,
+      step,
+      phase: phase as ReaderUpdate['phase'],
+      action: action.trim(),
+      ...(outcome ? {outcome: outcome.trim()} : {}),
+      ...(wake_reason ? {wakeReason: wake_reason as ReaderUpdate['wakeReason']} : {}),
+      ...(parent_step ? {parentStep: parent_step} : {}),
+      text: text.trim(),
+      revision,
+      sequence,
+      eventSeq: event.eventSeq,
+      occurredAt: event.occurredAt,
+      startedAt: event.occurredAt,
+    }
+  }
   return {id, kind, text: text.trim(), revision, sequence, eventSeq: event.eventSeq, occurredAt: event.occurredAt}
 }
 
@@ -50,6 +91,19 @@ export function readerUpdates(events: readonly EventEnvelope[], thread: string, 
     seen.add(note.id)
     revision = note.revision
     sequence = note.sequence
+    if (note.kind === 'step' && note.step !== undefined) {
+      const existingIndex = rows.findIndex(row => row.revision === revision && row.kind === 'step' && row.step === note.step)
+      if (existingIndex >= 0) {
+        const prev = rows[existingIndex]
+        rows[existingIndex] = {
+          ...note,
+          startedAt: prev.startedAt ?? prev.occurredAt,
+        }
+        continue
+      }
+      rows.push(note)
+      continue
+    }
     if (!rows.some(row => row.revision === revision && row.kind === note.kind && row.text === note.text)) {
       rows.push(note)
     }

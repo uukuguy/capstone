@@ -1,11 +1,14 @@
-"""Publish selected intent and host receipts without exposing model prose or raw tool data."""
+"""Publish selected intent, state-view step progress, and host receipts without exposing raw tool data."""
 from __future__ import annotations
 
 import hashlib
 import json
 import re
 
+from .ste_vocabulary import format_ste_outcome, normalize_ste_phrase
+
 SCHEMA = "capstone-reader-update/1"
+STEP_SNAPSHOT_SCHEMA = "capstone-work-step-snapshot/1"
 _ACTIONS = {
     "check": ("我会核对{}。", "I’ll check {}."),
     "compare": ("我会核对{}是否指同一项，再决定能否合并。", "I’ll check whether {} refer to the same thing."),
@@ -15,6 +18,10 @@ _ACTIONS = {
     "unit": ("我会核对{}的单位。", "I’ll check the units for {}."),
 }
 _FIELDS = {"schema", "id", "task_id", "attempt_id", "revision", "sequence", "through", "kind", "instruction_id"}
+_STEP_PHASES = frozenset({"active", "done", "limited"})
+_WAKE_REASONS = frozenset({"instruction", "results", "capability", "repair", "correction", "reuse"})
+_OUTCOME_INT_KEYS = frozenset({"ok", "partial", "failed", "items", "points", "contracts", "verified"})
+_OUTCOME_BOOL_KEYS = frozenset({"aligned", "reused"})
 
 
 def _id(body):
@@ -38,24 +45,74 @@ def _intent(value, source):
 
 def _label(value):
     return (isinstance(value, str) and 1 <= len(value) <= 64 and value.strip() == value
-            and value.isprintable() and not re.search(r'[<>{}@"“”「」\x60\r\n]|://', value)
+            and value.isprintable() and not re.search(r'[<>{}@"“”「」\x60\r\n\u202a-\u202e\u2066-\u2069]|://', value)
             and any(c.isalnum() for c in value))
 
 
-def clean_label(raw):
-    """Extract a bounded, safe single-clause label from host-published tool metadata."""
-    if not isinstance(raw, str):
+def clean_label(raw, *, shared_prefixes=(), zh: bool = True):
+    """Extract a bounded, safe, ASD-STE100-normalized single-clause label."""
+    return normalize_ste_phrase(raw, shared_prefixes=shared_prefixes, zh=zh, max_len=48)
+
+
+def _valid_outcome(value):
+    if not isinstance(value, dict) or not value or value.keys() - (_OUTCOME_INT_KEYS | _OUTCOME_BOOL_KEYS):
+        return False
+    for key, item in value.items():
+        if key in _OUTCOME_BOOL_KEYS:
+            if type(item) is not bool:
+                return False
+        elif type(item) is not int or not 0 <= item <= 10000000:
+            return False
+    return True
+
+
+def checked_step_snapshot(value, *, task, attempt):
+    """Validate diagnostic per-step state snapshot for future execution-state graph views."""
+    if not isinstance(value, dict):
         return None
-    text = re.split(r'[。;\；\r\n]|\.\s', raw.strip(), maxsplit=1)[0].strip().rstrip(".。，,;；:：")
-    if len(text) > 36:
-        clause = re.split(r'[，,]', text, maxsplit=1)[0].strip()
-        if len(clause) >= 6:
-            text = clause
-    text = re.sub(r'[<>{}@"“”「」\x60]', "", text)
-    text = re.sub(r'\s+', " ", text).strip()
-    if len(text) > 48:
-        text = text[:48].rstrip(".。，,;；:： ")
-    return text if _label(text) else None
+    allowed = {
+        "schema", "task_id", "attempt_id", "revision", "step", "phase", "wake_reason",
+        "action", "depends_on_steps", "node_ids", "operations", "limits",
+        "started_at_ms", "settled_at_ms",
+    }
+    required = {"schema", "task_id", "attempt_id", "revision", "step", "phase", "action"}
+    if not required <= value.keys() or value.keys() - allowed:
+        return None
+    if (value["schema"] != STEP_SNAPSHOT_SCHEMA or value["task_id"] != task or value["attempt_id"] != attempt
+            or type(value["revision"]) is not int or not 1 <= value["revision"] < 2**53
+            or type(value["step"]) is not int or not 1 <= value["step"] <= 1000
+            or value["phase"] not in _STEP_PHASES or not _label(value["action"])):
+        return None
+    if "wake_reason" in value and value["wake_reason"] not in _WAKE_REASONS:
+        return None
+    if "depends_on_steps" in value:
+        deps = value["depends_on_steps"]
+        if not isinstance(deps, list) or len(deps) > 16 or any(type(d) is not int or not 1 <= d < value["step"] for d in deps):
+            return None
+    if "node_ids" in value:
+        nodes = value["node_ids"]
+        if not isinstance(nodes, list) or len(nodes) > 32 or any(not isinstance(n, str) or not 1 <= len(n) <= 64 for n in nodes):
+            return None
+    if "operations" in value:
+        ops = value["operations"]
+        if not isinstance(ops, list) or len(ops) > 32:
+            return None
+        for op in ops:
+            if not isinstance(op, dict) or op.keys() - {"call_id", "tool", "status", "items", "points", "reused", "duration_ms"}:
+                return None
+            if not isinstance(op.get("tool"), str) or not 1 <= len(op["tool"]) <= 128:
+                return None
+            if not isinstance(op.get("status"), str) or op["status"] not in {"ok", "partial", "error", "gap", "running"}:
+                return None
+    if "limits" in value:
+        lims = value["limits"]
+        if not isinstance(lims, list) or len(lims) > 16 or any(not isinstance(x, str) or len(x) > 160 for x in lims):
+            return None
+    for ts_key in ("started_at_ms", "settled_at_ms"):
+        if ts_key in value and value[ts_key] is not None:
+            if type(value[ts_key]) is not int or not 0 <= value[ts_key] < 2**53:
+                return None
+    return value
 
 
 def checked_update(value, *, task, attempt, revision, instruction_id, source):
@@ -72,6 +129,25 @@ def checked_update(value, *, task, attempt, revision, instruction_id, source):
     extra = {k: v for k, v in value.items() if k not in _FIELDS}
     if kind == "intent":
         if not _intent(extra, source):
+            return None
+    elif kind == "step":
+        if not {"step", "phase", "action"} <= extra.keys():
+            return None
+        if extra.keys() - {"step", "phase", "action", "outcome", "wake_reason", "parent_step"}:
+            return None
+        if type(extra["step"]) is not int or not 1 <= extra["step"] <= 1000:
+            return None
+        if extra["phase"] not in _STEP_PHASES or not _label(extra["action"]):
+            return None
+        if "wake_reason" in extra and extra["wake_reason"] not in _WAKE_REASONS:
+            return None
+        if "parent_step" in extra:
+            if type(extra["parent_step"]) is not int or not 1 <= extra["parent_step"] < extra["step"]:
+                return None
+        if extra["phase"] == "active":
+            if "outcome" in extra:
+                return None
+        elif "outcome" in extra and not _valid_outcome(extra["outcome"]):
             return None
     elif kind == "progress":
         if extra == {"reused": True}:
@@ -111,7 +187,7 @@ class ReaderUpdates:
         self.sequence += 1
         value = dict(schema=SCHEMA, task_id=self.task, attempt_id=self.attempt,
                      instruction_id=self.instruction_id, revision=self.revision,
-                     through=through, sequence=self.sequence, kind=kind, **detail)
+                     through=max(1, int(through)), sequence=self.sequence, kind=kind, **detail)
         self.pending.append(dict(type="reader_update", reader_update=dict(value, id=_id(value))))
 
     def selected(self, intent, selection):
@@ -129,12 +205,63 @@ class ReaderUpdates:
         self.revision = snapshot["revision"]
         self.seen.clear()
         self.received.clear()
+        self.last_label = None
         self._add("applied", snapshot["seq"])
+
+    def step_started(self, step, action, through, *, wake_reason="results", parent_step=None):
+        zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+        safe_action = clean_label(action, zh=zh) or ("执行当前核查" if zh else "Run current check")
+        detail = dict(step=step, phase="active", action=safe_action)
+        if wake_reason in _WAKE_REASONS:
+            detail["wake_reason"] = wake_reason
+        if type(parent_step) is int and 1 <= parent_step < step:
+            detail["parent_step"] = parent_step
+        self._add("step", through, **detail)
+
+    def step_settled(self, step, action, outcome, through, *, limited=False, wake_reason="results", parent_step=None):
+        zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+        safe_action = clean_label(action, zh=zh) or ("执行当前核查" if zh else "Run current check")
+        clean_outcome = {
+            k: v for k, v in (outcome or {}).items()
+            if (k in _OUTCOME_BOOL_KEYS and type(v) is bool and v)
+            or (k in _OUTCOME_INT_KEYS and type(v) is int and 0 < v <= 10000000)
+        }
+        detail = dict(step=step, phase="limited" if limited else "done", action=safe_action)
+        if clean_outcome:
+            detail["outcome"] = clean_outcome
+        if wake_reason in _WAKE_REASONS:
+            detail["wake_reason"] = wake_reason
+        if type(parent_step) is int and 1 <= parent_step < step:
+            detail["parent_step"] = parent_step
+        self._add("step", through, **detail)
+
+    def step_snapshot(self, *, step, phase, action, wake_reason="results", depends_on_steps=(),
+                      node_ids=(), operations=(), limits=(), started_at_ms=None, settled_at_ms=None):
+        zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+        safe_action = clean_label(action, zh=zh) or ("执行当前核查" if zh else "Run current check")
+        payload = {
+            "schema": STEP_SNAPSHOT_SCHEMA,
+            "task_id": self.task,
+            "attempt_id": self.attempt,
+            "revision": self.revision,
+            "step": step,
+            "phase": phase,
+            "wake_reason": wake_reason if wake_reason in _WAKE_REASONS else "results",
+            "action": safe_action,
+            "depends_on_steps": [d for d in depends_on_steps if type(d) is int and 1 <= d < step][:16],
+            "node_ids": [str(n)[:64] for n in node_ids if isinstance(n, str) and n][:32],
+            "operations": list(operations)[:32],
+            "limits": [str(x)[:160] for x in limits if isinstance(x, str) and x][:16],
+            "started_at_ms": started_at_ms,
+            "settled_at_ms": settled_at_ms,
+        }
+        self.pending.append({"type": "work_step_snapshot", "work_step_snapshot": payload})
 
     def observed(self, call_id, status, snapshot, *, label=None, items=None):
         # Count admitted source replies, not files, facts, intermediate model
         # messages, reused results, or a forecast of how many operations remain.
-        safe_label = clean_label(label) if isinstance(label, str) else None
+        zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+        safe_label = clean_label(label, zh=zh) if isinstance(label, str) else None
         safe_items = items if type(items) is int and 1 <= items <= 10000000 else None
         if status == "gap":
             limit_key = ("limit", safe_label) if safe_label else "limit"
@@ -153,10 +280,15 @@ class ReaderUpdates:
                     **({"items": safe_items} if safe_items else {}),
                 )
 
-    def reused_session(self, through):
+    def reused_session(self, through, *, as_step: bool = False):
         if self.sequence == 0 and not self.received and "reused" not in self.seen:
             self.seen.add("reused")
-            self._add("progress", max(1, int(through)), reused=True)
+            if as_step:
+                zh = bool(re.search(r"[\u3400-\u9fff]", self.source))
+                action = "复用本会话已核验结果" if zh else "Reuse verified session results"
+                self.step_settled(1, action, {"reused": True}, max(1, int(through)), wake_reason="reuse")
+            else:
+                self._add("progress", max(1, int(through)), reused=True)
 
     def drain(self):
         events, self.pending = self.pending, []
@@ -197,23 +329,44 @@ class ReaderProjection:
         self.revision = item["revision"]
         kind, zh = item["kind"], self.chinese
         self.sequence, self.through = item["sequence"], item["through"]
-        if kind == "intent":
+        extra_public: dict[str, object] = {}
+        if kind == "step":
+            action = item["action"]
+            phase = item["phase"]
+            outcome_text = (
+                format_ste_outcome(item["outcome"], zh=zh)
+                if phase != "active" and "outcome" in item
+                else ("受限待调整" if zh else "Limited") if phase == "limited"
+                else ("已完成" if zh else "Completed") if phase == "done"
+                else None
+            )
+            key = (kind, item["step"], phase, action, outcome_text)
+            text = f"{action} · {outcome_text}" if outcome_text else action
+            extra_public = {
+                "step": item["step"],
+                "phase": phase,
+                "action": action,
+                **({"outcome": outcome_text} if outcome_text else {}),
+                **({"wake_reason": item["wake_reason"]} if "wake_reason" in item else {}),
+                **({"parent_step": item["parent_step"]} if "parent_step" in item else {}),
+            }
+        elif kind == "intent":
             key = (item["action"], *sorted(item["terms"]))
             quoted = ("和" if zh else " and ").join(f"「{t}」" if zh else f"“{t}”" for t in item["terms"])
             text = _ACTIONS[item["action"]][0 if zh else 1].format(quoted)
         elif kind == "applied":
             key = kind
-            text = ("已按你的补充更新任务。我会重新核对受影响的部分。" if zh else
-                    "I’ve applied your update. I’ll recheck the affected work.")
+            text = ("已按补充更新范围，重新核验受影响项。" if zh else
+                    "Scope updated. Rechecking affected items.")
         elif kind == "limit":
             label = item.get("label")
             key = (kind, label) if label else kind
             if label:
-                text = (f"「{label}」未取得可用结果，正在核对影响范围。" if zh else
-                        f"“{label}” yielded no usable result; checking its impact.")
+                text = (f"「{label}」未取得可用结果，已转入影响核验。" if zh else
+                        f"“{label}” returned no usable result; verifying impact.")
             else:
-                text = ("一次读取没有取得可用结果。我会检查这会影响哪些结论。" if zh else
-                        "One read yielded no usable result. I’ll check which conclusions this affects.")
+                text = ("一次读取未取得可用结果，已转入影响核验。" if zh else
+                        "One read returned no usable result; verifying impact.")
         elif item.get("reused") is True:
             key = (kind, "reused")
             text = ("已复用本会话稍早核验的读取结果，无需重复拉取源端。" if zh else
@@ -229,13 +382,13 @@ class ReaderProjection:
                 text = (f"已完成第 {self.count} 项读取：{label}{suffix}。" if zh else
                         f"Completed read {self.count}: {label}{suffix}.")
             elif self.count == 1:
-                text = ("已收到首份读取结果。我会核对它能支持哪些结论。" if zh else
-                        "I’ve received the first read result. I’ll check which conclusions it supports.")
+                text = ("已收到首份读取结果。" if zh else "Received first read result.")
             else:
-                text = (f"已收到 {self.count} 份读取结果。" if zh else f"I’ve received {self.count} read results.")
+                text = (f"已收到 {self.count} 份读取结果。" if zh else f"{self.count} read results received.")
         if key in self.seen:
             return None
         self.seen.add(key)
         return {k: item[k] for k in ("schema", "id", "revision", "sequence", "kind", "attempt_id")} | dict(
             thread_id=self.thread, author="model" if kind == "intent" else "host", text=text,
-            **({"instruction_id": self.instruction_id} if kind == "applied" else {}))
+            **({"instruction_id": self.instruction_id} if kind == "applied" else {}),
+            **extra_public)

@@ -1,0 +1,65 @@
+{
+  "schema": "capstone-ste-vocabulary/1",
+  "version": "1.0.0",
+  "description": "Controlled action, status, and plain-language vocabulary targeting ~80% ASD-STE100 clarity for reader-facing execution progress and answer layout.",
+  "verbs": {
+    "search": {"zh": "检索", "en": "Search", "discouraged_zh": ["搜寻", "找一下", "查寻"]},
+    "query": {"zh": "查询", "en": "Query", "discouraged_zh": ["查一下", "拉一下"]},
+    "locate": {"zh": "定位", "en": "Locate", "discouraged_zh": ["寻找", "排查定位"]},
+    "activate": {"zh": "激活", "en": "Activate", "discouraged_zh": ["开启启用", "加载启用"]},
+    "prepare": {"zh": "准备", "en": "Prepare", "discouraged_zh": ["发起准备"]},
+    "read": {"zh": "读取", "en": "Read", "discouraged_zh": ["抓取", "拉取一下"]},
+    "verify": {"zh": "核验", "en": "Verify", "discouraged_zh": ["检查核对", "复核一下"]},
+    "calculate": {"zh": "计算", "en": "Calculate", "discouraged_zh": ["演算", "推导计算"]},
+    "reuse": {"zh": "复用", "en": "Reuse", "discouraged_zh": ["沿用", "重用"]}
+  },
+  "states": {
+    "active": {"zh": "执行中", "en": "Running"},
+    "completed": {"zh": "已完成", "en": "Completed"},
+    "partial": {"zh": "部分就绪", "en": "Partial"},
+    "limited": {"zh": "受限待调整", "en": "Limited"},
+    "reused": {"zh": "跳过源端重复拉取", "en": "Skipped source refetch"},
+    "missing_unit": {"zh": "源未声明单位", "en": "Unit not declared by source"},
+    "table_mismatch": {"zh": "目录定义表不一致", "en": "Catalog table mismatch"}
+  },
+  "replacements": {
+    "zh": [
+      {"from": "（slice views）", "to": ""},
+      {"from": "(slice views)", "to": ""},
+      {"from": "slice views", "to": "切片视图"},
+      {"from": "（零总线请求）", "to": ""},
+      {"from": "(零总线请求)", "to": ""},
+      {"from": "（unit unknown）", "to": "（源未声明单位）"},
+      {"from": "(unit unknown)", "to": "（源未声明单位）"},
+      {"from": "unit_unknown", "to": "源未声明单位"},
+      {"from": "unit unknown", "to": "源未声明单位"},
+      {"from": "catalog_table_mismatch=true", "to": "目录定义表不一致"},
+      {"from": "catalog_table_mismatch", "to": "目录定义表不一致"},
+      {"from": "object_type_match", "to": "按对象类型匹配"},
+      {"from": "inner对齐", "to": "按同时刻交集对齐"},
+      {"from": "inner 对齐", "to": "按同时刻交集对齐"},
+      {"from": "inner alignment", "to": "按同时刻交集对齐"},
+      {"from": "本工具集所用数据的", "to": "数据"},
+      {"from": "纯本地只读", "to": "本地"},
+      {"from": "自动核对授权历史量测并给出同源取数步骤", "to": "核对授权历史量测与取数能力"},
+      {"from": "我会核对它能支持哪些结论", "to": ""},
+      {"from": "我会检查这会影响哪些结论", "to": ""}
+    ],
+    "en": [
+      {"from": "unit_unknown", "to": "unit not declared by source"},
+      {"from": "unit unknown", "to": "unit not declared by source"},
+      {"from": "catalog_table_mismatch=true", "to": "catalog table mismatch"},
+      {"from": "catalog_table_mismatch", "to": "catalog table mismatch"},
+      {"from": "object_type_match", "to": "object-type match"},
+      {"from": "inner alignment", "to": "common-timestamp alignment"}
+    ]
+  },
+  "forbidden_patterns": [
+    "slice views",
+    "unit_unknown",
+    "catalog_table_mismatch=",
+    "object_type_match",
+    "我会核对它能支持哪些结论",
+    "我会检查这会影响哪些结论"
+  ]
+}

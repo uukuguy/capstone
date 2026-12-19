@@ -2273,7 +2273,9 @@ def test_implicit_gateway_reuse_consumes_only_the_reissued_lead_after_correction
         assert "verified-day-one" not in json.dumps(packet)
     renewed, = [n for n in state["nodes"].values() if n.get("request") == "site-after"]
     assert renewed["receipt"]["outline"]["reused_from"] == "site-before"
-    assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["progress", "applied"]
+    updates = [e["reader_update"] for e in events if e["type"] == "reader_update"]
+    assert any(u["kind"] == "step" and u["revision"] == 1 and u["phase"] == "done" for u in updates)
+    assert any(u["kind"] == "applied" and u["revision"] == 2 for u in updates)
 
 
 @pytest.mark.parametrize("direct", [False, True])
@@ -2315,8 +2317,10 @@ def test_real_steering_rechecks_site_and_replaces_only_the_affected_period(tmp_p
     current_read = select("agent_observation_read", {"work_node": site, "pointer": "/data/value"}, "valid")
     steps = [first, correction, again, *([stale_read] if direct else []), current_read, DONE]
     requests, events, state = run_sdk(tmp_path, cfg, steps, gateway, poll=poll)
-    initial, applied = [e["reader_update"] for e in events if e["type"] == "reader_update"]
-    assert initial["kind"] == "progress" and initial["count"] == initial["revision"] == 1
+    updates = [e["reader_update"] for e in events if e["type"] == "reader_update"]
+    initial = next(u for u in updates if u["kind"] == "step" and u["revision"] == 1 and u["phase"] == "done")
+    applied = next(u for u in updates if u["kind"] == "applied")
+    assert initial["step"] == 1 and initial["revision"] == 1
     assert initial["through"] < applied["through"]
     assert applied["kind"] == "applied" and applied["revision"] == 2
     assert applied["instruction_id"] == "update-date"
@@ -2425,7 +2429,7 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
     assert set(state["result"]["references"]) == {"t1_0"}
     assert all(not e.get("args") for e in events if e.get("toolName") == "agent_work")
     assert sum(e.get("type") == "model_request_pool" and e.get("status") == "queued" for e in events) == 2
-    assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["intent"]
+    assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["intent", "step", "step"]
 
 
 @pytest.mark.parametrize("declared", [True, False])
@@ -3518,7 +3522,8 @@ def test_same_session_verified_work_projects_prior_observations_and_enforces_bou
     assert state2["work_id"] != state1["work_id"]
     assert state2["result"]["outcome"] == "complete"
     reused_updates = [e["reader_update"] for e in events2 if e.get("type") == "reader_update"]
-    assert len(reused_updates) == 1 and reused_updates[0]["reused"] is True
+    assert len(reused_updates) == 1 and reused_updates[0]["kind"] == "step"
+    assert reused_updates[0]["outcome"] == {"reused": True} and reused_updates[0]["wake_reason"] == "reuse"
     view2 = work_view(requests2[0])
     assert view2["observations"] == {} and view2["eligible_refs"] == []
     prior_frames = [

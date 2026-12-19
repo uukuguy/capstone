@@ -1235,6 +1235,12 @@ class GeneralPiHost:
                     payload = {'type': kind, 'reader_update': checked}
                 else:
                     payload = {'type': 'reader_update_omitted'}
+            elif kind == 'work_step_snapshot':
+                from .reader_update import checked_step_snapshot
+                checked_snap = checked_step_snapshot(event.get('work_step_snapshot'),
+                    task=request.task_id, attempt=request.parent_attempt_id)
+                if checked_snap and native and native.get('work_mode') == 'aligned':
+                    payload = {'type': kind, 'work_step_snapshot': checked_snap}
             elif kind == 'investigation_checkpoint':
                 payload = {'investigation_checkpoint': _checked_investigation_checkpoint(event, record)}
             elif kind == 'llm_pool_call':
@@ -4274,7 +4280,7 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
+                                 'native_work.py', 'reader_update.py', 'ste_vocabulary.py', 'answer_layout.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',
                                  'resources/enterprise-graph-state.mjs', 'resources/enterprise-graph-runtime.mjs', 'resources/task-goal-state.mjs', 'resources/task-node-return.mjs', 'resources/research-context-window.mjs',

@@ -70,6 +70,8 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/structural_context.py \
      packages/capstone-agent/src/capstone_agent/business_context.py \
      packages/capstone-agent/src/capstone_agent/answer_presentation.py \
+     packages/capstone-agent/src/capstone_agent/answer_layout.py \
+     packages/capstone-agent/src/capstone_agent/ste_vocabulary.py \
      packages/capstone-agent/src/capstone_agent/native_network_policy.py \
      packages/capstone-agent/src/capstone_agent/native_environment.py \
      packages/capstone-agent/src/capstone_agent/resource_permissions.py \
@@ -209,6 +211,8 @@ COPY configs/runtime/application-capacity.json \
 COPY configs/runtime/capacity-policy.json configs/runtime/capacity-policy.json
 
 COPY configs/runtime/resource-permissions.json configs/runtime/resource-permissions.json
+
+COPY configs/runtime/ste-controlled-vocabulary.json configs/runtime/ste-controlled-vocabulary.json
 
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/step_events.py capstone_runtime_events.py
 

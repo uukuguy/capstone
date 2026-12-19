@@ -329,6 +329,12 @@ class DelegatedRuntime:
                 else:
                     self._emit(on_event, {'native_type': 'reader_update_omitted'})
                 return
+            if kind == 'work_step_snapshot':
+                from .reader_update import checked_step_snapshot
+                snap = checked_step_snapshot(event.get('work_step_snapshot'), task=task_id, attempt=parent)
+                if snap is not None:
+                    self._emit(on_event, {'native_type': 'work_step_snapshot', 'work_step_snapshot': snap})
+                return
             if kind == 'runtime_action' and event.get('phase') == 'started':
                 opening_text = ''
             if kind == 'native_artifact_captured':
@@ -687,6 +693,13 @@ class DelegatedRuntime:
                                       'reference': reference})
         if result.failure is not None and result.failure.get('code') == 'native_product_delivery_incomplete':
             raise GoalReceiptPersistenceError('required report delivery was not confirmed')
+        if result.status == 'completed':
+            from .answer_layout import resolve_answer_layout
+            layout = resolve_answer_layout(result.answer, summary_max_chars=480)
+            if layout is not None:
+                self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
+                self.answer_view_bundle = (layout.formal_markdown, layout.view)
+                return result.status, layout.formal_markdown
         if core_reply and result.status == 'completed':
             from capability_agent.application.answer_format import parse_answer_bundle
             bundle = parse_answer_bundle(result.answer, runtime_limits={'answer_summary_chars': 480})

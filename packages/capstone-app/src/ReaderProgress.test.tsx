@@ -6,14 +6,14 @@ import CapstoneAssistantThread, {projectAssistantMessages} from './CapstoneAssis
 
 afterEach(() => {cleanup(); localStorage.clear(); sessionStorage.clear()})
 
-function envelope(seq:number, type:string, payload:Record<string,unknown>={}):EventEnvelope {
+function envelope(seq:number, type:string, payload:Record<string,unknown>={}, occurredAt='2026-12-18T12:00:00Z'):EventEnvelope {
   return {eventId:'e'+seq,eventSeq:seq,eventType:type,threadId:'thr',attemptId:'run1',eventVersion:1,runId:'r',
-    occurredAt:'2026-12-18T12:00:00Z',visibility:'public',payload}
+    occurredAt,visibility:'public',payload}
 }
-function note(seq:number, text:string, kind:ReaderUpdate['kind']='intent', revision=1, extra:Record<string,unknown>={}){
+function note(seq:number, text:string, kind:ReaderUpdate['kind']='intent', revision=1, extra:Record<string,unknown>={}, occurredAt='2026-12-18T12:00:00Z'){
   return envelope(seq,'runtime_event',{native_type:'reader_update',reader_update:{
     schema:'capstone-reader-update/1',id:'update-'+String(seq).padStart(24,'0'),sequence:seq,thread_id:'thr',attempt_id:'run1',
-    revision,kind,author:kind==='intent'?'model':'host',text,...(kind==='applied'?{instruction_id:'u1'}:{}),...extra}})
+    revision,kind,author:kind==='intent'?'model':'host',text,...(kind==='applied'?{instruction_id:'u1'}:{}),...extra}},occurredAt)
 }
 const start=envelope(1,'attempt_started')
 const finished=envelope(10,'attempt_completed',{answer:'正式答复。'})
@@ -42,7 +42,7 @@ it('keeps all current-scope updates visible with timestamps without moving keybo
   const section=screen.getByLabelText('关键进展')
   expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(5)
   expect(section.querySelectorAll(':scope > .reader-update time.reader-update-time')).toHaveLength(5)
-  expect(section.querySelector(':scope > .reader-update time.reader-update-time')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+  expect(section.querySelector(':scope > .reader-update time.reader-update-time')?.textContent).toMatch(/^\+\d+\.\ds$/)
   expect(section.querySelector(':scope > [data-kind=limit]')?.textContent).toContain('本次缺少')
   expect(section.textContent).toContain('收到八份。')
   expect(section.textContent).toContain('已收到十六份。')
@@ -89,7 +89,7 @@ it('keeps current progress visible after completion and copies only the answer',
   expect(section.querySelector('details')).toBeNull()
   expect(section.querySelectorAll(':scope > .reader-update')).toHaveLength(1)
   expect(section.textContent).toContain('检查范围。')
-  expect(section.querySelector('time.reader-update-time')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/)
+  expect(section.querySelector('time.reader-update-time')?.textContent).toMatch(/^\+\d+\.\ds$/)
   expect(section.textContent).not.toContain('过期更新')
   fireEvent.click(screen.getByRole('button',{name:'复制回答'}))
   await waitFor(()=>expect(copy).toHaveBeenCalledWith('正式答复。'))
@@ -119,4 +119,27 @@ it('keeps the reading position and offers a jump when a live update arrives belo
   expect(panel.scrollTop).toBe(225)
   fireEvent.click(screen.getByRole('button',{name:/有新进展/}))
   expect(panel.scrollTop).toBe(1250)
+})
+
+it('merges state-view steps in place with cumulative elapsed timing and no boilerplate prefixes', () => {
+  const events = [
+    envelope(1, 'attempt_started', {}, '2026-12-19T12:00:00.000Z'),
+    note(2, '检索已验证切片视图', 'step', 1, {step: 1, phase: 'active', action: '检索已验证切片视图', wake_reason: 'instruction'}, '2026-12-19T12:00:01.200Z'),
+    note(3, '检索已验证切片视图 · 返回 8 项', 'step', 1, {step: 1, phase: 'done', action: '检索已验证切片视图', outcome: '返回 8 项', wake_reason: 'instruction'}, '2026-12-19T12:00:04.500Z'),
+    note(4, '执行本地多序列对齐计算', 'step', 1, {step: 2, phase: 'active', action: '执行本地多序列对齐计算', wake_reason: 'results'}, '2026-12-19T12:01:02.000Z'),
+    note(5, '执行本地多序列对齐计算 · 对齐 1440 点', 'step', 1, {step: 2, phase: 'done', action: '执行本地多序列对齐计算', outcome: '对齐 1440 点', wake_reason: 'results'}, '2026-12-19T12:01:04.200Z'),
+  ]
+  render(<CapstoneAssistantThread {...props} isRunning events={events} />)
+  const section = screen.getByLabelText('关键进展')
+  const rows = section.querySelectorAll(':scope > .reader-update')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].querySelector('time')?.textContent).toBe('+4.5s')
+  expect(rows[0].textContent).toContain('检索已验证切片视图')
+  expect(rows[0].textContent).toContain('返回 8 项')
+  expect(rows[1].querySelector('time')?.textContent).toBe('+1m 04s')
+  expect(rows[1].textContent).toContain('对齐 1440 点')
+  expect(section.textContent).not.toContain('读取进展')
+  expect(section.textContent).not.toContain('步骤')
+  expect(section.textContent).not.toContain('目的：')
+  expect(section.textContent).not.toContain('结果：')
 })

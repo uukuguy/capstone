@@ -1201,7 +1201,7 @@ describe('CapstoneAssistantThread', () => {
     const events = [event('command_accepted', 1, { kind: 'send_auto', text: '定位这条指令' }, 'first'), event('attempt_completed', 2, { answer: '回答。'.repeat(160) }, 'first')]
     const props = { events, disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {} }
     const { rerender } = render(<CapstoneAssistantThread {...props} />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     const input = screen.getByRole('textbox', { name: 'Thread 指令' }) as HTMLTextAreaElement
     fireEvent.change(input, { target: { value: '保留草稿' } })
     input.focus()
@@ -1334,8 +1334,8 @@ describe('CapstoneAssistantThread', () => {
     expect(screen.queryByRole('combobox', { name: '回答显示模式' })).toBeNull()
     const menu = screen.getByRole('button', { name: '对话设置' })
     expect(menu.closest('.capstone-composer-footer')).toBeTruthy()
-    const first = screen.getByText(/完整条件。完整条件/).closest('.capstone-chat-message')!
-    expect(within(first as HTMLElement).getByRole('button', { name: '折叠回答' }).getAttribute('aria-expanded')).toBe('true')
+    const first = screen.getByRole('button', { name: '展开完整回答' }).closest('.capstone-chat-message')!
+    expect(within(first as HTMLElement).getByRole('button', { name: '展开完整回答' }).getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(menu)
     fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
     expect(first.querySelector('.capstone-answer-content')?.getAttribute('aria-hidden')).toBe('true')
@@ -1433,7 +1433,7 @@ describe('CapstoneAssistantThread', () => {
     const copy = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } })
     render(<CapstoneAssistantThread events={[event('attempt_completed', 1, { answer, answer_summary: '结论。' }, 'attempt_1')]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '复制回答' }))
     await waitFor(() => expect(copy).toHaveBeenCalledWith(answer))
   })
@@ -1453,24 +1453,23 @@ describe('CapstoneAssistantThread', () => {
   it('clears folding when switching Threads or refreshing instead of saving a global preference', () => {
     const props = { events: [event('attempt_completed', 1, { answer: '完整回答。'.repeat(100) }, 'first')], disabled: false, isRunning: false, activity: [], onSend: async () => {}, onCancel: async () => {} }
     const { rerender, unmount } = render(<CapstoneAssistantThread {...props} storageKey="fold_thread_a" />)
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
     expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
-    rerender(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     expect(screen.getByRole('button', { name: '折叠回答' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '折叠回答' }))
+    rerender(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     unmount()
     render(<CapstoneAssistantThread {...props} storageKey="fold_thread_b" />)
-    expect(screen.getByRole('button', { name: '折叠回答' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '展开完整回答' })).toBeTruthy()
     expect(sessionStorage.getItem('fold_thread_b.readingMode')).toBeNull()
   })
 
   it('keeps loaded history continuous while folding answers and retaining individual overrides', () => {
     const events = Array.from({ length: 60 }, (_, index) => event('attempt_completed', index + 1, { answer: `历史 ${index}。` + '完整条件。'.repeat(100) }, `history_${index}`))
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    // By default, historical answers (0..58) start folded while the latest answer (59) remains expanded.
-    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(59)
-    expect(screen.getAllByRole('button', { name: '折叠回答' })).toHaveLength(1)
-    expect(screen.getByText(/历史 59。/)).toBeTruthy()
+    // By default, all completed answers (0..59) start folded.
+    expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
     fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
     fireEvent.click(screen.getByRole('button', { name: '折叠历史回答' }))
     expect(screen.getAllByRole('button', { name: '展开完整回答' })).toHaveLength(60)
@@ -1707,6 +1706,7 @@ describe('CapstoneAssistantThread', () => {
     vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 400))
     const user = screen.getByLabelText('用户指令')
     vi.spyOn(user, 'getBoundingClientRect').mockImplementation(() => rect(-820 - viewport.scrollTop, 40))
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     const current = screen.getByText(/长回答。/).closest('[data-message-id]') as HTMLElement
     let answerBaseTop = -500
     vi.spyOn(current, 'getBoundingClientRect').mockImplementation(() => rect(answerBaseTop - viewport.scrollTop, 1800))
@@ -1743,12 +1743,17 @@ describe('CapstoneAssistantThread', () => {
     ]
     render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     expect(projectAssistantMessages(events)[1].metadata?.custom?.instructionMessageId).toBe('user-evt_1')
-    const toggle = screen.getByRole('button', { name: '折叠回答' })
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
     expect(toggle.textContent).toBe('')
-    expect(toggle.title).toBe('收起回答')
-    expect(toggle.querySelector('.lucide-chevron-up')).toBeTruthy()
+    expect(toggle.title).toBe('展开完整回答')
+    expect(toggle.querySelector('.lucide-chevron-down')).toBeTruthy()
     expect(toggle.closest('.capstone-answer-header')?.querySelector('.capstone-chat-role')?.textContent).toBe('CAPSTONE')
     toggle.focus()
+    fireEvent.click(toggle)
+    expect(document.activeElement).toBe(toggle)
+    expect(screen.getAllByRole('button', { name: '折叠回答' })).toEqual([toggle])
+    expect(toggle.title).toBe('收起回答')
+    expect(toggle.querySelector('.lucide-chevron-up')).toBeTruthy()
     fireEvent.click(toggle)
     const folded = screen.getByRole('button', { name: '展开完整回答' }).closest('.capstone-answer')!
     expect(folded.getAttribute('data-answer-state')).toBe('collapsed')
@@ -1758,9 +1763,6 @@ describe('CapstoneAssistantThread', () => {
     expect(toggle.textContent).toBe('')
     expect(toggle.querySelector('.lucide-chevron-down')).toBeTruthy()
     expect(document.activeElement).toBe(toggle)
-    fireEvent.click(toggle)
-    expect(document.activeElement).toBe(toggle)
-    expect(screen.getAllByRole('button', { name: '折叠回答' })).toEqual([toggle])
     expect(screen.queryByRole('button', { name: '折叠回答并返回指令' })).toBeNull()
   })
 
@@ -1784,7 +1786,7 @@ describe('CapstoneAssistantThread', () => {
       event('command_accepted', 1, { kind: 'send_auto', text: '无关用户指令' }, 'other'),
       event('attempt_completed', 2, { answer: '原始指令未加载的回答。'.repeat(100) }, 'missing_instruction'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    const toggle = screen.getByRole('button', { name: '折叠回答' })
+    const toggle = screen.getByRole('button', { name: '展开完整回答' })
     toggle.focus()
     fireEvent.click(toggle)
     expect(document.activeElement).toBe(toggle)
@@ -1976,6 +1978,7 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 2, { answer: '## 当前模型\n\n| 项目 | 值 |\n| --- | --- |\n| 母线 | 39 |' }, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} onRegenerate={async () => {}} />)
 
+    fireEvent.click(screen.getByRole('button', { name: '展开完整回答' }))
     expect(screen.getByRole('heading', { name: '当前模型' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: '当前模型' }).closest('.capstone-chat-markdown')).toBeTruthy()
     expect(screen.getByRole('cell', { name: '39' })).toBeTruthy()
@@ -2063,8 +2066,6 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 1, {answer:'已保存的正式回答。'}, 'attempt_1'),
       event('answer_summary_recovered', 2, {answer_core_summary:'补生成的摘要。'}, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.queryByLabelText('答复摘要')).toBeNull()
-    fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
     expect(screen.getByLabelText('答复摘要').textContent).toBe('补生成的摘要。')
     fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
     const viewport = screen.getByRole('region', {name:'会话内容'})
@@ -2101,7 +2102,6 @@ describe('CapstoneAssistantThread', () => {
     render(<CapstoneAssistantThread inlineExecution events={[
       event('attempt_completed', 1, {answer:'完整的正式回答。',answer_core_summary:summary}, 'attempt_1'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
     const block = screen.getByLabelText('答复摘要')
     expect(block.querySelectorAll('li')).toHaveLength(2)
     expect(block.querySelector('strong')?.textContent).toBe('线路 21')

@@ -228,8 +228,8 @@ def test_stage_labeled_progress_limits_and_session_reuse_projection():
     p3 = view.project(emitted[3])
     assert p1 and p1["text"] == "已完成第 1 项读取：国调电网运行业务地图入口。"
     assert p2 and p2["text"] == "已完成第 2 项读取：准备国调原始量测任务（返回 1440 项）。"
-    assert lim and lim["kind"] == "limit" and lim["text"] == "「准备国调原始量测任务」未取得可用结果，正在核对影响范围。"
-    assert p3 and p3["text"] == "已完成第 4 项读取：纯本地只读多序列对齐派生计算（零总线请求）（返回 1440 项）。"
+    assert lim and lim["kind"] == "limit" and lim["text"] == "「准备国调原始量测任务」未取得可用结果，已转入影响核验。"
+    assert p3 and p3["text"] == "已完成第 4 项读取：本地多序列对齐派生计算（返回 1440 项）。"
     # Wire check rejects unsafe injected labels or forged fields.
     assert checked_update({**emitted[0], "label": "<script>"}, task="task", attempt="attempt",
                           revision=1, instruction_id="task", source=QUERY) is None
@@ -241,3 +241,60 @@ def test_stage_labeled_progress_limits_and_session_reuse_projection():
     projected = reused_view.project(reused_event)
     assert projected and projected["kind"] == "progress"
     assert projected["text"] == "已复用本会话稍早核验的读取结果，无需重复拉取源端。"
+
+
+def test_state_view_step_lifecycle_shared_prefix_and_snapshot_contract():
+    from capstone_agent.native_work import _shared_catalog_prefixes, _step_action_label
+    from capstone_agent.reader_update import STEP_SNAPSHOT_SCHEMA, checked_step_snapshot, checked_update
+
+    config = {
+        "dataGateway": {
+            "catalog": {
+                "tools": {
+                    "t1": {"description": "仅查询本机历史回放。国调电网运行业务地图入口。详细说明"},
+                    "t2": {"description": "仅查询本机历史回放。准备国调原始量测任务。详细说明"},
+                    "t3": {"description": "仅查询本机历史回放。纯本地只读多序列对齐派生计算（零总线请求）。"},
+                }
+            }
+        }
+    }
+    shared = _shared_catalog_prefixes(config)
+    assert shared == frozenset({"仅查询本机历史回放"})
+    assert _step_action_label(config, ["t1"], None, shared_prefixes=shared, zh=True) == "国调电网运行业务地图入口"
+    assert _step_action_label(config, ["t2"], None, shared_prefixes=shared, zh=True) == "准备国调原始量测任务"
+    assert _step_action_label(config, ["t3"], None, shared_prefixes=shared, zh=True) == "本地多序列对齐派生计算"
+    assert _step_action_label(config, ["t2"], "定位风电与光伏量测编码", shared_prefixes=shared, zh=True) == "定位风电与光伏量测编码"
+
+    notes = ReaderUpdates("task", "attempt", QUERY, 1)
+    view = ReaderProjection("thread", "attempt", "task", QUERY)
+    notes.step_started(1, "检索已验证切片视图（slice views）", 1, wake_reason="instruction")
+    notes.step_settled(1, "检索已验证切片视图（slice views）", {"ok": 1, "partial": 1}, 2, wake_reason="instruction")
+    notes.step_started(2, "准备国调原始量测任务", 3, wake_reason="repair", parent_step=1)
+    notes.step_settled(2, "准备国调原始量测任务", {"ok": 1, "points": 1440}, 4, wake_reason="repair", parent_step=1)
+    notes.step_snapshot(
+        step=2, phase="done", action="准备国调原始量测任务", wake_reason="repair",
+        depends_on_steps=[1], node_ids=["t3_0"],
+        operations=[{"call_id": "c1", "tool": "t2", "status": "ok", "points": 1440, "reused": False, "duration_ms": 1200}],
+        limits=[], started_at_ms=1000, settled_at_ms=2200,
+    )
+    drained = notes.drain()
+    updates = [e["reader_update"] for e in drained if e["type"] == "reader_update"]
+    snaps = [e["work_step_snapshot"] for e in drained if e["type"] == "work_step_snapshot"]
+    assert len(updates) == 4 and len(snaps) == 1
+    assert checked_step_snapshot(snaps[0], task="task", attempt="attempt") is not None
+    assert snaps[0]["schema"] == STEP_SNAPSHOT_SCHEMA
+
+    p1_start = view.project(updates[0])
+    p1_done = view.project(updates[1])
+    p2_start = view.project(updates[2])
+    p2_done = view.project(updates[3])
+    assert p1_start and p1_start["kind"] == "step" and p1_start["phase"] == "active"
+    assert p1_start["action"] == "检索已验证切片视图"
+    assert p1_done and p1_done["phase"] == "done" and p1_done["outcome"] == "1 项完成 · 1 项部分就绪"
+    assert p2_start and p2_start["parent_step"] == 1 and p2_start["wake_reason"] == "repair"
+    assert p2_done and p2_done["outcome"] == "1440 点就绪"
+    # Wire check rejects active step with forged outcome or unsafe action.
+    assert checked_update({**updates[0], "outcome": {"ok": 1}}, task="task", attempt="attempt",
+                          revision=1, instruction_id="task", source=QUERY) is None
+    assert checked_update({**updates[1], "outcome": {"free_text": "forged"}}, task="task", attempt="attempt",
+                          revision=1, instruction_id="task", source=QUERY) is None

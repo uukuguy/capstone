@@ -8,6 +8,7 @@ import WelcomeConnections from './WelcomeConnections'
 import {instructionProductScopes,instructionProductLabel,type InstructionProductScope} from './instructionProducts'
 import ResearchProgressSummary from './ResearchProgressSummary'
 import ReaderProgress from './ReaderProgress'
+import AnswerResultView, {parseAnswerView, type AnswerView} from './AnswerResultView'
 import {readerUpdate, readerUpdates, type ReaderUpdate} from './readerUpdates'
 import {applicationCapacity,observeCapacity} from './applicationCapacity'
 import {capacityFailureNotice} from './capacityFailure'
@@ -576,6 +577,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             coreReply: event.visibility === 'public' && completed
               ? (typeof event.payload.answer_core_summary === 'string' ? event.payload.answer_core_summary.trim() : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
+            answerView: event.visibility === 'public' && completed ? parseAnswerView(event.payload.answer_view) : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
             selectionRevision: event.selectionRevision || (key ? contextByAttempt.get(key)?.selectionRevision : undefined),
@@ -1091,7 +1093,7 @@ export function ResultProjectionCard({ projection, tableId, onFocusElement, rowS
   </section>
 }
 
-function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, toolbar }: { id: string; attemptId: string; text: string; author: string; finishedAt?: string; summary?: string; toolbar?: ReactNode }) {
+function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answerView, toolbar }: { id: string; attemptId: string; text: string; author: string; finishedAt?: string; summary?: string; answerView?: AnswerView; toolbar?: ReactNode }) {
   const body = useRef<HTMLDivElement>(null)
   const { collapsed, toggle } = useContext(AnswerReadingContext)
   // The zero-layout fallback is used by server/test rendering. Browsers use the
@@ -1099,7 +1101,7 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
   const [foldable, setFoldable] = useState(text.length > 220 || text.split('\n').length > 3)
   const [previewHeight, setPreviewHeight] = useState(51.15)
   useLayoutEffect(() => {
-    if (summary !== undefined) return
+    if (summary !== undefined || answerView !== undefined) return
     const node = body.current
     if (!node) return
     const measure = () => {
@@ -1114,8 +1116,8 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
     observer?.observe(node)
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
-  }, [text, summary])
-  const canFold = summary !== undefined || foldable
+  }, [text, summary, answerView])
+  const canFold = summary !== undefined || answerView !== undefined || foldable
   const folded = canFold && collapsed.has(id)
   useLayoutEffect(() => {
     if (!hasAnswerArrival(attemptId) || !body.current || folded || document.visibilityState !== 'visible') return
@@ -1145,13 +1147,17 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, tool
     </div>
     {toolbar}
     <div className="capstone-answer-body">
-      {folded && summary !== undefined ? <div id={`${id}-content`} className="capstone-answer-summary" aria-label="答复摘要">
+      {answerView ? (
+        <div ref={folded ? undefined : body} id={`${id}-content`} className={folded ? 'capstone-answer-summary' : 'capstone-answer-content'} aria-label={folded ? '答复摘要' : undefined}>
+          <AnswerResultView view={answerView} folded={folded} />
+        </div>
+      ) : folded && summary !== undefined ? <div id={`${id}-content`} className="capstone-answer-summary" aria-label="答复摘要">
         {summary ? <MarkdownMessage>{answerSummaryMarkdown(summary)}</MarkdownMessage> : <p>暂无回答摘要。</p>}
       </div> : <div ref={body} id={`${id}-content`} className={`capstone-answer-content${folded ? ' is-collapsed' : ''}`} style={folded ? { maxHeight: previewHeight } : undefined} aria-hidden={folded || undefined} inert={folded || undefined}>
         <MarkdownMessage>{text}</MarkdownMessage>
       </div>}
     </div>
-    {folded && summary === undefined && <span className="visually-hidden">{text.slice(0, 220)}…</span>}
+    {folded && summary === undefined && !answerView && <span className="visually-hidden">{text.slice(0, 220)}…</span>}
   </div>
 }
 
@@ -1318,13 +1324,13 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
         <p>{custom.retainedResearchGoal}</p>
       </details>}
       {custom?.recoveredDelivery === true && <ThreadSystemNotice tone="info">执行中断后已恢复交付。</ThreadSystemNotice>}
-      {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough}
+      {role === 'assistant' && <ReaderProgress rows={updates} connected={connected} silentThrough={silentThrough} startedAt={startedAt}
         state={messageState === 'running' ? 'running' : completedAnswer || pendingChoice ? 'complete' : 'stopped'}/>}
       {terminalNotice ? <>
         {typeof custom?.partialText === 'string' && custom.partialText && <MarkdownMessage>{custom.partialText}</MarkdownMessage>}
         <ThreadSystemNotice tone={custom?.terminalPhase === 'failed' ? 'error' : 'info'}><MarkdownMessage>{terminalNotice}</MarkdownMessage></ThreadSystemNotice>
       </> : completedAnswer ? <FoldableAnswer id={id} attemptId={attemptId} text={text} author={author} finishedAt={finishedAt}
-        summary={inlineExecution ? coreReply : undefined} toolbar={inlineExecution ? toolbar : undefined} /> : hasText
+        summary={inlineExecution ? coreReply : undefined} answerView={inlineExecution ? (custom?.answerView as AnswerView | undefined) : undefined} toolbar={inlineExecution ? toolbar : undefined} /> : hasText
         ? role==='assistant'?<MarkdownMessage>{text}</MarkdownMessage>:debugTurn?<><p>/debug {debugTurn[2]}</p><details><summary>查看本轮调查输入</summary><pre>{text}</pre></details></>:<MessagePrimitive.Parts components={{Text:()=> <MessagePartPrimitive.Text smooth={false} component="p" />}}/>
         : role === 'assistant' && (!updates.length || terminalWithoutText) && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
     </div>
@@ -1659,7 +1665,7 @@ export default function CapstoneAssistantThread({ onOpenInstructionContext, reso
   const collapsedAnswers = new Set(isSameFoldThread ? foldState.ids : [])
   const expandedAnswers = new Set(isSameFoldThread ? foldState.expanded : [])
   if (foldMode === 'default') {
-    for (const message of completedAnswers.slice(0, -1)) {
+    for (const message of completedAnswers) {
       if (message.id && !expandedAnswers.has(message.id)) collapsedAnswers.add(message.id)
     }
   } else if (isSameFoldThread && foldState.through !== undefined) {
