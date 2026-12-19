@@ -33,7 +33,7 @@ export function productSelectionReason(reason: string | null): string {
     : reason === 'input_capacity'
       ? '此项超过本轮引用容量。'
       : reason === 'product_context_unsupported'
-        ? '当前执行链尚不支持此成果引用。'
+        ? '当前执行链尚不支持此制品引用。'
         : reason === 'unsupported_media'
           ? '当前执行链尚不能读取此文件格式。'
           : '此项暂不可引用。'
@@ -102,8 +102,8 @@ export function ProductPreviewHeader({
         <button
           type="button"
           className="wb-icon-btn wb-rail-toggle"
-          aria-label={railOpen ? '收起产物目录' : '展开产物目录'}
-          title={railOpen ? '收起产物目录' : '展开产物目录'}
+          aria-label={railOpen ? '收起制品目录' : '展开制品目录'}
+          title={railOpen ? '收起制品目录' : '展开制品目录'}
           aria-pressed={railOpen}
           onClick={onToggleRail}
         >

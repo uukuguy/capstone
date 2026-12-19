@@ -123,6 +123,14 @@ describe('GatewayInstanceDossier', () => {
 
     await waitFor(() => expect(transport.gatewayKnowledgeDossier).toHaveBeenCalledWith('conn_dky3', 'inst_dky3', 'rev_20261219_01', expect.anything()))
 
+    // Verify compact topbar stats & expandable instance details drawer
+    expect(screen.getByLabelText('认知统计').textContent).toContain('18 对象 · 42 指标 · 1 配方 · 2 口径与特征')
+    expect(screen.queryByRole('region', { name: '网关实例详情' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '展开实例详情' }))
+    expect(screen.getByRole('region', { name: '网关实例详情' }).textContent).toContain('inst_dky3')
+    fireEvent.click(screen.getByRole('button', { name: '收起实例详情' }))
+    expect(screen.queryByRole('region', { name: '网关实例详情' })).toBeNull()
+
     // Verify all 4 tabs exist
     expect(screen.getByRole('tab', { name: /数据导图/ })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /已验证配方 \(1\)/ })).toBeTruthy()

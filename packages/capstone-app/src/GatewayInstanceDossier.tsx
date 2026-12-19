@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Copy, Database, Download, Pin, RefreshCw, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, ChevronDown, Copy, Download, Pin, RefreshCw, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
 import GatewayMap from './GatewayMap'
 import type {
   GatewayDossierQuirk,
@@ -50,6 +50,7 @@ export default function GatewayInstanceDossier({
   const label = entry.label || entry.identity?.instance_name || entry.url
 
   const [tab, setTab] = useState<DossierTab>('atlas')
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [atlasFilter, setAtlasFilter] = useState('')
   const [atlasExploredOnly, setAtlasExploredOnly] = useState(false)
   const [dossier, setDossier] = useState<GatewayInstanceDossierResponse | null>(null)
@@ -197,9 +198,22 @@ export default function GatewayInstanceDossier({
           </button>
           <span className="gid-topbar-badge">实例数据认知中心</span>
           <h1 className="gid-topbar-title">{label}</h1>
-          <span className={`gid-status-dot is-${entry.status}`} title={entry.status === 'connected' ? '可连接' : '当前未连通'} />
+          <span className={`gid-status-dot is-${entry.status}`} title={entry.status === 'connected' ? '已连接' : '未连通（本地缓存）'} />
+          <span className="gid-topbar-stats" aria-label="认知统计">
+            {summary?.objects ?? 0} 对象 · {summary?.metrics ?? 0} 指标 · {summary?.recipes ?? 0} 配方 · {(summary?.cards ?? 0) + (summary?.quirks ?? 0)} 口径与特征
+          </span>
         </div>
         <div className="gid-topbar-actions">
+          <button
+            type="button"
+            className={`gid-action-btn${detailsOpen ? ' is-active' : ''}`}
+            aria-expanded={detailsOpen}
+            aria-label={detailsOpen ? '收起实例详情' : '展开实例详情'}
+            onClick={() => setDetailsOpen(prev => !prev)}
+          >
+            <span>详情</span>
+            <ChevronDown size={13} className={detailsOpen ? 'is-rotated' : ''} aria-hidden="true" />
+          </button>
           <button type="button" className="gid-action-btn" disabled={loading} onClick={() => void loadDossier()}>
             <RefreshCw size={13} className={loading ? 'is-spinning' : ''} aria-hidden="true" />
             <span>刷新</span>
@@ -207,33 +221,28 @@ export default function GatewayInstanceDossier({
         </div>
       </header>
 
-      <div className="gid-body">
-        <section className="gid-hero">
-          <div className="gid-hero-meta">
-            <div className="gid-hero-heading">
-              <Database size={16} aria-hidden="true" />
-              <strong>{label}</strong>
-              <span className={`gid-pill ${entry.status === 'connected' ? 'is-verified' : 'is-gap'}`}>
-                {entry.status === 'connected' ? '已连接' : '未连通（本地缓存）'}
-              </span>
-            </div>
-            <div className="gid-hero-sub">
-              <span>{entry.url}</span>
-              {catalogRevision && <span>· catalog_revision: {catalogRevision}</span>}
-              <span>· 实例标识: {instanceId}</span>
-            </div>
-            <p className="gid-hero-note">
-              跨会话自动沉淀的参考先验（对象/指标、取数配方、口径卡与数据特征），新会话首轮自动加载以跳过盲目摸排；当轮结论仍由网关权威回执核验。
-            </p>
+      {detailsOpen && (
+        <section className="gid-details-drawer" aria-label="网关实例详情">
+          <div className="gid-details-meta">
+            <span className={`gid-pill ${entry.status === 'connected' ? 'is-verified' : 'is-gap'}`}>
+              {entry.status === 'connected' ? '已连接' : '未连通（本地缓存）'}
+            </span>
+            {dossier?.instance_profile?.active_source && (
+              <span className="gid-pill is-knowledge">单源 · {dossier.instance_profile.active_source}</span>
+            )}
+            <span>{entry.url}</span>
+            {(dossier?.catalog_revision || catalogRevision) && (
+              <span>· catalog_revision: {dossier?.catalog_revision || catalogRevision}</span>
+            )}
+            <span>· 实例标识: {instanceId}</span>
           </div>
-          <div className="gid-stat-strip" aria-label="认知统计">
-            <div className="gid-stat"><strong className="gid-stat-num">{summary?.objects ?? 0}</strong><span>已验证对象</span></div>
-            <div className="gid-stat"><strong className="gid-stat-num">{summary?.metrics ?? 0}</strong><span>已绑定指标</span></div>
-            <div className="gid-stat"><strong className="gid-stat-num">{summary?.recipes ?? 0}</strong><span>取数配方</span></div>
-            <div className="gid-stat"><strong className="gid-stat-num">{(summary?.cards ?? 0) + (summary?.quirks ?? 0)}</strong><span>口径与特征</span></div>
-          </div>
+          <p className="gid-details-note">
+            跨会话自动沉淀的参考先验（对象/指标、取数配方、口径卡与数据特征），新会话首轮自动加载以跳过盲目摸排；当轮结论仍由网关权威回执核验。
+          </p>
         </section>
+      )}
 
+      <div className="gid-body">
         {error && <p className="gid-error" role="alert">{error}</p>}
 
         {proposalBanner && (

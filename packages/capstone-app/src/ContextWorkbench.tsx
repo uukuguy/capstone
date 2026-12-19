@@ -204,7 +204,7 @@ export default function ContextWorkbench({
                 <div className="wb-card-title">
                   <span>当前组装输入（下轮发送生效）</span>
                   <span className="wb-badge is-slate">
-                    {materials.length} 资料 · {productRefs.length} 引用成果
+                    {materials.length} 资料 · {productRefs.length} 引用制品
                   </span>
                 </div>
 
@@ -317,11 +317,11 @@ export default function ContextWorkbench({
                     <div className="wb-card-title" style={{ marginBottom: 4 }}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         <Database size={13} aria-hidden="true" />
-                        引用的历史成果
+                        引用的历史制品
                       </span>
                     </div>
                     {productRefs.length === 0 ? (
-                      <p style={{ margin: 0, color: 'var(--wb-muted)' }}>当前未引用任何历史成果片段或表格行。</p>
+                      <p style={{ margin: 0, color: 'var(--wb-muted)' }}>当前未引用任何历史制品片段或表格行。</p>
                     ) : (
                       productRefs.map(item => (
                         <div className="ctx-material-row" key={productRefKey(item.ref)}>
@@ -335,11 +335,11 @@ export default function ContextWorkbench({
                               <button
                                 type="button"
                                 className="wb-btn"
-                                aria-label={`查看引用成果 ${item.ref.product_id}`}
+                                aria-label={`查看引用制品 ${item.ref.product_id}`}
                                 onClick={() => onOpenProductRef(item.ref)}
                               >
                                 <ExternalLink size={12} aria-hidden="true" />
-                                在成果栏打开
+                                在制品栏打开
                               </button>
                             )}
                             {canEditDraft && (

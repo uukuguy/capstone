@@ -115,7 +115,7 @@ export const productSelectionReason = (reason: string | null) =>
     : reason === 'input_capacity'
       ? '此项超过本轮引用容量。'
       : reason === 'product_context_unsupported'
-        ? '当前执行链尚不支持此成果引用。'
+        ? '当前执行链尚不支持此制品引用。'
         : reason === 'unsupported_media'
           ? '当前执行链尚不能读取此文件格式。'
           : '此项暂不可引用。'
@@ -363,7 +363,7 @@ export default function ThreadProductsWorkspace({
         return
       }
       rethrowDebugCapacity(cause)
-      if (!controller.signal.aborted && token === generation.current) setError(cause instanceof Error ? cause.message : '成果目录暂不可用。')
+      if (!controller.signal.aborted && token === generation.current) setError(cause instanceof Error ? cause.message : '制品目录暂不可用。')
     } finally {
       if (!controller.signal.aborted && token === generation.current) setLoading(false)
     }
@@ -404,7 +404,7 @@ export default function ThreadProductsWorkspace({
         return
       }
       rethrowDebugCapacity(cause)
-      if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : '成果内容暂不可用。')
+      if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : '制品内容暂不可用。')
     })
     return () => controller.abort()
   }, [client, threadId, selectedKey, retry])
@@ -545,9 +545,9 @@ export default function ThreadProductsWorkspace({
 
   const emptyMessage = scopedItems.length === 0 && !loading && !error
     ? (instructionScope
-      ? (current?.more ? '已加载目录中暂无此指令的制品，可继续读取更早的成果。' : instructionScope.attemptId === runningAttemptId ? '正在执行，制品生成后将在这里显示。' : `${instructionProductLabel(instructionScope)}暂无生成制品。`)
-      : '当前会话暂无产物。')
-    : '没有符合当前筛选条件的产物。'
+      ? (current?.more ? '已加载目录中暂无此指令的制品，可继续读取更早的制品。' : instructionScope.attemptId === runningAttemptId ? '正在执行，制品生成后将在这里显示。' : `${instructionProductLabel(instructionScope)}暂无生成制品。`)
+      : '当前会话暂无制品。')
+    : '没有符合当前筛选条件的制品。'
 
   const railOpen = directoryOpen ?? !resourceFullscreen
   const inspectorCount = view ? view.entry.dependencies.length || undefined : undefined
@@ -555,7 +555,7 @@ export default function ThreadProductsWorkspace({
   return (
     <WorkbenchShell
       className="thread-products-workspace"
-      ariaLabel="成果目录"
+      ariaLabel="制品目录"
       topbar={instructionScope ? (
         <div className="wb-prod-scope-bar thread-products-scope">
           <div title={instructionScope.text}>
@@ -567,7 +567,7 @@ export default function ThreadProductsWorkspace({
       ) : undefined}
       narrowSummary={
         <>
-          <span className="wb-prod-narrow-title">浏览产物 · {view ? view.entry.title : `共 ${scopedItems.length} 项`}</span>
+          <span className="wb-prod-narrow-title">浏览制品 · {view ? view.entry.title : `共 ${scopedItems.length} 项`}</span>
           <span className="wb-badge is-slate">{scopedItems.length}</span>
         </>
       }
@@ -603,7 +603,7 @@ export default function ThreadProductsWorkspace({
             onSelect={handleSelectEntry}
             emptyMessage={emptyMessage}
           />
-          {loading && <p className="wb-prod-status" role="status">正在读取成果目录…</p>}
+          {loading && <p className="wb-prod-status" role="status">正在读取制品目录…</p>}
           {error && (
             <p className="wb-prod-status" role="alert">
               {error}
@@ -612,7 +612,7 @@ export default function ThreadProductsWorkspace({
           )}
           {current?.more && (
             <button type="button" className="wb-btn wb-prod-more" disabled={loading} onClick={() => void load(true)}>
-              更早的成果
+              更早的制品
             </button>
           )}
         </>
@@ -666,11 +666,11 @@ export default function ThreadProductsWorkspace({
       footer="来自已保存历史；引用不会自动成为当前运行的 Authority 证据。"
     >
       {bundleError && <p role="alert">{bundleError}</p>}
-      {selectedKey && !view && !detailError && <p role="status">正在读取所选产物…</p>}
+      {selectedKey && !view && !detailError && <p role="status">正在读取所选制品…</p>}
       {detailError && (
         <p role="alert">
           {detailError}
-          <button type="button" className="wb-btn" onClick={() => setRetry(value => value + 1)}>重新读取成果</button>
+          <button type="button" className="wb-btn" onClick={() => setRetry(value => value + 1)}>重新读取制品</button>
         </p>
       )}
       {error && fallback && !instructionScope && (
@@ -680,7 +680,7 @@ export default function ThreadProductsWorkspace({
         </details>
       )}
       {view && (
-        <article ref={previewElement} className="thread-product-view" aria-label="产物预览">
+        <article ref={previewElement} className="thread-product-view" aria-label="制品预览">
           <ProductPreviewBody
             entry={view.entry}
             fileName={fileName}

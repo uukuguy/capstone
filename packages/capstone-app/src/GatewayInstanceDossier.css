@@ -8,7 +8,7 @@
 }
 
 .gid-topbar {
-  height: 52px;
+  height: 48px;
   flex: none;
   background: var(--sg-bg-topbar, rgba(253, 253, 249, 0.96));
   border-bottom: 1px solid var(--sg-line-soft, #e4ebe6);
@@ -24,6 +24,24 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.gid-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.gid-topbar-stats {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sg-muted, #55665e);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 8px;
+  border-left: 1px solid var(--sg-line-soft, #e4ebe6);
 }
 
 .gid-back-btn,
@@ -42,10 +60,41 @@
 }
 
 .gid-back-btn:hover,
-.gid-action-btn:hover {
+.gid-action-btn:hover,
+.gid-action-btn.is-active {
   border-color: var(--sg-accent-border, #b8d6c9);
   background: var(--sg-accent-soft, #eaf4f0);
   color: var(--sg-accent, #1f6b54);
+}
+
+.gid-action-btn .is-rotated {
+  transform: rotate(180deg);
+}
+
+.gid-details-drawer {
+  flex: none;
+  padding: 10px 20px;
+  background: var(--sg-bg-surface, #ffffff);
+  border-bottom: 1px solid var(--sg-line-soft, #e4ebe6);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gid-details-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font: 400 11.5px/1.4 var(--sg-font-mono, monospace);
+  color: var(--sg-muted, #55665e);
+}
+
+.gid-details-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--sg-muted, #55665e);
 }
 
 .gid-topbar-badge {
@@ -86,10 +135,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 24px 32px;
+  padding: 10px 24px 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .gid-hero {

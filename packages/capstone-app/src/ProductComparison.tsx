@@ -38,8 +38,8 @@ export default function ProductComparison({client,entry,items,onOpen}:{client:Se
   const page=await client.seriesMembers(entry.ref.thread_id,result.series_id)
   setMembers(page.members);setCursor(page.next_cursor)
  }
- return <section className="product-comparison wb-card" aria-label="成果对照与采用">
-  <h4>成果对照与采用</h4>
+ return <section className="product-comparison wb-card" aria-label="制品对照与采用">
+  <h4>制品对照与采用</h4>
   {series===undefined?<p>正在读取系列…</p>:series?<details className="wb-tech-details"><summary>已绑定系列 · 修订 {series.revision}</summary><p>系列 {series.series_id} · 修订 {series.revision}</p></details>:<p>尚未登记系列</p>}
   {series&&<p role="status">{series.adopted_ref?`当前采用：${label(series.adopted_ref)}`:'尚未采用任何版本'}</p>}
   <div className="product-comparison-actions">
@@ -54,8 +54,8 @@ export default function ProductComparison({client,entry,items,onOpen}:{client:Se
   {busy&&<p role="status">正在处理…</p>}{error&&<p role="alert">{error}<button type="button" disabled={busy} onClick={()=>setRetry(value=>value+1)}>重新读取系列</button></p>}
   {comparison&&<><p>全文文字对照；标记表示文字变化，不证明来源事实。</p><div className="product-comparison-columns">{(['original','revised'] as const).map((side,i)=><section key={side} aria-label={i?'当前稿文字':'原稿文字'}><h5>{i?'当前稿':'原稿'}</h5><pre>{comparison.changes.map((change,index)=>{const range=change[side],text=comparisonLines(i?comparison.revised_text:comparison.original_text).slice(...range).join('');return change.kind==='equal'?<span key={index}>{text}</span>:<mark key={index} data-change={change.kind} title={i?'新增或修改':'删除或修改'}>{text}</mark>})}</pre></section>)}</div></>}
   {members.length>0&&<details><summary>系列版本 · {members.length}</summary>{members.map(ref=><button type="button" key={productRefKey(ref)} onClick={()=>onOpen(ref)}>{label(ref)}</button>)}{cursor&&<button disabled={busy} type="button" onClick={()=>void action(async()=>{const page=await client.seriesMembers(entry.ref.thread_id,series!.series_id,cursor);setMembers(previous=>[...previous,...page.members]);setCursor(page.next_cursor)})}>读取更多版本</button>}</details>}
-  <details open={sources.length>0}><summary>成果引用来源 · {sources.length}</summary>{sources.map((source,index)=><div key={index}><button type="button" onClick={()=>onOpen(source.ref)}>查看来源 {index+1}：{label(source.ref)}</button>{source.local_selection&&<small>段落 {source.local_selection.block_id} · {source.local_selection.content_digest.slice(0,8)}</small>}{source.row_selection&&<small>表 {source.row_selection.table_id} · 行 {source.row_selection.row_ids.join('、')} · 列 {source.row_selection.column_ids.join('、')} · 版本 {source.row_selection.table_version.slice(0,8)}</small>}{source.excerpt&&<small>开头摘录，最多 {source.excerpt.max_bytes} 字节</small>}</div>)}<p>来源表示执行时已准入的输入，不证明逐句使用。</p></details>
-  <p>采用后如需继续处理，请明确引用该成果。已有指令引用保持原版本。</p>
+  <details open={sources.length>0}><summary>制品引用来源 · {sources.length}</summary>{sources.map((source,index)=><div key={index}><button type="button" onClick={()=>onOpen(source.ref)}>查看来源 {index+1}：{label(source.ref)}</button>{source.local_selection&&<small>段落 {source.local_selection.block_id} · {source.local_selection.content_digest.slice(0,8)}</small>}{source.row_selection&&<small>表 {source.row_selection.table_id} · 行 {source.row_selection.row_ids.join('、')} · 列 {source.row_selection.column_ids.join('、')} · 版本 {source.row_selection.table_version.slice(0,8)}</small>}{source.excerpt&&<small>开头摘录，最多 {source.excerpt.max_bytes} 字节</small>}</div>)}<p>来源表示执行时已准入的输入，不证明逐句使用。</p></details>
+  <p>采用后如需继续处理，请明确引用该制品。已有指令引用保持原版本。</p>
  </section>
 }
 function productOperationError(cause:unknown):string{
@@ -66,7 +66,7 @@ function productOperationError(cause:unknown):string{
   line_budget:'文件行数超过对照处理容量。请使用独立预览或下载文件。',
   output_budget:'差异结果超过对照处理容量。请分别预览或下载两份文件。',
   source_unavailable:'文件暂不可读取。请重试，或使用文件预览核对。',
-  source_integrity:'文件完整性检查失败。此次操作未获确认，请重新读取成果。',
+  source_integrity:'文件完整性检查失败。此次操作未获确认，请重新读取制品。',
   invalid_utf8:'文件不是有效的 UTF-8 文字，无法对照。请使用独立预览或下载。',
  }
  return typeof code==='string'&&reasons[code]?reasons[code]:cause instanceof Error?cause.message:'操作失败，请重试。'

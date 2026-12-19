@@ -116,8 +116,8 @@ export function ProductDirectoryControls({
           <input
             type="search"
             className="wb-prod-search"
-            aria-label="搜索产物"
-            placeholder="检索产物文件名…"
+            aria-label="搜索制品"
+            placeholder="检索制品文件名…"
             value={search}
             onChange={event => onSearchChange(event.target.value)}
           />
@@ -127,14 +127,14 @@ export function ProductDirectoryControls({
             type="button"
             className="wb-btn"
             aria-pressed={multiSelect}
-            title="选择多份文件产物打包为 ZIP 下载"
+            title="选择多份文件制品打包为 ZIP 下载"
             onClick={() => onMultiSelectChange(!multiSelect)}
           >
             {multiSelect ? '完成选择' : '多选打包'}
           </button>
         )}
       </div>
-      <div className="wb-prod-filter-pills" role="group" aria-label={`筛选产物 (${totalCount})`}>
+      <div className="wb-prod-filter-pills" role="group" aria-label={`筛选制品 (${totalCount})`}>
         {FILTER_OPTIONS.map(opt => (
           <button
             key={opt.id}
@@ -158,7 +158,7 @@ export function ProductDirectoryList({
   checkedKeys,
   onToggleCheck,
   onSelect,
-  emptyMessage = '没有符合当前筛选条件的产物。',
+  emptyMessage = '没有符合当前筛选条件的制品。',
 }: {
   items: readonly ProductEntry[]
   selectedKey: string
@@ -194,9 +194,9 @@ export function ProductDirectoryList({
 
     return [
       { id: 'deliveries', title: '任务交付', items: deliveries },
-      { id: 'primary', title: '主要产物', items: primary },
+      { id: 'primary', title: '主要制品', items: primary },
       { id: 'support', title: '支撑图表与数据', items: support },
-      { id: 'records', title: '过程产物与记录', items: records },
+      { id: 'records', title: '过程制品与记录', items: records },
       { id: 'history', title: '历史版本', items: history },
     ].filter(group => group.items.length > 0)
   }, [items])

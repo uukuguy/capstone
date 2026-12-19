@@ -188,7 +188,7 @@ it('renders Task Context inputs, read-only environment, embedded TaskContextPane
 
   // Historical product ref: open in Products tab and remove
   expect(screen.getByText('prod_grid_case39')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: '查看引用成果 prod_grid_case39' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看引用制品 prod_grid_case39' }))
   expect(onOpenProductRef).toHaveBeenCalledWith(productRef)
   fireEvent.click(screen.getByRole('button', { name: '取消引用 prod_grid_case39' }))
   expect(screen.queryByText('prod_grid_case39')).toBeNull()

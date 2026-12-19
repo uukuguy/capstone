@@ -12,10 +12,9 @@ export type WorkbenchJumpAction = {
 }
 
 const DEFAULT_ACTIONS: readonly WorkbenchJumpAction[] = [
+  { id: 'jump-products', label: '打开制品目录', view: 'products', hint: '右侧工作台' },
   { id: 'jump-task-plan', label: '打开任务计划', view: 'task-plan', hint: '右侧工作台' },
   { id: 'jump-context', label: '打开上下文', view: 'instruction-context', hint: '右侧工作台' },
-  { id: 'jump-products', label: '打开成果目录', view: 'products', hint: '右侧工作台' },
-  { id: 'jump-gateway-map', label: '打开数据导图', view: 'gateway-map', hint: '右侧工作台' },
 ]
 
 /** Keyboard-accessible Cmd+K quick palette for switching sessions, workbench tabs, and shell actions. */
