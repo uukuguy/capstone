@@ -245,26 +245,90 @@ def _shared_catalog_prefixes(config) -> frozenset[str]:
     return frozenset(lead for lead, count in counts.items() if count >= 3)
 
 
+def _domain_tool_outline(result) -> dict[str, Any] | None:
+    """Extract a compact, bounded outline from a domain-tool JSON receipt so work_view keeps handles even when summary folds."""
+    parts = _result_text(result) if isinstance(result, dict) else []
+    if not parts:
+        return None
+    raw = "\n".join(parts)
+    if len(raw) > 512 * 1024:
+        return None
+    parsed: dict[str, Any] | None = None
+    for candidate in (raw, *parts):
+        stripped = candidate.strip()
+        if not stripped.startswith("{"):
+            continue
+        try:
+            obj = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            parsed = obj
+            break
+    if not isinstance(parsed, dict):
+        return None
+    outline: dict[str, Any] = {}
+    scalar_keys = (
+        "context_ref", "revision_ref", "model_id", "model", "operation",
+        "status", "converged", "algorithm", "result_ref", "evidence_ref",
+        "pandapower_version", "bus_count", "line_count",
+    )
+    containers = (
+        parsed,
+        parsed.get("data"),
+        parsed.get("result"),
+        parsed.get("summary"),
+        parsed.get("metrics"),
+    )
+    for container in containers:
+        if not isinstance(container, dict):
+            continue
+        for key in scalar_keys:
+            if key in outline or key not in container:
+                continue
+            val = container[key]
+            if isinstance(val, bool):
+                outline[key] = val
+            elif isinstance(val, int) and -10**9 <= val <= 10**9:
+                outline[key] = val
+            elif isinstance(val, str) and 0 < len(val) <= 160:
+                outline[key] = val
+    returned_items = {
+        k: len(v) for k, v in parsed.items()
+        if isinstance(k, str) and isinstance(v, list) and len(v) > 0
+    }
+    if returned_items:
+        outline["returned_items"] = dict(list(returned_items.items())[:8])
+    outline["keys"] = [k for k in list(parsed.keys())[:16] if isinstance(k, str)]
+    return outline if len(_compact(outline).encode()) <= 1600 else {"keys": outline["keys"][:12]}
+
+
 def _tool_progress_label(config, name, *, shared_prefixes=(), zh: bool = True):
-    """Derive a generic ASD-STE100 action label purely from the host-published tool catalog."""
+    """Derive a generic ASD-STE100 action label purely from the host-published tool catalogs."""
     builtin = {
         "agent_tool_load": ("激活工具契约", "Activate tool contracts"),
         INSPECT: ("核验已保存观测字段", "Verify saved observation fields"),
         "agent_tool_search": ("检索可用工具目录", "Search tool catalog"),
         "agent_align_checkpoint": ("等待确认执行方向", "Wait for confirmation"),
         "agent_gateway_guide": ("读取数据源操作规范", "Read source guide"),
+        "bash": ("运行工作区计算脚本", "Run workspace script"),
+        "write": ("写入工作区脚本文件", "Write workspace file"),
+        "edit": ("更新工作区脚本文件", "Update workspace file"),
     }
     if name in builtin:
         return builtin[name][0 if zh else 1]
-    tools = (config.get("dataGateway", {}).get("catalog", {}).get("tools") or {})
-    spec = tools.get(name) if isinstance(tools, dict) else None
-    if not isinstance(spec, dict):
-        return None
-    meta = spec.get("_meta")
-    cap = meta.get("data-gateway/capability") if isinstance(meta, dict) else None
-    sem = cap.get("semantics") if isinstance(cap, dict) else None
-    purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
-    return clean_label(purpose, shared_prefixes=shared_prefixes, zh=zh)
+    for section in ("dataGateway", "domainTools"):
+        tools = (config.get(section, {}).get("catalog", {}).get("tools") or {})
+        spec = tools.get(name) if isinstance(tools, dict) else None
+        if isinstance(spec, dict):
+            meta = spec.get("_meta")
+            cap = meta.get("data-gateway/capability") if isinstance(meta, dict) else None
+            sem = cap.get("semantics") if isinstance(cap, dict) else None
+            purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
+            cleaned = clean_label(purpose, shared_prefixes=shared_prefixes, zh=zh)
+            if cleaned:
+                return cleaned
+    return None
 
 
 def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: bool = True):
@@ -787,6 +851,7 @@ class NativeWork:
         self.cancelled = cancelled
         self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
         self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
+        self.domain_names = set(config.get("domainTools", {}).get("catalog", {}).get("tools", {}))
         self.resources = _resource_grants(config, self.allowed)
         self.publication = {name: g.version for name, g in self.resources.items()}
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
@@ -1248,9 +1313,12 @@ class NativeWork:
             edit for edit in proposal.get("changes", ())
             if isinstance(edit, dict) and isinstance(edit.get("tool"), str) and isinstance(edit.get("id"), str)
         ]
-        tracked_tools = self.gateway_names | {
-            "agent_tool_load", "agent_tool_search", INSPECT, "agent_align_checkpoint", "agent_gateway_guide",
-        }
+        # Track substantive business/domain/workspace actions for the user timeline;
+        # keep internal framework plumbing (tool search/load, observation_read, runtime_tools)
+        # in diagnostics so users see real decisions and domain progress instead of plumbing noise.
+        tracked_tools = self.gateway_names | self.domain_names | {"agent_align_checkpoint"}
+        if self.gateway_names or self.domain_names:
+            tracked_tools = tracked_tools | {"bash", "write", "edit"}
         step_tools = [row["tool"] for row in external if row["tool"] in tracked_tools] + [
             edit["tool"] for edit in planned_reads if edit["tool"] in tracked_tools
         ]
@@ -1477,6 +1545,10 @@ class NativeWork:
                                                       failed=failed, tool=name)
                 if prior_excerpt is not None:
                     outline = {**(outline or {}), "selection_excerpt": prior_excerpt}
+            elif name in self.domain_names and not failed:
+                domain_outline = _domain_tool_outline(result)
+                if domain_outline is not None:
+                    outline = {**(outline or {}), **domain_outline}
             summary = _summary(result, call_id, preview)
             if name in self.gateway_names and failed:
                 denoised_lines = []
@@ -1541,6 +1613,8 @@ class NativeWork:
                 stats["aligned"] = True
             if metrics.get("items"):
                 stats["items"] = max(stats.get("items", 0), metrics["items"])
+            if isinstance(outline, dict) and outline.get("converged") is False and status == "ok":
+                stats["non_converged"] = stats.get("non_converged", 0) + 1
             now_ms = int(time.time() * 1000)
             op_entry: dict[str, Any] = {
                 "call_id": str(call_id)[:128],

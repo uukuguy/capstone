@@ -47,6 +47,8 @@ def test_deterministic_ste_outcomes():
     assert format_ste_outcome({"contracts": 2, "ok": 1}, zh=True) == "激活 2 项契约"
     assert format_ste_outcome({"verified": 3, "partial": 1, "ok": 3}, zh=True) == "核验 3 项字段 · 1 项部分返回"
     assert format_ste_outcome({"reused": True}, zh=True) == "跳过源端重复拉取"
+    assert format_ste_outcome({"ok": 1, "non_converged": 1}, zh=True) == "观测到未收敛（已记录）"
+    assert format_ste_outcome({"ok": 3, "non_converged": 2}, zh=True) == "3 项完成（2 项未收敛）"
     assert format_ste_outcome({"ok": 1, "points": 1440, "aligned": True}, zh=False) == "1440 points aligned"
 
 

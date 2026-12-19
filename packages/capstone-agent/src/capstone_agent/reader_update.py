@@ -20,7 +20,7 @@ _ACTIONS = {
 _FIELDS = {"schema", "id", "task_id", "attempt_id", "revision", "sequence", "through", "kind", "instruction_id"}
 _STEP_PHASES = frozenset({"active", "done", "limited"})
 _WAKE_REASONS = frozenset({"instruction", "results", "capability", "repair", "correction", "reuse"})
-_OUTCOME_INT_KEYS = frozenset({"ok", "partial", "failed", "items", "points", "contracts", "verified"})
+_OUTCOME_INT_KEYS = frozenset({"ok", "partial", "failed", "items", "points", "contracts", "verified", "non_converged"})
 _OUTCOME_BOOL_KEYS = frozenset({"aligned", "reused"})
 
 

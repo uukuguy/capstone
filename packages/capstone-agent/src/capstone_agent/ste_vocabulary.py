@@ -146,6 +146,7 @@ def format_ste_outcome(stats: dict[str, Any], *, zh: bool = True) -> str:
     ok = stats.get("ok") if type(stats.get("ok")) is int and stats["ok"] > 0 else 0
     partial = stats.get("partial") if type(stats.get("partial")) is int and stats["partial"] > 0 else 0
     failed = stats.get("failed") if type(stats.get("failed")) is int and stats["failed"] > 0 else 0
+    non_converged = stats.get("non_converged") if type(stats.get("non_converged")) is int and stats["non_converged"] > 0 else 0
 
     parts: list[str] = []
     if contracts:
@@ -159,7 +160,11 @@ def format_ste_outcome(stats: dict[str, Any], *, zh: bool = True) -> str:
         return " · ".join(parts)
 
     if ok and not contracts:
-        if aligned and points:
+        if non_converged and ok == non_converged:
+            parts.append("观测到未收敛（已记录）" if zh else "Non-convergence recorded")
+        elif non_converged:
+            parts.append(f"{ok} 项完成（{non_converged} 项未收敛）" if zh else f"{ok} completed ({non_converged} non-converged)")
+        elif aligned and points:
             parts.append(f"对齐 {points} 点" if zh else f"{points} points aligned")
         elif points and ok == 1:
             parts.append(f"{points} 点就绪" if zh else f"{points} points ready")

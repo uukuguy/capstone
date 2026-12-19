@@ -69,15 +69,45 @@ function StatusGlyph({phase, kind}: {phase: 'active' | 'done' | 'limited' | 'app
   </span>
 }
 
-function renderRow(row: ReaderUpdate, baseIso: string | undefined, running: boolean) {
+type DisplayRow = ReaderUpdate & { repeatCount?: number }
+
+function coalesceRepeatedLimits(rows: readonly ReaderUpdate[]): DisplayRow[] {
+  const out: DisplayRow[] = []
+  for (const row of rows) {
+    const prev = out.at(-1)
+    if (
+      prev &&
+      row.kind === 'step' &&
+      prev.kind === 'step' &&
+      row.phase === 'limited' &&
+      prev.phase === 'limited' &&
+      row.action &&
+      row.action === prev.action
+    ) {
+      out[out.length - 1] = {
+        ...row,
+        startedAt: prev.startedAt ?? prev.occurredAt,
+        repeatCount: (prev.repeatCount ?? 1) + 1,
+      }
+      continue
+    }
+    out.push(row)
+  }
+  return out
+}
+
+function renderRow(row: DisplayRow, baseIso: string | undefined, running: boolean) {
   const elapsed = formatElapsed(row.occurredAt, baseIso)
   const tooltip = stepTooltip(row)
   const rawPhase = row.kind === 'step' ? (row.phase ?? 'done') : row.kind === 'limit' ? 'limited' : row.kind === 'applied' ? 'applied' : 'done'
   const effectivePhase = rawPhase === 'active' && !running ? 'done' : rawPhase
   const primaryText = row.kind === 'step' && row.action ? row.action : row.text
-  const outcomeText = row.kind === 'step'
+  const baseOutcome = row.kind === 'step'
     ? (row.outcome ?? (effectivePhase === 'active' ? '执行中…' : undefined))
     : undefined
+  const outcomeText = baseOutcome && row.repeatCount && row.repeatCount > 1
+    ? `${baseOutcome} ×${row.repeatCount}`
+    : baseOutcome
 
   return <div className="reader-update" data-kind={row.kind} data-phase={effectivePhase} key={row.kind === 'step' && row.step !== undefined ? `${row.revision}-step-${row.step}` : row.id}>
     {elapsed && <time className="reader-update-time" dateTime={row.occurredAt} title={tooltip || undefined}>{elapsed}</time>}
@@ -110,8 +140,8 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
   const baseIso = startedAt || rows[0]?.startedAt || rows[0]?.occurredAt
   // Keep every step of the current scope visible (never fade or fold away on
   // completion). Earlier superseded revisions stay neatly grouped above.
-  const current = rows.filter(row => row.revision === latest.revision)
-  const priorRevisions = rows.filter(row => row.revision !== latest.revision)
+  const current = coalesceRepeatedLimits(rows.filter(row => row.revision === latest.revision))
+  const priorRevisions = coalesceRepeatedLimits(rows.filter(row => row.revision !== latest.revision))
   return <section className="reader-progress" aria-label="关键进展" data-state={state}>
     {priorRevisions.length > 0 && <details className="reader-progress-prior">
       <summary>较早范围进展 · {priorRevisions.length}</summary>

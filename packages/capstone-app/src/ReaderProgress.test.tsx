@@ -143,3 +143,19 @@ it('merges state-view steps in place with cumulative elapsed timing and no boile
   expect(section.textContent).not.toContain('目的：')
   expect(section.textContent).not.toContain('结果：')
 })
+
+it('coalesces consecutive identical limited retry steps into a single counted row', () => {
+  const events = [
+    envelope(1, 'attempt_started', {}, '2026-12-19T12:00:00.000Z'),
+    note(2, '重查参数 · 受限待调整', 'step', 1, {step: 1, phase: 'limited', action: '重查参数', outcome: '受限待调整'}, '2026-12-19T12:00:02.000Z'),
+    note(3, '重查参数 · 受限待调整', 'step', 1, {step: 2, phase: 'limited', action: '重查参数', outcome: '受限待调整'}, '2026-12-19T12:00:05.000Z'),
+    note(4, '重查参数 · 受限待调整', 'step', 1, {step: 3, phase: 'limited', action: '重查参数', outcome: '受限待调整'}, '2026-12-19T12:00:08.000Z'),
+    note(5, '运行基准潮流 · 观测到未收敛（已记录）', 'step', 1, {step: 4, phase: 'done', action: '运行基准潮流', outcome: '观测到未收敛（已记录）'}, '2026-12-19T12:00:12.000Z'),
+  ]
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events} />)
+  const section = screen.getByLabelText('关键进展')
+  const rows = section.querySelectorAll(':scope > .reader-update')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].textContent).toContain('受限待调整 ×3')
+  expect(rows[1].textContent).toContain('观测到未收敛（已记录）')
+})

@@ -298,3 +298,30 @@ def test_state_view_step_lifecycle_shared_prefix_and_snapshot_contract():
                           revision=1, instruction_id="task", source=QUERY) is None
     assert checked_update({**updates[1], "outcome": {"free_text": "forged"}}, task="task", attempt="attempt",
                           revision=1, instruction_id="task", source=QUERY) is None
+
+
+def test_domain_tool_outline_preserves_handles_and_non_convergence_as_valid_finding():
+    import json
+    from capstone_agent.native_work import _domain_tool_outline
+
+    result = {
+        "content": [{
+            "type": "text",
+            "text": json.dumps({
+                "context_ref": "context:sha256:abc123",
+                "revision_ref": "revision:sha256:def456",
+                "model_id": "case11_iwamoto",
+                "converged": False,
+                "operations": [{"id": "powerflow.ac"}, {"id": "diagnostic.run"}],
+                "large_payload": "x" * 20000,
+            }),
+        }]
+    }
+    outline = _domain_tool_outline(result)
+    assert outline is not None
+    assert outline["context_ref"] == "context:sha256:abc123"
+    assert outline["revision_ref"] == "revision:sha256:def456"
+    assert outline["model_id"] == "case11_iwamoto"
+    assert outline["converged"] is False
+    assert outline["returned_items"] == {"operations": 2}
+    assert "large_payload" not in str(outline) or len(json.dumps(outline)) <= 1600
