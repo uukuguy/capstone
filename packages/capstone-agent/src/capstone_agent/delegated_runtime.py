@@ -713,6 +713,12 @@ class DelegatedRuntime:
             from .answer_layout import resolve_answer_layout
             layout = resolve_answer_layout(result.answer, summary_max_chars=480)
             if layout is not None:
+                if layout.repairs:
+                    self._emit(on_event, {
+                        'native_type': 'answer_json_repaired',
+                        'schema': layout.view.get('schema'),
+                        'repairs': list(layout.repairs),
+                    })
                 self._publish_report_artifacts(
                     result=result,
                     request=request,

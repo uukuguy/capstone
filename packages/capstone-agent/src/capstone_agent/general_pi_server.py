@@ -4499,7 +4499,7 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'reader_update.py', 'ste_vocabulary.py', 'answer_layout.py', 'alignment_memory.py', 'gateway_instance_dossier.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
+                                 'native_work.py', 'reader_update.py', 'ste_vocabulary.py', 'json_repair.py', 'answer_layout.py', 'alignment_memory.py', 'gateway_instance_dossier.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',
                                  'resources/enterprise-graph-state.mjs', 'resources/enterprise-graph-runtime.mjs', 'resources/task-goal-state.mjs', 'resources/task-node-return.mjs', 'resources/research-context-window.mjs',

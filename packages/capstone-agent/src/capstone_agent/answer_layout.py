@@ -6,6 +6,7 @@ import json
 import re
 from typing import Any
 
+from .json_repair import detect_and_repair_json_object
 from .ste_vocabulary import apply_replacements
 
 SCHEMA = "capstone-answer-view/1"
@@ -42,6 +43,7 @@ class RenderedAnswerLayout:
     formal_markdown: str
     summary_markdown: str
     view: dict[str, Any]
+    repairs: tuple[str, ...] = ()
 
 
 def _clean_text(value: Any, *, max_len: int, zh: bool, normalize_jargon: bool = True, truncate: bool = False) -> str | None:
@@ -192,103 +194,17 @@ _CONTAINER_OWNED_KEYS: dict[str, frozenset[str]] = {
 _HOISTABLE_TOP_KEYS = _ALLOWED_TOP_KEYS - {"schema", "verdict"}
 
 
-def _repair_unclosed_json(candidate: str) -> str | None:
-    """Close missing trailing quote / brackets / braces on a capstone-answer-view/1 JSON object."""
-    if not candidate.startswith("{") or SCHEMA not in candidate:
-        return None
-    stack: list[str] = []
-    in_str = False
-    esc = False
-    for ch in candidate:
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == "{":
-            stack.append("}")
-        elif ch == "[":
-            stack.append("]")
-        elif ch in "}]":
-            if stack and stack[-1] == ch:
-                stack.pop()
-            else:
-                return None
-    if not stack and not in_str:
-        return None
-    repaired = candidate
-    if in_str:
-        if esc:
-            repaired = repaired[:-1]
-        repaired += '"'
-    repaired = re.sub(r"[,:\s]+$", "", repaired)
-    repaired += "".join(reversed(stack))
-    return repaired
-
-
-def _hoist_misnested_sections(decoded: dict[str, Any]) -> dict[str, Any]:
-    """Recover top-level schema keys accidentally nested inside table/items/report due to a missing '}'."""
-    if decoded.get("schema") != SCHEMA:
-        return decoded
-    result = dict(decoded)
-    for _ in range(3):
-        moved = False
-        for container_key, owned in _CONTAINER_OWNED_KEYS.items():
-            sub = result.get(container_key)
-            if not isinstance(sub, dict):
-                continue
-            stray = [k for k in list(sub.keys()) if k not in owned and k in _HOISTABLE_TOP_KEYS]
-            if not stray:
-                continue
-            cleaned_sub = dict(sub)
-            for k in stray:
-                val = cleaned_sub.pop(k)
-                if k not in result:
-                    result[k] = val
-                moved = True
-            result[container_key] = cleaned_sub
-        if not moved:
-            break
-    return result
-
-
-def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str]:
-    """Decode a leading capstone-answer-view/1 JSON object even if domain evidence/tables follow it."""
-    if not isinstance(raw, str) or not raw.strip():
-        return None, ""
-    stripped = raw.strip()
-    fenced = _CODE_FENCE.fullmatch(stripped)
-    candidate = fenced.group(1).strip() if fenced is not None else stripped
-    if not candidate.startswith("{"):
-        return None, ""
-    decoded: Any = None
-    end_idx = 0
-    for strict in (True, False):
-        try:
-            decoded, end_idx = json.JSONDecoder(strict=strict).raw_decode(candidate)
-            break
-        except ValueError:
-            continue
-    if not isinstance(decoded, dict):
-        repaired = _repair_unclosed_json(candidate)
-        if repaired is not None:
-            for strict in (True, False):
-                try:
-                    decoded, end_idx = json.JSONDecoder(strict=strict).raw_decode(repaired)
-                    end_idx = len(candidate)
-                    break
-                except ValueError:
-                    continue
-    if not isinstance(decoded, dict):
-        return None, ""
-    decoded = _hoist_misnested_sections(decoded)
-    appendix = candidate[end_idx:].strip()
-    return decoded, appendix
+def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str, tuple[str, ...]]:
+    """Decode & deterministically repair a leading capstone-answer-view/1 JSON object."""
+    repaired = detect_and_repair_json_object(
+        raw,
+        expected_schema=SCHEMA,
+        container_owned_keys=_CONTAINER_OWNED_KEYS,
+        hoistable_top_keys=_HOISTABLE_TOP_KEYS,
+    )
+    if repaired is None:
+        return None, "", ()
+    return repaired.data, repaired.appendix, repaired.repairs if repaired.repaired else ()
 
 
 def _parse_report_meta(raw_report: Any, *, zh: bool) -> dict[str, Any] | None:
@@ -390,7 +306,7 @@ def _parse_view_dict(decoded: dict[str, Any], *, appendix: str = "") -> dict[str
 
 def parse_answer_view(raw: str) -> dict[str, Any] | None:
     """Parse and validate a capstone-answer-view/1 JSON object; return None for non-view text."""
-    decoded, appendix = _decode_json_with_appendix(raw)
+    decoded, appendix, _ = _decode_json_with_appendix(raw)
     if decoded is None:
         return None
     return _parse_view_dict(decoded, appendix=appendix)
@@ -488,7 +404,7 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
 
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
     """Parse capstone-answer-view/1 and produce deterministic formal + summary Markdown + view dict."""
-    decoded, appendix = _decode_json_with_appendix(raw)
+    decoded, appendix, repairs = _decode_json_with_appendix(raw)
     if decoded is None:
         return None
     view = _parse_view_dict(decoded, appendix=appendix)
@@ -501,4 +417,5 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
         formal_markdown=formal,
         summary_markdown=render_summary_markdown(view, max_chars=summary_max_chars),
         view=view,
+        repairs=repairs,
     )

@@ -70,6 +70,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/structural_context.py \
      packages/capstone-agent/src/capstone_agent/business_context.py \
      packages/capstone-agent/src/capstone_agent/answer_presentation.py \
+     packages/capstone-agent/src/capstone_agent/json_repair.py \
      packages/capstone-agent/src/capstone_agent/answer_layout.py \
      packages/capstone-agent/src/capstone_agent/ste_vocabulary.py \
      packages/capstone-agent/src/capstone_agent/native_network_policy.py \

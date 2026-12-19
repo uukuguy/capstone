@@ -26,9 +26,24 @@ def _unfence(text: str) -> str:
 def _json_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     try:
         value = json.loads(_unfence(text), strict=strict)
+        if isinstance(value, dict):
+            return value
     except ValueError:
+        pass
+    if strict or 'capstone-answer-view/1' not in text:
         return None
-    return value if isinstance(value, dict) else None
+    from .json_repair import detect_and_repair_json_object
+    repaired = detect_and_repair_json_object(
+        text,
+        expected_schema='capstone-answer-view/1',
+        container_owned_keys={
+            'table': frozenset({'title', 'columns', 'rows'}),
+            'items': frozenset({'title', 'entries'}),
+            'report': frozenset({'worthy', 'title', 'formats', 'reason'}),
+        },
+        hoistable_top_keys=frozenset({'summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis', 'report'}),
+    )
+    return repaired.data if repaired is not None and not repaired.appendix else None
 
 
 def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
@@ -36,7 +51,7 @@ def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     if value is None:
         return None
     if (value.get('schema') == 'capstone-answer-view/1'
-            and set(value) <= {'schema', 'verdict', 'summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis'}
+            and set(value) <= {'schema', 'verdict', 'summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis', 'report'}
             and isinstance(value.get('verdict'), str) and value['verdict'].strip()):
         return value
     if ({'answer', 'summary'} <= set(value) <= _ALLOWED_KEYS
