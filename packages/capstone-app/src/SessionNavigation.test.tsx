@@ -267,7 +267,7 @@ it('uses displayed ordering for adjacent sessions and disables boundaries',()=>{
 it('pins through the context menu and keeps the preference after remount',()=>{
   const view=render(<SessionNavigation items={items} currentId="b"/>)
   fireEvent.contextMenu(screen.getByRole('link',{name:'会话c'}),{clientX:20,clientY:40})
-  fireEvent.click(screen.getByRole('menuitem',{name:'置顶'}))
+  fireEvent.click(screen.getByRole('menuitem',{name:/置顶/}))
   expect(screen.getAllByRole('link')[0].textContent).toContain('会话c')
   view.unmount();render(<SessionNavigation items={items} currentId="b"/>)
   expect(screen.getAllByRole('link')[0].textContent).toContain('会话c')
@@ -302,7 +302,7 @@ it('restores an archived session before navigating and returns it to recent sess
   expect(new URLSearchParams(location.search).get('thread')).toBeNull()
   await act(async()=>finish())
   await waitFor(()=>expect(new URLSearchParams(location.search).get('thread')).toBe('c'))
-  expect(screen.getByRole('heading',{name:'最近会话'})).toBeTruthy()
+  expect(screen.getByRole('heading',{name:/临时会话/})).toBeTruthy()
   expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
   expect(screen.queryByRole('button',{name:'返回最近会话'})).toBeNull()
 })

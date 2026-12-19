@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import GatewayInstanceDossier from './GatewayInstanceDossier'
+import type { HttpThreadTransport } from './threadHttpTransport'
+import type { GatewayConnectionEntry } from './gatewayConnectionTypes'
+
+afterEach(() => cleanup())
+
+const sampleEntry: GatewayConnectionEntry = {
+  id: 'conn_dky3',
+  label: '三区试用网关',
+  url: 'http://192.168.72.66:18765/mcp',
+  status: 'connected',
+  checked_at: '2026-12-20T01:00:00Z',
+  contract: { available: true, revision: 'rev_20261219_01', checked_at: '2026-12-20T01:00:00Z' },
+  identity: {
+    available: true,
+    instance_id: 'inst_dky3',
+    instance_name: '三区试用网关',
+    environment_label: '三区测试',
+    data_source_label: '国调历史库',
+    server_name: 'data-gateway',
+    server_version: '0.9.0',
+  },
+}
+
+function mockTransport() {
+  return {
+    workspaceName: 'enterprise',
+    workspaceGatewayMapPage: vi.fn(async () => ({ nodes: [], edges: [], next_after: null })),
+    gatewayKnowledgeDossier: vi.fn(async () => ({
+      schema: 'capstone-gateway-dossier/1' as const,
+      connection_id: 'conn_dky3',
+      instance_id: 'inst_dky3',
+      catalog_revision: 'rev_20261219_01',
+      summary: { objects: 18, metrics: 42, object_types: 4, edges: 21, recipes: 1, quirks: 1, cards: 1 },
+      recipes: [
+        {
+          id: 'rcp_anhui',
+          kind: 'recipe' as const,
+          title: '安徽电网新能源渗透率取数配方',
+          tool: 'query_measurement_series',
+          entity_anchors: [{ object_type: 'pwrgrid', object_id: '0101340000', label: '安徽电网' }],
+          metric_bindings: [{ measurement_id: '16012001', label: '调度口径风电有功功率' }],
+          parameter_template: { datasource_id: '0021340000', method: 'PwrgridConMeasure' },
+          hit_count: 4,
+          pinned: false,
+          status: 'active' as const,
+          catalog_revision: 'rev_20261219_01',
+          last_verified_at: '2026-12-19T20:20:00Z',
+        },
+      ],
+      quirks: [
+        {
+          id: 'qrk_5103',
+          kind: 'quirk' as const,
+          quirk_type: 'table_mismatch',
+          target: '51032001',
+          title: '指标 51032001 目录表不一致',
+          summary: '定义表为 SG_DEV_GENERATOR_B，按 object_type_match 可正常查询。',
+          observed_count: 3,
+          status: 'active' as const,
+        },
+      ],
+      cards: [
+        {
+          card_id: 'card_1',
+          schema: 'capstone-alignment-card/1' as const,
+          intent_summary: '国调新能源渗透率口径',
+          decisions: [{ title: '分母口径', choice_labels: ['含低压分布式发受电'] }],
+          anchors: [],
+          source: { thread_id: 'thr_1', attempt_id: 'att_1', checkpoint_id: 'acp_12345678901234567890' },
+          hit_count: 2,
+          updated_at: '2026-12-19T20:00:00Z',
+        },
+      ],
+    })),
+    patchGatewayDossierItem: vi.fn(async () => ({ item: {} })),
+    deleteGatewayDossierItem: vi.fn(async () => ({ deleted: 'rcp_anhui' })),
+    deleteWorkspaceAlignmentCard: vi.fn(async () => ({ deleted: 'card_1' })),
+    exportRecipeSliceViewProposal: vi.fn(async () => ({
+      schema: 'gateway-slice-view-proposal/1',
+      recipe: { recipe_id: 'rcp_anhui' },
+    })),
+  } as unknown as HttpThreadTransport
+}
+
+describe('GatewayInstanceDossier', () => {
+  it('renders all 4 tabs and supports pinning recipes and exporting slice-view proposals', async () => {
+    const transport = mockTransport()
+    const onClose = vi.fn()
+    render(<GatewayInstanceDossier transport={transport} entry={sampleEntry} onClose={onClose} />)
+
+    await waitFor(() => expect(transport.gatewayKnowledgeDossier).toHaveBeenCalledWith('conn_dky3', 'inst_dky3', 'rev_20261219_01', expect.anything()))
+
+    // Verify all 4 tabs exist
+    expect(screen.getByRole('tab', { name: /数据导图/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /已验证配方 \(1\)/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /口径与特征 \(2\)/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /网关画像/ })).toBeTruthy()
+
+    // Switch to Recipes tab, pin & export proposal
+    fireEvent.click(screen.getByRole('tab', { name: /已验证配方/ }))
+    expect(screen.getByText('安徽电网新能源渗透率取数配方')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '置顶优先' }))
+    await waitFor(() => expect(transport.patchGatewayDossierItem).toHaveBeenCalledWith('recipe', 'rcp_anhui', 'conn_dky3', 'inst_dky3', { pinned: true }))
+
+    fireEvent.click(screen.getByRole('button', { name: '导出视图提案' }))
+    await waitFor(() => expect(screen.getAllByText(/gateway-slice-view-proposal\/1/).length).toBeGreaterThanOrEqual(2))
+
+    // Switch to Rules & Quirks tab
+    fireEvent.click(screen.getByRole('tab', { name: /口径与特征/ }))
+    expect(screen.getByText('国调新能源渗透率口径')).toBeTruthy()
+    expect(screen.getByText('指标 51032001 目录表不一致')).toBeTruthy()
+
+    // Switch to Gateway Profile tab
+    fireEvent.click(screen.getByRole('tab', { name: /网关画像/ }))
+    expect(screen.getByText('国调历史库')).toBeTruthy()
+    expect(screen.getByText('data-gateway 0.9.0')).toBeTruthy()
+
+    // Return button closes dossier
+    fireEvent.click(screen.getByRole('button', { name: '返回会话' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+})

@@ -42,7 +42,29 @@ def validate_limit(limit: int, maximum: int) -> None:
         raise ThreadProtocolError("page limit is invalid")
 
 
-def thread_descriptor(snapshot: ThreadSnapshot, *, created_at: str, archived: bool, updated_at: str | None = None) -> dict[str, Any]:
+def gateway_summary(binding: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(binding, Mapping):
+        return None
+    conn_id = binding.get('connection_id')
+    inst_id = binding.get('instance_id')
+    if not (isinstance(conn_id, str) and conn_id) and not (isinstance(inst_id, str) and inst_id):
+        return None
+    identity = binding.get('identity') if isinstance(binding.get('identity'), Mapping) else {}
+    name = identity.get('instance_name') or identity.get('server_name') or identity.get('connection_name')
+    out: dict[str, Any] = {'locked': binding.get('locked') is True}
+    if isinstance(conn_id, str) and conn_id:
+        out['connection_id'] = conn_id
+    if isinstance(inst_id, str) and inst_id:
+        out['instance_id'] = inst_id
+    if isinstance(name, str) and name.strip():
+        out['instance_name'] = name.strip()[:120]
+    return out
+
+
+def thread_descriptor(snapshot: ThreadSnapshot, *, created_at: str, archived: bool,
+                      updated_at: str | None = None,
+                      gateway_binding: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    gw = gateway_summary(gateway_binding)
     return {
         "thread_id": snapshot.thread_id,
         "model_id": None if snapshot.active_model_context is None else snapshot.active_model_context.model_id,
@@ -53,6 +75,7 @@ def thread_descriptor(snapshot: ThreadSnapshot, *, created_at: str, archived: bo
         "last_event_seq": snapshot.last_event_seq,
         **({'session_title': snapshot.session_title.to_document()} if snapshot.session_title else {}),
         **({'session_type': snapshot.session_type} if snapshot.session_type else {}),
+        **({'gateway_summary': gw} if gw is not None else {}),
         **({'minimum_protocol_version': 2} if snapshot.minimum_protocol_version == 2 else {}),
     }
 

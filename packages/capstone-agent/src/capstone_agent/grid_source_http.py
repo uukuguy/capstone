@@ -19,7 +19,9 @@ _BOOTSTRAP_CACHE_LIMIT = 512
 
 
 def register_grid_source_routes(app, *, executor_provider, authorize, thread_service=None,
-                               gateway_map_store=None, alignment_card_store=None):
+                               gateway_map_store=None, alignment_card_store=None,
+                               gateway_dossier_store=None, authorize_knowledge=None):
+    knowledge_auth = authorize_knowledge or authorize
     bootstrap_lock = threading.Lock()
     bootstrap_checked: dict[tuple[str, str, str], float] = {}
     def session_binding(request):
@@ -268,7 +270,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         after: int = 0,
         limit: int = 100,
     ):
-        authorize(request)
+        knowledge_auth(request)
         if not 0 <= after < 2**63 or not 1 <= limit <= 100:
             raise HTTPException(400, 'gateway_map_invalid_page')
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
@@ -290,7 +292,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         connection_id: str | None = None,
         instance_id: str | None = None,
     ):
-        authorize(request)
+        knowledge_auth(request)
         if alignment_card_store is None:
             raise HTTPException(503, 'alignment_cards_unavailable')
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
@@ -302,14 +304,209 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         except ValueError:
             raise HTTPException(400, 'alignment_card_invalid') from None
 
+    @app.delete('/api/v1/gateway-knowledge/alignment-cards/{card_id}')
+    async def delete_external_alignment_card(
+        request: Request,
+        card_id: str,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        knowledge_auth(request)
+        if alignment_card_store is None:
+            raise HTTPException(503, 'alignment_cards_unavailable')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        try:
+            deleted = await run_in_threadpool(alignment_card_store.delete, request.state.workspace_name, binding, card_id)
+        except ValueError:
+            raise HTTPException(400, 'alignment_card_invalid') from None
+        if not deleted:
+            raise HTTPException(404, 'alignment_card_not_found')
+        return {'deleted': card_id}
+
+    def _map_summary_counts(ws: str, binding: dict[str, str]) -> dict[str, int]:
+        counts = {'objects': 0, 'metrics': 0, 'object_types': 0, 'edges': 0}
+        if gateway_map_store is None:
+            return counts
+        all_items = getattr(gateway_map_store, 'all_items', None)
+        if callable(all_items):
+            nodes, edges = all_items(ws, binding, limit=2000)
+        else:
+            page = gateway_map_store.page(ws, binding, 0, 100)
+            nodes, edges = page.get('nodes', []), page.get('edges', [])
+        counts['edges'] = len(edges)
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            k = node.get('kind')
+            if k == 'object':
+                counts['objects'] += 1
+            elif k == 'metric':
+                counts['metrics'] += 1
+            elif k == 'object_type':
+                counts['object_types'] += 1
+        return counts
+
+    @app.get('/api/v1/gateway-knowledge/summary')
+    async def external_knowledge_summary(
+        request: Request,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        knowledge_auth(request)
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        ws = request.state.workspace_name
+
+        def _read_summary():
+            map_counts = _map_summary_counts(ws, binding)
+            dossier_counts = (
+                gateway_dossier_store.counts(ws, binding)
+                if gateway_dossier_store is not None else {'recipes': 0, 'quirks': 0}
+            )
+            card_count = len(alignment_card_store.list(ws, binding)) if alignment_card_store is not None else 0
+            return {
+                'schema': 'capstone-gateway-knowledge-summary/1',
+                'connection_id': binding['connection_id'],
+                'instance_id': binding['instance_id'],
+                'counts': {**map_counts, **dossier_counts, 'cards': card_count},
+            }
+
+        try:
+            return await run_in_threadpool(_read_summary)
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
+            raise HTTPException(503, 'gateway_knowledge_unavailable') from None
+
+    @app.get('/api/v1/gateway-knowledge/dossier')
+    async def external_knowledge_dossier(
+        request: Request,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+        catalog_revision: str | None = None,
+        limit: int = 100,
+    ):
+        knowledge_auth(request)
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        ws = request.state.workspace_name
+
+        def _read_dossier():
+            map_counts = _map_summary_counts(ws, binding)
+            items = (
+                gateway_dossier_store.list_items(
+                    ws, binding, current_catalog_revision=catalog_revision, limit=limit
+                )
+                if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
+            )
+            cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
+            return {
+                'schema': 'capstone-gateway-dossier/1',
+                'connection_id': binding['connection_id'],
+                'instance_id': binding['instance_id'],
+                'catalog_revision': catalog_revision or '',
+                'summary': {
+                    **map_counts,
+                    'recipes': len(items['recipes']),
+                    'quirks': len(items['quirks']),
+                    'cards': len(cards),
+                },
+                'recipes': items['recipes'],
+                'quirks': items['quirks'],
+                'cards': cards,
+            }
+
+        try:
+            return await run_in_threadpool(_read_dossier)
+        except (PiHTTPFailure, httpx.HTTPError, RuntimeError, OSError, TimeoutError, ValueError):
+            raise HTTPException(503, 'gateway_knowledge_unavailable') from None
+
+    @app.patch('/api/v1/gateway-knowledge/dossier/{kind}/{item_id}')
+    async def patch_dossier_item(
+        request: Request,
+        kind: str,
+        item_id: str,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        knowledge_auth(request)
+        if gateway_dossier_store is None:
+            raise HTTPException(503, 'gateway_dossier_unavailable')
+        if kind not in ('recipe', 'quirk'):
+            raise HTTPException(400, 'gateway_dossier_invalid_kind')
+        raw = await request.body()
+        if len(raw) > 8192:
+            raise HTTPException(413, 'gateway_dossier_patch_too_large')
+        try:
+            patch = json.loads(raw)
+            if not isinstance(patch, dict) or set(patch) - {'pinned', 'user_note', 'status'}:
+                raise ValueError()
+        except (ValueError, UnicodeDecodeError):
+            raise HTTPException(400, 'gateway_dossier_patch_invalid') from None
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        try:
+            updated = await run_in_threadpool(
+                gateway_dossier_store.update_item, request.state.workspace_name, binding, kind, item_id, patch
+            )
+        except ValueError:
+            raise HTTPException(400, 'gateway_dossier_patch_invalid') from None
+        if updated is None:
+            raise HTTPException(404, 'gateway_dossier_item_not_found')
+        return {'item': updated}
+
+    @app.delete('/api/v1/gateway-knowledge/dossier/{kind}/{item_id}')
+    async def delete_dossier_item(
+        request: Request,
+        kind: str,
+        item_id: str,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+    ):
+        knowledge_auth(request)
+        if gateway_dossier_store is None:
+            raise HTTPException(503, 'gateway_dossier_unavailable')
+        if kind not in ('recipe', 'quirk'):
+            raise HTTPException(400, 'gateway_dossier_invalid_kind')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        deleted = await run_in_threadpool(
+            gateway_dossier_store.delete_item, request.state.workspace_name, binding, kind, item_id
+        )
+        if not deleted:
+            raise HTTPException(404, 'gateway_dossier_item_not_found')
+        return {'deleted': item_id}
+
+    @app.post('/api/v1/gateway-knowledge/dossier/recipe/{item_id}/proposal')
+    async def export_recipe_proposal(
+        request: Request,
+        item_id: str,
+        connection_id: str | None = None,
+        instance_id: str | None = None,
+        catalog_revision: str | None = None,
+    ):
+        knowledge_auth(request)
+        if gateway_dossier_store is None:
+            raise HTTPException(503, 'gateway_dossier_unavailable')
+        binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
+        ws = request.state.workspace_name
+
+        def _build():
+            from .gateway_instance_dossier import build_slice_view_proposal
+            items = gateway_dossier_store.list_items(ws, binding, current_catalog_revision=catalog_revision)
+            recipe = next((r for r in items['recipes'] if r.get('id') == item_id), None)
+            if recipe is None:
+                return None
+            return build_slice_view_proposal(ws, binding, recipe, items['quirks'], catalog_revision=catalog_revision)
+
+        proposal = await run_in_threadpool(_build)
+        if proposal is None:
+            raise HTTPException(404, 'gateway_dossier_item_not_found')
+        return proposal
+
     @app.get('/api/v1/gateway-knowledge/recall')
     async def external_knowledge_recall(
         request: Request,
         q: str,
         connection_id: str | None = None,
         instance_id: str | None = None,
+        catalog_revision: str | None = None,
     ):
-        authorize(request)
+        knowledge_auth(request)
         if not isinstance(q, str) or not q.strip() or len(q) > 2048 or any(ord(c) < 32 or ord(c) == 127 for c in q):
             raise HTTPException(400, 'gateway_knowledge_invalid_query')
         binding = await run_in_threadpool(knowledge_binding, connection_id, instance_id, request)
@@ -327,8 +524,15 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                     page = gateway_map_store.page(ws, binding, 0, 100)
                     nodes, edges = page.get('nodes', []), page.get('edges', [])
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
+            dossier_items = (
+                gateway_dossier_store.list_items(ws, binding, current_catalog_revision=catalog_revision)
+                if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
+            )
             from .alignment_memory import recall_prior
-            recalled = recall_prior(nodes, edges, cards, q)
+            recalled = recall_prior(
+                nodes, edges, cards, q,
+                recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+            )
             return {
                 'schema': 'capstone-gateway-knowledge-recall/1',
                 'connection_id': binding['connection_id'],

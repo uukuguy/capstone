@@ -1,0 +1,287 @@
+"""Focused unit tests for per-instance gateway dossier & all-mode prior recall."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from capstone_agent.alignment_memory import recall_prior
+from capstone_agent.gateway_instance_dossier import (
+    PROPOSAL_SCHEMA,
+    SqliteGatewayDossierStore,
+    build_slice_view_proposal,
+    extract_dossier_observations,
+)
+from capstone_agent.general_pi_server import _configure_alignment, _configure_gateway_knowledge
+from capstone_agent.thread_management import gateway_summary, thread_descriptor
+from capstone_agent.thread_protocol import ThreadSnapshot
+
+
+def _anhui_receipt(sha: str = 'sha256:aaa111', observed_at: str = '2026-12-19T20:20:00Z') -> dict:
+    return {
+        'tool': 'query_measurement_series',
+        'tool_call_id': f'call_{sha[-6:]}',
+        'observed_at': observed_at,
+        'output_sha256': sha,
+    }
+
+
+def _anhui_content() -> dict:
+    return {
+        'status': 'ok',
+        'data': {
+            'object': {
+                'object_ref': {'object_type': 'pwrgrid', 'object_id': '0101340000'},
+                'name': '安徽电网',
+            },
+            'datasource_id': '0021340000',
+            'method': 'PwrgridConMeasure',
+            'sample_seconds': 60,
+            'series': [
+                {
+                    'measurement_id': '16012001',
+                    'name': '调度口径风电有功功率',
+                    'unit': 'unknown',
+                    'source_table': 'SG_CON_PWRGRID_B',
+                },
+                {
+                    'measurement_id': '51032001',
+                    'name': '含低压分布式口径发受电有功功率',
+                    'unit': 'unknown',
+                    'source_table': 'SG_DEV_GENERATOR_B',
+                    'matched_by': 'object_type_match',
+                    'catalog_table_mismatch': True,
+                },
+            ],
+        },
+        'provenance': {
+            'catalog_revision': 'rev_20261219_01',
+            'semantic_notes': {
+                'sample_seconds': 60,
+                'window_semantics': 'left_closed_right_open',
+                'timezone': 'Asia/Shanghai',
+                'unit_convention': {'declared': None, 'domain_default': 'MW', 'basis': 'industry_convention'},
+            },
+        },
+    }
+
+
+def test_dossier_extracts_recipe_and_quirks_and_increments_hits(tmp_path: Path) -> None:
+    store = SqliteGatewayDossierStore(tmp_path / 'dossier.sqlite3')
+    binding = {'connection_id': 'conn_dky3', 'instance_id': 'inst_dky3'}
+    call_trace = {
+        'tool_name': 'query_measurement_series',
+        'catalog_revision': 'rev_20261219_01',
+        'arguments': {
+            'object_id': '0101340000',
+            'datasource_id': '0021340000',
+            'method': 'PwrgridConMeasure',
+            'start_time': '2026-12-01T00:00:00+08:00',
+            'end_time': '2026-12-02T00:00:00+08:00',
+        },
+    }
+
+    written1 = store.observe('enterprise', binding, _anhui_content(), _anhui_receipt('sha256:aaa111'),
+                             call_trace=call_trace, catalog_revision='rev_20261219_01', thread_id='thr_1')
+    assert written1 >= 4
+
+    # Different date window, different receipt -> same recipe id, hit_count increments to 2
+    call_trace2 = {
+        **call_trace,
+        'arguments': {**call_trace['arguments'], 'start_time': '2026-12-02T00:00:00+08:00'},
+    }
+    store.observe('enterprise', binding, _anhui_content(), _anhui_receipt('sha256:bbb222'),
+                  call_trace=call_trace2, catalog_revision='rev_20261219_01', thread_id='thr_2')
+
+    listed = store.list_items('enterprise', binding, current_catalog_revision='rev_20261219_01')
+    assert len(listed['recipes']) == 1
+    recipe = listed['recipes'][0]
+    assert recipe['hit_count'] == 2
+    assert recipe['status'] == 'active'
+    assert 'start_time' not in recipe['parameter_template']
+    assert 'end_time' not in recipe['parameter_template']
+    assert recipe['parameter_template']['datasource_id'] == '0021340000'
+    assert recipe['parameter_template']['method'] == 'PwrgridConMeasure'
+
+    quirk_types = {q['quirk_type'] for q in listed['quirks']}
+    assert {'table_mismatch', 'unit_convention', 'time_grain'} <= quirk_types
+
+    # When gateway catalog revision advances, items reconcile as needs_revalidation
+    stale_listed = store.list_items('enterprise', binding, current_catalog_revision='rev_20261220_99')
+    assert stale_listed['recipes'][0]['status'] == 'needs_revalidation'
+    assert stale_listed['recipes'][0]['revision_mismatch'] is True
+
+
+def test_revalidation_required_marks_matching_recipes_stale(tmp_path: Path) -> None:
+    store = SqliteGatewayDossierStore(tmp_path / 'dossier.sqlite3')
+    binding = {'connection_id': 'conn_dky3', 'instance_id': 'inst_dky3'}
+    store.observe(
+        'enterprise', binding, _anhui_content(), _anhui_receipt('sha256:aaa111'),
+        call_trace={'tool_name': 'query_measurement_series', 'arguments': {'object_id': '0101340000'}},
+        catalog_revision='rev_1',
+    )
+    err_content = {'status': 'error', 'code': 'revalidation_required', 'message': 'SG_CON_PWRGRID_B column changed'}
+    store.observe(
+        'enterprise', binding, err_content, _anhui_receipt('sha256:err999'),
+        call_trace={'tool_name': 'query_measurement_series', 'arguments': {}},
+        catalog_revision='rev_1',
+    )
+    listed = store.list_items('enterprise', binding, current_catalog_revision='rev_1')
+    assert listed['recipes'][0]['status'] == 'needs_revalidation'
+    assert any(q['quirk_type'] == 'pitfall' and 'revalidation_required' in q['summary'] for q in listed['quirks'])
+
+
+def test_recall_prior_includes_recipes_quirks_and_proposal(tmp_path: Path) -> None:
+    store = SqliteGatewayDossierStore(tmp_path / 'dossier.sqlite3')
+    binding = {'connection_id': 'conn_dky3', 'instance_id': 'inst_dky3'}
+    store.observe(
+        'enterprise', binding, _anhui_content(), _anhui_receipt('sha256:aaa111'),
+        call_trace={'tool_name': 'query_measurement_series', 'arguments': {'object_id': '0101340000'}},
+        catalog_revision='rev_1',
+    )
+    listed = store.list_items('enterprise', binding, current_catalog_revision='rev_1')
+    recalled = recall_prior([], [], [], '计算安徽电网新能源渗透率', recipes=listed['recipes'], quirks=listed['quirks'])
+    assert '已验证配方' in recalled['prior_text']
+    assert '0101340000' in recalled['prior_text']
+    assert '51032001' in recalled['prior_text']
+    assert len(recalled['snapshot']['recipes']) == 1
+    assert len(recalled['snapshot']['quirks']) >= 2
+
+    proposal = build_slice_view_proposal('enterprise', binding, listed['recipes'][0], listed['quirks'])
+    assert proposal['schema'] == PROPOSAL_SCHEMA
+    assert proposal['recipe']['tool'] == 'query_measurement_series'
+    assert len(proposal['related_quirks']) >= 1
+
+
+def test_standard_mode_gets_gateway_knowledge_without_checkpoint(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.delenv('CAPSTONE_PRESENTATION_API_ORIGIN', raising=False)
+    monkeypatch.delenv('CAPSTONE_OPERATOR_TOKEN', raising=False)
+    receipts = tmp_path / 'receipts'
+    receipts.mkdir(parents=True)
+    binding = {'connection_id': 'conn_dky3', 'instance_id': 'inst_dky3', 'catalog_revision': 'rev_1'}
+    SqliteGatewayDossierStore(receipts / 'gateway-dossier.sqlite3').observe(
+        'enterprise', binding, _anhui_content(), _anhui_receipt('sha256:aaa111'),
+        call_trace={'tool_name': 'query_measurement_series', 'arguments': {'object_id': '0101340000'}},
+        catalog_revision='rev_1',
+    )
+    request = SimpleNamespace(
+        managed_workspace='enterprise',
+        instruction='查安徽电网风电出力',
+        native_context={'work_mode': 'standard'},
+        parent_attempt_id='att_1',
+    )
+    sdk_config = {
+        'applicationPolicy': {'allowed_tools': ['query_measurement_series']},
+        'input': {'text': '查安徽电网风电出力'},
+        'contextFiles': [],
+    }
+    _configure_gateway_knowledge(tmp_path, request, sdk_config, binding)
+    _configure_alignment(tmp_path, request, sdk_config, binding)
+
+    # Standard mode receives advisory gatewayKnowledge + agent_workspace_memory, NOT agent_align_checkpoint
+    assert 'gatewayKnowledge' in sdk_config
+    assert '0101340000' in sdk_config['gatewayKnowledge']['prior']
+    assert 'agent_workspace_memory' in sdk_config['applicationPolicy']['allowed_tools']
+    assert 'agent_align_checkpoint' not in sdk_config['applicationPolicy']['allowed_tools']
+    assert 'alignment' not in sdk_config
+    assert any(f['path'] == 'gateway-instance-knowledge' for f in sdk_config['contextFiles'])
+
+
+def test_thread_descriptor_projects_gateway_summary() -> None:
+    snap = SimpleNamespace(
+        thread_id='thr_abc',
+        active_model_context=None,
+        last_event_seq=0,
+        session_title=None,
+        session_type=None,
+        minimum_protocol_version=2,
+    )
+    desc = thread_descriptor(
+        snap,
+        created_at='2026-12-20T00:00:00Z',
+        archived=False,
+        gateway_binding={
+            'connection_id': 'conn_1',
+            'instance_id': 'inst_1',
+            'locked': True,
+            'identity': {'instance_name': '三区试用网关'},
+        },
+    )
+    assert desc['gateway_summary'] == {
+        'connection_id': 'conn_1',
+        'instance_id': 'inst_1',
+        'instance_name': '三区试用网关',
+        'locked': True,
+    }
+    assert gateway_summary(None) is None
+
+
+def test_gateway_knowledge_dossier_http_routes(tmp_path: Path) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent.alignment_memory import SqliteAlignmentCardStore
+    from capstone_agent.gateway_discovery_map import GatewayMapStore
+    from capstone_agent.grid_source_http import register_grid_source_routes
+
+    app = FastAPI()
+    map_store = GatewayMapStore(tmp_path / 'map.sqlite3')
+    card_store = SqliteAlignmentCardStore(tmp_path / 'cards.sqlite3')
+    dossier_store = SqliteGatewayDossierStore(tmp_path / 'dossier.sqlite3')
+
+    binding = {'connection_id': 'conn_dky3', 'instance_id': 'inst_dky3'}
+    dossier_store.observe(
+        'enterprise', binding, _anhui_content(), _anhui_receipt('sha256:aaa111'),
+        call_trace={'tool_name': 'query_measurement_series', 'arguments': {'object_id': '0101340000'}},
+        catalog_revision='rev_20261219_01',
+    )
+
+    def _auth(request):
+        request.state.workspace_name = 'enterprise'
+
+    register_grid_source_routes(
+        app,
+        executor_provider=lambda: SimpleNamespace(),
+        authorize=_auth,
+        authorize_knowledge=_auth,
+        gateway_map_store=map_store,
+        alignment_card_store=card_store,
+        gateway_dossier_store=dossier_store,
+    )
+    client = TestClient(app)
+    qs = 'connection_id=conn_dky3&instance_id=inst_dky3&catalog_revision=rev_20261219_01'
+
+    res_sum = client.get(f'/api/v1/gateway-knowledge/summary?{qs}')
+    assert res_sum.status_code == 200
+    assert res_sum.json()['counts']['recipes'] == 1
+    assert res_sum.json()['counts']['quirks'] >= 2
+
+    res_dos = client.get(f'/api/v1/gateway-knowledge/dossier?{qs}')
+    assert res_dos.status_code == 200
+    body = res_dos.json()
+    assert body['schema'] == 'capstone-gateway-dossier/1'
+    recipe_id = body['recipes'][0]['id']
+
+    res_patch = client.patch(
+        f'/api/v1/gateway-knowledge/dossier/recipe/{recipe_id}?{qs}',
+        json={'pinned': True, 'user_note': '国调常用渗透率模板'},
+    )
+    assert res_patch.status_code == 200
+    assert res_patch.json()['item']['pinned'] is True
+    assert res_patch.json()['item']['user_note'] == '国调常用渗透率模板'
+
+    res_prop = client.post(f'/api/v1/gateway-knowledge/dossier/recipe/{recipe_id}/proposal?{qs}')
+    assert res_prop.status_code == 200
+    assert res_prop.json()['schema'] == PROPOSAL_SCHEMA
+
+    res_del = client.delete(f'/api/v1/gateway-knowledge/dossier/recipe/{recipe_id}?{qs}')
+    assert res_del.status_code == 200
+    assert res_del.json() == {'deleted': recipe_id}
+
+
+def test_discovery_list_tools_are_not_saved_as_recipes() -> None:
+    extracted = extract_dossier_observations(
+        {'status': 'ok', 'data': {'objects': [{'object_ref': {'object_type': 'pwrgrid', 'object_id': '1'}}]}},
+        {'tool': 'list_objects', 'observed_at': '2026-12-20T00:00:00Z'},
+        call_trace={'tool_name': 'list_objects', 'arguments': {}},
+    )
+    assert extracted['recipes'] == []

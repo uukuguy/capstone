@@ -223,13 +223,18 @@ def checked_card_candidate(value) -> dict:
 
 
 def checked_prior_request(value) -> dict:
-    value = _exact(value, {'schema', 'workspace', 'binding', 'query'})
+    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision'})
     if value['schema'] != PRIOR_REQUEST_SCHEMA:
         raise ValueError('prior request schema is invalid')
     binding = _exact(value['binding'], {'connection_id', 'instance_id'})
-    return {'workspace': _text(value['workspace'], 'workspace', 256),
-            'binding': {key: _text(binding[key], key, 256) for key in ('connection_id', 'instance_id')},
-            'query': _text(value['query'], 'query', 8192)}
+    result = {'workspace': _text(value['workspace'], 'workspace', 256),
+              'binding': {key: _text(binding[key], key, 256) for key in ('connection_id', 'instance_id')},
+              'query': _text(value['query'], 'query', 8192)}
+    if value.get('catalog_revision') is not None:
+        rev = str(value['catalog_revision']).strip()
+        if rev:
+            result['catalog_revision'] = _text(rev, 'catalog_revision', 128)
+    return result
 
 
 def _scope(workspace, binding):
@@ -375,7 +380,69 @@ def _node_line(doc):
     return f'节点：{label}'
 
 
-def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, snapshot_bytes=32768) -> dict:
+def _recipe_text(recipe):
+    parts = [recipe.get('title', ''), recipe.get('tool', ''), recipe.get('user_note') or '']
+    for item in recipe.get('entity_anchors', ()):
+        if isinstance(item, dict):
+            parts.extend((item.get('label', ''), item.get('object_id', ''), item.get('object_type', '')))
+    for item in recipe.get('metric_bindings', ()):
+        if isinstance(item, dict):
+            parts.extend((item.get('label', ''), item.get('measurement_id', ''), item.get('source_table', '')))
+    tmpl = recipe.get('parameter_template')
+    if isinstance(tmpl, dict):
+        parts.extend(f'{k} {v}' for k, v in tmpl.items())
+    return ' '.join(str(p) for p in parts if p)
+
+
+def _quirk_text(quirk):
+    parts = [quirk.get('title', ''), quirk.get('summary', ''), quirk.get('target', ''),
+             quirk.get('tool', ''), quirk.get('quirk_type', ''), quirk.get('user_note') or '']
+    return ' '.join(str(p) for p in parts if p)
+
+
+def _recipe_line(recipe):
+    stale = ' [待重验]' if recipe.get('status') == 'needs_revalidation' else ''
+    pinned = ' [置顶]' if recipe.get('pinned') else ''
+    anchors = '、'.join(
+        f"{a.get('label')}({a.get('object_id')})" for a in (recipe.get('entity_anchors') or ())[:3] if isinstance(a, dict)
+    )
+    metrics = '、'.join(
+        f"{m.get('measurement_id')}:{m.get('label')}" for m in (recipe.get('metric_bindings') or ())[:4] if isinstance(m, dict)
+    )
+    tmpl = recipe.get('parameter_template') or {}
+    params = ', '.join(f"{k}={v}" for k, v in list(tmpl.items())[:5])
+    bits = [f"工具={recipe.get('tool')}"]
+    if anchors:
+        bits.append(f"对象={anchors}")
+    if metrics:
+        bits.append(f"指标={metrics}")
+    if params:
+        bits.append(f"参数={params}")
+    note = f"；注：{recipe['user_note']}" if recipe.get('user_note') else ''
+    return f"已验证配方{pinned}{stale}：{recipe.get('title')}（{'；'.join(bits)}；复用 {int(recipe.get('hit_count') or 1)} 次）{note}"
+
+
+def _quirk_line(quirk):
+    stale = ' [待重验]' if quirk.get('status') == 'needs_revalidation' else ''
+    prefix = '避坑' if quirk.get('quirk_type') == 'pitfall' else '数据特征'
+    note = f"；补充：{quirk['user_note']}" if quirk.get('user_note') else ''
+    return f"{prefix}{stale}：{quirk.get('summary')}{note}"
+
+
+def _snapshot_recipe(recipe):
+    keys = ('id', 'title', 'tool', 'entity_anchors', 'metric_bindings', 'parameter_template',
+            'sample_grain', 'hit_count', 'pinned', 'status', 'catalog_revision', 'user_note')
+    return {key: recipe[key] for key in keys if key in recipe}
+
+
+def _snapshot_quirk(quirk):
+    keys = ('id', 'quirk_type', 'target', 'title', 'summary', 'tool', 'details',
+            'observed_count', 'pinned', 'status', 'catalog_revision', 'user_note')
+    return {key: quirk[key] for key in keys if key in quirk}
+
+
+def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirks=None,
+                 prior_bytes=2800, snapshot_bytes=49152) -> dict:
     """Return advisory prior text and a bounded in-memory snapshot."""
     query = _tokens(query_text)
     scored = []
@@ -408,6 +475,47 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, s
                    and card['card_id'] not in {item['card_id'] for item in matched_cards}]
     snapshot_cards = [*matched_cards, *other_cards][:20]
 
+    recipe_scored = []
+    for recipe in recipes or ():
+        if not isinstance(recipe, dict) or not recipe.get('id'):
+            continue
+        base = len(query & _tokens(_recipe_text(recipe)))
+        if base or recipe.get('pinned'):
+            weight = (base * 1.5) + (2.0 if recipe.get('pinned') else 0.0) + math.log1p(max(0, int(recipe.get('hit_count') or 1)))
+            if recipe.get('status') == 'needs_revalidation':
+                weight *= 0.55
+            recipe_scored.append((weight, recipe))
+    recipe_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
+    matched_recipes = [item for _, item in recipe_scored]
+    other_recipes = [r for r in recipes or ()
+                     if isinstance(r, dict) and r.get('id') and r['id'] not in {m['id'] for m in matched_recipes}]
+    snapshot_recipes = [*matched_recipes, *other_recipes][:30]
+
+    matched_recipe_targets = {
+        m.get('measurement_id')
+        for r in matched_recipes[:3]
+        for m in (r.get('metric_bindings') or ())
+        if isinstance(m, dict) and m.get('measurement_id')
+    }
+    matched_recipe_tools = {r.get('tool') for r in matched_recipes[:3] if r.get('tool')}
+
+    quirk_scored = []
+    for quirk in quirks or ():
+        if not isinstance(quirk, dict) or not quirk.get('id'):
+            continue
+        base = len(query & _tokens(_quirk_text(quirk)))
+        linked = (quirk.get('target') in matched_recipe_targets) or (quirk.get('tool') in matched_recipe_tools)
+        if base or linked or quirk.get('pinned'):
+            weight = base + (2.0 if linked else 0.0) + (1.5 if quirk.get('pinned') else 0.0)
+            if quirk.get('status') == 'needs_revalidation':
+                weight *= 0.6
+            quirk_scored.append((weight, quirk))
+    quirk_scored.sort(key=lambda item: (-item[0], str(item[1]['id'])))
+    matched_quirks = [item for _, item in quirk_scored]
+    other_quirks = [q for q in quirks or ()
+                    if isinstance(q, dict) and q.get('id') and q['id'] not in {m['id'] for m in matched_quirks}]
+    snapshot_quirks = [*matched_quirks, *other_quirks][:30]
+
     labels = {doc['id']: str(doc.get('label')) for doc in snapshot_nodes}
     snapshot_edges = [edge for edge in map_edges or ()
                       if isinstance(edge, dict) and edge.get('source') in labels and edge.get('target') in labels][:400]
@@ -418,6 +526,10 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, s
         choices = '；'.join(f"{decision['title']}={'、'.join(decision['choice_labels'])}"
                             for decision in card.get('decisions', ()))
         lines.append(f"口径卡：{card.get('intent_summary')}；选择：{choices}")
+    for recipe in matched_recipes[:3]:
+        lines.append(_recipe_line(recipe))
+    for quirk in matched_quirks[:4]:
+        lines.append(_quirk_line(quirk))
     top_nodes = matched[:8]
     lines.extend(_node_line(doc) for doc in top_nodes)
     top_ids = {doc['id'] for doc in top_nodes}
@@ -437,12 +549,22 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, prior_bytes=2400, s
     snapshot = {'nodes': [_snapshot_node(doc) for doc in snapshot_nodes],
                 'edges': [{key: edge[key] for key in ('source', 'target', 'kind', 'relation', 'field') if key in edge}
                           for edge in snapshot_edges],
-                'cards': [_snapshot_card(card) for card in snapshot_cards]}
-    while _size(snapshot) > snapshot_bytes and (snapshot['nodes'] or snapshot['cards']):
+                'cards': [_snapshot_card(card) for card in snapshot_cards],
+                'recipes': [_snapshot_recipe(r) for r in snapshot_recipes],
+                'quirks': [_snapshot_quirk(q) for q in snapshot_quirks]}
+    while _size(snapshot) > snapshot_bytes and (snapshot['nodes'] or snapshot['cards'] or snapshot['recipes'] or snapshot['quirks']):
         if len(snapshot['nodes']) > 20:
             del snapshot['nodes'][-max(1, len(snapshot['nodes']) // 5):]
+        elif len(snapshot['quirks']) > 6:
+            snapshot['quirks'].pop()
+        elif len(snapshot['recipes']) > 6:
+            snapshot['recipes'].pop()
         elif snapshot['cards']:
             snapshot['cards'].pop()
+        elif snapshot['quirks']:
+            snapshot['quirks'].pop()
+        elif snapshot['recipes']:
+            snapshot['recipes'].pop()
         else:
             snapshot['nodes'].pop()
         kept = {node['id'] for node in snapshot['nodes']}

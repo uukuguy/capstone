@@ -31,6 +31,73 @@ import {parseMission,type MissionCreate} from './missions'
 import {parseControlEvents} from './controlEvents'
 import {isAccountAuthMode} from './threadAccess'
 
+export type GatewayKnowledgeCounts = {
+  objects: number
+  metrics: number
+  object_types: number
+  edges: number
+  recipes: number
+  quirks: number
+  cards: number
+}
+
+export type GatewayKnowledgeSummary = {
+  schema: 'capstone-gateway-knowledge-summary/1'
+  connection_id: string
+  instance_id: string
+  counts: GatewayKnowledgeCounts
+}
+
+export type GatewayDossierRecipe = {
+  id: string
+  kind: 'recipe'
+  title: string
+  tool: string
+  entity_anchors: Array<{ object_type: string; object_id: string; label: string }>
+  metric_bindings: Array<{ measurement_id: string; label: string; unit?: string; source_table?: string; matched_by?: string; catalog_table_mismatch?: boolean }>
+  parameter_template: Record<string, unknown>
+  sample_grain?: number | string
+  catalog_revision?: string
+  schema_fingerprint?: string
+  hit_count: number
+  pinned?: boolean
+  user_note?: string
+  status: 'active' | 'needs_revalidation'
+  revision_mismatch?: boolean
+  last_verified_at?: string
+  source_receipt_digests?: string[]
+  last_thread_id?: string
+}
+
+export type GatewayDossierQuirk = {
+  id: string
+  kind: 'quirk'
+  quirk_type: string
+  target: string
+  title: string
+  summary: string
+  tool?: string
+  details?: Record<string, unknown>
+  catalog_revision?: string
+  observed_count: number
+  pinned?: boolean
+  user_note?: string
+  status: 'active' | 'needs_revalidation'
+  revision_mismatch?: boolean
+  last_observed_at?: string
+}
+
+export type GatewayInstanceDossierResponse = {
+  schema: 'capstone-gateway-dossier/1'
+  connection_id: string
+  instance_id: string
+  catalog_revision: string
+  summary: GatewayKnowledgeCounts
+  recipes: GatewayDossierRecipe[]
+  quirks: GatewayDossierQuirk[]
+  cards: AlignmentCard[]
+}
+
 export type WorkspaceVisibility = 'private' | 'shared'
 export type WorkspaceMemberRole = 'owner' | 'editor' | 'viewer'
 
@@ -243,6 +310,38 @@ export class HttpThreadTransport implements ThreadTransport {
   }
   gatewayMapPage(thread:string, after:number, signal:AbortSignal) {
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/gateway-map?after=${after}`,{signal},4*1024*1024,'event_page_bytes')
+  }
+  workspaceGatewayMapPage(connectionId:string, instanceId:string, after:number, signal:AbortSignal) {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId, after:String(after)})
+    return this.request(`/api/v1/gateway-knowledge/map?${query}`,{signal},4*1024*1024,'event_page_bytes')
+  }
+  gatewayKnowledgeSummary(connectionId:string, instanceId:string, signal?:AbortSignal):Promise<GatewayKnowledgeSummary> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/summary?${query}`,{signal}) as Promise<GatewayKnowledgeSummary>
+  }
+  gatewayKnowledgeDossier(connectionId:string, instanceId:string, catalogRevision?:string, signal?:AbortSignal):Promise<GatewayInstanceDossierResponse> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    if (catalogRevision) query.set('catalog_revision', catalogRevision)
+    return this.request(`/api/v1/gateway-knowledge/dossier?${query}`,{signal}) as Promise<GatewayInstanceDossierResponse>
+  }
+  patchGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string, patch:{pinned?:boolean;user_note?:string|null;status?:'active'|'needs_revalidation'}):Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{
+      method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch),
+    }) as Promise<{item:GatewayDossierRecipe|GatewayDossierQuirk}>
+  }
+  deleteGatewayDossierItem(kind:'recipe'|'quirk', itemId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/dossier/${encodeURIComponent(kind)}/${encodeURIComponent(itemId)}?${query}`,{method:'DELETE'}) as Promise<{deleted:string}>
+  }
+  deleteWorkspaceAlignmentCard(cardId:string, connectionId:string, instanceId:string):Promise<{deleted:string}> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    return this.request(`/api/v1/gateway-knowledge/alignment-cards/${encodeURIComponent(cardId)}?${query}`,{method:'DELETE'}) as Promise<{deleted:string}>
+  }
+  exportRecipeSliceViewProposal(itemId:string, connectionId:string, instanceId:string, catalogRevision?:string):Promise<Record<string,unknown>> {
+    const query = new URLSearchParams({connection_id:connectionId, instance_id:instanceId})
+    if (catalogRevision) query.set('catalog_revision', catalogRevision)
+    return this.request(`/api/v1/gateway-knowledge/dossier/recipe/${encodeURIComponent(itemId)}/proposal?${query}`,{method:'POST'}) as Promise<Record<string,unknown>>
   }
   listAlignmentCards(thread:string, signal?:AbortSignal):Promise<{cards:AlignmentCard[]}>{
     return this.request(`${this.resourcePath}/${encodeURIComponent(thread)}/alignment-cards`,{signal}) as Promise<{cards:AlignmentCard[]}>

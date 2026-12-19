@@ -1,7 +1,8 @@
-import {memo,useEffect,useLayoutEffect,useRef,useState} from 'react'
+import {memo,useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
-import {Archive,ChevronLeft,ChevronRight,History,Pin,Pencil,Search,Trash2,X} from 'lucide-react'
+import {Archive,ChevronLeft,ChevronRight,Pencil,Pin,Search,Trash2,X} from 'lucide-react'
 import './wave4Workbench.css'
+import './GatewayKnowledgeSection.css'
 import SessionRow from './SessionRow'
 import SessionCleanup from './SessionCleanup'
 import {navigateSession,sessionName,orderSessions,useSessionPins,type SessionNavItem} from './sessionNavigationState'
@@ -20,11 +21,27 @@ export function SessionAdjacentControls({items,currentId,storageKey}: {items:rea
   </span>
 }
 
+type TimeBucket = 'today' | 'week' | 'earlier'
+
+function classifySessionBucket(item: SessionNavItem, nowMs: number): TimeBucket {
+  const stamp = item.updatedAt || item.createdAt
+  const parsed = stamp ? Date.parse(stamp) : Number.NaN
+  if (!Number.isFinite(parsed)) return 'today'
+  const startOfToday = new Date(nowMs)
+  startOfToday.setHours(0, 0, 0, 0)
+  if (parsed >= startOfToday.getTime()) return 'today'
+  const sevenDaysAgo = startOfToday.getTime() - 6 * 86400_000
+  if (parsed >= sevenDaysAgo) return 'week'
+  return 'earlier'
+}
+
 /** Workspace preferences and mutations use the host management ports. */
 export default memo(SessionNavigation)
-function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>}) {
+function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds,knowledgeSlot,filterConnectionId=null,showGatewayBadges=false,onSessionOpened}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>;knowledgeSlot?:ReactNode;filterConnectionId?:string|null;showGatewayBadges?:boolean;onSessionOpened?:()=>void}) {
   const list=useRef<HTMLDivElement>(null),menuElement=useRef<HTMLDivElement>(null)
   const [searchQuery,setSearchQuery]=useState(''),[navFilter,setNavFilter]=useState<'all'|'pinned'|'active'>('all')
+  const [topicsCollapsed,setTopicsCollapsed]=useState(false),[ephemeralCollapsed,setEphemeralCollapsed]=useState(false)
+  const [bucketToggle,setBucketToggle]=useState<Partial<Record<TimeBucket,boolean>>>({})
   const {pins,toggle,error:pinError,ready:pinsReady,retry:retryPins}=useSessionPins(storageKey)
   const [menu,setMenu]=useState<{item:SessionNavItem;x:number;y:number}>(),[editing,setEditing]=useState<string>()
   const [archiveView,setArchiveView]=useState(false),[archived,setArchived]=useState<ThreadListPage>(),[loading,setLoading]=useState(false)
@@ -69,6 +86,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     })
     .filter(item=>{
       if(archiveView)return true
+      if(filterConnectionId && item.gatewaySummary?.connectionId !== filterConnectionId)return false
       if(navFilter==='pinned')return pins.includes(item.threadId)
       if(navFilter==='active')return Boolean(activeThreadIds?.has(item.threadId))
       return true
@@ -142,7 +160,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     finally{if(request===archiveRequest.current)setLoading(false)}
   }
   async function openSession(item:SessionNavItem){
-    if(!archiveView){navigateSession(item.threadId);return}
+    if(!archiveView){onSessionOpened?.();navigateSession(item.threadId);return}
     if(!actions||busy)return
     const request=++archiveRequest.current
     setBusy(true);setLoading(false);setError('')
@@ -151,34 +169,88 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
       if(request!==archiveRequest.current||!mayUpdate())return
       setReopened(previous=>[{...item,archived:false},...previous.filter(value=>value.threadId!==item.threadId)])
       setRemoved(previous=>previous.filter(id=>id!==item.threadId));setArchiveView(false);setMenu(undefined)
+      onSessionOpened?.()
       navigateSession(item.threadId)
     }catch{if(request===archiveRequest.current)setError('会话恢复失败，请重试。')}
     finally{setBusy(false)}
   }
   async function archive(item:SessionNavItem,value:boolean){if(!actions||busy)return;setBusy(true);setMenu(undefined);setError('');try{await actions.archive(item.threadId,value);if(!mayUpdate())return;setRemoved(previous=>[...previous,item.threadId]);if(item.threadId===currentId&&value)navigateSession(displayed.find(other=>other.threadId!==item.threadId)?.threadId??'new')}catch{setError('操作未完成；运行中的会话需先停止。')}finally{setBusy(false)}}
-  const rows=(values:SessionNavItem[])=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
+  const rows=(values:SessionNavItem[],{topic=false}:{topic?:boolean}={})=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} isTopic={topic} gatewayBadge={showGatewayBadges?item.gatewaySummary?.instanceName:undefined} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
     onDelete={actions&&archiveView?(x,y)=>{setDeleteAnchor({left:x,top:y});setDeleting(item);setError('')}:undefined}
     onActivate={()=>void openSession(item)}
+    onToggleTopic={!archiveView&&pinsReady?()=>toggle(item.threadId):undefined}
     onRename={actions?async text=>{await actions.rename(item.threadId,text);setNames(previous=>({...previous,[item.threadId]:text}));setEditing(undefined)}:undefined}
     onMenu={(x,y)=>{setMenu({item,x:Math.max(8,Math.min(x,window.innerWidth-190)),y:Math.max(8,Math.min(y,window.innerHeight-200))});setError('')}} onClose={actions&&!archiveView?()=>void archive(item,true):undefined}/>)
+  const topicItems=displayed.filter(item=>pins.includes(item.threadId))
+  const ephemeralItems=displayed.filter(item=>!pins.includes(item.threadId))
+  const nowMs=Date.now()
+  const groupedEphemeral:Record<TimeBucket,SessionNavItem[]>={today:[],week:[],earlier:[]}
+  for(const item of ephemeralItems)groupedEphemeral[classifySessionBucket(item,nowMs)].push(item)
+  const firstNonEmptyBucket=(['today','week','earlier'] as const).find(key=>groupedEphemeral[key].length>0)
+  const isBucketOpen=(key:TimeBucket)=>{
+    if(normalizedQuery)return true
+    if(bucketToggle[key]!==undefined)return bucketToggle[key]!
+    if(groupedEphemeral[key].some(item=>item.threadId===currentId))return true
+    return key===firstNonEmptyBucket
+  }
+  const bucketDefs:Array<{key:TimeBucket;label:string}>=[{key:'today',label:'今天'},{key:'week',label:'近 7 天'},{key:'earlier',label:'更早'}]
   return <div className="session-navigation">
     <div className="nav-search-shell">
       <div className="nav-search-row">
         <div className="nav-search-wrap">
           <Search size={12} aria-hidden="true" />
-          <input type="search" className="nav-search-input" aria-label="搜索会话" placeholder="筛选会话…" value={searchQuery} onChange={event=>setSearchQuery(event.target.value)} />
+          <input type="search" className="nav-search-input" aria-label="搜索会话" placeholder="筛选专题或会话…" value={searchQuery} onChange={event=>setSearchQuery(event.target.value)} />
         </div>
         {onOpenQuickPalette && <button type="button" className="nav-palette-trigger" aria-label="快捷面板" title="打开工作空间快捷面板 (⌘K)" onClick={onOpenQuickPalette}>⌘K</button>}
       </div>
       {!archiveView && <div className="nav-filter-pills" role="group" aria-label="筛选会话状态">
         <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='all'} onClick={()=>setNavFilter('all')}>全部</button>
-        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='pinned'} onClick={()=>setNavFilter('pinned')}>置顶</button>
+        <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='pinned'} onClick={()=>setNavFilter('pinned')}>专题</button>
         {Boolean(activeThreadIds?.size) && <button type="button" className="nav-filter-pill" aria-pressed={navFilter==='active'} onClick={()=>setNavFilter('active')}>运行中 ({activeThreadIds!.size})</button>}
       </div>}
     </div>
     <div className="session-navigation-scroll" ref={list}>
       {archiveView?<><h2 className="session-section-heading"><Archive size={12} aria-hidden="true"/><span>已归档会话</span></h2>{rows(displayed)}{!loading&&!displayed.length&&<p>暂无归档会话</p>}</>:
-        <><h2 className="session-section-heading"><Pin size={12} aria-hidden="true"/><span>置顶会话</span></h2>{rows(displayed.filter(item=>pins.includes(item.threadId)))}<h2 className="session-section-heading"><History size={12} aria-hidden="true"/><span>最近会话</span></h2>{rows(displayed.filter(item=>!pins.includes(item.threadId)))}</>}
+        <>
+          {knowledgeSlot}
+          <section className="rail-zone rail-zone--topics" aria-label="长期专题">
+            <div className="rail-zone-head">
+              <h2 className="rail-zone-heading-wrap">
+                <button type="button" className="rail-zone-title-btn" aria-expanded={!topicsCollapsed} onClick={()=>setTopicsCollapsed(v=>!v)}>
+                  <span className="rail-zone-bar" aria-hidden="true"/>
+                  <span>长期专题</span>
+                  <span className="rail-zone-count">{topicItems.length}</span>
+                </button>
+              </h2>
+              <span className="rail-zone-chevron" aria-hidden="true">{topicsCollapsed?'▸':'▾'}</span>
+            </div>
+            {!topicsCollapsed && (topicItems.length ? rows(topicItems,{topic:true}) : <p className="rail-zone-empty">悬停会话点 ★ 可升为长期专题</p>)}
+          </section>
+          <section className="rail-zone rail-zone--ephemeral" aria-label="临时会话">
+            <div className="rail-zone-head">
+              <h2 className="rail-zone-heading-wrap">
+                <button type="button" className="rail-zone-title-btn" aria-expanded={!ephemeralCollapsed} onClick={()=>setEphemeralCollapsed(v=>!v)}>
+                  <span className="rail-zone-bar" aria-hidden="true"/>
+                  <span>临时会话</span>
+                  <span className="rail-zone-count">{ephemeralItems.length}</span>
+                </button>
+              </h2>
+              <span className="rail-zone-chevron" aria-hidden="true">{ephemeralCollapsed?'▸':'▾'}</span>
+            </div>
+            {!ephemeralCollapsed && (ephemeralItems.length ? bucketDefs.map(({key,label})=>{
+              const bucketRows=groupedEphemeral[key]
+              if(!bucketRows.length)return null
+              const openBucket=isBucketOpen(key)
+              return <div key={key} className="session-time-bucket">
+                <button type="button" className="session-time-bucket-head" aria-expanded={openBucket} onClick={()=>setBucketToggle(prev=>({...prev,[key]:!openBucket}))}>
+                  <span>{openBucket?'▾':'▸'} {label} · {bucketRows.length}</span>
+                  <span className="session-time-bucket-line" aria-hidden="true"/>
+                </button>
+                {openBucket && rows(bucketRows)}
+              </div>
+            }) : <p className="rail-zone-empty">暂无临时会话</p>)}
+          </section>
+        </>}
       {loading&&<p role="status">正在读取归档会话…</p>}
       {busy&&archiveView&&<p role="status">正在更新会话…</p>}
       {archiveView&&archived?.hasMore&&<button type="button" className="session-archive-entry" disabled={loading} onClick={()=>void loadArchive(archived.nextBeforeThreadId??undefined)}>读取更多归档会话</button>}
@@ -191,7 +263,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     </div>}
     {menu&&createPortal(<div ref={menuElement} className="session-context-menu" role="menu" aria-label="会话操作" style={{left:menu.x,top:menu.y}}>
       <button type="button" role="menuitem" disabled={!actions} onClick={()=>{setEditing(menu.item.threadId);setMenu(undefined)}}><Pencil size={14}/>改名</button>
-      {!archiveView&&<button type="button" role="menuitem" disabled={!pinsReady} onClick={()=>{toggle(menu.item.threadId);setMenu(undefined)}}><Pin size={14}/>{pins.includes(menu.item.threadId)?'取消置顶':'置顶'}</button>}
+      {!archiveView&&<button type="button" role="menuitem" disabled={!pinsReady} onClick={()=>{toggle(menu.item.threadId);setMenu(undefined)}}><Pin size={14}/>{pins.includes(menu.item.threadId)?'降回临时会话（取消置顶）':'升级为长期专题（置顶）'}</button>}
       <button type="button" role="menuitem" disabled={!actions||busy} onClick={()=>void archive(menu.item,!archiveView)}>{archiveView?<Archive size={14}/>:<X size={13}/>}<span>{archiveView?'恢复会话':'关闭并归档'}</span></button>
       <button type="button" role="menuitem" className="is-destructive" disabled={!actions||busy} onClick={()=>{setDeleteAnchor({left:menu.x,top:menu.y});setDeleting(menu.item);setMenu(undefined)}}><Trash2 size={14}/>删除</button>
     </div>,document.body)}

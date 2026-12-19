@@ -24,7 +24,7 @@ import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call
 import {createModelRequestPool} from './model-request-pool.mjs';
 import {installWorkLoop,projectWorkTools,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
-import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
+import {alignmentFor,alignmentHintObserver,alignmentToolNames,workspaceMemoryFor,workspaceMemoryToolName} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
 import {createDiagnosisTools,diagnosisTools,diagnosisDigest,configureDiagnosisCorrectionGuard,watchDiagnosisValidation} from './systematic-diagnosis.mjs';
 
@@ -601,7 +601,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
   discovery?.setLoadedWrapper(wrap);
   const skillTools=config.applicationPolicy.allowed_tools.includes('agent_skill')&&config.taskSkills?.length
     ?[createSkillRecordTool(config.taskSkills,config.contextDiagnosticSources)]:[];
-  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[])].map(wrap);
+  const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[]),...(workspaceMemoryFor(config)?.tools??[])].map(wrap);
   if(config.workRuntime&&!graphBinding){
     const reads=new Map(customTools.filter(t=>['agent_resource_open','agent_resource_read'].includes(t.name))
       .map(t=>[t.name,t]));
@@ -1857,7 +1857,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         ...(config.workRuntime?[workToolName]:['bash','write','agent_tools_execute']),
         'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide',
         ...(config.workRuntime&&config.dataGateway&&!config.selectedGatewayObservations?.length?[]:['agent_observation_read']),
-        'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
+        'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:config.gatewayKnowledge?[workspaceMemoryToolName]:[])],
       ()=>loadGuide('runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,config.runtimeLimits.history_batch_read_bytes);
     config.stablePresentationStep=true;
   }
@@ -2213,6 +2213,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
+      gatewayKnowledge:config.gatewayKnowledge??(config.alignment?.prior?{prior:config.alignment.prior,catalog_revision:''}:undefined),
       activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),
       options:(available,reconsider,executions,flags)=>{
         config.workOptions=available;

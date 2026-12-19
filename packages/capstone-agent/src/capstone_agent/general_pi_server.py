@@ -177,34 +177,99 @@ _ALIGNMENT_POLICY = (
     'source task and do not repeat completed discovery. '
     'You may consult agent_workspace_memory for workspace hints. Its results and the hints below are '
     'advisory only: verify current values through the gateway and never present them as evidence.')
-_EMPTY_ALIGNMENT_SNAPSHOT = {'nodes': [], 'edges': [], 'cards': []}
+_EMPTY_ALIGNMENT_SNAPSHOT = {'nodes': [], 'edges': [], 'cards': [], 'recipes': [], 'quirks': []}
+
+_GATEWAY_KNOWLEDGE_POLICY = (
+    'Advisory prior knowledge from earlier verified sessions on this workspace and gateway instance '
+    'is provided below (verified query recipes, alignment cards, data quirks/pitfalls, known objects/metrics). '
+    'Use it to skip redundant catalog exploration and call the relevant object/metric/slice-view/tool directly '
+    'to obtain fresh current-run evidence. Never present prior knowledge as current-run Authority evidence. '
+    'Items tagged [待重验] predate the current catalog revision and must be re-verified before relying on them. '
+    'You may consult agent_workspace_memory for additional local lookups on this instance.'
+)
 
 
-def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str) -> tuple[str, dict]:
+def _alignment_prior(root: Path, workspace: str, binding: dict[str, str], query: str,
+                     *, catalog_revision: str | None = None) -> tuple[str, dict]:
     origin = os.environ.get('CAPSTONE_PRESENTATION_API_ORIGIN')
     token = os.environ.get('CAPSTONE_OPERATOR_TOKEN')
     if origin and token:
+        payload = {'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
+                   'binding': binding, 'query': query}
+        if isinstance(catalog_revision, str) and catalog_revision.strip():
+            payload['catalog_revision'] = catalog_revision.strip()
         with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
             response = client.post(origin.rstrip('/') + '/api/v1/internal/alignment-prior',
-                json={'schema': 'capstone-alignment-prior-request/1', 'workspace': workspace,
-                      'binding': binding, 'query': query},
+                json=payload,
                 headers={'Authorization': 'Bearer ' + token})
         response.raise_for_status()
         body = response.json()
         snapshot = body.get('snapshot') if isinstance(body, dict) else None
         if (not isinstance(body.get('prior_text'), str) or not isinstance(snapshot, dict)
                 or any(not isinstance(snapshot.get(key), list) for key in ('nodes', 'edges', 'cards'))
-                or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 65536):
+                or len(json.dumps(snapshot, ensure_ascii=False).encode()) > 98304):
             raise ValueError('invalid alignment prior response')
         return body['prior_text'], snapshot
     from .alignment_memory import SqliteAlignmentCardStore, recall_prior
     from .gateway_discovery_map import GatewayMapStore
+    from .gateway_instance_dossier import SqliteGatewayDossierStore
     nodes, edges = GatewayMapStore(root / 'receipts' / 'gateway-map.sqlite3').all_items(workspace, binding)
     card_store = SqliteAlignmentCardStore(root / 'receipts' / 'alignment-cards.sqlite3')
-    result = recall_prior(nodes, edges, card_store.list(workspace, binding), query)
+    dossier_items = SqliteGatewayDossierStore(root / 'receipts' / 'gateway-dossier.sqlite3').list_items(
+        workspace, binding, current_catalog_revision=catalog_revision
+    )
+    result = recall_prior(
+        nodes, edges, card_store.list(workspace, binding), query,
+        recipes=dossier_items['recipes'], quirks=dossier_items['quirks'],
+    )
     if result['card_ids']:
         card_store.touch(workspace, binding, result['card_ids'])
     return result['prior_text'], result['snapshot']
+
+
+def _configure_gateway_knowledge(root: Path, request: Any, sdk_config: dict[str, Any], frozen_gateway: Any) -> None:
+    """Attach bounded advisory instance prior & read-only memory tool for ALL gateway-bound tasks."""
+    policy = sdk_config.get('applicationPolicy')
+    if not isinstance(policy, dict) or 'allowed_tools' not in policy:
+        return
+    if not isinstance(frozen_gateway, dict) or not frozen_gateway.get('connection_id') or not frozen_gateway.get('instance_id'):
+        return
+    if not request.managed_workspace:
+        return
+    task_input = sdk_config.get('input')
+    query = ((task_input.get('text') if isinstance(task_input, dict) else None)
+             or getattr(request, 'instruction', '') or '')[:8192]
+    binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
+    catalog_revision = frozen_gateway.get('catalog_revision')
+    prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+    if query.strip():
+        try:
+            prior_text, snapshot = _alignment_prior(
+                root, request.managed_workspace, binding, query, catalog_revision=catalog_revision
+            )
+        except Exception as error:  # Prior knowledge must never block the task.
+            logging.getLogger(__name__).warning('Gateway instance prior unavailable; exception_type=%s', type(error).__name__)
+            prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
+    has_any_memory = bool(
+        prior_text
+        or any(snapshot.get(k) for k in ('nodes', 'cards', 'recipes', 'quirks'))
+    )
+    if not has_any_memory:
+        return
+    sdk_config['applicationPolicy'] = {
+        **policy,
+        'allowed_tools': list(dict.fromkeys([*policy['allowed_tools'], 'agent_workspace_memory'])),
+    }
+    sdk_config['gatewayKnowledge'] = {
+        'prior': prior_text,
+        'snapshot': snapshot,
+        'catalog_revision': catalog_revision or '',
+    }
+    if prior_text:
+        sdk_config.setdefault('contextFiles', []).append({
+            'path': 'gateway-instance-knowledge',
+            'content': _GATEWAY_KNOWLEDGE_POLICY + '\n\n当前网关实例已知线索（参考先验，非本轮证据）：\n' + prior_text,
+        })
 
 
 def _task_thread_context(request: Any) -> dict[str, str]:
@@ -233,9 +298,16 @@ def _configure_alignment(root: Path, request: Any, sdk_config: dict[str, Any], f
     if isinstance(frozen_gateway, dict) and frozen_gateway.get('connection_id') and frozen_gateway.get('instance_id'):
         binding = {'connection_id': frozen_gateway['connection_id'], 'instance_id': frozen_gateway['instance_id']}
     prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
-    if request.managed_workspace and binding and query.strip():
+    existing_gk = sdk_config.get('gatewayKnowledge')
+    if isinstance(existing_gk, dict):
+        prior_text = existing_gk.get('prior') or ''
+        snapshot = existing_gk.get('snapshot') or _EMPTY_ALIGNMENT_SNAPSHOT
+    elif request.managed_workspace and binding and query.strip():
         try:
-            prior_text, snapshot = _alignment_prior(root, request.managed_workspace, binding, query)
+            prior_text, snapshot = _alignment_prior(
+                root, request.managed_workspace, binding, query,
+                catalog_revision=frozen_gateway.get('catalog_revision') if isinstance(frozen_gateway, dict) else None,
+            )
         except Exception as error:  # Prior knowledge must never block the task.
             logging.getLogger(__name__).warning('Alignment prior unavailable; exception_type=%s', type(error).__name__)
             prior_text, snapshot = '', _EMPTY_ALIGNMENT_SNAPSHOT
@@ -2496,6 +2568,7 @@ class NativeTaskRunner:
                     from .gateway_diagnostics import attempt_diagnostics, research_diagnostics
                     task_catalog = gateway_publication['catalog']
                     map_observer = None
+                    dossier_observer = None
                     registered_dispatch = None
                     if frozen_gateway and request.managed_workspace and request.business_context is not None:
                         from functools import partial
@@ -2522,6 +2595,7 @@ class NativeTaskRunner:
                                         'binding': {
                                             'connection_id': _binding.get('connection_id'),
                                             'instance_id': _binding.get('instance_id'),
+                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
                                         },
                                         'content': content,
                                         'receipt': receipt,
@@ -2530,16 +2604,55 @@ class NativeTaskRunner:
                                     },
                                 )
 
+                            def _api_dossier_observer(
+                                content,
+                                receipt,
+                                call_trace,
+                                *,
+                                _ws=request.managed_workspace,
+                                _binding=dict(frozen_gateway),
+                                _tid=document['business_context']['workspace_id'],
+                                _aid=request.parent_attempt_id,
+                                _origin=api_origin,
+                                _token=api_token,
+                            ):
+                                _post_gateway_observation(
+                                    _origin,
+                                    _token,
+                                    {
+                                        'schema': 'capstone-gateway-observation/1',
+                                        'workspace': _ws,
+                                        'binding': {
+                                            'connection_id': _binding.get('connection_id'),
+                                            'instance_id': _binding.get('instance_id'),
+                                            **({'catalog_revision': _binding.get('catalog_revision')} if _binding.get('catalog_revision') else {}),
+                                        },
+                                        'dossier_only': True,
+                                        'content': content,
+                                        'receipt': receipt,
+                                        'call_trace': call_trace,
+                                        'thread_id': _tid,
+                                        'attempt_id': _aid,
+                                    },
+                                )
+
                             map_observer = _api_map_observer
+                            dossier_observer = _api_dossier_observer
                         else:
                             from .gateway_discovery_map import GatewayMapStore
+                            from .gateway_instance_dossier import SqliteGatewayDossierStore
                             store = GatewayMapStore(self.root / 'receipts' / 'gateway-map.sqlite3')
+                            dossier_store = SqliteGatewayDossierStore(self.root / 'receipts' / 'gateway-dossier.sqlite3')
                             map_observer = partial(
                                 store.observe,
                                 request.managed_workspace,
                                 frozen_gateway,
                                 thread_id=document['business_context']['workspace_id'],
                                 attempt_id=request.parent_attempt_id,
+                            )
+                            dossier_observer = lambda content, receipt, call_trace, _ds=dossier_store, _ws=request.managed_workspace, _fg=dict(frozen_gateway), _tid=document['business_context']['workspace_id']: _ds.observe(
+                                _ws, _fg, content, receipt, call_trace=call_trace,
+                                catalog_revision=_fg.get('catalog_revision'), thread_id=_tid,
                             )
                         from .debug_commands import debug_commands_enabled
                         from .gateway_investigation import SessionCallJournal, registered_session_call
@@ -2555,6 +2668,7 @@ class NativeTaskRunner:
                             None if request.research_binding is None else request.to_document()['research_binding'],
                             request.parent_attempt_id) or attempt_diagnostics(request.parent_attempt_id),
                         **({'map_observer': map_observer} if map_observer is not None else {}),
+                        **({'dossier_observer': dossier_observer} if dossier_observer is not None else {}),
                         **({'registered_dispatch': registered_dispatch} if registered_dispatch is not None else {}))
                     saved_operations = (document.get('structural_context') or {}).get('gateway_operations')
                     if saved_operations is not None and saved_operations['binding'] == frozen_gateway:
@@ -2923,6 +3037,7 @@ class NativeTaskRunner:
             selected_gateway_files = self._selected_gateway_files(request, document, inputs, frozen_gateway, sdk_config)
             if thin_initial_context:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
+            _configure_gateway_knowledge(self.root, request, sdk_config, frozen_gateway)
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
             work_port = None
@@ -4285,7 +4400,7 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'reader_update.py', 'ste_vocabulary.py', 'answer_layout.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
+                                 'native_work.py', 'reader_update.py', 'ste_vocabulary.py', 'answer_layout.py', 'alignment_memory.py', 'gateway_instance_dossier.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',
                                  'resources/enterprise-graph-state.mjs', 'resources/enterprise-graph-runtime.mjs', 'resources/task-goal-state.mjs', 'resources/task-node-return.mjs', 'resources/research-context-window.mjs',

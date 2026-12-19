@@ -1985,7 +1985,8 @@ class InMemoryThreadService(NativeExecutionOwner):
                 self._check_thread(before)
             rows = [] if before is not None or archived != self._archived else [
                 thread_descriptor(self._snapshot, created_at=self._created_at, archived=self._archived,
-                                  updated_at=self._events[-1].occurred_at if self._events else None),
+                                  updated_at=self._events[-1].occurred_at if self._events else None,
+                                  gateway_binding=self._gateway_binding),
             ]
             return thread_list_page(rows, limit)
 
@@ -4576,7 +4577,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 if cursor is None:
                     raise ThreadNotFound(before)
             rows = connection.execute(
-                """SELECT t.thread_id, model_id, implementation_family, created_at, archived, last_event_seq, minimum_protocol_version, session_title, session_type,
+                """SELECT t.thread_id, model_id, implementation_family, created_at, archived, last_event_seq, minimum_protocol_version, session_title, session_type, gateway_binding,
                    CASE WHEN last_event_seq = 0 THEN created_at ELSE e.occurred_at END AS updated_at,
                    (session_title->>'source' = 'user' OR
                     (e.event_type = 'session_title_changed' AND e.payload->>'naming_method' = 'completed_topic_source'
@@ -4591,6 +4592,7 @@ class PostgresThreadService(NativeExecutionOwner):
                  None if cursor is None else cursor["thread_id"], limit + 1),
             ).fetchall()
         from .session_title_backfill import ensure_session_title
+        from .thread_management import gateway_summary
         for row in rows[:limit]:
             if row["title_current"]:
                 continue
@@ -4602,9 +4604,18 @@ class PostgresThreadService(NativeExecutionOwner):
                     event = next((event for event in page.events if event.event_seq == saved.last_event_seq), None)
                     row['updated_at'] = None if event is None else event.occurred_at
                 row['last_event_seq'] = saved.last_event_seq
-        descriptors = [{**{key: value for key, value in row.items() if key != 'title_current' and (key != 'minimum_protocol_version' or value == 2)},
-                        "created_at": row["created_at"].isoformat(),
-                        "updated_at": _timestamp(row['updated_at']) if row['updated_at'] is not None else None} for row in rows]
+        descriptors = []
+        for row in rows:
+            gw = gateway_summary(row.get('gateway_binding'))
+            desc = {
+                **{key: value for key, value in row.items()
+                   if key not in ('title_current', 'gateway_binding') and (key != 'minimum_protocol_version' or value == 2)},
+                "created_at": row["created_at"].isoformat(),
+                "updated_at": _timestamp(row['updated_at']) if row['updated_at'] is not None else None,
+            }
+            if gw is not None:
+                desc["gateway_summary"] = gw
+            descriptors.append(desc)
         return thread_list_page(descriptors, limit)
 
     def set_archived(self, thread_id: str, archived: bool) -> dict[str, Any]:
