@@ -2875,3 +2875,8 @@ check passed. No CI, integration or remote deployment performed.
 - 16:46 [9213b1749] Integrated the isolated change on the working branch. Both idle lanes deployed only 333316b6c. GitHub used the process proxy.
 - 16:47 Matched live API and worker files, profiles and full directory digests across both workspaces after refresh.
 - 16:49 [c66a02b90] Synced verification #799 [987679a28] to distinguish deployed gateway initialization from the pending multi-turn candidate.
+- 17:00 Pinned local Vite to 333316b6c so both browsers show source fingerprint d8adf2a8ce8c.
+- 18:05 [f03f6990b] Removed the mode picker and kept send and stop separate. Checked browser fixtures at 1100, 390 and 320 pixels.
+- 18:06 [2e9ac8a82] Ported only direct follow-ups to dev to exclude unrelated runtime changes. Checked eight UI and seventeen steering cases.
+- The broader candidate run had the same twelve ThreadWorkExecution failures as 333316b6c. No live model or deployment acceptance. GitHub used the process proxy.
+- 18:08 [4483a0ffc] Integrated the candidate and synced #800 [9dc1e0f7b] to retain the separate deployment baseline.
