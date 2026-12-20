@@ -145,13 +145,21 @@ def test_generate_native_incremental_dockerfile_from_real_dockerfile():
     assert f'LABEL org.opencontainers.image.revision={REV_5511}' in df
 
 
-def test_generate_app_incremental_dockerfile_and_cli_dry_run(capsys: pytest.CaptureFixture[str]):
-    df = generate_app_incremental_dockerfile('capstone-dky3-dev-app:77becf9d2', REV_5511, rebuild_app=False)
-    assert df == (
-        'FROM capstone-dky3-dev-app:77becf9d2\n'
-        f'LABEL org.opencontainers.image.revision={REV_5511}\n'
+@pytest.mark.parametrize('lane', ['dky3-canary', 'dky3-stable'])
+def test_user_lanes_keep_verified_images_and_always_stamp_the_app(lane):
+    plan = run_incremental_build(
+        repo_root=REPO_ROOT, host='unused', base_rev=REV_5511, target_rev=REV_5511,
+        lane=lane, remote_base='/unused', tag_suffix='', force_app=False,
+        skip_preflight=False, dry_run=True,
     )
-    df_rebuild = generate_app_incremental_dockerfile('capstone-dky3-dev-app:77becf9d2', REV_5511, rebuild_app=True)
+    assert plan['changed_files_count'] == 0
+    assert plan['app_rebuilt'] and plan['reuse_verified_backend']
+    assert plan['tags']['app'] == f'capstone-{lane}-app:{REV_5511[:9]}'
+
+
+def test_generate_app_incremental_dockerfile_and_cli_dry_run(capsys: pytest.CaptureFixture[str]):
+    df_rebuild = generate_app_incremental_dockerfile('capstone-dky3-dev-app:77becf9d2', REV_5511)
+    assert f'LABEL org.opencontainers.image.revision={REV_5511}' in df_rebuild
     assert df_rebuild.startswith('FROM capstone-dky3-dev-app:77becf9d2\n')
     assert 'caddy:' not in df_rebuild
     assert 'RUN rm -rf /srv/*' in df_rebuild
@@ -172,4 +180,5 @@ def test_generate_app_incremental_dockerfile_and_cli_dry_run(capsys: pytest.Capt
     assert result['target_rev'] == REV_5511
     assert result['tags']['backend'] == 'capstone-intranet-backend:5511bff40-drytest'
     assert result['dry_run'] is True
+    assert result['app_rebuilt'] and not result['reuse_verified_backend']
     assert json.dumps(result)
