@@ -119,6 +119,20 @@ The guard rejects `DROP TABLE`, `DROP COLUMN`, `RENAME COLUMN`, table renames,
 type changes, direct `SET NOT NULL`, and any compose change that leaks DB/S3
 access to `general-pi` or uses non-external store volumes.
 
+Keep `CAPSTONE_AUTONOMOUS_WORK: "1"` in the executor environment for development,
+canary and stable. The guard rejects a missing or disabled value in the split
+stack. Run the guard against the installed lane file with `--lane-compose`.
+Use the same Compose project, environment file and overlays as the deployment.
+Check the running executor after each change before promoting the next lane.
+
+```sh
+docker compose exec -T general-pi sh -ec 'test "$CAPSTONE_AUTONOMOUS_WORK" = 1'
+```
+
+An aligned task can display the instance prior even when step reporting is
+disabled. Verify a subsequent step in a separate development thread that uses
+tools. Build the App for each lane with its own environment receipt.
+
 ### Cutover Procedure (`dky3-dev:5173` -> `dky3-stable:5173` + `dky3-canary:5175`)
 
 1. Seed the isolated `:5176` stack with `deploy/intranet/clone_snapshot.sh` and verify on `:5176`.
