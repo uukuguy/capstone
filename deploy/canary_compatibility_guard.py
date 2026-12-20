@@ -343,6 +343,12 @@ def check_compose_files(
             'compose', 'lane_missing_general_pi', str(lane_compose_path), 'lane-compose must define general-pi.',
         ))
     else:
+        if _env_map(pi_cfg.get('environment')).get('CAPSTONE_AUTONOMOUS_WORK') != '1':
+            violations.append(GuardViolation(
+                'compose', 'general_pi_autonomous_work_required',
+                f'{lane_compose_path}:services.general-pi.environment',
+                'Set CAPSTONE_AUTONOMOUS_WORK to "1" for execution progress.',
+            ))
         pi_nets = _network_names(pi_cfg.get('networks'))
         if pi_nets != ['lane-internal']:
             violations.append(GuardViolation(
