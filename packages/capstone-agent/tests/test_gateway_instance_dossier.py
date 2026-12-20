@@ -222,6 +222,57 @@ def test_thread_descriptor_projects_gateway_summary() -> None:
     assert gateway_summary(None) is None
 
 
+def test_automatic_gateway_handshake_refreshes_by_revision_without_copying_workspaces(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent import grid_source_http as routes
+
+    clock = [100.]
+    monkeypatch.setattr(routes, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    profile = dict(schema='gateway-instance-profile/1', instance_id='i', source_instance='s', catalog_revision='a')
+    facts = dict(schema='gateway-directory-facts/1', source_instance='s', catalog_revision='a',
+                 object_types=[dict(object_type='01', label='电网')])
+    reads, writes = [], []
+
+    def read(binding, op, _):
+        assert binding == {'connection_id': 'c', 'instance_id': 'i'}
+        reads.append(op)
+        return dict(profile if op == 'instance_profile' else facts)
+
+    entries = [dict(id='bad', status='disconnected'), dict(id='c', status='connected', identity=dict(instance_id='i'))]
+    executor = SimpleNamespace(gateway_connections=lambda: dict(entries=entries), session_grid_source=read)
+    store = SimpleNamespace(all_items=lambda *a, **kw: ([dict(kind='object_type', identity=['s', 'old'])], []),
+                            observe=lambda ws, b, c, r: writes.append((ws, r['output_sha256'])))
+    app = FastAPI()
+    warm, seed = routes.register_grid_source_routes(app, executor_provider=lambda: executor,
+        authorize=lambda request: setattr(request.state, 'workspace_name', 'one'), gateway_map_store=store)
+    assert warm() == 1 and not writes
+    binding = dict(connection_id='c', instance_id='i')
+    seed('two', binding, 's')
+    seed('other', binding, 'wrong')
+    client = TestClient(app)
+    def dossier():
+        return client.get('/api/v1/gateway-knowledge/dossier?connection_id=c&instance_id=i').json()
+    initial = dossier()
+    assert initial['initialization']['status'] == 'ready'
+    assert dossier()['initialization'] == initial['initialization']
+    assert reads == ['instance_profile', 'directory_facts']
+    assert [w[0] for w in writes] == ['two', 'one']
+    clock[0] += 65
+    profile['catalog_revision'] = 'b'
+    assert warm() == 0
+    assert dossier()['initialization']['status'] == 'unavailable' and len(writes) == 2
+    facts['catalog_revision'] = 'b'
+    clock[0] += 65
+    assert warm() == 1
+    assert dossier()['initialization']['digest'] != initial['initialization']['digest']
+    assert len(writes) == 3
+    clock[0] += 65
+    profile['instance_id'] = 'wrong'
+    assert warm() == 0 and dossier()['initialization']['status'] == 'unavailable'
+    assert len(writes) == 3
+
+
 def test_dossier_separates_current_directory_from_workspace_discoveries():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

@@ -179,12 +179,26 @@ def create_host_app(
             with wake_lock:
                 last_wake = time.monotonic()
 
+    warm_gateways = None
+
+    async def refresh_gateways():
+        while True:
+            try:
+                await asyncio.to_thread(warm_gateways)
+            except Exception as error:
+                logging.getLogger(__name__).warning("Gateway initialization unavailable (%s)", type(error).__name__)
+            await asyncio.sleep(60)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         diagrams.prewarm()
+        refresh = asyncio.create_task(refresh_gateways()) if warm_gateways else None
         try:
             yield
         finally:
+            if refresh:
+                refresh.cancel()
+                await asyncio.gather(refresh, return_exceptions=True)
             diagrams.close()
 
     app = FastAPI(title="capstone-agent", docs_url=None, redoc_url=None,
@@ -1181,13 +1195,15 @@ def create_host_app(
             resolved_gateway_dossier_store = PostgresGatewayDossierStore(thread_dsn)
             resolved_gateway_dossier_store.initialize()
 
-        register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
+        warm, seed_gateway = register_grid_source_routes(app, executor_provider=lambda: native_artifact_executor,
                                     authorize=authorize_grid_source,
                                     authorize_knowledge=require_private_thread,
                                     thread_service=thread_service,
                                     gateway_map_store=resolved_gateway_map_store,
                                     alignment_card_store=resolved_alignment_card_store,
                                     gateway_dossier_store=resolved_gateway_dossier_store)
+        if callable(getattr(native_artifact_executor, 'gateway_connections', None)):
+            warm_gateways = warm
 
         @app.post("/api/v1/internal/alignment-prior")
         async def post_alignment_prior(request: Request):
@@ -1206,6 +1222,7 @@ def create_host_app(
             )
 
             def recall() -> dict:
+                seed_gateway(document['workspace'], document['binding'], document.get('source_instance'))
                 nodes, edges = ([], []) if map_store is None else map_store.all_items(document['workspace'], document['binding'])
                 cards = [] if card_store is None else card_store.list(document['workspace'], document['binding'])
                 dossier_items = ({'recipes': [], 'quirks': []} if dossier_store is None else

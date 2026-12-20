@@ -1,4 +1,5 @@
 """Authenticated App routes for source displays; never agent calculation tools."""
+import hashlib
 import json
 import threading
 import time
@@ -13,8 +14,6 @@ from .pi_delegation import PiHTTPFailure
 from .grid_electrical_view import ElectricalViewError, checked_electrical_request
 
 
-_BOOTSTRAP_POPULATED_TTL = 3600.0
-_BOOTSTRAP_EMPTY_TTL = 300.0
 _BOOTSTRAP_CACHE_LIMIT = 512
 _PROFILE_POPULATED_TTL = 60.0
 _PROFILE_EMPTY_TTL = 30.0
@@ -25,7 +24,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                                gateway_dossier_store=None, authorize_knowledge=None):
     knowledge_auth = authorize_knowledge or authorize
     bootstrap_lock = threading.Lock()
-    bootstrap_checked: dict[tuple[str, str, str], float] = {}
+    bootstrap_checked: dict[tuple[str, str, str, str], str] = {}
     profile_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
     directory_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
     def session_binding(request):
@@ -165,32 +164,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 ws = request.state.workspace_name
                 page = map_store.page(ws, binding, after, limit)
                 if after == 0 and binding and binding.get('connection_id') and binding.get('instance_id'):
-                    has_types = any(n.get('kind') == 'object_type' for n in page.get('nodes', ()))
-                    if not has_types:
-                        cache_key = (ws, str(binding['connection_id']), str(binding['instance_id']))
-                        now = time.monotonic()
-                        with bootstrap_lock:
-                            until = bootstrap_checked.get(cache_key, 0.0)
-                        if now >= until:
-                            populated = False
-                            try:
-                                executor = executor_provider()
-                                if hasattr(executor, 'session_grid_source'):
-                                    facts = executor.session_grid_source(binding, 'directory_facts', None)
-                                    obs = bootstrap_directory_observation(facts)
-                                    if obs is not None:
-                                        content, receipt = obs
-                                        map_store.observe(ws, binding, content, receipt)
-                                        populated = True
-                            except Exception:
-                                populated = False
-                            ttl = _BOOTSTRAP_POPULATED_TTL if populated else _BOOTSTRAP_EMPTY_TTL
-                            with bootstrap_lock:
-                                if len(bootstrap_checked) >= _BOOTSTRAP_CACHE_LIMIT:
-                                    bootstrap_checked.clear()
-                                bootstrap_checked[cache_key] = now + ttl
-                            if populated:
-                                page = map_store.page(ws, binding, after, limit)
+                    if _ensure_atlas_bootstrap(ws, binding):
+                        page = map_store.page(ws, binding, after, limit)
                 return page
             try:
                 return await run_in_threadpool(read_pg)
@@ -282,7 +257,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         if gateway_map_store is not None:
             def _read_map_page():
                 page = gateway_map_store.page(ws, binding, after, limit)
-                if after == 0 and _ensure_atlas_bootstrap(ws, binding, page.get('nodes', [])):
+                if after == 0 and _ensure_atlas_bootstrap(ws, binding):
                     page = gateway_map_store.page(ws, binding, after, limit)
                 return page
             try:
@@ -332,20 +307,20 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             raise HTTPException(404, 'alignment_card_not_found')
         return {'deleted': card_id}
 
-    def _read_directory(binding, source, revision):
+    def _read_directory(binding, source, revision, profile):
         key = (binding['connection_id'], binding['instance_id'], source or '', revision or '')
         now = time.monotonic()
         with bootstrap_lock:
             cached = directory_cache.get(key)
-        if cached and now < cached[0]:
+        if cached and now < cached[0] and matches(profile, cached[1]):
             return cached[1]
         try:
             facts = executor_provider().session_grid_source(binding, 'directory_facts', None)
         except Exception:
             return {}
         if (not isinstance(facts, dict) or (source and facts.get('source_instance') != source)
-                or (revision and facts.get('catalog_revision') and facts['catalog_revision'] != revision)
-                or not bootstrap_directory_observation(facts)):
+                or (revision and facts.get('catalog_revision') != revision)
+                or not matches(profile, facts) or not bootstrap_directory_observation(facts)):
             return {}
         with bootstrap_lock:
             if len(directory_cache) >= _BOOTSTRAP_CACHE_LIMIT:
@@ -356,46 +331,33 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
     def _ensure_atlas_bootstrap(
         ws: str,
         binding: dict[str, str],
-        nodes: list[dict],
         *,
         active_source_instance: str | None = None,
         directory: dict | None = None,
     ) -> bool:
         if gateway_map_store is None or not binding.get('connection_id') or not binding.get('instance_id'):
             return False
-        if active_source_instance:
-            has_current_types = any(
-                isinstance(n, dict) and n.get('kind') == 'object_type'
-                and isinstance(n.get('identity'), list) and len(n['identity']) >= 2
-                and str(n['identity'][0]) == active_source_instance
-                for n in nodes
-            )
-            if has_current_types:
-                return False
-        elif any(isinstance(n, dict) and n.get('kind') == 'object_type' for n in nodes):
+        if directory is None:
+            profile, directory = snapshot(binding)
+            active_source_instance = (profile or {}).get('source_instance')
+        observation = bootstrap_directory_observation(directory)
+        if not observation:
             return False
-        cache_key = (ws, str(binding['connection_id']), f"{binding['instance_id']}:{active_source_instance or ''}")
-        now = time.monotonic()
+        content, receipt = observation
+        key = (ws, binding['connection_id'], binding['instance_id'], active_source_instance or '')
+        digest = receipt['output_sha256']
         with bootstrap_lock:
-            until = bootstrap_checked.get(cache_key, 0.0)
-        if now < until:
-            return False
-        populated = False
+            if bootstrap_checked.get(key) == digest:
+                return False
         try:
-            facts = directory if directory is not None else _read_directory(binding, active_source_instance, None)
-            obs = bootstrap_directory_observation(facts)
-            if obs is not None:
-                content, receipt = obs
-                gateway_map_store.observe(ws, binding, content, receipt)
-                populated = True
+            gateway_map_store.observe(ws, binding, content, receipt)
         except Exception:
-            populated = False
-        ttl = _BOOTSTRAP_POPULATED_TTL if populated else _BOOTSTRAP_EMPTY_TTL
+            return False
         with bootstrap_lock:
             if len(bootstrap_checked) >= _BOOTSTRAP_CACHE_LIMIT:
                 bootstrap_checked.clear()
-            bootstrap_checked[cache_key] = now + ttl
-        return populated
+            bootstrap_checked[key] = digest
+        return True
 
     def _read_instance_profile(binding: dict[str, str]) -> dict | None:
         if not binding.get('connection_id') or not binding.get('instance_id'):
@@ -421,6 +383,60 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 profile_cache.clear()
             profile_cache[cache_key] = (now + ttl, profile)
         return profile
+
+    def matches(profile, facts):
+        return all(not (profile or {}).get(k) or profile[k] == facts.get(k)
+                   for k in ('provider_id', 'schema_fingerprint'))
+
+    def snapshot(binding):
+        profile = _read_instance_profile(binding)
+        if profile and profile.get('instance_id', binding['instance_id']) != binding['instance_id']:
+            return None, {}
+        directory = _read_directory(binding, (profile or {}).get('source_instance'),
+                                    (profile or {}).get('catalog_revision'), profile)
+        return profile, directory
+
+    def verified(profile, directory):
+        return bool(profile and profile.get('instance_id') and profile.get('source_instance')
+                    and profile.get('catalog_revision') and isinstance(directory.get('object_types'), list)
+                    and any(isinstance(row, dict) and row.get('object_type') for row in directory['object_types']))
+
+    def warm():
+        # Read metadata only. No default selection, workspace writes or business calls.
+        executor = executor_provider()
+        registry = executor.gateway_connections()
+        if registry.get('checking'):
+            time.sleep(1)
+            registry = executor.gateway_connections()
+        entries = registry.get('entries', [])
+        ready = 0
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get('status') != 'connected' or not isinstance(entry.get('identity'), dict):
+                continue
+            instance = (entry.get('identity') or {}).get('instance_id')
+            if not instance or not entry.get('id'):
+                continue
+            binding = {'connection_id': entry['id'], 'instance_id': instance}
+            profile, directory = snapshot(binding)
+            if verified(profile, directory):
+                ready += 1
+        return ready
+
+    def seed(ws, binding, source):
+        # Prior recall is called by the executor. Never call back into it here.
+        key = (binding['connection_id'], binding['instance_id'])
+        with bootstrap_lock:
+            cached = profile_cache.get(key)
+            if not cached or cached[0] <= time.monotonic() or not cached[1]:
+                return
+            profile = cached[1]
+            if not source or profile.get('source_instance') != source or profile.get('instance_id') != key[1]:
+                return
+            facts = directory_cache.get((*key, source, profile.get('catalog_revision')))
+            if (not facts or facts[0] <= time.monotonic() or not verified(profile, facts[1])
+                    or not matches(profile, facts[1])):
+                return
+        _ensure_atlas_bootstrap(ws, binding, active_source_instance=source, directory=facts[1])
 
     def _filter_active_source_graph(
         nodes: list[dict],
@@ -458,7 +474,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         else:
             page = gateway_map_store.page(ws, binding, 0, 100)
             nodes, edges = page.get('nodes', []), page.get('edges', [])
-        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes, active_source_instance=active_source_instance,
+        if bootstrap and _ensure_atlas_bootstrap(ws, binding, active_source_instance=active_source_instance,
                                                  directory=directory):
             if callable(all_items):
                 nodes, edges = all_items(ws, binding, limit=2500)
@@ -630,9 +646,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         ws = request.state.workspace_name
 
         def _read_dossier():
-            instance_profile = _read_instance_profile(binding)
-            active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
-            directory = _read_directory(binding, active_src, (instance_profile or {}).get('catalog_revision'))
+            instance_profile, directory = snapshot(binding)
+            active_src = (instance_profile or {}).get('source_instance')
             active_src = active_src or directory.get('source_instance')
             nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src, directory=directory)
             map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
@@ -657,6 +672,12 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                     'cards': len(cards),
                 },
                 'atlas': atlas,
+                'initialization': ({
+                    'status': 'ready',
+                    'digest': hashlib.sha256(json.dumps([instance_profile, directory], sort_keys=True,
+                                                         separators=(',', ':')).encode()).hexdigest(),
+                } if verified(instance_profile, directory) and atlas['directory_available']
+                   else {'status': 'unavailable'}),
                 **({'instance_profile': instance_profile} if instance_profile is not None else {}),
                 'recipes': items['recipes'],
                 'quirks': items['quirks'],
@@ -796,3 +817,5 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             if getattr(route, 'path', '').startswith('/api/v1/grid-sources'):
                 app.add_api_route(route.path.replace('/api/v1/grid-sources', '/api/v1/threads/{thread_id}/grid-sources', 1),
                                   route.endpoint, methods=list(route.methods), name='session_'+route.name)
+
+    return warm, seed
