@@ -11,6 +11,28 @@ sys.path.insert(0, str(REPO_ROOT / 'deploy'))
 from canary_compatibility_guard import check_compose_files, scan_sql_diff  # noqa: E402
 
 
+def test_runtime_guard_checks_both_consumers_and_the_effective_flag(monkeypatch) -> None:
+    import subprocess
+    import canary_compatibility_guard as guard
+
+    def run(command, **kwargs):
+        if command[1] == 'exec':
+            return subprocess.CompletedProcess(command, flag)
+        assert command[1] == 'inspect' and '--format' in command
+        return subprocess.CompletedProcess(command, 0, stdout=''.join(
+            f'2026-12-20T11:00:{second:02d}.123456789Z healthy\n' for second in times
+        ))
+
+    monkeypatch.setattr(guard.subprocess, 'run', run)
+    flag = 0
+    for times in ((10, 9, 11), (10, 11, 9)):
+        assert guard.check_runtime('sample')[0].rule == 'stale_executor_consumer'
+    times = (10, 11, 12)
+    assert not guard.check_runtime('sample')
+    flag = 1
+    assert guard.check_runtime('sample')[0].rule == 'general_pi_autonomous_work_required'
+
+
 def test_require_autonomous_work_in_intranet_executors(tmp_path: Path) -> None:
     from canary_compatibility_guard import parse_compose_yaml
 

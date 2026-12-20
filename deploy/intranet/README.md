@@ -129,6 +129,20 @@ Check the running executor after each change before promoting the next lane.
 docker compose exec -T general-pi sh -ec 'test "$CAPSTONE_AUTONOMOUS_WORK" = 1'
 ```
 
+The Worker caches the executor identity at startup. A change to autonomous
+work changes that identity. When the lane is idle, update general-pi, wait
+for readiness, then restart worker-native and api in that lane. A healthy
+Worker with an old identity can still fail admission with HTTP 400.
+Use the deployment Docker context to run the following gate for each project.
+It checks health, the effective flag and startup order. Startup order is a
+conservative check after a rollout. Also verify a task reaches completion.
+
+```sh
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-canary
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-stable
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-dev-5176
+```
+
 An aligned task can display the instance prior even when step reporting is
 disabled. Verify a subsequent step in a separate development thread that uses
 tools. Build the App for each lane with its own environment receipt.
