@@ -1,8 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 18:07 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 18:53 CST. **Session remains active — not a final handoff.**
 
-直接发送候选 `f03f6990b` 基于两端运行版构建源码，未部署。开发线独立移植 `2e9ac8a82`。本机 5174 使用独立检出 `.worktrees/local-dev-333316b6c`，保留该目录。截图和对照日志在 `.worktrees/direct-input-1220/runs/`。执行中消息使用现有队列，原生工作仍会对在途操作做版本隔离。文字停止由模型解释，停止按钮发出取消命令。
+三区灰度版和稳定版均已更新到 `f03f6990b`。见[上线核验](../reviews/2026-12-20-dky3-user.md)。注意 `/data` 容量。开发线独立移植 `2e9ac8a82`。本机 5174 使用独立检出 `.worktrees/local-dev-333316b6c`，保留该目录。截图和对照日志在 `.worktrees/direct-input-1220/runs/`。执行中消息使用现有队列，原生工作仍会对在途操作做版本隔离。文字停止由模型解释，停止按钮发出取消命令。
 
 local-dev 和 dky3-dev 已从 `7f2ed3b09` 单独切换至 `333316b6c`。两端三区试用自动初始化通过，见[验证记录](../reviews/2026-12-20-dky3-dev.md)。工作分支 `9213b1749` 含尚未部署的多轮候选 `4a788ff7a`，不得将它当作运行版本。工作区经验各自保留。多轮结果、制品和恢复问题待独立复查。以下为 12 月 19 日历史交接。
 
