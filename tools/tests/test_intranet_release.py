@@ -3,6 +3,27 @@ import pytest
 from deploy.intranet.release import gate, validate_bundle, check_task
 
 
+def test_reader_requires_step_and_answer_for_this_attempt_on_both_routes(monkeypatch):
+    from deploy.intranet import lane_probe
+
+    def page(path):
+        cursor = 'after=4' in path or 'before=4' in path
+        reader = {'reader_update': {'kind': 'step'}}
+        event = dict(attempt_id='other' if broken in path else 'attempt_a',
+                     event_type='runtime_event', payload=reader)
+        if not cursor:
+            event = dict(attempt_id='attempt_a', event_type='attempt_completed', payload={'answer': 'ok'})
+        return dict(thread_id='thr_a', events=[event], has_more=not cursor,
+                    next_after=4, next_before_event_seq=4)
+
+    monkeypatch.setattr(lane_probe, 'call', page)
+    for broken in ('/history', '/records'):
+        with pytest.raises(RuntimeError):
+            lane_probe.verify_reader('thr_a', 'attempt_a')
+    broken = 'none'
+    lane_probe.verify_reader('thr_a', 'attempt_a')
+
+
 def test_wrong_bundle_despite_correct_title():
     identity = 'revision:`abc`,dirty:!1,sourceId:`xyz`,environment:`dky3-dev`'
     validate_bundle(identity, 'dky3-dev', 'abc', 'xyz')

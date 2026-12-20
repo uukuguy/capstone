@@ -2888,3 +2888,5 @@ check passed. No CI, integration or remote deployment performed.
 - 19:34 [1b06d8377] Synced #803 [5df1219f1] to keep runtime admission checks available on the work branch.
 - 19:50 [0ae3dc20c] Gated DKY3 promotion on current gateway tasks. Verified stable history and development probe. GitHub used the process proxy.
 - 19:52 [82d021b64] Synced #804 [0267d9c50] to use the same rollout gate on the work branch.
+- 19:58 [f287519a7] Verified authorized canary then stable probes. Added reader checks to catch missing delivery. GitHub used the process proxy.
+- 20:02 [3f991bd34] Synced #805 [293ab6589] after checking remote state and retrying the interrupted merge through the process proxy.

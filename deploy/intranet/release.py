@@ -127,8 +127,9 @@ def project(lane):
     return 'capstone-' + lane + ('-5176' if lane == 'dky3-dev' else '')
 
 
-def probe(lane, action):
-    return remote(f"""docker exec -i {project(lane)}-api-1 /app/packages/capstone-agent/.venv/bin/python -B - {action} <<'PY'
+def probe(lane, action, *args):
+    command = shlex.join([action, *args])
+    return remote(f"""docker exec -i {project(lane)}-api-1 /app/packages/capstone-agent/.venv/bin/python -B - {command} <<'PY'
 {PROBE}
 PY""")
 
@@ -137,6 +138,9 @@ def submit(lane, identity):
     thread, attempt = probe(lane, 'submit').splitlines()
     print(lane, thread, attempt, flush=True)
     task(lane, attempt, identity, wait=True)
+    require(re.fullmatch(r'thr_[a-zA-Z0-9_-]+', thread), 'Invalid test thread')
+    require(probe(lane, 'reader', thread, attempt) == 'reader verified', 'Missing public delivery')
+    print(lane, 'history and execution records verified', flush=True)
 
 
 def inspect_lane(lane, revision):

@@ -136,6 +136,7 @@ order, checks them again and submits a read-only Atlas task through the
 enterprise thread API. The probe leaves a labeled test thread. To run only
 this test, use `probe "$REV" --lane dky3-dev`. The gate requires a successful
 gateway call, a step after admission, task completion and a nonempty answer.
+It reads the step and answer back through both history and execution records.
 It does not assess factual accuracy. A failure stops promotion and triggers
 rollback of the affected lane. If new work is active, the lock is lost, or
 the saved image tags changed, the command stops. Check current work and the
