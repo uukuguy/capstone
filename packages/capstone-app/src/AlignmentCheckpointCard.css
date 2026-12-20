@@ -184,12 +184,6 @@
   background: rgba(40, 77, 61, 0.12);
 }
 
-.alignment-running-hint {
-  margin: 0 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: #3a574b;
-}
 
 /* Editorial Checkpoint Card */
 .alignment-card {

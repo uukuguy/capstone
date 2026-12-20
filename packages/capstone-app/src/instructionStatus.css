@@ -1,14 +1,9 @@
 .instruction-status { font-size:12px; }
-.instruction-status-strip { min-height:28px; display:flex; align-items:center; justify-content:space-between; }
-.instruction-status-strip > span { display:inline-flex; align-items:center; gap:6px; }
 .instruction-status button { min-height:32px; padding:0 8px; border:0; background:transparent; color:inherit; cursor:pointer; }
 .instruction-status button:disabled { opacity:.45; cursor:default; }
 .instruction-status button:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
-.instruction-status svg { width:14px; height:14px; }
 .instruction-queue { list-style:none; max-height:180px; overflow:auto; margin:0 0 6px; padding:0; }
 .instruction-queue li { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:32px; padding:0 8px; background:var(--user-message-background,#edf3ed); }
 .instruction-queue li + li { margin-top:3px; }
 .instruction-queue-text { min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; }
 .instruction-queue small { flex-shrink:0; }
-.instruction-status-actions { display:flex; align-items:center; gap:6px; margin-inline-start:auto; }
-.instruction-status-actions select { min-height:30px; border:1px solid #dde1d9; border-radius:5px; padding-inline:6px; background:transparent; color:inherit; font:inherit; }

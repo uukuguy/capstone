@@ -10,7 +10,7 @@ import {DebugCommandAvailable} from './ThreadCommandMenu'
 import DebugWorkspace from './DebugWorkspace'
 import MarkdownContent from './MarkdownContent'
 import InstructionContextPanel, {contextIndicator} from './InstructionContextPanel'
-import {contextToolExcerpt,projectInstructionContexts} from './instructionContext'
+import {contextPercent,contextToolExcerpt,projectInstructionContexts} from './instructionContext'
 import GoalControls from './GoalControls'
 import {useMissionProgress} from './MissionStatus'
 import TaskPlanWorkbench from './TaskPlanWorkbench'
@@ -32,7 +32,7 @@ import { createHttpArtifactStudioClient } from './artifactStudioClient'
 
 const ArtifactStudioWorkspace = lazy(() => import('./ArtifactStudioWorkspace'))
 import { MessageNotSentError } from '@assistant-ui/react'
-import { Bug, ChevronDown, Clock3, Layers, Plus, RefreshCw } from 'lucide-react'
+import { Bug, ChevronDown, Clock3, Plus, RefreshCw } from 'lucide-react'
 import ThreadWorkspace from './ThreadWorkspace'
 import type { WorkspaceProductView } from './WorkspaceProducts'
 import {useWorkspaceNavigation} from './workspaceNavigationContext'
@@ -626,8 +626,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
 
   const canStop = active && selectedWork.latestAttemptId === currentAttempt?.attemptId
   const queueAvailable=liveConversation&&selectedWork?.instructionQueueAvailable===true
-  const [interruptOnSend,setInterruptOnSend]=useState(false)
-  useEffect(()=>setInterruptOnSend(false),[currentId,selectedWork?.latestAttemptId])
   const concurrentSend=queueAvailable&&active&&!selectedWork?.cancelRequested
   async function openIndependentConversation() {
     if (writing.current || (nativeOutcome !== 'unknown' && nativeOutcome !== 'admitted')) return
@@ -861,12 +859,11 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       try{await dispatch(pendingMessage);return}catch(cause){throw new MessageNotSentError(cause instanceof Error?cause.message:'发送结果待确认。')}
     }
     if(concurrentSend&&selectedWork&&snapshot){
-      if((attachments.length&&interruptOnSend)||attachmentsLoading||processReference||submission?.input.kind==='skill_invocation'||submission?.resource_profile||submission?.context_selection.include_refs.length||submission?.context_selection.exclude_refs.length||submission?.context_product_refs?.length||submission?.material_refs?.length||submission?.excluded_session_skills?.length){
+      if(attachmentsLoading||processReference||submission?.input.kind==='skill_invocation'||submission?.resource_profile||submission?.context_selection.include_refs.length||submission?.context_selection.exclude_refs.length||submission?.context_product_refs?.length||submission?.material_refs?.length||submission?.excluded_session_skills?.length){
         throw new MessageNotSentError('执行中可补充文字和已上传附件。请确认附件上传完成，或等待执行结束后发送引用或技能；草稿保留。')
       }
       try{
-        await dispatch({schema:'capstone-command/2',thread_id:currentId,run_id:snapshot.runId,command_id:`cmd_${commandKey()}`,idempotency_key:`idem_${commandKey()}`,kind:'queue_instruction',target:{kind:'work',id:selectedWork.workId,expected_revision:selectedWork.revision},payload:{text,...(interruptOnSend?{mode:'interrupt'}:{}),...(attachments.length?{attachment_refs:attachments.map(file=>file.resource_id)}:{})}})
-        setInterruptOnSend(false)
+        await dispatch({schema:'capstone-command/2',thread_id:currentId,run_id:snapshot.runId,command_id:`cmd_${commandKey()}`,idempotency_key:`idem_${commandKey()}`,kind:'queue_instruction',target:{kind:'work',id:selectedWork.workId,expected_revision:selectedWork.revision},payload:{text,...(attachments.length?{attachment_refs:attachments.map(file=>file.resource_id)}:{})}})
         return
       }catch(cause){throw new MessageNotSentError(cause instanceof Error?cause.message:'发送结果待确认。')}
     }
@@ -987,7 +984,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
   },[activeAlignmentCheckpoint,observedInputDraft,send])
   const declaredAttemptId=selectedWork?.latestAttemptId||currentAttempt?.attemptId
   const latestInstructionAttempt=latestAcceptedInstruction&&(!declaredAttemptId||latestAcceptedInstruction.eventSeq>(snapshot?.lastEventSeq??0))?latestAcceptedInstruction.attemptId:declaredAttemptId
-  const isAlignedRunning=active&&latestAcceptedInstruction?.attemptId===latestInstructionAttempt&&latestAcceptedInstruction?.payload.work_mode==='aligned'
   const viewProposal=useMemo(()=>selectThreadViewProposal({events:store.publicEvents,networkTasks:store.networkTasks,attemptId:latestInstructionAttempt,currentContext:professional?.activeModelContext}),[store,projection,latestInstructionAttempt,professional?.activeModelContext])
   // Reconstruct associations from admitted events, including loaded history.
   // Selecting a saved presentation never dispatches a business command.
@@ -1503,6 +1499,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     if(window.matchMedia?.('(max-width: 760px)')?.matches)setProductsOpen(false)
     setRequestLocation({attemptId,dispatchId,nonce:++locationGeneration.current})
   }
+  const percent=latestContext && contextPercent(latestContext)
   const contextPanel=snapshot ? <InstructionContextPanel rows={contexts} attempt={contextAttempt} requested={requestedContext} labels={attemptLabels} onShowSession={()=>openContext()} onLocate={locateContextInstruction} onLocateRequest={locateContextRequest} readSnapshot={productsOpen&&resourceView==='instruction-context'&&contextLens==='model'?((attempt,ref,index,signal)=>transport.readModelContextSnapshot(currentId,attempt,ref,index,signal)):undefined} onScope={openContext} onSelection={setLinkedContext} readToolExcerpt={(source,attempt)=>contextToolExcerpt(sessionEvents,source,attempt)}/> : undefined
   const taskContextPanel=snapshot&&productsOpen&&resourceView==='instruction-context'&&contextLens==='task'
     ? <TaskContextPanel key={selectedWork?.workId??currentId} events={sessionEvents}
@@ -1666,7 +1663,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       onOpenNativeArtifact={nativeChat?openArtifact:undefined}
       readInstructionFile={(file,signal)=>{if(!file.sha256||file.size_bytes===undefined)return Promise.reject(new Error('附件信息暂不可用。'));return transport.readThreadResource(currentId,{resource_id:file.resource_id,size_bytes:file.size_bytes,sha256:file.sha256},signal)}}
       saveInstructionFile={(file,signal)=>{if(!file.sha256||file.size_bytes===undefined||!file.file_name)return Promise.reject(new Error('附件信息暂不可用。'));return transport.saveThreadResource(currentId,{resource_id:file.resource_id,file_name:file.file_name,size_bytes:file.size_bytes,sha256:file.sha256},signal)}}
-      composerPlaceholder={snapshot?.sessionType==='enterprise-research'?'提出研究问题，或上传资料开始分析…':snapshot?.sessionType==='general-chat'?'输入问题，或聊聊你的想法…':undefined}
+      composerPlaceholder={concurrentSend?'输入消息…':snapshot?.sessionType==='enterprise-research'?'提出研究问题，或上传资料开始分析…':snapshot?.sessionType==='general-chat'?'输入问题，或聊聊你的想法…':undefined}
       runtimeMode={snapshot?.runtimeMode} connectionState={projection.connection} instructionLocation={instructionLocation} requestLocation={requestLocation}
       networkAttemptIds={[...new Set([...instructionViews.keys(),...instructionModelPages.keys(),...taskDiagrams.keys(),...taskDiagramSources.keys()])]} onShowNetwork={showInstructionNetwork}
       acceptedDraft={nativeChat?acceptedDraft:undefined}
@@ -1675,7 +1672,10 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
           await transport.cancelResourceUpload(currentId,id.replace('resource_','upload_'))
           setAttachments(files=>files.filter(file=>file.resource_id!==id))
         }}/>}
-      composerControls={(historyActions)=><><ThreadModelDirectory models={projection.catalog?.models||[]} currentModelId={snapshot?.modelContext?.modelId||''} target={modelTarget} onTargetChange={setModelTarget} disabled={!modelWorkspace||viewingLegacy||busy||active||!!currentAttempt||!!missionPending||projection.connection!=='live'} pending={!!pending} workspace={modelWorkspace} allowEmpty={snapshot?.sessionType==='enterprise-research'||snapshot?.sessionType==='general-chat'} onSwitch={modelId=>void changeModel('open_model',{model_id:modelId})} onActivate={entryId=>void changeModel('activate_model',{entry_id:entryId})} onClose={entryId=>void changeModel('close_model',{entry_id:entryId})}/>{processReference&&<span className="process-reference" title={processReference.instruction}>引用：{processReference.instruction.slice(0,36)}<button type="button" aria-label="移除指令引用" onClick={()=>setProcessReference(undefined)}>×</button></span>}<ThreadSettingsMenu>{historyActions}<ManagedResourcesPanel transport={transport} enabled={nativeChat&&!viewingLegacy&&Boolean(inputCatalog)&&inputCatalog?.resource_management?.enabled!==false}/></ThreadSettingsMenu></>}
+      composerControls={(historyActions)=><><ThreadModelDirectory models={projection.catalog?.models||[]} currentModelId={snapshot?.modelContext?.modelId||''} target={modelTarget} onTargetChange={setModelTarget} disabled={!modelWorkspace||viewingLegacy||busy||active||!!currentAttempt||!!missionPending||projection.connection!=='live'} pending={!!pending} workspace={modelWorkspace} allowEmpty={snapshot?.sessionType==='enterprise-research'||snapshot?.sessionType==='general-chat'} onSwitch={modelId=>void changeModel('open_model',{model_id:modelId})} onActivate={entryId=>void changeModel('activate_model',{entry_id:entryId})} onClose={entryId=>void changeModel('close_model',{entry_id:entryId})}/>{processReference&&<span className="process-reference" title={processReference.instruction}>引用：{processReference.instruction.slice(0,36)}<button type="button" aria-label="移除指令引用" onClick={()=>setProcessReference(undefined)}>×</button></span>}<ThreadSettingsMenu>{historyActions}
+          {activeTakeoverSource&&<button type="button" className="thread-settings-item" onClick={()=>void copyTakeover()}>复制接管引用</button>}
+          {handoffAvailable&&<button type="button" className="thread-settings-item" onClick={()=>void copyHandoff()}>复制续作引用</button>}
+          <ManagedResourcesPanel transport={transport} enabled={nativeChat&&!viewingLegacy&&Boolean(inputCatalog)&&inputCatalog?.resource_management?.enabled!==false}/></ThreadSettingsMenu></>}
       onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined}
       inputCatalog={inputCatalog} inputCatalogLoading={catalogLoading} onRefreshInputCatalog={()=>setCatalogReload(value=>value+1)} inputControlsDisabled={readOnlyViewer||viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} onInputDraftObserved={setObservedInputDraft} externalDraftPatch={externalDraftPatch} onManageContext={()=>selectResourceView('instruction-context')}
       welcomeGateway={sharedNavigation?sharedNavigation.gateway:welcomeGateway}
@@ -1704,19 +1704,25 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
           {debugActivity.completed ? <MarkdownContent>{debugActivity.text}</MarkdownContent> : <p>{debugActivity.text}</p>}
         </div>
       </section>}
+      composerActions={contextPanel && <button type="button" className="thread-context-indicator"
+        aria-label="查看会话上下文" title={`上下文 · ${contextIndicator(latestContext)}`}
+        data-level={percent === undefined || percent < 70 ? 'normal' : percent < 90 ? 'high' : 'critical'}
+        onClick={() => openContext()}>
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+          <circle cx="10" cy="10" r="8" opacity=".25" />
+          <circle cx="10" cy="10" r="8" pathLength="100" strokeDasharray={`${Math.min(100, percent ?? 0)} 100`} transform="rotate(-90 10 10)" />
+        </svg>
+        {percent !== undefined && <span>{percent}%</span>}
+      </button>}
       composerStatus={<>
         {readOnlyViewer&&<p className="thread-composer-notice" role="status">当前工作空间为只读权限（viewer），可浏览历史会话与制品，但不可发送新指令或上传资料。</p>}
         {viewingLegacy&&<p className="thread-composer-notice" role="status">正在查看历史保存记录。</p>}
         {locatingInstruction&&<p className="thread-composer-notice" role="status">正在定位原指令…</p>}
         {notice&&<p className="thread-composer-notice" role="status">{notice === '停止请求已接收，正在等待实际执行停止。' && selectedWork?.status === 'cancelled' ? '任务已停止。' : notice}</p>}
         <div className="thread-task-strip" aria-label="当前任务">
-          {contextPanel&&<button type="button" className="thread-control-button thread-context-indicator" aria-label="查看会话上下文"
-            title="查看最近一次主链请求的上下文" onClick={()=>openContext()}><Layers size={14} aria-hidden="true"/><span>上下文 · {contextIndicator(latestContext)}</span></button>}
           {goal&&<GoalControls placement="summary" goal={goal} plan={selectedWork?.goalPlan} planning={selectedWork?.goalPlanPending} objective={goal.objective} disabled={goalControlsDisabled} executing={!!currentAttempt} onControl={handleGoalControl}/>}
           {missionRef&&<span role="status">Mission · {missionProgress.label}</span>}
           {(goal||missionRef)&&<button type="button" className="thread-control-button" onClick={()=>selectResourceView('task-plan')}>{goal?'查看目标进度':'查看任务计划'}</button>}
-          {activeTakeoverSource&&<button type="button" className="thread-control-button" onClick={()=>void copyTakeover()}>复制接管引用</button>}
-          {handoffAvailable&&<button type="button" className="thread-control-button" onClick={()=>void copyHandoff()}>复制续作引用</button>}
         {(pending?.kind==='reserve_instruction_takeover'||pending?.kind==='takeover_instruction'||pending?.kind==='continue_instruction_takeover')&&
           <button type="button" className="thread-control-button" disabled={busy||projection.connection!=='live'}
             onClick={()=>void send('').catch(()=>{})}>重试接管请求</button>}
@@ -1727,7 +1733,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
           aria-describedby={!selectedWork.startAvailable ? 'work-start-reason' : undefined} onClick={() => void start()}>{pending?.kind === 'start_work' ? '重试执行请求' : '开始任务'}</button>}
         </div>
         {missionPending&&<p role="status">Mission 请求尚待确认，原始意图和请求身份已保留。<button type="button" disabled={busy||attachmentsLoading||projection.connection!=='live'} onClick={()=>void submitMission(missionPending.text).catch(()=>{})}>重试 Mission 请求</button></p>}
-        {queueAvailable?<InstructionStatus active={active} interruptOnSend={interruptOnSend} onInterruptChange={selectedWork?.goalMode?undefined:setInterruptOnSend} stopping={!!selectedWork?.cancelRequested} waiting={currentAttempt?.phase==='waiting'} queue={selectedWork?.instructionQueue||[]} disabled={busy||!!pending||projection.connection!=='live'} canStop={canStop} onStop={()=>void cancel()} onWithdraw={instructionId=>{if(snapshot&&selectedWork)void dispatch({schema:'capstone-command/2',thread_id:currentId,run_id:snapshot.runId,command_id:`cmd_${commandKey()}`,idempotency_key:`idem_${commandKey()}`,kind:'withdraw_instruction',target:{kind:'work',id:selectedWork.workId,expected_revision:selectedWork.revision},payload:{instruction_id:instructionId}}).catch(()=>{})}}/>:null}
+        {queueAvailable?<InstructionStatus active={active} stopping={!!selectedWork?.cancelRequested} waiting={currentAttempt?.phase==='waiting'} queue={selectedWork?.instructionQueue||[]} disabled={busy||!!pending||projection.connection!=='live'} onWithdraw={instructionId=>{if(snapshot&&selectedWork)void dispatch({schema:'capstone-command/2',thread_id:currentId,run_id:snapshot.runId,command_id:`cmd_${commandKey()}`,idempotency_key:`idem_${commandKey()}`,kind:'withdraw_instruction',target:{kind:'work',id:selectedWork.workId,expected_revision:selectedWork.revision},payload:{instruction_id:instructionId}}).catch(()=>{})}}/>:null}
       </>}
       isRunning={active} canCancel={canStop}
       cancelLabel={pending?.kind === 'cancel_work' ? '重试停止请求' : selectedWork?.cancelRequested ? '停止请求中' : '停止任务'}
@@ -1740,7 +1746,6 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       alignmentCheckpointRespond={nativeChat&&!viewingLegacy&&!readOnlyViewer?respondToAlignmentCheckpoint:undefined}
       alignmentReplyDismissed={dismissedCheckpointId!==undefined&&dismissedCheckpointId===activeAlignmentCheckpoint?.checkpoint_id}
       onDismissAlignmentReply={()=>{if(activeAlignmentCheckpoint)setDismissedCheckpointId(activeAlignmentCheckpoint.checkpoint_id)}}
-      isAlignedRunning={isAlignedRunning}
       hasOlderHistory={store.readsConversationOnDemand && !historyComplete}
       historyLoading={projection.historyLoading}
       onLoadOlder={store.readsConversationOnDemand ? () => store.loadOlderConversation() : undefined}
