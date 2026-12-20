@@ -323,6 +323,15 @@ def test_gateway_knowledge_dossier_http_routes(tmp_path: Path) -> None:
     assert res_del.json() == {'deleted': recipe_id}
 
 
+def test_empty_measurement_with_summary_is_not_a_verified_recipe():
+    extracted = extract_dossier_observations(
+        {'status': 'partial', 'data': {'data_status': 'empty_unverified', 'point_count': 0,
+                                      'summary': {'jobs': 1}, 'source_refs': ['receipt']}},
+        {'tool': 'series', 'observed_at': '2026-12-20T00:00:00Z'},
+        call_trace={'tool_name': 'series', 'arguments': {'metric_id': 'm', 'data_source_id': 'unverified'}})
+    assert extracted['recipes'] == []
+
+
 def test_discovery_list_tools_are_not_saved_as_recipes() -> None:
     extracted = extract_dossier_observations(
         {'status': 'ok', 'data': {'objects': [{'object_ref': {'object_type': 'pwrgrid', 'object_id': '1'}}]}},

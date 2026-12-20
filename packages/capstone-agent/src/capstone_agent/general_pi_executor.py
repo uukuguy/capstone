@@ -738,7 +738,7 @@ class GeneralPiProcess:
                         answer = delivered['summary']
                         require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                         if work_port:
-                            work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
+                            answer = work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
                         self.usage['native_tools'] = self.tools
                         completed_answer = answer
                         return answer
@@ -783,7 +783,7 @@ class GeneralPiProcess:
                         raise ValueError('General Pi answer is invalid')
                     require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                     if work_port:
-                        work_port.finish(answer, record=assessment)
+                        answer = work_port.finish(answer, record=assessment)
                         for update in work_port.updates.drain():
                             on_event(update)
                     completed_answer = answer

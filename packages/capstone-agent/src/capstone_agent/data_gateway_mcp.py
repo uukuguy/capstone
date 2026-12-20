@@ -203,6 +203,31 @@ def declared_object_tables(content):
     return {name.strip().casefold() for name in names if 0 < len(name.strip()) <= 256}
 
 
+def measurement_review(source):
+    """Read typed coverage and cadence only from a verified gateway response."""
+    data = source.get('data')
+    if not isinstance(data, dict) or source.get('status') not in ('ok', 'partial'):
+        return None
+    gaps = source.get('gaps')
+    if (data.get('data_status') == 'empty_unverified'
+            or isinstance(gaps, list) and any(isinstance(g, dict) and g.get('reason') == 'empty_measurement_result'
+                                              for g in gaps)):
+        return {'empty': True}
+    semantics = data.get('temporal_semantics')
+    if isinstance(semantics, dict) and semantics.get('kind') == 'raw_samples':
+        minutes = semantics.get('sample_minutes')
+        if type(minutes) is int and 0 < minutes <= 525600:
+            return {'minutes': [minutes]}
+    inputs, results = data.get('inputs'), data.get('results')
+    if (isinstance(inputs, list) and isinstance(results, list)
+            and any(isinstance(r, dict) and 'aligned_valid_count' in r for r in results)):
+        periods = {row['sample_minutes'] for row in inputs if isinstance(row, dict) and row.get('job_id')
+                   and type(row.get('sample_minutes')) is int and 0 < row['sample_minutes'] <= 525600}
+        if periods:
+            return {'minutes': sorted(periods), 'analysis': True}
+    return None
+
+
 def measurement_source_error(arguments, tables):
     value = arguments.get('data_source_id')
     if ('metric_id' in arguments and isinstance(value, str) and value.strip().casefold() in tables):

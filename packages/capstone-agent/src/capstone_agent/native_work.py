@@ -21,6 +21,8 @@ from capability_agent.runtime.work_runtime import Access, Work, delivery_limits,
 from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
 from .data_gateway_relay import work_query_label
+from .data_gateway_mcp import measurement_review
+from .application_capacity import limits
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates, clean_label
@@ -810,7 +812,6 @@ def _same_session_work(storage, request, config, source_revision):
                 "completed_at": completed_at,
                 "age_seconds": age_seconds,
                 "limits": list(result.get("limits") or ()),
-                "answer_excerpt": _sample(result.get("text", ""), 1200),
             })
             attempt_obs = []
             nodes = state.get("nodes") or {}
@@ -915,6 +916,7 @@ class NativeWork:
         self.early_errors = {}
         self.selections = {}
         self.supplements: dict[str, str] = {}
+        self.measurement_checks = {}
         self.input = config["input"]["text"]
         self.sequence = 0
         self.claim = None
@@ -1008,6 +1010,7 @@ class NativeWork:
         self.work.instruct(identity, merged, scope={"instruction": identity},
                            expected=self.work.snapshot()["revision"])
         self.supplements[identity] = content
+        self.measurement_checks.clear()
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
@@ -1076,7 +1079,9 @@ class NativeWork:
                 "instruction", "results", "capability", "repair", "correction", "reuse"
             } else "results"
             self.claim = claim["request"]
-            return {"action": "model", **claim, **({"session_work": self.session_work} if self.session_work else {})}
+            review = self._measurement_review()
+            return {"action": "model", **claim, **({"session_work": self.session_work} if self.session_work else {}),
+                    **({"measurement_review": review} if review else {})}
         if route["action"] == "wait" and self.claim:
             raise RuntimeError("Check the original model request before resuming")
         if route["action"] == "limited":
@@ -1637,6 +1642,10 @@ class NativeWork:
                 outline["result_excerpt"] = summary[:240]
         admitted = self.work.observe(call_id, status=status, summary=summary, ref=call_id, fields=fields,
                                      outline=outline, member=member, region=region)
+        if admitted and name in self.gateway_names and source:
+            check = measurement_review(source)
+            if check:
+                self.measurement_checks[call_id] = check
         reused_call = bool((outline and outline.get("reused_from")) or result.get("details", {}).get("reused_from"))
         if admitted and name in self.gateway_names and outline and not reused_call and status == "ok":
             self.updates.received.add(call_id)
@@ -1736,6 +1745,37 @@ class NativeWork:
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
         return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
 
+    def _measurement_review(self):
+        if not self.measurement_checks:
+            return None
+        checks = self.measurement_checks.values()
+        analyses = [c for c in checks if c.get("analysis")]
+        intervals = sorted({n for c in (analyses or checks) for n in c.get("minutes", ())})
+        # Explicit numeric cadence avoids a redundant review. Other forms are
+        # left to the model. Never change arguments or infer a tool from text.
+        instruction = next(reversed(self.supplements.values()), self.input)
+        unconfirmed = [n for n in intervals if n > 1 and not re.search(
+            rf"(?<![\d.]){n}\s*(?:分钟|mins?\b|minutes?\b)", instruction, re.IGNORECASE)]
+        return {"empty": any(c.get("empty") for c in checks), "intervals": unconfirmed[:6],
+                "has_minute_samples": bool(analyses) and all(c["minutes"] == [1] for c in analyses)
+                                      or not analyses and 1 in intervals}
+
+    def _delivery_notice(self, nodes, open_items):
+        review = self._measurement_review()
+        if not review:
+            return ""
+        if any(self.measurement_checks.get((nodes[k].get("receipt") or {}).get("ref"), {}).get("empty")
+               for k in open_items):
+            return ("部分取数在所用参数下返回零点，覆盖范围未核实，不能据此判定源端无数据。"
+                    if self._zh else "Some queries returned no samples for the supplied parameters. "
+                    "Coverage is unverified. This does not establish that the source has no data.")
+        if review["intervals"] and not review["has_minute_samples"]:
+            periods = ", ".join(map(str, review["intervals"]))
+            return (f"采样间隔为 {periods} 分钟。样本极值只适用于这些采样时刻，采样间的峰值可能被漏掉。"
+                    if self._zh else f"Sample intervals in minutes include {periods}. "
+                    "Sample extrema can miss peaks between observations.")
+        return ""
+
     def finish(self, answer, *, alignment=False, record=None):
         """Save normalized delivery with explicit findings from this same decision, if any."""
         if self.claim:
@@ -1748,8 +1788,18 @@ class NativeWork:
                 records, explicit = self.terminal["records"], self.terminal["basis"]
             elif record is not None:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
+            def build_answer(nodes):
+                nonlocal answer
+                delivery = self._delivery(nodes, answer, alignment, explicit)
+                notice = "" if alignment else self._delivery_notice(nodes, delivery["limits"])
+                if notice:
+                    rendered = notice + "\n\n" + answer
+                    if len(rendered.encode()) <= limits.answer_bytes:
+                        answer = delivery["text"] = rendered
+                return delivery
+
             self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
-                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
+                             build_answer=build_answer)
             if self.session_work and not self.updates.received and self._step_counter == 0 and not alignment:
                 self.updates.reused_session(self.through, as_step=True)
             self.claim = None
@@ -1758,6 +1808,7 @@ class NativeWork:
             self.work.deliver(self._delivery(self.work.journal.load()["nodes"], answer, alignment))
         else:
             raise RuntimeError("No decision claim for final answer")
+        return answer
 
 
 def eligible(config):

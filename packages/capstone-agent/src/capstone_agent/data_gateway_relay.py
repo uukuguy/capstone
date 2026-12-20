@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from .application_capacity import limits, require_capacity, CapacityExceeded
 from .data_gateway_mcp import GatewayError, TASK_STOP_ERRORS, encode, fingerprint
-from .data_gateway_mcp import declared_object_tables, measurement_source_error
+from .data_gateway_mcp import declared_object_tables, measurement_review, measurement_source_error
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
@@ -690,7 +690,7 @@ class DataGatewayAccess:
             outcome = 'error'
         elif status == 'conflict':
             outcome = 'conflict'
-        elif status == 'partial':
+        elif status == 'partial' or (measurement_review(source) or {}).get('empty'):
             outcome = 'partial'
         elif (source.get('gaps') or status == 'unavailable'
               or isinstance(data, dict) and data.get('query_executed') is False

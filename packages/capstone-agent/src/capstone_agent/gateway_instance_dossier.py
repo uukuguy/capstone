@@ -13,6 +13,8 @@ import json
 import sqlite3
 from typing import Any, Mapping, Sequence
 
+from .data_gateway_mcp import measurement_review
+
 DOSSIER_SCHEMA = 'capstone-gateway-dossier/1'
 PROPOSAL_SCHEMA = 'gateway-slice-view-proposal/1'
 INSTANCE_PROFILE_RESOURCE = 'gateway://instance-profile/v1'
@@ -290,7 +292,9 @@ def extract_dossier_observations(
 
     # 1. Extract verified query recipe on successful non-empty data/view queries
     entities, metrics = _extract_entities_and_metrics(data, arguments)
-    if status in ('ok', 'partial') and _has_verified_data_payload(tool_name, data):
+    review = measurement_review(content)
+    if (status in ('ok', 'partial') and not (review and review.get('empty'))
+            and _has_verified_data_payload(tool_name, data)):
         template = _scrub_parameter_template(arguments)
         for meta_key in ('datasource_id', 'datasource', 'method', 'view_id', 'slice_view_id', 'sample_seconds'):
             if meta_key not in template and data.get(meta_key) is not None:

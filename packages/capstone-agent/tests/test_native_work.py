@@ -149,6 +149,91 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
     return requests, events, state
 
 
+@pytest.mark.parametrize("kind", ["empty", "coarse", "english", "empty_ok", "analysis"])
+def test_delivery_review_uses_current_receipt_and_retries_once(tmp_path, kind):
+    cfg = config()
+    cfg["input"]["text"] = "请核对这一天的最大值。"
+    data = {"temporal_semantics": {"kind": "raw_samples", "sample_minutes": 15},
+            "point_count": 96, "data_coverage": "verified"}
+    source = {"status": "ok", "data": data}
+    if kind == "empty":
+        source = {"status": "partial", "data": {"state": "succeeded", "data_status": "empty_unverified",
+                  "point_count": 0, "data_coverage": "unknown"}, "gaps": [{"reason": "empty_measurement_result"}]}
+    if kind == "english":
+        source = {"status": "ok", "data": {"unit": "MW"}}
+    if kind == "empty_ok":
+        source = {"status": "ok", "data": {"state": "succeeded", "data_status": "empty_unverified",
+                                            "point_count": 0}}
+    if kind == "analysis":
+        source = {"status": "ok", "data": {"inputs": [{"job_id": "j", "sample_minutes": 15}],
+                  "results": [{"aligned_valid_count": 96, "max": "10"}]}}
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": source}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    draft = "The selected data source does not have any samples in the requested time range." if kind == "english" else "已完成。"
+    answer = "已复核。"
+    responses = [select(READ, {"key": "series"}), {"content": f"<capstone-answer>{draft}</capstone-answer>"},
+                 {"content": f"<capstone-answer>{answer}</capstone-answer>"}]
+    delivered = []
+    requests, _, state = run_sdk(tmp_path, cfg, responses, gateway,
+                                on_checkpoint=lambda text, _: delivered.append(text))
+    assert len(requests) == 3
+    assert state["result"]["text"] == delivered[0] and delivered[0].endswith(answer)
+    expected = "覆盖" if kind.startswith("empty") else "中文" if kind == "english" else "15 分钟"
+    assert expected in work_view(requests[-1])["diagnostic"]
+    if kind.startswith("empty"):
+        assert state["result"]["outcome"] == "limited" and "不能据此" in delivered[0]
+    if kind in {"analysis", "coarse"}:
+        assert "采样时刻" in delivered[0]
+
+
+def test_delivery_review_checks_explicit_work_delivery_without_repeating_the_query(tmp_path):
+    cfg = config()
+    cfg["input"]["text"] = "请说明返回结果。"
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        calls.append(arguments)
+        return {"structuredContent": {"status": "ok", "data": {"unit": "MW"}}}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    draft = select("agent_work", {"deliver": "The received value has a power unit of MW.", "basis": ["t1_0"]}, "draft")
+    run_sdk(tmp_path, cfg, [select(READ, {"key": "series"}), draft, DONE], gateway)
+    assert calls == [{"key": "series"}]
+
+
+def test_delivery_review_preserves_requested_interval(tmp_path):
+    cfg = config()
+    cfg["input"]["text"] = "按15分钟采样，计算最高值。"
+
+    async def upstream(name, arguments, catalog):
+        return {"structuredContent": {"status": "ok", "data": {
+            "temporal_semantics": {"kind": "raw_samples", "sample_minutes": 15}, "point_count": 96}}}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    run_sdk(tmp_path, cfg, [select(READ, {"key": "series"}), DONE], gateway)
+
+
+def test_delivery_review_accepts_finer_recheck_and_does_not_repeat_reads(tmp_path):
+    cfg = config()
+    cfg["input"]["text"] = "求全天峰值"
+    reads = []
+
+    async def upstream(name, arguments, catalog):
+        reads.append(arguments["key"])
+        minutes = 15 if len(reads) == 1 else 1
+        return {"structuredContent": {"status": "ok", "data": {
+            "temporal_semantics": {"kind": "raw_samples", "sample_minutes": minutes},
+            "point_count": 1440 // minutes}}}
+
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    run_sdk(tmp_path, cfg, [select(READ, {"key": "coarse"}), DONE,
+                            select(READ, {"key": "original"}, "again"), DONE], gateway)
+    assert reads == ["coarse", "original"]
+
+
 def test_pinned_sdk_checkpoint_stops_on_one_decision_and_binds_the_exact_question(tmp_path):
     from capstone_agent.alignment_memory import bind_checkpoint
     claim = SimpleNamespace(attempt=SimpleNamespace(attempt_id=REQUEST.parent_attempt_id),
@@ -3556,6 +3641,7 @@ def test_same_session_verified_work_projects_prior_observations_and_enforces_bou
     assert isinstance(projected["prior_turns"][0]["completed_at"], str) and projected["prior_turns"][0]["completed_at"]
     assert isinstance(projected["prior_turns"][0]["age_seconds"], int) and projected["prior_turns"][0]["age_seconds"] >= 0
     assert projected["prior_turns"][0]["limits"] == []
+    assert "answer_excerpt" not in projected["prior_turns"][0]
     assert any(obs["tool"] == READ and obs["node"] == "t1_0" and "64.79" in json.dumps(obs["summary"])
                for obs in projected["observations"])
     assert "catalog_changed_shards" not in json.dumps(projected)
