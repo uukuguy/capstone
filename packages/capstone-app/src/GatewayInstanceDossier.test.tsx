@@ -35,6 +35,12 @@ function mockTransport() {
       catalog_revision: 'rev_20261219_01',
       summary: { objects: 18, metrics: 42, object_types: 4, edges: 21, recipes: 1, quirks: 1, cards: 1 },
       atlas: {
+        directory_available: true,
+        workspace_only_count: 1,
+        workspace_only_types: [{
+          object_type: 'extra', label: '历史发现', source_table: '', description: '',
+          objects_count: 0, metrics_count: 0, recipes_count: 0, relations: [],
+        }],
         total_object_types: 2,
         explored_object_types: 1,
         total_type_relations: 2,
@@ -116,6 +122,20 @@ function mockTransport() {
 }
 
 describe('GatewayInstanceDossier', () => {
+  it('does not label workspace records as current when the directory cannot be read', async () => {
+    const transport = mockTransport()
+    const data = await transport.gatewayKnowledgeDossier('conn_dky3', 'inst_dky3')
+    transport.gatewayKnowledgeDossier = vi.fn(async () => ({
+      ...data, atlas: {
+        ...data.atlas!, directory_available: false, object_types: [], total_object_types: 0,
+      },
+    }))
+    render(<GatewayInstanceDossier transport={transport} entry={sampleEntry} onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('tab', { name: '国调 Atlas 总览 (—)' }))
+    expect(await screen.findByText('暂不可用，仅显示本空间记录的 1 个对象域')).toBeTruthy()
+    expect(screen.getByText('历史发现')).toBeTruthy()
+  })
+
   it('renders all 4 tabs and supports pinning recipes and exporting slice-view proposals', async () => {
     const transport = mockTransport()
     const onClose = vi.fn()
@@ -155,6 +175,11 @@ describe('GatewayInstanceDossier', () => {
     // Switch to Gateway Atlas Overview tab
     fireEvent.click(screen.getByRole('tab', { name: /国调 Atlas 总览/ }))
     expect(screen.getByText('国调历史库')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '国调 Atlas 总览 (2)' })).toBeTruthy()
+    expect(screen.queryByText('历史发现')).toBeNull()
+    fireEvent.click(screen.getByLabelText('查看本空间额外发现 (1)'))
+    expect(screen.getByText('历史发现')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('查看本空间额外发现 (1)'))
     expect(screen.getByText('data-gateway 0.9.0')).toBeTruthy()
     expect(screen.getByText('基表：SG_CON_SUBSTATION_B')).toBeTruthy()
     expect(screen.getByText(/PG_ID dispatch_grid_jurisdiction → 电网/)).toBeTruthy()

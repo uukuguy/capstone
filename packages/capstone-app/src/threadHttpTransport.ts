@@ -99,6 +99,9 @@ export type GatewayAtlasDomain = {
 }
 
 export type GatewayAtlasOverview = {
+  directory_available?: boolean
+  workspace_only_count?: number
+  workspace_only_types?: GatewayAtlasDomain[]
   total_object_types: number
   explored_object_types: number
   total_type_relations: number

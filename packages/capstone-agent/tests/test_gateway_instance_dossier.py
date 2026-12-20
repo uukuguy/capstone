@@ -222,6 +222,45 @@ def test_thread_descriptor_projects_gateway_summary() -> None:
     assert gateway_summary(None) is None
 
 
+def test_dossier_separates_current_directory_from_workspace_discoveries():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from capstone_agent.grid_source_http import register_grid_source_routes
+
+    profile = dict(schema='gateway-instance-profile/1', source_instance='live', catalog_revision='r2')
+    directory = dict(schema='gateway-directory-facts/1', source_instance='live', catalog_revision='r2',
+                     object_types=[dict(object_type='01', label='电网'), dict(object_type='02', label='电厂')])
+    nodes = [
+        dict(id='one', kind='object_type', identity=['live', '01'], label='旧名称'),
+        dict(id='extra', kind='object_type', identity=['live', '03'], label='额外发现'),
+        dict(id='obj', kind='object', identity=['live', '01', 'a'], label='甲'),
+        dict(id='offline', kind='object_type', identity=['offline', '04'], label='离线'),
+    ]
+
+    def read(facts, rows):
+        app = FastAPI()
+        executor = SimpleNamespace(session_grid_source=lambda b, op, args:
+                                   profile if op == 'instance_profile' else facts)
+        register_grid_source_routes(
+            app, executor_provider=lambda: executor,
+            authorize=lambda request: setattr(request.state, 'workspace_name', 'ws'),
+            gateway_map_store=SimpleNamespace(all_items=lambda *a, **kw: (rows, [])))
+        return TestClient(app).get('/api/v1/gateway-knowledge/dossier?connection_id=c&instance_id=i').json()['atlas']
+
+    atlas = read(directory, nodes)
+    assert atlas['total_object_types'] == 2
+    assert atlas['explored_object_types'] == 1
+    assert {d['object_type']: d['label'] for d in atlas['object_types']} == {'01': '电网', '02': '电厂'}
+    assert atlas['workspace_only_count'] == 1
+    assert [d['object_type'] for d in atlas['workspace_only_types']] == ['03']
+    assert read(directory, nodes[-1:])['total_object_types'] == 2
+    for bad in ({}, {**directory, 'source_instance': 'offline'}, {**directory, 'catalog_revision': 'r1'}):
+        fallback = read(bad, nodes)
+        assert fallback['directory_available'] is False
+        assert fallback['total_object_types'] == 0
+        assert fallback['workspace_only_count'] == 2
+
+
 def test_gateway_knowledge_dossier_http_routes(tmp_path: Path) -> None:
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

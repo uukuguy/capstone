@@ -7,7 +7,7 @@ import httpx
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from .gateway_discovery_map import bootstrap_directory_observation
+from .gateway_discovery_map import bootstrap_directory_observation, directory_facts
 from .grid_source_topology import GridSourceError, REQUEST_BYTES, PAGE_BYTES, checked_topology_request
 from .pi_delegation import PiHTTPFailure
 from .grid_electrical_view import ElectricalViewError, checked_electrical_request
@@ -27,6 +27,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
     bootstrap_lock = threading.Lock()
     bootstrap_checked: dict[tuple[str, str, str], float] = {}
     profile_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
+    directory_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
     def session_binding(request):
         thread_id = request.path_params.get('thread_id') if request is not None else None
         if thread_id is None:
@@ -331,12 +332,34 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             raise HTTPException(404, 'alignment_card_not_found')
         return {'deleted': card_id}
 
+    def _read_directory(binding, source, revision):
+        key = (binding['connection_id'], binding['instance_id'], source or '', revision or '')
+        now = time.monotonic()
+        with bootstrap_lock:
+            cached = directory_cache.get(key)
+        if cached and now < cached[0]:
+            return cached[1]
+        try:
+            facts = executor_provider().session_grid_source(binding, 'directory_facts', None)
+        except Exception:
+            return {}
+        if (not isinstance(facts, dict) or (source and facts.get('source_instance') != source)
+                or (revision and facts.get('catalog_revision') and facts['catalog_revision'] != revision)
+                or not bootstrap_directory_observation(facts)):
+            return {}
+        with bootstrap_lock:
+            if len(directory_cache) >= _BOOTSTRAP_CACHE_LIMIT:
+                directory_cache.clear()
+            directory_cache[key] = (now + _PROFILE_POPULATED_TTL, facts)
+        return facts
+
     def _ensure_atlas_bootstrap(
         ws: str,
         binding: dict[str, str],
         nodes: list[dict],
         *,
         active_source_instance: str | None = None,
+        directory: dict | None = None,
     ) -> bool:
         if gateway_map_store is None or not binding.get('connection_id') or not binding.get('instance_id'):
             return False
@@ -359,14 +382,12 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             return False
         populated = False
         try:
-            executor = executor_provider()
-            if hasattr(executor, 'session_grid_source'):
-                facts = executor.session_grid_source(binding, 'directory_facts', None)
-                obs = bootstrap_directory_observation(facts)
-                if obs is not None:
-                    content, receipt = obs
-                    gateway_map_store.observe(ws, binding, content, receipt)
-                    populated = True
+            facts = directory if directory is not None else _read_directory(binding, active_source_instance, None)
+            obs = bootstrap_directory_observation(facts)
+            if obs is not None:
+                content, receipt = obs
+                gateway_map_store.observe(ws, binding, content, receipt)
+                populated = True
         except Exception:
             populated = False
         ttl = _BOOTSTRAP_POPULATED_TTL if populated else _BOOTSTRAP_EMPTY_TTL
@@ -414,8 +435,6 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             if isinstance(n, dict) and isinstance(n.get('identity'), list)
             and n['identity'] and str(n['identity'][0]) == active_source_instance
         ]
-        if not scoped_nodes:
-            return nodes, edges
         kept_ids = {n['id'] for n in scoped_nodes if n.get('id')}
         scoped_edges = [
             e for e in edges
@@ -429,6 +448,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         *,
         bootstrap: bool = True,
         active_source_instance: str | None = None,
+        directory: dict | None = None,
     ) -> tuple[list[dict], list[dict]]:
         if gateway_map_store is None:
             return [], []
@@ -438,7 +458,8 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         else:
             page = gateway_map_store.page(ws, binding, 0, 100)
             nodes, edges = page.get('nodes', []), page.get('edges', [])
-        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes, active_source_instance=active_source_instance):
+        if bootstrap and _ensure_atlas_bootstrap(ws, binding, nodes, active_source_instance=active_source_instance,
+                                                 directory=directory):
             if callable(all_items):
                 nodes, edges = all_items(ws, binding, limit=2500)
             else:
@@ -525,7 +546,25 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             'total_object_types': len(domains),
             'explored_object_types': explored,
             'total_type_relations': total_type_relations,
-            'object_types': domains[:150],
+            'object_types': domains[:200],
+        }
+
+    def _directory_overview(facts, nodes, edges, recipes):
+        # Only the current resource defines membership, labels and type relations.
+        observation = bootstrap_directory_observation(facts)
+        graph = directory_facts(observation[0]) if observation else None
+        types = [n for n in (graph or {}).get('nodes', []) if n['kind'] == 'object_type']
+        codes = {n['identity'][1] for n in types}
+        evidence = [n for n in nodes if n.get('kind') in ('object', 'metric')]
+        current = _build_atlas_overview(types + evidence, (graph or {}).get('edges', []), recipes)
+        additional = [n for n in nodes if n.get('kind') == 'object_type'
+                      and isinstance(n.get('identity'), list) and len(n['identity']) >= 2
+                      and n['identity'][1] not in codes]
+        extras = _build_atlas_overview(additional + evidence, edges, recipes)
+        return {
+            **current, 'directory_available': bool(types),
+            'workspace_only_count': extras['total_object_types'],
+            'workspace_only_types': extras['object_types'],
         }
 
     def _map_summary_counts(ws: str, binding: dict[str, str], *, nodes_edges: tuple[list[dict], list[dict]] | None = None) -> dict[str, int]:
@@ -593,7 +632,9 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         def _read_dossier():
             instance_profile = _read_instance_profile(binding)
             active_src = instance_profile.get('source_instance') if isinstance(instance_profile, dict) else None
-            nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src)
+            directory = _read_directory(binding, active_src, (instance_profile or {}).get('catalog_revision'))
+            active_src = active_src or directory.get('source_instance')
+            nodes, edges = _read_all_map_items(ws, binding, active_source_instance=active_src, directory=directory)
             map_counts = _map_summary_counts(ws, binding, nodes_edges=(nodes, edges))
             effective_rev = catalog_revision or (instance_profile.get('catalog_revision') if isinstance(instance_profile, dict) else None)
             items = (
@@ -603,7 +644,7 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
                 if gateway_dossier_store is not None else {'recipes': [], 'quirks': []}
             )
             cards = alignment_card_store.list(ws, binding) if alignment_card_store is not None else []
-            atlas = _build_atlas_overview(nodes, edges, items['recipes'])
+            atlas = _directory_overview(directory, nodes, edges, items['recipes'])
             return {
                 'schema': 'capstone-gateway-dossier/1',
                 'connection_id': binding['connection_id'],

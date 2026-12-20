@@ -53,6 +53,7 @@ export default function GatewayInstanceDossier({
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [atlasFilter, setAtlasFilter] = useState('')
   const [atlasExploredOnly, setAtlasExploredOnly] = useState(false)
+  const [showWorkspaceTypes, setShowWorkspaceTypes] = useState(false)
   const [dossier, setDossier] = useState<GatewayInstanceDossierResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -184,6 +185,7 @@ export default function GatewayInstanceDossier({
   }
 
   const summary = dossier?.summary
+  const directoryAvailable = dossier?.atlas?.directory_available === true
   const recipes = dossier?.recipes ?? []
   const quirks = dossier?.quirks ?? []
   const cards = dossier?.cards ?? []
@@ -276,7 +278,7 @@ export default function GatewayInstanceDossier({
             口径与特征 ({cards.length + quirks.length})
           </button>
           <button type="button" role="tab" aria-selected={tab === 'profile'} className={`gid-tab${tab === 'profile' ? ' is-active' : ''}`} onClick={() => setTab('profile')}>
-            国调 Atlas 总览 ({dossier?.atlas?.total_object_types ?? summary?.object_types ?? 0})
+            国调 Atlas 总览 ({directoryAvailable ? dossier?.atlas?.total_object_types : '—'})
           </button>
         </div>
 
@@ -483,7 +485,10 @@ export default function GatewayInstanceDossier({
           const atlas = dossier?.atlas
           const profile = dossier?.instance_profile ?? null
           const q = atlasFilter.trim().toLowerCase()
-          const filteredDomains = (atlas?.object_types ?? []).filter(d => {
+          const workspaceCount = atlas?.workspace_only_count ?? atlas?.total_object_types ?? 0
+          const workspaceView = !directoryAvailable || (showWorkspaceTypes && workspaceCount > 0)
+          const domains = workspaceView ? atlas?.workspace_only_types ?? atlas?.object_types : atlas?.object_types
+          const filteredDomains = (domains ?? []).filter(d => {
             if (atlasExploredOnly && d.objects_count === 0 && d.metrics_count === 0 && d.recipes_count === 0) return false
             if (!q) return true
             return `${d.label} ${d.object_type} ${d.source_table} ${d.description}`.toLowerCase().includes(q)
@@ -507,7 +512,7 @@ export default function GatewayInstanceDossier({
                 <div className="gid-item-top">
                   <strong>网关实例与国调 Atlas 底座</strong>
                   <span className="gid-pill is-verified">
-                    {profile?.active_source ? `单源 · ${profile.active_source}` : 'data-gateway 权威目录'}
+                    {profile?.active_source ? `单源 · ${profile.active_source}` : directoryAvailable ? '网关目录' : '本空间记录'}
                   </span>
                 </div>
                 <dl className="gid-kv-list">
@@ -515,7 +520,9 @@ export default function GatewayInstanceDossier({
                   <div><dt>数据源</dt><dd>{profile?.data_source_summary || entry.identity?.data_source_label || '未声明'}</dd></div>
                   <div><dt>MCP 服务</dt><dd>{[entry.identity?.server_name, entry.identity?.server_version].filter(Boolean).join(' ') || '未声明'}</dd></div>
                   <div><dt>契约版本指纹</dt><dd>{profile?.catalog_revision || catalogRevision || '尚未同步'}</dd></div>
-                  <div><dt>Atlas 对象域覆盖</dt><dd>已探索 {atlas?.explored_object_types ?? 0} / {atlas?.total_object_types ?? 0} 域 · {atlas?.total_type_relations ?? 0} 条表级关系</dd></div>
+                  <div><dt>网关当前目录</dt><dd>{directoryAvailable
+                    ? `${atlas?.total_object_types} 个对象域 · ${atlas?.total_type_relations} 条表级关系 · 本空间已探索 ${atlas?.explored_object_types} 个域`
+                    : `暂不可用，仅显示本空间记录的 ${workspaceCount} 个对象域`}</dd></div>
                   {coverageText && <div><dt>数据时间覆盖</dt><dd>{coverageText}{sampleText ? `（${sampleText}）` : ''}</dd></div>}
                   {vvs?.total_views !== undefined && (
                     <div>
@@ -552,15 +559,23 @@ export default function GatewayInstanceDossier({
                   value={atlasFilter}
                   onChange={e => setAtlasFilter(e.target.value)}
                 />
+                {directoryAvailable && workspaceCount > 0 && (
+                  <label className="gid-atlas-toggle">
+                    <input type="checkbox" checked={workspaceView} onChange={e => setShowWorkspaceTypes(e.target.checked)} />
+                    <span>查看本空间额外发现 ({workspaceCount})</span>
+                  </label>
+                )}
                 <label className="gid-atlas-toggle">
                   <input type="checkbox" checked={atlasExploredOnly} onChange={e => setAtlasExploredOnly(e.target.checked)} />
                   <span>仅看本空间已探索域</span>
                 </label>
               </div>
 
+              {workspaceView && directoryAvailable && <p className="gid-empty-inline">以下对象域来自本空间的历史记录，未列入网关当前目录。</p>}
+              {domains && domains.length < workspaceCount && workspaceView && <p className="gid-empty-inline">当前列出前 {domains.length} 项，筛选仅适用于这些记录。</p>}
               {filteredDomains.length === 0 ? (
                 <p className="gid-empty-inline">
-                  {atlas?.total_object_types ? '当前筛选条件下无匹配的对象域。' : '尚未从网关同步到国调 Atlas 对象域目录（gateway://directory-facts/v1）。'}
+                  {domains?.length ? '当前筛选条件下无匹配的对象域。' : '暂无对象域记录。'}
                 </p>
               ) : (
                 <div className="gid-domain-grid">
@@ -579,7 +594,7 @@ export default function GatewayInstanceDossier({
                               ? `${domain.objects_count}对象 · ${domain.metrics_count}指标${domain.recipes_count ? ` · ${domain.recipes_count}配方` : ''}`
                               : profDomain?.approx_count !== undefined
                                 ? formatApproxCount(profDomain.approx_count)
-                                : 'Atlas 底座'}
+                                : workspaceView ? '本空间记录' : '网关目录'}
                           </span>
                         </div>
                         {(domain.source_table || profDomain?.approx_count !== undefined) && (

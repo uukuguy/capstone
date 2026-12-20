@@ -91,8 +91,20 @@ def test_card_candidate_validation():
 def test_prior_request_validation():
     good = {'schema': 'capstone-alignment-prior-request/1', 'workspace': 'ws', 'binding': BINDING, 'query': '问题'}
     assert checked_prior_request(good)['query'] == '问题'
+    scoped = {**good, 'catalog_revision': 'rev_a', 'source_instance': 'national-a'}
+    assert checked_prior_request(scoped)['source_instance'] == 'national-a'
+    for invalid in ({'source_instance': 42}, {'source_instance': 'x' * 129}, {'extra': 'x'}):
+        with pytest.raises(ValueError):
+            checked_prior_request({**scoped, **invalid})
     with pytest.raises(ValueError):
         checked_prior_request({**good, 'schema': 'x'})
+
+
+def test_no_active_source_match_cannot_recall_other_nodes():
+    old = {'id': '1', 'kind': 'object_type', 'identity': ['old', '01'], 'label': '电网'}
+    prior = recall_prior([old], [], [], '电网', source_instance='new')
+    assert prior['snapshot']['nodes'] == []
+    assert prior['prior_hits']['counts']['atlas'] == 0
 
 
 def test_card_store_save_list_delete_touch_evict_and_isolate(tmp_path):

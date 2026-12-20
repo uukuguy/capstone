@@ -223,7 +223,7 @@ def checked_card_candidate(value) -> dict:
 
 
 def checked_prior_request(value) -> dict:
-    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision'})
+    value = _exact(value, {'schema', 'workspace', 'binding', 'query'}, {'catalog_revision', 'source_instance'})
     if value['schema'] != PRIOR_REQUEST_SCHEMA:
         raise ValueError('prior request schema is invalid')
     binding = _exact(value['binding'], {'connection_id', 'instance_id'})
@@ -234,10 +234,8 @@ def checked_prior_request(value) -> dict:
         rev = str(value['catalog_revision']).strip()
         if rev:
             result['catalog_revision'] = _text(rev, 'catalog_revision', 128)
-    if value.get('source_instance') is not None:
-        src = str(value['source_instance']).strip()
-        if src:
-            result['source_instance'] = _text(src, 'source_instance', 128)
+    if 'source_instance' in value:
+        result['source_instance'] = _text(value['source_instance'], 'source_instance', 128)
     return result
 
 
@@ -614,13 +612,12 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
             if isinstance(doc, dict) and isinstance(doc.get('identity'), list)
             and doc['identity'] and str(doc['identity'][0]) == source_instance
         ]
-        if scoped_nodes:
-            scoped_ids = {doc['id'] for doc in scoped_nodes if doc.get('id')}
-            map_nodes = scoped_nodes
-            map_edges = [
-                edge for edge in (map_edges or ())
-                if isinstance(edge, dict) and edge.get('source') in scoped_ids and edge.get('target') in scoped_ids
-            ]
+        scoped_ids = {doc['id'] for doc in scoped_nodes if doc.get('id')}
+        map_nodes = scoped_nodes
+        map_edges = [
+            edge for edge in (map_edges or ())
+            if isinstance(edge, dict) and edge.get('source') in scoped_ids and edge.get('target') in scoped_ids
+        ]
     query = _tokens(query_text)
     scored = []
     for doc in map_nodes or ():

@@ -2742,6 +2742,14 @@ def test_aligned_task_prior_comes_from_the_internal_api_when_configured(tmp_path
     assert headers == {'Authorization': 'Bearer secret-token'}
     assert 'secret-token' not in json.dumps(sdk_config)
 
+    # Exercise the actual executor payload against the API contract, including the profile scope.
+    from capstone_agent.alignment_memory import checked_prior_request
+    module._configure_gateway_knowledge(
+        tmp_path, _alignment_request({'work_mode': 'aligned'}), _alignment_sdk_config(),
+        {**ALIGNMENT_BINDING, 'catalog_revision': 'r1'}, instance_profile={'source_instance': 'live'})
+    scoped = checked_prior_request(calls[-1][2])
+    assert (scoped['source_instance'], scoped['catalog_revision']) == ('live', 'r1')
+
 
 @pytest.mark.parametrize('failure', ['connect', 'status', 'shape', 'no_binding'])
 def test_aligned_task_still_launches_when_prior_knowledge_is_unavailable(tmp_path, monkeypatch, caplog, failure):
@@ -2770,7 +2778,9 @@ def test_aligned_task_still_launches_when_prior_knowledge_is_unavailable(tmp_pat
     with caplog.at_level('WARNING'):
         module._configure_alignment(tmp_path, _alignment_request({'work_mode': 'aligned'}), sdk_config, binding)
     assert sdk_config['alignment']['prior'] == ''
-    assert sdk_config['alignment']['snapshot'] == {'nodes': [], 'edges': [], 'cards': []}
+    assert sdk_config['alignment']['snapshot'] == {
+        'nodes': [], 'edges': [], 'cards': [], 'recipes': [], 'quirks': [],
+    }
     assert 'agent_align_checkpoint' in sdk_config['applicationPolicy']['allowed_tools']
     assert 'secret-detail' not in caplog.text and 'secret-token' not in caplog.text
 
