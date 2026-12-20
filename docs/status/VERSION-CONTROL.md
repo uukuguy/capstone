@@ -1569,7 +1569,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 上述答案闭环实现与旧运行窗口规格为历史盘点；现行范围以回退/选择性补回行及dev6ff7094节点为准。
 
 ## 主图里程碑
-2026-12-20 [三区用户通道上线核验](../reviews/2026-12-20-dky3-user.md)。canary 和 stable 分批更新到 `f03f6990b`。开发线改动 `2e9ac8a82` 经 #800 合入。两个开发环境继续运行 `333316b6c`。
+2026-12-20 [三区用户通道上线核验](../reviews/2026-12-20-dky3-user.md)。canary 和 stable 分批更新到 `f03f6990b`。开发线改动 `2e9ac8a82` 经 #800 合入。5176 已跟进。三区三端均开启自主执行。仅本机保留 `333316b6c`。
 
 2026-12-20 [三区开发环境实测](../reviews/2026-12-20-dky3-dev.md)已切换至 `333316b6c`，工作分支尚未合入 dev。两端自动初始化画像与目录摘要相同，47 个类型、102 条类型关系。多轮结果分歧已复现，`4a788ff7a` 未部署。制品修订、直接生成 PPTX 和中断接回仍待解决。
 
@@ -1622,7 +1622,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
 | dky3-work-1220 | 333316b6c | feature | 网关自动初始化 | 两端就绪，业务部分通过 | 画像与目录摘要一致。工作区经验独立。[实测记录](../reviews/2026-12-20-dky3-dev.md) | shared-agent |
-| dky3-users-1220 | f03f6990b | feature | 三区用户通道直接发送 | 灰度重启与稳定版读回通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
+| dky3-users-1220 | f03f6990b | feature | 三区直接发送与执行进展 | 三端同源，开发版进展通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
 | product-source-1219 | de180f7e9 | main | 开发环境源码比对 | 25 项前端和 187 项 Python 检查通过，类型检查与远端聚焦检查通过 | PR #794。[记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | work-closure-1219 | c2c0a6f76 | main | 状态约束可选动作与交付 | 本机 80 项聚焦检查通过，补测 7 项通过 | PR #793。[验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | dky3-work-1219 | 8d1d02042 | main | 三区开发环境启用状态调度 | 四端健康，五份源码摘要一致 | [验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
@@ -2054,7 +2054,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
 | dky3-work-1220 | 开发候选 | fix/work-wake-activation-limits-20261219 | 自动预读网关画像和目录；分工作区合并 | 两端目录 47 项。多轮结果不一致，后续候选未切换。 |
-| dky3-users-1220 | 用户通道 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 两端同源。历史、模型和默认网关通过。 |
+| dky3-users-1220 | 三区三端 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 三端开启自主执行。开发版实测四条步骤。 |
 | product-source-1219 | 开发环境源码比对 | dev | 共用源码指纹；保留部署提交和组件版本 | #794 已合入，内网打包和本机开发共用输入清单。 |
 | work-closure-1219 | 开发环境修复 | dev | 随状态展示执行与续行动作；限制加载后无依据交付 | #793 已合入。保留显式引用和正常读取。 |
 | dky3-work-1219 | 历史部署 | dev | 新架构接入三区试用网关；核验量测回执 | 仅开发环境。调度回放与业务完成分开验证。 |
@@ -2930,7 +2930,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| fix/work-wake-activation-limits-20261219 | 开发中 | 工作分支保留多轮候选。开发环境 `333316b6c`，三区用户环境 `f03f6990b`。 | 多轮候选独立验收，暂未部署。 | shared-agent |
+| fix/work-wake-activation-limits-20261219 | 开发中 | 工作分支保留多轮候选。本地环境 `333316b6c`，三区三端 `f03f6990b`。 | 多轮候选独立验收，暂未部署。 | shared-agent |
+| fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 经 PR 到 dev，核对部署记录后关闭。 | shared-agent |
 | docs/dky3-dev-verification-1220 | 控制记录 | 仅登记部署与实测。 | 经文档 PR 到 dev，核对控制图后关闭。 | shared-agent |
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
@@ -3232,9 +3233,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | API、Worker 与执行器 `333316b6c` | Vite 固定在独立检出 `333316b6c`，两端指纹 `d8adf2a8ce8c`。API 与 Worker 同镜像 `7f14e709ae8a`，执行器 `2758e18739dd`。 | 本地入口 http://127.0.0.1:5174/ [验证记录](../reviews/2026-12-20-dky3-dev.md) |
+| local-dev | API、Worker 与执行器 `333316b6c` | Vite 固定在独立检出 `333316b6c`，本地指纹 `d8adf2a8ce8c`。API 与 Worker 同镜像 `7f14e709ae8a`，执行器 `2758e18739dd`。 | 本地入口 http://127.0.0.1:5174/ [验证记录](../reviews/2026-12-20-dky3-dev.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | App、API、Worker 与执行器 `333316b6c` | API 与 Worker 同镜像 `2e90a696f42e`，执行器 `b9ce08f9022c`，App `d688ee0a34b1`。 | 开发入口 http://192.168.72.66:5176/ [业务部分通过](../reviews/2026-12-20-dky3-dev.md) |
+| dky3-dev | 全角色 `f03f6990b` | 后端 `e0b0c2d96b3c`，执行器 `fb4b6530f665`，App `7ef41ab16ac5`。 | 开发入口 http://192.168.72.66:5176/ [进展核验](../reviews/2026-12-20-dky3-user.md) |
 | dky3-canary | 全角色 `f03f6990b` | 灰度重启自恢复。App `0b7f0add3f94`。 | 灰度入口 http://192.168.72.66:5175/ [核验](../reviews/2026-12-20-dky3-user.md) |
 | dky3-stable | 全角色 `f03f6990b` | 与灰度版共用后端及执行器镜像。App `d075795a0269`。 | 稳定入口 http://192.168.72.66:5173/ [核验](../reviews/2026-12-20-dky3-user.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
