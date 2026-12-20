@@ -403,6 +403,15 @@ enterprise-research 可按应用授权使用 data-gateway 的远程工具。设�
 凭据不进入App、模型上下文或原生任务环境；任务仅获得可撤销的本地宿主代理授权。
 不要把连接文件提交到Git或作为研究附件上传。
 
+API 启动后在后台读取已连接网关的实例画像和目录，此后每轮结束约 60 秒再检查一次。
+连接地址和凭据仍由部署环境提供。无需手工导入目录。预读不切换默认连接，也不复制工作区历史。
+工作区读取 Atlas 或任务召回匹配的实例先验时，系统按工作区、连接、实例和数据源合并目录。
+任务召回只使用有效缓存。画像与目录的数据源或版本冲突时，系统等待下一次刷新。
+
+在有权限的工作区请求 `GET /api/v1/gateway-knowledge/dossier?connection_id=…&instance_id=…`。
+核对两端的 `initialization.status` 均为 `ready`，再比较 `initialization.digest`。
+摘要覆盖标准化画像和网关目录，不含工作区经验。状态为 `unavailable` 时不能确认两端一致。
+
 本机研发的网关连接不绑定易变的局域网IP。宿主机可用
 `http://127.0.0.1:18001/mcp`。本地Compose通过
 `CAPSTONE_GATEWAY_LOOPBACK_HOST=host.docker.internal`把网关登记中的回环地址

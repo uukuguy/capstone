@@ -691,12 +691,23 @@ def test_bootstrap_directory_observation_and_on_open_gateway_map_route(tmp_path)
         ],
     }
 
+    from threading import Event
+    warmed = Event()
+    sample_facts['catalog_revision'] = 'rev1'
+
     class Executor:
+        def gateway_connections(self):
+            return {'entries': [{'id': 'dky3-trial', 'status': 'connected', 'identity': {'instance_id': 'inst-nat'}}]}
+
         def thread_gateway_publication(self, saved):
             return {'connection_id': 'dky3-trial', 'identity': {'instance_id': 'inst-nat'}}
 
         def session_grid_source(self, req_binding, operation, document):
             calls.append((req_binding['connection_id'], operation, document))
+            if operation == 'instance_profile':
+                return dict(schema='gateway-instance-profile/1', instance_id='inst-nat',
+                            source_instance='nat-bus-fp', catalog_revision='rev1')
+            warmed.set()
             return sample_facts
 
     class ScopedMapStore(GatewayMapStore):
@@ -714,6 +725,7 @@ def test_bootstrap_directory_observation_and_on_open_gateway_map_route(tmp_path)
         gateway_map_store=ScopedMapStore(tmp_path / 'map.sqlite3'),
     )
     with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version': '2'}) as client:
+        assert warmed.wait(3)
         r1 = client.get(f'/api/v1/threads/{thread}/gateway-map?after=0&limit=100')
         assert r1.status_code == 200
         body1 = r1.json()
@@ -721,12 +733,12 @@ def test_bootstrap_directory_observation_and_on_open_gateway_map_route(tmp_path)
         assert {'metric', 'object_type'} <= kinds
         assert len([n for n in body1['nodes'] if n['kind'] == 'object_type']) == 2
         assert any(e.get('kind') == 'type_relation' for e in body1['edges'])
-        assert calls == [('dky3-trial', 'directory_facts', None)]
+        assert calls == [('dky3-trial', 'instance_profile', None), ('dky3-trial', 'directory_facts', None)]
 
         # Second open uses persisted types + TTL cache without re-querying gateway
         r2 = client.get(f'/api/v1/threads/{thread}/gateway-map?after=0&limit=100')
         assert r2.status_code == 200
-        assert calls == [('dky3-trial', 'directory_facts', None)]
+        assert calls == [('dky3-trial', 'instance_profile', None), ('dky3-trial', 'directory_facts', None)]
 
 
 
