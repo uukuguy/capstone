@@ -170,6 +170,7 @@ services:
     # Deliberately isolated from shared-store: no DB or S3 network path or credentials.
     networks: [lane-internal]
     environment:
+      CAPSTONE_AUTONOMOUS_WORK: "1"
       CAPSTONE_DEPLOYMENT_STAGE: ${CAPSTONE_DEPLOYMENT_STAGE:-local}
       CAPSTONE_WORKBENCH_PRESET: ${CAPSTONE_WORKBENCH_PRESET:-intranet}
       CAPSTONE_RESOURCE_PERMISSION_PROFILE: ${CAPSTONE_INTRANET_RESOURCE_PERMISSION_PROFILE:-intranet}

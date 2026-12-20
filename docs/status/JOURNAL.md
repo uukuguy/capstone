@@ -2862,3 +2862,4 @@ check passed. No CI, integration or remote deployment performed.
 - 18:06 [2e9ac8a82] Ported only direct follow-ups to dev to exclude unrelated runtime changes. Checked eight UI and seventeen steering cases.
 - The broader candidate run had the same twelve ThreadWorkExecution failures as 333316b6c. No live model or deployment acceptance. GitHub used the process proxy.
 - 18:52 [f03f6990b] Promoted idle canary then stable after isolated restore, recovery, history and gateway checks. Both development lanes stayed unchanged.
+- 19:18 [43950ba27] Pinned intranet autonomous work to restore progress. Verified four steps on updated 5176. GitHub used the process proxy.
