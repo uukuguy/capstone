@@ -2855,3 +2855,4 @@ check passed. No CI, integration or remote deployment performed.
 - 06:31 Rebuilt local-dev (8/8 Healthy, image sha256:85f86d87f321); verified in-container State Grid PPTX master, live /products/{convert,pptx-outline,edit} routes, and App on :5174; dky3-dev remains on abdac51c0 while intranet is offline.
 - 12:47 Saved reviewed session handoff baton in docs/status/RESUME-NEXT-SESSION.md.
 - 12:57 Recorded formal verification proposal in core evolution notebook. Doctor, links, symlink and whitespace passed. Delivery sequence unchanged.
+- 13:22 Expanded the proposal [193ca3eff] into a standalone research note with two experiments. No implementation or delivery changes.

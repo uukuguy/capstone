@@ -1,8 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 12:57 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 13:22 CST. **Session remains active — not a final handoff.**
 
-本轮仅在[核心能力演进笔记](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md)记录形式化验证提案，尚无选型或实现。下一步仍是确认内网连通后验证 `dky3-dev`。以下为 `c2e43ace2` 保存的 12:47 交接内容，提交数和 HEAD 指当时的功能版本。
+已保存[形式化验证研究思路](../superpowers/specs/2026-12-20-verified-agent-execution.md)，并从[核心能力演进笔记](../superpowers/specs/2026-10-07-capstone-core-evolution-discussion.md)链接。尚无选型或实现。下一步仍是确认内网连通后验证 `dky3-dev`。以下为 `c2e43ace2` 保存的 12:47 交接内容，提交数和 HEAD 指当时的功能版本。
 
 ## TL;DR
 
