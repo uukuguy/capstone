@@ -2856,3 +2856,4 @@ check passed. No CI, integration or remote deployment performed.
 - 12:47 Saved reviewed session handoff baton in docs/status/RESUME-NEXT-SESSION.md.
 - 12:57 Recorded formal verification proposal in core evolution notebook. Doctor, links, symlink and whitespace passed. Delivery sequence unchanged.
 - 13:22 Expanded the proposal [193ca3eff] into a standalone research note with two experiments. No implementation or delivery changes.
+- 13:32 Preserved all thirteen discussion topics and fourteen example obligations alongside the summary [d64b6d776] for future design review.
