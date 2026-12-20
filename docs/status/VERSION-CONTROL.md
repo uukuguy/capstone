@@ -1569,6 +1569,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 上述答案闭环实现与旧运行窗口规格为历史盘点；现行范围以回退/选择性补回行及dev6ff7094节点为准。
 
 ## 主图里程碑
+2026-12-20 [三区开发环境实测](../reviews/2026-12-20-dky3-dev.md)已切换至 `f6581d0f2`，工作分支尚未合入 dev。安徽原题和下载核对通过，直接生成 PPTX、修订和中断接回未通过。
+
 
 主图保留当前 dev、main、实际部署来源、重要发布和下列关键合入。每个功能阶段选一个代表节点，中间候选、补修和已关闭的研究来源仍可在历史详情查看。连线表示已核验的 Git 祖先关系。
 
@@ -1617,6 +1619,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| dky3-work-1220 | f6581d0f2 | feature | 三区开发候选 | 两端就绪，业务部分通过 | 状态视图、网关认知与制品编辑。[实测记录](../reviews/2026-12-20-dky3-dev.md) | shared-agent |
 | product-source-1219 | de180f7e9 | main | 开发环境源码比对 | 25 项前端和 187 项 Python 检查通过，类型检查与远端聚焦检查通过 | PR #794。[记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | work-closure-1219 | c2c0a6f76 | main | 状态约束可选动作与交付 | 本机 80 项聚焦检查通过，补测 7 项通过 | PR #793。[验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | dky3-work-1219 | 8d1d02042 | main | 三区开发环境启用状态调度 | 四端健康，五份源码摘要一致 | [验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
@@ -2047,6 +2050,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| dky3-work-1220 | 开发候选 | fix/work-wake-activation-limits-20261219 | 状态视图与网关认知；制品转换和编辑 | 本地与三区开发版就绪。直接生成与修订未通过，未合入 dev。 |
 | product-source-1219 | 开发环境源码比对 | dev | 共用源码指纹；保留部署提交和组件版本 | #794 已合入，内网打包和本机开发共用输入清单。 |
 | work-closure-1219 | 开发环境修复 | dev | 随状态展示执行与续行动作；限制加载后无依据交付 | #793 已合入。保留显式引用和正常读取。 |
 | dky3-work-1219 | 历史部署 | dev | 新架构接入三区试用网关；核验量测回执 | 仅开发环境。调度回放与业务完成分开验证。 |
@@ -2922,6 +2926,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
+| fix/work-wake-activation-limits-20261219 | 开发中 | `f6581d0f2` 在本机与三区开发环境部分通过。 | 复现制品修订与重复调用后评审至 dev。 | shared-agent |
+| docs/dky3-dev-verification-1220 | 控制记录 | 仅登记部署与实测。 | 经文档 PR 到 dev，核对控制图后关闭。 | shared-agent |
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/atlas-observations | 已关闭 | `41ab5e928` 经 #736 合入 dev，树一致。 | 无剩余动作 | shared-agent |
@@ -3222,9 +3228,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | App、API、Worker 与执行器 `de180f7e9` | API 与 Worker 同镜像 `3e3126ba09f7`，执行器 `933d9463896f`。已开启自主工作与请求池。 | 本地入口 http://127.0.0.1:5174/ 源码指纹 `c1ea39cca019`。[验证记录](../reviews/2026-12-19-dky3-work.md) |
+| local-dev | App、API、Worker 与执行器 `f6581d0f2` | API 与 Worker 同镜像 `85f86d87f321`，执行器 `99c7d2cc4868`。 | 本地入口 http://127.0.0.1:5174/ [验证记录](../reviews/2026-12-20-dky3-dev.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
-| dky3-dev | App、API、Worker 与执行器 `de180f7e9` | API 与 Worker 同镜像 `b8dfbe362848`，执行器 `aef9192c7af5`，App `941e4df00951`。仅 dev 启用自主工作及模型池。 | 开发入口 http://192.168.72.66:5176/ 源码指纹 `c1ea39cca019`。[验证记录](../reviews/2026-12-19-dky3-work.md) |
+| dky3-dev | App、API、Worker 与执行器 `f6581d0f2` | API 与 Worker 同镜像 `5307434e7855`，执行器 `a1c4d0219708`，App `53750e4e4401`。 | 开发入口 http://192.168.72.66:5176/ [业务部分通过](../reviews/2026-12-20-dky3-dev.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
 | cloud-dev | `24d9a32`，开发试用候选；已推送标签cloud-dev-20261013-1045-24d9a32 | 用户授权的基本功能检查通过：四角色SUCCESS、API就绪、前端来源与真实中文对话；非正式发布或科学解释验收 | App https://capstone-app-production-83ef.up.railway.app/；[部署记录](../reviews/2026-10-13-cloud-dev-autonomous-trial.md)；demo不变 |
 | cloud-demo | App/API/两worker `faa6af9` | 四角色SUCCESS；三后端身份与dev本地529文件验收一致，安装工件与受检候选一致；三用例九轮、报告证据回放通过；local-demo已同源验收；正式标签demo-20261014-2028-faa6af9已推送 | App https://capstone-app-production-975e.up.railway.app/；上一正式标签demo-20261014-0744-bd2a200；双平台完整发布38554987581通过；cloud-dev不动 |

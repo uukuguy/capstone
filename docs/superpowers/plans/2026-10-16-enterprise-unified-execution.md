@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-20 · shared-agent 三区候选验证
+
+`fix/work-wake-activation-limits-20261219` 面向 dev。`f6581d0f2` 已部署 local-dev 与 dky3-dev，尚未合入。见[实测与限制](../../reviews/2026-12-20-dky3-dev.md)。验收须区分取数、状态回放和实际交付。优先复现工具参数错误重复、制品修订与恢复问题，再验证同口径多轮、目录查询、预览和直接生成 PPTX。`docs/dky3-dev-verification-1220` 只向 dev 登记运行版本和验证证据，核对来源连线后关闭。
+
 ## 2026-12-18 · shared-agent 业务决策与确定性执行
 
 - PR #747 已撤回 #741–#745 的实现。dev 和 local-dev 已恢复试验前行为，非文档树与 6c9ad31e2 相同。保留[复测记录](../../reviews/2026-12-18-gateway-observations.md)。
