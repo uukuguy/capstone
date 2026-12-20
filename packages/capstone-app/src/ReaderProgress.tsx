@@ -78,7 +78,7 @@ function StatusGlyph({phase, kind}: {phase: 'active' | 'done' | 'limited' | 'app
 
 type DisplayRow = ReaderUpdate & { repeatCount?: number }
 
-function coalesceRepeatedLimits(rows: readonly ReaderUpdate[]): DisplayRow[] {
+function coalesceRepeatedSteps(rows: readonly ReaderUpdate[]): DisplayRow[] {
   const out: DisplayRow[] = []
   for (const row of rows) {
     const prev = out.at(-1)
@@ -86,8 +86,10 @@ function coalesceRepeatedLimits(rows: readonly ReaderUpdate[]): DisplayRow[] {
       prev &&
       row.kind === 'step' &&
       prev.kind === 'step' &&
-      row.phase === 'limited' &&
-      prev.phase === 'limited' &&
+      row.revision === prev.revision &&
+      (row.phase === 'limited' || row.phase === 'done') &&
+      row.phase === prev.phase &&
+      row.outcome === prev.outcome &&
       row.action &&
       row.action === prev.action
     ) {
@@ -237,8 +239,8 @@ export default function ReaderProgress({rows, state, connected, silentThrough, s
   const baseIso = startedAt || rows[0]?.startedAt || rows[0]?.occurredAt
   // Keep every step of the current scope visible by default (never fade away on
   // completion), while allowing the user to fold/unfold the timeline on demand.
-  const current = coalesceRepeatedLimits(rows.filter(row => row.revision === latest.revision))
-  const priorRevisions = coalesceRepeatedLimits(rows.filter(row => row.revision !== latest.revision))
+  const current = coalesceRepeatedSteps(rows.filter(row => row.revision === latest.revision))
+  const priorRevisions = coalesceRepeatedSteps(rows.filter(row => row.revision !== latest.revision))
   const totalElapsed = formatElapsed(latest.occurredAt, baseIso)
   const latestLabel = latest.kind === 'step' && latest.action ? latest.action : latest.text
   return <section className={`reader-progress${collapsed ? ' is-collapsed' : ''}`} aria-label="关键进展" data-state={state} data-collapsed={collapsed ? 'true' : 'false'}>

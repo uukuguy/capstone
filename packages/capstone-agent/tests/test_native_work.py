@@ -2727,6 +2727,16 @@ def checked_result(args):
             "execution_allowed": True, "query_executed": False}}
 
 
+def test_step_progress_uses_bounded_instruction_terms_without_protocol_prose():
+    from capstone_agent.native_work import _step_action_label
+    config = {'dataGateway': {'catalog': {'tools': {'x': {'description': '读取入口：use raw_field 查询'}}}}}
+    scope = {'kind': 'metrics', 'queries': ['风电', '光伏', 'secret', '未授权']}
+    label = _step_action_label(config, ['x'], None, scopes=[scope], instruction='核对风电与光伏')
+    assert label == '检索指标（风电、光伏等，4 个检索词）'
+    assert 'raw_field' not in _step_action_label(config, ['x'], 'Check the records')
+    assert _step_action_label(config, ['x'], '核对出力口径') == '核对出力口径'
+
+
 def test_an_unbound_decision_label_cannot_block_a_validated_execution_choice(tmp_path):
     calls = []
 

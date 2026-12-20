@@ -182,6 +182,34 @@ class GatewayError(ValueError):
         self.retryable = bool(retryable)
 
 
+def declared_object_tables(content):
+    """Use only structural declarations, never arbitrary values in result rows."""
+    data = content.get('data')
+    provenance = content.get('provenance')
+    facts = provenance.get('directory_facts') if isinstance(provenance, dict) else None
+    names = set()
+    if isinstance(data, dict):
+        batch = data.get('business_resolutions')
+        for entry in [data.get('business_resolution'), *(batch[:64] if isinstance(batch, list) else [])]:
+            obj = entry.get('object') if isinstance(entry, dict) else None
+            if isinstance(obj, dict) and isinstance(obj.get('table'), str):
+                names.add(obj['table'])
+    if isinstance(facts, dict) and facts.get('schema') == 'gateway-directory-facts/1':
+        for key in ('objects', 'object_types', 'metrics'):
+            rows = facts.get(key)
+            if isinstance(rows, list):
+                names.update(row['source_table'] for row in rows[:200]
+                             if isinstance(row, dict) and isinstance(row.get('source_table'), str))
+    return {name.strip().casefold() for name in names if 0 < len(name.strip()) <= 256}
+
+
+def measurement_source_error(arguments, tables):
+    value = arguments.get('data_source_id')
+    if ('metric_id' in arguments and isinstance(value, str) and value.strip().casefold() in tables):
+        return {'path': '/data_source_id', 'rule': 'object_table_is_not_measurement_source', 'actual_type': 'string'}
+    return None
+
+
 def argument_validation_details(error):
     """Expose bounded schema locations and types, never argument values."""
     pending, leaves = [error], []

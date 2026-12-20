@@ -347,17 +347,37 @@ def _tool_progress_label(config, name, *, shared_prefixes=(), zh: bool = True):
             sem = cap.get("semantics") if isinstance(cap, dict) else None
             purpose = (sem.get("purpose") if isinstance(sem, dict) else None) or spec.get("description")
             cleaned = clean_label(purpose, shared_prefixes=shared_prefixes, zh=zh)
-            if cleaned:
+            if cleaned and (not zh or not re.search(r'[a-zA-Z]{4,}|_', cleaned)):
                 return cleaned
     return None
 
 
-def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: bool = True):
+def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: bool = True,
+                       scopes=(), instruction=''):
     """Prefer a validated concise step decision; fall back deterministically to catalog action labels."""
     if isinstance(decision_text, str):
         cleaned = clean_label(decision_text, zh=zh)
-        if cleaned:
+        if cleaned and (not zh or not re.search(r'[a-zA-Z]{4,}|_', cleaned)):
             return cleaned
+    if zh:
+        kinds = {'metrics': '指标', 'fields': '字段', 'tables': '表', 'object_types': '对象类型'}
+        for scope in scopes:
+            if not isinstance(scope, dict) or not isinstance(scope.get('kind'), str):
+                continue
+            label = kinds.get(scope['kind'])
+            queries = scope.get('queries')
+            if not label or not isinstance(queries, list) or len(queries) > 32:
+                continue
+            # Expose only short spans of the user's own instruction, never free-form tool inputs.
+            terms = list(dict.fromkeys(v for v in queries if isinstance(v, str)
+                         and re.fullmatch(r'[\u3400-\u9fff]{2,12}', v) and v in instruction))[:2]
+            detail = '、'.join(terms)
+            if len(queries) > len(terms):
+                detail += ('等，' if terms else '') + f'{len(queries)} 个检索词'
+            title = f'检索{label}' + (f'（{detail}）' if detail else '')
+            if len(tools) > 1:
+                title += f'等 {len(tools)} 项操作'
+            return title
     labels: list[str] = []
     for name in tools:
         label = _tool_progress_label(config, name, shared_prefixes=shared_prefixes, zh=zh)
@@ -1318,7 +1338,7 @@ class NativeWork:
             proposal["changes"] = self._edits(proposal)
         external = []
         for call in calls:
-            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "purpose"} == {"id", "tool", "fingerprint"},
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "purpose", "scope"} == {"id", "tool", "fingerprint"},
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
@@ -1356,6 +1376,8 @@ class NativeWork:
             action = _step_action_label(
                 self.config, step_tools, step_decision_text,
                 shared_prefixes=self._shared_prefixes, zh=self._zh,
+                scopes=[c.get("scope") for c in calls if c["tool"] in self.gateway_names],
+                instruction=self.updates.source,
             )
             now_ms = int(time.time() * 1000)
             tracked_external = [row for row in external if row["tool"] in tracked_tools]

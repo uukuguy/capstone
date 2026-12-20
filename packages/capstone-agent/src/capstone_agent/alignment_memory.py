@@ -421,7 +421,9 @@ def _recipe_line(recipe):
         f"{m.get('measurement_id')}:{m.get('label')}" for m in (recipe.get('metric_bindings') or ())[:4] if isinstance(m, dict)
     )
     tmpl = recipe.get('parameter_template') or {}
-    params = ', '.join(f"{k}={v}" for k, v in list(tmpl.items())[:5])
+    fields = ('object_ids', 'object_id', 'metric_id', 'data_source_id', 'method')
+    ordered = [k for k in fields if k in tmpl] + [k for k in tmpl if k not in fields]
+    params = ', '.join(f"{k}={tmpl[k]}" for k in ordered[:5])
     bits = [f"工具={recipe.get('tool')}"]
     if anchors:
         bits.append(f"对象={anchors}")
@@ -480,9 +482,17 @@ def _hit_recipe(recipe: dict) -> dict:
         bits.append(f"指标 {metrics}")
     if params:
         bits.append(f"参数 {params}")
+    title = recipe.get('title') or recipe.get('tool') or '已验证配方'
+    if tmpl.get('metric_id') and tmpl.get('data_source_id'):
+        title = '量测取数配方'
+        objects = tmpl.get('object_ids')
+        ids = '、'.join(str(v) for v in objects[:3]) if isinstance(objects, list) else ''
+        bits = [f"指标 {metrics or tmpl['metric_id']}", f"数据源 {tmpl['data_source_id']}"]
+        if anchors or ids:
+            bits.append(f"对象 {anchors or ids}")
     item = {
         'kind': 'recipe',
-        'title': _safe_prior_text(recipe.get('title') or recipe.get('tool') or '已验证配方', 80),
+        'title': _safe_prior_text(title, 80),
         'detail': _safe_prior_text(' · '.join(bits) or '已验证查询路径', 180),
         'status': 'stale' if recipe.get('status') == 'needs_revalidation' else 'active',
     }
@@ -649,11 +659,23 @@ def recall_prior(map_nodes, map_edges, cards, query_text, *, recipes=None, quirk
                    and card['card_id'] not in {item['card_id'] for item in matched_cards}]
     snapshot_cards = [*matched_cards, *other_cards][:20]
 
+    # Older templates can have IDs without searchable entity labels. Join only
+    # exact names from this source for ranking. Never promote them to run evidence.
+    named_ids = {n['identity'][2] for n in map_nodes or () if isinstance(n, dict)
+                 and n.get('kind') == 'object' and not n.get('candidate')
+                 and isinstance(n.get('identity'), list) and len(n['identity']) == 3
+                 and isinstance(n['identity'][2], str) and isinstance(n.get('label'), str)
+                 and len(n['label']) >= 2 and n['label'] in query_text}
     recipe_scored = []
     for recipe in recipes or ():
         if not isinstance(recipe, dict) or not recipe.get('id'):
             continue
         base = len(query & _tokens(_recipe_text(recipe)))
+        template = recipe.get('parameter_template')
+        if isinstance(template, dict):
+            ids = template.get('object_ids')
+            if isinstance(ids, list) and any(isinstance(i, str) and i in named_ids for i in ids):
+                base += 4
         if base or recipe.get('pinned'):
             weight = (base * 1.5) + (2.0 if recipe.get('pinned') else 0.0) + math.log1p(max(0, int(recipe.get('hit_count') or 1)))
             if recipe.get('status') == 'needs_revalidation':

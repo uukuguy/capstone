@@ -323,6 +323,33 @@ def request():
     return {'call_id': 'call-1', 'name': 'data_gateway_discover_data_capabilities', 'arguments': {}}
 
 
+def test_observed_model_table_cannot_be_used_as_measurement_source():
+    schema = {'inputSchema': {'type': 'object', 'properties': {
+        'metric_id': {'type': 'string'}, 'data_source_id': {'type': 'string'}}}}
+    resource = access(['series'], {'series': schema})
+    seen = []
+
+    async def upstream(name, arguments, catalog):
+        seen.append(name)
+        return {'isError': False, 'structuredContent': {'status': 'partial', 'data': {
+            'business_resolution': {'object': {'table': 'MODEL_A', 'id': 'a'}}}}}
+
+    resource.client.call = upstream
+    bad = {'name': 'series', 'arguments': {'data_source_id': 'MODEL_A', 'metric_id': 'm'}}
+    assert resource.validate_batch('task-1', [bad])['valid']
+    asyncio.run(resource.call('task-1', request()))
+    rejected = resource.validate_batch('task-1', [bad])
+    assert not rejected['valid'] and rejected['errors'][0]['validation_errors'][0]['path'] == '/data_source_id'
+    with pytest.raises(GatewayError, match='gateway_arguments_invalid'):
+        asyncio.run(resource.call('task-1', dict(bad, call_id='wrong')))
+    assert seen == [request()['name']]
+    repaired = {'name': 'series', 'arguments': {'data_source_id': 'live-A', 'metric_id': 'm'}}
+    assert resource.validate_batch('task-1', [repaired])['valid']
+    asyncio.run(resource.call('task-1', dict(repaired, call_id='fixed')))
+    resource.bind('other', 'attempt-2', {'series'})
+    assert resource.validate_batch('other', [bad])['valid']
+
+
 @pytest.mark.parametrize('budget', [0, 2])
 def test_sequential_calls_retain_receipts_with_optional_total_budget(budget):
     from capstone_agent.application_capacity import CapacityExceeded, initialize_capacity

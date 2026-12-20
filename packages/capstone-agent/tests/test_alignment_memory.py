@@ -107,6 +107,20 @@ def test_no_active_source_match_cannot_recall_other_nodes():
     assert prior['prior_hits']['counts']['atlas'] == 0
 
 
+def test_prior_matches_source_scoped_object_ids_and_preserves_source_parameter():
+    obj = {'id': '1', 'kind': 'object', 'identity': ['live', '01', '001'], 'label': '东部电网'}
+    recipe = {'id': 'r', 'title': 'read', 'tool': 'demo', 'parameter_template': {
+        'limit': 5, 'page': 1, 'wait': 2, 'mode': 'x', 'object_ids': ['001'],
+        'metric_id': '101', 'data_source_id': 'source-A'}}
+    recalled = recall_prior([obj], [], [], '东部电网出力', recipes=[recipe], source_instance='live')
+    assert recalled['prior_hits']['counts']['recipes'] == 1
+    assert 'data_source_id=source-A' in recalled['prior_text']
+    hit = recalled['prior_hits']['experience'][0]
+    assert hit['title'] == '量测取数配方' and '数据源 source-A' in hit['detail']
+    other = recall_prior([obj], [], [], '东部电网出力', recipes=[recipe], source_instance='other')
+    assert other['prior_hits']['counts']['recipes'] == 0
+
+
 def test_card_store_save_list_delete_touch_evict_and_isolate(tmp_path):
     store = SqliteAlignmentCardStore(tmp_path / 'cards.sqlite3', max_cards=3)
     first = store.save('ws', BINDING, candidate('第一'))

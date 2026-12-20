@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from .application_capacity import limits, require_capacity, CapacityExceeded
 from .data_gateway_mcp import GatewayError, TASK_STOP_ERRORS, encode, fingerprint
+from .data_gateway_mcp import declared_object_tables, measurement_source_error
 from capability_agent.runtime.execution_queue import ExecutionQueue
 
 
@@ -839,6 +840,10 @@ class DataGatewayAccess:
                 try:
                     exact = record.get('exact_tools', {}).get(name, catalog['tools'][name])
                     validate(exact['inputSchema'], item['arguments'])
+                    problem = measurement_source_error(item['arguments'], record.get('object_tables', ()))
+                    if problem:
+                        errors.append({'index': index, 'code': 'gateway_arguments_invalid',
+                                       'validation_errors': [problem]})
                 except ValidationError as error:
                     errors.append({'index': index, 'code': 'gateway_arguments_invalid',
                                    'validation_errors': argument_validation_details(error)})
@@ -936,6 +941,9 @@ class DataGatewayAccess:
                 raise GatewayError('gateway_call_already_started')
             if record.get('failure'):
                 raise GatewayError(record['failure'])
+            problem = measurement_source_error(document['arguments'], record.get('object_tables', ()))
+            if problem:
+                raise GatewayError('gateway_arguments_invalid', validation_errors=[problem])
             operation_key = fingerprint({'name': name, 'arguments': document['arguments']})
             if operation_key in record.get('blocked_requests', {}):
                 raise GatewayError('gateway_operation_retry_blocked', record['blocked_requests'][operation_key])
@@ -1148,6 +1156,9 @@ class DataGatewayAccess:
                         provenance.get('request_id') if isinstance(provenance, dict) else None)
                     break
             if successful and isinstance(data, dict) and data.get('state') != 'failed':
+                tables = record.setdefault('object_tables', set())
+                if len(tables) < 4096:
+                    tables.update(declared_object_tables(content))
                 # Only explicit operation references at the result's data root
                 # grant access. Business rows and nested objects never do.
                 from .data_gateway_views import view_references

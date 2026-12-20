@@ -144,6 +144,20 @@ it('merges state-view steps in place with cumulative elapsed timing and no boile
   expect(section.textContent).not.toContain('结果：')
 })
 
+it('groups identical finished searches without hiding changed results', () => {
+  const events = [
+    envelope(1, 'attempt_started', {}, '2026-12-19T12:00:00.000Z'),
+    ...[6, 6, 13].map((n, i) => note(i + 2, `检索指标 · 返回 ${n} 项`, 'step', 1,
+      {step: i + 1, phase: 'done', action: '检索指标', outcome: `返回 ${n} 项`},
+      `2026-12-19T12:00:0${i + 1}.000Z`)),
+  ]
+  render(<CapstoneAssistantThread {...props} isRunning={false} events={events} />)
+  const rows = screen.getByLabelText('关键进展').querySelectorAll(':scope > .reader-update')
+  expect(rows).toHaveLength(2)
+  expect(rows[0].textContent).toContain('返回 6 项 ×2')
+  expect(rows[1].textContent).toContain('返回 13 项')
+})
+
 it('coalesces consecutive identical limited retry steps into a single counted row', () => {
   const events = [
     envelope(1, 'attempt_started', {}, '2026-12-19T12:00:00.000Z'),
