@@ -1,12 +1,12 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 16:20 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 16:49 CST. **Session remains active — not a final handoff.**
 
 ## 现场状态
 
-- managed · shared-agent。工作分支 `fix/work-wake-activation-limits-20261219` 目标 dev。仅核对报告与控制记录通过 [#798](https://github.com/uukuguy/capstone/pull/798) 合入 dev `701f925c9`。功能未合入。
-- 当前 local-dev 与 dky3-dev 运行中的 API、Worker、执行器均为 `7f2ed3b09`。工作分支候选 `4a788ff7a` 未切换。用户要求先核对部署与初始化，暂停底层改动与切换。见[三区对照与暂停位置](../reviews/2026-12-20-dky3-dev.md)。同版同模型的两端先验、回答选项和带入历史不同。不得用任一单轮代替多轮验证。制品和恢复问题仍待复查。
-- 本地后端构建标签与运行容器不同，勿直接重放切换脚本。核对记录在 `runs/atlas-7f2ed3b09/` 和 `runs/atlas-4a788ff7a/`，未更新 canary、stable 或云端。
+- managed · shared-agent。工作分支 `fix/work-wake-activation-limits-20261219` 目标 dev。仅核验与控制记录通过 [#799](https://github.com/uukuguy/capstone/pull/799) 合入 dev `987679a28`。
+- local-dev 和 dky3-dev 已从 `7f2ed3b09` 单独切换至 `333316b6c`。两端三区试用自动初始化通过，见[验证记录](../reviews/2026-12-20-dky3-dev.md)。工作分支 `9213b1749` 含尚未部署的多轮候选 `4a788ff7a`，不得将它当作运行版本。工作区经验各自保留。多轮结果、制品和恢复问题待独立复查。
+- 实测记录在 `runs/atlas-333316b6c/`。未改数据库结构、canary、stable 或云端。
 
 ## 待用户确认方向后再继续的工作
 
