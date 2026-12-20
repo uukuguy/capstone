@@ -2854,3 +2854,6 @@ check passed. No CI, integration or remote deployment performed.
 - 16:08 [4a788ff7a] Checked bounded delivery review and prior isolation on the working branch. The candidate did not reach either lane.
 - 16:12 Stopped before local recreation at user direction. Retained both running stacks and the unpromoted candidate. No active deployment script remains.
 - 16:19 Compared live source digests, selected model, gateway, workspace priors and sampling receipts. See [the comparison](../reviews/2026-12-20-dky3-dev.md). Verified six source links at three browser widths. GitHub access used the process proxy.
+- 16:39 [333316b6c] Refresh gateway metadata automatically to align development catalogs without copying workspace history. Focused tests passed 69, skipped one.
+- 16:46 [9213b1749] Integrated the isolated change on the working branch. Both idle lanes deployed only 333316b6c. GitHub used the process proxy.
+- 16:47 Matched live API and worker files, profiles and full directory digests across both workspaces after refresh.
