@@ -602,6 +602,10 @@ def test_user_correction_fences_an_inflight_response_before_dispatch_or_delivery
     assert len([e for e in events if e["type"] == "general_pi_instruction_consumed"]) == 1
     assert not any(e["type"] == "tool_execution_end" and e["isError"] is False for e in events)
     assert "Use the revised date" in json.dumps(requests[1]["messages"])
+    followup = json.dumps(requests[1]["messages"])
+    assert "progress question" in followup and "continue the original task" in followup
+    assert "only affected work" in followup and "ask for confirmation" in followup
+    assert "Apply the latest user correction" not in followup
     assert "Old." not in json.dumps(requests[1]["messages"])
 
 

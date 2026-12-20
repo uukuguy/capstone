@@ -46,6 +46,7 @@
 
 .enterprise-workspace .thread-conversation-workspace .capstone-chat-composer {
   padding-block-start: 8px;
+  border-top: 0;
 }
 
 .enterprise-workspace .capstone-assistant-runtime-label {

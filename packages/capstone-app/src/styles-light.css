@@ -1425,7 +1425,36 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-result-product:focus-visible { outline: 2px solid #245b47; outline-offset: 2px; }
 .thread-resource-heading > div { display: flex; gap: 8px; }
 .thread-conversation-workspace .capstone-composer-toolbar { flex-wrap: wrap; }
-.thread-conversation-workspace .capstone-chat-stop { min-height: 44px; min-width: 44px; }
+.thread-conversation-workspace .capstone-composer-actions { gap: 6px; }
+.thread-conversation-workspace .capstone-composer-actions :is(.capstone-chat-stop, .capstone-chat-send) {
+  min-height: 32px;
+  min-width: 32px;
+}
+@media (pointer: coarse) {
+  .thread-conversation-workspace .capstone-composer-actions :is(.capstone-chat-stop, .capstone-chat-send) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (max-width: 540px) {
+  .thread-conversation-workspace .capstone-composer-toolbar { gap: 2px; }
+  .thread-conversation-workspace .capstone-composer-toolbar .thread-settings-trigger > span,
+  .thread-conversation-workspace .capstone-composer-toolbar .thread-settings-trigger > svg:last-child,
+  .thread-conversation-workspace .capstone-composer-toolbar .upload-label { display: none; }
+  .thread-conversation-workspace .capstone-composer-toolbar :is(.thread-settings-trigger, .thread-material-upload-button) {
+    min-width: 32px;
+    min-height: 36px;
+    justify-content: center;
+  }
+}
+@media (max-width: 359px) {
+  .thread-conversation-workspace .capstone-composer-toolbar :is(.thread-settings-trigger, .thread-material-upload-button) {
+    min-width: 28px;
+    padding-inline: 2px;
+  }
+  .thread-conversation-workspace .capstone-composer-actions { gap: 3px; }
+  .thread-conversation-workspace .thread-context-indicator { padding-inline: 2px; }
+}
 .answer-detail-layer { position: fixed; inset: 0; z-index: 1000; color: #22352e; }
 .answer-detail-backdrop { position: absolute; inset: 0; background: #172d3220; }
 .answer-detail-sheet { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(600px, calc(100% - 24px)); display: flex; flex-direction: column; background: #fdfdf9; border: 1px solid #dde1d9; border-radius: 14px; box-shadow: 0 12px 48px #202e2926; }
