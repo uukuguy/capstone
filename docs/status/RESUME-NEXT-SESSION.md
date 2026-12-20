@@ -1,6 +1,8 @@
-# Next-Session Handoff
+# Live Session Checkpoint
 
-> Updated: 2026-12-19 15:30 CST. End of session.
+> Updated: 2026-12-20 14:55 CST. **Session remains active — not a final handoff.**
+
+当前 local-dev 和 dky3-dev 为 `f6581d0f2`，功能分支未合入。见[三区实测与回退](../reviews/2026-12-20-dky3-dev.md)。先复现直接生成 PPTX 的连续参数错误及引用制品修订失败，再验证恢复和限制解除。以下为 12 月 19 日历史交接，环境版本以新记录为准。
 
 ## 核心目标
 

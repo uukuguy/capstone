@@ -2839,3 +2839,7 @@ check passed. No CI, integration or remote deployment performed.
 - 15:05 Deployed c2c0a6f76 to limit unsupported delivery. Replayed both gateway trials. [#793](../reviews/2026-12-19-dky3-work.md)
 - 15:05 Deployed de180f7e9 to compare source inputs. Both development badges show c1ea39cca019. [#794](../reviews/2026-12-19-dky3-work.md)
 - 15:30 Recorded verified deployment identities and gateway retests [180d29e59]. Approved handoff prioritizes post-load execution and resolving stale limits.
+
+## 2026-12-20
+
+- 14:55 Deployed f6581d0f2 to isolated dky3-dev after rollback and cache ownership repair. Gateway and product checks partly passed.
