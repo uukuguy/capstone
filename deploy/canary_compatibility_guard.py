@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -467,11 +468,44 @@ def check_git_diff(base_ref: str, head_ref: str, *, repo_root: Path = REPO_ROOT)
     return scan_sql_diff(proc.stdout)
 
 
+def check_runtime(project: str) -> list[GuardViolation]:
+    """Check live Compose consumers after a configuration rollout, without reading secrets."""
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', project):
+        return [GuardViolation('runtime', 'invalid_project', project, 'Invalid Compose project.')]
+    roles = ('general-pi', 'worker-native', 'api')
+    containers = [f'{project}-{role}-1' for role in roles]
+    try:
+        result = subprocess.run(
+            ['docker', 'inspect', '--format', '{{.State.StartedAt}} {{.State.Health.Status}}', *containers],
+            check=True, capture_output=True, text=True, timeout=20,
+        )
+        rows = result.stdout.splitlines()
+        if len(rows) != len(roles) or any(not row.endswith(' healthy') for row in rows):
+            raise ValueError('missing or unhealthy role')
+        starts = [datetime.fromisoformat(row.split()[0].replace('Z', '+00:00')) for row in rows]
+        stale = [role for role, start in zip(roles[1:], starts[1:]) if start <= starts[0]]
+        if stale:
+            return [GuardViolation('runtime', 'stale_executor_consumer', project,
+                f"Verify executor identity before promotion. These services predate general-pi: {', '.join(stale)}.")]
+        flag = subprocess.run(
+            ['docker', 'exec', containers[0], 'sh', '-ec', 'test "$CAPSTONE_AUTONOMOUS_WORK" = 1'],
+            capture_output=True, timeout=20,
+        )
+        if flag.returncode:
+            return [GuardViolation('runtime', 'general_pi_autonomous_work_required', project,
+                'Could not confirm CAPSTONE_AUTONOMOUS_WORK=1 on the running executor.')]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return [GuardViolation('runtime', 'runtime_unavailable', project,
+            'Check Docker access and the health of general-pi, worker-native and api.')]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Validate intranet split Compose stacks and canary schema safety.')
     parser.add_argument('--check-compose', action='store_true', help='Verify store-compose.yaml and lane-compose.yaml invariants')
     parser.add_argument('--store-compose', type=Path, default=DEFAULT_STORE_COMPOSE)
     parser.add_argument('--lane-compose', type=Path, default=DEFAULT_LANE_COMPOSE)
+    parser.add_argument('--runtime-project', help='Check live executor settings and consumer startup order')
     parser.add_argument('--base', default=None, help='Base git ref (e.g., stable SHA) for SQL compatibility diff check')
     parser.add_argument('--head', default='HEAD', help='Candidate git ref (e.g., canary SHA)')
     parser.add_argument('--json', action='store_true', help='Emit JSON summary')
@@ -481,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
         args.check_compose = True
 
     violations: list[GuardViolation] = []
+    if args.runtime_project:
+        violations.extend(check_runtime(args.runtime_project))
     if args.check_compose:
         violations.extend(check_compose_files(args.store_compose, args.lane_compose))
     if args.base:
