@@ -1,8 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 14:55 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 16:19 CST. **Session remains active — not a final handoff.**
 
-当前 local-dev 和 dky3-dev 为 `f6581d0f2`，功能分支未合入。见[三区实测与回退](../reviews/2026-12-20-dky3-dev.md)。先复现直接生成 PPTX 的连续参数错误及引用制品修订失败，再验证恢复和限制解除。以下为 12 月 19 日历史交接，环境版本以新记录为准。
+当前 local-dev 与 dky3-dev 运行中的 API、Worker、执行器均为 `7f2ed3b09`。工作分支候选 `4a788ff7a` 未切换。用户要求先核对部署与初始化，暂停底层改动与切换。见[三区对照与暂停位置](../reviews/2026-12-20-dky3-dev.md)。同版同模型的两端先验、回答选项和带入历史不同。不得用任一单轮代替多轮验证。制品和恢复问题仍待复查。以下为 12 月 19 日历史交接。
 
 ## 核心目标
 
