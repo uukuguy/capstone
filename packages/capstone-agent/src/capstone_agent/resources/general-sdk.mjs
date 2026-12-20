@@ -22,7 +22,7 @@ import {createToolCompositionTool,compositionPolicy} from './tool-composition.mj
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
-import {installWorkLoop,projectWorkTools,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
+import {followupGuidance,installWorkLoop,projectWorkTools,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
 import {alignmentFor,alignmentHintObserver,alignmentToolNames,workspaceMemoryFor,workspaceMemoryToolName} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -33,7 +33,7 @@ const nativeBatchGuidance='Prefer the admitted tool contract\'s batch filters, a
 const workAnswerGuidance='Put the final reader-facing answer inside <capstone-answer>...</capstone-answer> tags once the request is answered or confirmed limited. '+
   'Optionally precede <capstone-answer> with one single-line <capstone-work>{"findings":[...]}</capstone-work> record to cite node refs or resolve prior limits. Do not add text to tool calls. ';
 const executionGuidance=work=>'Within this native task, organize an action around a useful execution intent, not an individual file operation. '+
-  (work?workAnswerGuidance:
+  (work?workAnswerGuidance:followupGuidance+
   'Begin the text of every response with one concise single-line // comment, in the user\'s language, stating the immediate action this response will perform. Put this before tool calls or the answer body. Use a concrete action, not private reasoning or a claim of success. Keep it under 60 characters where possible. Include it in this response; never add a separate model request or tool call for the comment. '+
   'For the final reader-facing response, put only the answer in <capstone-answer>...</capstone-answer>, in the user language. Keep the action comment outside this boundary. Do not include self-directed analysis, planning or statements about preparing an answer inside it. This is presentation metadata, not a tool call. ')+
   'For a requested analytical presentation, separate available evidence, failed retrieval and unverified coverage. A timeout is not proof of absent data. Do not silently replace the requested analysis with a data-availability deck or treat it as complete fulfillment. Include charts from supported comparable observations where available; state specific missing comparisons, without inventing data. '+

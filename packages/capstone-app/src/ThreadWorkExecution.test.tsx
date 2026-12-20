@@ -405,7 +405,7 @@ it('sends and withdraws a durable supplement while the original native attempt c
   expect(server.work.cancel_requested).toBe(false)
 })
 
-it('requests replacement only after selecting the interrupt send mode',async()=>{
+it.each(['现在进展如何？','只分析安徽电网','改为核对本地资料'])('keeps send and stop together without a mode picker for %s',async text=>{
   const server=authority({native:true});server.work.instruction_queue_available=true
   vi.stubGlobal('fetch',server.fetcher)
   render(<ThreadWorkAdapter transport={new HttpThreadTransport('','',server.fetcher,'/api/v1/threads','2')} threadId="thr_work" namespace="native-interrupt" recoveryOnly />)
@@ -413,15 +413,26 @@ it('requests replacement only after selecting the interrupt send mode',async()=>
   fireEvent.change(input,{target:{value:'开始检查'}})
   await waitFor(()=>expect((screen.getByRole('button',{name:'发送'}) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button',{name:'发送'}))
-  const mode=await screen.findByRole<HTMLSelectElement>('combobox',{name:'执行中发送方式'})
-  expect(mode.value).toBe('ask')
+  const stop=await screen.findByRole('button',{name:'停止任务'})
+  const actions=stop.closest('.capstone-composer-actions')
+  expect(actions).toBeTruthy()
+  expect(actions?.contains(screen.getByRole('button',{name:'发送'}))).toBe(true)
+  expect(screen.queryByRole('combobox',{name:'执行中发送方式'})).toBeNull()
+  expect(screen.queryByText('插问')).toBeNull()
   expect(screen.queryByRole('list',{name:'待处理补充指令'})).toBeNull()
-  fireEvent.change(mode,{target:{value:'interrupt'}})
-  fireEvent.change(input,{target:{value:'改为核对本地资料'}})
+  expect(screen.queryByText('复制接管引用')).toBeNull()
+  expect(actions?.contains(screen.getByRole('button',{name:'查看会话上下文'}))).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'对话设置'}))
+  expect(await screen.findByText('复制接管引用')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'对话设置'}))
+  fireEvent.change(input,{target:{value:text}})
   await waitFor(()=>expect((screen.getByRole('button',{name:'发送'}) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.keyDown(input,{key:'Enter'})
-  await waitFor(()=>expect(server.commands[1]?.payload).toEqual({text:'改为核对本地资料',mode:'interrupt'}))
-  await waitFor(()=>expect(mode.value).toBe('ask'))
+  await waitFor(()=>expect(server.commands[1]?.payload).toEqual({text}))
+  expect(server.work.cancel_requested).toBe(false)
+  expect(server.attemptsCreated).toBe(1)
+  fireEvent.click(stop)
+  await waitFor(()=>expect(server.commands[2]?.kind).toBe('cancel_work'))
 })
 
 it('retries an uncertain supplement with its original identity and no duplicate queue entry',async()=>{
