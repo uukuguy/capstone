@@ -1569,6 +1569,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 上述答案闭环实现与旧运行窗口规格为历史盘点；现行范围以回退/选择性补回行及dev6ff7094节点为准。
 
 ## 主图里程碑
+2026-12-20 执行中直接发送的开发改动 `2e9ac8a82` 已通过组件与执行器专项检查。以运行版为基础的独立候选 `f03f6990b` 已完成桌面及触屏模拟检查。未切换两端。补充消息按原任务排队。独立停止按钮发出取消命令。模型对自由文本的理解仍需实测。
+
 2026-12-20 [三区开发环境实测](../reviews/2026-12-20-dky3-dev.md)已切换至 `333316b6c`，工作分支尚未合入 dev。两端自动初始化画像与目录摘要相同，47 个类型、102 条类型关系。多轮结果分歧已复现，`4a788ff7a` 未部署。制品修订、直接生成 PPTX 和中断接回仍待解决。
 
 
@@ -2926,7 +2928,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 类型 | 关键进展 | 下一步 | 功能包 |
 | --- | --- | --- | --- | --- |
-| fix/work-wake-activation-limits-20261219 | 开发中 | `9213b1749` 合入网关初始化，两端仅部署 `333316b6c`。 | 保留未部署的多轮候选，待独立验收后再集成到 dev。 | shared-agent |
+| fix/work-wake-activation-limits-20261219 | 开发中 | 工作分支保留多轮候选，两端仅部署 `333316b6c`。 | 直接发送独立候选 `f03f6990b` 未部署，待独立验收后再集成到 dev。 | shared-agent |
 | docs/dky3-dev-verification-1220 | 控制记录 | 仅登记部署与实测。 | 经文档 PR 到 dev，核对控制图后关闭。 | shared-agent |
 | fix/gateway-decision-context | 已关闭 | `df35c8885` 经 #737 合入 dev，树一致。 | 无剩余动作 | shared-agent |
 | fix/gateway-reference-preflight | 已关闭 | `d3024b099` 经 #738 合入 dev，树一致。 | 无剩余动作 | shared-agent |
@@ -3228,7 +3230,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | API、Worker 与执行器 `333316b6c` | Vite 跟随工作区，App 源码未变。API 与 Worker 同镜像 `7f14e709ae8a`，执行器 `2758e18739dd`。 | 本地入口 http://127.0.0.1:5174/ [验证记录](../reviews/2026-12-20-dky3-dev.md) |
+| local-dev | API、Worker 与执行器 `333316b6c` | Vite 固定在独立检出 `333316b6c`，两端指纹 `d8adf2a8ce8c`。API 与 Worker 同镜像 `7f14e709ae8a`，执行器 `2758e18739dd`。 | 本地入口 http://127.0.0.1:5174/ [验证记录](../reviews/2026-12-20-dky3-dev.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | App、API、Worker 与执行器 `333316b6c` | API 与 Worker 同镜像 `2e90a696f42e`，执行器 `b9ce08f9022c`，App `d688ee0a34b1`。 | 开发入口 http://192.168.72.66:5176/ [业务部分通过](../reviews/2026-12-20-dky3-dev.md) |
 | local-demo | 后端 `c6cff120`，App `7ea3f08b` | API 与三 Worker 同镜像 `b4e08f3cff7c`；App 已更新，后端仍用数据探索收口版本 | App http://127.0.0.1:15173/；代理就绪，原数据卷保留。cloud-demo 基线为 faa6af9。 |
