@@ -2843,3 +2843,14 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-20
 
 - 14:55 Deployed f6581d0f2 to isolated dky3-dev after rollback and cache ownership repair. Gateway and product checks partly passed.
+- 15:14 [dde768831] Accepted source-scoped prior requests and separated the gateway directory from workspace discoveries.
+- 15:19 Both development lanes returned 47 domains. Two work tasks and two conversation attempts emitted prior progress.
+- 15:26 Traced the empty result to a model table passed as the measurement source. Retained all three zero-point receipts.
+- 15:32 [7a0821b4e] Rejected observed tables as measurement sources, matched prior object IDs and shortened Chinese progress labels.
+- 15:33 Local tests passed for 146 Python, 45 gateway script and 14 App cases. Two database tests skipped.
+- 15:43 [7a0821b4e] Both lanes returned 64.79% at 12:53 in standard and aligned sessions. Gateway receipts confirmed the sample grid.
+- 15:49 [7f2ed3b09] Both development lanes became ready. Rebuilt the isolated remote images from the compatible f6581d0f2 base after reaching the Docker layer limit.
+- 15:57 Reproduced a two-turn difference. The remote task chose a 15-minute grid and missed the peak. Preserved both attempts.
+- 16:08 [4a788ff7a] Checked bounded delivery review and prior isolation on the working branch. The candidate did not reach either lane.
+- 16:12 Stopped before local recreation at user direction. Retained both running stacks and the unpromoted candidate. No active deployment script remains.
+- 16:19 Compared live source digests, selected model, gateway, workspace priors and sampling receipts. See [the comparison](../reviews/2026-12-20-dky3-dev.md). Verified six source links at three browser widths. GitHub access used the process proxy.
