@@ -2880,3 +2880,5 @@ check passed. No CI, integration or remote deployment performed.
 - 18:06 [2e9ac8a82] Ported only direct follow-ups to dev to exclude unrelated runtime changes. Checked eight UI and seventeen steering cases.
 - The broader candidate run had the same twelve ThreadWorkExecution failures as 333316b6c. No live model or deployment acceptance. GitHub used the process proxy.
 - 18:08 [4483a0ffc] Integrated the candidate and synced #800 [9dc1e0f7b] to retain the separate deployment baseline.
+- 18:52 [f03f6990b] Promoted idle canary then stable after isolated restore, recovery, history and gateway checks. Both development lanes stayed unchanged.
+- 18:54 [de80b23f3] Synced #801 [f0b6b30e5] to record both user lanes and eight verified deployment sources.

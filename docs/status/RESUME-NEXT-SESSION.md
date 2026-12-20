@@ -1,8 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 18:07 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 18:53 CST. **Session remains active — not a final handoff.**
 
-直接发送候选 `f03f6990b` 基于两端运行版构建源码，未部署。开发线独立移植 `2e9ac8a82`。本机 5174 使用独立检出 `.worktrees/local-dev-333316b6c`，保留该目录。截图和对照日志在 `.worktrees/direct-input-1220/runs/`。执行中消息使用现有队列，原生工作仍会对在途操作做版本隔离。文字停止由模型解释，停止按钮发出取消命令。
+三区灰度版和稳定版均已更新到 `f03f6990b`。见[上线核验](../reviews/2026-12-20-dky3-user.md)。注意 `/data` 容量。开发线独立移植 `2e9ac8a82`。本机 5174 使用独立检出 `.worktrees/local-dev-333316b6c`，保留该目录。截图和对照日志在 `.worktrees/direct-input-1220/runs/`。执行中消息使用现有队列，原生工作仍会对在途操作做版本隔离。文字停止由模型解释，停止按钮发出取消命令。
 直接发送已通过 [#800](https://github.com/uukuguy/capstone/pull/800) 合入 dev `9dc1e0f7b`。网关相关的工作分支改动仍独立。
 
 ## 现场状态
