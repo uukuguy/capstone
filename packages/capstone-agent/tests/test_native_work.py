@@ -2732,9 +2732,16 @@ def test_step_progress_uses_bounded_instruction_terms_without_protocol_prose():
     config = {'dataGateway': {'catalog': {'tools': {'x': {'description': '读取入口：use raw_field 查询'}}}}}
     scope = {'kind': 'metrics', 'queries': ['风电', '光伏', 'secret', '未授权']}
     label = _step_action_label(config, ['x'], None, scopes=[scope], instruction='核对风电与光伏')
-    assert label == '检索指标（风电、光伏等，4 个检索词）'
+    assert label == '检索指标（风电、光伏等共 4 个检索词）'
     assert 'raw_field' not in _step_action_label(config, ['x'], 'Check the records')
     assert _step_action_label(config, ['x'], '核对出力口径') == '核对出力口径'
+    from capstone_agent.reader_update import clean_label
+    terms = ['调度口径风电有功功率', '含低压分布式光伏发电电力', '总出力']
+    scope = {'kind': 'metrics', 'queries': terms}
+    long = _step_action_label(config, ['x'], None, scopes=[scope], instruction='与'.join(terms))
+    assert clean_label(long) == long and long.endswith('）')
+    assert _step_action_label(config, ['x'], None, scopes=[{'job': True}]) == '核对查询任务进度'
+    assert _step_action_label(config, ['x'], None, scopes=[{'metric': True}]) == '查询指定指标的量测数据'
 
 
 def test_an_unbound_decision_label_cannot_block_a_validated_execution_choice(tmp_path):

@@ -373,11 +373,14 @@ def _step_action_label(config, tools, decision_text, *, shared_prefixes=(), zh: 
                          and re.fullmatch(r'[\u3400-\u9fff]{2,12}', v) and v in instruction))[:2]
             detail = '、'.join(terms)
             if len(queries) > len(terms):
-                detail += ('等，' if terms else '') + f'{len(queries)} 个检索词'
+                detail += ('等共 ' if terms else '') + f'{len(queries)} 个检索词'
             title = f'检索{label}' + (f'（{detail}）' if detail else '')
-            if len(tools) > 1:
+            if 1 < len(tools) and len(title) <= 38:
                 title += f'等 {len(tools)} 项操作'
             return title
+        for field, action in (('job', '核对查询任务进度'), ('metric', '查询指定指标的量测数据')):
+            if scopes and all(isinstance(s, dict) and s.get(field) is True for s in scopes):
+                return action if len(tools) == 1 else f'{action}（{len(tools)} 项操作）'
     labels: list[str] = []
     for name in tools:
         label = _tool_progress_label(config, name, shared_prefixes=shared_prefixes, zh=zh)

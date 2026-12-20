@@ -664,7 +664,9 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
           const purpose=summarizeCallArgs(c.name,args);
           const scope=['metrics','fields','tables','object_types'].includes(args.kind)
             ? {kind:args.kind,queries:Array.isArray(args.queries)
-              ? args.queries.slice(0,32).map(v=>typeof v==='string'&&v.length<=16?v:''):[]} : undefined;
+              ? args.queries.slice(0,32).map(v=>typeof v==='string'&&v.length<=16?v:''):[]}
+            : args.job_id||args.job_ref ? {job:true}
+            : args.metric_id&&args.object_ids ? {metric:true} : undefined;
           return {id:c.id,tool:c.name,fingerprint,
             ...(scope?{scope}:{}),
             ...(original===fingerprint?{}:{original_fingerprint:original}),
