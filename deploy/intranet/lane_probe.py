@@ -7,8 +7,6 @@ import uuid
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from capstone_agent.general_executor_composition import configured_general_executor
-
 
 def call(path, payload=None, workspace='enterprise'):
     headers = {
@@ -23,6 +21,8 @@ def call(path, payload=None, workspace='enterprise'):
 
 
 def inspect_lane():
+    from capstone_agent.general_executor_composition import configured_general_executor
+
     executor = configured_general_executor(os.environ)
     for _ in range(10):
         registry = executor.gateway_connections()
@@ -49,6 +49,34 @@ def inspect_lane():
     print(json.dumps(dict(catalog=catalogs[0], identity=executor.identity['config_revision'])))
 
 
+def verify_reader(thread, attempt):
+    for history in (True, False):
+        path = 'history' if history else f'attempts/{attempt}/records'
+        query = {'limit': 50} if history else {'limit': 50, 'after': 0}
+        step = answer = False
+        for _ in range(20):
+            page = call(f'/threads/{thread}/{path}?' + urlencode(query))
+            if page['thread_id'] != thread:
+                raise RuntimeError('Wrong thread')
+            for event in page['events']:
+                if event.get('attempt_id') != attempt:
+                    continue
+                payload = event['payload']
+                if (payload.get('reader_update') or {}).get('kind') == 'step':
+                    step = True
+                if event['event_type'] == 'attempt_completed' and payload.get('answer'):
+                    answer = True
+            if (step and answer) or not page['has_more']:
+                break
+            if history:
+                query['before'] = page['next_before_event_seq']
+            else:
+                query['after'] = page['next_after']
+        if not (step and answer):
+            raise RuntimeError('Missing public progress or answer')
+    print('reader verified')
+
+
 def submit():
     if call('/workspace/gateways')['selected_id'] != 'dky3-trial':
         raise RuntimeError('Wrong gateway')
@@ -66,4 +94,4 @@ def submit():
 
 
 if __name__ == '__main__':
-    {'inspect': inspect_lane, 'submit': submit}[sys.argv[1]]()
+    {'inspect': inspect_lane, 'submit': submit, 'reader': verify_reader}[sys.argv[1]](*sys.argv[2:])
