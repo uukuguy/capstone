@@ -2864,3 +2864,4 @@ check passed. No CI, integration or remote deployment performed.
 - 18:52 [f03f6990b] Promoted idle canary then stable after isolated restore, recovery, history and gateway checks. Both development lanes stayed unchanged.
 - 19:18 [43950ba27] Pinned intranet autonomous work to restore progress. Verified four steps on updated 5176. GitHub used the process proxy.
 - 19:31 [f167ee636] Restarted stale executor consumers after rejected admission. Added rollout checks. Independent tasks passed. GitHub used the process proxy.
+- 19:50 [0ae3dc20c] Gated DKY3 promotion on current gateway tasks. Verified stable history and development probe. GitHub used the process proxy.

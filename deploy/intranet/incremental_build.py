@@ -268,14 +268,10 @@ def generate_native_incremental_dockerfile(
 def generate_app_incremental_dockerfile(
     base_image: str,
     target_rev: str,
-    *,
-    rebuild_app: bool = False,
 ) -> str:
-    """Build App image offline over base_image, replacing /srv only when App source changed."""
+    """Replace the complete bundle with the selected lane and source receipt."""
     if not re.fullmatch(r'[a-f0-9]{40}', target_rev):
         raise ValueError('target_rev must be a 40-char commit SHA')
-    if not rebuild_app:
-        return f'FROM {base_image}\nLABEL org.opencontainers.image.revision={target_rev}\n'
     return f"""FROM {base_image}
 LABEL org.opencontainers.image.revision={target_rev}
 COPY Caddyfile /etc/caddy/Caddyfile
@@ -375,8 +371,9 @@ def run_incremental_build(
     general_pi_df = _git(repo_root, 'show', f'{elig.target_rev}:deploy/general-pi.Dockerfile')
     df_backend = generate_backend_incremental_dockerfile(base_backend_tag, elig.target_rev, elig.deleted_files)
     df_native = generate_native_incremental_dockerfile(base_native_tag, general_pi_df, elig.target_rev)
-    rebuild_app = elig.app_changed or force_app
-    df_app = generate_app_incremental_dockerfile(base_app_tag, elig.target_rev, rebuild_app=rebuild_app)
+    # The bundle embeds the lane and full revision, including backend-only changes.
+    reuse_verified = lane in ('dky3-canary', 'dky3-stable')
+    df_app = generate_app_incremental_dockerfile(base_app_tag, elig.target_rev)
 
     plan = {
         'schema': 'capstone-intranet-incremental-build/1',
@@ -385,7 +382,8 @@ def run_incremental_build(
         'base_rev': elig.base_rev,
         'target_rev': elig.target_rev,
         'changed_files_count': len(elig.changed_files),
-        'app_rebuilt': rebuild_app,
+        'app_rebuilt': True,
+        'reuse_verified_backend': reuse_verified,
         'tags': {'backend': out_backend_tag, 'native': out_native_tag, 'app': out_app_tag},
         'dry_run': dry_run,
     }
@@ -414,10 +412,9 @@ def run_incremental_build(
                 work_dir / 'Dockerfile.app.inc',
                 work_dir / 'native-preflight.sh',
             ]
-            if rebuild_app:
-                dist_tar = _build_local_app_dist(repo_root, elig.target_rev, lane, target_short, work_dir)
-                shutil.copy2(repo_root / 'deploy/dev-trial/Caddyfile', work_dir / 'Caddyfile')
-                files_to_copy.extend([dist_tar, work_dir / 'Caddyfile'])
+            dist_tar = _build_local_app_dist(repo_root, elig.target_rev, lane, target_short, work_dir)
+            shutil.copy2(repo_root / 'deploy/dev-trial/Caddyfile', work_dir / 'Caddyfile')
+            files_to_copy.extend([dist_tar, work_dir / 'Caddyfile'])
 
             # Compute SHA-256 manifest before scp.
             checksum_lines = []
@@ -440,10 +437,17 @@ def run_incremental_build(
                 app_build_cmd = (
                     f'tar -xzf app-dist.tar.gz -C app && cp Caddyfile app/Caddyfile && '
                     f'docker build --pull=false -f Dockerfile.app.inc -t {shlex.quote(out_app_tag)} app'
-                    if rebuild_app
-                    else f'docker build --pull=false -f Dockerfile.app.inc -t {shlex.quote(out_app_tag)} app'
                 )
                 preflight_cmd = '' if skip_preflight else f'bash native-preflight.sh {shlex.quote(out_native_tag)}'
+                if reuse_verified:
+                    backend_cmd = f"""for role in api worker-native general-pi; do
+    tag={shlex.quote(out_backend_tag)}
+    if [[ "$role" == general-pi ]]; then tag={shlex.quote(out_native_tag)}; fi
+    [[ $(docker image inspect -f '{{{{.Id}}}}' "$tag") == $(docker inspect -f '{{{{.Image}}}}' "capstone-dky3-dev-5176-$role-1") ]]
+done"""
+                else:
+                    backend_cmd = f"""docker build --pull=false -f Dockerfile.backend.inc -t {shlex.quote(out_backend_tag)} ctx
+docker build --pull=false -f Dockerfile.native.inc -t {shlex.quote(out_native_tag)} ctx"""
                 remote_script = f"""set -euo pipefail
 umask 022
 cd {shlex.quote(remote_dir)}
@@ -453,8 +457,7 @@ for base_img in {shlex.quote(base_backend_tag)} {shlex.quote(base_native_tag)} {
 done
 tar -xzf source.tar.gz -C ctx
 chmod -R a+rX ctx
-docker build --pull=false -f Dockerfile.backend.inc -t {shlex.quote(out_backend_tag)} ctx
-docker build --pull=false -f Dockerfile.native.inc -t {shlex.quote(out_native_tag)} ctx
+{backend_cmd}
 {app_build_cmd}
 {preflight_cmd}
 for img in {shlex.quote(out_backend_tag)} {shlex.quote(out_native_tag)} {shlex.quote(out_app_tag)}; do
@@ -491,7 +494,7 @@ def main() -> int:
     parser.add_argument('--lane', choices=('dky3-dev', 'dky3-canary', 'dky3-stable'), default='dky3-dev')
     parser.add_argument('--remote-base', default=DEFAULT_REMOTE_BASE)
     parser.add_argument('--tag-suffix', default='')
-    parser.add_argument('--force-app', action='store_true')
+    parser.add_argument('--force-app', action='store_true', help='Compatibility flag. The App is always rebuilt.')
     parser.add_argument('--skip-preflight', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()

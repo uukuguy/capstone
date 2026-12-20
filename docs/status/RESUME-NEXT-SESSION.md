@@ -1,6 +1,8 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-20 19:31 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-20 19:50 CST. **Session remains active — not a final handoff.**
+
+三区日常部署使用[统一发布入口](../../deploy/intranet/README.md#routine-dky3-rollout)。三端仍为 `f03f6990b`。已读回稳定版常驻 Worker 的成功事件。发布流程的重建和回退仅做隔离测试。未新增用户通道测试会话。
 
 变更执行器配置会改变任务身份。先确认通道空闲，执行器就绪后重启 Worker 和 API。运行 `--runtime-project` 检查并验证任务。已保留 stable 拒收的原记录，未重放。
 
