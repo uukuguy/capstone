@@ -254,7 +254,12 @@ def _session_work(claim, source):
     if (source != {'thread_id': claim.thread_id, 'attempt_id': previous}
             or (claim.submission or {}).get('_debug_investigation')):
         previous = None
-    return {'session_work': {'schema': 'session-work/1', **binding.to_document(),
+    submission = claim.submission or {}
+    inputs = {}
+    if submission.get('_resource_manifests') and 'attachment_refs' in submission:
+        # Inventory is broader than the files attached to this instruction.
+        inputs = {'work_inputs': {'schema': 'work-inputs/1', 'attached': list(submission['attachment_refs'])}}
+    return {**inputs, 'session_work': {'schema': 'session-work/1', **binding.to_document(),
             'goal_revision': task.goal_revision, 'attempt_id': claim.attempt.attempt_id, 'previous': previous}}
 
 
@@ -270,6 +275,8 @@ def checked_native_context(value):
             raise ValueError('Session work requires an aligned instruction')
         checked_session_work(value['session_work'], value.get('selected_task_source'))
         fields.add('session_work')
+        if 'work_inputs' in value:
+            fields.add('work_inputs')
     if isinstance(value, dict) and 'debug_scope' in value:
         from .debug_sources import checked_debug_scope
         checked_debug_scope(value['debug_scope'])
@@ -338,6 +345,18 @@ def checked_native_context(value):
     origins = value.get('resource_origins', [])
     # Each entry has already passed checked_resource and canonical equality.
     by_id = {item['resource_id']: item for item in cast(list[dict], resources)}
+    if 'work_inputs' in value:
+        inputs = value['work_inputs']
+        session = value.get('session_work')
+        if (not isinstance(inputs, dict) or not isinstance(session, dict) or not by_id
+                or set(inputs) != {'schema', 'attached'} or inputs['schema'] != 'work-inputs/1'):
+            raise ValueError('Invalid instruction file selection')
+        attached = inputs['attached']
+        if (not isinstance(attached, list)
+                or any(not isinstance(key, str) or key not in by_id
+                       or by_id[key]['thread_id'] != session['thread_id'] for key in attached)
+                or len(set(attached)) != len(attached)):
+            raise ValueError('Invalid instruction file selection')
     if (not isinstance(origins, list) or len(by_id) != len(resources)
             or len({item['resource_id'] for item in origins
                     if isinstance(item, dict) and isinstance(item.get('resource_id'), str)}) != len(origins)):

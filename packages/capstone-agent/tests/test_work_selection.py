@@ -125,6 +125,14 @@ def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store)
     binding = service._native_binding
     context = native_context_for(claim, binding)
     assert context["work_selection"]["requirements"] == [item]
+    assert context["work_inputs"] == {"schema": "work-inputs/1", "attached": [item["resource_id"]]}
+    from capstone_agent.native_task_context import checked_native_context
+    for invalid in (dict(attached=["foreign"]), dict(attached=[item["resource_id"]] * 2),
+                    dict(attached="all"), dict(schema="other"), dict(active=True)):
+        with pytest.raises(ValueError):
+            checked_native_context(dict(context, work_inputs=context["work_inputs"] | invalid))
+    with pytest.raises(ValueError):
+        checked_native_context({k: v for k, v in context.items() if k != "session_work"})
     assert context["resource_manifests"][0]["sha256"] == item["sha256"]
     with pytest.raises(ValueError):
         native_context_for(claim, {**binding, 'capability': {**binding['capability'], 'work_runtime': {}}})

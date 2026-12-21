@@ -412,8 +412,8 @@ export function createApplicationToolDiscovery(config) {
     contractHashes:{...gateway?.catalog.tool_hashes,...domain?.catalog.tool_hashes},admittedNames,cwd:config.toolResultCwd,useLedger:gatewayUseLedger(config)});
 }
 
-export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction, historyBatchBytes=24576, sections=[]) {
-  const {inline}=historyInlineSelection(history,instruction);
+export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction, historyBatchBytes=24576, sections=[], indexedWork=false) {
+  const {inline}=historyInlineSelection(history,instruction,indexedWork);
   const grants=new Set(admitted), stable=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
   const loaded=new Set();
   let contracts=new Map();
@@ -631,7 +631,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     };
     if(!config.thinToolView&&config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')){
       const history=createThinToolView([],[],undefined,undefined,config.context?.messages,config.input?.text,
-        config.runtimeLimits.history_batch_read_bytes).tool;
+        config.runtimeLimits.history_batch_read_bytes,[],config.workRuntime?.history==='index').tool;
       customTools.push(wrap({...history,description:'Read the admitted history index or selected records by index.'}));
     }
     customTools.push(guardToolExecution(workTool(config.dataGateway?observationReader:undefined),
@@ -1886,7 +1886,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         ...(config.workRuntime&&config.dataGateway&&!config.selectedGatewayObservations?.length?[]:['agent_observation_read']),
         'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
       section=>loadGuide(section??'runtime-guide'),config.runtimeLimits.tool_active_count,config.context?.messages,config.input?.text,
-      config.runtimeLimits.history_batch_read_bytes,Object.keys(guideParts));
+      config.runtimeLimits.history_batch_read_bytes,Object.keys(guideParts),config.workRuntime?.history==='index');
     config.stablePresentationStep=true;
   }
   const discovery=createApplicationToolDiscovery(config);

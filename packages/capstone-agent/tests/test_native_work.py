@@ -4230,3 +4230,40 @@ def test_measurement_peak_and_state_must_agree_with_first_events():
     assert all(fragment in body for fragment in (
         "首次候选 12 s", "首次确认 14 s", "首次解除 25 s", "最大值为 **8**，出现在 18 s", "0.1–2 Hz", "未接入实时流"))
     assert "建议" not in "\n".join(_replay({"replay": None}, True, POLICY))
+
+
+@pytest.mark.parametrize("thin", [False, True])
+def test_aligned_followup_does_not_receive_an_old_answer_from_word_overlap(tmp_path, thin):
+    cfg, req = same_work_request(2, "attempt-1")
+    cfg["thinInitialContext"] = thin
+    if thin:
+        cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load"]
+    cfg["context"]["messages"] = [
+        dict(role="user", message_id="u1", content=QUERY),
+        dict(role="assistant", message_id="a1", content=QUERY + " Obsolete computed value 91.87."),
+    ]
+    requests, _, _ = run_sdk(tmp_path, cfg, [select("agent_runtime_tools", {"history_index": 1}), DONE], task=req)
+    assert cfg["workRuntime"]["history"] == "index"
+    assert "earlier_record_count" in json.dumps(requests[0]["messages"])
+    assert "91.87" not in json.dumps(requests[0]["messages"])
+    assert "91.87" in json.dumps(requests[1]["messages"])
+
+
+def test_current_attachments_have_priority_in_the_view_without_rebinding_prior_files(tmp_path):
+    cfg, req = same_work_request(2, "attempt-1")
+    rows = [dict(INPUT_RECORD, resource_id=f"source-{i}") for i in range(1, 22)]
+    req.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": ["source-21", "source-18"]}
+    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_open")
+    cfg.update(resourceReferences=rows, resourceReferencePath=str(tmp_path / "rpc"),
+               resourceInputRoot=str(tmp_path / "inputs"))
+    port = configure_work(tmp_path, req, cfg, None, lambda: False)
+    assert port
+    view = work_step(port, 0)
+    directory = view["inputs"]["available"]
+    assert len(directory) == 16 and view["inputs"]["total"] == len(rows)
+    assert [(r["resource_id"], r["attached_here"]) for r in directory[:3]] == [
+        ("source-21", True), ("source-18", True), ("source-1", False)]
+    assert port.materials.variables["source-1"] == "CAPSTONE_INPUT_1"
+    assert port.materials.variables["source-21"] == "CAPSTONE_INPUT_21"
+    assert not view["open"] and not view["eligible_refs"] and not port.calls
+    assert not port.work.journal.load()["nodes"]

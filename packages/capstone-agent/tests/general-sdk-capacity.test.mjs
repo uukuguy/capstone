@@ -362,3 +362,26 @@ test('createThinToolView truncates oversized history_indexes batches to budget a
   assert.deepEqual(marker.remaining_indexes,[2,3]);
   assert.deepEqual(parsed.slice(0,-1).map(row=>row.history_index),[0,1]);
 });
+
+
+test('work history exposes record positions first and reads unselected text only on demand',async()=>{
+  const {historyInlineSelection,historyIndexPage}=await import('../src/capstone_agent/resources/general-context.mjs');
+  const {createThinToolView}=await import('../src/capstone_agent/resources/general-sdk.mjs');
+  const history=[
+    {role:'user',message_id:'m-1',content:'Verify seasonal feeder active power'},
+    {role:'assistant',message_id:'m-2',content:'Seasonal feeder active power was 91.87 in the old result.'},
+  ];
+  const query='Explain seasonal feeder active power';
+  const decision=historyInlineSelection(history,query,true);
+  assert.equal(decision.reason,'work_history_index');
+  assert.deepEqual([...decision.inline],[]);
+  const brief=historyIndexPage(history,undefined,undefined,undefined,decision.inline,false);
+  assert.deepEqual(brief.earlier_records,[{index:0,role:'user'},{index:1,role:'assistant'}]);
+  assert.equal(JSON.stringify(brief).includes('91.87'),false);
+  const reader=createThinToolView([],[],undefined,16,history,query,24576,[],true).tool;
+  const result=await reader.execute('source',{history_index:1});
+  assert.equal(JSON.parse(result.content[0].text).record.content,history[1].content);
+  const selected=historyInlineSelection(history,'Please use m-2',true);
+  assert.equal(selected.reason,'explicit_message_reference');
+  assert.deepEqual([...selected.inline],[1]);
+});

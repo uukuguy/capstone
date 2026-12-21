@@ -78,11 +78,14 @@ def _confirm_clock(clock, result):
 class NativeMaterials:
     """Only the host can associate an opened version with a program input."""
 
-    def __init__(self, config, grants):
+    def __init__(self, config, grants, inputs=None):
         self.records = {r["resource_id"]: r for r in config.get("resourceReferences", ())} if grants else {}
         self.root = Path(config.get("resourceInputRoot", "."))
         self.methods = sorted(grants)
         self.historical = {r["resource_id"] for r in config.get("resourceOrigins", ())}
+        self.attached = None if inputs is None else tuple(inputs["attached"])
+        if self.records and self.attached is not None:
+            require(set(self.attached) <= self.records.keys(), "Attached file left the active input directory")
         self.variables = {key: f"CAPSTONE_INPUT_{i}" for i, key in enumerate(self.records, 1)}
         self.bash = "bash" in config["applicationPolicy"]["allowed_tools"]
 
@@ -90,8 +93,14 @@ class NativeMaterials:
         if not self.records:
             return None
         rows = []
-        for key, row in list(self.records.items())[:16]:
+        # Preserve variable identities. Prioritize this submission only in
+        # the bounded directory, without selecting any operation or source.
+        ordered = dict.fromkeys([*(self.attached or ()), *self.records])
+        for key in list(ordered)[:16]:
+            row = self.records[key]
             summary = {k: row[k] for k in ("resource_id", "file_name", "media_type", "version", "size_bytes") if k in row}
+            if self.attached is not None:
+                summary["attached_here"] = key in self.attached
             rows.append(dict(summary, origin="previous_product" if key in self.historical else "input"))
         return dict(available=rows, total=len(self.records), methods=self.methods)
 

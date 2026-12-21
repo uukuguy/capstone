@@ -495,6 +495,17 @@ def _selected_work(storage, request, config, source_revision):
                 if state["status"] == "interrupted":
                     historical["recovery"] = recovery
             historical.update(response_kind="followup", source_compatible=compatible)
+            if "judgments" in historical:
+                # Keep unfinished obligations. Prior conclusions can be read
+                # on demand, never injected as this instruction's observations.
+                saved = historical["judgments"]
+                pending = {k: entry for k, entry in saved.items()
+                           if entry["kind"] == "constraint" or entry["kind"] in ("goal", "question", "commitment")
+                           and entry["status"] in ("open", "limited")}
+                for entry in pending.values():
+                    if "targets" in entry:
+                        entry["targets"] = [key for key in entry["targets"] if key in pending]
+                historical.update(judgments=pending, other_judgments=historical["other_judgments"] + len(saved) - len(pending))
         if alignment or (link and compatible):
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
@@ -532,7 +543,8 @@ class NativeWork:
         self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
         self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
         self.resources = _resource_grants(config, self.allowed)
-        self.materials = NativeMaterials(config, self.resources)
+        native = getattr(request, "native_context", None) or {}
+        self.materials = NativeMaterials(config, self.resources, native.get("work_inputs"))
         self.publication = {name: g.version for name, g in self.resources.items()}
         self.programs = {}
         selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
@@ -611,6 +623,8 @@ class NativeWork:
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
+            if "work_inputs" in native:
+                scope["work_inputs"] = digest(public_document(native["work_inputs"]))
         return scope
 
     def access(self):
@@ -1436,6 +1450,8 @@ def configure_work(root, request, config, gateway, cancelled, *, storage=None, r
     port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled,
                       storage=storage, read_plan=read_plan, requirements=requirements)
     config["workRuntime"] = {"schema": SCHEMA}
+    if "session_work" in native and "agent_runtime_tools" in tools:
+        config["workRuntime"]["history"] = "index"
     config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
     config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}
     return port
