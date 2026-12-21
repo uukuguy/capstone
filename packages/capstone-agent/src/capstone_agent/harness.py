@@ -1026,6 +1026,9 @@ class HarnessAttemptRunner:
             fulfillment = getattr(self._runtime, 'work_fulfillment', None)
             if fulfillment is not None and not recovery_attempted and fulfillment[0] == answer == admitted_answer:
                 terminal_payload['work_fulfillment'] = fulfillment[1]
+                application = getattr(self._runtime, 'work_application', None)
+                if application is not None:
+                    terminal_payload['work_application'] = application
             admitted_answer = presentation.value
             terminal_payload["answer"] = admitted_answer
             self._publish_shadow_decision(claim, plan)

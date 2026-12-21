@@ -122,7 +122,7 @@ def _open_items(phase, fulfillment):
 
 
 def settle_task_state(snapshot, work_payload, task_context, attempt, phase, submission, business_report=None,
-                      fulfillment=None):
+                      fulfillment=None, application=None):
     if task_context is None:
         return snapshot, work_payload
     work_id = task_context.binding.work_id
@@ -147,6 +147,11 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
     instruction_command = (submission or {}).get('_instruction_command_id')
     if instruction_command is not None:
         state['instruction_command_id'] = instruction_command
+    if application is not None:
+        from .session_control import apply_committed
+        if phase != 'completed' or fulfillment is None:
+            raise ThreadProtocolError('missing instruction fulfillment')
+        work, state['instruction_application'] = apply_committed(work, attempt.attempt_id, application)
     unconfirmed = [item['id'] for item in work.get('instruction_queue', ())
                    if item['state'] == 'delivery_unknown']
     if unconfirmed:
@@ -794,7 +799,8 @@ def parse_snapshot(document):
             state = work['task_state']
             if (not isinstance(state, dict)
                     or set(state) - {'business_report', 'business_report_source', 'handoff', 'workflow',
-                                     'instruction_command_id', 'unconfirmed_instruction_refs', 'fulfillment'} != {
+                                     'instruction_command_id', 'unconfirmed_instruction_refs', 'fulfillment',
+                                     'instruction_application'} != {
                         'schema', 'task', 'revision_ref', 'previous_revision_ref',
                         'execution', 'acceptance', 'open_items'}
                     or state['schema'] != 'capstone-task-state/1'
@@ -881,6 +887,12 @@ def parse_snapshot(document):
                     raise ThreadProtocolError('duplicate instruction identity')
                 seen_instructions.add(item['id'])
                 previous_sequence = item['sequence']
+        if 'instruction_application' in work.get('task_state', {}):
+            from .session_control import verify_application
+            state = work['task_state']
+            if state['execution']['phase'] != 'completed' or 'fulfillment' not in state:
+                raise ThreadProtocolError('missing instruction fulfillment')
+            verify_application(work, state['revision_ref'], state['instruction_application'])
         if 'goal_continuation' in work:
             continuation = work['goal_continuation']
             if (not isinstance(continuation, dict) or set(continuation) - {'product_refs', 'authority_refs', 'authority_model'} != {

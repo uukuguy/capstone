@@ -389,8 +389,10 @@ def _validate_work_receipt(receipt, document):
     from capability_agent.runtime.work_graph import MAX_NODES, STATES, digest
     if not isinstance(receipt, dict):
         raise ValueError("Invalid work receipt")
-    _fields(receipt, {"owner", "revision", "through", "answer", "outcome", "limits", "gaps"},
-            "work-receipt/1")
+    applied = receipt.get("schema") == "work-receipt/2"
+    fields = {"owner", "revision", "through", "answer", "outcome", "limits", "gaps"}
+    _fields(receipt, fields | {"applied"} if applied else fields,
+            "work-receipt/2" if applied else "work-receipt/1")
     gaps = receipt["gaps"]
     if (document.get("status") != "completed" or not isinstance(document.get("answer"), str)
             or not document["answer"].strip() or receipt["answer"] != digest(document["answer"])
@@ -403,6 +405,23 @@ def _validate_work_receipt(receipt, document):
             or sum(gaps.values()) > MAX_NODES or (not gaps) != (receipt["limits"] == digest([]))
             or receipt["outcome"] == "complete" and gaps):
         raise ValueError("Invalid work receipt")
+    if applied:
+        entries = receipt["applied"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
+            raise ValueError("Invalid instruction count")
+        seen = set()
+        through = 0
+        for index, entry in enumerate(entries):
+            if (not isinstance(entry, dict) or set(entry) != {"id", "revision", "through", "content"}
+                    or not isinstance(entry["id"], str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", entry["id"])
+                    or entry["id"] in seen or index == 0 and entry["id"] != document["task_id"]
+                    or not isinstance(entry["content"], str) or not re.fullmatch("[0-9a-f]{64}", entry["content"])
+                    or type(entry["through"]) is not int or not through < entry["through"] < receipt["through"]
+                    or index == 0 and entry["through"] != 1 or type(entry["revision"]) is not int
+                    or not 0 < entry["revision"] == receipt["revision"] - len(entries) + index + 1):
+                raise ValueError("Invalid applied instruction")
+            seen.add(entry["id"])
+            through = entry["through"]
 
 
 def _result_schema(fields):
@@ -508,12 +527,23 @@ class PiTaskResult:
             if document["work_receipt"]["owner"] != digest([
                     request.managed_workspace or request.task_id, request.parent_attempt_id, request.task_id]):
                 raise ValueError("Unmatched work receipt owner")
+            applied = document["work_receipt"].get("applied")
+            if applied and applied[0]["content"] != digest([request.task_id, request.instruction]):
+                raise ValueError("Unmatched work instruction")
         return cls(**{k: v for k, v in document.items() if k != "schema"})
 
     def to_document(self):
         fields = {field: getattr(self, field) for field in self.__dataclass_fields__
                   if field not in ('failure', 'work_receipt') or getattr(self, field) is not None}
         return {"schema": _result_schema(fields), **_json_document(fields, native_result=True)}
+
+    def applied_instructions(self):
+        receipt = self.work_receipt
+        if not receipt or "applied" not in receipt:
+            return None
+        primary, *updates = receipt["applied"]
+        return dict(attempt_id=self.parent_attempt_id, task_id=self.task_id, through=receipt["through"],
+                    revision=primary["revision"], updates=[dict(entry) for entry in updates])
 
     def fulfillment(self):
         if self.work_receipt is None:

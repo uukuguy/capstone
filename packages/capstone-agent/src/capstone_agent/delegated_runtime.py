@@ -291,11 +291,15 @@ class DelegatedRuntime:
             **task_fields)
         recoverable = (self._plan.source == 'native_conversation' and goal['goal_id'] == 'conversation'
                        and not getattr(self, '_goal_response_enabled', False))
+        from capability_agent.runtime.work_graph import digest
         self._emit(on_event, {'task_id': task_id, 'goal_id': goal['goal_id'],
             'parent_attempt_id': parent, 'child_status': 'started',
             'executor_identity': frozen['identity'], 'entrypoint': request.entrypoint,
             'route_source': self._plan.source,
-            **({'delivery_recovery_format': request.answer_format or 'plain'} if recoverable else {})})
+            **({'delivery_recovery_format': request.answer_format or 'plain',
+                'instruction_digest': digest([task_id, request.instruction]),
+                'work_owner': digest([request.managed_workspace or task_id, parent, task_id])}
+               if recoverable else {})})
 
         from .task_steps import NativeStepTracker
         from .native_research_bridge import CYCLE_CONTROL_TOOLS
@@ -694,6 +698,7 @@ class DelegatedRuntime:
         def delivered(text):
             if recoverable and result.work_receipt is not None:
                 self.work_fulfillment = (text, result.fulfillment())
+                self.work_application = result.applied_instructions()
             return result.status, text
 
         if core_reply and result.status == 'completed':
@@ -954,6 +959,7 @@ class DelegatedRuntime:
         del question, correlation_id
         self.answer_core_bundle = None
         self.work_fulfillment = None
+        self.work_application = None
         if self._resources.get('assemble_domain_report'):
             from .domain_node_report import assemble_domain_report
             node = str(self._resources.get('node_text') or '')

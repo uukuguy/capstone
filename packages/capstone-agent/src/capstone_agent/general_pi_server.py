@@ -900,7 +900,7 @@ class GeneralPiHost:
         result = PiTaskResult.from_document(document, request)
         if result.work_receipt is not None:
             from .native_work import delivery_receipt
-            if result.work_receipt != delivery_receipt(self.root, request, result.answer):
+            if result.to_document()["work_receipt"] != delivery_receipt(self.root, request, result.answer):
                 raise ValueError("Work receipt no longer matches the saved delivery")
         return result
 

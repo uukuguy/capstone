@@ -464,7 +464,8 @@ def _recover_workflow_delivery(snapshot, original, payload, artifacts, *, termin
     attempt = AttemptSnapshot(original['turn_id'], attempt_id, 'completed', None, snapshot.runtime_mode)
     return settle_task_state(updated, {'work_id': restored['work_id'], 'work': project_work(updated, restored)},
                              context, attempt, 'completed', original['submission_snapshot'],
-                             payload.get('task_state_report'), payload.get('work_fulfillment'))
+                             payload.get('task_state_report'), payload.get('work_fulfillment'),
+                             payload.get('work_application'))
 
 
 def _prepare_terminal_transition(
@@ -483,7 +484,7 @@ def _prepare_terminal_transition(
         raise ThreadProtocolError("result projection already exists")
     business_report = payload.get('task_state_report')
     public_payload = {key: value for key, value in payload.items()
-                      if key not in {'task_state_report', 'work_fulfillment'}}
+                      if key not in {'task_state_report', 'work_fulfillment', 'work_application'}}
     event_payload, projection_parts = _terminal_result_delivery(public_payload, result_projections)
     from .thread_work import settle_task_state, work_event_payload
     updated, work_payload = work_event_payload(
@@ -581,7 +582,7 @@ def _prepare_terminal_transition(
             updated = replace(updated, works=tuple(works))
     updated, work_payload = settle_task_state(
         updated, work_payload, claim.task_context, claim.attempt, phase, claim.submission, business_report,
-        payload.get('work_fulfillment'))
+        payload.get('work_fulfillment'), payload.get('work_application'))
     updated = _result_projection_window(updated, result_projections)
     return updated, {**event_payload, **work_payload}, projection_parts
 
@@ -1018,6 +1019,7 @@ def _conversation_model_object(context: object, context_id: str | None) -> dict[
 
 def _conversation_from_events(events: list[EventEnvelope], attempts: Mapping[str, Any],
                               thread_id: str, cutoff: int, *, investigation=None) -> ConversationContext:
+    from .session_control import history_inputs
     rows = []
     for event in events:
         if (event.thread_id != thread_id or event.event_seq > cutoff or event.visibility != "public"
@@ -1040,22 +1042,25 @@ def _conversation_from_events(events: list[EventEnvelope], attempts: Mapping[str
                      "model_context_id": event.model_context_id, "status": event.event_type.removeprefix("attempt_"),
                      "instruction": (None if (record.get('submission') or {}).get('_mission_review') else
                          (record.get('submission') or {}).get('input', {}).get('text', record["instruction"])), "answer": answer,
-                     "admitted_instructions": [dict(item.payload) for item in events
+                     "admitted_instructions": history_inputs(event.attempt_id, event.payload.get("work"), [
+                         dict(item.payload) for item in events
                          if item.thread_id == thread_id and item.attempt_id == event.attempt_id
                          and item.visibility == 'public' and item.event_seq <= event.event_seq
-                         and item.event_type == 'instruction_admitted'],
+                         and item.event_type == 'instruction_admitted']),
                      "object": _conversation_model_object(record.get("model_context"), event.model_context_id)})
     return project_conversation(rows, cutoff)
 
 
 def _conversation_from_postgres(connection: psycopg.Connection[dict[str, Any]], thread_id: str,
                                 cutoff: int, *, work_id: str | None = None, investigation=None) -> ConversationContext:
+    from .session_control import history_inputs
     rows = connection.execute("""SELECT e.turn_id, e.attempt_id, e.model_context_id,
         CASE WHEN r.event_seq IS NOT NULL THEN 'completed'
             ELSE replace(e.event_type, 'attempt_', '') END AS status,
         CASE WHEN a.submission_snapshot ? '_mission_review' THEN NULL
             ELSE COALESCE(a.submission_snapshot->'input'->>'text', a.instruction) END AS instruction,
         COALESCE(r.payload->>'answer', e.payload->>'answer') AS answer,
+        COALESCE(r.payload->'work', e.payload->'work') AS terminal_work,
         e.event_seq, a.model_context_snapshot FROM capstone_thread_events e JOIN capstone_thread_attempts a
         ON a.thread_id = e.thread_id AND a.attempt_id = e.attempt_id
         LEFT JOIN capstone_thread_events r ON r.thread_id=e.thread_id AND r.attempt_id=e.attempt_id
@@ -1070,6 +1075,8 @@ def _conversation_from_postgres(connection: psycopg.Connection[dict[str, Any]], 
             FROM capstone_thread_events WHERE thread_id=%s AND attempt_id=%s
             AND event_seq <= %s AND visibility='public' AND event_type='instruction_admitted'
             ORDER BY event_seq""", (thread_id, row['attempt_id'], row['event_seq'])).fetchall()]
+        row['admitted_instructions'] = history_inputs(
+            row['attempt_id'], row.pop('terminal_work'), row['admitted_instructions'])
         row["object"] = _conversation_model_object(row["model_context_snapshot"], row["model_context_id"])
         if row["status"] == "completed" and row["answer"] is None:
             deltas = connection.execute("""SELECT payload->>'text' AS text FROM capstone_thread_events
@@ -6046,7 +6053,8 @@ class PostgresThreadService(NativeExecutionOwner):
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(snapshot, original, payload, artifacts)
                     payload = {**payload, **work_payload}
-                append('attempt_delivery_recovered', {k: v for k, v in payload.items() if k != 'work_fulfillment'})
+                append('attempt_delivery_recovered', {k: v for k, v in payload.items()
+                    if k not in {'work_fulfillment', 'work_application', 'task_state_report'}})
             elif status == 'terminal_observed':
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(

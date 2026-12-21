@@ -487,7 +487,7 @@ class NativeWork:
         self.predecessor = prior[0] if prior else None
         revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
-                                      read_plan=read_plan, requirements=requirements)
+                                      read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
     def access(self):
@@ -535,14 +535,14 @@ class NativeWork:
         return dict(source=root, ref=ref, selector=digest(selected))
 
     def supplement(self, identity, content):
-        """Only called after the application acknowledges an actual user frame."""
+        """Commit the received user frame before acknowledging its admission."""
         if identity in self.supplements:
             require(self.supplements[identity] == content, "Instruction changed")
             return
         merged = self.input + "\n" + "\n".join(
             f"User update ({key}): {value}" for key, value in {**self.supplements, identity: content}.items())
         self.work.instruct(identity, merged, scope={"instruction": identity},
-                           expected=self.work.snapshot()["revision"])
+                           expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
@@ -1153,9 +1153,20 @@ def delivery_receipt(root, request, answer):
     for key in limits:
         kind = nodes[key]["kind"]
         gaps[kind] = gaps.get(kind, 0) + 1
-    return dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
-                revision=state["revision"], through=state["seq"], answer=digest(answer),
-                outcome=result["outcome"], limits=digest(sorted(limits)), gaps=gaps)
+    receipt: dict[str, Any] = dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
+                   revision=state["revision"], through=state["seq"], answer=digest(answer),
+                   outcome=result["outcome"], limits=digest(sorted(limits)), gaps=gaps)
+    instructions = state["instructions"]
+    if any("through" in row or "content" in row for row in instructions.values()):
+        require(all({"revision", "through", "content"} <= row.keys() for row in instructions.values()),
+                "Incomplete instruction record")
+        applied = [dict(id=key, revision=row["revision"], through=row["through"], content=row["content"])
+                   for key, row in sorted(instructions.items(), key=lambda item: item[1]["through"])]
+        require(applied[0]["id"] == task and applied[0]["content"] == digest([task, request.instruction])
+                and state["binding"]["run"] == attempt and state["binding"]["lease"] == task,
+                "Work instruction belongs to a different request")
+        receipt.update(schema="work-receipt/2", applied=applied)
+    return receipt
 
 
 def eligible(config):

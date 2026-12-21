@@ -844,7 +844,7 @@ class Work:
         return self._commit(state, updates, "handoff", reset=reset)
 
     def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None,
-                 read_plan=None, requirements=None):
+                 read_plan=None, requirements=None, source_text=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
@@ -854,7 +854,13 @@ class Work:
         require(prior_direct is None or predecessor and isinstance(prior_direct, list) and all(
                 isinstance(key, str) and len(key) == 64 and not set(key) - set("0123456789abcdef")
                 for key in prior_direct), "Invalid inherited action guard")
+        applied = {}
+        if source_text is not None:
+            text(source_text, 262144)
+            require(instruction.endswith(source_text), "Instruction source is absent")
+            applied = dict(content=digest([identity, source_text]), through=state.get("seq", 0) + 1)
         signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else [])
+                           + ([{"source": applied["content"]}] if applied else [])
                            + ([prior_direct] if prior_direct else [])
                            + ([{"read_plan": read_plan}] if read_plan is not None else [])
                            + ([{"requirements": requirements}] if requirements is not None else []))
@@ -884,7 +890,8 @@ class Work:
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope,
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
-                       instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
+                       instructions={**state.get("instructions", {}),
+                                     identity: dict(digest=signature, revision=revision, **applied)},
                        nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),

@@ -33,6 +33,11 @@ def recover_exited_native_deliveries(service, executor) -> int:
                         or (result.task_id, result.parent_attempt_id) != (task_id, attempt_id)
                         or result.to_document()['executor_identity'] != binding['executor_identity']):
                     raise ValueError('native receipt identity differs from the original instruction')
+                receipt = result.work_receipt
+                if receipt and 'applied' in receipt and (
+                        receipt['owner'] != binding.get('work_owner')
+                        or receipt['applied'][0]['content'] != binding.get('instruction_digest')):
+                    raise ValueError('native work does not match the admitted instruction')
                 outcome = 'ineligible'
                 if result.status in {'failed', 'cancelled'}:
                     code = (result.failure or {}).get('code')
@@ -85,6 +90,8 @@ def recover_exited_native_deliveries(service, executor) -> int:
                             payload['answer_core_summary'] = summary
                         if result.work_receipt is not None and answer != UNCONFIRMED:
                             payload['work_fulfillment'] = result.fulfillment()
+                            if (application := result.applied_instructions()) is not None:
+                                payload['work_application'] = application
                         outcome = 'recovered'
         except Exception as error:
             logging.getLogger(__name__).warning(

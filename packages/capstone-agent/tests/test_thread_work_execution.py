@@ -82,6 +82,74 @@ def test_mission_ownership_check_precedes_settlement_lock(execution_store, monke
     assert observations == [claim.workspace_name]
 
 
+@pytest.mark.parametrize("lost_ack", [True, False])
+def test_session_effect_is_bound_to_work_and_replayed_once(queue_store, lost_ack):
+    from hashlib import sha256
+    from capability_agent.runtime.work_graph import digest
+    from capstone_agent.thread_protocol import ThreadSnapshot
+
+    store, tid = queue_store
+    store.submit_command(command(store, tid, "send_message", "first", payload={"text": "Calculate"}))
+    claim = store.claim_attempt("worker", 30)
+    work = store.snapshot(tid).works[0]
+    attempt = claim.attempt.attempt_id
+    assert store.submit_command(command(store, tid, "queue_instruction", "change", work_id=work["work_id"],
+        revision=work["revision"], payload={"text": "Only the last minute"})).status == "accepted"
+    store.reserve_instruction(claim, "cmd_change")
+    if not lost_ack:
+        store.acknowledge_instruction(claim, "cmd_change")
+    update = dict(id="cmd_change", revision=6, through=4, content=digest(["cmd_change", "Only the last minute"]))
+    effect = dict(attempt_id=attempt, task_id="pi-" + sha256((attempt + "\0conversation").encode()).hexdigest(),
+                  through=8, revision=5, updates=[update])
+    payload = dict(answer="Done", work_application=effect, work_fulfillment=dict(outcome="complete", gap_count=0))
+    store.finish_attempt(claim, phase="completed", payload=payload)
+    snap = store.snapshot(tid)
+    saved = ThreadSnapshot.from_document(snap.to_document()).works[0]
+    assert saved["instruction_queue"][0]["state"] == "admitted"
+    assert saved["task_state"]["instruction_application"] == {
+        "schema": "instruction-application/1", "through": 8, "revision": 5,
+        "updates": [dict(id="cmd_change", revision=6, through=4)]}
+    assert saved["task_state"]["instruction_command_id"] == "cmd_first"
+    assert "unconfirmed_instruction_refs" not in saved["task_state"]
+    terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
+    assert "work_application" not in terminal.payload and update["content"] not in str(terminal.payload)
+    assert store.submit_command(command(store, tid, "send_message", "next", work_id=work["work_id"],
+        revision=saved["revision"], payload={"text": "Explain"})).status == "accepted"
+    next_claim = store.claim_attempt("new", 30)
+    messages = next_claim.conversation_context.messages
+    assert [m["content"] for m in messages].count("Only the last minute") == 1
+    store.finish_attempt(next_claim, phase="completed", payload={"answer": "Explained"})
+    assert "instruction_application" not in store.snapshot(tid).works[0]["task_state"]
+
+
+def test_session_rejects_foreign_or_unverified_effect(queue_store):
+    from hashlib import sha256
+    from capability_agent.runtime.work_graph import digest
+    from capstone_agent.thread_protocol import ThreadProtocolError
+    from capstone_agent.thread_service import _prepare_terminal_transition
+
+    store, tid = queue_store
+    store.submit_command(command(store, tid, "send_message", "first", payload={"text": "Calculate"}))
+    claim = store.claim_attempt("worker", 30)
+    work = store.snapshot(tid).works[0]
+    attempt = claim.attempt.attempt_id
+    store.submit_command(command(store, tid, "queue_instruction", "change", work_id=work["work_id"],
+        revision=work["revision"], payload={"text": "Only the last minute"}))
+    store.reserve_instruction(claim, "cmd_change")
+    store.acknowledge_instruction(claim, "cmd_change")
+    update = dict(id="cmd_change", revision=2, through=3, content=digest(["cmd_change", "Only the last minute"]))
+    effect = dict(attempt_id=attempt, task_id="pi-" + sha256((attempt + "\0conversation").encode()).hexdigest(),
+                  through=4, revision=1, updates=[update])
+    before = store.snapshot(tid)
+    for patch in [dict(attempt_id="other"), dict(task_id="other"), dict(through=3), dict(updates=[]),
+                  dict(updates=[dict(update, content="incorrect")]), dict(updates=[dict(update, id="other")]),
+                  dict(updates=[dict(update, revision=True)]), dict(updates=[update, update])]:
+        with pytest.raises(ThreadProtocolError):
+            _prepare_terminal_transition(before, claim, "completed", dict(
+                answer="Done", work_application={**effect, **patch}, work_fulfillment=dict(outcome="complete", gap_count=0)))
+    assert store.snapshot(tid) == before
+
+
 def test_durable_instruction_reservation_and_admission(queue_store):
     from capstone_agent.thread_service import ThreadExecutionError
     store, thread_id = queue_store

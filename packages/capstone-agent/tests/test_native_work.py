@@ -21,7 +21,8 @@ SDK = ROOT / ".grid-agent/runtime/pi/source/packages/coding-agent/dist/index.js"
 EXTENSION = Path(general_pi_executor.__file__).parent / "resources/general-context.mjs"
 READ = "data_gateway_lookup"
 QUERY = "Inspect the selected source and report the result."
-REQUEST = SimpleNamespace(task_id="task-1", parent_attempt_id="attempt-1", managed_workspace="workspace-1")
+REQUEST = SimpleNamespace(task_id="task-1", parent_attempt_id="attempt-1", managed_workspace="workspace-1",
+                          instruction=QUERY)
 DONE = {"content": "<capstone-answer>Ready.</capstone-answer>"}
 
 
@@ -35,6 +36,40 @@ def config():
                                                     "agent_workspace_memory", "agent_align_checkpoint"]},
             "researchRuntime": {"deepResearch": False, "adaptiveAgentLoop": True},
             "deadlineAt": int(time.time() * 1000) + 30000}
+
+
+def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    from capstone_agent.native_work import delivery_receipt
+    from capstone_agent.pi_delegation import PiTaskRequest, PiTaskResult
+
+    request = PiTaskRequest("task-1", "attempt-1", "direct", QUERY, (), (), {"engine": "pi"}, 3)
+    port = configure_work(tmp_path, request, config(), None, lambda: False)
+    port.supplement("update-1", "Use the corrected interval.")
+    port.supplement("update-1", "Use the corrected interval.")
+    port.supplement("update-2", "Retain the original report.")
+    port.work.deliver({"text": "Done"})
+    receipt = delivery_receipt(tmp_path, request, "Done")
+    assert receipt["schema"] == "work-receipt/2"
+    assert receipt["applied"] == [
+        dict(id=identity, revision=n, through=n, content=digest([identity, text]))
+        for n, (identity, text) in enumerate([
+            (request.task_id, QUERY), ("update-1", "Use the corrected interval."),
+            ("update-2", "Retain the original report.")], 1)]
+    assert "corrected" not in str(receipt)
+    result = PiTaskResult("task-1", "attempt-1", request.executor_identity, "completed", "Done", (), (), {},
+                          work_receipt=receipt)
+    document = result.to_document()
+    assert PiTaskResult.from_document(document, request).to_document() == document
+    first, second, last = receipt["applied"]
+    for invalid in ([], [first, second], [first, last, second], [first, dict(second, id=first["id"]), last],
+                    [dict(first, content="a"*64), second, last], [first, dict(second, through=1), last],
+                    [first, dict(second, revision=True), last], [first, second, dict(last, through=receipt["through"])],
+                    [dict(first, id="unrelated"), second, last], [first, second, dict(last, extra=True)]):
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document(dict(document, work_receipt=dict(receipt, applied=invalid)), request)
+    assert result.applied_instructions()["attempt_id"] == request.parent_attempt_id
+    assert len(result.applied_instructions()["updates"]) == 2
 
 
 def select(name, args, call_id="call_one"):
@@ -244,6 +279,8 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
         assert terminal.payload["alignment_checkpoint_id"] in first.answer
         state = terminal.payload["work"]["task_state"]
+        assert state["instruction_application"]["through"] == saved["work_receipt"]["through"]
+        assert state["instruction_command_id"] == "cmd_ask"
         assert state["fulfillment"]["outcome"] == "needs_input"
         assert state["open_items"] == [{"kind": "work_incomplete", "reason": "needs_input"}]
         assert state["acceptance"] == "undecided" and state["execution"]["phase"] == "completed"

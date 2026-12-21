@@ -971,10 +971,14 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
     attempt_id = claim.attempt.attempt_id
     task_id = 'pi-' + sha256((attempt_id + '\0conversation').encode()).hexdigest()
     identity = {'engine': 'pi'}
+    from capability_agent.runtime.work_graph import digest
+    owner = digest([DEFAULT_WORKSPACE, attempt_id, task_id])
+    content = digest([task_id, claim.instruction])
     service.append_runtime_event(claim, event_type='runtime_event', payload={
         'task_id': task_id, 'parent_attempt_id': attempt_id, 'entrypoint': 'delegated',
         'goal_id': 'conversation', 'child_status': 'started', 'executor_identity': identity,
         'route_source': 'native_conversation', 'delivery_recovery_format': 'plain',
+        'instruction_digest': content, 'work_owner': owner,
     }, visibility='diagnostic')
     if phase == 'interrupted':
         service.append_runtime_event(claim, event_type='attempt_worker_diagnostic',
@@ -996,10 +1000,12 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
     failure = {'code': 'runtime_failed', 'phase': 'execution'} if terminal == 'failed' else None
     work_receipt = None
     if workflow in {'conversation', 'changed_conversation'} and terminal == 'completed':
-        from capability_agent.runtime.work_graph import digest
-        work_receipt = dict(schema='work-receipt/1', owner=digest([DEFAULT_WORKSPACE, attempt_id, task_id]),
+        work_receipt = dict(schema='work-receipt/1', owner=owner,
                        revision=1, through=127, answer=digest('Source checked'), outcome='limited',
                        limits=digest(['a', 'b', 'c']), gaps={'question': 3})
+        if phase == 'interrupted':
+            work_receipt.update(schema='work-receipt/2',
+                                applied=[dict(id=task_id, revision=1, through=1, content=content)])
     result = PiTaskResult(task_id, attempt_id, identity, terminal,
                           'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure,
                           work_receipt=work_receipt)
@@ -1012,6 +1018,9 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
         assert 'work_fulfillment' not in recovered.payload and 'work_receipt' not in str(recovered.payload)
         if workflow == 'conversation':
             state = recovered.payload['work']['task_state']
+            if phase == 'interrupted':
+                assert state['instruction_application']['through'] == 127
+            assert 'work_application' not in recovered.payload and content not in str(recovered.payload)
             assert state['fulfillment'] == {'outcome': 'limited', 'gap_count': 3}
             assert state['open_items'] == [{'kind': 'work_incomplete', 'reason': 'limited'}]
             assert state['execution']['phase'] == 'completed' and state['acceptance'] == 'undecided'
