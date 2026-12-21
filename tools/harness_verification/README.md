@@ -8,6 +8,33 @@ curl -fLsS https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools
 packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py runs/verification/tla2tools.jar
 ```
 
+## Lean 4 的归纳证明和实现对照
+
+离线入口 `make check-harness-lean` 使用本机已安装的 Lean 4.36.0 和标准库。可以用
+`elan toolchain install leanprover/lean4:v4.36.0` 预装，或将 `LEAN4` 指向对应编译器。
+`make check-harness` 先运行这项检查，再执行 TLC、回放和各层测试。工具缺失、版本不符、
+证明失败、输出数量变化和对照不一致都会中断检查。在线请求不执行 Lean、TLC 或安装程序。
+
+[Control.lean](Control.lean) 直接写出可执行的控制规格。没有另造一种 DSL。
+对任意自然数预算和任意有限事件序列，从满足初始条件的状态开始，Lean 内核检查以下性质。
+
+| 定理 | 保证 | 实现映射 |
+|---|---|---|
+| `readyFirst`、`modelBudget` | 可执行读取优先。已有票据、无预算或保留最终判断时不会重复唤醒 | 普通调度 `_route` |
+| `trace`、`terminalStable` | 修订不回退，同一修订的完成状态不变 | 指令、接管、领取、更新和交付的控制投影 |
+| `staleIgnored`、`unownedIgnored` | 旧修订、错误派发者、错误请求、撤回、未授权或依据变化均不能推进交付 | 托管票据 `_claimed`、`verify_transition` |
+| `deliveredBasis`、`noOpenWork` | 完整交付无待处理操作，每个有效必做项有同标识、同规则修订的成功回执 | `reconcile`、`_answer` 与工作日志核对 |
+
+[lean_check.py](lean_check.py) 核对所有定理及依赖，只允许标准的命题外延、商类型和选择公理。
+负向检查在临时副本中各删除一处必要条件，必须导致指定证明失败。正向检查把相同的合成输入
+交给可执行规格与实际 Python 函数。首次共对照 12,160 组，其中调度 6,912 组、交付 4,224 组、
+托管票据 1,024 组。票据同时通过在线入口和日志验证器。程序不把生产数据送入证明器。
+
+证明的前提是主机正确给出请求身份、当前绑定、是否有未决项、每项关联的唯一读操作及回执真伪。
+模型只投影已生效的要求，保留项沿用自身修订。受限说明、非托管移交、在途并行读取授权、
+文本意图、数据库实现和外部事实不在这些定理内。归纳证明适用于 Lean 规格。
+有限对照不能推出完整 Python 实现与规格对任意轨迹等价。并发、故障和恢复仍由下列模型及回放检查。
+
 ## 模型边界
 
 任务契约对照复用超时反例。应用确认必做要求但尚未绑定读取，模型也没有登记问题时，原生交付必须保留受限结论。没有任何登记的路径仍作为负对照。此项使用真实工作日志回放。

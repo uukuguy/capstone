@@ -254,9 +254,12 @@ check-types-validation:
 
 check-fast: check-package-boundaries check-types test
 
-.PHONY: check-harness
+.PHONY: check-harness check-harness-lean
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
-check-harness:
+check-harness-lean:
+	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
+
+check-harness: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --project packages/pandapower-application python -m pytest -q tools/tests/test_native_series.py
 	uv run --project packages/capstone-agent python -m pytest -q \

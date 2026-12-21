@@ -11,7 +11,7 @@ from pathlib import Path
 import sqlite3
 from time import time_ns
 
-from .work_graph import OBSERVED, classify, digest, encode, require, text
+from .work_graph import CITABLE, OBSERVED, classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
 INDEXES = {"nodes", "instructions", "settled"}
@@ -64,7 +64,11 @@ def _verify_model(before, kind, patch, details):
         return
     require(claim["revision"] == before["revision"] and not claim.get("withdrawn"), "Stale model ticket")
     if kind in {"decision", "inspect", "rejected"}:
-        require("dispatch_owner" not in claim or claim.get("permitted") is True, "Model response before send")
+        if "dispatch_owner" in claim or "dispatch" in claim:
+            require(claim.get("permitted") is True and claim.get("dispatch_owner") == owner,
+                    "Response belongs to a different dispatch")
+        require(all(key in before["nodes"] and digest(before["nodes"][key]) == stamp
+                    for key, stamp in claim["inputs"].items()), "Decision input changed")
         return
     require((not claim.get("permitted") or kind == "model_superseded" and details.get("sent") is False)
             and claim.get("dispatch_owner") == owner, "Ticket owner or usage changed")
@@ -152,6 +156,49 @@ def _verify_observation(before, patch, details):
     require(received and owed <= received, "Missing observation")
 
 
+def _verify_basis(before, kind, patch):
+    """Check protection of host rules and their evidence independently of model decisions."""
+    prior = before["nodes"]
+    delta = patch.get("nodes", {})
+    for key, row in delta.items():
+        old = prior.get(key, {})
+        require(row.get("host_requirement") == old.get("host_requirement")
+                and row.get("host_required") is old.get("host_required"), "Host obligation changed")
+        if "host_required" in row and kind != "observed" and "receipt" in row:
+            require(row.get("receipt") == old.get("receipt") and row["status"] == old.get("status")
+                    and row.get("revision") == old.get("revision"), "Required receipt changed")
+    if kind not in {"delivery", "decision"} or patch.get("status") != "done":
+        return
+    result = patch["result"]
+    outcome = result.get("outcome")
+    require(outcome in {"complete", "limited", "needs_input"}, "Missing delivery outcome")
+    nodes = prior | delta
+    limits = set(result["limits"])
+    complete = outcome == "complete"
+    cache, missing, bound = {}, set(), set()
+    for key, row in nodes.items():
+        require(row["status"] != "running" and (not complete or classify(nodes, key, cache) != "ready"),
+                "Delivery still has pending work")
+        if row.get("host_required") and (row["status"] != "ok" or "receipt" not in row):
+            missing.add(key)
+        rule = row.get("host_requirement")
+        if not rule or rule["withdrawn"] or not rule["required"]:
+            continue
+        action = nodes.get(rule["read"], {})
+        bound.add(rule["read"])
+        valid = (action.get("host_required") is True and action.get("revision") == rule["revision"]
+                 and action.get("status") == "ok" and "receipt" in action)
+        require((row["status"] == "resolved") == valid, "Inconsistent fulfillment")
+        if not valid:
+            missing.add(key)
+    missing -= bound
+    require(not missing or not complete and missing <= limits, "Missing required delivery basis")
+    for key, ref in result["references"].items():
+        row = nodes.get(key, {})
+        require(row.get("status") in CITABLE and row.get("receipt", {}).get("ref") == ref,
+                "Unbound delivery reference")
+
+
 def _verify_actions(before, kind, patch, details):
     require(kind in {"handoff", "instruction"} or not patch.keys() & {"binding", "scope", "prior_direct"},
             "Action binding changed")
@@ -168,6 +215,7 @@ def _verify_actions(before, kind, patch, details):
     require(patch.get("model_count", before["model_count"]) == before["model_count"] + int(kind == "model_claim")
             and (kind == "dispatch" or "read_count" not in patch), "Action counters changed")
     _verify_model(before, kind, patch, details)
+    _verify_basis(before, kind, patch)
     if kind == "dispatch":
         _verify_reads(before, patch, details)
     if kind == "observed":

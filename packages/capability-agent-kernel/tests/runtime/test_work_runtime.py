@@ -2429,3 +2429,53 @@ def test_replay_checks_receipt_scope_owner_and_no_extra_dispatch(tmp_path):
     ])
     observe(work, call)
     assert work.journal.load(replay=True)["nodes"]["site"]["status"] == "ok"
+
+
+def test_managed_response_cannot_cross_dispatch_lease(tmp_path):
+    work = start(tmp_path)
+    claim = work.claim(managed=True)
+    request = claim["request"]
+    work.bind_dispatch(request, "provider")
+    assert work.permit_dispatch(request, "provider", claim["digest"])
+    successor = open_work(tmp_path, replace(ACCESS, lease="new"))
+    successor.attach(expected=work.snapshot()["seq"])
+    with pytest.raises(PermissionError):
+        work.decide(request, {"answer": {"text": "Old lease"}})
+    with pytest.raises(InvalidPlan):
+        successor.decide(request, {"answer": {"text": "Other dispatch"}})
+    _check_invalid_actions(successor, [
+        ("decision", {"claim": None}, {"request": request}),
+        ("inspect", {"claim": None}, {"request": request}),
+        ("rejected", {"claim": None}, {"request": request}),
+    ])
+    assert successor.next() == {"action": "wait", "requests": [request]}
+    successor.instruct("correction", "Use the revised instruction", expected=1, scope={})
+    fresh = successor.claim(managed=True)
+    assert fresh["request"] != request and successor.journal.load(replay=True)["revision"] == 2
+
+
+def test_journal_rejects_forged_fulfillment_and_loss_of_required_basis(tmp_path):
+    work = open_work(tmp_path)
+    requirement = dict(id="requirement", version=0, start=0, quote="Verify", required=True, read="selected")
+    work.instruct("input", "Verify", scope={}, expected=0, requirements=[requirement],
+                  read_plan=[dict(read("selected"), required=True)])
+    before = work.journal.load()
+    row = before["nodes"]["requirement"]
+    result = dict(text="All done", outcome="complete", references={}, limits=[])
+    _check_invalid_actions(work, [
+        ("delivery", dict(status="done", result=result), {}),
+        ("delivery", dict(status="done", result=result, nodes={"requirement": dict(row, status="resolved")}), {}),
+        ("delivery", dict(status="done", result=result, nodes={"requirement": dict(row, host_requirement=None)}), {}),
+    ])
+    observe(work, work.dispatch()[0])
+    full = work.journal.load()
+    selected = full["nodes"]["selected"]
+    _check_invalid_actions(work, [
+        ("delivery", dict(status="done", result=result, nodes={"selected": dict(selected, revision=2)}), {}),
+        ("delivery", dict(status="done", result=result,
+                          nodes={"selected": {k: v for k, v in selected.items() if k != "receipt"}}), {}),
+        ("delivery", dict(status="done", result=result,
+                          nodes={"selected": dict(selected, receipt={"ref": "replaced"})}), {}),
+    ])
+    work.deliver({"text": "All done", "refs": ["selected"]})
+    assert work.journal.load(replay=True)["result"]["outcome"] == "complete"

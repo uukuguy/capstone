@@ -1,0 +1,227 @@
+/- Lean projection of the active Work scheduler and the complete-answer path.
+   The host owns current bindings, receipt admission and the reviewed graph. -/
+import Std
+
+set_option autoImplicit false
+
+namespace Control
+
+structure Window where
+  ready : Bool
+  pending : Nat
+  capacity : Nat
+  reads : Nat
+  maxReads : Nat
+  models : Nat
+  maxModels : Nat
+  held : Bool
+  issue : Bool
+
+inductive Route where
+  | wait | execute | limited | model
+  deriving DecidableEq, Repr
+
+def executable (w : Window) : Bool :=
+  w.ready && decide (w.pending < w.capacity) && decide (w.reads < w.maxReads)
+
+/-- Active state, ordinary dispatch. Parallel reads during a model call use a separate permit. -/
+def route (claimed : Bool) (w : Window) : Route :=
+  if claimed then .wait
+  else if executable w then .execute
+  else if w.held then (if w.pending > 0 then .wait else .limited)
+  else if w.pending > 0 ∧ (w.issue = false ∨ w.models + 1 ≥ w.maxModels) then .wait
+  else if w.models ≥ w.maxModels then .limited
+  else .model
+
+theorem readyFirst (w : Window) (ready : w.ready = true)
+    (room : w.pending < w.capacity) (budget : w.reads < w.maxReads) :
+    route false w = .execute := by
+  simp [route, executable, ready, room, budget]
+
+theorem modelBudget (claimed : Bool) (w : Window) (h : route claimed w = .model) :
+    claimed = false ∧ executable w = false ∧ w.held = false ∧ w.models < w.maxModels ∧
+    (w.pending > 0 → w.issue = true ∧ w.models + 1 < w.maxModels) := by
+  unfold route at h
+  repeat' split at h
+  all_goals simp_all
+  all_goals omega
+
+structure Receipt where
+  key : Nat
+  revision : Nat
+  required : Bool
+  ok : Bool
+  present : Bool
+
+structure Need where
+  read : Option Nat
+  revision : Nat
+  required : Bool
+  withdrawn : Bool
+  receipt : Option Receipt
+
+/-- A retained rule keeps its own edition. A replacement has a new edition. -/
+def matchesRead (n : Need) (r : Receipt) : Bool :=
+  (n.read == some r.key) && (n.revision == r.revision) && (n.required == r.required) &&
+    r.ok && r.present
+
+def fulfilled (n : Need) : Bool :=
+  n.receipt.any (matchesRead n)
+
+def clear (n : Need) : Bool :=
+  n.withdrawn || !n.required || fulfilled n
+
+structure Facts where
+  needs : List Need
+  running : Bool
+  ready : Bool
+  otherOpen : Bool
+
+def complete (f : Facts) : Bool :=
+  !f.running && !f.ready && !f.otherOpen && f.needs.all clear
+
+structure Ticket where
+  request : Nat
+  revision : Nat
+  owner : Nat
+  withdrawn : Bool
+  permitted : Bool
+  stableInputs : Bool
+
+structure State where
+  revision : Nat
+  owner : Nat
+  request : Option Nat
+  facts : Facts
+  done : Bool
+
+/-- Only dispatched decisions enter this projection. -/
+def accepts (s : State) (t : Ticket) : Bool :=
+  !s.done && (s.request == some t.request) && (s.revision == t.revision) &&
+    (s.owner == t.owner) && !t.withdrawn && t.permitted && t.stableInputs
+
+inductive Event where
+  | revise (owner : Nat) (facts : Facts)
+  | handoff (owner : Nat)
+  | claim (request : Nat) (window : Window)
+  | update (facts : Facts)
+  | deliver (ticket : Ticket)
+
+def step (s : State) : Event → State
+  | .revise owner f => ⟨s.revision + 1, owner, none, f, false⟩
+  | .handoff owner => if s.done then s else {s with owner := owner}
+  | .claim request w =>
+    if !s.done && route s.request.isSome w == .model then
+      {s with request := some request}
+    else s
+  | .update f => if s.done then s else {s with facts := f}
+  | .deliver t =>
+    if accepts s t && complete s.facts then {s with done := true, request := none}
+    else s
+
+def Safe (s : State) : Prop :=
+  s.done = true → s.request = none ∧ complete s.facts = true
+
+theorem preserves (s : State) (e : Event) (h : Safe s) : Safe (step s e) := by
+  cases e <;> simp [step, Safe] at * <;> split <;> simp_all
+
+theorem monotone (s : State) (e : Event) : s.revision ≤ (step s e).revision := by
+  cases e <;> simp [step] <;> split <;> simp
+
+def run (s : State) (events : List Event) : State := events.foldl step s
+
+theorem trace (s : State) (events : List Event) (h : Safe s) :
+    Safe (run s events) ∧ s.revision ≤ (run s events).revision := by
+  induction events generalizing s with
+  | nil => exact ⟨h, Nat.le_refl _⟩
+  | cons e es ih =>
+    have tail := ih (step s e) (preserves s e h)
+    exact ⟨tail.1, Nat.le_trans (monotone s e) tail.2⟩
+
+theorem staleIgnored (s : State) (events : List Event) (h : Safe s)
+    (t : Ticket) (old : t.revision < s.revision) :
+    step (run s events) (.deliver t) = run s events := by
+  have diff : (run s events).revision ≠ t.revision :=
+    Nat.ne_of_gt (Nat.lt_of_lt_of_le old (trace s events h).2)
+  simp [step, accepts, diff]
+
+theorem unownedIgnored (s : State) (t : Ticket)
+    (wrong : t.owner ≠ s.owner ∨ s.request ≠ some t.request ∨ t.withdrawn = true ∨
+      t.permitted = false ∨ t.stableInputs = false) :
+    step s (.deliver t) = s := by
+  rcases wrong with h | h | h | h | h <;> simp [step, accepts, h, Ne.symm]
+
+theorem deliveredBasis (s : State) (events : List Event) (h : Safe s)
+    (done : (run s events).done = true) (n : Need)
+    (member : n ∈ (run s events).facts.needs)
+    (required : n.required = true) (active : n.withdrawn = false) :
+    ∃ r, n.receipt = some r ∧ n.read = some r.key ∧ n.revision = r.revision ∧
+      r.required = true ∧ r.ok = true ∧ r.present = true := by
+  have valid := ((trace s events h).1 done).2
+  simp only [complete, Bool.and_eq_true, List.all_eq_true] at valid
+  have good := valid.2 n member
+  cases hx : n.receipt with
+  | none => simp [clear, active, required, fulfilled, hx] at good
+  | some r =>
+    refine ⟨r, rfl, ?_⟩
+    simp [clear, active, required, fulfilled, hx, matchesRead] at good
+    exact ⟨good.1.1.1.1, good.1.1.1.2, good.1.1.2, good.1.2, good.2⟩
+
+theorem terminalStable (s : State) (e : Event) (closed : s.done = true)
+    (same : (step s e).revision = s.revision) : step s e = s := by
+  cases e <;> simp [step, closed, accepts] at *
+
+theorem noOpenWork (s : State) (events : List Event) (h : Safe s)
+    (done : (run s events).done = true) :
+    (run s events).facts.running = false ∧ (run s events).facts.ready = false ∧
+    (run s events).facts.otherOpen = false := by
+  have valid := ((trace s events h).1 done).2
+  simp [complete] at valid
+  exact ⟨valid.1.1.1, valid.1.1.2, valid.1.2⟩
+
+end Control
+
+#print axioms Control.readyFirst
+#print axioms Control.modelBudget
+#print axioms Control.trace
+#print axioms Control.staleIgnored
+#print axioms Control.unownedIgnored
+#print axioms Control.deliveredBasis
+#print axioms Control.terminalStable
+#print axioms Control.noOpenWork
+
+open Control
+
+private def flag (v : Nat) := v == 1
+private def key (v : Nat) : Option Nat := if v == 0 then none else some v
+
+-- The offline conformance driver sends numbers, never user inputs or file content.
+private def evaluate : List Nat → Option String
+  | [0, claimed, ready, pending, capacity, reads, maxReads, models, maxModels, held, issue] =>
+    let w : Window := ⟨flag ready, pending, capacity, reads, maxReads, models, maxModels,
+                       flag held, flag issue⟩
+    some (match route (flag claimed) w with
+      | .execute => "execute"
+      | .model => "model"
+      | .wait => "wait"
+      | .limited => "limited")
+  | [1, read, ver, req, revoked, source, edition, hard, ok, present, running, ready, other] =>
+    let receipt := (key source).map fun k => Receipt.mk k edition (flag hard) (flag ok) (flag present)
+    let n : Need := ⟨key read, ver, flag req, flag revoked, receipt⟩
+    let f : Facts := ⟨[n], flag running, flag ready, flag other⟩
+    let status := if n.withdrawn then "withdrawn" else if fulfilled n then "resolved" else "open"
+    some s!"{status} {complete f}"
+  | [2, ver, owner, claim, done, request, edition, issuer, revoked, sent, unchanged] =>
+    let s : State := ⟨ver, owner, key claim, ⟨[], false, false, false⟩, flag done⟩
+    let t : Ticket := ⟨request, edition, issuer, flag revoked, flag sent, flag unchanged⟩
+    some (toString (accepts s t))
+  | _ => none
+
+def main : IO Unit := do
+  let input ← IO.getStdin
+  repeat
+    let line ← input.getLine
+    if line.isEmpty then break
+    let some answer := (line.trimAscii.toString.splitOn " ").mapM String.toNat? >>= evaluate
+      | throw (IO.userError "Invalid conformance vector")
+    IO.println answer

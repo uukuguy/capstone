@@ -1132,7 +1132,8 @@ class Work:
         require(all(key in state["nodes"] and digest(state["nodes"][key]) == fingerprint
                     for key, fingerprint in claim["inputs"].items()), "Decision inputs changed")
         if response and ("dispatch_owner" in claim or "dispatch" in claim):
-            require(claim.get("permitted") is True, "No send permission for this response")
+            require(claim.get("permitted") is True and claim.get("dispatch_owner") == digest(state["binding"]),
+                    "No current send permission for this response")
         return claim
 
     def fail_model(self, request, reason):

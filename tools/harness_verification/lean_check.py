@@ -1,0 +1,180 @@
+"""Check Lean proofs, then compare the executable specification to concrete Kernel guards."""
+from __future__ import annotations
+
+from collections import Counter
+from itertools import product
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from typing import Any
+
+from capability_agent.runtime import work_contract, work_journal, work_runtime
+from capability_agent.runtime.work_graph import InvalidPlan, digest
+
+SPEC = Path(__file__).with_name("Control.lean").resolve()
+VERSION = "4.36.0"
+TOOLCHAIN = f"leanprover/lean4:v{VERSION}"
+PROOFS = {"readyFirst", "modelBudget", "trace", "staleIgnored", "unownedIgnored",
+          "deliveredBasis", "terminalStable", "noOpenWork"}
+BITS = (False, True)
+
+
+def lean_binary() -> str:
+    """Resolve an already installed compiler. The verification gate never installs a toolchain."""
+    lean = os.environ.get("LEAN4")
+    if not lean and (elan := shutil.which("elan")):
+        listing = subprocess.check_output([elan, "toolchain", "list"], text=True)
+        if TOOLCHAIN in {s.split()[0] for s in listing.splitlines() if s}:
+            lean = subprocess.check_output([elan, "which", "lean"], text=True,
+                                           env={**os.environ, "ELAN_TOOLCHAIN": TOOLCHAIN}).strip()
+    if not lean and not shutil.which("elan"):
+        lean = shutil.which("lean")
+    if not lean:
+        raise SystemExit(f"Install {TOOLCHAIN} or set LEAN4 to the local Lean {VERSION} binary")
+    version = subprocess.check_output([lean, "--version"], text=True, timeout=10)
+    if not version.startswith(f"Lean (version {VERSION},"):
+        raise SystemExit(f"Expected Lean {VERSION}. Got {version.strip()}")
+    return lean
+
+
+def nodes_with_reads(pending, ready) -> dict[str, dict[str, Any]]:
+    nodes: dict[str, dict[str, Any]] = {
+        f"job{i}": dict(kind="read", request=f"req{i}", status="running") for i in range(pending)
+    }
+    if ready:
+        nodes["next"] = dict(kind="read", status="planned", depends=[], after=[])
+    return nodes
+
+
+def schedules():
+    for args in product(BITS, BITS, range(3), (1, 2), range(3), (1, 2), range(4), (1, 2, 3), BITS, BITS):
+        claimed, ready, pending, capacity, reads, max_reads, models, max_models, held, issue = args
+        state = dict(status="active", nodes=nodes_with_reads(pending, ready), read_count=reads,
+                     max_reads=max_reads, model_count=models, max_models=max_models, wake="instruction",
+                     claim={"request": "m"} if claimed else None, repair={"stage": "held"} if held else None)
+        window = work_runtime._Review((), (), ("problem",) if issue else (), (), {})
+        route = work_runtime._route(state, capacity, window)
+        yield (0, *args), route["action"]
+
+
+def deliveries():
+    # Include unbound, absent, stale, foreign, optional and explicitly withdrawn rules.
+    for args in product((0, 1), (1, 2), BITS, BITS, (0, 1, 2), (1, 2), BITS, BITS, BITS, BITS, BITS, BITS):
+        target, rev, required, withdrawn, source, edition, hard, ok, receipt, running, ready, other = args
+        nodes = nodes_with_reads(int(running), ready)
+        rule = dict(read=f"raw{target}" if target else None, revision=rev, required=required, withdrawn=withdrawn)
+        nodes["need"] = dict(kind="commitment", status="invalidated" if withdrawn else "open",
+                             version=1, host_requirement=rule)
+        if other:
+            nodes["goal"] = dict(kind="goal", status="open")
+        if source:
+            # Do not create a second, independently mandatory job when testing an optional rule.
+            if hard and not (target == source and required and not withdrawn):
+                continue
+            row: dict[str, Any] = dict(kind="read", host_required=hard, status="ok" if ok else "error",
+                                       revision=edition)
+            if receipt:
+                row["receipt"] = {"ref": "source"}
+            nodes[f"raw{source}"] = row
+        nodes = work_contract.reconcile(nodes)
+        status = "withdrawn" if withdrawn else nodes["need"]["status"]
+        try:
+            work_runtime._answer(nodes, {"text": "Ready"})
+        except InvalidPlan:
+            allowed = False
+        else:
+            allowed = True
+        yield (1, *args), f"{status} {str(allowed).lower()}"
+
+
+def tickets():
+    for args in product((1, 2), (1, 2), (0, 1), BITS, (1, 2), (1, 2), (1, 2), BITS, BITS, BITS):
+        rev, owner, claim, done, request, edition, issuer, revoked, permitted, unchanged = args
+        node = dict(kind="read", status="ok", revision=rev)
+        pending = dict(request=str(claim), revision=edition, permitted=permitted, withdrawn=revoked,
+                       dispatch_owner=digest({"lease": issuer}), dispatch="send",
+                       inputs={"read": digest(node) if unchanged else digest({})})
+        state = dict(status="done" if done else "active", revision=rev, nodes={"read": node},
+                     binding={"lease": owner}, claim=pending if claim else None, model_count=1,
+                     action_contract=work_journal.ACTIONS)
+        event = dict(control=work_journal.CONTROL, kind="decision",
+                     patch={"claim": None}, details={"request": str(request)})
+        try:
+            work_runtime.Work._claimed(state, str(request), response=True)
+        except InvalidPlan:
+            accepted = False
+        else:
+            accepted = True
+        try:
+            work_journal.verify_transition(state, event)
+        except InvalidPlan:
+            replay = False
+        else:
+            replay = True
+        if accepted != replay:
+            raise AssertionError(f"Live and replay ticket guards disagree for {args}")
+        yield (2, *args), str(accepted).lower()
+
+
+def verify_proofs(lines: list[str]) -> list[str]:
+    verified = set()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"'Control\.(\w+)' (?:depends on axioms: \[([^]]+)\]|does not depend on any axioms)", line)
+        if not match:
+            if verified != PROOFS:
+                raise AssertionError(f"Missing checked theorems {PROOFS - verified}. Output {line[:240]}")
+            return lines[index:]
+        name, dependencies = match.groups()
+        unexpected = set(dependencies.split(", ") if dependencies else ()) - {"propext", "Classical.choice", "Quot.sound"}
+        if unexpected or name not in PROOFS or name in verified:
+            raise AssertionError(f"Invalid proof audit: {line}")
+        verified.add(name)
+    raise AssertionError("No conformance output")
+
+
+def reject_mutations(lean: str, source: str):
+    # A guard that can be removed without invalidating its theorem is not a gate.
+    faults = [
+        ("staleIgnored", "(s.revision == t.revision)", "true"),
+        ("unownedIgnored", "(s.owner == t.owner)", "true"),
+        ("deliveredBasis", "r.ok && r.present", "r.ok"),
+        ("readyFirst", "else if executable w then .execute", "else if executable w then .model"),
+    ]
+    with TemporaryDirectory() as tmp:
+        spec = Path(tmp) / "Fault.lean"
+        for theorem, guard, mutation in faults:
+            if source.count(guard) != 1:
+                raise AssertionError(f"Update the fault injection for {theorem}")
+            spec.write_text(source.replace(guard, mutation))
+            result = subprocess.run([lean, str(spec)], capture_output=True, text=True, timeout=30)
+            output = result.stdout + result.stderr
+            if result.returncode == 0 or not re.search(rf"'Control\.{theorem}' .*sorryAx", output):
+                raise AssertionError(f"Expected a failed {theorem} proof. Got {output[:1200]}")
+    print(f"Lean rejected {len(faults)} guard mutations")
+
+
+def main():
+    lean = lean_binary()
+    source = SPEC.read_text()
+    if re.search(r"\b(sorry|admit|axiom|unsafe|native_decide|implemented_by)\b", source):
+        raise AssertionError("Unapproved proof escape or custom axiom in Control.lean")
+    cases = [*schedules(), *deliveries(), *tickets()]
+    data = "".join(" ".join(str(int(v)) for v in vector) + "\n" for vector, _ in cases)
+    checked = subprocess.run([lean, "--run", str(SPEC)], input=data, text=True, capture_output=True, timeout=60)
+    if checked.returncode or checked.stderr:
+        raise AssertionError((checked.stderr + checked.stdout)[:2000])
+    values = verify_proofs(checked.stdout.splitlines())
+    for (vector, runtime), formal in zip(cases, values, strict=True):
+        if runtime != formal:
+            raise AssertionError(f"Mismatch for {vector}. Kernel {runtime}, Lean {formal}")
+    counts = Counter(vector[0] for vector, _ in cases)
+    print(f"Lean {VERSION} verified {len(PROOFS)} theorems. Kernel matched {len(cases)} cases "
+          f"({counts[0]} routes, {counts[1]} deliveries, {counts[2]} tickets).")
+    reject_mutations(lean, source)
+
+
+if __name__ == "__main__":
+    main()
