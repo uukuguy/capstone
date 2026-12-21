@@ -1623,7 +1623,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | --- | --- | --- | --- | --- | --- | --- |
 | dky3-work-1220 | 333316b6c | feature | 网关自动初始化 | 两端就绪，业务部分通过 | 画像与目录摘要一致。工作区经验独立。[实测记录](../reviews/2026-12-20-dky3-dev.md) | shared-agent |
 | dky3-users-1220 | f03f6990b | feature | 三区直接发送与执行进展 | 三端真实任务与接口读回通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
-| delivery-1221 | 6fd9564c1 | feature | 附件计算与答复交付 | 560 项检查通过，合成信号实算 | 附件路径与授权工具、答复排版和恢复。[验证记录](../reviews/2026-12-21-attachment-delivery.md) | shared-agent |
+| delivery-1221 | 6fd9564c1 | feature | 附件计算与答复交付 | 三区合成验证通过，原任务追问未通过 | 附件路径与授权工具、答复排版和恢复。[验证记录](../reviews/2026-12-21-attachment-delivery.md) | shared-agent |
 | product-source-1219 | de180f7e9 | main | 开发环境源码比对 | 25 项前端和 187 项 Python 检查通过，类型检查与远端聚焦检查通过 | PR #794。[记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | work-closure-1219 | c2c0a6f76 | main | 状态约束可选动作与交付 | 本机 80 项聚焦检查通过，补测 7 项通过 | PR #793。[验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
 | dky3-work-1219 | 8d1d02042 | main | 三区开发环境启用状态调度 | 四端健康，五份源码摘要一致 | [验证记录](../reviews/2026-12-19-dky3-work.md) | shared-agent |
@@ -2056,7 +2056,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | --- | --- | --- | --- | --- |
 | dky3-work-1220 | 开发候选 | fix/work-wake-activation-limits-20261219 | 自动预读网关画像和目录；分工作区合并 | 两端目录 47 项。多轮结果不一致，后续候选未切换。 |
 | dky3-users-1220 | 三区三端 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 三端开启自主执行。灰度与稳定版验证会话各 2 条步骤，两个接口读回通过。 |
-| delivery-1221 | 三区修复来源 | fix/dky3-delivery-1221 | 读取附件原始数据；拦截未确认的答复协议 | CSV 和 XLSX 的频率、采样率与样本数已验证。PR #807 回流通用改动。 |
+| delivery-1221 | 三区修复来源 | fix/dky3-delivery-1221 | 读取附件原始数据；拦截未确认的答复协议 | 原附件本地首轮频谱复算一致，追问超时后仅交付计划。#807、#808 已合入 dev。 |
 | product-source-1219 | 开发环境源码比对 | dev | 共用源码指纹；保留部署提交和组件版本 | #794 已合入，内网打包和本机开发共用输入清单。 |
 | work-closure-1219 | 开发环境修复 | dev | 随状态展示执行与续行动作；限制加载后无依据交付 | #793 已合入。保留显式引用和正常读取。 |
 | dky3-work-1219 | 历史部署 | dev | 新架构接入三区试用网关；核验量测回执 | 仅开发环境。调度回放与业务完成分开验证。 |
@@ -2935,7 +2935,8 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | fix/work-wake-activation-limits-20261219 | 开发中 | `3ffd04e3b` 保留独立多轮候选。 | 多轮候选独立验收，暂未部署。 | shared-agent |
 | fix/dky3-delivery-1221 | 部署来源 | `6fd9564c1` 由实际部署版本分出。 | 保留本地 Vite 检出。 | shared-agent |
 | fix/reader-delivery-1221 | 已关闭 | `fff758bd2` 回流修复。 | #807 合入 dev。 | shared-agent |
-| docs/delivery-receipts-1221 | 提交至 dev | 答复交付与部署核验，恢复导入类型修正。 | 检查来源及图形后关闭。 | shared-agent |
+| docs/delivery-receipts-1221 | 已合入 dev | #808 合入 6578009c4，记录部署核验及恢复导入修正。 | 保留部署源不变。 | shared-agent |
+| docs/attachment-replay-1221 | 提交至 dev | 原附件复跑和独立复算。 | 核对两轮交付并记录未通过项。 | shared-agent |
 | fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 已通过 #802 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-executor-generation-1220 | 部署检查 | 启动顺序与运行开关检查 `f167ee636`。 | 已通过 #803 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-release-gate-1220 | 部署检查 | 统一发布入口 `0ae3dc20c`。三端只读检查与开发版真实任务通过。 | 已通过 #804 合入并关闭。下一次获准部署验证真实切换与回退。 | shared-agent |
