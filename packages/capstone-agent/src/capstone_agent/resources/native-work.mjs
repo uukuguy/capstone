@@ -94,7 +94,7 @@ export function seriesTool(config,bash){
         throw Error('The isolated series calculation did not return a usable result.');
       }
       if(result?.error)throw Error(result.error);
-      if(result?.schema!=='sampled-series/1'||result.sha256!==sha256)throw Error('Invalid series receipt.');
+      if(result?.schema!=='sampled-series/2'||result.sha256!==sha256)throw Error('Invalid series receipt.');
       return {content:[{type:'text',text:JSON.stringify(result)}],
         details:{capability:seriesName,ok:true,variable,selection:args}};
     },

@@ -516,7 +516,7 @@ class NativeWork:
         if selected:
             require(SERIES in self.allowed and "agent_resource_open" in self.resources and "bash" in self.allowed,
                     "Selected calculation is unavailable")
-            self.publication[SERIES] = digest(["sampled-series/1", self.publication["agent_resource_open"], selected])
+            self.publication[SERIES] = digest(["sampled-series/2", self.publication["agent_resource_open"], selected])
             self.programs[SERIES] = Grant(self.publication[SERIES], None,
                 lambda args: any(digest(args) == digest(entry) for entry in selected), reusable=True)
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})

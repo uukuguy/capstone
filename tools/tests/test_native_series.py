@@ -13,6 +13,7 @@ import pytest
 
 SOURCE = Path(__file__).resolve().parents[2] / "packages/capstone-agent/src/capstone_agent/native_series.py"
 spec = importlib.util.spec_from_file_location("series", SOURCE)
+assert spec is not None and spec.loader is not None
 series = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(series)
 
@@ -115,7 +116,7 @@ def test_subprocess_accepts_only_the_bound_input_and_returns_no_private_path(tmp
         assert str(tmp_path) not in raw.stdout and str(tmp_path) not in raw.stderr
         return json.loads(raw.stdout)
     output = run(request)
-    assert output["schema"] == "sampled-series/1" and output["sha256"] == request["sha256"]
+    assert output["schema"] == "sampled-series/2" and output["sha256"] == request["sha256"]
     assert output["samples"] == 3200
     assert "error" in run(dict(request, variable="HOME"))
     assert "error" in run(dict(request, options={"command":"pwd"}))
@@ -129,6 +130,7 @@ def test_once_per_record_drift_is_distinct_from_a_repeatable_component(tmp_path)
     result = analyze(path, sample_rate_hz=40)
     assert result["signals"][0]["fft_hz"] == pytest.approx(1/80)
     assert result["signals"][0]["repeated_peak_hz"] == pytest.approx(1)
+    assert result["signals"][0]["repeated_amplitude"] == pytest.approx(2)
     assert result["modes"]["target_hz"] == pytest.approx(1)
     assert result["time_basis"] == "index_with_supplied_rate"
     with pytest.raises(series.SeriesError):
@@ -144,3 +146,23 @@ def test_processing_budget_does_not_read_oversized_input_or_follow_links(tmp_pat
     monkeypatch.setattr(series, "MAX_BYTES", 99)
     with pytest.raises(series.SeriesError, match="budget"):
         series.analyze(path, "", {})
+
+
+@pytest.mark.parametrize("columns", [[2, 3, 4, 5], [3, 4, 5], [4, 2], None])
+def test_an_inferred_time_coordinate_cannot_be_the_target_of_a_mode_fit(tmp_path, columns):
+    path = sample(tmp_path, decay=.02)
+    options = {"columns": columns} if columns else {}
+    result = analyze(path, last_seconds=40, **options)
+    assert result["auxiliary_time_columns"] == [2, 3]
+    assert result["signals"][0]["column"] == 4
+    assert result["modes"]["column"] == result["replay"]["column"] == 4
+    assert result["modes"]["target_hz"] == pytest.approx(1.25)
+    assert all(signal["column"] not in (1, 2, 3) for signal in result["signals"])
+
+
+def test_explicit_clock_only_selection_cannot_discharge_a_measurement(tmp_path):
+    path = sample(tmp_path)
+    with pytest.raises(series.SeriesError, match="time"):
+        analyze(path, columns=[3])
+    with pytest.raises(series.SeriesError, match="time"):
+        analyze(path, columns=[2, 3])

@@ -23,7 +23,7 @@ from scipy import signal
 from scipy.signal.windows import hann
 
 
-SCHEMA = "sampled-series/1"
+SCHEMA = "sampled-series/2"
 MAX_BYTES = 64 * 1024 * 1024
 MAX_ROWS = 250_000
 MAX_CELLS = 2_000_000
@@ -113,41 +113,65 @@ def _time_axis(rows, index, options):
     return rate, times, basis
 
 
-def _columns(rows, time_index, times, selection):
-    """Recognize redundant time coordinates by exact progression, not column names."""
+def _time_coordinates(values, times):
+    """Classify redundant time axes independently of model column choices."""
+    redundant = set()
+    for i, x in values.items():
+        if i in redundant:
+            continue
+        diff = x - x[0]
+        if np.allclose(diff, times, rtol=0, atol=1e-6):
+            redundant.add(i)
+            continue
+        following = values.get(i + 1)
+        # A coarser clock and a wrapped, integral millisecond counter
+        # must reproduce each timestamp including all rollovers.
+        if (following is not None and np.all((0 <= following) & (following < 1000))
+                and np.all(diff == np.round(diff)) and np.all(following == np.round(following))
+                and np.any(np.diff(following) < 0)
+                and np.allclose(diff + (following - following[0]) / 1000, times,
+                                rtol=0, atol=min(.000500001, (times[1] - times[0]) / 8))):
+            redundant.update((i, i + 1))
+    return redundant
+
+
+def _columns(rows, time_index, times, selection, window):
     count = len(rows[0])
-    indices = list(range(count)) if selection is None else [n - 1 for n in selection]
-    check(all(0 <= i < count and i != time_index for i in indices if selection is not None),
+    indices = [i for i in range(count) if i != time_index] if selection is None else [n - 1 for n in selection]
+    check(all(0 <= i < count and i != time_index for i in indices),
           "Select existing signal columns distinct from the time axis.")
     values = {}
-    for i in indices:
+    for i in range(count):
         if i == time_index:
             continue
         try:
             x = np.array([row[i] for row in rows], dtype=float)
         except ValueError:
-            x = None
-        if x is None or not np.isfinite(x).all() or np.ptp(x) == 0:
+            continue
+        if np.isfinite(x).all():
+            values[i] = x
+    clocks = _time_coordinates(values, times)
+    signals = []
+    for i in indices:
+        if i in clocks:
+            continue
+        if i not in values or np.ptp(values[i][-window:]) == 0:
             check(selection is None, "The selected series contains gaps, nonnumeric entries or no variation.")
             continue
-        values[i] = x
-    if selection is None:
-        for i in list(values):
-            if i not in values:
-                continue
-            diff = values[i] - values[i][0]
-            if np.allclose(diff, times, rtol=0, atol=1e-6):
-                del values[i]
-                continue
-            following = values.get(i + 1)
-            if (following is not None and np.all((0 <= following) & (following < 1000))
-                    and np.all(diff == np.round(diff))
-                    and np.all(following == np.round(following))
-                    and np.allclose(diff + (following - following[0]) / 1000, times,
-                                    rtol=0, atol=min(.000500001, (times[1] - times[0]) / 8))):
-                del values[i], values[i + 1]
-    check(values, "No finite varying numeric signal is available for the selected window.")
-    return list(values.items())[:MAX_SIGNALS]
+        signals.append((i, values[i][-window:]))
+    check(signals, "Select a varying measurement. A time coordinate cannot be analyzed as a signal.")
+    return signals[:MAX_SIGNALS], sorted(i + 1 for i in clocks)
+
+
+def _checked_amplitude(centered, amplitudes, k):
+    """Check each reported bin independently using orthogonal projections."""
+    n = len(centered)
+    phase = (2 * np.pi * k / n) * np.arange(n)
+    scale = (1 if k * 2 == n else 2) / n
+    direct = scale * math.hypot(np.sum(centered * np.cos(phase)), np.sum(centered * np.sin(phase)))
+    check(math.isclose(amplitudes[k], direct, rel_tol=1e-6, abs_tol=1e-10 * np.max(amplitudes)),
+          "The transform did not pass the independent amplitude check.")
+    return float(amplitudes[k])
 
 
 def _spectrum(x, rate, band):
@@ -159,14 +183,8 @@ def _spectrum(x, rate, band):
     mask = (bins > 0) & (bins >= band[0]) & (bins <= band[1])
     check(mask.any(), "No Fourier bin lies in the selected band. Widen the band or extend the window.")
     k = int(np.argmax(np.where(mask, amplitudes, -1)))
-    amplitude = float(amplitudes[k])
+    amplitude = _checked_amplitude(centered, amplitudes, k)
     check(amplitude > np.max(amplitudes) * 1e-10, "The selected band has no resolvable signal.")
-    # Verify the winning bin independently, using orthogonal projections.
-    phase = (2 * np.pi * k / len(x)) * np.arange(len(x))
-    scale = (1 if k * 2 == len(x) else 2) / len(x)
-    direct = scale * math.hypot(np.sum(centered * np.cos(phase)), np.sum(centered * np.sin(phase)))
-    check(math.isclose(amplitude, direct, rel_tol=1e-6, abs_tol=1e-10 * np.max(amplitudes)),
-          "The transform did not pass the independent amplitude check.")
     freq, power = signal.welch(centered, fs=rate, nperseg=min(1024, len(x)), window="hann")
     included = (freq >= band[0]) & (freq <= band[1])
     total = float(np.trapezoid(power, freq))
@@ -178,7 +196,7 @@ def _spectrum(x, rate, band):
     if k < 6 and periodic.any():
         j = int(np.argmax(np.where(periodic, amplitudes, -1)))
         if amplitudes[j] > np.max(amplitudes) * 1e-10:
-            result.update(repeated_peak_hz=float(bins[j]), repeated_amplitude=float(amplitudes[j]))
+            result.update(repeated_peak_hz=float(bins[j]), repeated_amplitude=_checked_amplitude(centered, amplitudes, j))
     looking = included & (freq > 0)
     if looking.any():
         result["welch_hz"] = float(freq[np.argmax(np.where(looking, power, -1))])
@@ -315,19 +333,22 @@ def analyze(path, expected, options):
         n = math.floor(options["last_seconds"] * rate + 1e-8)
         check(32 <= n <= len(rows), "The selected window must contain 32 or more available samples.")
     signals = []
-    values = _columns(rows[-n:], col - 1, times[-n:] - times[-n], selection)
+    values, auxiliary = _columns(rows, col - 1, times, selection, n)
     for i, x in values:
         label = re.sub(r"[^\w .()/%+-]", "", names[i])[-48:]
         signals.append(dict(column=i + 1, label=label, **_spectrum(x, rate, band)))
     excluded = sorted(set(range(1, len(names) + 1)) - {col} - {v["column"] for v in signals})
     primary = values[0][1]
     replay_result, _ = replay(primary, rate, band)
+    if replay_result:
+        replay_result["column"] = signals[0]["column"]
+    modes = _modes(primary, rate, signals[0].get("repeated_peak_hz", signals[0]["fft_hz"]))
+    modes["column"] = signals[0]["column"]
     result = dict(schema=SCHEMA, sha256=expected, encoding=encoding, source_rows=len(rows),
                   time_column=col, time_basis=basis, samples=n, start_row=len(rows) - n + 1,
                   sample_rate_hz=rate, coverage_seconds=n / rate, band_hz=band,
                   signals=signals, excluded_columns=excluded, welch_samples=min(1024, n),
-                  modes=_modes(primary, rate, signals[0].get("repeated_peak_hz", signals[0]["fft_hz"])),
-                  replay=replay_result,
+                  auxiliary_time_columns=auxiliary, modes=modes, replay=replay_result,
                   checks=dict(uniform_time=True, direct_dft=True))
     json.dumps(result, allow_nan=False)
     return result

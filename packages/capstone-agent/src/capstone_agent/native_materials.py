@@ -96,9 +96,74 @@ def _number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def _verify_series(result, source, options):
+def _check_peaks(item, band, rate, n):
+    def bin_number(value, size):
+        require(_number(value) and 0 < value and band[0] <= value <= band[1], "Peak outside requested band")
+        index = value * size / rate
+        require(round(index) >= 1 and math.isclose(index, round(index), abs_tol=1e-8), "Peak between bins")
+        return round(index)
+
+    require(isinstance(item.get("label"), str) and re.fullmatch(r"[\w .()/%+-]{0,48}", item["label"]),
+            "Unexpected channel label")
+    top = bin_number(item["fft_hz"], n)
+    if "welch_hz" in item:
+        bin_number(item["welch_hz"], min(1024, n))
+    if "repeated_peak_hz" in item or "repeated_amplitude" in item:
+        require(top < 6 <= bin_number(item.get("repeated_peak_hz"), n)
+                and _number(item.get("repeated_amplitude")) and 0 < item["repeated_amplitude"] <= item["amplitude"],
+                "Invalid repeated component")
+
+
+def _check_modes(modes, rate, n):
+    if "narrow_hz" in modes or "narrow_rms" in modes:
+        edges, rms = modes.get("narrow_hz"), modes.get("narrow_rms")
+        require(isinstance(edges, list) and len(edges) == 2 and all(map(_number, edges))
+                and 0 < edges[0] < modes["target_hz"] < edges[1] < rate / 2
+                and isinstance(rms, list) and len(rms) == 3 and all(_number(v) and v >= 0 for v in rms),
+                "Invalid narrow-band window")
+    if modes.get("prony") or modes.get("matrix_pencil") or "fit_samples" in modes:
+        require(_number(modes.get("fit_rate_hz")) and 0 < modes["fit_rate_hz"] <= rate
+                and _number(modes.get("fit_start_s")) and modes["fit_start_s"] >= 0
+                and type(modes.get("fit_samples")) is int and 128 <= modes["fit_samples"] <= min(n, 4096)
+                and modes["fit_start_s"] + (modes["fit_samples"] - 1) / modes["fit_rate_hz"] <= n / rate
+                and all(math.isclose(fit["frequency_hz"], modes["target_hz"], rel_tol=.1)
+                        for key in ("prony", "matrix_pencil") if (fit := modes.get(key))),
+                "Unmatched fit window or mode")
+
+
+def _check_replay(replay, rate, n):
+    window, hop = round(rate * 10), max(1, round(rate))
+    require(16 <= window <= n and type(replay["windows"]) is int and 1 <= replay["windows"] <= 20001
+            and replay.get("window_s") == window / rate and replay.get("hop_s") == hop / rate
+            and replay.get("confirm_windows") == 3 and replay.get("clear_windows") == 5
+            and _number(replay.get("reference")) and replay["reference"] > 0
+            and replay.get("confirm_above") == 3 * replay["reference"]
+            and replay.get("clear_below") == 1.5 * replay["reference"]
+            and _number(replay.get("max_amplitude")) and replay["max_amplitude"] >= replay["reference"]
+            and replay.get("final_state") in {"baseline", "watch", "candidate", "confirmed"}, "Invalid replay policy")
+    ticks = []
+    for name in ("max_at_s", "first_candidate_s", "first_confirmed_s", "first_clear_s"):
+        value = replay.get(name)
+        if value is None and name != "max_at_s":
+            ticks.append(None)
+            continue
+        require(_number(value), "Invalid replay timestamp")
+        tick = (value * rate - window) / hop
+        require(math.isclose(tick, round(tick), abs_tol=1e-8) and 0 <= round(tick) < replay["windows"],
+                "Timestamp off the replay clock")
+        ticks.append(round(tick))
+    _, candidate, confirmed, cleared = ticks
+    require((candidate is not None) == (replay["max_amplitude"] > replay["confirm_above"])
+            and (confirmed is None or candidate is not None and confirmed >= candidate + 2)
+            and (cleared is None or confirmed is not None and cleared >= confirmed + 5)
+            and (replay["final_state"] != "confirmed" or confirmed is not None),
+            "Invalid replay order")
+
+
+def _verify_series(result, source, options, *, history=False):
     """Independently check the request, units, coverage and finite result."""
-    require(isinstance(result, dict) and result.get("schema") == "sampled-series/1" and
+    legacy = history and isinstance(result, dict) and result.get("schema") == "sampled-series/1"
+    require(isinstance(result, dict) and (legacy or result.get("schema") == "sampled-series/2") and
             result.get("sha256") == source["sha256"] and result.get("checks") == {
                 "uniform_time": True, "direct_dft": True}, "Unverified series input")
     require(isinstance(options, dict) and options.keys() <= {
@@ -127,10 +192,22 @@ def _verify_series(result, source, options):
                 and ("welch_hz" not in item or _number(item["welch_hz"]) and band[0] <= item["welch_hz"] <= band[1])
                 and _number(item.get("band_fraction", 0)) and 0 <= item.get("band_fraction", 0) <= 1,
                 "Invalid spectrum")
+        if not legacy:
+            _check_peaks(item, band, rate, n)
         columns.append(item["column"])
-    require(columns == options.get("columns", columns), "Signal selection changed")
+    clocks = [] if legacy else result.get("auxiliary_time_columns")
+    excluded = result.get("excluded_columns")
+    require(isinstance(excluded, list) and isinstance(clocks, list)
+            and all(type(i) is int and 1 <= i <= 64 and i != result["time_column"] and i not in columns for i in excluded)
+            and all(type(i) is int and i in excluded for i in clocks)
+            and excluded == sorted(set(excluded)) and clocks == sorted(set(clocks))
+            and columns == [i for i in options.get("columns", columns) if i not in clocks],
+            "Signal selection changed")
     modes = result["modes"]
-    require(isinstance(modes, dict) and modes.get("basis") == "offline_estimates", "Missing estimate scope")
+    require(isinstance(modes, dict) and modes.get("basis") == "offline_estimates" and (legacy or (
+            modes.get("column") == columns[0]
+            and modes.get("target_hz") == items[0].get("repeated_peak_hz", items[0]["fft_hz"]))),
+            "Missing estimate scope")
     for name in ("matrix_pencil", "prony"):
         fit = modes.get(name)
         require(fit is None or isinstance(fit, dict) and _number(fit.get("frequency_hz"))
@@ -138,10 +215,15 @@ def _verify_series(result, source, options):
                 and 0 < fit["frequency_hz"] <= rate / 2, "Invalid mode estimate")
     replay = result.get("replay")
     require(replay is None or isinstance(replay, dict) and replay.get("basis") == "illustration_only"
+            and (legacy or replay.get("column") == columns[0])
             and replay.get("windows") == 1 + (n - round(rate * 10)) // max(1, round(rate))
             and all(replay.get(k) is None or _number(replay[k]) and 0 < replay[k] <= n / rate
                     for k in ("first_candidate_s", "first_confirmed_s", "first_clear_s")),
             "Invalid replay scope")
+    if not legacy:
+        _check_modes(modes, rate, n)
+        if replay is not None:
+            _check_replay(replay, rate, n)
 
 
 def _program_body(content, details, task, call_id):
@@ -194,7 +276,7 @@ def _series_source(row, nodes):
                     and (item := node.get("receipt", {}).get("outline", {}).get("material"))
                     and item.get("variable") == proof["variable"] and _source(item) == _source(source)
                     for node in nodes.values()), "Invalid calculation history")
-    _verify_series(summary, source, options)
+    _verify_series(summary, source, options, history=True)
     return _source(source)
 
 

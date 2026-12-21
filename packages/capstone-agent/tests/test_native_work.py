@@ -3485,7 +3485,7 @@ def numeric_python(monkeypatch):
 @pytest.mark.parametrize("with_graph", [False, True])
 def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, numeric_python, with_graph):
     from math import sin, pi
-    from capstone_agent.native_materials import material_limits
+    from capstone_agent.native_materials import _verify_series, material_limits
 
     name = "agent_series_analyze"
     data = ("秒,振幅\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
@@ -3504,6 +3504,30 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     result = json.loads(record["receipt"]["summary"])
     assert result["signals"][0]["fft_hz"] == pytest.approx(1.25)
     assert result["samples"] == 3200 and result["sha256"] == resource["sha256"]
+    source = {"sha256": resource["sha256"]}
+    options = {"time_column": 1, "band_hz": [.3, 4]}
+    for invalid in (
+        dict(result, signals=[dict(result["signals"][0], repeated_peak_hz=2.5, repeated_amplitude=1)]),
+        dict(result, signals=[dict(result["signals"][0], fft_hz=1.251)]),
+        dict(result, signals=[dict(result["signals"][0], label="signal | **not a table**")]),
+        dict(result, modes=dict(result["modes"], column=1)),
+        dict(result, modes=dict(result["modes"], target_hz=2.5)),
+        dict(result, modes=dict(result["modes"], narrow_rms=[0, -1, 2])),
+        dict(result, modes=dict(result["modes"], fit_start_s=99)),
+        dict(result, replay=dict(result["replay"], column=1)),
+        dict(result, replay=dict(result["replay"], first_clear_s=9)),
+        dict(result, replay=dict(result["replay"], first_candidate_s=13.5)),
+        dict(result, replay=dict(result["replay"], confirm_above=.5)),
+    ):
+        with pytest.raises(ValueError):
+            _verify_series(invalid, source, options)
+    old = dict(result, schema="sampled-series/1")
+    old.pop("auxiliary_time_columns")
+    old["modes"] = {k: v for k, v in result["modes"].items() if k != "column"}
+    old["replay"] = {k: v for k, v in result["replay"].items() if k != "column"}
+    _verify_series(old, source, options, history=True)
+    with pytest.raises(ValueError):
+        _verify_series(old, source, options)
     assert "1.25" in json.dumps(work_view(requests[-1]))
     assert not material_limits(nodes, [])
     assert state["result"]["outcome"] == "complete"
