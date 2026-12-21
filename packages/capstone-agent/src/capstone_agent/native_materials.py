@@ -409,7 +409,7 @@ def _series_source(row, nodes):
     return _source(source)
 
 
-def material_limits(nodes, basis):
+def uncovered_previews(nodes):
     """A successful command on a different version cannot discharge a preview.
 
     This is a lower bound on evidence. It does not interpret the user's
@@ -430,7 +430,11 @@ def material_limits(nodes, basis):
             programs.update(_source(item) for item in outline.get("program_inputs", ()))
         if row.get("tool") == SERIES:
             programs.add(_series_source(row, nodes))
-    gaps = [key for key, source in selected.items() if source not in programs]
+    return sorted(key for key, source in selected.items() if source not in programs)
+
+
+def material_limits(nodes, basis):
+    gaps = uncovered_previews(nodes)
     if not basis and not gaps:
         observed = [(row["observed_at"], key) for key, row in nodes.items()
                     if row.get("observed_at") is not None and row["status"] != "invalidated"]

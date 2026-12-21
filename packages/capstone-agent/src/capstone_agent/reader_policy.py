@@ -34,3 +34,15 @@ ROUTES = {
     "pending|invalid|extracted": "reject",
     "pending|invalid|failed": "reject"
 }
+
+# Main request timeout, checked product, missing material coverage.
+MATERIAL_ROUTES = {
+    (False, False, False): 'ordinary',
+    (False, False, True): 'coverage',
+    (False, True, False): 'measured',
+    (False, True, True): 'partialReport',
+    (True, False, False): 'blocked',
+    (True, False, True): 'blocked',
+    (True, True, False): 'timeout',
+    (True, True, True): 'timeout',
+}

@@ -29,7 +29,7 @@ from .native_series_report import POLICY as REPORT_POLICY, bind_report, timeout_
 from .work_selection import series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
-MATERIAL_POLICY = "material-receipt/1"
+MATERIAL_POLICY = "material-receipt/2"
 _SELECTIONS = {
     "agent_tool_search": {},
     "agent_resource_open": {"max_retries": 1},
@@ -800,7 +800,7 @@ class NativeWork:
         limits = material_limits(nodes, delivery_limits(nodes))
         delivery = bind_report(nodes, dict(text=message, refs=[], outcome="limited", limits=limits), self.input)
         return self.work.finish_limit(delivery["text"], expected=route["through"], capacity=self.capacity,
-                                      additional_limits=limits, references=delivery["refs"])
+                                      additional_limits=delivery["limits"], references=delivery["refs"])
 
     def _links(self, values):
         """Resolve obvious references. A diagnosis cannot become a citation."""
@@ -1420,13 +1420,20 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
             require(json.loads(state["scope"]["series_reference"]) == series_reference(instruction),
                     "Reference scope does not match the instruction")
         verify_predecessor(state)
-        verify_report(nodes, result, instruction, policy=state["scope"]["product_policy"], timed_out=marker is not None)
     else:
         require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
                     for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),
                 "Missing report policy")
+    check_coverage = state["scope"].get("material_policy") == MATERIAL_POLICY
+    require(all(row.get("scope", {}).get("material_policy") == state["scope"].get("material_policy")
+                for row in nodes.values() if row["kind"] in {"external", "read"}
+                and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
+            "Material policy differs from the execution scope")
+    if "product_policy" in state["scope"] or check_coverage:
+        verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
+                      timed_out=marker is not None, check_coverage=check_coverage)
     if "material_policy" in state["scope"]:
-        require(state["scope"]["material_policy"] == MATERIAL_POLICY, "Unknown material policy")
+        require(check_coverage or state["scope"]["material_policy"] == "material-receipt/1", "Unknown material policy")
         if result["outcome"] != "needs_input":
             gaps = material_limits(nodes, result["references"] or delivery_limits(nodes))
             require(set(gaps) <= set(limits) and (not gaps or result["outcome"] != "complete"),

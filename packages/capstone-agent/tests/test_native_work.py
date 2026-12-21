@@ -3410,11 +3410,37 @@ def test_limited_preview_cannot_certify_material_processing(tmp_path, operation)
     assert source["id"] == "source-1" and source["version"] == 3
     assert source["sha256"] == INPUT_RECORD["sha256"] and source["variable"] == "CAPSTONE_INPUT_1"
     assert str(tmp_path) not in json.dumps(view)
-    port.finish("Result.")
+    output = port.finish("Result.")
     state = port.work.journal.load()
-    receipt = delivery_receipt(tmp_path, REQUEST, "Result.")
+    receipt = delivery_receipt(tmp_path, REQUEST, output)
     assert state["result"]["outcome"] == receipt["outcome"] == ("complete" if operation == "bound" else "limited")
     assert ("t1_0" in state["result"]["limits"]) == (operation != "bound")
+    assert (output == "Result.") == (operation == "bound")
+
+
+def test_unprocessed_preview_cannot_publish_full_file_claims_even_with_limited_status(tmp_path):
+    from copy import deepcopy
+    from capstone_agent.native_work import _bound_receipt
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    work_step(port, 1)
+    claim = "The last 60 seconds are fully processed. The first 0.6 seconds cover 60 seconds."
+    answer = port.finish(claim)
+    state = port.work.journal.load(replay=True)
+    assert claim not in answer and "preview" in answer and "4096" in answer
+    assert delivery_receipt(tmp_path, REQUEST, answer)["outcome"] == "limited"
+    forged = deepcopy(state)
+    forged["result"]["text"] = claim
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id, QUERY, claim)
+    # Older journals retain their historical meaning.
+    forged["scope"]["material_policy"] = "material-receipt/1"
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id, QUERY, claim)
+    forged["nodes"]["t1_0"]["scope"]["material_policy"] = "material-receipt/1"
+    assert _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace,
+                          REQUEST.parent_attempt_id, QUERY, claim)["outcome"] == "limited"
 
 
 @pytest.mark.parametrize("change", [
@@ -3558,7 +3584,22 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         assert "离线示例" in delivery["text"] and raw not in delivery["text"]
         assert "实时接入与通知建议" in delivery["text"] and "同一事件号" in delivery["text"]
         verify_report(state["nodes"], dict(delivery, references=state["result"]["references"]), "分析本轮数据")
-    from capstone_agent.native_series_report import _assemblies, _compose, LEGACY_POLICY
+    from capstone_agent.native_series_report import _assemblies, _compose, LEGACY_POLICY, timeout_report
+    mixed = deepcopy(state["nodes"])
+    extra = deepcopy(next(r for r in mixed.values() if r.get("tool") == "agent_resource_open"))
+    extra["receipt"]["outline"]["material"].update(id="other", variable="CAPSTONE_INPUT_2")
+    mixed["other"] = extra
+    partial = bind_report(mixed, dict(text=draft, refs=[], outcome="complete"), QUERY)
+    assert partial["outcome"] == "limited" and partial["limits"] == ["other"]
+    assert "1.25 Hz" in partial["text"] and "preview" in partial["text"] and "31 Hz" not in partial["text"]
+    for timeout in (False, True):
+        keys, text = timeout_report(mixed, QUERY) if timeout else (partial["refs"], partial["text"])
+        assert "preview" in text and "1.25 Hz" in text
+        verify_report(mixed, dict(outcome="limited", text=text,
+                                  references={key: mixed[key]["receipt"]["ref"] for key in keys}), QUERY,
+                      timed_out=timeout)
+        with pytest.raises(ValueError):
+            verify_report(mixed, dict(state["result"], outcome="limited"), QUERY, timed_out=timeout)
     legacy = deepcopy(state)
     legacy["scope"]["product_policy"] = LEGACY_POLICY
     _, panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=LEGACY_POLICY)

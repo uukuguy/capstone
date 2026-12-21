@@ -76,6 +76,43 @@ theorem noCompletionUpgrade {α : Type} (channel : Channel) (raw data answer not
     (brief : Option α) : (publish channel raw data answer notice brief false).complete = false := by
   cases channel <;> rfl
 
+/- Apply this second decision only to a final answer, after protocol admission.
+   A verified question uses the separate input-request contract. -/
+inductive Material where
+  | ordinary | measured | coverage | partialReport | timeout | blocked
+  deriving DecidableEq, Repr
+
+def material (expired product missing : Bool) : Material :=
+  if expired then (if product then .timeout else .blocked)
+  else if missing then (if product then .partialReport else .coverage)
+  else if product then .measured else .ordinary
+
+def resultBody {α : Type} (m : Material) (draft verified notice partialBody timedOut : α) : Option α :=
+  match m with
+  | .ordinary => some draft
+  | .measured => some verified
+  | .coverage => some notice
+  | .partialReport => some partialBody
+  | .timeout => some timedOut
+  | .blocked => none
+
+theorem partialIndependent {α : Type} (p : Bool) (x y verified notice part delay : α) :
+    resultBody (material false p true) x verified notice part delay =
+    resultBody (material false p true) y verified notice part delay := by
+  cases p <;> rfl
+
+theorem preserveVerified (p : Bool) :
+    material false p true = (if p then .partialReport else .coverage) := by
+  cases p <;> rfl
+
+theorem timeoutNeedsProduct (missing : Bool) :
+    material true false missing = .blocked ∧ material true true missing = .timeout := by
+  constructor <;> rfl
+
+theorem ordinaryIff (t p g : Bool) :
+    material t p g = .ordinary ↔ t = false ∧ p = false ∧ g = false := by
+  cases t <;> cases p <;> cases g <;> decide
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -86,6 +123,10 @@ end Reader
 #print axioms Reader.rawIndependent
 #print axioms Reader.rejectedHasNoBriefOrSuccess
 #print axioms Reader.noCompletionUpgrade
+#print axioms Reader.partialIndependent
+#print axioms Reader.preserveVerified
+#print axioms Reader.timeoutNeedsProduct
+#print axioms Reader.ordinaryIff
 
 open Reader
 
@@ -96,3 +137,9 @@ def main : IO Unit := do
         let channel := choose pending shape decoded
         let v := publish channel "text" "data" "projected" "reject" (some "brief") true
         IO.println s!"{pending} {repr shape} {repr decoded} {repr channel} {v.body} {v.brief.isSome} {v.complete}"
+  for expired in [false, true] do
+    for product in [false, true] do
+      for missing in [false, true] do
+        let source := material expired product missing
+        let body := resultBody source "ordinary" "measured" "coverage" "partialReport" "timeout"
+        IO.println s!"{expired} {product} {missing} {repr source} {body.getD "blocked"}"

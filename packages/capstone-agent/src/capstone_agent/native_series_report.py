@@ -5,9 +5,11 @@ import json
 import re
 
 from capability_agent.runtime.work_graph import require
+from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import SERIES, _series_source
+from .native_materials import SERIES, _series_source, material_limits, uncovered_previews
+from .reader_policy import MATERIAL_ROUTES
 
 
 LEGACY_POLICY = "measurement-delivery/1"
@@ -272,24 +274,71 @@ def _compose(panel, notes, zh, limited):
     return "\n\n".join(items)
 
 
+def _material_route(nodes, *, timed_out=False):
+    missing = uncovered_previews(nodes)
+    computed = any(r.get("tool") == SERIES and r["status"] == "ok" for r in nodes.values())
+    failed = any(r.get("tool") == SERIES and r["status"] in {"error", "gap", "unknown", "partial", "conflict"}
+                 for r in nodes.values())
+    return MATERIAL_ROUTES[timed_out, computed, bool(missing) or (failed and not computed)], missing
+
+
+def _coverage_report(nodes, instruction, route, missing):
+    """No draft text enters a material coverage notice, even after a limited verdict."""
+    zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
+    keys, panel = [], ""
+    if route == "partialReport":
+        keys, panel = _assemblies(nodes, (), zh)
+        require(keys, "Missing checked products")
+    if missing:
+        # Only report verified read counts. Never republish a preview as a raw answer.
+        counts = [nodes[key]["receipt"]["outline"]["material"]["bytes"] for key in missing]
+        require(all(type(v) is int and 0 <= v <= 4096 for v in counts), "Invalid preview size")
+        if len(counts) == 1:
+            note = (f"有一份附件只核对了开头的 {counts[0]} 字节。" if zh else
+                    f"Only a preview of the first {counts[0]} bytes was checked for one file. ")
+        else:
+            note = (f"有 {len(counts)} 次文件读取只核对了开头的部分内容。" if zh else
+                    f"Only a preview was checked for {len(counts)} file reads. ")
+        note += ("这些预览不足以确认完整数据或指定范围的计算结果。" if zh else
+                 "A preview cannot establish results for the full file or the requested range. ")
+    else:
+        note = "本轮未取得可核对的时序计算结果。" if zh else "The time series calculation has no verified result. "
+    note += ("已保留执行记录，可在本会话继续核对数据范围并完成计算。" if zh else
+             "The execution record is saved. You can continue here to check the range and complete the calculation.")
+    return keys, "\n\n".join(part for part in (panel, note) if part)
+
+
 def bind_report(nodes, delivery, instruction):
     """Add exact product references before Work commits a delivery."""
     if delivery["outcome"] == "needs_input":
         return delivery
+    route, missing = _material_route(nodes)
+    if route in {"coverage", "partialReport"}:
+        keys, body = _coverage_report(nodes, instruction, route, missing)
+        gaps = material_limits(nodes, keys or delivery_limits(nodes))
+        return dict(delivery, text=body, outcome="limited", refs=keys,
+                    limits=list(dict.fromkeys([*delivery.get("limits", ()), *gaps])))
+    if route == "ordinary":
+        return delivery
+    require(route == "measured", "Unsupported report route")
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     keys, panel = _assemblies(nodes, delivery["refs"], zh)
-    if not keys:
-        return delivery
+    require(keys, "Missing checked calculation")
     notes = _commentary(delivery["text"])
     limited = delivery["outcome"] == "limited" or not notes
     return dict(delivery, text=_compose(panel, notes, zh, limited), outcome="limited" if limited else "complete",
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
-def timeout_report(nodes, instruction):
+def timeout_report(nodes, instruction, *, check_coverage=True):
     """Construct a partial report from immutable measurements alone."""
+    route, missing = _material_route(nodes, timed_out=True)
+    require(route == "timeout", "No independent delivery after timeout")
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
-    keys, panel = _assemblies(nodes, (), zh)
+    if missing and check_coverage:
+        keys, panel = _coverage_report(nodes, instruction, "partialReport", missing)
+    else:
+        keys, panel = _assemblies(nodes, (), zh)
     require(keys, "No independent calculation to deliver")
     notice = ("已保存计算结果。模型解读超时，以下只列出已核对的计算和离线说明。"
               "可在本会话继续解读这些结果。" if zh else
@@ -298,17 +347,25 @@ def timeout_report(nodes, instruction):
     return keys, notice + "\n\n" + panel
 
 
-def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False):
+def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True):
     """Check the panel, its owner refs and its separation from prose on replay."""
     require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
     if timed_out:
-        keys, expected = timeout_report(nodes, instruction)
+        keys, expected = timeout_report(nodes, instruction, check_coverage=check_coverage)
         require(policy == POLICY and result["outcome"] == "limited" and result["text"] == expected
                 and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
                 "Timeout delivery differs from the checked products")
         return
     if result["outcome"] == "needs_input":
         return
+    if check_coverage:
+        route, missing = _material_route(nodes)
+        if route in {"coverage", "partialReport"}:
+            keys, expected = _coverage_report(nodes, instruction, route, missing)
+            require(result["outcome"] == "limited" and result["text"] == expected
+                    and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
+                    "Material coverage differs from the checked receipts")
+            return
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     refs = result["references"]
     keys, panel = _assemblies(nodes, refs, zh, policy=policy)
