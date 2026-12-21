@@ -776,7 +776,8 @@ class GeneralPiProcess:
                             answer_format, answer.count('<capstone-answer>'),
                             answer.count('</capstone-answer>'), len(answer),
                         )
-                        answer = '答复格式异常，无法确认正式正文。如有已保存的制品，可继续查看和下载。可以在本会话继续下达指令。'
+                        from .answer_presentation import UNCONFIRMED
+                        answer = UNCONFIRMED
                     if not answer.strip():
                         if assistants[-1].get('stopReason') == 'length':
                             raise RuntimeError('model_output_limit')

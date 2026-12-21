@@ -1854,7 +1854,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
       [...discoveryToolNames,...domainNames,...gatewayNames,
-        ...(config.workRuntime?[workToolName]:['bash','write','agent_tools_execute']),
+        ...(config.workRuntime?[workToolName,...(config.resourceReferences?.length
+          ?['agent_resource_open','agent_resource_read','bash','write']:[])]:['bash','write','agent_tools_execute']),
         'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide',
         ...(config.workRuntime&&config.dataGateway&&!config.selectedGatewayObservations?.length?[]:['agent_observation_read']),
         'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:config.gatewayKnowledge?[workspaceMemoryToolName]:[])],
@@ -2212,6 +2213,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const steering=createInstructionSteering(session,config,emit);
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
+      gatewayTools:config.dataGateway?.catalog?.tools,
+      fileAccess:config.resourceReferences?.length&&config.applicationPolicy.allowed_tools.includes('bash')
+        ?()=>config.deliveryReviewSources??[]:undefined,
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       gatewayKnowledge:config.gatewayKnowledge??(config.alignment?.prior?{prior:config.alignment.prior,catalog_revision:''}:undefined),
       activeTools:()=>[...new Set([...(discovery?.activeToolNames()??[]),...(config.thinToolView?.loadedToolNames()??[])])].sort(),

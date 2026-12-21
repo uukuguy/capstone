@@ -11,6 +11,7 @@ _CODE_FENCE = re.compile(r'^```(?:json)?\s*([\s\S]*?)\s*```$', re.IGNORECASE)
 _ALLOWED_KEYS = frozenset({'answer', 'summary', 'task_state_report'})
 _EXPLICIT_BODY = re.compile(re.escape(OPEN) + r'((?:(?!' + re.escape(OPEN) + r').)*?)' + re.escape(CLOSE), re.DOTALL)
 _FORMAT_NOTICE = '> 回答格式异常。已保留可确认的正式回答。'
+UNCONFIRMED = '答复格式异常，无法确认正式正文。如有已保存的制品，可继续查看和下载。可以在本会话继续下达指令。'
 
 
 class AnswerPresentationError(ValueError):
@@ -50,7 +51,8 @@ def _answer_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     value = _json_object(text, strict=strict)
     if value is None:
         return None
-    if (value.get('schema') == 'capstone-answer-view/1'
+    if ((value.get('schema') == 'capstone-answer-view/1' or
+         ('schema' not in value and len(value) > 1))
             and set(value) <= {'schema', 'verdict', 'summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis', 'report'}
             and isinstance(value.get('verdict'), str) and value['verdict'].strip()):
         return value
@@ -105,6 +107,8 @@ def public_answer(text: str, *, answer_format: str | None = None, recover_unique
                 if answer_format != 'formal-and-core/1':
                     return candidate + '\n\n' + _FORMAT_NOTICE
                 bundle = _answer_object(candidate, strict=False)
+                if bundle is not None and 'verdict' in bundle:
+                    return json.dumps(bundle, ensure_ascii=False)
                 if bundle is not None:
                     bundle['answer'] += '\n\n' + _FORMAT_NOTICE
                     return json.dumps(bundle, ensure_ascii=False)

@@ -386,6 +386,10 @@ class DelegatedRuntime:
                 # The text event is the replay record. A second metadata-only
                 # event for the same chunk carries no additional observation.
                 steps.annotate(event)
+                if core_reply and is_aligned_work:
+                    # Only the admitted reader updates can stream before the
+                    # full formal envelope is available.
+                    return
                 on_event({'event_type': 'assistant_process_delta', 'runtime_mode': self.runtime_mode,
                     'visibility': 'diagnostic', 'payload': {'text': delta[:16384]}})
                 return
@@ -736,8 +740,12 @@ class DelegatedRuntime:
                 self.answer_view_bundle = (layout.formal_markdown, layout.view)
                 return result.status, layout.formal_markdown
         if core_reply and result.status == 'completed':
-            from capability_agent.application.answer_format import parse_answer_bundle
-            bundle = parse_answer_bundle(result.answer, runtime_limits={'answer_summary_chars': 480})
+            from .answer_layout import reader_bundle
+            from .answer_presentation import UNCONFIRMED
+            bundle = reader_bundle(result.answer)
+            if bundle is None:
+                self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
+                return 'blocked', UNCONFIRMED
             if track_business_state:
                 from .thread_work import checked_business_report
                 try:

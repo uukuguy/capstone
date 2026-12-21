@@ -204,6 +204,12 @@ def _decode_json_with_appendix(raw: str) -> tuple[dict[str, Any] | None, str, tu
     )
     if repaired is None:
         return None, "", ()
+    data = repaired.data
+    if ("schema" not in data and "verdict" in data and data.keys() & _HOISTABLE_TOP_KEYS
+            and not data.keys() - _ALLOWED_TOP_KEYS and not repaired.appendix):
+        # Only infer the version for the closed view shape. Never grant report
+        # publication through an inferred protocol.
+        return {**data, "schema": SCHEMA, "report": {"worthy": False}}, "", (*repaired.repairs, "missing_view_schema")
     return repaired.data, repaired.appendix, repaired.repairs if repaired.repaired else ()
 
 
@@ -322,6 +328,9 @@ def render_formal_markdown(view: dict[str, Any]) -> str:
     """Deterministically render a crisp, scannable formal Markdown answer (no report walls)."""
     zh = _is_zh(view["verdict"])
     sections: list[str] = [f"**{view['verdict']}**"]
+    points = [p for p in view.get("summary_points", []) if p != view["verdict"] and p not in view.get("findings", [])]
+    if points:
+        sections.append("\n".join(f"- {point}" for point in points))
 
     metrics = view.get("metrics") or []
     if metrics:
@@ -402,6 +411,24 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
     return rendered
 
 
+_INTERNAL = re.compile(
+    r'</?capstone-(?:work|answer(?:-summary)?)>|"schema"\s*:\s*"capstone-answer-view/'
+    r'|"(?:verdict|summary_points|task_state_report)"\s*:'
+    r'|\{\s*"(?:decision|findings|answer)"\s*:'
+)
+
+
+def reader_bundle(raw: str):
+    """Admit legacy prose or an explicit answer, never a failed internal envelope."""
+    from capability_agent.application.answer_format import parse_answer_bundle
+    from .answer_presentation import UNCONFIRMED
+    bundle = parse_answer_bundle(raw, runtime_limits={"answer_summary_chars": 480})
+    if (bundle.answer == UNCONFIRMED or _INTERNAL.search(bundle.answer)
+            or (bundle.summary and _INTERNAL.search(bundle.summary))):
+        return None
+    return bundle
+
+
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
     """Parse capstone-answer-view/1 and produce deterministic formal + summary Markdown + view dict."""
     decoded, appendix, repairs = _decode_json_with_appendix(raw)
@@ -413,9 +440,12 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     formal = render_formal_markdown(view)
     if appendix and not view.get("table"):
         formal = f"{formal}\n\n{appendix}"
+    summary = render_summary_markdown(view, max_chars=summary_max_chars)
+    if _INTERNAL.search(formal) or _INTERNAL.search(summary):
+        return None
     return RenderedAnswerLayout(
         formal_markdown=formal,
-        summary_markdown=render_summary_markdown(view, max_chars=summary_max_chars),
+        summary_markdown=summary,
         view=view,
         repairs=repairs,
     )

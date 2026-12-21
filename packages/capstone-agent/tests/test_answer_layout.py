@@ -143,3 +143,26 @@ def test_resolve_answer_layout_repairs_missing_table_brace_and_hoists_sections()
     assert "#### 表映射" in layout.formal_markdown
     assert "#### 落地路径" in layout.formal_markdown
     assert not layout.formal_markdown.lstrip().startswith("{")
+
+
+def test_formal_delivery_repair_and_public_boundary():
+    from capstone_agent.answer_layout import reader_bundle
+    from capstone_agent.answer_presentation import public_answer, UNCONFIRMED
+
+    obj = dict(verdict="文件已读取。", summary_points=["选取第一列。"], limits=["仅测试。"],
+               basis=[], findings=[], report={"worthy": True})
+    raw = json.dumps(obj, ensure_ascii=False)
+    for source in (raw, '<capstone-answer>' + raw, '```json\n' + raw + '\n```'):
+        body = public_answer(source, answer_format='formal-and-core/1', recover_unique=True)
+        view = resolve_answer_layout(body)
+        assert 'missing_view_schema' in view.repairs
+        assert '选取第一列。' in view.formal_markdown
+        assert not view.view.get('report', {}).get('worthy')
+        assert 'verdict' not in view.formal_markdown
+    for invalid in (UNCONFIRMED, raw[:-50], '<capstone-work>{}</capstone-work>',
+                    json.dumps(dict(obj, schema='capstone-answer-view/2')),
+                    json.dumps({'answer': raw, 'summary': 'ok'})):
+        assert reader_bundle(invalid) is None
+    assert reader_bundle('{"x": 12}').answer == '{"x": 12}'
+    assert reader_bundle('{"answer":"完成","summary":"结果"}').answer == "完成"
+    assert reader_bundle("普通正文").answer == "普通正文"
