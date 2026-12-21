@@ -84,6 +84,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/native_materials.py \
      packages/capstone-agent/src/capstone_agent/native_series.py \
      packages/capstone-agent/src/capstone_agent/native_series_report.py \
+     packages/capstone-agent/src/capstone_agent/reader_policy.py \
      packages/capstone-agent/src/capstone_agent/work_selection.py \
      packages/capstone-agent/src/capstone_agent/reader_update.py \
      packages/capstone-agent/src/capstone_agent/general_pi_server.py \
