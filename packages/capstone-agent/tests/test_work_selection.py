@@ -128,3 +128,38 @@ def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store)
     assert context["resource_manifests"][0]["sha256"] == item["sha256"]
     with pytest.raises(ValueError):
         native_context_for(claim, {**binding, 'capability': {**binding['capability'], 'work_runtime': {}}})
+
+
+@pytest.mark.parametrize(("instruction", "expected"), [
+    ("Analyze the selected data.", {}),
+    ("只看最后 60 秒。", {"last_seconds": 60}),
+    ("只看最后60秒。只看最后30秒。", {}),
+    ("不要只看最后60秒。", {}),
+    ("Use the last 40 seconds.", {"last_seconds": 40}),
+    ("Last 12.5 seconds\nBand 0.1–4 Hz", {"last_seconds": 12.5, "band_hz": [0.1, 4]}),
+    ("频带 0.1 至 5 Hz。", {"band_hz": [0.1, 5]}),
+    ("简要说明 0.1–5 Hz 是什么意思", {}),
+    ("Compare the last 40 seconds to the last 20 seconds.", {}),
+    ("解释说明，不计算。\n> 只看最后 60 秒。", {}),
+])
+def test_series_reference_uses_only_unambiguous_quantity_directives(instruction, expected):
+    from capstone_agent.work_selection import series_reference
+
+    assert series_reference(instruction) == expected
+
+
+def test_reference_and_comparison_are_separate_selections():
+    from capstone_agent.work_selection import series_action
+
+    request = dict(input="CAPSTONE_INPUT_1", time_column=1, columns=[2], band_hz=[0.05, 0.2], last_seconds=60)
+    primary = dict(input="CAPSTONE_INPUT_1", time_column=1)
+    assert series_action(request, {}, comparison=False) == primary
+    assert series_action(request, {}, comparison=True) == request
+    narrowed = dict(last_seconds=40, band_hz=[.1, 4])
+    assert series_action(request, narrowed, comparison=False) == dict(primary, **narrowed)
+    assert series_action(request, narrowed, comparison=True) == dict(request, **narrowed)
+    assert series_action(primary, {"last_seconds": 15}, comparison=False)["last_seconds"] == 15
+    for bad in (dict(request, unknown=True), dict(input="elsewhere"), dict(last_seconds=-60),
+                dict(columns=[3, 3]), dict(fresh=1), dict(band_hz=[4, 1])):
+        with pytest.raises(ValueError):
+            series_action(bad, {}, comparison=False)

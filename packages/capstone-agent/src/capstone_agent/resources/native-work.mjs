@@ -76,7 +76,11 @@ export function seriesTool(config,bash){
       last_seconds:{type:'number',exclusiveMinimum:0,description:'Restrict the analysis to a trailing interval.'},
       fresh:{type:'boolean',description:'Run again even when an identical verified result is available.'},
     }},
-    async execute(id,args,signal){
+    async execute(id,proposed,signal){
+      const binding=config.workCalculations?.get(id);
+      config.workCalculations?.delete(id);
+      if(binding&&binding.request!==id)throw Error('Wrong calculation request.');
+      const args=binding?.selection??proposed;
       const {input,fresh,...options}=args;
       const candidates=(config.workInputs??[]).filter(r=>input===undefined||r.variable===input);
       if(candidates.length!==1)throw Error('Select one opened input by its variable in file_access.');
@@ -85,8 +89,7 @@ export function seriesTool(config,bash){
       if(Buffer.byteLength(request)>8192||/[\r\n]/.test(request))throw Error('Invalid series selection.');
       const command="export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"+
         "exec python3 -I -B '"+path.replaceAll("'","'\\''")+"' <<'CAPSTONE_REQUEST'\n"+request+"\nCAPSTONE_REQUEST";
-      const previous=config.workRechecks?.get(id);
-      config.workRechecks?.delete(id);
+      const previous=binding?.body?binding:undefined;
       let result;
       try{
         signal?.throwIfAborted();
@@ -126,6 +129,10 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
     if(!tool.parameters?.properties)return tool;
+    if(tool.name===seriesName&&!state?.measurements){
+      const {band_hz,last_seconds,columns,...properties}=tool.parameters.properties;
+      return {...tool,parameters:{...tool.parameters,properties}};
+    }
     if(localLoader&&tool.name==='agent_tool_load'){
       const {names,...properties}=tool.parameters.properties;
       return {...tool,description:'Activate inactive tools listed in the current directory.',
@@ -623,9 +630,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
           const selection=c.name==='agent_tool_load'&&args.replace===false?
             Object.fromEntries(Object.entries(args).filter(([k])=>k!=='replace')):args;
           const fingerprint=hash(canonicalize(selection)),original=hash(args);
-          return {id:c.id,tool:c.name,fingerprint,...(original===fingerprint?{}:{original_fingerprint:original})};
+          return {id:c.id,tool:c.name,fingerprint,...(c.name===seriesName?{selection}:{}),
+            ...(original===fingerprint?{}:{original_fingerprint:original})};
         })});
-      if(accepted.revalidated)bindRechecks?.(accepted.revalidated);
+      if(accepted.calculations)bindRechecks?.(accepted.calculations);
     }
     if(steering.workPending())return {block:true,reason:'User correction pending'};
     if(!accepted.accepted)return {block:true,reason:accepted.diagnostic};

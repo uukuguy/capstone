@@ -100,3 +100,52 @@ def compile_selection(value, instruction, resources):
         requirements.append(dict(id="require_" + digest(item["id"])[:32], version=0, start=item["start"],
                                  quote=item["quote"], required=True, read=target))
     return list(plan.values()), requirements
+
+
+# Parse a closed quantity notation only after a series operation is chosen.
+# No match can select a capability, open a resource or create an obligation.
+_QUANTITY = r"([0-9]{1,9}(?:\.[0-9]{1,9})?)"
+_TRAILING = re.compile(
+    rf"(?:(?:只看|仅看|只分析|仅分析|分析|取)?最后|(?:(?:use|analy[sz]e) (?:the )?)?last )\s*"
+    rf"{_QUANTITY}\s*(?:秒|s|sec|seconds?)", re.I)
+_BAND = re.compile(rf"(?:频带|band)\s*[:：]?\s*{_QUANTITY}\s*(?:-|–|至|到|to)\s*{_QUANTITY}\s*(?:Hz|赫兹)", re.I)
+
+
+def series_reference(instruction):
+    """Return literal scope fields. Compound natural-language requests need explicit selection."""
+    windows, bands = [], []
+    for line in instruction.splitlines():
+        item = line.strip().rstrip("。.!！").strip()
+        if match := _TRAILING.fullmatch(item):
+            windows.append(float(match[1]))
+        elif match := _BAND.fullmatch(item):
+            bands.append([float(match[1]), float(match[2])])
+    bounds = {}
+    if len(windows) == 1 and windows[0] > 0:
+        bounds["last_seconds"] = _canonical_number(windows[0])
+    if len(bands) == 1 and 0 <= bands[0][0] < bands[0][1] <= 500000:
+        bounds["band_hz"] = [_canonical_number(v) for v in bands[0]]
+    return bounds
+
+
+def _canonical_number(value):
+    return int(value) if value.is_integer() else value
+
+
+def series_action(proposed, bounds, *, comparison):
+    """Bind reference coverage before granting a model-selected calculation.
+
+    Additional views can narrow a default interval, but cannot replace or
+    expand a user-selected one. Application-selected reads use their own
+    exact parameters and never pass through this projection.
+    """
+    require(isinstance(proposed, dict) and ("input" not in proposed or isinstance(proposed["input"], str)
+            and re.fullmatch(r"CAPSTONE_INPUT_[1-9][0-9]*", proposed["input"])), "Invalid series source")
+    _series_parameters({k: v for k, v in proposed.items() if k != "input"})
+    chosen = dict(proposed)
+    if not comparison:
+        for key in ("band_hz", "last_seconds", "columns"):
+            chosen.pop(key, None)
+    chosen.update(bounds)
+    _series_parameters({k: v for k, v in chosen.items() if k != "input"})
+    return chosen

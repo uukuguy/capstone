@@ -3347,7 +3347,9 @@ def work_step(port, step, name=None, args=None, details=None, *, failed=False):
     permit(port, seq + 1, claim)
     if name:
         key = f"call-{step}"
-        calls = [dict(tool=name, id=key, fingerprint=digest(args))]
+        calls: list[dict] = [dict(tool=name, id=key, fingerprint=digest(args))]
+        if name == "agent_series_analyze":
+            calls[0]["selection"] = args
         payload = dict(request=claim["request"], calls=calls, proposal={})
         port.event(dict(type="tool_execution_start", toolName=name, toolCallId=key, args=args))
         accepted = port.exchange(dict(type="work_request", seq=seq + 2, operation="choose", payload=payload))
@@ -3546,7 +3548,8 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     assert result["signals"][0]["fft_hz"] == pytest.approx(1.25)
     assert result["samples"] == 3200 and result["sha256"] == resource["sha256"]
     source = {"sha256": resource["sha256"]}
-    options = {"time_column": 1, "band_hz": [.3, 4]}
+    assert result["band_hz"] == [0, 20]
+    options = {"time_column": 1}
     for invalid in (
         dict(result, signals=[dict(result["signals"][0], repeated_peak_hz=2.5, repeated_amplitude=1)]),
         dict(result, signals=[dict(result["signals"][0], fft_hz=1.251)]),
@@ -3888,9 +3891,13 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
+        request.instruction += "\nBand 0.1–4 Hz"
+        if "last_seconds" in args:
+            request.instruction += "\nLast 40 seconds"
         request.native_context["session_work"]["goal_revision"] = goal
         request.executor_identity = executor
         cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
+        cfg["input"]["text"] = request.instruction
         cfg.update(context=session["context"], taskId=request.task_id)
         cfg["alignment"]["attemptId"] = request.parent_attempt_id
         if tamper:
@@ -3959,3 +3966,59 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     assert loaded["revalidation"]["result_digest"] == retargeted["result_digest"]
     assert selected["model_count"] == 1 and selected["read_count"] == 2
     execute(9, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_series_reference_keeps_the_instruction_scope_beside_a_narrow_comparison(tmp_path, numeric_python, scoped):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_work import _bound_receipt
+
+    name = "agent_series_analyze"
+    data = ("time,channel\n" + "".join(
+        f"{i/40},{2*sin(2*pi*1.25*i/40) + sin(2*pi*.1*i/40)}\n" for i in range(4800))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    query = "只看最后 60 秒。" if scoped else QUERY
+    request = SimpleNamespace(**dict(vars(REQUEST), instruction=query))
+    cfg["input"]["text"] = query
+    proposed = dict(time_column=1, last_seconds=30, columns=[2], band_hz=[.05, .2])
+    # A valid proposal may be narrower than the confirmed scope.
+    sent = []
+    def only_comparison():
+        view = work_view(sent[-1])
+        keys = [k for k in view["eligible_refs"]
+                if view["index"][k].get("outline", {}).get("calculation", {}).get("role") == "comparison"]
+        return select("agent_work", {"deliver": "Check the trend.", "basis": keys}, "finish")
+
+    responses = [first, select(name, proposed, "primary"), select(name, proposed, "compare"), only_comparison]
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, responses, task=request, on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert len(requests) == 4
+    selections = [next(x["function"]["parameters"]["properties"] for x in r["tools"]
+                       if x["function"]["name"] == name) for r in requests[1:3]]
+    assert "last_seconds" not in selections[0] and "last_seconds" in selections[1]
+    kept = [(k, r["receipt"]) for k, r in state["nodes"].items() if r.get("tool") == name]
+    assert len(kept) == 2
+    (key, primary), (second, comparison) = sorted(kept, key=lambda pair: pair[1]["outline"]["calculation"]["role"],
+                                                reverse=True)
+    p, c = [json.loads(x["summary"]) for x in (primary, comparison)]
+    assert p["band_hz"] == [0, 20] and p["coverage_seconds"] == (60 if scoped else 120)
+    assert c["band_hz"] == [.05, .2] and c["coverage_seconds"] == (60 if scoped else 30)
+    assert set(state["result"]["references"]) >= {key, second}
+    body = state["result"]["text"]
+    assert "1.25 Hz" in body and ("补充比较" if scoped else "Additional comparison") in body
+    assert answers == [body]
+    assert delivery_receipt(tmp_path, request, body)["outcome"] == "complete"
+    forged = deepcopy(state)
+    forged["scope"]["series_reference"] = '{"last_seconds":30}'
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, request.task_id, request.managed_workspace,
+                       request.parent_attempt_id, query, body)
+    for target in (key, second):
+        changed = deepcopy(state)
+        proof = changed["nodes"][target]["receipt"]["outline"]["calculation"]
+        proof["role"] = "comparison" if target == key else "reference"
+        with pytest.raises(ValueError):
+            _bound_receipt(changed, request.task_id, request.managed_workspace,
+                           request.parent_attempt_id, query, body)

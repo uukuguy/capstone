@@ -288,6 +288,8 @@ def series_receipt(nodes, call, result, *, task, call_id):
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
     proof = dict(options=args, variable=variable, result_digest=digest(parsed))
+    if "series_role" in call:
+        proof["role"] = call["series_role"]
     previous = call.get("revalidation")
     require(details.get("revalidated", False) is (previous is not None), "Unconfirmed reuse")
     if previous:
@@ -312,6 +314,17 @@ def _series_source(row, nodes):
                     and item.get("variable") == proof["variable"] and _source(item) == _source(source)
                     for node in nodes.values()), "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
+    if row["kind"] == "external" and "series_reference" in row["scope"]:
+        from .work_selection import series_action
+        earlier = any(
+            previous["status"] == "ok" and previous.get("tool") == SERIES
+            and previous["revision"] == row["revision"] and previous["observed_at"] < row["recorded_at"]
+            and previous["receipt"]["outline"]["calculation"]["variable"] == proof["variable"]
+            for previous in nodes.values())
+        bounds = json.loads(row["scope"]["series_reference"])
+        require(proof.get("role") == ("comparison" if earlier else "reference")
+                and series_action(options, bounds, comparison=earlier) == options,
+                "Unconfirmed analysis scope")
     if "revalidation" in proof:
         record = proof["revalidation"]
         require(isinstance(record, dict) and isinstance(record.get("slot"), str)
@@ -426,6 +439,10 @@ def verify_predecessor(state):
         if row.get("tool") != SERIES or row["status"] != "ok":
             continue
         proof = row["receipt"]["outline"]["calculation"]
+        if row["kind"] == "external" and ("series_reference" in state["scope"] or "role" in proof):
+            require(row["revision"] == state["revision"] and "series_reference" in state["scope"]
+                    and row["scope"].get("series_reference") == state["scope"]["series_reference"],
+                    "Measurement scope is not bound to the current instruction")
         if "revalidation" in proof:
             recheck = proof["revalidation"]
             slot = recheck["slot"]

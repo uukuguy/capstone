@@ -25,6 +25,7 @@ from .reader_update import ReaderUpdates
 from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
                                revalidate_calculation, series_receipt, verify_predecessor)
 from .native_series_report import POLICY as REPORT_POLICY, bind_report, verify_report
+from .work_selection import series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/1"
@@ -572,11 +573,13 @@ class NativeWork:
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
-    def _scope(self, identity):
+    def _scope(self, identity, instruction=None):
         from .native_task_context import public_document
         scope = {"instruction": identity, "material_policy": MATERIAL_POLICY}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
+            scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
+                                                    separators=(",", ":"), sort_keys=True)
             if identity == self.task:
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
         native = getattr(self.request, "native_context", None)
@@ -638,7 +641,7 @@ class NativeWork:
             return
         merged = self.input + "\n" + "\n".join(
             f"User update ({key}): {value}" for key, value in {**self.supplements, identity: content}.items())
-        self.work.instruct(identity, merged, scope=self._scope(identity),
+        self.work.instruct(identity, merged, scope=self._scope(identity, content),
                            expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
         self.updates.applied(identity, content, self.work.snapshot())
@@ -654,6 +657,24 @@ class NativeWork:
         self.selections.clear()
         self.claim = None
         self.terminal = None
+
+    def _series_selection(self, call):
+        """Freeze the effective coverage before the SDK starts the selected tool."""
+        state = self.work.journal.load()
+        requested = call.get("selection")
+        require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
+                "Unmatched series proposal")
+        opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
+                  and row["status"] == "ok" and row["revision"] == state["revision"]
+                  and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
+        variable = requested.get("input", next(iter(opened)) if len(opened) == 1 else None)
+        require(isinstance(variable, str) and variable in opened, "Select one current opened input")
+        prior = [row for row in state["nodes"].values() if row["status"] == "ok"
+                 and row.get("tool") == SERIES and row["revision"] == state["revision"]
+                 and row["receipt"]["outline"]["calculation"]["variable"] == variable]
+        bounds = json.loads(state["scope"]["series_reference"])
+        selected = series_action(dict(requested, input=variable), bounds, comparison=bool(prior))
+        return selected, "comparison" if prior else "reference"
 
     def _rechecks(self, calls):
         """Resolve only admitted actions and recheck the previous owner on use."""
@@ -989,8 +1010,10 @@ class NativeWork:
                               "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
         external = []
+        series = {}
         for call in calls:
-            require(isinstance(call, dict) and set(call) - {"original_fingerprint"} == {"id", "tool", "fingerprint"},
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection"}
+                    == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] == SERIES),
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
@@ -1000,6 +1023,12 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
+            if call["tool"] == SERIES:
+                selected, role = self._series_selection(call)
+                require(all(item["selection"]["input"] != selected["input"] for item in series.values()),
+                        "Review the first calculation before selecting a second view of the same input")
+                series[call_id] = dict(request=call_id, selection=selected, role=role)
+                external[-1].update(fingerprint=digest(selected), original_fingerprint=call["fingerprint"])
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
         selection = self.work.decide(self.claim, proposal, external=external, records=records,
@@ -1007,12 +1036,15 @@ class NativeWork:
         if "reader" in payload:
             self.updates.selected(payload["reader"], selection)
         for row in external:
+            if row["request"] in series:
+                row["series_role"] = series[row["request"]]["role"]
             self.calls[row["request"]] = row
             if row["request"] in self.early_errors:
                 self.event(self.early_errors.pop(row["request"]))
         self.claim = None
-        validated = self._rechecks(external)
-        return {"accepted": True, **({"revalidated": validated} if validated else {})}
+        for item in self._rechecks(external):
+            series[item["request"]].update(item)
+        return {"accepted": True, **({"calculations": list(series.values())} if series else {})}
 
     def exchange(self, frame):
         """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
@@ -1304,6 +1336,9 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
     if "product_policy" in state["scope"]:
         require(state["scope"]["product_policy"] == REPORT_POLICY, "Unknown report policy")
+        if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:
+            require(json.loads(state["scope"]["series_reference"]) == series_reference(instruction),
+                    "Reference scope does not match the instruction")
         verify_predecessor(state)
         verify_report(nodes, result, instruction)
     else:

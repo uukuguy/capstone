@@ -163,7 +163,7 @@ def render_series(record, zh):
 
 
 def _assemblies(nodes, refs, zh):
-    """Use protected reads, named evidence and the latest unlinked read per input.
+    """Preserve reference coverage alongside explicitly selected comparisons.
 
     Rebuild this selection during receipt recovery. Observations carried as
     history and invalidated receipts cannot become calculation products.
@@ -177,7 +177,8 @@ def _assemblies(nodes, refs, zh):
         source = _series_source(row, nodes)
         summary = json.loads(row["receipt"]["summary"])
         require(summary["schema"] == "sampled-series/2", "Unbound measurements cannot be promoted")
-        if key in refs or row.get("host_required"):
+        role = row["receipt"]["outline"]["calculation"].get("role")
+        if key in refs or row.get("host_required") or role == "reference":
             selected[key] = summary
         latest[source] = (key, summary)
     if not selected:
@@ -185,6 +186,8 @@ def _assemblies(nodes, refs, zh):
     products = []
     for key, record in selected.items():
         title = "### 已核对的计算结果" if zh else "### Checked measurements"
+        if nodes[key]["receipt"]["outline"]["calculation"].get("role") == "comparison":
+            title = "### 补充比较" if zh else "### Additional comparison"
         if len(selected) > 1:
             title += f" · {record['sha256'][:10]} · {len(products) + 1}"
         products.append(title + "\n\n" + render_series(record, zh))
