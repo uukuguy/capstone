@@ -17,7 +17,7 @@
 | [工具发现](../../../packages/capstone-agent/src/capstone_agent/resources/general-sdk.mjs) | 可按需加载，仍保留已注册的入口 | 本次未调用网关，五份入口定义仍占工具说明估算量的 51%。需区分可发现、已选择和已激活 |
 | [执行器](../../../packages/capstone-agent/src/capstone_agent/general_pi_executor.py) 和 [应用准入](../../../packages/capstone-agent/src/capstone_agent/delegated_runtime.py) | 能保存正文、诊断和引用 | 必须逐层核对工作结果、尝试终态和读者所见。拿到一段文本不能独立决定任务是否满足 |
 
-开发线和稳定版源码不同。下文引用开发线文件。稳定版对照源为 `8553dee82`。目前已复现一种造成误报的机制，尚未取得原故障每次工作修订的完整快照，不能认定它是唯一原因。
+开发线和稳定版源码不同。下文引用开发线文件。稳定版对照源为 `8553dee82`。[本地真实日志审计](../../reviews/2026-12-21-reasoning-chain.md)确认追问已有三项未解决问题，受限结果在原生接口没有独立传出。要求漏登记是另一种已复现的风险。应先贯通已有结论，再扩大要求覆盖。
 
 ## 二、一次指令如何运行
 

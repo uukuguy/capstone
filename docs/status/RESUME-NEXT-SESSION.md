@@ -1,8 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-21 20:47 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-21 20:55 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
+
+用户指定内网离线期间只在本地研发。分支 `research/reasoning-execution-1221` 位于 `.worktrees/attachment-replay-1221`。[原附件日志审计](../reviews/2026-12-21-reasoning-chain.md)已定位受限结果跨层丢失。下一步先做版本化工作结果传递和恢复验证，保持执行阶段与履行程度独立。未推送、未部署本次研究。
 
 `shared-agent` 仍在推进。本机及三区部署源 `8553dee82` 修复结构化字段加粗，回退源 `6fd9564c1`。三区已完成切换、重启、网关、历史与记录核对及只读审计。见[验证记录](../reviews/2026-12-21-attachment-delivery.md)和 `runs/delivery-1221/bold-audit.log`。读回命令为 `python3 -m deploy.intranet.release audit 8553dee82`。先前合成附件验证与本次真实输入渲染复核分开记录。
 
