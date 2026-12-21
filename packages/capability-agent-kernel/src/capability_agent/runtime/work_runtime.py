@@ -992,7 +992,7 @@ class Work:
         if state.get("status") == "active":
             self._commit(state, {}, "cancelled")
 
-    def claim(self, *, capacity=1, historical=None, capabilities=None, managed=False):
+    def claim(self, *, capacity=1, historical=None, capabilities=None, inputs=None, managed=False):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         state, access = self._prepare()
         require(state.get("status") == "active" and not state["claim"], "No model decision due")
@@ -1064,6 +1064,8 @@ class Work:
         # that view in the claim digest without deriving grants from it.
         if capabilities:
             packet["capabilities"] = deepcopy(capabilities)
+        if inputs:
+            packet["inputs"] = deepcopy(inputs)
         if state.get("history"):
             packet["history"] = self.history(**state["history"])
         bindings = {k: {"inputs": dict(v.inputs), "outputs": dict(v.outputs)}

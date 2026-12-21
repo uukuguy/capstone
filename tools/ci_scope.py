@@ -707,6 +707,7 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
 
 WORK_HARNESS_SOURCES = {
     'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'packages/capstone-agent/src/capstone_agent/native_materials.py',
     'packages/capstone-agent/src/capstone_agent/reader_update.py',
     'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
 }
@@ -737,6 +738,9 @@ def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
         return False
     reader = '     packages/capstone-agent/src/capstone_agent/reader_update.py \\\n'
     owner = reader.replace('reader_update.py', 'native_work.py')
+    material = reader.replace('reader_update.py', 'native_materials.py')
+    if old.count(owner) == 1 and material not in old and new == old.replace(owner, owner + material):
+        return True
     if old.count(owner) == 1 and reader not in old and new == old.replace(owner, owner + reader):
         return True
     base = 'packages/capability-agent-kernel/src/capability_agent/runtime/'

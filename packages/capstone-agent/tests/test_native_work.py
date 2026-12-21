@@ -45,6 +45,7 @@ def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path
 
     request = PiTaskRequest("task-1", "attempt-1", "direct", QUERY, (), (), {"engine": "pi"}, 3)
     port = configure_work(tmp_path, request, config(), None, lambda: False)
+    assert port
     port.supplement("update-1", "Use the corrected interval.")
     port.supplement("update-1", "Use the corrected interval.")
     port.supplement("update-2", "Retain the original report.")
@@ -68,8 +69,9 @@ def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path
                     [dict(first, id="unrelated"), second, last], [first, second, dict(last, extra=True)]):
         with pytest.raises(ValueError):
             PiTaskResult.from_document(dict(document, work_receipt=dict(receipt, applied=invalid)), request)
-    assert result.applied_instructions()["attempt_id"] == request.parent_attempt_id
-    assert len(result.applied_instructions()["updates"]) == 2
+    application = result.applied_instructions()
+    assert application and application["attempt_id"] == request.parent_attempt_id
+    assert len(application["updates"]) == 2
 
 
 def select(name, args, call_id="call_one"):
@@ -2414,6 +2416,7 @@ def test_sdk_question_links_a_quote_without_promoting_it_to_a_requirement(tmp_pa
         "decision": "Check the source.", "addresses": ["unit"]})
     requests, _, state = run_sdk(tmp_path, config(), [first, DONE])
     view = project(state)
+    assert isinstance(view["proposals"], dict)
     assert view["proposals"]["unit"] == {"status": "matched", "start": 12, "end": 27}
     assert not view["requirements"] and view["semantic_coverage"] == "unverified"
     assert state["result"]["outcome"] == "limited" and len(requests) == 2
@@ -3314,3 +3317,149 @@ def test_repair_retains_the_evidence_boundary_and_cites_only_the_corrected_choic
     assert original["decision_need"]["evidence"] == repair["decision_need"]["evidence"]
     assert "Unverified draft" not in json.dumps(repair)
     assert state["result"]["references"] == {"t1_0": "a"} and state["result"]["outcome"] == "limited"
+
+
+INPUT_RECORD = dict(resource_id="source-1", file_name="测量.csv", version=3, sha256="d" * 64,
+                    size_bytes=5100, media_type="text/csv", thread_id="thread")
+
+
+def material_port(tmp_path, *, permitted=True):
+    cfg = config()
+    if permitted:
+        cfg["applicationPolicy"]["allowed_tools"].extend(["agent_resource_open", "agent_tool_search"])
+    cfg.update(resourceReferences=[INPUT_RECORD], resourceReferencePath=str(tmp_path / "rpc"),
+               resourceInputRoot=str(tmp_path / "inputs"))
+    port = configure_work(tmp_path, REQUEST, cfg, None, lambda: False)
+    assert port
+    return port
+
+
+def work_step(port, step, name=None, args=None, details=None, *, failed=False):
+    from capability_agent.runtime.work_graph import digest
+
+    seq = 3 * step + 1
+    claim = port.exchange(dict(type="work_request", seq=seq, operation="next", payload={}))["result"]
+    permit(port, seq + 1, claim)
+    if name:
+        key = f"call-{step}"
+        calls = [dict(tool=name, id=key, fingerprint=digest(args))]
+        payload = dict(request=claim["request"], calls=calls, proposal={})
+        port.event(dict(type="tool_execution_start", toolName=name, toolCallId=key, args=args))
+        accepted = port.exchange(dict(type="work_request", seq=seq + 2, operation="choose", payload=payload))
+        assert accepted["result"]["accepted"]
+        port.event(dict(type="tool_execution_end", toolName=name, toolCallId=key, isError=failed,
+                        result=dict(content=[dict(type="text", text="failed" if failed else "output")],
+                                    details=details or {})))
+    return claim["view"]
+
+
+def input_observation(port, **changes):
+    result = dict(resource=INPUT_RECORD, ok=True, path=str(Path(port.config["resourceInputRoot"]) /
+                  "resources" / "source-1" / "测量.csv"),
+                  preview=dict(encoding="gb18030", text="时刻,数值", truncated=True, bytes_read=4096))
+    result.update(changes)
+    return dict(event="tool_result", capability="agent_resource_open", ok=True, result=result)
+
+
+@pytest.mark.parametrize("permitted", [True, False])
+def test_material_availability_creates_no_action_or_obligation(tmp_path, permitted):
+    port = material_port(tmp_path, permitted=permitted)
+    view = work_step(port, 0)
+    assert bool(view.get("inputs")) == permitted
+    if permitted:
+        assert view["inputs"]["available"][0]["resource_id"] == "source-1"
+        assert "thread" not in json.dumps(view["inputs"])
+    assert not view["open"] and not port.calls
+    port.finish("An independent explanation.")
+    assert port.work.journal.load()["result"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("operation", ["none", "search", "unrelated", "failed", "bound"])
+def test_limited_preview_cannot_certify_material_processing(tmp_path, operation):
+    from capstone_agent.native_work import delivery_receipt
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    if operation == "search":
+        work_step(port, 1, "agent_tool_search", {"name": "missing"}, failed=True)
+    elif operation != "none":
+        args = dict(command="date" if operation == "unrelated" else 'wc -l "$CAPSTONE_INPUT_1"')
+        work_step(port, 1, "bash", args, failed=operation == "failed")
+    view = work_step(port, 1 if operation == "none" else 2)
+    assert "t1_0" in view["index"]
+    source = view["index"]["t1_0"]["outline"]["material"]
+    assert source["coverage"] == "preview" and source["bytes"] == 4096
+    assert source["id"] == "source-1" and source["version"] == 3
+    assert source["sha256"] == INPUT_RECORD["sha256"] and source["variable"] == "CAPSTONE_INPUT_1"
+    assert str(tmp_path) not in json.dumps(view)
+    port.finish("Result.")
+    state = port.work.journal.load()
+    receipt = delivery_receipt(tmp_path, REQUEST, "Result.")
+    assert state["result"]["outcome"] == receipt["outcome"] == ("complete" if operation == "bound" else "limited")
+    assert ("t1_0" in state["result"]["limits"]) == (operation != "bound")
+
+
+@pytest.mark.parametrize("change", [
+    {"resource": dict(INPUT_RECORD, version=2)}, {"path": "/other"},
+    {"preview": dict(bytes_read=4096, truncated=False, text="not the full document")},
+])
+def test_reject_substituted_material_receipts(tmp_path, change):
+    from capability_agent.runtime.work_graph import InvalidPlan
+
+    port = material_port(tmp_path)
+    with pytest.raises(InvalidPlan, match="material"):
+        work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port, **change))
+    assert not any("receipt" in row for row in port.work.journal.load()["nodes"].values())
+
+
+def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path):
+    from hashlib import sha256
+    from capability_agent.runtime.work_graph import digest
+
+    cfg = config()
+    data = "时刻,数值\n".encode("gbk") + b"0,1\n" * 2000
+    resource = dict(INPUT_RECORD, file_name="测'量.csv", size_bytes=len(data), sha256=sha256(data).hexdigest())
+    rpc = tmp_path / "rpc"
+    for folder in ("requests", "responses"):
+        (rpc / folder).mkdir(parents=True)
+    inputs = tmp_path / "inputs"
+    path = inputs / "resources" / resource["resource_id"] / resource["file_name"]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    key = digest(["openfile", resource["resource_id"]]) + ".json"
+    (rpc / "responses" / key).write_text(json.dumps(dict(ok=True, path=str(path), resource=resource)))
+    cfg.update(thinInitialContext=True, resourceReferences=[resource], resourceReferencePath=str(rpc),
+               resourceInputRoot=str(inputs))
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_resource_open", "agent_runtime_tools", "agent_tool_load"]
+    first = select("agent_resource_open", {"resource_id": "source-1"}, "openfile")
+    second = select("bash", {"command": 'wc -l < "$CAPSTONE_INPUT_1"'}, "process")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
+    assert all(str(path) not in json.dumps(item, ensure_ascii=False) for item in requests)
+    assert work_view(requests[0])["inputs"]["available"][0]["resource_id"] == "source-1"
+    menu = {row["function"]["name"]: row["function"] for row in requests[0]["tools"]}
+    assert "agent_resource_open" in menu and "bash" in menu and "agent_tool_search" not in menu
+    assert "findings" not in menu["agent_work"]["parameters"]["properties"]
+    inspection = work_view(requests[1])
+    assert "时刻,数值" in json.dumps(inspection, ensure_ascii=False)
+    assert inspection["file_access"]["opened"][0]["variable"] == "CAPSTONE_INPUT_1"
+    command = next(r for r in state["nodes"].values() if r.get("tool") == "bash")
+    assert "2001" in command["receipt"]["summary"]
+    assert command["receipt"]["outline"]["program_inputs"][0]["sha256"] == resource["sha256"]
+    assert state["result"]["outcome"] == "complete"
+
+
+def test_failed_discovery_cannot_be_dispatched_again_in_the_same_revision(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    args = {"query": "not-an-admitted-name", "exact_contract": True}
+    work_step(port, 0, "agent_tool_search", args, failed=True)
+    work_step(port, 1)
+    repeat = dict(tool="agent_tool_search", id="retry", fingerprint=digest(dict(reversed(list(args.items())))))
+    response = port.exchange(dict(type="work_request", seq=6, operation="choose",
+                                  payload=dict(request=port.claim, proposal={}, calls=[repeat])))
+    assert response["result"]["accepted"] is False
+    assert "catalog selection" in response["result"]["diagnostic"]
+    assert not port.calls
+    work_step(port, 2, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    assert port.work.journal.load()["settled"].keys() == {"call-0", "call-2"}

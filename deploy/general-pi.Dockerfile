@@ -78,6 +78,7 @@ COPY packages/capstone-agent/src/capstone_agent/__init__.py \
      packages/capstone-agent/src/capstone_agent/capacity_contract.py \
      packages/capstone-agent/src/capstone_agent/general_pi_executor.py \
      packages/capstone-agent/src/capstone_agent/native_work.py \
+     packages/capstone-agent/src/capstone_agent/native_materials.py \
      packages/capstone-agent/src/capstone_agent/reader_update.py \
      packages/capstone-agent/src/capstone_agent/general_pi_server.py \
      packages/capstone-agent/src/capstone_agent/query_delivery.py \

@@ -7,6 +7,22 @@ import {setTimeout as delay} from 'node:timers/promises';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 
+export function previewText(bytes,truncated,resource){
+ const sample={bytes_read:bytes.length,truncated};
+ if(bytes.includes(0))return {...sample,format:'binary'};
+ const dataText=/\.(?:csv|tsv|txt|log|dat)$/i.test(resource.file_name)||resource.media_type?.startsWith('text/');
+ for(const encoding of dataText?['utf-8','gb18030']:['utf-8']){
+  try{
+   const text=new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:truncated});
+   if(/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text))break;
+   // A short prefix can be ambiguous. Report the decoder, never a
+   // determination of the encoding of the uninspected bytes.
+   return {...sample,text,encoding,...(encoding==='utf-8'?{}:{inferred:true})};
+  }catch{/* Non-text remains accessible through the immutable source. */}
+ }
+ return {...sample,format:'binary'};
+}
+
 /** Source references are frozen by the host; models cannot select paths or endpoints. */
 export function createResourceReferenceTools(config){
  if(!config.resourceReferencePath||!config.resourceReferences?.length)return [];
@@ -14,7 +30,8 @@ export function createResourceReferenceTools(config){
  const historicalIds=new Set((config.resourceOrigins??[]).map(item=>item.resource_id));
  const rangeResources=new Map([...resources].filter(([id])=>!historicalIds.has(id)));
  return [{name:'agent_resource_open',label:'读取引用资料',
-  description:'Read one exact resource from the supplied reference catalog only when needed for the current request. The host checks its frozen version, hash and scope, then returns a bounded leading text preview and a protected read-only path for larger processing. Use the preview directly for short reads. For larger work use the exact returned absolute path; no file bodies are loaded merely because they belong to this conversation. Do not reconstruct a prior file from history.',
+  description:config.workRuntime?'Open an exact file from inputs.available. Returns a bounded preview and, when bash is authorized, the read-only input variable for computation.':
+    'Read one exact resource from the supplied reference catalog only when needed for the current request. The host checks its frozen version, hash and scope, then returns a bounded leading text preview and a protected read-only path for larger processing. Use the preview directly for short reads. For larger work use the exact returned absolute path; no file bodies are loaded merely because they belong to this conversation. Do not reconstruct a prior file from history.',
   parameters:{type:'object',properties:{resource_id:{type:'string',enum:[...resources.keys()]}},required:['resource_id'],additionalProperties:false},
   async execute(callId,args,signal){
    const resource=resources.get(args?.resource_id);
@@ -41,9 +58,7 @@ export function createResourceReferenceTools(config){
       const buffer=Buffer.alloc(Math.min(4096,stat.size));
       const {bytesRead}=await file.read(buffer,0,buffer.length,0);
       const truncated=bytesRead<stat.size;
-      let text;
-      try{if(!buffer.subarray(0,bytesRead).includes(0))text=new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead),{stream:truncated});}catch{/* Binary sources remain available through the protected path. */}
-      receipt.preview={bytes_read:bytesRead,truncated,...(text===undefined?{format:'binary'}:{encoding:'utf-8',text})};
+      receipt.preview=previewText(buffer.subarray(0,bytesRead),truncated,resource);
      }finally{await file.close();}
      const source_ref=`resource:${resource.resource_id}:${resource.version}:${resource.sha256}`;
      const historical=Boolean(config.resourceOrigins?.some(item=>item.resource_id===resource.resource_id));

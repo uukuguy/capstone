@@ -268,6 +268,8 @@ check-harness:
 		packages/capstone-agent/tests/test_terminal_transition.py \
 		packages/capstone-agent/tests/test_enterprise_normal_chat.py \
 		packages/capstone-agent/tests/test_answer_*.py
+	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
+		packages/capstone-agent/tests/resource-range-sdk.test.mjs
 	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx
 
 # Local edits require explicit affected checks, not a release aggregate.

@@ -1128,6 +1128,9 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     owner = '     packages/capstone-agent/src/capstone_agent/native_work.py \\\n'
     new = owner + owner.replace("native_work", "reader_update")
     assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new)
+    material = owner + owner.replace("native_work", "native_materials")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material)
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material + "COPY . .")
     assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new + "COPY . .")
     assert gate([*paths, "compose.yaml"]) != "work-harness"
     assert gate([*paths, "compose.yaml"], work_harness_deployment=True) == "work-harness"

@@ -22,8 +22,10 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
+from .native_materials import NativeMaterials, material_limits, program_inputs
 
 SCHEMA = "capstone-native-work/2"
+MATERIAL_POLICY = "material-receipt/1"
 INSPECT = "agent_observation_read"
 INSPECT_VERSION = digest([SCHEMA, INSPECT, "issued-fields/1"])
 ALIGNMENT_POLICY = (
@@ -156,7 +158,7 @@ def _locators(source):
             "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
 
 
-def _gateway_view(source, arguments, call_id, preview):
+def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, Any]]:
     """Preserve the task-issued read path, independent of the transport envelope."""
     body, hints = source, {}
     if preview:
@@ -445,6 +447,7 @@ class NativeWork:
         self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
         self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
         self.resources = _resource_grants(config, self.allowed)
+        self.materials = NativeMaterials(config, self.resources)
         self.publication = {name: g.version for name, g in self.resources.items()}
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
@@ -485,10 +488,14 @@ class NativeWork:
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
-        revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
+        revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
+
+    @staticmethod
+    def _scope(identity):
+        return {"instruction": identity, "material_policy": MATERIAL_POLICY}
 
     def access(self):
         if self.cancelled():
@@ -541,7 +548,7 @@ class NativeWork:
             return
         merged = self.input + "\n" + "\n".join(
             f"User update ({key}): {value}" for key, value in {**self.supplements, identity: content}.items())
-        self.work.instruct(identity, merged, scope={"instruction": identity},
+        self.work.instruct(identity, merged, scope=self._scope(identity),
                            expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
         self.updates.applied(identity, content, self.work.snapshot())
@@ -575,7 +582,8 @@ class NativeWork:
             if (self.config.get("thinInitialContext") and self.gateway_names
                     and self.config["dataGateway"].get("onDemandTools")):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
-            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options, managed=True)
+            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
+                                    inputs=self.materials.available(), managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
@@ -874,6 +882,13 @@ class NativeWork:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
+        searches = [c["fingerprint"] for c in external if c["tool"] == "agent_tool_search"]
+        if searches:
+            state = self.work.journal.load()
+            failed = {r["fingerprint"] for r in state["nodes"].values() if r.get("tool") == "agent_tool_search"
+                      and r["status"] == "error" and r["revision"] == state["revision"]}
+            require(len(set(searches)) == len(searches) and failed.isdisjoint(searches),
+                    "That catalog selection already failed in this revision. Use the available results or change the selection.")
         selection = self.work.decide(self.claim, proposal, external=external, records=records,
                                      fallback_questions=questions)
         if "reader" in payload:
@@ -987,6 +1002,10 @@ class NativeWork:
             # Match the display hints only after the host accepts that call.
             key = (event.get("toolCallId"), event.get("toolName"))
             selection = _inspection(key[1], event.get("args"))
+            if key[1] == "bash" and isinstance(event.get("args"), dict):
+                args = event["args"]
+                if sources := self.materials.bindings(args.get("command")):
+                    selection = {"bindings": sources, "fingerprint": digest(args)}
             if selection and (self.claim or key[0] in self.calls) and len(self.selections) < 128:
                 address = self._inspection_address(event.get("args")) if key[1] == INSPECT else None
                 self.selections[key] = (selection, address)
@@ -1026,6 +1045,7 @@ class NativeWork:
         failed = event.get("isError") is True or result.get("isError") is True
         if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
             preview = None
+        outline: dict[str, Any] | None
         outline, address = self.selections.pop((call_id, name), (None, None))
         status, fields, region = ("error" if failed else "ok"), {}, None
         if name in self.gateway_names and not failed:
@@ -1051,9 +1071,17 @@ class NativeWork:
             else:
                 summary = _summary(result, call_id, preview)
         else:
+            if name in self.resources and not failed:
+                preview, outline = self.materials.receipt(name, call, result)
             if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
+                selection = outline
                 preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
                                                       failed=failed, tool=name)
+                if (name == "bash" and not failed and selection and "bindings" in selection
+                        and selection["fingerprint"] == call.get("fingerprint")):
+                    sources = program_inputs(self.work.journal.load()["nodes"], selection["bindings"])
+                    if sources:
+                        outline = {**(outline or {}), "program_inputs": sources}
             summary = _summary(result, call_id, preview)
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):
@@ -1100,14 +1128,8 @@ class NativeWork:
                 basis[row["source_node"]] = None
             if row.get("tool") == INSPECT and row["kind"] == "read":
                 basis.update(dict.fromkeys(row["when"]))
-        # Activation establishes availability only. A plain reply after
-        # loading contracts must not implicitly certify a result. A model
-        # can still answer a catalog question by citing the load itself.
-        if not alignment and not basis and not open_items:
-            observed = {key: row for key, row in nodes.items() if row.get("observed_at") is not None}
-            latest = max((row["observed_at"] for row in observed.values()), default=None)
-            open_items = [key for key, row in observed.items()
-                          if row["observed_at"] == latest and row.get("tool") == "agent_tool_load"]
+        if not alignment:
+            open_items = list(dict.fromkeys([*open_items, *material_limits(nodes, basis or open_items)]))
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
         return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
 
@@ -1149,6 +1171,12 @@ def delivery_receipt(root, request, answer):
     nodes = state["nodes"]
     limits = result["limits"]
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
+    if "material_policy" in state["scope"]:
+        require(state["scope"]["material_policy"] == MATERIAL_POLICY, "Unknown material policy")
+        if result["outcome"] != "needs_input":
+            gaps = material_limits(nodes, result["references"] or delivery_limits(nodes))
+            require(set(gaps) <= set(limits) and (not gaps or result["outcome"] != "complete"),
+                    "Missing material coverage")
     gaps = {}
     for key in limits:
         kind = nodes[key]["kind"]

@@ -2941,7 +2941,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | docs/attachment-replay-1221 | 已关闭 | #809 合入 e52d0a9c3，原附件复跑和独立复算。 | 保留未通过项。 | shared-agent |
 | fix/dky3-inline-bold-1221 | 三区修复 | `8553dee82` 修复结构化答复加粗。 | 保留本地 Vite 检出，随结构化视图回流。 | shared-agent |
 | docs/inline-bold-1221 | 已关闭 | #810 合入 30072656c。 | 三区指向 8553dee82。 | shared-agent |
-| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | 指令与会话两套有限状态模型已检出 15 个注入故障并回放实际接口。网关离线不再阻止第二轮，原任务暴露仅打开文件就判完成的漏洞。 下一步以工作契约核销材料及处理证据，缩小按需决策视图。 未部署。 | shared-agent |
+| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | 本地统一验证通过后补入材料目录、版本核对、程序输入绑定与预览误完成拦截。 下一步重建隔离运行环境并用原始两条指令复查，继续接通跨轮工作和交付核验。 未部署。 | shared-agent |
 | fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 已通过 #802 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-executor-generation-1220 | 部署检查 | 启动顺序与运行开关检查 `f167ee636`。 | 已通过 #803 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-release-gate-1220 | 部署检查 | 统一发布入口 `0ae3dc20c`。三端只读检查与开发版真实任务通过。 | 已通过 #804 合入并关闭。下一次获准部署验证真实切换与回退。 | shared-agent |
