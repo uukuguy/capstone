@@ -1,8 +1,8 @@
 ------------------------------ MODULE WorkTrace ------------------------------
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANT Rows, Closed, Managed
-VARIABLES pos, fault
-vars == <<pos, fault>>
+VARIABLES pos, fault, planUsed
+vars == <<pos, fault, planUsed>>
 
 \* Rows[1] is an unowned initial state. Every later row is one committed event.
 \* All identifiers are equality-preserving aliases. No user text is needed.
@@ -47,12 +47,26 @@ Budgets(p, e) ==
         /\ ~(p.ready # {} /\ Cardinality(p.running) < e.capacity /\ p.reads < p.maxReads)
         /\ (p.running = {} \/ (e.issue /\ e.models < e.maxModels)))
 
+\* Compute the plan allowance independently of the journal marker. This
+\* also lets us assess archived streams with no marker at all.
+Progress(e) ==
+    Renew(e) \/ e.kind \in Operations \cup {"retired_confirmed"} \/
+    (e.kind = "decision" /\ (e.phase = "done" \/ e.starts # {} \/ e.selectedRead \/ e.adopted))
+Planning(p, e) ==
+    IF e.kind # "decision" \/ Progress(e) THEN FALSE
+    ELSE e.edits \/ e.shifted \/ (~p.changed /\ p.running = {})
+NewPlan(p, e) == IF Progress(e) THEN FALSE ELSE planUsed \/ Planning(p,e)
+PlanCheck(p, e) ==
+    /\ (e.planPolicy \/ e.retroPlan => ~(planUsed /\ Planning(p,e)))
+    /\ (e.planPolicy => e.planned = NewPlan(p,e))
+    /\ (p.planPolicy => e.planPolicy)
+
 \* A rejection consumes the ticket. It never edits facts or grants a new budget.
 \* Only work that committed independently can start a fresh correction cycle.
 Repair(e) == <<e.repairStage, e.since, e.constraintKey, e.repeated>>
 Clear == <<"clear", 0, 0, FALSE>>
 Recovery(p, e) ==
-    CASE Renew(e) \/ e.kind \in Operations \cup {"retired_confirmed", "decision", "inspect"} ->
+    CASE Progress(e) \/ (~e.planPolicy /\ e.kind \in {"decision", "inspect"}) ->
              Repair(e) = Clear
       [] e.kind = "rejected" ->
              /\ e.graph = p.graph
@@ -244,6 +258,7 @@ Check(i) ==
     IN IF e.seq # i \/ ~Life(p, e) THEN "Lifecycle"
        ELSE IF ~Budgets(p, e) THEN "Budget"
        ELSE IF ~Ticket(p, e) THEN "Ticket"
+       ELSE IF ~PlanCheck(p, e) THEN "Planning"
        ELSE IF ~Recovery(p, e) THEN "Recovery"
        ELSE IF ~Dispatch(p, e) THEN "Dispatch"
        ELSE IF ~Retry(p, e) THEN "Retry"
@@ -259,9 +274,10 @@ Check(i) ==
 
 \* Always consume the next event, including a bad one. A disabled Next
 \* action must never turn a truncated validation into a successful result.
-Init == pos = 0 /\ fault = "OK"
+Init == pos = 0 /\ fault = "OK" /\ planUsed = FALSE
 Next == IF pos+1 < Len(Rows)
         THEN pos' = pos+1 /\ fault' = Check(pos+1)
+             /\ planUsed' = NewPlan(Rows[pos+1], Rows[pos+2])
         ELSE UNCHANGED vars
 Conforms == fault = "OK"
 =============================================================================

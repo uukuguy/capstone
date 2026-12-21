@@ -1118,6 +1118,21 @@ def rejected_call(i):
     return select("agent_work", {"deliver": "Private invalid draft", "basis": ["missing"]}, f"bad-{i}")
 
 
+def test_new_decision_ids_do_not_allow_a_second_standalone_plan(tmp_path):
+    first = select("agent_work", {"decision": "Prepare the analysis.",
+                   "questions": [{"id": "topic", "text": "Which result?"}]}, "initial")
+    repeat = [select("agent_work", {"decision": f"Consider result {i}.", "focus": ["topic"]},
+                     f"retry{i}") for i in range(3)]
+    returned = []
+    requests, _, state = run_sdk(tmp_path, config(), [first, *repeat],
+                                 on_checkpoint=lambda answer, events: returned.append(answer))
+    assert len(requests) == state["model_count"] == 4
+    assert all(work_view(r)["decision_need"]["planned"] for r in requests[1:])
+    assert len([n for n in state["nodes"].values() if n["kind"] == "decision"]) == 1
+    assert state["repair"]["stage"] == "held" and state["result"]["outcome"] == "limited"
+    assert returned == [state["result"]["text"]]
+
+
 def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path):
     returned = []
 
@@ -2512,7 +2527,7 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
         "reader": {"action": "check", "terms": ["selected source"]},
         "questions": [{"id": "unit", "text": "Which unit?"}]}, "choose")
     decide["tool_calls"].append({**select(READ, {"key": "spec"}, "source")["tool_calls"][0], "index": 1})
-    finish = select("agent_work", {"deliver": body, "findings": [
+    finish = select("agent_work", {"deliver": body, "changes": [], "focus": [], "wait": False, "findings": [
         {"text": "The specification uses kV.", "refs": ["t1_0"], "answers": ["unit"]}]}, "answer")
     requests, events, state = run_sdk(tmp_path, cfg, [decide, finish], gateway)
     assert calls == ["spec"] and len(requests) == state["model_count"] == 2
@@ -2544,6 +2559,18 @@ def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent
     else:
         assert "targets" not in finding and "which" not in state["nodes"]
         assert finding["status"] == state["result"]["outcome"] == "limited"
+
+
+@pytest.mark.parametrize("direction", [
+    {"changes": [{"id": "next", "tool": "write"}]}, {"wait": True}, {"wait": 0}, {"focus": ["t1_0"]},
+])
+def test_delivery_with_evidence_cannot_discard_a_substantive_or_malformed_direction(tmp_path, direction):
+    first = select("read", {"path": "input.txt"}, "original")
+    answer = {"deliver": "Ready.", "basis": ["t1_0"]}
+    bad = select("agent_work", dict(answer, **direction), "bad")
+    requests, _, state = run_sdk(tmp_path, config(), [first, bad, select("agent_work", answer, "corrected")])
+    assert work_view(requests[-1])["reason"] == "repair"
+    assert list(state["nodes"]) == ["t1_0"] and set(state["result"]["references"]) == {"t1_0"}
 
 
 def test_delivery_is_not_committed_until_its_exact_receipt_and_final_validation(tmp_path):
@@ -4029,7 +4056,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert props["result_ref"]["enum"] == [ref["result_ref"]]
                 assert set(props) == {"result_ref", "fresh"}
                 assert not {"agent_resource_open", "agent_resource_read"}.intersection(tools)
-                assert "deliver" not in tools["agent_work"]["parameters"]["properties"]
+                assert "agent_work" not in tools
                 assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
                 assert "bind_recheck_0" not in work_view(sent[0])["scope"]
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60

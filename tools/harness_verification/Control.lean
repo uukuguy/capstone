@@ -121,6 +121,22 @@ theorem heldSchedule (canRun pending issue : Bool) (left : Budget) :
       (if canRun then .execute else if pending then .wait else .limited) := by
   cases canRun <;> rfl
 
+-- One plan can precede an action. A new name, focus, ticket or retry
+-- does not replenish that allowance. none rejects the proposal.
+def planStep (used planning progress : Bool) : Option Bool :=
+  if progress then some false
+  else if planning && used then none
+  else some (used || planning)
+
+theorem singlePlan :
+    planStep false true false = some true ∧ planStep true true false = none := by decide
+
+theorem preservedPlan (used : Bool) : planStep used false false = some used := by
+  cases used <;> decide
+
+theorem progressResets (used planning : Bool) :
+    planStep used planning true = some false := by rfl
+
 structure Receipt where
   key : Nat
   revision : Nat
@@ -271,6 +287,9 @@ end Control
 #print axioms Control.boundedRecovery
 #print axioms Control.concurrentReceipt
 #print axioms Control.heldSchedule
+#print axioms Control.singlePlan
+#print axioms Control.preservedPlan
+#print axioms Control.progressResets
 
 open Control
 
@@ -313,6 +332,13 @@ def main : IO Unit := do
   for r in [Repair.clear, .correct, .replan, .held] do
     for changed in [false, true] do
       IO.println s!"{repr r} {changed} {repr (onReject r changed)}"
+  for used in [false, true] do
+    for planning in [false, true] do
+      for progress in [false, true] do
+        let verdict := match planStep used planning progress with
+          | none => "block"
+          | some b => toString b
+        IO.println s!"{used} {planning} {progress} {verdict}"
   let input ← IO.getStdin
   repeat
     let line ← input.getLine

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from capability_agent.runtime.work_graph import Grant, InvalidPlan
-from capability_agent.runtime.work_journal import WorkJournal
+from capability_agent.runtime.work_journal import PLANNING, WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work
 from trace_check import TraceError, checked_events, encode, open_rows, project, stamp, tla, validate
 
@@ -181,12 +181,13 @@ def material_sample(path, jar):
                                 outline={"material": item})
         original = "The full 60 seconds were processed."
         reply = bind_report(work.journal.load()["nodes"], dict(outcome="complete", text=original, refs=[]), instruction)
-        assert reply["text"] != original and reply["outcome"] == "limited"
+        caption = reply["text"]
+        assert isinstance(caption, str) and caption != original and reply["outcome"] == "limited"
         work.deliver(reply)
         events = open_rows(store)
         validate(project(events), jar)
         change = ("4096", "4095") if count == 1 else ("2 file", "1 file")
-        for body in (original, reply["text"].replace(*change), original + "\n\n" + reply["text"]):
+        for body in (original, caption.replace(*change), original + "\n\n" + caption):
             changed = deepcopy(events)
             changed[-1]["patch"]["result"]["text"] = body
             try:
@@ -229,7 +230,7 @@ def reference_sample(path, jar):
         work.instruct("input", "Read", expected=0, scope=scope, predecessor=parent, read_plan=[
             dict(id="measure", tool=name, arguments=args, version=0, required=True)])
         call, = work.dispatch()
-        ref = host["reference"]
+        ref: dict = host["reference"]
         ref["effects"] = ["lookup"] if "body" in binding else ["bind", "run"]
         calculation = dict(options=args, variable=variable, result_digest=saved["result_digest"],
                            **{k: v for k, v in host.items() if k != "source"})
@@ -284,7 +285,8 @@ def reference_sample(path, jar):
             if not index:
                 args["fresh"] = True
             host, _ = bind_reference(inputs, item, operation, args)
-            host["reference"]["effects"] = ["lookup"] if index else ["bind", "run"]
+            comparison: dict = host["reference"]
+            comparison["effects"] = ["lookup"] if index else ["bind", "run"]
             call = dict(tool=name, request=f"private-request-{index}", id=f"r{index}", fingerprint=stamp(args))
             work.decide(request["request"], {}, external=[call])
             body = dict(synthetic=bool(index or equal))
@@ -301,6 +303,48 @@ def reference_sample(path, jar):
         else:
             assert not equal, "A matching refresh must close the comparison"
     print("WorkTrace kept the unequal comparison and rejected the redundant lookup.")
+
+
+def planning_sample(root, jar):
+    """Exercise the archived loop and a live plan, operation and delivery."""
+    access = Access("session", "run", "owner", "access", "source", {"read": Grant("v1", (), lambda _: True)})
+
+    def submit(work, choice, token):
+        call = work.claim(managed=True)
+        work.bind_dispatch(call["request"], token)
+        assert work.permit_dispatch(call["request"], token, call["digest"])
+        work.decide(call["request"], choice)
+
+    def plan(key):
+        return dict(changes=[dict(id=key, version=0, kind="question", status="open", text="Private")])
+
+    for current in (False, True):
+        path = root / f"planning-{current}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        work.instruct("input", "Check", expected=0, scope={"planning_policy": PLANNING} if current else {})
+        submit(work, plan("first"), "one")
+        if current:
+            submit(work, dict(changes=[dict(id="collect", version=0, tool="read", arguments={})]), "two")
+            job, = work.dispatch()
+            work.observe(job["request"], status="ok", ref="private", summary="Private")
+        submit(work, plan("next"), "three")
+        submit(work, {"answer": dict(text="Saved.", outcome="limited", limits=["first", "next"])}, "end")
+        events = open_rows(path)
+        rows = project(events)
+        validate(rows, jar)
+        if current:
+            rows[6] = dict(rows[6], planned=False)
+            position = 6
+        else:
+            rows = project(events, current_planning=True)
+            position = 9
+        try:
+            validate(rows, jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Planning", position), str(exc)
+        else:
+            raise AssertionError("The trace allowed a second plan before work advanced")
+    print("WorkTrace rejected a repeated archived plan and a forged plan reset.")
 
 
 def rejection_sample(path, jar):
@@ -365,7 +409,8 @@ def parallel_sample(path, jar):
         assert work.permit_dispatch(call["request"], token, call["digest"])
         return call
 
-    changes = [dict(id=k, kind="question", text="Check " + k, version=0, status="open") for k in ("a", "b")]
+    changes: list[dict] = [dict(id=k, kind="question", text="Check " + k, version=0, status="open")
+                           for k in ("a", "b")]
     for key, target, deps in (("issue", "a", []), ("source", "b", []), ("then", "b", ["source"])):
         changes.append(dict(id=key, version=0, tool="read", arguments={"q": key}, targets=[target], depends=deps))
     work.decide(claim("start")["request"], {"changes": changes})
@@ -427,6 +472,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        planning_sample(Path(tmp), jar)
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)

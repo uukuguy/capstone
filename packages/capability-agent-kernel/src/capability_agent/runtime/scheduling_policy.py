@@ -90,3 +90,15 @@ ON_REJECT = MappingProxyType({
     ('held', False): 'held',
     ('held', True): 'clear',
 })
+
+# Prior plan, planning event, verified progress. None rejects the event.
+PLAN_STEP = MappingProxyType({
+    (False, False, False): False,
+    (False, False, True): False,
+    (False, True, False): True,
+    (False, True, True): False,
+    (True, False, False): True,
+    (True, False, True): False,
+    (True, True, False): None,
+    (True, True, True): False,
+})

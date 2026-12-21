@@ -2744,3 +2744,48 @@ def test_timeout_ledger_rejects_corruption_even_with_recomputed_scope(tmp_path):
     mutations.extend([("model_timeout", dict(patch, wake="retry"), details),
                       ("model_timeout", dict(patch, nodes=forged), details)])
     _check_invalid_actions(work, mutations)
+
+
+def test_repeated_plans_and_focus_changes_cannot_restart_repair(tmp_path):
+    w = open_work(tmp_path)
+    w.instruct("first", "Use the previous result", expected=0, scope={"planning_policy": "work-planning/1"})
+    select(w, question("topic"))
+    initial = w.journal.load()
+    assert initial["planned"] is True
+    for i, stage in enumerate(["correct", "replan", "held"]):
+        w = open_work(tmp_path)
+        call = w.claim()
+        assert call["view"]["decision_need"]["planned"] is True
+        proposal = {"changes": [question(f"another{i}")], "focus": ["topic"] if i else []}
+        with pytest.raises(InvalidPlan, match="plan") as failure:
+            w.decide(call["request"], proposal)
+        w.reject(call["request"], str(failure.value))
+        state = w.journal.load(replay=True)
+        assert state["nodes"] == initial["nodes"] and state["planned"]
+        assert state["repair"]["stage"] == stage
+    assert open_work(tmp_path).next() == {"action": "limited", "reason": "no_progress"}
+
+
+def test_only_real_progress_resets_the_plan_and_repair_budget(tmp_path):
+    w = open_work(tmp_path)
+    scope = {"planning_policy": "work-planning/1"}
+    w.instruct("first", "Find one result", expected=0, scope=scope)
+    rejected_round(w)
+    select(w, question("initial"))
+    before = w.journal.load()
+    assert before["planned"] and before["repair"]["stage"] == "correct"
+    request = w.claim(managed=True)["request"]
+    before = w.journal.load()
+    after = dict(before, planned=False, claim=dict(before["claim"], dispatch="queued"))
+    with pytest.raises(InvalidPlan, match="plan"):
+        w.journal.append(before, after, "model_queue", dict(request=request, dispatch="queued"))
+    w.bind_dispatch(request, "queued")
+    assert w.permit_dispatch(request, "queued", before["claim"]["digest"])
+    w.decide(request, {"changes": [read("lookup")]})
+    observe(w, w.dispatch()[0])
+    state = w.journal.load(replay=True)
+    assert state["planned"] is False and state["repair"] is None
+    select(w, question("next"))
+    w.instruct("second", "Change the scope", expected=1, scope=scope)
+    assert open_work(tmp_path).journal.load(replay=True)["planned"] is False
+    select(w, question("later"))

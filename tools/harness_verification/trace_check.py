@@ -260,8 +260,9 @@ def material_projection(state, result, alias, current):
     policy = scope.get("material_policy")
     if policy not in (None, "material-receipt/1", "material-receipt/2"):
         raise ValueError("Unknown material policy")
+    measures, previews, processed = set(), set(), set()
     facts = dict(bound=policy == "material-receipt/2" or current and policy is not None,
-                 edited="parameter_edit" in scope, calcFailed=False, measures=set(), previews=set(), processed=set(),
+                 edited="parameter_edit" in scope, calcFailed=False, measures=measures, previews=previews, processed=processed,
                  captionOnly=False, previewSize=0, previewCount=0, noCalculation=False)
     if not result or not (facts["bound"] or facts["edited"]):
         return facts
@@ -281,16 +282,16 @@ def material_projection(state, result, alias, current):
         receipt = row.get("receipt") or {}
         outline = receipt.get("outline") or {}
         if series:
-            facts["measures"].add((alias(key), alias.fingerprint(receipt["ref"])))
+            measures.add((alias(key), alias.fingerprint(receipt["ref"])))
         if series or tool == "bash":
-            facts["processed"].update(source(item) for item in outline.get("program_inputs", []))
+            processed.update(source(item) for item in outline.get("program_inputs", []))
         item = outline.get("material")
         selected = (key in requested and row.get("host_required") and row.get("author") == "host"
                     and row["kind"] == "read")
         if tool == "agent_resource_open" and item and item["coverage"] == "preview" and not selected:
             if type(item["bytes"]) is not int or not 0 <= item["bytes"] <= 4096:
                 raise ValueError("Invalid preview")
-            facts["previews"].add((alias(key), source(item), alias.fingerprint(item["bytes"])))
+            previews.add((alias(key), source(item), alias.fingerprint(item["bytes"])))
     # Golden grammar for the two versioned coverage captions. A separate
     # result renderer validates the entire numerical panel on recovery.
     prefix, separator, caption = result["text"].rpartition("\n\n")
@@ -361,6 +362,11 @@ def projection(state, patch, details, kind, alias, current_materials=False):
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
     lost = state.get("interruption") or {}
     repair = state.get("repair") or {}
+    plan_policy = state["scope"].get("planning_policy")
+    if plan_policy not in (None, "work-planning/1") or (
+            plan_policy and type(state.get("planned")) is not bool):
+        raise TraceError(state["seq"], "Planning")
+    admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
                 **reference_projection(state, alias),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
@@ -369,6 +375,11 @@ def projection(state, patch, details, kind, alias, current_materials=False):
                 maxModels=state["max_models"], maxReads=state["max_reads"], capacity=details.get("capacity", 0),
                 ready=alias.many(ready(nodes)), issue=bool(claim.get("ready_issues")),
                 continuing=alias.many(claim.get("continuing", {})),
+                planPolicy=bool(plan_policy), planned=state.get("planned", False),
+                edits=bool(patch.get("nodes")), shifted=bool(patch.get("focus")),
+                selectedRead=any(r["kind"] == "read" and r["status"] == "planned" for r in admitted),
+                adopted=any(r.get("author") == "host" and r.get("rechecked") and r.get("receipt")
+                            for r in admitted),
                 repairStage=repair.get("stage", "clear"), since=repair.get("since", 0),
                 constraintKey=alias(repair.get("constraint")), repeated=repair.get("repeated", False),
                 reportedStage=details.get("recovery", "none") if kind == "rejected" else "none",
@@ -423,7 +434,8 @@ def tla(value):
     raise ValueError("Invalid trace projection")
 
 
-def project(events, *, current_materials=False, current_references=False, expected_reference=None):
+def project(events, *, current_materials=False, current_references=False, expected_reference=None,
+            current_planning=False):
     if expected_reference not in (None, "recall", "refresh"):
         raise ValueError("Unknown reference expectation")
     state = {}
@@ -436,7 +448,7 @@ def project(events, *, current_materials=False, current_references=False, expect
             if pos == 1:
                 parent = patch.get("predecessor") or {}
                 rows.append(dict(phase="new", rev=parent.get("revision", 0), seq=0,
-                                 models=0, reads=0, running=set(), settled=set(), result=0))
+                                 models=0, reads=0, running=set(), settled=set(), result=0, planPolicy=False))
             for key, value in patch.items():
                 if key in ("nodes", "instructions", "settled"):
                     state.setdefault(key, {}).update(value)
@@ -445,6 +457,7 @@ def project(events, *, current_materials=False, current_references=False, expect
             state["seq"] = event["seq"]
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials)
             row["expectedReference"] = expected_reference or "none"
+            row["retroPlan"] = current_planning
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
                 row["referencePriority"] = True
             total += len(tla(row))
@@ -500,6 +513,8 @@ def main():
                         help="Also check a previous version's captions against the current release contract.")
     parser.add_argument("--current-references", action="store_true",
                         help="Check archived reference operations for redundant selections.")
+    parser.add_argument("--current-planning", action="store_true",
+                        help="Check archived decisions for repeated plans without action.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
@@ -513,7 +528,7 @@ def main():
                 raise TraceError(0, "InputBudget")
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
-                       expected_reference=args.expect_reference)
+                       expected_reference=args.expect_reference, current_planning=args.current_planning)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None

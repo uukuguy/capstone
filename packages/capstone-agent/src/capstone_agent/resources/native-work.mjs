@@ -220,6 +220,13 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     }
     return {...tool,parameters:{...tool.parameters,properties}};
   });
+  // A second plan alone cannot advance this state. Keep direct answers,
+  // active operations and the tool directory. Restore work as soon as it
+  // can bind evidence, review a pending action or select a published read.
+  if(state?.compact&&!state.hasBasis&&!state.published&&!state.pending&&!state.recheck&&
+      !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length&&
+      (state.planned||state.referenced===1&&state.materialCount===1))
+    active=active.filter(t=>t.name!==workToolName);
   context={...context,tools:active};
   if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){
     // For one decision, keep inspection on the explicit source-and-field

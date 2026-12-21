@@ -12,7 +12,7 @@ import sqlite3
 from time import time_ns
 
 from . import work_acceptance
-from .scheduling_policy import ON_REJECT
+from .scheduling_policy import ON_REJECT, PLAN_STEP
 from .work_graph import CITABLE, OBSERVED, classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
@@ -39,6 +39,37 @@ def changes(previous, current):
 
 CONTROL = "work-lifecycle/1"
 ACTIONS = "work-actions/1"
+PLANNING = "work-planning/1"
+
+
+def plan_transition(before, kind, patch, details):
+    """Only an admitted operation, receipt or instruction opens another plan."""
+    old = before.get("scope", {})
+    policy = patch.get("scope", old).get("planning_policy")
+    reset = (kind in {"instruction", "dispatch", "observed", "withdrawn", "retired_confirmed"}
+             or kind == "handoff" and details.get("reset") is True)
+    if policy is None and "planning_policy" not in old:
+        return None, reset or kind in {"decision", "inspect"}
+    require(policy == PLANNING, "Invalid planning policy")
+    used = before.get("planned", False)
+    require(type(used) is bool, "Invalid plan allowance")
+    planning = kind == "decision"
+    if planning:
+        # Look at committed changes, never the model's description of a step.
+        edits = patch.get("nodes", {})
+        operation = any(
+            row.get("recorded_at") == before["seq"] + 1 and (
+                row["kind"] == "external" and row["status"] == "running"
+                or row["kind"] == "read" and row["status"] == "planned"
+                or row.get("rechecked") and row.get("receipt") and row.get("author") == "host")
+            for row in edits.values())
+        reset = bool(patch.get("result") or operation)
+        if not reset and not edits and not patch.get("focus") and (
+                before["recent"] or any(row["status"] == "running" for row in before["nodes"].values())):
+            planning = False  # A join is neutral, even with an outstanding plan.
+    planned = PLAN_STEP[used, planning, reset]
+    require(planned is not None, "A plan is already recorded. Select an operation or give the answer.")
+    return planned, reset
 
 
 def _verify_model(before, kind, patch, details):
@@ -89,13 +120,11 @@ def _verify_model(before, kind, patch, details):
                 "Invalid dispatch withdrawal")
 
 
-def _verify_recovery(before, kind, patch, details):
+def _verify_recovery(before, kind, patch, details, progress):
     """Only a rejection can charge a correction. Its draft changes no work."""
     old = before.get("repair")
     new = patch.get("repair", old)
     if kind != "rejected":
-        progress = (kind in {"instruction", "decision", "inspect", "dispatch", "observed", "withdrawn", "retired_confirmed"}
-                    or kind == "handoff" and details.get("reset") is True)
         require(new == (None if progress else old), "Unexpected rejection reset")
         return
     require(not patch.keys() - {"claim", "diagnostic", "wake", "repair", "recent"}
@@ -229,7 +258,9 @@ def _verify_basis(before, kind, patch):
 
 
 def _verify_actions(before, kind, patch, details):
-    _verify_recovery(before, kind, patch, details)
+    planned, progress = plan_transition(before, kind, patch, details)
+    require(patch.get("planned", before.get("planned")) is planned, "Unverified plan allowance")
+    _verify_recovery(before, kind, patch, details, progress)
     require(kind == "instruction" or not patch.keys() & {"instruction", "instructions", "scope"},
             "Instruction scope changed outside instruction admission")
     if "acceptance_policy" in before.get("scope", {}):

@@ -21,7 +21,8 @@ TOOLCHAIN = f"leanprover/lean4:v{VERSION}"
 PROOFS = {"readyFirst", "modelBudget", "scheduleRefines", "parallelReads", "oneOwner",
           "trace", "staleIgnored", "unownedIgnored",
           "deliveredBasis", "terminalStable", "noOpenWork",
-          "orderedRecovery", "boundedRecovery", "concurrentReceipt", "heldSchedule"}
+          "orderedRecovery", "boundedRecovery", "concurrentReceipt", "heldSchedule",
+          "singlePlan", "preservedPlan", "progressResets"}
 BITS = (False, True)
 
 
@@ -164,6 +165,9 @@ def reject_mutations(lean: str, source: str, faults=None, namespace="Control"):
         ("boundedRecovery", "| .replan | .held => .held", "| .replan | .held => .correct"),
         ("concurrentReceipt", "if changed then .clear else", "if changed then .correct else"),
         ("heldSchedule", "else if held then (if pending then .wait else .limited)", "else if held then .limited"),
+        ("singlePlan", "if planning && used then none", "if false then none"),
+        ("preservedPlan", "some (used || planning)", "some planning"),
+        ("progressResets", "if progress then some false", "if progress then some true"),
     ]
     with TemporaryDirectory() as tmp:
         spec = Path(tmp) / "Fault.lean"
@@ -217,6 +221,16 @@ def schedule_table(values):
             raise AssertionError(f"Invalid Lean recovery {line}")
         lines.append(f"    {(stage, changed)!r}: {result!r},\n")
         count += 1
+    lines.append("})\n\n# Prior plan, planning event, verified progress. None rejects the event.\n")
+    lines.append("PLAN_STEP = MappingProxyType({\n")
+    for key in product(BITS, repeat=3):
+        line = values[count]
+        inputs, _, tag = line.rpartition(" ")
+        verdicts = {"block": None, "false": False, "true": True}
+        if inputs != " ".join(str(v).lower() for v in key) or tag not in verdicts:
+            raise AssertionError(f"Invalid Lean planning row {line}")
+        lines.append(f"    {key!r}: {verdicts[tag]!r},\n")
+        count += 1
     return "".join(lines) + "})\n", count
 
 
@@ -247,7 +261,7 @@ def main():
     counts = Counter(vector[0] for vector, _ in cases)
     print(f"Lean {VERSION} verified {len(PROOFS)} theorems. Kernel matched {len(cases)} cases "
           f"({counts[0]} routes, {counts[1]} deliveries, {counts[2]} tickets).")
-    print(f"Kernel schedule and rejection recovery match all {routes} Lean decision entries.")
+    print(f"Kernel schedule, rejection recovery and planning match all {routes} Lean decision entries.")
 
 
 if __name__ == "__main__":

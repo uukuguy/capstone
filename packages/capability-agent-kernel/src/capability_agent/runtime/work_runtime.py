@@ -15,7 +15,7 @@ from .work_graph import (
     bound_transfer, classify, closure, continuation, digest, encode, identifier, refs, require, revise, text, view,
     withdraw_observations,
 )
-from .work_journal import ACTIONS, WorkJournal
+from .work_journal import ACTIONS, WorkJournal, changes as event_changes, plan_transition
 from .scheduling_policy import ON_REJECT, ROUTES
 from . import work_acceptance, work_contract
 
@@ -829,8 +829,11 @@ class Work:
             updates = dict(updates, nodes=work_contract.reconcile(updates["nodes"]))
         # Neither request IDs nor queue, permit or retry bookkeeping open
         # a new repair cycle. Only changes to the work can do that.
-        if (kind in {"decision", "inspect", "dispatch", "observed", "retired_confirmed", "withdrawn", "instruction"}
-                or kind == "handoff" and details.get("reset")):
+        delta = event_changes(state, updates) if kind == "decision" else updates
+        planned, progress = plan_transition(state, kind, delta, details)
+        if planned is not None:
+            updates = dict(updates, planned=planned)
+        if progress:
             if state.get("repair"):
                 updates = dict(updates, repair=None)
             if kind in {"dispatch", "observed", "retired_confirmed"} and state.get("wake") in {"repair", "replan"}:
@@ -1064,6 +1067,8 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
+        if state.get("planned"):
+            packet["decision_need"]["planned"] = True
         if missing := _missing_reads(nodes):
             packet["decision_need"]["required_reads"] = missing
         confirmed = {k: {"required": rule["required"], "read": rule["read"]}

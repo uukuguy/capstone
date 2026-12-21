@@ -14,7 +14,7 @@ from typing import Any
 
 from capability_agent.runtime import work_acceptance, work_reference
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
-from capability_agent.runtime.work_journal import WorkJournal
+from capability_agent.runtime.work_journal import PLANNING, WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
 
 from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
@@ -644,7 +644,7 @@ class NativeWork:
     def _scope(self, identity, instruction=None):
         from .native_task_context import public_document
         scope = {"instruction": identity, "material_policy": MATERIAL_POLICY,
-                 "acceptance_policy": work_acceptance.POLICY}
+                 "acceptance_policy": work_acceptance.POLICY, "planning_policy": PLANNING}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
             scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
@@ -1068,6 +1068,9 @@ class NativeWork:
                 and payload["calls"] == [] and not self.calls and not self.pending,
                 "Finish only after reviewing all operations, with no other calls")
         choice = payload["proposal"]
+        if isinstance(choice, dict):
+            choice = {key: value for key, value in choice.items()
+                      if not (key in {"changes", "focus"} and value == [] or key == "wait" and value is False)}
         # A terminal choice has no next operation. Redundant direction and
         # reader hints must not start work or publish late progress.
         require(isinstance(choice, dict) and "deliver" in choice and not choice.keys() - {"deliver", "basis", "findings", "questions",
