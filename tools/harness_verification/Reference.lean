@@ -1,0 +1,127 @@
+/- A reference names an object. It does not select an action or confer access.
+   The application authenticates facts. The resolver cannot read a preview,
+   grant a model request, or use a saved value as a new measurement. -/
+import Std
+
+set_option autoImplicit false
+namespace Reference
+
+inductive Request where
+  | recall | calculate | refresh
+  deriving DecidableEq, Repr
+
+inductive Route where
+  | blocked | saved | evaluate
+  deriving DecidableEq, Repr
+
+def resolve (intent : Request) (allowed current unique exactResult : Bool) : Route :=
+  if !(allowed && current && unique) then .blocked
+  else match intent with
+    | .recall => if exactResult then .saved else .blocked
+    | .calculate => if exactResult then .saved else .evaluate
+    | .refresh => .evaluate
+
+theorem savedIff (i : Request) (a c u e : Bool) :
+    resolve i a c u e = .saved ↔
+      a = true ∧ c = true ∧ u = true ∧ e = true ∧ i ≠ .refresh := by
+  cases i <;> cases a <;> cases c <;> cases u <;> cases e <;> decide
+
+theorem evaluateIff (i : Request) (a c u e : Bool) :
+    resolve i a c u e = .evaluate ↔
+      a = true ∧ c = true ∧ u = true ∧
+        (i = .refresh ∨ (i = .calculate ∧ e = false)) := by
+  cases i <;> cases a <;> cases c <;> cases u <;> cases e <;> decide
+
+theorem recallNeverRecomputes (a c u e : Bool) :
+    resolve .recall a c u e ≠ .evaluate := by simp [evaluateIff]
+
+theorem mustReuse (i : Request) (ordinary : i ≠ .refresh) :
+    resolve i true true true true = .saved := by simp [savedIff, ordinary]
+
+theorem staleBlocked (i : Request) (a u e : Bool) :
+    resolve i a false u e = .blocked := by simp [resolve]
+
+theorem revokedBlocked (i : Request) (c u e : Bool) :
+    resolve i false c u e = .blocked := by simp [resolve]
+
+theorem ambiguousBlocked (i : Request) (a c e : Bool) :
+    resolve i a c false e = .blocked := by simp [resolve]
+
+-- A resolution ends at a verified receipt or a local block. No attempt
+-- to rediscover the source is part of either successful trace.
+inductive Effect where
+  | lookup | bind | run | preview | model
+  deriving DecidableEq, Repr
+
+def effects : Route → List Effect
+  | .blocked => []
+  | .saved => [.lookup]
+  | .evaluate => [.bind, .run]
+
+theorem noRediscovery (r : Route) :
+    Effect.preview ∉ effects r ∧ Effect.model ∉ effects r := by
+  cases r <;> decide
+
+theorem lookupOnly (i : Request) (ordinary : i ≠ .refresh) :
+    effects (resolve i true true true true) = [.lookup] := by
+  rw [mustReuse i ordinary]; rfl
+
+theorem refreshReadsSource (e : Bool) :
+    effects (resolve .refresh true true true e) = [.bind, .run] := by rfl
+
+-- Between selections, only passive, unchanged and settled revisions
+-- can carry a reference. Their count is bounded even for a long session.
+def retain (depth : Nat) (settled unchanged passive : Bool) : Bool :=
+  settled && unchanged && passive && decide (depth < 8)
+
+theorem retainIff (d : Nat) (s u p : Bool) :
+    retain d s u p = true ↔ s = true ∧ u = true ∧ p = true ∧ d < 8 := by
+  simp [retain, and_assoc]
+
+def through (depth : Nat) : List (Bool × Bool × Bool) → Bool
+  | [] => true
+  | (s, u, p) :: rest => retain depth s u p && through (depth + 1) rest
+
+theorem boundedChain (rows : List (Bool × Bool × Bool)) (d : Nat)
+    (start : d ≤ 8) (accepted : through d rows = true) :
+    d + rows.length ≤ 8 ∧ ∀ row ∈ rows, row = (true, true, true) := by
+  induction rows generalizing d with
+  | nil => simp [start]
+  | cons row rest ih =>
+    obtain ⟨s,u,p⟩ := row
+    simp only [through, Bool.and_eq_true, retainIff] at accepted
+    obtain ⟨⟨rfl,rfl,rfl,bound⟩, next⟩ := accepted
+    obtain ⟨length, unchanged⟩ := ih (d + 1) (by omega) next
+    exact ⟨by simp; omega, by simpa using unchanged⟩
+
+end Reference
+
+#print axioms Reference.savedIff
+#print axioms Reference.evaluateIff
+#print axioms Reference.recallNeverRecomputes
+#print axioms Reference.mustReuse
+#print axioms Reference.staleBlocked
+#print axioms Reference.revokedBlocked
+#print axioms Reference.ambiguousBlocked
+#print axioms Reference.noRediscovery
+#print axioms Reference.lookupOnly
+#print axioms Reference.refreshReadsSource
+#print axioms Reference.retainIff
+#print axioms Reference.boundedChain
+
+open Reference
+
+def main : IO Unit := do
+  for i in [Request.recall, .calculate, .refresh] do
+    for a in [false, true] do
+      for c in [false, true] do
+        for u in [false, true] do
+          for e in [false, true] do
+            IO.println s!"{repr i} {a} {c} {u} {e} {repr (resolve i a c u e)}"
+  for r in [Route.blocked, .saved, .evaluate] do
+    IO.println s!"{repr r} {repr (effects r)}"
+  for d in [:9] do
+    for s in [false, true] do
+      for u in [false, true] do
+        for p in [false, true] do
+          IO.println s!"{d} {s} {u} {p} {retain d s u p}"

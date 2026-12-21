@@ -2944,3 +2944,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 06:00 [2a89637a6] Record verified and open boundaries. Compare the isolated container inputs and separate legal traces from task success.
 - 2026-12-22 06:06 [f62c77e4c] Compare fresh results without supplying saved output to the executor. Explain estimate differences and replay earlier report versions.
 - 2026-12-22 06:07 [6afe72ccd] Render public fulfilment independently of warnings. Verified all five outcomes against 167 live events at two widths.
+- 2026-12-22 06:15 [d98343785] Verified tool-only and model progress in 167 real public events at two widths. Passed 101 backend and 226 App tests.

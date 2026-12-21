@@ -20,11 +20,13 @@ RUN apt-get update && python -c 'import json, subprocess; from pathlib import Pa
 
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/acceptance_policy.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/reference_policy.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/scheduling_policy.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_reference.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py \
      capability_agent/runtime/
 

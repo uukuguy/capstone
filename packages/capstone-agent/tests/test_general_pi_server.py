@@ -1772,8 +1772,9 @@ def test_verified_electrical_descriptor_keeps_v2_open_arguments():
 def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path):
     import ast
     from types import SimpleNamespace
-    from capability_agent.runtime import (acceptance_policy, execution_queue, scheduling_policy, work_acceptance, work_contract,
-                                          work_graph, work_journal, work_runtime)
+    from capability_agent.runtime import (acceptance_policy, execution_queue, reference_policy, scheduling_policy,
+                                          work_acceptance, work_contract, work_graph, work_journal, work_reference,
+                                          work_runtime)
     from hashlib import sha256
     from pathlib import Path
     import capstone_agent.general_pi_server as server_module
@@ -1796,6 +1797,7 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
     compiled = compile(ast.Expression(expression), '<executor_revision>', 'eval')
     namespace = {'sha256': sha256, 'Path': Path, '__file__': str(tmp_path / 'general_pi_server.py'),
                  'acceptance_policy': acceptance_policy, 'work_acceptance': work_acceptance,
+                 'reference_policy': reference_policy, 'work_reference': work_reference,
                  'scheduling_policy': scheduling_policy,
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
                  'work_journal': work_journal, 'work_contract': work_contract}
@@ -1805,7 +1807,7 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
     reader_policy.write_bytes(original_policy + b'\n')
     assert eval(compiled, namespace) != before
     reader_policy.write_bytes(original_policy)
-    for module in (acceptance_policy, work_acceptance, scheduling_policy):
+    for module in (acceptance_policy, work_acceptance, scheduling_policy, reference_policy, work_reference):
         module_path = Path(module.__file__)
         changed = tmp_path / module_path.name
         changed.write_bytes(module_path.read_bytes() + b'\n')

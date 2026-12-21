@@ -1,0 +1,49 @@
+"""Reference priority, fail-closed admission and bounded retention."""
+
+from itertools import product
+
+import pytest
+
+from capability_agent.runtime.work_graph import InvalidPlan
+from capability_agent.runtime.work_reference import resolve, retain, verify_effects
+
+
+@pytest.mark.parametrize("operation,allowed,current,unique,matched",
+                         list(product(("recall", "calculate", "refresh"), *[(False, True)] * 4)))
+def test_reference_route(operation, allowed, current, unique, matched):
+    route = resolve(operation, allowed=allowed, current=current, unique=unique, matched=matched)
+    if not allowed or not current or not unique or operation == "recall" and not matched:
+        assert route == "blocked"
+        effects = []
+    elif matched and operation != "refresh":
+        assert route == "saved"
+        effects = ["lookup"]
+    else:
+        assert route == "evaluate"
+        effects = ["bind", "run"]
+    verify_effects(route, effects)
+    for extra in ("preview", "model", "lookup", "bind", "run"):
+        with pytest.raises(InvalidPlan):
+            verify_effects(route, [extra, *effects])
+    if effects:
+        with pytest.raises(InvalidPlan):
+            verify_effects(route, effects[1:])
+
+
+def test_untyped_facts_cannot_select_an_operation():
+    good = dict(allowed=True, current=True, unique=True, matched=True)
+    for fact in good:
+        assert resolve("calculate", **{**good, fact: 1}) == "blocked"
+    assert resolve("unknown", **good) == "blocked"
+    with pytest.raises(InvalidPlan):
+        verify_effects("unknown", [])
+    with pytest.raises(InvalidPlan):
+        verify_effects("evaluate", ["run", "bind"])
+
+
+def test_only_neutral_settled_turns_keep_the_current_reference():
+    for depth, settled, unchanged, passive in product(range(-1, 11), *[(False, True)] * 3):
+        actual = retain(depth, settled=settled, unchanged=unchanged, passive=passive)
+        assert actual is (0 <= depth < 8 and settled and unchanged and passive)
+    assert not retain(True, settled=True, unchanged=True, passive=True)
+    assert not retain(0, settled=1, unchanged=True, passive=True)

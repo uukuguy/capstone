@@ -232,6 +232,14 @@ counts, prices, limits, versions, or deployment state here.
   and analysis with the model; do not encode business tool or provider names.
   Agreed gateway entry names and their protocol adaptation belong only in the
   data-gateway MCP adapter. Test deterministic guarantees at that boundary.
+- When an execution failure recurs, first assess which part can be covered
+  by [formal verification](tools/harness_verification/README.md). Preserve a
+  sanitized counterexample. State the invariant or progress condition, its
+  owner and assumptions. Use a proved rule or a checked state transition
+  where practical. Enforce it before the affected action and check actual
+  execution traces against the specification. Record unresolved semantic
+  judgments separately. A prompt change alone cannot close a recurring
+  control failure.
 - Capability availability must not impose a fixed first action. The model selects
   relevant tools and skills from the current instruction, accepted context,
   descriptions and grants. Apply a service's initialization sequence only after

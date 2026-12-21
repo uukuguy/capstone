@@ -4294,8 +4294,9 @@ def main():
     # between service restarts. Each task binds its gateway catalog separately;
     # mutable discovery metadata must not invalidate the executor identity.
     lock = json.loads(Path('/opt/general/pi-runtime.lock.json').read_bytes())
-    from capability_agent.runtime import (acceptance_policy, execution_queue, scheduling_policy, work_acceptance, work_contract,
-                                          work_graph, work_journal, work_runtime)
+    from capability_agent.runtime import (acceptance_policy, execution_queue, reference_policy, scheduling_policy,
+                                          work_acceptance, work_contract, work_graph, work_journal, work_reference,
+                                          work_runtime)
     revision.update(b'autonomous-work=' + str(os.environ.get('CAPSTONE_AUTONOMOUS_WORK') == '1').encode())
     identity = {'engine': 'pi', 'model': provider['model'],
                 'provider': provider['provider'],
@@ -4332,6 +4333,8 @@ def main():
                                  'resources/managed-subagents.mjs', 'resources/delegation-tool.mjs', 'resources/delegation-scheduler.mjs'))
                     + Path(execution_queue.__file__).read_bytes()
                     + Path(acceptance_policy.__file__).read_bytes()
+                    + Path(reference_policy.__file__).read_bytes()
+                    + Path(work_reference.__file__).read_bytes()
                     + Path(scheduling_policy.__file__).read_bytes()
                     + Path(work_acceptance.__file__).read_bytes()
                     + Path(work_contract.__file__).read_bytes()
