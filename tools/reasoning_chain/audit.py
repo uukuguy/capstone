@@ -9,7 +9,7 @@ import sqlite3
 
 from capability_agent.runtime.work_graph import digest, require
 from capability_agent.runtime.work_journal import WorkJournal, reduce_event
-from capability_agent.runtime.work_runtime import _route
+from capability_agent.runtime.work_runtime import _route, delivery_limits
 
 
 def summarize(journal):
@@ -107,25 +107,46 @@ def audit(root, task, workspace, attempt, public):
                     for doc in (request, result)), "Unmatched native receipt")
     state, report = summarize(journal)
     require(state["instructions"].get(task) is not None, "Unmatched journal")
-    return {**report, **compare(state, result, public), "shadow": project(state, result, public)}
+    receipt = issue(state, workspace, attempt, task)
+    # Only simulate a new writer. Never attach a reconstructed receipt to a historical result.
+    restored = json.loads(json.dumps(receipt))
+    return {**report, **compare(state, result, public),
+            "shadow": receive(restored, state, result, public),
+            "as_saved": receive(result.get("work_receipt"), state, result, public)}
 
 
-def project(state, result, public):
-    """Proposed read model only. Completion never implies business acceptance."""
+def issue(state, workspace, attempt, task):
+    """Internal contract from a verified journal snapshot, never from model text."""
     work = state.get("result") or {}
     outcome = work.get("outcome")
-    if (state.get("status") != "done" or result.get("status") != "completed"
-            or public.get("phase") != "completed" or not work.get("text")
-            or work["text"] != result.get("answer")
+    if (state.get("status") != "done" or task not in state["instructions"]
+            or not isinstance(work.get("text"), str) or not work["text"].strip()
             or outcome not in {"limited", "needs_input", "complete"}):
-        return {"fulfillment": "unknown"}
+        return None
     limits = work.get("limits")
     nodes = state["nodes"]
     if (not isinstance(limits, list) or not all(isinstance(k, str) and k in nodes for k in limits)
-            or len(set(limits)) != len(limits) or outcome == "complete" and limits):
+            or len(set(limits)) != len(limits) or outcome == "complete" and limits
+            or outcome == "limited" and not limits or not set(delivery_limits(nodes)) <= set(limits)):
+        return None
+    return dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
+                revision=state["revision"], through=state["seq"], answer=digest(work["text"]),
+                outcome=outcome, limits=digest(sorted(limits)),
+                gaps=dict(Counter(nodes[k]["kind"] for k in limits)))
+
+
+def receive(receipt, state, result, public):
+    """Verify against the current trusted snapshot on both initial and recovery reads."""
+    expected = issue(state, public["workspace"], public["attempt_id"], public["task_id"])
+    if (expected is None or not isinstance(receipt, dict) or digest(receipt) != digest(expected)
+            or result.get("task_id") != public["task_id"]
+            or result.get("parent_attempt_id") != public["attempt_id"]
+            or result.get("status") != "completed" or public.get("phase") != "completed"
+            or result.get("answer") != state["result"]["text"]
+            or result.get("work_outcome", expected["outcome"]) != expected["outcome"]):
         return {"fulfillment": "unknown"}
-    return dict(fulfillment=outcome, acceptance="undecided", revision=state["revision"],
-                through=state["seq"], gaps=Counter(nodes[k]["kind"] for k in limits))
+    return dict(fulfillment=expected["outcome"], acceptance="undecided",
+                revision=expected["revision"], through=expected["through"], gaps=expected["gaps"])
 
 
 if __name__ == "__main__":
