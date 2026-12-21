@@ -12,7 +12,7 @@ Release == Response \cup {"model_failure"}
 Queue == {"model_queue", "model_permit", "model_superseded"}
 Bookkeeping == {"handoff", "retired_confirmed"}
 Operations == {"observed", "dispatch", "withdrawn"}
-Live == Release \cup Queue \cup Operations \cup {"model_claim", "delivery", "cancelled"}
+Live == Release \cup Queue \cup Operations \cup {"model_claim", "delivery", "cancelled", "interrupted"}
 
 Life(p, e) ==
     /\ (p.phase = "new" => e.kind = "instruction")
@@ -27,8 +27,10 @@ Life(p, e) ==
                   /\ CASE e.kind = "delivery" -> e.phase = "done"
                        [] e.kind = "decision" -> e.phase \in {"active", "done"}
                        [] e.kind = "cancelled" -> e.phase = "cancelled"
+                       [] e.kind = "interrupted" -> e.phase = "interrupted"
                        [] OTHER -> e.phase = "active"
     /\ (e.kind = "handoff" => (e.reset = (e.policy # p.policy)))
+    /\ (e.kind = "handoff" /\ p.phase = "interrupted" => ~e.reset)
     /\ (e.kind \notin {"instruction", "handoff"} => e.owner = p.owner)
     /\ (e.kind # "instruction" => e.scope = p.scope)
     /\ (e.phase = "done") = (e.result # 0)
@@ -45,7 +47,7 @@ Budgets(p, e) ==
         /\ (p.running = {} \/ (e.issue /\ e.models < e.maxModels)))
 
 Ticket(p, e) ==
-    CASE Renew(e) \/ e.kind = "cancelled" -> e.ticket = 0
+    CASE Renew(e) \/ e.kind \in {"cancelled", "interrupted"} -> e.ticket = 0
       [] e.kind = "model_claim" ->
         /\ p.ticket = 0 /\ e.ticket # 0 /\ e.through = p.seq /\ e.version = p.rev
         /\ (Managed => e.holder = p.owner)
@@ -123,6 +125,21 @@ Delivery(p, e) ==
         /\ Missing(e) \subseteq e.limits
         /\ (e.outcome = "complete" => Missing(e) = {} /\ e.ready = {}))
 
+Stage(p) ==
+    IF p.ticket = 0 THEN "none"
+    ELSE IF p.withdrawn THEN "withdrawn"
+    ELSE IF p.permit THEN "permitted"
+    ELSE IF p.holder = 0 THEN "unknown"
+    ELSE IF p.queue # 0 THEN "queued" ELSE "claimed"
+
+ExitRecord(p, e) ==
+    IF e.kind = "interrupted" THEN
+       /\ e.lostOwner = p.owner /\ e.lostAt = p.seq /\ e.lostTicket = p.fullTicket
+       /\ e.lostStage = Stage(p) /\ e.graph = p.graph /\ e.running = p.running
+       /\ e.reason \in {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
+    ELSE IF e.kind = "instruction" THEN e.exitMark = 0
+    ELSE e.exitMark = p.exitMark
+
 Check(i) ==
     LET p == Rows[i]
         e == Rows[i+1]
@@ -133,6 +150,7 @@ Check(i) ==
        ELSE IF ~Retry(p, e) THEN "Retry"
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
+       ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
        ELSE "OK"
 

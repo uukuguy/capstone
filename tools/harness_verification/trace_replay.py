@@ -53,6 +53,29 @@ def example(path: Path):
     return open_rows(path)
 
 
+def interrupted_sample(path, jar):
+    """Exercise the revocation path. A permit must survive as uncertainty."""
+    access = Access("session", "run", "owner", "access", "source", {})
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    work.instruct("input", "Verify exit", expected=0, scope={})
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    owner = stamp(access.binding())
+    access = None
+    assert work.interrupt(owner=owner, reason="timeout")
+    events = open_rows(path)
+    validate(project(events), jar)
+    events[-1]["patch"]["interruption"]["model"] = "none"
+    try:
+        validate(project(checked_events(reseal(events))), jar)
+    except TraceError as exc:
+        assert (exc.rule, exc.position) == ("Interruption", len(events)), str(exc)
+    else:
+        raise AssertionError("A permit disappeared during interruption")
+    print("WorkTrace checked interrupted execution and rejected a lost permit")
+
+
 def reseal(events):
     """Rebuild checksums for semantic negative controls. Never write to a database."""
     previous = ""
@@ -64,6 +87,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         path = Path(tmp) / "events.sqlite3"
         events = example(path)
         saved = path.read_bytes()

@@ -4083,3 +4083,105 @@ def test_open_timestamp_bound_to_reference_and_checked_again_after_series_comple
     forged["receipt"]["outline"]["material"]["clock"]["step_us"] = 10_000
     with pytest.raises(ValueError):
         material_limits(modified, [])
+
+
+@pytest.mark.parametrize("case", ["timeout", "cancelled", "failed", "cleanup", "unsealed", "wrong_attempt",
+                                  "changed_instruction", "success", "published", "receipt"])
+def test_interrupted_predecessor_needs_original_failed_attempt_and_exit_marker(tmp_path, case):
+    from capstone_agent.general_pi_executor import NativeProcessCleanupUnconfirmed
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    cfg, req = same_work_request(1)
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    work_step(port, 0)
+    errors = {"timeout": TimeoutError(), "cancelled": InterruptedError(), "cleanup": NativeProcessCleanupUnconfirmed()}
+    if case != "unsealed":
+        port.interrupt(errors.get(case, RuntimeError("do not persist details")))
+        exited = port.work.journal.load(replay=True)
+        assert port.claim is None and exited["status"] == "interrupted"
+        assert exited["interruption"]["reason"] == (
+            "cleanup_unconfirmed" if case == "cleanup" else case if case in errors else "failed")
+        assert "do not persist details" not in str(exited)
+    record = dict(task_id=req.task_id, parent_attempt_id=req.parent_attempt_id,
+                  status="cancelled" if case == "cancelled" else "failed", answer="")
+    if case == "wrong_attempt":
+        record["parent_attempt_id"] = "unrelated"
+    if case == "changed_instruction":
+        req.instruction = "A different task."
+    if case == "success":
+        record["status"] = "completed"
+    if case == "published":
+        record["answer"] = "Done"
+    if case == "receipt":
+        record["work_receipt"] = {"schema": "work-receipt/2"}
+    storage.save(vars(req), record)
+    cfg2, req2 = same_work_request(2, req.parent_attempt_id)
+    successor = configure_work(tmp_path, req2, cfg2, None, lambda: False, storage=storage)
+    assert successor
+    view = work_step(successor, 0)
+    if case in {"timeout", "cancelled", "failed", "cleanup"}:
+        assert view["revision"] == 2
+        history = view["historical_work"]
+        assert history["historical_only"] and history["prior_stage"] == "interrupted"
+        assert history["unconfirmed_requests"] == 1
+        assert history["recovery"] == dict(model="permitted", reads=0, direct=0, unconfirmed=1)
+        assert not {"judgments", "refs", "evidence", "results"} & history.keys()
+        assert not view.get("prior_calculations")
+    else:
+        assert view["revision"] == 1 and "historical_work" not in view
+
+
+@pytest.mark.parametrize("journal_available", [True, False])
+def test_runner_records_abnormal_exit_before_failure_and_preserves_original_error(tmp_path, monkeypatch, journal_available):
+    from capstone_agent import general_pi_server as server
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_network_policy import NativeNetworkPolicy
+    from capstone_agent.pi_delegation import PiTaskRequest
+
+    monkeypatch.setattr(server.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(server.os, "chown", lambda *_: None)
+    root = tmp_path / "private"
+    (root / "receipts").mkdir(parents=True)
+    network = NativeNetworkPolicy(apply_rules=lambda _: None)
+    network.start()
+    runner = server.NativeTaskRunner(root=root, config_root=tmp_path, command=("node", "/opt/pi/dist/cli.js"),
+        model="fixture", relay_origin="http://127.0.0.1:8790", network_policy=network, autonomous_work=True)
+    request = PiTaskRequest("task", "attempt", "direct", QUERY, (), (), {"engine": "pi"}, 2,
+        business_context=BusinessContext.empty("workspace", 0),
+        resource_profile={"profile_id": "direct_pi", "revision": "test"}, input={"kind": "text", "text": QUERY})
+    def aligned(_root, _request, cfg, _gateway, *, autonomous):
+        assert autonomous
+        cfg.update(config())
+    def launch(**kwargs):
+        workspace = kwargs["workspace"]
+        workspace.mkdir(parents=True)
+        (workspace.parent / (".inputs-" + workspace.name)).mkdir()
+        return ("pi",), {}
+    error = TimeoutError("private detail")
+    ports = []
+    class Process:
+        def __init__(self, *_args, **_kwargs):
+            self.usage = {}
+        def run(self, *_args, work_port, **_kwargs):
+            ports.append(work_port)
+            work_step(work_port, 0)
+            if not journal_available:
+                def unavailable(*_args, **_kwargs):
+                    raise OSError("offline")
+                monkeypatch.setattr(work_port.work.journal, "append", unavailable)
+            raise error
+        def stop(self):
+            pass
+    monkeypatch.setattr(server, "_configure_alignment", aligned)
+    monkeypatch.setattr(server, "native_pi_launch", launch)
+    monkeypatch.setattr(server, "GeneralPiProcess", Process)
+    with pytest.raises(TimeoutError) as exc:
+        runner(request, lambda: False, lambda _: None)
+    assert exc.value is error
+    state = ports[0].work.journal.load(replay=True)
+    if journal_available:
+        assert state["status"] == "interrupted" and state["interruption"]["model"] == "permitted"
+    else:
+        assert state["status"] == "active" and state["claim"]["permitted"]

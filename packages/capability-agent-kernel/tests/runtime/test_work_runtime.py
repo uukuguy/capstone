@@ -2513,3 +2513,86 @@ def test_selection_retry_budget_survives_checkpoint_and_distinct_call_ids(tmp_pa
 def test_new_bindings_reject_unbounded_or_ambiguous_retries(rule):
     with pytest.raises(InvalidPlan, match="selection policy"):
         replace(ACCESS, selections={"probe": rule}).binding()
+
+
+@pytest.mark.parametrize("step,model,unknown", [
+    ("none", "none", 0), ("claimed", "claimed", 0), ("queued", "queued", 0),
+    ("permitted", "permitted", 1), ("withdrawn", "withdrawn", 0), ("legacy", "unknown", 1),
+    ("direct", "none", 1), ("read", "none", 1),
+])
+def test_interrupt_seals_execution_without_certifying_or_forgetting_unconfirmed_operations(tmp_path, step, model, unknown):
+    from capability_agent.runtime.work_graph import digest
+    from capability_agent.runtime.work_runtime import direct_guards, recovery_view
+
+    work = start(tmp_path)
+    if step == "read":
+        select(work, read("site"))
+        work.dispatch()
+    elif step == "direct":
+        work.decide(work.claim()["request"], {}, external=[direct_call("send", "issued")])
+    elif step != "none":
+        ticket = work.claim(managed=step != "legacy")
+        if step in ("queued", "withdrawn", "permitted"):
+            work.bind_dispatch(ticket["request"], "channel")
+            if step == "permitted":
+                work.permit_dispatch(ticket["request"], "channel", ticket["digest"])
+            if step == "withdrawn":
+                work.withdraw_dispatch(ticket["request"], "channel", ticket["digest"])
+    previous = work.journal.load()
+    # Losing execution authority must not prevent a host from recording the exit.
+    revoked = open_work(tmp_path, access=None)
+    owner = digest(ACCESS.binding())
+    assert revoked.interrupt(owner=owner, reason="timeout")
+    assert not revoked.interrupt(owner=owner, reason="failed")
+    after = open_work(tmp_path).journal.load(replay=True)
+    assert after["status"] == "interrupted" and after["seq"] == previous["seq"] + 1
+    assert after["claim"] is None and after["result"] is None
+    assert after["nodes"] == previous["nodes"] and after["settled"] == previous["settled"]
+    assert after["interruption"]["reason"] == "timeout"
+    assert after["interruption"]["through"] == previous["seq"]
+    assert recovery_view(after)["model"] == model and recovery_view(after)["unconfirmed"] == unknown
+    assert direct_guards(after) == direct_guards(previous)
+    assert work.next()["action"] == "interrupted"
+    with pytest.raises(InvalidPlan):
+        work.claim()
+    with pytest.raises(InvalidPlan):
+        work.deliver(dict(text="late"))
+    work.instruct("next", "Independent follow-up", scope={"day": "D2"}, expected=1)
+    current = work.journal.load(replay=True)
+    assert current["status"] == "active" and current["revision"] == 2 and not current.get("interruption")
+    if step == "direct":
+        with pytest.raises(InvalidPlan):
+            work.decide(work.claim()["request"], {}, external=[direct_call("again", "changed-id")])
+
+
+def test_interrupt_fences_previous_owner_and_protects_completed_reply(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    work = start(tmp_path)
+    old = digest(ACCESS.binding())
+    owner = replace(ACCESS, lease="next")
+    next_work = open_work(tmp_path, owner)
+    next_work.attach(expected=1)
+    with pytest.raises(InvalidPlan):
+        work.interrupt(owner=old, reason="failed")
+    with pytest.raises(InvalidPlan):
+        next_work.interrupt(owner=digest(owner.binding()), reason="raw provider text")
+    next_work.deliver(dict(text="saved"))
+    sealed = work.journal.load()
+    assert not next_work.interrupt(owner=digest(owner.binding()), reason="cleanup_unconfirmed")
+    assert work.journal.load(replay=True) == sealed
+
+
+def test_interrupt_cannot_hide_permitted_call_or_replace_a_prior_record(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    work = start(tmp_path)
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "reserved")
+    work.permit_dispatch(call["request"], "reserved", call["digest"])
+    state = work.journal.load()
+    stamp = dict(owner=digest(ACCESS.binding()), reason="failed", through=state["seq"],
+                 ticket=digest(state["claim"]), model="permitted")
+    invalid = [dict(model="none"), dict(owner="bad"), dict(through=0), dict(ticket="bad"), dict(reason="invented")]
+    _check_invalid_actions(work, [
+        ("interrupted", dict(claim=None, status="interrupted", interruption=dict(stamp, **change)), {})
+        for change in invalid
+    ] + [("interrupted", dict(claim=None, status="interrupted", interruption=stamp, wake="retry"), {})])

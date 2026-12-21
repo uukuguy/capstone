@@ -268,6 +268,29 @@ def _verify_actions(before, kind, patch, details):
             frozen.add(signature)
 
 
+def _verify_interruption(before, patch, details):
+    """Check an exit record against the last durable permission, even on replay."""
+    claim = before.get("claim")
+    stage = "none"
+    if claim:
+        if claim.get("withdrawn"):
+            stage = "withdrawn"
+        elif claim.get("permitted"):
+            stage = "permitted"
+        elif "dispatch_owner" not in claim:
+            stage = "unknown"
+        else:
+            stage = "queued" if "dispatch" in claim else "claimed"
+    record = patch.get("interruption")
+    require(not details and not patch.keys() - {"interruption", "status", "claim"}
+            and isinstance(record, dict) and record.get("reason") in
+            ("failed", "cancelled", "timeout", "cleanup_unconfirmed")
+            and type(record.get("through")) is int
+            and record == dict(owner=digest(before["binding"]), reason=record["reason"],
+                               through=before["seq"], ticket=digest(claim), model=stage),
+            "Invalid interruption record")
+
+
 def verify_transition(before, event):
     """Check the control projection of a proposed event without applying its data patch."""
     require(event["control"] == CONTROL, "Unsupported work lifecycle")
@@ -279,9 +302,14 @@ def verify_transition(before, event):
     next_claim = patch.get("claim", claim)
     result = patch.get("result", before.get("result"))
     reset = kind == "handoff" and details.get("reset") is True
-    require(old in {"active", "done", "cancelled"} or not before and kind == "instruction",
+    require(old in {"active", "done", "cancelled", "interrupted"} or not before and kind == "instruction",
             "Work must start with an instruction")
+    if kind != "interrupted":
+        require("interruption" not in patch or kind == "instruction" and patch["interruption"] is None,
+                "Interruption record changed")
     if kind == "instruction" or reset:
+        require(old != "interrupted" or kind == "instruction" and patch.get("interruption", before.get("interruption")) is None,
+                "Interrupted work needs a new instruction")
         if not before and patch.get("predecessor"):
             revision = patch["predecessor"]["revision"]
         revision += 1
@@ -303,13 +331,17 @@ def verify_transition(before, event):
         elif kind == "model_claim":
             require(claim is None and next_claim and next_claim.get("revision") == revision
                     and next_claim.get("request"), "Invalid model claim")
+        elif kind == "interrupted":
+            require(next_claim is None, "Interrupted work retained a permit")
+            _verify_interruption(before, patch, details)
         elif kind == "cancelled":
             require(next_claim is None, "Cancelled work retained a claim")
         elif kind in {"dispatch", "observed", "withdrawn", "delivery"}:
             require(next_claim == claim, "Unexpected model claim change")
         else:
             require(False, "Unknown work transition")
-        allowed = {"delivery": {"done"}, "decision": {"active", "done"}, "cancelled": {"cancelled"}}
+        allowed = {"delivery": {"done"}, "decision": {"active", "done"}, "cancelled": {"cancelled"},
+                   "interrupted": {"interrupted"}}
         require(new in allowed.get(kind, {"active"}), "Invalid work status change")
     proposed_revision = patch.get("revision", before.get("revision"))
     require(type(proposed_revision) is int and proposed_revision == revision, "Invalid work revision")

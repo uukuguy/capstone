@@ -90,7 +90,7 @@ def direct_guards(state) -> list[str]:
 def recovery_view(state) -> dict[str, Any]:
     """Separate known unsent decisions from calls whose outcomes need verification."""
     claim = state.get("claim")
-    model = "none"
+    model = (state.get("interruption") or {}).get("model", "none")
     if claim:
         if claim.get("withdrawn"):
             model = "withdrawn"
@@ -773,6 +773,10 @@ def _lifecycle(state, kind, updates, details):
     require(state or kind == "instruction", "Work must start with an instruction")
     after = {**state, **updates}
     if kind == "instruction" or kind == "handoff" and details.get("reset"):
+        require(kind == "instruction" or state.get("status") != "interrupted",
+                "Interrupted work needs a new instruction")
+        if state.get("interruption"):
+            after["interruption"] = None
         parent = state or updates.get("predecessor") or {}
         cancelled = kind == "handoff" and state["status"] == "cancelled"
         after.update(revision=parent.get("revision", 0) + 1, claim=None, result=None,
@@ -781,7 +785,9 @@ def _lifecycle(state, kind, updates, details):
         require(state, "No work to reconcile")
     else:
         require(state.get("status") == "active", "Work is not active")
-        if kind == "cancelled":
+        if kind == "interrupted":
+            after.update(status="interrupted", claim=None)
+        elif kind == "cancelled":
             after.update(status="cancelled", claim=None)
         elif kind == "delivery" or kind == "decision" and "result" in updates:
             after["status"] = "done"
@@ -1014,6 +1020,22 @@ class Work:
         state, _ = self._load()
         if state.get("status") == "active":
             self._commit(state, {}, "cancelled")
+
+    def interrupt(self, *, owner, reason):
+        """Record an exited executor. This path can only take authority away.
+
+        The execution grant may already be revoked. The host must retain its
+        original binding digest. Compare-and-append fences a concurrent owner.
+        """
+        state = self.journal.load()
+        require(bool(state) and owner == digest(state["binding"]), "Interrupted work changed owner")
+        if state["status"] != "active":
+            return False
+        record = dict(owner=owner, through=state["seq"], reason=reason,
+                      ticket=digest(state["claim"]), model=recovery_view(state)["model"])
+        after = _lifecycle(state, "interrupted", dict(interruption=record), {})
+        self.journal.append(state, after, "interrupted", {})
+        return True
 
     def claim(self, *, capacity=1, historical=None, capabilities=None, inputs=None, managed=False):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")

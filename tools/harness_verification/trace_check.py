@@ -23,8 +23,10 @@ from check import JAR_SHA256
 SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
 KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
                   "model_superseded decision inspect model_failure rejected cancelled observed "
-                  "delivery dispatch withdrawn".split())
-FLAGS = {"active", "done", "cancelled"}
+                  "delivery dispatch withdrawn interrupted".split())
+FLAGS = {"active", "done", "cancelled", "interrupted"}
+STAGES = {"permitted", "withdrawn", "claimed", "queued", "unknown", "none"}
+REASONS = {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
 OUTCOMES = {"complete", "limited", "needs_input"}
 PENDING = {"waiting", "running", "ready", "suspended"}
 MAX_ROWS = 4096
@@ -190,6 +192,7 @@ def projection(state, patch, details, kind, alias):
                if n["status"] in {"ok", "gap", "partial", "conflict"} and "receipt" in n}
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
+    lost = state.get("interruption") or {}
     return dict(kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
@@ -197,7 +200,11 @@ def projection(state, patch, details, kind, alias):
                 ready=alias.many(ready(nodes)), issue=bool(claim.get("ready_issues")),
                 held=(state.get("repair") or {}).get("stage") == "held",
                 ticket=alias(claim.get("request")), version=claim.get("revision", 0), through=claim.get("through", 0),
-                core=alias.fingerprint(core), fullTicket=alias.fingerprint(claim), holder=alias(claim.get("dispatch_owner")),
+                core=alias.fingerprint(core), fullTicket=alias.fingerprint(state["claim"]), holder=alias(claim.get("dispatch_owner")),
+                graph=alias.fingerprint([nodes, state["unresolved"], state["settled"], state["instructions"]]),
+                exitMark=alias.fingerprint(lost) if lost else 0, lostOwner=alias(lost.get("owner")),
+                lostAt=lost.get("through", 0), lostTicket=alias(lost.get("ticket")),
+                lostStage=lost.get("model", "none"), reason=lost.get("reason", "none"),
                 queue=alias(claim.get("dispatch")), permit=claim.get("permitted", False),
                 withdrawn=claim.get("withdrawn", False), view=alias(claim.get("digest")), basis=basis, observed=observed,
                 stamp=(details.get("revision", 0), details.get("through", 0), alias(details.get("digest"))),
@@ -225,7 +232,7 @@ def tla(value):
         return "TRUE" if value else "FALSE"
     if type(value) is int and 0 <= value < 2**31:
         return str(value)
-    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | {"none", "new"}:
+    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | {"new"}:
         return json.dumps(value)
     if isinstance(value, tuple):
         return "<<" + ",".join(map(tla, value)) + ">>"

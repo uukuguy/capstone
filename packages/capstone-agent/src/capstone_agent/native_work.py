@@ -388,8 +388,19 @@ def _matches_session(link, prior, previous, record, state):
             or any(saved[k] != link[k] for k in ("thread_id", "work_id", "research_id"))):
         return False
     result, request = record["result"], record["request"]
-    if (result.get("status") != "completed" or result.get("task_id") != request["task_id"]
-            or result.get("parent_attempt_id") != previous or not isinstance(result.get("answer"), str)):
+    if result.get("task_id") != request["task_id"] or result.get("parent_attempt_id") != previous:
+        return False
+    if state["status"] == "interrupted":
+        # The terminal failure and the private exit marker must agree on the
+        # original work. This permits history and guards only, never execution.
+        marker = state.get("interruption") or {}
+        original = state["instructions"].get(request["task_id"]) or {}
+        return (result.get("status") in ("failed", "cancelled")
+                and result.get("answer") == "" and result.get("work_receipt") is None
+                and marker.get("owner") == digest(state["binding"])
+                and marker.get("through") == state["seq"] - 1
+                and original.get("content") == digest([request["task_id"], request["instruction"]]))
+    if result.get("status") != "completed" or not isinstance(result.get("answer"), str):
         return False
     expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
                               request["instruction"], result["answer"])
@@ -477,9 +488,11 @@ def _selected_work(storage, request, config, source_revision):
         if link:
             # Only continuity and replay protection survive a grant or
             # source change. Do not expose even an old judgment as context.
-            if not compatible:
+            if not compatible or state["status"] == "interrupted":
                 historical = {k: historical[k] for k in ("historical_only", "source_attempt", "prior_stage",
                                                           "unconfirmed_requests", "notice")}
+                if state["status"] == "interrupted":
+                    historical["recovery"] = recovery
             historical.update(response_kind="followup", source_compatible=compatible)
         if alignment or (link and compatible):
             # A short selection alone cannot describe what the user wanted.
@@ -571,7 +584,18 @@ class NativeWork:
         revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
+        self.exit_owner = digest(self.work.journal.load()["binding"])
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
+
+    def interrupt(self, error):
+        """Fence an exited process before the separate owner failure is persisted."""
+        from .general_pi_executor import NativeProcessCleanupUnconfirmed
+        reason = ("cleanup_unconfirmed" if isinstance(error, NativeProcessCleanupUnconfirmed)
+                  else "cancelled" if isinstance(error, InterruptedError)
+                  else "timeout" if isinstance(error, TimeoutError) else "failed")
+        if self.work.interrupt(owner=self.exit_owner, reason=reason):
+            self.claim = None
+            self.terminal = None
 
     def _scope(self, identity, instruction=None):
         from .native_task_context import public_document

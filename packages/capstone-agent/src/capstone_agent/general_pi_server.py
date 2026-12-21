@@ -2463,6 +2463,7 @@ class NativeTaskRunner:
             raise
         self.task_resource_inputs[request.task_id]=inputs
         process = None
+        work_port = None
         try:
             role = 'direct_pi' if request.entrypoint == 'direct' else 'delegated_pi'
             document = request.to_document()
@@ -2946,7 +2947,6 @@ class NativeTaskRunner:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
-            work_port = None
             if getattr(self, 'autonomous_work', False) is True:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
@@ -3024,6 +3024,14 @@ class NativeTaskRunner:
         except Exception as error:
             if process is not None:
                 setattr(error, 'saved_usage', process.usage)
+            if work_port is not None:
+                try:
+                    work_port.interrupt(error)
+                except Exception as record_error:
+                    # Preserve the originating error and the existing receipt
+                    # ledger. A missing exit record cannot enable a retry.
+                    logging.getLogger(__name__).error(
+                        'Could not record interrupted work. Failure type %s', type(record_error).__name__)
             provider_failure = self.relay.failure_reason(request.task_id)
             if provider_failure:
                 setattr(error, 'provider_failure', provider_failure)
