@@ -56,7 +56,7 @@ def example(path: Path):
 def check_scope(root, jar):
     """Hold execution constant. Change the declared scope and delivered references."""
     access = Access("session", "run", "owner", "access", "source",
-                    {"compute": Grant("v1", (), lambda args: not args)})
+                    {tool: Grant("v1", (), lambda args: not args) for tool in ("open", "compute")})
     text = "Inspect. Recommend."
     for variant in ("empty", "partial", "uncited", "full"):
         path = root / f"{variant}.sqlite3"
@@ -64,9 +64,13 @@ def check_scope(root, jar):
         quotes = {"empty": [], "partial": ["Inspect."], "uncited": [text],
                   "full": ["Inspect. ", "Recommend."]}[variant]
         work.instruct("input", text, expected=0, scope={"acceptance_policy": "work-acceptance/1"},
-                      read_plan=[dict(id="measure", tool="compute", arguments={}, version=0, required=True)],
+                      read_plan=[dict(id="source", tool="open", arguments={}, version=0, required=True),
+                                 dict(id="measure", tool="compute", arguments={}, version=0,
+                                      required=True, depends=["source"])],
                       requirements=[dict(id=f"need{i}", version=0, required=True, read="measure",
                                          start=text.index(q), quote=q) for i, q in enumerate(quotes)])
+        opened, = work.dispatch()
+        assert work.observe(opened["request"], status="ok", ref="input", summary="opened")
         job, = work.dispatch()
         assert work.observe(job["request"], status="ok", ref="verified", summary="checked")
         work.deliver(dict(text="Answer", refs=[] if variant == "uncited" else ["measure"]))
@@ -74,6 +78,15 @@ def check_scope(root, jar):
         validate(project(events), jar)
         review = events[-1]["patch"]["result"]["acceptance"]
         assert review["verdict"] == ("complete" if variant == "full" else "reported")
+        if variant == "full":
+            denied = deepcopy(events)
+            denied[2]["patch"]["nodes"]["source"]["status"] = "gap"
+            try:
+                validate(project(checked_events(reseal(denied))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Dispatch", 4), str(exc)
+            else:
+                raise AssertionError("Dependent read started after a missing input")
         review.update(verdict="reported" if variant == "full" else "complete")
         try:
             validate(project(checked_events(reseal(events))), jar)
@@ -81,7 +94,7 @@ def check_scope(root, jar):
             assert (exc.rule, exc.position) == ("Scope", len(events)), str(exc)
         else:
             raise AssertionError(f"Unverified scope verdict {variant}")
-    print("WorkTrace checked four deliveries and rejected all four scope substitutions")
+    print("WorkTrace checked four deliveries and rejected four scope substitutions and one blocked dependency")
 
 
 def interrupted_sample(path, jar):

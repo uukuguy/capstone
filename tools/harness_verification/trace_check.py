@@ -110,7 +110,7 @@ def ready(nodes):
                 got = evaluate(prior)
                 if got in PENDING:
                     status = "waiting"
-                elif (node.get("follow", {}).get("node") == prior and prior not in node["when"]
+                elif (node.get("follow") is not None and node["follow"]["node"] == prior and prior not in node["when"]
                       and got in ("ok", "partial")):
                     continue
                 elif got in {"blocked", "invalidated", "withdrawn", "refuted", "abandoned"} or (

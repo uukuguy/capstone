@@ -2930,3 +2930,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 04:46 [5f7562825] Separated reported answers from verified scope. Check Lean verdicts against independently projected work traces to prevent vacuous completion.
 - 2026-12-22 04:49 [840b28a50] Added checked peak timing, monitoring and notification guidance. Keep prior reports verifiable under their original projection.
 - 2026-12-22 04:53 [52f650d37] Covered acceptance modules in the isolated image and executor revision. Enforce dependency closure before testing.
+- 2026-12-22 05:07 [29c4ccbf3] Bind uploads to their exact turn and index prior text on demand. Verified SDK, native scope and PostgreSQL follow-ups.
