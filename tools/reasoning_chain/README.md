@@ -29,3 +29,9 @@ shadow 单独给出执行阶段以外的履行结果。只保留修订、水位�
 再指定 `contracted=True` 可将末步核验绑定到版本化交付要求。超时后应只报告交付要求的缺口。独立的工具状态留在工作日志里。
 
 `run(steps, planned=True, admitted=True)` 通过 `Work.instruct` 一次登记确定的依赖和末步必做检查。中间值在受信测试函数间传递。线上模型没有这些函数或授予计划的权限。另有内核测试检查有类型的字段绑定，SDK 回环测试检查执行与模型唤醒顺序。
+
+## 会话关联
+
+`session.py` 在已授权的原执行器只读运行。参数为 receipts 目录。标准输入为同一会话按事件序号排列的受信 JSON 数组，仅提取命令接受、尝试开始、指令准入、尝试终态和恢复事件。每项含 thread_id、event_seq、event_type、work_id、attempt_id。接受事件另含 command_id，补充准入含 instruction_id，状态引用取当次 work.task_state.revision_ref 记作 state_ref。终态另含布尔 has_answer 和可空的 fulfillment 结论。禁止输入正文、凭据或完整事件。普通会话主任务使用冻结的 conversation 身份。模型提案、进展和控制命令不得冒充该事件子集。
+
+输出只含序号、核销结果、归属检查和差异。缺少前驱、缺少已保存回执和当前未能读到日志是不同的情况。事件序号允许非连续，必须按尝试提供完整投影。只读对照不补写旧数据，也不能证明已发布正文的语义准确性。

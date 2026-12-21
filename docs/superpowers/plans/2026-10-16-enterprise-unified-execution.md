@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-22 · shared-agent 新版推理执行链
+
+用户指定在本地推进两级状态机及独立验证。依次实施会话只读对照、指令生效与交付绑定、修订隔离和调度、任务核销与判断视图、统一交付、基于反例的跨层验证和真实任务。每段同时检查正常、迟到、重启及权限变化。沿用下方指令级与会话级设计。[本地记录](../../reviews/2026-12-22-harness-verification.md)区分历史投影、模拟响应、实际模型和部署验收。
+
 ## 2026-12-21 · shared-agent 推理执行链重设计
 
 将[指令级 P1–P6](../specs/2026-12-21-harness-instruction-architecture.md)与[会话级实施顺序](../specs/2026-12-21-harness-session-architecture.md)并行评审。会话首项只读关联 Thread 事件、指令队列、工作修订和公开交付，列出无法证明生效或答复归属的记录。随后检查 S1–S9 及双存储对照，再接管明确操作和语义关联。七轮 WAMS 样例为拟验收项，尚未执行。

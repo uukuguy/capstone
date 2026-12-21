@@ -2901,3 +2901,4 @@ check passed. No CI, integration or remote deployment performed.
 - 23:12 [e41f53fb1] Linked proposed questions separately from confirmed requirements. Replayed WAMS timeouts and unbound commitments.
 - 23:30 [6060cd718] Defined host lifecycle and independent transition verification for review. Local only. 503 Work and adapter tests, 18 lifecycle tests and six TLC fault replays passed. Graph checked at three widths. Separate experiment saved in 05a69773a.
 - 23:45 [f62604325] Separated instruction execution from session coordination to review multi-turn ownership, recovery and verification.
+- 2026-12-22 00:07 [2c7229bee] Separated session and instruction responsibilities to define multi-turn acceptance.
