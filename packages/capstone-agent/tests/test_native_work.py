@@ -4022,3 +4022,64 @@ def test_series_reference_keeps_the_instruction_scope_beside_a_narrow_comparison
         with pytest.raises(ValueError):
             _bound_receipt(changed, request.task_id, request.managed_workspace,
                            request.parent_attempt_id, query, body)
+
+
+@pytest.mark.parametrize("preview,expected", [
+    ("日期,数值\n2026/10/21_01:00:00.980,1\n2026/10/21_01:00:01.000,2\n"
+     "2026/10/21_01:00:01.020,3\n2026/10/21_01:00:01.040,4\n5", 1),
+    ("n\twhen\n0\t2025-10-30T01:00:01\n1\t2025-10-30T01:00:02\n"
+     "2\t2025-10-30T01:00:03\n3\t2025-10-30T01:00:04\n", 2),
+    ("n,s\n0,1\n1,2\n2,3\n3,4\n", None),
+    ("n,s\n0,2025-01-01\n1,2025-01-02\n2,2025-01-03\n3,2025-01-04\n", None),
+    ("x;y\n2025-01-01T00:00:01;1\n2025-01-01T00:00:02;2\n"
+     "2025-01-01T00:00:03;3\n2025-01-01T00:00:05;4\n", None),
+    ("x,y\n" + "".join(f"2025-01-01T00:00:0{i},2025-01-01T00:00:0{i}\n" for i in range(5)), None),
+])
+def test_sampling_clock_is_only_a_unique_regular_preview_hint(preview, expected):
+    from capstone_agent.native_materials import preview_clock
+    result = preview_clock({"text": preview, "truncated": True})
+    if expected is None:
+        assert result is None
+    else:
+        assert result == dict(source="preview", time_column=expected, intervals=3,
+                              step_us=20000 if expected == 1 else 1000000)
+
+
+def test_open_timestamp_bound_to_reference_and_checked_again_after_series_completion(tmp_path, numeric_python):
+    from math import sin, pi
+    from copy import deepcopy
+    from capstone_agent.native_materials import material_limits
+
+    body = "时刻,秒,毫秒,信号\n" + "".join(
+        f"2026/12/01_14:00:{i//50:02d}.{i%50*20:03d},{i//50},{i%50*20},{sin(2*pi*1.25*i/50)}\n"
+        for i in range(2000))
+    cfg, first, _, _ = sdk_material(tmp_path, body.encode("gbk"))
+    wrong = select("agent_series_analyze", {"time_column": 3, "sample_rate_hz": 100}, "measure")
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, wrong, DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]] and "1.25 Hz" in answers[0]
+    assert len(requests) == 3
+    assert all(t["function"]["name"] != "agent_series_analyze" for t in requests[0]["tools"])
+    params = next(t["function"]["parameters"]["properties"] for t in requests[1]["tools"]
+                  if t["function"]["name"] == "agent_series_analyze")
+    assert not {"time_column", "sample_rate_hz"}.intersection(params)
+    nodes = state["nodes"]
+    opened, = [r for r in nodes.values() if r.get("tool") == "agent_resource_open"]
+    clock = opened["receipt"]["outline"]["material"]["clock"]
+    assert clock["time_column"] == 1 and clock["step_us"] == 20_000
+    result, = [r for r in nodes.values() if r.get("tool") == "agent_series_analyze"]
+    assert result["status"] == "ok"
+    proof = result["receipt"]["outline"]["calculation"]
+    assert proof["options"] == dict(input="CAPSTONE_INPUT_1", time_column=1)
+    assert proof["clock"] == clock
+    summary = json.loads(result["receipt"]["summary"])
+    assert summary["sample_rate_hz"] == 50 and summary["samples"] == 2000
+    assert summary["auxiliary_time_columns"] == [2, 3]
+    assert summary["signals"][0]["fft_hz"] == 1.25
+    assert not material_limits(nodes, [])
+    modified = deepcopy(nodes)
+    forged = next(r for r in modified.values() if r.get("tool") == "agent_resource_open")
+    forged["receipt"]["outline"]["material"]["clock"]["step_us"] = 10_000
+    with pytest.raises(ValueError):
+        material_limits(modified, [])

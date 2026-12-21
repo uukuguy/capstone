@@ -132,7 +132,7 @@ def _canonical_number(value):
     return int(value) if value.is_integer() else value
 
 
-def series_action(proposed, bounds, *, comparison):
+def series_action(proposed, bounds, *, comparison, clock=None):
     """Bind reference coverage before granting a model-selected calculation.
 
     Additional views can narrow a default interval, but cannot replace or
@@ -146,6 +146,9 @@ def series_action(proposed, bounds, *, comparison):
     if not comparison:
         for key in ("band_hz", "last_seconds", "columns"):
             chosen.pop(key, None)
+        if clock:
+            chosen.pop("sample_rate_hz", None)
+            chosen["time_column"] = clock["time_column"]
     chosen.update(bounds)
     _series_parameters({k: v for k, v in chosen.items() if k != "input"})
     return chosen

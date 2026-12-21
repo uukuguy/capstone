@@ -2275,6 +2275,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           materialCount:config.resourceReferences?.length??0,
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
+          timestamped:packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.clock)
+            && !packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.variable&&!packet.index[k].outline.material.clock),
           opened:new Set(packet.eligible_refs.map(k=>packet.index[k]?.outline?.material)
             .filter(file=>file?.variable).map(file=>file.id)),
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),

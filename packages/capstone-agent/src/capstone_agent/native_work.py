@@ -673,7 +673,10 @@ class NativeWork:
                  and row.get("tool") == SERIES and row["revision"] == state["revision"]
                  and row["receipt"]["outline"]["calculation"]["variable"] == variable]
         bounds = json.loads(state["scope"]["series_reference"])
-        selected = series_action(dict(requested, input=variable), bounds, comparison=bool(prior))
+        selected = series_action(dict(requested, input=variable), bounds, comparison=bool(prior),
+                                 clock=opened[variable].get("clock"))
+        if selected.get("fresh") is False:
+            selected.pop("fresh")
         return selected, "comparison" if prior else "reference"
 
     def _rechecks(self, calls):

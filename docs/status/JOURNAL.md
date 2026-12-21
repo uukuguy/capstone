@@ -2924,3 +2924,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 03:37 [f8af78be1] Prove control invariants and compare Kernel gates to block stale dispatches and unsupported completion.
 - 2026-12-22 03:46 [5b6b6d0eb] Preserve reference measurement coverage to prevent speculative windows from replacing confirmed results.
 - 2026-12-22 04:07 [2f0b54427] Derive shared publication rules from Lean to isolate malformed replies across live and recovered readers.
+- 2026-12-22 04:21 [79278aa60] Check real journal events against TLA+ to detect illegal dispatches and cap retries across recovery.

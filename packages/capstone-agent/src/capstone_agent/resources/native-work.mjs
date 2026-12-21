@@ -131,6 +131,10 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     if(!tool.parameters?.properties)return tool;
     if(tool.name===seriesName&&!state?.measurements){
       const {band_hz,last_seconds,columns,...properties}=tool.parameters.properties;
+      if(state.timestamped){
+        delete properties.sample_rate_hz;
+        delete properties.time_column;
+      }
       return {...tool,parameters:{...tool.parameters,properties}};
     }
     if(localLoader&&tool.name==='agent_tool_load'){

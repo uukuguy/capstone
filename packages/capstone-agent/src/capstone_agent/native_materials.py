@@ -1,6 +1,9 @@
 """Bound material views and delivery checks for the private general executor."""
 
+import csv
+from datetime import datetime
 from hashlib import sha256
+from io import StringIO
 import json
 import math
 import os
@@ -23,6 +26,53 @@ def _identity(resource):
 
 def _source(material):
     return material["id"], material["version"], material["sha256"]
+
+
+def preview_clock(preview):
+    """Identify one explicit datetime column in complete preview records.
+
+    Never infer units for numeric counters. This hint cannot authorize a read
+    or establish a sample rate. The computation checks every time step.
+    """
+    text = preview.get("text")
+    if not isinstance(text, str) or len(text) > 4096:
+        return None
+    if preview.get("truncated"):
+        text = text.rpartition("\n")[0]
+    header = text.partition("\n")[0]
+    try:
+        rows = list(csv.reader(StringIO(text), delimiter=max((",", "\t", ";"), key=header.count), strict=True))
+    except csv.Error:
+        return None
+    if (len(rows) < 5 or not 2 <= len(rows[0]) <= 64
+            or any(len(r) != len(rows[0]) for r in rows[1:])):
+        return None
+    possible = []
+    for i, column in enumerate(zip(*rows[1:]), 1):
+        if not all(re.match(r"^\d{4}[-/]\d\d[-/]\d\d[T _]\d\d:\d\d", v.strip()) for v in column):
+            continue
+        try:
+            ts = [datetime.fromisoformat(v.strip().replace("/", "-", 2).replace("_", "T", 1)) for v in column]
+            steps = {b - a for a, b in zip(ts, ts[1:])}
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if len(steps) != 1:
+            return None
+        micros = round(steps.pop().total_seconds() * 1_000_000)
+        if micros <= 0:
+            return None
+        possible.append(dict(source="preview", time_column=i, intervals=len(ts) - 1, step_us=micros))
+    return possible[0] if len(possible) == 1 else None
+
+
+def _confirm_clock(clock, result):
+    require(isinstance(clock, dict) and clock.get("source") == "preview"
+            and type(clock.get("time_column")) is int and clock["time_column"] == result["time_column"]
+            and type(clock.get("intervals")) is int and 3 <= clock["intervals"] < result["source_rows"]
+            and type(clock.get("step_us")) is int and clock["step_us"] > 0
+            and result.get("time_basis") == "timestamp"
+            and math.isclose(result["sample_rate_hz"], 1_000_000 / clock["step_us"], abs_tol=1e-9),
+            "The preview clock and the full time axis differ")
 
 
 class NativeMaterials:
@@ -65,6 +115,8 @@ class NativeMaterials:
                     and preview.get("truncated") is (count < size), "Invalid material preview")
             complete = size == count and isinstance(preview.get("text"), str)
             material.update(coverage="text" if complete else "preview", bytes=count)
+            if clock := preview_clock(preview):
+                material["clock"] = clock
             if self.bash:
                 material.update(variable=self.variables[key])
             visible = dict(file_name=resource["file_name"], size_bytes=size, preview=preview)
@@ -290,6 +342,9 @@ def series_receipt(nodes, call, result, *, task, call_id):
     proof = dict(options=args, variable=variable, result_digest=digest(parsed))
     if "series_role" in call:
         proof["role"] = call["series_role"]
+        if call["series_role"] == "reference" and (clock := opened[variable].get("clock")):
+            _confirm_clock(clock, parsed)
+            proof["clock"] = clock
     previous = call.get("revalidation")
     require(details.get("revalidated", False) is (previous is not None), "Unconfirmed reuse")
     if previous:
@@ -307,12 +362,13 @@ def _series_source(row, nodes):
     source, = outline["program_inputs"]
     options = proof["options"]
     expected = digest(row["arguments"]) if row["kind"] == "read" else row["fingerprint"]
+    materials = [item for node in nodes.values() if node["status"] == "ok" and node.get("tool") == OPEN
+                 and node["observed_at"] < row["observed_at"]
+                 and (item := node.get("receipt", {}).get("outline", {}).get("material"))
+                 and item.get("variable") == proof["variable"] and _source(item) == _source(source)]
     require(digest(options) == expected and proof["result_digest"] == digest(summary)
-            and options.get("input", proof["variable"]) == proof["variable"]
-            and any(node["status"] == "ok" and node.get("tool") == OPEN and node["observed_at"] < row["observed_at"]
-                    and (item := node.get("receipt", {}).get("outline", {}).get("material"))
-                    and item.get("variable") == proof["variable"] and _source(item) == _source(source)
-                    for node in nodes.values()), "Invalid calculation history")
+            and options.get("input", proof["variable"]) == proof["variable"] and bool(materials),
+            "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
     if row["kind"] == "external" and "series_reference" in row["scope"]:
         from .work_selection import series_action
@@ -322,8 +378,12 @@ def _series_source(row, nodes):
             and previous["receipt"]["outline"]["calculation"]["variable"] == proof["variable"]
             for previous in nodes.values())
         bounds = json.loads(row["scope"]["series_reference"])
+        clock = None if earlier else materials[-1].get("clock")
+        require(clock == proof.get("clock"), "Unconfirmed time coordinate")
+        if clock:
+            _confirm_clock(clock, summary)
         require(proof.get("role") == ("comparison" if earlier else "reference")
-                and series_action(options, bounds, comparison=earlier) == options,
+                and series_action(options, bounds, comparison=earlier, clock=clock) == options,
                 "Unconfirmed analysis scope")
     if "revalidation" in proof:
         record = proof["revalidation"]
