@@ -1123,6 +1123,31 @@ class NativeWork:
             raise RuntimeError("No decision claim for final answer")
 
 
+def delivery_receipt(root, request, answer):
+    """Bind the final host journal to the exact native answer, including on restart."""
+    task = request.task_id
+    workspace = request.managed_workspace or task
+    attempt = request.parent_attempt_id
+    path = root / "receipts" / "work" / task / "events.sqlite3"
+    try:
+        state = WorkJournal(path, workspace, attempt, read_only=True).load()
+    except sqlite3.Error as error:
+        raise ValueError("Cannot verify work delivery") from error
+    result = state.get("result") or {}
+    require(state.get("status") == "done" and task in state["instructions"]
+            and result.get("text") == answer and bool(answer.strip()), "Unmatched work delivery")
+    nodes = state["nodes"]
+    limits = result["limits"]
+    require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
+    gaps = {}
+    for key in limits:
+        kind = nodes[key]["kind"]
+        gaps[kind] = gaps.get(kind, 0) + 1
+    return dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
+                revision=state["revision"], through=state["seq"], answer=digest(answer),
+                outcome=result["outcome"], limits=digest(sorted(limits)), gaps=gaps)
+
+
 def eligible(config):
     runtime = config.get("researchRuntime", {})
     return (not config.get("inventoryOnly") and config.get("input", {}).get("kind") == "text"

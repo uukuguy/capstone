@@ -385,8 +385,38 @@ class PiTaskRequest:
         return document
 
 
+def _validate_work_receipt(receipt, document):
+    from capability_agent.runtime.work_graph import MAX_NODES, STATES, digest
+    if not isinstance(receipt, dict):
+        raise ValueError("Invalid work receipt")
+    _fields(receipt, {"owner", "revision", "through", "answer", "outcome", "limits", "gaps"},
+            "work-receipt/1")
+    gaps = receipt["gaps"]
+    if (document.get("status") != "completed" or not isinstance(document.get("answer"), str)
+            or not document["answer"].strip() or receipt["answer"] != digest(document["answer"])
+            or receipt["outcome"] not in ("complete", "limited", "needs_input")
+            or any(type(receipt[k]) is not int or receipt[k] < 1 for k in ("revision", "through"))
+            or receipt["through"] < receipt["revision"]
+            or any(not isinstance(receipt[k], str) or not re.fullmatch("[0-9a-f]{64}", receipt[k])
+                   for k in ("owner", "limits"))
+            or not isinstance(gaps, dict) or set(gaps) - STATES.keys() - {"read", "external"}
+            or any(type(n) is not int or n <= 0 for n in gaps.values())
+            or sum(gaps.values()) > MAX_NODES or (not gaps) != (receipt["limits"] == digest([]))
+            or receipt["outcome"] == "complete" and gaps):
+        raise ValueError("Invalid work receipt")
+
+
+def _result_schema(fields):
+    if "work_receipt" in fields:
+        return "capstone-pi-task-result/3"
+    return "capstone-pi-task-result/2" if "failure" in fields else "capstone-pi-task-result/1"
+
+
 def _validate_result(document, task_id, parent_attempt_id, executor_identity):
-    fields = set(PiTaskResult.__dataclass_fields__) - {'failure'}
+    fields = set(PiTaskResult.__dataclass_fields__) - {'failure', 'work_receipt'}
+    if 'work_receipt' in document:
+        fields.add('work_receipt')
+        _validate_work_receipt(document['work_receipt'], document)
     if 'failure' in document:
         fields.add('failure')
         failure = document['failure']
@@ -416,7 +446,7 @@ def _validate_result(document, task_id, parent_attempt_id, executor_identity):
             if debug_fields and (capacity.get('fatal') is not True or capacity.get('effective')!=capacity['limit']
                     or capacity.get('source')!='application_capacity' or capacity.get('location')!=capacity['phase']):
                 raise ValueError('Pi debug capacity failure fields are invalid')
-    _fields(document, fields, "capstone-pi-task-result/2" if 'failure' in document else "capstone-pi-task-result/1")
+    _fields(document, fields, _result_schema(fields))
     _id(document["task_id"])
     _id(document["parent_attempt_id"])
     _identity(document["executor_identity"])
@@ -457,6 +487,7 @@ class PiTaskResult:
     artifacts: tuple
     usage: Mapping
     failure: Mapping | None = None
+    work_receipt: Mapping | None = None
 
     def __post_init__(self):
         document = self.to_document()
@@ -465,18 +496,25 @@ class PiTaskResult:
             object.__setattr__(self, field, _freeze(document[field]))
         if self.failure is not None:
             object.__setattr__(self, 'failure', _freeze(document['failure']))
+        if self.work_receipt is not None:
+            object.__setattr__(self, 'work_receipt', _freeze(document['work_receipt']))
 
     @classmethod
     def from_document(cls, document, request: PiTaskRequest):
         document = _json_document(document, native_result=True)
         _validate_result(document, request.task_id, request.parent_attempt_id,
                          request.to_document()["executor_identity"])
+        if "work_receipt" in document:
+            from capability_agent.runtime.work_graph import digest
+            if document["work_receipt"]["owner"] != digest([
+                    request.managed_workspace or request.task_id, request.parent_attempt_id, request.task_id]):
+                raise ValueError("Unmatched work receipt owner")
         return cls(**{k: v for k, v in document.items() if k != "schema"})
 
     def to_document(self):
-        return {"schema": "capstone-pi-task-result/2" if self.failure is not None else "capstone-pi-task-result/1", **_json_document(
-            {field: getattr(self, field) for field in self.__dataclass_fields__
-             if field != 'failure' or self.failure is not None}, native_result=True)}
+        fields = {field: getattr(self, field) for field in self.__dataclass_fields__
+                  if field not in ('failure', 'work_receipt') or getattr(self, field) is not None}
+        return {"schema": _result_schema(fields), **_json_document(fields, native_result=True)}
 
 
 @runtime_checkable

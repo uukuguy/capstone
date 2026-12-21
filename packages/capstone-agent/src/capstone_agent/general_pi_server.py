@@ -23,7 +23,7 @@ from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 import httpx
 from jsonschema.exceptions import ValidationError
 
@@ -606,6 +606,12 @@ def _trace_source(context: Mapping | None) -> dict[str, str]:
     return {}
 
 
+class WorkReply(NamedTuple):
+    """Only the native runner can mark an answer as committed to its work journal."""
+    answer: str
+    usage: Mapping
+
+
 class GeneralPiHost:
     def __init__(self, *, root: Path, identity: dict, run_task: Callable,
                  max_tasks: int | None = None, max_records: int | None = None, retention_seconds: float | None = None,
@@ -891,7 +897,12 @@ class GeneralPiHost:
                 'sources': [], 'artifacts': self.storage.captured_artifacts(request.task_id), 'usage': {},
                 'failure': {'code': 'native_result_retention_expired' if expired else
                             'native_execution_outcome_unknown', 'phase': 'execution'}}
-        return PiTaskResult.from_document(document, request)
+        result = PiTaskResult.from_document(document, request)
+        if result.work_receipt is not None:
+            from .native_work import delivery_receipt
+            if result.work_receipt != delivery_receipt(self.root, request, result.answer):
+                raise ValueError("Work receipt no longer matches the saved delivery")
+        return result
 
     def recover(self, request: PiTaskRequest) -> dict:
         """Return an existing receipt only; this method cannot start execution."""
@@ -1643,6 +1654,7 @@ class GeneralPiHost:
             if kind == 'tool_execution_end' or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end':
                 incremental.trigger()
         status, answer, usage = 'completed', '', {}
+        committed_work = False
         public_failure = None
         runner_failed = False
         try:
@@ -1654,7 +1666,9 @@ class GeneralPiHost:
             try:
                 callback = IdleFlushCallback(emit, thinking_buffer.flush_due,
                     poll_instructions=lambda: self.take_instructions(request.task_id))
-                answer, usage = self._run(request, cancelled, callback)
+                reply = self._run(request, cancelled, callback)
+                answer, usage = reply
+                committed_work = isinstance(reply, WorkReply)
             finally:
                 if not cancelled():
                     text_buffer.flush()
@@ -1853,11 +1867,13 @@ class GeneralPiHost:
                     require_capacity('context_references', len(sources) + len(verified_sources),
                                      'authority_reference_persistence')
                 sources = verified_sources + sources[:limits.context_references - len(verified_sources)]
-            result = PiTaskResult.from_document({'schema': 'capstone-pi-task-result/2' if public_failure else 'capstone-pi-task-result/1',
-                'task_id': request.task_id, 'parent_attempt_id': request.parent_attempt_id,
-                'executor_identity': self.identity, 'status': status, 'answer': answer,
-                'sources': sources, 'artifacts': artifacts, 'usage': usage,
-                **({'failure': public_failure} if public_failure else {})}, request).to_document()
+            receipt = None
+            if committed_work and status == 'completed':
+                from .native_work import delivery_receipt
+                receipt = delivery_receipt(self.root, request, answer)
+            result = PiTaskResult(request.task_id, request.parent_attempt_id, self.identity, status,
+                                  answer, tuple(sources), tuple(artifacts), usage,
+                                  failure=public_failure, work_receipt=receipt).to_document()
             self._save(request, result)
             persisted = True
         except (OSError, ValueError, TypeError, ImportError) as error:
@@ -2989,6 +3005,8 @@ class NativeTaskRunner:
                 operations = issuer(request.task_id)
                 if operations:
                     writer(request.task_id, {'binding': frozen_gateway, 'operations': operations})
+            if work_port is not None:
+                return WorkReply(answer, process.usage)
             return answer, ({'native_tools': process.tools, 'inventory': process.inventory} if inventory_only else process.usage)
         except Exception as error:
             if process is not None:

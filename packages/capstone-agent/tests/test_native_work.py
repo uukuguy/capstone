@@ -181,7 +181,7 @@ def test_pinned_sdk_checkpoint_stops_on_one_decision_and_binds_the_exact_questio
 
 def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tmp_path, monkeypatch):
     from dataclasses import replace
-    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+    from capstone_agent.general_pi_server import GeneralPiHost, WorkReply, make_server
     from capstone_agent.native_hosted_worker import native_runtime_factory
     from capstone_agent.pi_delegation import HttpGeneralPiExecutor
     from capstone_agent.thread_service import InMemoryThreadService
@@ -214,8 +214,8 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
                 if event["type"] in {"tool_execution_start", "tool_execution_end"}:
                     emit(event)
 
-        run_sdk(tmp_path / "sdk", cfg, [select("agent_align_checkpoint", args)], on_checkpoint=forward, task=request)
-        return output[0], {}
+        run_sdk(tmp_path / "host", cfg, [select("agent_align_checkpoint", args)], on_checkpoint=forward, task=request)
+        return WorkReply(output[0], {})
 
     host = GeneralPiHost(root=tmp_path / "host", identity=fixture.identity, run_task=run)
     host.capability = fixture.capability
@@ -235,6 +235,11 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         assert receipt.status == "accepted"
         first = run_pending_attempt(store, runtime, worker_id="native", implementation_family="native")
         assert first and first.status == "completed"
+        saved = host.read(received[0].task_id)["result"]
+        assert saved["work_receipt"]["outcome"] == "needs_input"
+        restarted = GeneralPiHost(root=tmp_path / "host", identity=host.identity,
+                                  run_task=lambda *_: pytest.fail("must not replay"))
+        assert restarted.recover(received[0]) == saved
         terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
         assert terminal.payload["alignment_checkpoint_id"] in first.answer
         selected = {"checkpoint_id": terminal.payload["alignment_checkpoint_id"], "decisions": [

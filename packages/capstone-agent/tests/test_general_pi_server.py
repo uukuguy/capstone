@@ -607,6 +607,54 @@ def test_host_assess_review_requires_reviewed_profile(tmp_path, version, variant
         assert result['result']['failure']['code'] == 'native_research_branch_invalid'
 
 
+@pytest.mark.parametrize("outcome,open_question", [("complete", False), ("limited", True), ("limited", False)])
+def test_committed_work_recovery_and_binding(tmp_path, outcome, open_question):
+    from capability_agent.runtime.work_journal import WorkJournal
+    from capability_agent.runtime.work_runtime import Access, Work
+    from capstone_agent.general_pi_server import GeneralPiHost, WorkReply
+    from capstone_agent.pi_delegation import PiTaskResult
+
+    def run(req, cancelled, emit):
+        path = tmp_path / "receipts" / "work" / req.task_id / "events.sqlite3"
+        path.parent.mkdir(parents=True)
+        journal = WorkJournal(path, req.task_id, req.parent_attempt_id)
+        work = Work(journal, lambda: Access("s", "r", "l", "scope", "catalog", {}))
+        work.instruct(req.task_id, req.instruction, scope={}, expected=0)
+        if open_question:
+            work.decide(work.claim()["request"], {"changes": [
+                dict(kind="question", id="need", version=0, text="private need", status="open")]})
+        work.deliver(dict(text="Saved", outcome=outcome, limits=["need"] if open_question else []))
+        return WorkReply("Saved", {})
+
+    host = GeneralPiHost(root=tmp_path, identity={"engine": "pi"}, run_task=run)
+    request = PiTaskRequest("task", "attempt", "direct", "Explain", (), (), host.identity, 3)
+    host.submit(request)
+    deadline = time.monotonic() + 3
+    while host.read("task")["status"] in {"running", "queued"} and time.monotonic() < deadline:
+        time.sleep(.005)
+    result = host.read("task")["result"]
+    assert result["schema"] == "capstone-pi-task-result/3"
+    receipt = result["work_receipt"]
+    assert receipt["outcome"] == outcome
+    assert receipt["gaps"] == ({"question": 1} if open_question else {})
+    assert "private need" not in str(receipt)
+    restarted = GeneralPiHost(root=tmp_path, identity=host.identity,
+                              run_task=lambda *_: pytest.fail("must not replay"))
+    assert restarted.recover(request) == result
+    restarted.submit(request)
+    assert restarted.read("task")["result"] == result
+    for patch in [dict(owner="0"*64), dict(through=True), dict(gaps={"question": False}),
+                  dict(schema="other"), dict(outcome="other"), dict(extra="private")]:
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document(dict(result, work_receipt={**receipt, **patch}), request)
+    for patch in [dict(answer="changed"), dict(status="failed"), dict(schema="capstone-pi-task-result/1")]:
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document({**result, **patch}, request)
+    stale = dict(result, work_receipt=dict(receipt, through=receipt["through"] + 1))
+    with pytest.raises(ValueError, match="no longer matches"):
+        restarted._receipt_result(request, {"result": stale})
+
+
 def test_no_progress_rpc_failure_retains_actual_files_and_safe_public_reason(tmp_path, native_single_child_cleanup):
     import json
     import sys

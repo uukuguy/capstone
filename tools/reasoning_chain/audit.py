@@ -127,7 +127,7 @@ def issue(state, workspace, attempt, task):
     nodes = state["nodes"]
     if (not isinstance(limits, list) or not all(isinstance(k, str) and k in nodes for k in limits)
             or len(set(limits)) != len(limits) or outcome == "complete" and limits
-            or outcome == "limited" and not limits or not set(delivery_limits(nodes)) <= set(limits)):
+            or not set(delivery_limits(nodes)) <= set(limits)):
         return None
     return dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
                 revision=state["revision"], through=state["seq"], answer=digest(work["text"]),
