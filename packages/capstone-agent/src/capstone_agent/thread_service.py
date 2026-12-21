@@ -2089,6 +2089,19 @@ class InMemoryThreadService(NativeExecutionOwner):
             events = tuple(islice((event for event in self._events if event.event_seq > after_event_seq), limits.history_page_items))
             return _bounded_event_page(thread_id, after_event_seq, self._snapshot.last_event_seq, events)
 
+    def _submit_progress(self, parsed, request_hash):
+        from .session_control import read_progress
+        after, rejection, progress = read_progress(self._snapshot, parsed, archived=self._archived)
+        event_seq = None
+        if progress is not None:
+            event = self._append_control_event(event_type='work_progress_reported', payload=progress)
+            self._snapshot, event_seq = after, event.event_seq
+        receipt = self._receipt(parsed, status='rejected' if rejection else 'accepted',
+                                rejection=rejection, accepted_event_seq=event_seq)
+        self._commands[parsed['idempotency_key']] = _StoredCommand(request_hash, receipt)
+        self._command_ids.add(parsed['command_id'])
+        return receipt
+
     def _submit_title_command(self, parsed, request_hash):
         from .session_title import rename_session
         title, rejection = rename_session(self._snapshot, parsed, archived=self._archived)
@@ -2367,6 +2380,8 @@ class InMemoryThreadService(NativeExecutionOwner):
             if command.get('schema') == 'capstone-command/2' and parsed['kind'] not in MODEL_COMMANDS:
                 if parsed['kind'] == 'rename_session':
                     return self._submit_title_command(parsed, request_hash)
+                if parsed['kind'] == 'inspect_work':
+                    return self._submit_progress(parsed, request_hash)
                 if parsed['kind'] == 'set_session_skills':
                     return self._submit_skill_preferences(parsed, request_hash)
                 return self._submit_work_command(parsed, request_hash)
@@ -3917,6 +3932,27 @@ class PostgresThreadService(NativeExecutionOwner):
             (snapshot.thread_id, parsed['idempotency_key'], request_hash, parsed['command_id'], Jsonb(receipt.to_document())))
         return receipt
 
+    def _submit_progress(self, connection, thread, snapshot, parsed, request_hash):
+        from .session_control import read_progress
+        duplicate = connection.execute('SELECT 1 FROM capstone_thread_commands WHERE thread_id=%s AND command_id=%s',
+                                       (snapshot.thread_id, parsed['command_id'])).fetchone()
+        if duplicate:
+            return self._receipt(parsed, status='rejected', rejection='command_id_conflict')
+        after, rejection, progress = read_progress(snapshot, parsed, archived=thread['archived'])
+        event_seq = None
+        if progress is not None:
+            event_seq = after.last_event_seq
+            event = self._make_control_event(thread, snapshot.active_model_context, event_seq=event_seq,
+                                             event_type='work_progress_reported', payload=progress)
+            self._insert_event(connection, event)
+            connection.execute('UPDATE capstone_threads SET last_event_seq=%s WHERE thread_id=%s',
+                               (event_seq, snapshot.thread_id))
+        receipt = self._receipt({**parsed, 'run_id': snapshot.run.run_id},
+            status='rejected' if rejection else 'accepted', rejection=rejection, accepted_event_seq=event_seq)
+        connection.execute('INSERT INTO capstone_thread_commands (thread_id,idempotency_key,request_hash,command_id,receipt) VALUES (%s,%s,%s,%s,%s)',
+            (snapshot.thread_id, parsed['idempotency_key'], request_hash, parsed['command_id'], Jsonb(receipt.to_document())))
+        return receipt
+
     def _submit_title(self, connection, thread, snapshot, parsed, request_hash):
         from .session_title import rename_session
         duplicate = connection.execute('SELECT 1 FROM capstone_thread_commands WHERE thread_id=%s AND command_id=%s',
@@ -4849,6 +4885,8 @@ class PostgresThreadService(NativeExecutionOwner):
             if command.get('schema') == 'capstone-command/2' and parsed['kind'] not in MODEL_COMMANDS:
                 if parsed['kind'] == 'rename_session':
                     return self._submit_title(connection, thread, snapshot, parsed, request_hash)
+                if parsed['kind'] == 'inspect_work':
+                    return self._submit_progress(connection, thread, snapshot, parsed, request_hash)
                 if parsed['kind'] == 'set_session_skills':
                     return self._submit_skill_preferences(connection, thread, snapshot, parsed, request_hash)
                 return self._submit_work(connection, thread, snapshot, parsed, request_hash)

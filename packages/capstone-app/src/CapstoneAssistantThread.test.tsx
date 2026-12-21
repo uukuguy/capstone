@@ -261,6 +261,21 @@ const event = (eventType: string, eventSeq: number, payload: Record<string, unkn
   occurredAt, visibility: 'public', payload,
 })
 
+it('keeps a saved progress exchange separate from the eventual answer', () => {
+  const payload={schema:'work-progress/1',text:'现在算到哪里了',answer:'已接收。',through:1}
+  const rows=projectAssistantMessages([
+    event('command_accepted',1,{kind:'send_auto',payload:{text:'原任务'}},'original'),
+    event('work_progress_reported',2,payload),
+    event('attempt_completed',3,{answer:'独立的最终答复。'},'original'),
+  ])
+  expect(rows.map(m=>m.content)).toEqual(['原任务',[{type:'text',text:'独立的最终答复。'}],'现在算到哪里了','已接收。'])
+  expect(rows[3].status?.type).toBe('complete')
+  expect(rows[3].metadata?.custom?.attemptId).toBeUndefined()
+  expect(projectAssistantMessages([event('work_progress_reported',2,payload,'foreign')])).toHaveLength(0)
+  expect(projectAssistantMessages([event('work_progress_reported',2,{...payload,through:0})])).toHaveLength(0)
+  expect(projectAssistantMessages([event('work_progress_reported',2,{...payload,answer:'{"answer":"no"}'})])).toHaveLength(0)
+})
+
 describe('CapstoneAssistantThread', () => {
   // Public boundaries from real Attempt attempt_83571febfda61ed7 (2026-10-25).
   it('keeps recorded host lifecycle stages out of direct answer and tool-chain focus', () => {

@@ -523,6 +523,18 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     return message
   }
   for (const event of events) {
+    if (event.eventType === 'work_progress_reported') {
+      const {schema, text, answer, through} = event.payload
+      if (event.visibility !== 'public' || event.attemptId || event.turnId || schema !== 'work-progress/1'
+          || through !== event.eventSeq - 1 || typeof text !== 'string' || typeof answer !== 'string'
+          || !text.trim() || !answer.trim() || readerMessage(answer) !== answer) continue
+      messages.push({ id: `user-${event.eventId}`, role: 'user', content: text,
+        metadata: {custom: {eventId: event.eventId, sentAt: event.occurredAt}} })
+      messages.push({ id: `progress-${event.eventId}`, role: 'assistant', content: answer,
+        status: {type:'complete', reason:'stop'},
+        metadata: {custom: {eventId: event.eventId, instruction: text, completedAt: event.occurredAt}} })
+      continue
+    }
     const eventKey = event.attemptId || event.turnId
     if (eventKey && (event.modelContextId || event.selectionRevision)) {
       const previous = contextByAttempt.get(eventKey)
@@ -649,7 +661,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     assistantByAttempt.set(key, message)
   }
   return messages.map((message) => {
-    if (message.role !== 'assistant') return message
+    if (message.role !== 'assistant' || message.id?.startsWith('progress-')) return message
     const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
     const attemptId = typeof custom.attemptId === 'string' ? custom.attemptId : undefined
     const attemptEvents = eventsByAttempt.get(attemptId) ?? []

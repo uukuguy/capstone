@@ -187,3 +187,30 @@ def verify_owner(snapshot, claim):
         matches = [work["work_id"] for work in snapshot.works if work.get("latest_attempt_id") == owner.attempt_id]
         _invariant(binding.thread_id == snapshot.thread_id and matches == [binding.work_id],
                    "ambiguous execution owner")
+
+
+def verify_progress(before, command, after, payload):
+    """A progress answer can advance only the Thread's public event cursor."""
+    from dataclasses import replace
+
+    _invariant(command["kind"] == "inspect_work" and command["thread_id"] == before.thread_id
+               and after == replace(before, last_event_seq=before.last_event_seq + 1)
+               and payload["through"] == before.last_event_seq and payload["command_id"] == command["command_id"]
+               and payload["text"] == command["payload"]["text"], "Progress changed the work or lost its command")
+    target = command["target"]
+    matches = [w for w in before.works if w["work_id"] == target["id"]]
+    _invariant(len(matches) == 1 and target["id"] == payload["work_id"]
+               and target["expected_revision"] == matches[0]["revision"] == payload["revision"],
+               "Progress belongs to another work revision")
+    work = matches[0]
+    attempt = work.get("latest_attempt_id")
+    running = before.current_attempt
+    observed = running.phase if running and running.attempt_id == attempt else work["status"]
+    _invariant(payload["source_attempt_id"] == attempt and payload["phase"] == observed
+               and payload["queue"] == {state: sum(row["state"] == state for row in work.get("instruction_queue", ()))
+                                       for state in ("pending", "delivering", "delivery_unknown")},
+               "Progress has a different execution owner or queue")
+    saved = work.get("task_state") or {}
+    current = observed == "completed" and attempt and attempt == saved.get("revision_ref")
+    _invariant(payload["fulfillment"] == (saved.get("fulfillment") if current else None),
+               "Progress included an outdated result")

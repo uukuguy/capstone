@@ -14,7 +14,7 @@ CONVERSATION_HISTORY_TYPES = (
     'command_accepted', 'attempt_started', 'assistant_text_delta', 'attempt_completed',
     'attempt_failed', 'attempt_cancelled', 'attempt_interrupted', 'attempt_delivery_recovered',
     'answer_summary_recovered', 'attempt_native_terminal_observed', 'native_artifact_published',
-    'mission_review_requested', 'command.applied', 'turn_plan_created', 'turn_route_selected',
+    'mission_review_requested', 'work_progress_reported', 'command.applied', 'turn_plan_created', 'turn_route_selected',
     'model_workspace_changed', 'model_context_activated', 'model_context_reopened', 'selection_activated',
 )
 CONVERSATION_HISTORY_PAGE_ITEMS = 12

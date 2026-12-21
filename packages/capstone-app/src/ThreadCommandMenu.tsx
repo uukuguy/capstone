@@ -19,6 +19,9 @@ const SkillCatalogActionContext = createContext<SkillCatalogAction | null>(null)
 export const useSkillCatalogAction = () => useContext(SkillCatalogActionContext)
 
 export const DebugCommandAvailable=createContext(false)
+export const WorkProgressAvailable=createContext(false)
+export function isProgressQuery(text:string){ return ['/进度','/status'].includes(text.trim()) }
+const progressCommand={text:'/status',label:'查看当前任务进度，不中断执行'}
 const debugCommand={text:"/debug",label:"让 Pi 排查当前会话的问题"}
 const commands = [{ text: '/skills', label: '查看已安装技能' }, { text: '/context', label: '查看与选择上下文' }, {text:'/goal',label:'设置持续目标与执行预算'},{text:'/mission',label:'用初步意图创建 Mission'}]
 const skillLabels: Record<string, {name: string; description: string}> = {
@@ -44,9 +47,12 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
   const [panelHeight, setPanelHeight] = useState<number>()
   const root = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
-  const availableCommands=useContext(DebugCommandAvailable)?[...commands,debugCommand]:commands
-  const candidates = !disabled && text.startsWith('/') && /^\/[a-z]*$/.test(text) && text !== dismissed && !panel
-    ? availableCommands.filter(item => item.text.startsWith(text)) : []
+  const progressAllowed=useContext(WorkProgressAvailable)
+  const availableCommands=[...commands,...(progressAllowed?[progressCommand]:[]),
+    ...(useContext(DebugCommandAvailable)?[debugCommand]:[])]
+  const offered = disabled ? (progressAllowed ? [progressCommand] : []) : availableCommands
+  const candidates = /^\/[a-z]*$/.test(text) && text !== dismissed && !panel && !isProgressQuery(text)
+    ? offered.filter(item => item.text.startsWith(text)) : []
   const allSkills = Object.entries(catalog?.resource_profiles || {}).flatMap(([role, profile]) => profile!.resources
     .filter(resource => resource.kind === 'skill' && skillCompatible({ role } as SkillChoice, draft.mode))
     .map(resource => ({ ...resource, role: role as SkillRole, revision: profile!.revision })))
@@ -95,8 +101,17 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
     if (rest !== undefined) aui.composer.setText(rest)
     close()
   }
+  function chooseCommand(command:string){
+    if(command==='/skills'||command==='/context'){
+      aui.composer.setText('')
+      open(command==='/skills'?'skills':'context')
+      return
+    }
+    aui.composer.setText(isProgressQuery(command)?command:command+' ')
+    setDismissed(command)
+  }
   function consumeCommand(): boolean {
-    if (draft.literal) return false
+    if (draft.literal || (progressAllowed && isProgressQuery(text))) return false
     if(passthrough||goalObjectiveFromInput(text)!==null||missionObjectiveFromInput(text)!==null||isHandoffInstruction(text)||isTakeoverInstruction(text))return false
     const command = parseInputCommand(text)
     if (!command) return false
@@ -139,7 +154,7 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') setIndex((index + (event.key === 'ArrowDown' ? 1 : -1) + candidates.length) % candidates.length)
         else {
           const command = candidates[index % candidates.length].text
-          if(command==='/debug'||command==='/goal'||command==='/mission'){aui.composer.setText(command+' ');setDismissed(command)}else{aui.composer.setText('');open(command === '/skills' ? 'skills' : 'context')}
+          chooseCommand(command)
         }
       } else if (event.key === 'Enter' && !event.shiftKey && consumeCommand()) { event.preventDefault(); event.stopPropagation() }
     }}>
@@ -149,7 +164,7 @@ export default function ThreadCommandMenu({ children, catalog, loading, passthro
       <p className="thread-input-warning" role="status">
         {loading ? '正在读取本会话的协作对齐设置。' : '协作对齐暂不可用。本次按标准模式发送，保留本会话的选择。'}
       </p>}
-    {candidates.length > 0 && <div role="listbox" aria-label="输入命令" className="thread-settings-popover thread-input-panel">{candidates.map((item, i) => <button type="button" role="option" aria-selected={i === index % candidates.length} key={item.text} onClick={() => { if(item.text==='/debug'||item.text==='/goal'||item.text==='/mission'){aui.composer.setText(item.text+' ');setDismissed(item.text);return} aui.composer.setText(''); open(item.text === '/skills' ? 'skills' : 'context') }}>{item.text}<span>{item.label}</span></button>)}</div>}
+    {candidates.length > 0 && <div role="listbox" aria-label="输入命令" className="thread-settings-popover thread-input-panel">{candidates.map((item, i) => <button type="button" role="option" aria-selected={i === index % candidates.length} key={item.text} onClick={() => chooseCommand(item.text)}>{item.text}<span>{item.label}</span></button>)}</div>}
     {panel === 'skills' && <section role="dialog" aria-label="已安装技能" className="thread-settings-popover thread-input-panel">
       <div className="thread-input-heading"><strong>已安装技能</strong><button type="button" onClick={close}>关闭</button></div>
       <p>无需选择，应用会根据当前问题和上下文按需使用就绪技能。</p>

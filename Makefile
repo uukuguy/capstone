@@ -263,6 +263,7 @@ check-harness:
 		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
 		packages/capstone-agent/tests/test_native_work.py \
 		packages/capstone-agent/tests/test_work_selection.py \
+		packages/capstone-agent/tests/test_work_progress.py \
 		packages/capstone-agent/tests/test_reader_update.py \
 		packages/capstone-agent/tests/test_instruction_*.py \
 		packages/capstone-agent/tests/test_native_instruction_transport.py \
@@ -277,7 +278,8 @@ check-harness:
 	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
 		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
 		packages/capstone-agent/tests/resource-range-sdk.test.mjs
-	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx
+	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx \
+		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx
 
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application

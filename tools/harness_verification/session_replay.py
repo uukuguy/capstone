@@ -112,7 +112,8 @@ def replay_session(states, root):
             receipt = service.submit_command(submitted)
             assert receipt.status == "accepted"
         if state["row"] == "sending" and before["row"] != "sending":
-            assert service.reserve_instruction(first, "cmd_change")["state"] == "delivering"
+            reservation = service.reserve_instruction(first, "cmd_change")
+            assert reservation and reservation["state"] == "delivering"
         if state["committed"] and not before["committed"]:
             committed = True
         if state["applied"] and not state["committed"]:
@@ -126,8 +127,14 @@ def replay_session(states, root):
             raise AssertionError("Transport substituted for work acceptance")
         if state["other"] != before["other"]:
             prev = service.snapshot(THREAD)
-            readback(service)
-            assert prev == service.snapshot(THREAD)
+            query = command(service, "inspect_work", "progress")
+            observation = service.submit_command(query)
+            assert observation.status == "accepted" and service.submit_command(query) == observation
+            assert replace(prev, last_event_seq=prev.last_event_seq + 1) == service.snapshot(THREAD)
+            event, = service.read_events(THREAD, prev.last_event_seq).events
+            assert event.event_type == "work_progress_reported" and not event.attempt_id
+            assert event.payload["through"] == prev.last_event_seq and event.payload["source_attempt_id"] == initial
+            assert event.payload["phase"] == first.attempt.phase and event.payload["answer"]
             return "read left owner unchanged"
         if state["saved"] == 1 and before["saved"] == 0:
             service.finish_attempt(first, phase="completed", payload=proof(root, first, committed))
@@ -144,6 +151,7 @@ def replay_session(states, root):
                 result = "read original delivery twice"
             if before["row"] == "pending" and state["row"] == "absent":
                 next_owner = service.claim_attempt("worker_second", 60)
+                assert next_owner and next_owner.submission
                 assert next_owner.submission["_instruction_command_id"] == "cmd_change"
                 return "preserved successor"
         if state["owner"] == 2 and before["owner"] != 2:

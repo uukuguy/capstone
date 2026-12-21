@@ -16,7 +16,7 @@ def command_gate(snapshot, command, archived):
         return 'run_mismatch'
     if snapshot.current_attempt is not None and command['kind'] not in {
             'cancel_work', 'pause_goal', 'cancel_goal', 'revise_goal_objective',
-            'queue_instruction', 'withdraw_instruction'}:
+            'queue_instruction', 'withdraw_instruction', 'inspect_work'}:
         return 'attempt_in_progress'
     return None
 
@@ -105,3 +105,66 @@ def history_inputs(attempt_id, terminal_work, admitted):
     verify_application(terminal_work, attempt_id, state["instruction_application"])
     return [dict(instruction_id=item["id"], text=item["text"], state="admitted")
             for item in _ordered_updates(terminal_work, attempt_id) if item["state"] == "admitted"]
+
+
+def read_progress(snapshot, command, *, archived):
+    """One visible observation, with no Attempt, queue edit or model activation."""
+    from dataclasses import replace
+    from .session_verification import verify_progress
+
+    rejection = command_gate(snapshot, command, archived)
+    target = command["target"]
+    work = next((w for w in snapshot.works if w["work_id"] == target["id"]), None)
+    text = command["payload"].get("text")
+    if rejection:
+        return snapshot, rejection, None
+    if (set(command["payload"]) != {"text"} or not isinstance(text, str) or not text.strip()
+            or len(text) > 512 or any(ord(c) < 32 and c not in "\t\n" for c in text)):
+        return snapshot, "invalid_work_query", None
+    if work is None:
+        return snapshot, "work_not_found", None
+    if target["expected_revision"] != work["revision"]:
+        return snapshot, "revision_conflict", None
+    current = snapshot.current_attempt
+    attempt = work.get("latest_attempt_id")
+    phase = current.phase if current and current.attempt_id == attempt else work["status"]
+    state = work.get("task_state") or {}
+    settled = state.get("revision_ref") == attempt and phase == "completed" and attempt is not None
+    queue = work.get("instruction_queue", ())
+    counts = {"pending": 0, "delivering": 0, "delivery_unknown": 0}
+    for item in queue:
+        if item["state"] in counts:
+            counts[item["state"]] += 1
+    progress = dict(schema="work-progress/1", command_id=command["command_id"], work_id=work["work_id"],
+                    revision=work["revision"], through=snapshot.last_event_seq, text=text, phase=phase,
+                    source_attempt_id=attempt, queue=counts,
+                    fulfillment=state.get("fulfillment") if settled else None)
+    after = replace(snapshot, last_event_seq=snapshot.last_event_seq + 1)
+    verify_progress(snapshot, command, after, progress)
+    return after, None, dict(progress, answer=progress_text(progress))
+
+
+def progress_text(progress):
+    """Use application state only. An accepted instruction has no execution proof."""
+    phase = progress["phase"]
+    message = {
+        "ready": "任务已保存，尚未开始执行。", "queued": "任务已排队，等待执行。",
+        "accepted": "任务已接收，等待执行。", "running": "任务正在执行，尚未提交最终答复。",
+        "waiting": "任务正在等待后续输入或结果。", "committing": "正在保存结果，尚未确认交付。",
+        "blocked": "任务暂时受阻，已保存的工作仍可查看。", "completed": "执行已结束，可在本会话查看答复。",
+        "cancelled": "任务已取消。已保存的工作仍可查看。", "interrupted": "执行已中断，可核对已保存的进度后继续。",
+        "failed": "本次执行失败。可查看本会话中的失败说明和已保存成果。",
+    }[phase]
+    fulfillment = progress["fulfillment"]
+    if fulfillment:
+        message += {
+            "complete": "已登记的要求已完成。",
+            "limited": "部分要求或结果仍未核实。",
+            "needs_input": "请先回答上一次提出的问题。",
+        }[fulfillment["outcome"]]
+    counts = progress["queue"]
+    if pending := counts["pending"] + counts["delivering"]:
+        message += f"还有 {pending} 条补充指令等待确认。"
+    if unknown := counts["delivery_unknown"]:
+        message += f"另有 {unknown} 条指令的送达情况需要核对。"
+    return message
