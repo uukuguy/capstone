@@ -128,6 +128,50 @@ def test_contract_source_version_and_unbound_requirement(tmp_path):
     w.deliver(dict(text="Unavailable", limits=["need"], outcome="limited"))
 
 
+@pytest.mark.parametrize("required", [(), ("a",), ("b",), ("a", "b")])
+@pytest.mark.parametrize("failed", [(), ("a",), ("b",), ("a", "b")])
+@pytest.mark.parametrize("order", ["ab", "ba"])
+@pytest.mark.parametrize("restart", [None, 0, 1, 2])
+def test_two_read_refinement(tmp_path, required, failed, order, restart):
+    """Enumerate the two-read contract independently of the scheduler and its limit calculation."""
+    work = open_work(tmp_path)
+    plan = [read(key, required=key in required) for key in "ab"]
+    work.instruct("first", "Check records", scope={}, expected=0, read_plan=plan)
+    assert work.next(2)["action"] == "execute"
+    calls = {call["id"]: call for call in work.dispatch(2)}
+    assert set(calls) == {"a", "b"}
+    for step in range(3):
+        if restart == step:
+            before = work.journal.load()
+            work = open_work(tmp_path)
+            assert before == work.journal.load(replay=True) == work.journal.load()
+        if step == 2:
+            break
+        # An independent failure can open review before the other read returns.
+        review = step == 1 and order[0] in failed
+        assert work.next()["action"] == ("model" if review else "wait")
+        with pytest.raises(InvalidPlan):
+            work.deliver({"text": "Premature", "outcome": "complete"})
+        assert not work.dispatch(2)
+        key = order[step]
+        status = "error" if key in failed else "ok"
+        assert observe(work, calls[key], status)
+        saved = work.journal.load()
+        assert not observe(work, calls[key], status)
+        assert work.journal.load() == saved
+    assert work.snapshot()["model_count"] == 0
+    missing = sorted(set(required) & set(failed))
+    if missing:
+        with pytest.raises(InvalidPlan):
+            work.deliver({"text": "Done", "outcome": "complete"})
+        work.deliver({"text": "Partial", "outcome": "limited", "limits": missing})
+    else:
+        work.deliver({"text": "Done", "outcome": "complete"})
+    result = open_work(tmp_path).next()["result"]
+    assert result["outcome"] == ("limited" if missing else "complete")
+    assert sorted(result.get("limits", [])) == missing
+
+
 def test_host_plan_dispatches_before_judgment_and_preserves_required_timeout(tmp_path):
     w = open_work(tmp_path)
     plan = [read("source", required=False), read("verify", depends=["source"], required=True),

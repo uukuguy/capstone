@@ -254,6 +254,22 @@ check-types-validation:
 
 check-fast: check-package-boundaries check-types test
 
+.PHONY: check-harness
+TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
+check-harness:
+	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
+	uv run --project packages/capstone-agent python -m pytest -q \
+		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
+		packages/capstone-agent/tests/test_native_work.py \
+		packages/capstone-agent/tests/test_reader_update.py \
+		packages/capstone-agent/tests/test_instruction_*.py \
+		packages/capstone-agent/tests/test_native_instruction_transport.py \
+		packages/capstone-agent/tests/test_thread_work_execution.py \
+		packages/capstone-agent/tests/test_terminal_transition.py \
+		packages/capstone-agent/tests/test_enterprise_normal_chat.py \
+		packages/capstone-agent/tests/test_answer_*.py
+	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx
+
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application
 check-iteration:

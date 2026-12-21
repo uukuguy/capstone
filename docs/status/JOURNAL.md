@@ -2905,3 +2905,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 00:16 [c481d6fff] Audited two original attachment rounds and distinguished selected history from committed continuation.
 - 2026-12-22 00:23 [093efc47a] Bind primary and supplemental instruction application proofs to conversation settlement even after lost transport acknowledgements.
 - 2026-12-22 00:36 [22b61f3de] Check session ownership, revision effects and terminal transfer before both ledger writes. Recover late input exactly once.
+- 2026-12-22 00:39 [937d60696] Preserve gateway identity and withhold unavailable tools so disconnected sessions still accept ordinary instructions.
