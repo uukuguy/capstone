@@ -2274,7 +2274,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workExecutions=executions;
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           materialCount:config.resourceReferences?.length??0,
-          results:packet.inputs?.results?.map(row=>row.result_ref),
+          results:packet.inputs?.results,
           referenced:packet.inputs?.referenced?.length??0,
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
           timestamped:packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.clock)

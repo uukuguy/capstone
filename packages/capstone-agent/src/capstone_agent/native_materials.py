@@ -104,7 +104,7 @@ class NativeMaterials:
             return []
         return [dict(source, variable=self.variables[source["id"]])]
 
-    def available(self, products=()):
+    def available(self, products=(), nodes=None):
         if not self.records:
             return None
         rows = []
@@ -119,12 +119,13 @@ class NativeMaterials:
             rows.append(dict(summary, origin="previous_product" if key in self.historical else "input"))
         directory = dict(available=rows, total=len(self.records), methods=self.methods)
         results = [dict(result_ref=result_ref(item), resource_id=item["source"]["id"],
-                        version=item["source"]["version"], parameters=item["options"], tool=SERIES)
-                   for item in products if self.admits(item["source"])]
+                        version=item["source"]["version"], parameters=item["options"], tool=SERIES, actions=actions)
+                   for item in products if self.admits(item["source"])
+                   and (actions := reference_actions(item["proof"], nodes or {}))]
         if results:
             directory["results"] = results
-            if attached := self.referenced(products):
-                directory["referenced"] = attached
+        if attached := self.referenced(products):
+            directory["referenced"] = attached
         return directory
 
     def receipt(self, name, call, result):
@@ -503,6 +504,23 @@ def result_ref(product):
                                product["source"], product["options"], proof["result_digest"]])[:32]
 
 
+def reference_actions(origin, nodes, *, before=None):
+    """Use observations from this revision only. No saved body is needed to compare digests."""
+    seen = repeated = equal = False
+    for row in nodes.values():
+        if (row.get("tool") != SERIES or row["status"] != "ok"
+                or before is not None and row["observed_at"] >= before):
+            continue
+        proof = row["receipt"]["outline"]["calculation"]
+        if proof.get("revalidation") == origin:
+            seen = True
+        if proof.get("repetition") == origin:
+            repeated = True
+            equal = equal or proof["result_digest"] == origin["result_digest"]
+    return [op for op in ("recall", "refresh") if work_reference.can_select(
+        seen=seen, repeated=repeated, equal=equal, fresh=op == "refresh")]
+
+
 def bind_reference(materials, product, operation, selection):
     """Resolve an already selected operation before permitting an SDK call."""
     source, previous, proof = product["source"], product["options"], product["proof"]
@@ -534,7 +552,7 @@ def _verify_reference(row, source, proof):
     options = proof["options"]
     saved = proof.get("revalidation")
     origin = saved or proof.get("repetition") or ref.get("origin")
-    require(isinstance(origin, dict) and scope.get("reference_policy") == work_reference.POLICY
+    require(isinstance(origin, dict) and scope.get("reference_policy") in (work_reference.POLICY, work_reference.LEGACY)
             and origin.get("slot") in scope, "Missing reference owner")
     previous = ref.get("parameters", _parameters(options))
     stamp = _stamp(origin, source, previous)
@@ -711,6 +729,9 @@ def verify_predecessor(state):
         if "reference" in proof:
             source, = row["receipt"]["outline"]["program_inputs"]
             origin = _verify_reference(row, source, proof)
+            if row["kind"] == "external" and row["scope"].get("reference_policy") == work_reference.POLICY:
+                require(proof["reference"]["operation"] in reference_actions(
+                    origin, state["nodes"], before=row["recorded_at"]), "The reference was already resolved")
             require(state.get("predecessor") and origin["predecessor"] == digest(state["predecessor"])
                     and row["revision"] == state["revision"] and row["scope"] == state["scope"],
                     "Reference belongs to a different revision")

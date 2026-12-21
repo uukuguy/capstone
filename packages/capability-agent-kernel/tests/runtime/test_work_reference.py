@@ -5,7 +5,7 @@ from itertools import product
 import pytest
 
 from capability_agent.runtime.work_graph import InvalidPlan
-from capability_agent.runtime.work_reference import resolve, retain, verify_effects
+from capability_agent.runtime.work_reference import can_select, resolve, retain, verify_effects
 
 
 @pytest.mark.parametrize("operation,allowed,current,unique,matched",
@@ -47,3 +47,13 @@ def test_only_neutral_settled_turns_keep_the_current_reference():
         assert actual is (0 <= depth < 8 and settled and unchanged and passive)
     assert not retain(True, settled=True, unchanged=True, passive=True)
     assert not retain(0, settled=1, unchanged=True, passive=True)
+
+
+def test_repetition_can_also_discharge_a_requested_comparison():
+    for seen, repeated, equal, fresh in product((False, True), repeat=4):
+        available = can_select(seen=seen, repeated=repeated, equal=equal, fresh=fresh)
+        if fresh:
+            assert available == (not repeated)
+        else:
+            assert available == (not seen and (not repeated or not equal))
+    assert not can_select(seen=False, repeated=True, equal=1, fresh=False)

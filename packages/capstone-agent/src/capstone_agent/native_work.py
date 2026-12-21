@@ -24,7 +24,7 @@ from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import (SERIES, NativeMaterials, bind_reference, material_limits, passive_revision,
-                               prior_calculations, program_inputs, relink_calculation, result_ref,
+                               prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
                                revalidate_calculation, series_receipt,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, measurement_reply,
@@ -768,8 +768,9 @@ class NativeWork:
             selected: dict[str, Any] = dict(item["options"], input=self.materials.variables[item["source"]["id"]])
             if requested.get("fresh"):
                 selected["fresh"] = True
-            host, binding = bind_reference(self.materials, item, "refresh" if requested.get("fresh") else "recall",
-                                           selected)
+            operation = "refresh" if requested.get("fresh") else "recall"
+            require(operation in reference_actions(item["proof"], state["nodes"]), "Use the verified comparison")
+            host, binding = bind_reference(self.materials, item, operation, selected)
             return selected, "result", host, binding
         opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
                   and row["status"] == "ok" and row["revision"] == state["revision"]
@@ -856,8 +857,9 @@ class NativeWork:
             products = (self.products if previous and selected and selected[3] == self.products
                         and not self.supplements and not selected[2] else [])
             self.referenced = self.materials.referenced(products)
+            observations = self.work.journal.load()["nodes"] if products else None
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
-                                    inputs=self.materials.available(products), managed=True)
+                                    inputs=self.materials.available(products, observations), managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])

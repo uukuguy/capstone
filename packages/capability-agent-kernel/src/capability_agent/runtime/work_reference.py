@@ -1,9 +1,10 @@
 """Select one verified reference effect trace. The application supplies authenticated facts."""
 
-from .reference_policy import EFFECTS, RETAIN, ROUTES
+from .reference_policy import EFFECTS, RETAIN, ROUTES, SELECT
 from .work_graph import require
 
-POLICY = "work-reference/1"
+LEGACY = "work-reference/1"
+POLICY = "work-reference/2"
 
 
 def resolve(operation, *, allowed, current, unique, matched):
@@ -17,6 +18,12 @@ def retain(depth, *, settled, unchanged, passive):
     facts = settled, unchanged, passive
     return (type(depth) is int and all(type(v) is bool for v in facts)
             and (depth, *facts) in RETAIN)
+
+
+def can_select(*, seen, repeated, equal, fresh):
+    """A matching refresh also supplies the saved value for comparison."""
+    facts = seen, repeated, equal, fresh
+    return all(type(v) is bool for v in facts) and facts in SELECT
 
 
 def verify_effects(route, actual):

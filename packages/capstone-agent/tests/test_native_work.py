@@ -4056,6 +4056,12 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
             assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
+        if lookup == "refresh":
+            assert not work_view(sent[-1])["inputs"].get("results")
+            assert "agent_series_analyze" not in [item["function"]["name"] for item in sent[-1]["tools"]]
+            view, = [r["outline"]["calculation"] for r in work_view(sent[-1])["index"].values()
+                     if "calculation" in r.get("outline", {})]
+            assert view["comparison"] == "equal" and "repetition" not in view
         calc, = [r for r in state["nodes"].values() if r.get("tool") == "agent_series_analyze"]
         if tamper:
             assert calc["status"] == "error" and "1.25 Hz" not in answers[0]

@@ -152,13 +152,21 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     if(!tool.parameters?.properties)return tool;
     if(tool.name===seriesName){
       const base={...tool.parameters.properties};
-      if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results};
+      if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results.map(v=>v.result_ref)};
       else delete base.result_ref;
-      if(!state?.opened?.size)return {...tool,
-        description:'Use a verified time-series analysis from inputs.results. Set fresh to repeat it from the source. '+
-          'Includes FFT, Welch, narrow-band, Prony, matrix pencil and offline alert replay.',
-        parameters:{...tool.parameters,properties:{result_ref:base.result_ref,fresh:base.fresh},
-          ...(state.referenced===1?{}:{required:['result_ref']})}};
+      if(!state?.opened?.size){
+        const recall=state.results.some(r=>r.actions.includes('recall'));
+        const refresh=state.results.some(r=>r.actions.includes('refresh'));
+        const properties={result_ref:base.result_ref};
+        const required=state.referenced===1?[]:['result_ref'];
+        if(refresh)properties.fresh=recall?base.fresh:{type:'boolean',enum:[true]};
+        if(!recall)required.push('fresh');
+        return {...tool,
+          description:'Use a verified time-series analysis from inputs.results. '+
+            (refresh?'Set fresh to repeat it from the source. ':'')+
+            'Includes FFT, Welch, narrow-band, Prony, matrix pencil and offline alert replay.',
+          parameters:{...tool.parameters,properties,required}};
+      }
       tool={...tool,parameters:{...tool.parameters,properties:base}};
     }
     if(tool.name===seriesName&&!state?.measurements){
@@ -598,6 +606,12 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     // Boundary declarations appear once in decision_need. Adapter-only
     // aliases must not become model-suggested paths.
     for(const row of Object.values(packet.index)){
+      if(row.outline?.calculation){
+        const {result_digest,repetition,revalidation,reference,...visible}=row.outline.calculation;
+        if(repetition)visible.comparison=repetition.result_digest===result_digest?'equal':'different';
+        if(revalidation)visible.reused=true;
+        row.outline={...row.outline,calculation:visible};
+      }
       if(row.outline?.view_prefixes||row.outline?.source_limits){
         const {view_prefixes,source_limits,...visible}=row.outline;
         row.outline=visible;

@@ -211,9 +211,10 @@ def reference_sample(path, jar):
     item = dict(source=source, options=options, proof=saved,
                 stamp=stamp(["calculation-recheck/1", saved, source, options]), body='{"synthetic":true}')
     variable = "CAPSTONE_INPUT_1"
-    scope = dict(reference_policy="work-reference/1", recheck_0=item["stamp"],
+    scope = dict(reference_policy="work-reference/2", recheck_0=item["stamp"],
                  bind_recheck_0=stamp([item["stamp"], variable]), series_reference="{}")
-    access = Access("session", "run", "owner", "access", "source", {name: Grant("v1", None, lambda args: True)})
+    access = Access("session", "run", "owner", "access", "source", {name: Grant("v1", None, lambda args: True)},
+                    direct=frozenset({name}))
     from types import SimpleNamespace
     inputs = SimpleNamespace(variables={source["id"]: variable}, admits=lambda obj: obj == source)
     for mode in ("reuse", "change", "refresh"):
@@ -253,6 +254,40 @@ def reference_sample(path, jar):
             else:
                 raise AssertionError("An invalid reference effect was accepted")
     print("WorkTrace checked lookup, changed scope and refresh. Rejected twelve reference substitutions.")
+
+    # Keep both outcomes of the real failure. The second lookup is useful only
+    # if the newly computed digest differs. The live adapter would stop the
+    # redundant call, so submit the two selections directly to the Kernel.
+    for equal in (False, True):
+        store = path.with_name(f"comparison-{equal}.sqlite3")
+        work = Work(WorkJournal(store, "ws", "work"), lambda: access)
+        work.instruct("input", "Compare", expected=0, scope=scope, predecessor=parent)
+        for index, operation in enumerate(("refresh", "recall")):
+            request = work.claim(managed=True)
+            token = f"private-ticket-{index}"
+            work.bind_dispatch(request["request"], token)
+            assert work.permit_dispatch(request["request"], token, request["digest"])
+            args = dict(input=variable, last_seconds=60)
+            if not index:
+                args["fresh"] = True
+            host, _ = bind_reference(inputs, item, operation, args)
+            host["reference"]["effects"] = ["lookup"] if index else ["bind", "run"]
+            call = dict(tool=name, request=f"private-request-{index}", id=f"r{index}", fingerprint=stamp(args))
+            work.decide(request["request"], {}, external=[call])
+            body = dict(synthetic=bool(index or equal))
+            calculation = dict(options=args, variable=variable, result_digest=stamp(body), role="result",
+                               **{k: v for k, v in host.items() if k != "source"})
+            assert work.observe(call["request"], status="ok", ref=f"private-ref-{index}", summary=encode(body).decode(),
+                                outline=dict(program_inputs=[source], calculation=calculation))
+        work.deliver(dict(text="Compared.", outcome="complete", refs=["r0", "r1"], limits=[]))
+        events = open_rows(store)
+        try:
+            validate(project(events), jar)
+        except TraceError as exc:
+            assert equal and (exc.rule, exc.position) == ("Reference", len(events) - 1), str(exc)
+        else:
+            assert not equal, "A matching refresh must close the comparison"
+    print("WorkTrace kept the unequal comparison and rejected the redundant lookup.")
 
 
 def parallel_sample(path, jar):

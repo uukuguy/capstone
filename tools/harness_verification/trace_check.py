@@ -193,7 +193,7 @@ def acceptance(state, result, alias):
 def reference_projection(state, alias):
     """Reconstruct selector and provenance from sealed fields, without the online resolver."""
     scope = state["scope"]
-    if scope.get("reference_policy") not in (None, "work-reference/1"):
+    if scope.get("reference_policy") not in (None, "work-reference/1", "work-reference/2"):
         raise ValueError("Unrecognized reference policy")
     facts = set()
     uses = "reference_policy" in scope and "parameter_edit" in scope
@@ -228,7 +228,8 @@ def reference_projection(state, alias):
         selector = "result_" + stamp([prior.get("original", prior["predecessor"]), prior["node"],
             prior["method"], source, previous, prior["result_digest"]])[:32]
         expected = stamp(row["arguments"]) if row["kind"] == "read" else row["fingerprint"]
-        facts.add(record(node=alias(key), op=tag(ref["operation"]), route=tag(ref["route"]),
+        facts.add(record(node=alias(key), start=row["recorded_at"], at=row["observed_at"],
+                         op=tag(ref["operation"]), route=tag(ref["route"]),
                          effects=tuple(tag(s) for s in ref["effects"]),
                          scoped="reference_policy" in scope and scope == row["scope"] and bool(state.get("predecessor")),
                          host=row["kind"] == "read" and row.get("host_required", False) and not row["depends"],
@@ -242,7 +243,8 @@ def reference_projection(state, alias):
                          body=alias.fingerprint(json.loads(receipt["summary"], object_pairs_hook=distinct)),
                          renewed=options.get("fresh", False), reused="revalidation" in proof,
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
-    return dict(resolutions=facts, referenceEdit=uses, redundantOpen=extra, measured=measured)
+    return dict(resolutions=facts, referenceEdit=uses, redundantOpen=extra, measured=measured,
+                referencePriority=scope.get("reference_policy") == "work-reference/2")
 
 
 def material_projection(state, result, alias, current):
@@ -408,7 +410,7 @@ def tla(value):
     raise ValueError("Invalid trace projection")
 
 
-def project(events, *, current_materials=False):
+def project(events, *, current_materials=False, current_references=False):
     state = {}
     alias = Aliases()
     rows = []
@@ -427,6 +429,8 @@ def project(events, *, current_materials=False):
                     state[key] = value
             state["seq"] = event["seq"]
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials)
+            if current_references and state["scope"].get("reference_policy") == "work-reference/1":
+                row["referencePriority"] = True
             total += len(tla(row))
             if total > MAX_BYTES:
                 raise TraceError(pos, "ProjectionBudget")
@@ -478,6 +482,8 @@ def main():
     parser.add_argument("--prefix", action="store_true", help="Allow a still-active work stream.")
     parser.add_argument("--current-materials", action="store_true",
                         help="Also check a previous version's captions against the current release contract.")
+    parser.add_argument("--current-references", action="store_true",
+                        help="Check archived reference operations for redundant selections.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
     args = parser.parse_args()
     try:
@@ -488,7 +494,7 @@ def main():
             if len(body) > MAX_BYTES:
                 raise TraceError(0, "InputBudget")
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
-        rows = project(events, current_materials=args.current_materials)
+        rows = project(events, current_materials=args.current_materials, current_references=args.current_references)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None

@@ -69,6 +69,26 @@ theorem lookupOnly (i : Request) (ordinary : i ≠ .refresh) :
 theorem refreshReadsSource (e : Bool) :
     effects (resolve .refresh true true true e) = [.bind, .run] := by rfl
 
+-- A verified repetition also supplies the earlier result if both digests
+-- agree. A disagreement must leave the earlier measurement available.
+def canSelect (seen repeated equal fresh : Bool) : Bool :=
+  if fresh then !repeated else !(seen || (repeated && equal))
+
+theorem comparisonSettled (seen fresh : Bool) :
+    canSelect seen true true fresh = false := by cases fresh <;> simp [canSelect]
+
+theorem canCompareDifferent :
+    canSelect false true false false = true := by rfl
+
+theorem oneRefresh (seen equal : Bool) :
+    canSelect seen true equal true = false := by rfl
+
+theorem lookupPreservesRefresh (equal : Bool) :
+    canSelect true false equal true = true := by rfl
+
+theorem oneLookup (repeated equal : Bool) :
+    canSelect true repeated equal false = false := by rfl
+
 -- Between selections, only passive, unchanged and settled revisions
 -- can carry a reference. Their count is bounded even for a long session.
 def retain (depth : Nat) (settled unchanged passive : Bool) : Bool :=
@@ -106,6 +126,11 @@ end Reference
 #print axioms Reference.noRediscovery
 #print axioms Reference.lookupOnly
 #print axioms Reference.refreshReadsSource
+#print axioms Reference.comparisonSettled
+#print axioms Reference.canCompareDifferent
+#print axioms Reference.oneRefresh
+#print axioms Reference.lookupPreservesRefresh
+#print axioms Reference.oneLookup
 #print axioms Reference.retainIff
 #print axioms Reference.boundedChain
 
@@ -125,3 +150,8 @@ def main : IO Unit := do
       for u in [false, true] do
         for p in [false, true] do
           IO.println s!"{d} {s} {u} {p} {retain d s u p}"
+  for s in [false, true] do
+    for r in [false, true] do
+      for e in [false, true] do
+        for f in [false, true] do
+          IO.println s!"{s} {r} {e} {f} {canSelect s r e f}"

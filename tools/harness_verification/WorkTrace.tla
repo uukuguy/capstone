@@ -176,6 +176,11 @@ Reference(e) ==
         /\ (r.op = "recall" => r.matched)
         /\ r.renewed = (r.op = "refresh") /\ r.amended = ~r.matched
         /\ r.reused = (r.matched /\ ~r.renewed) /\ r.repeated = (r.matched /\ r.renewed)
+        /\ (e.referencePriority /\ ~r.host =>
+             \A q \in e.resolutions :
+               (q.origin = r.origin /\ q.at < r.start) =>
+                 IF r.renewed THEN ~q.repeated
+                 ELSE ~q.reused /\ ~(q.repeated /\ q.old = q.receipt))
         /\ IF r.reused
            THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
            ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
