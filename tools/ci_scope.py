@@ -708,10 +708,12 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
 WORK_HARNESS_SOURCES = {
     'packages/capstone-agent/src/capstone_agent/native_work.py',
     'packages/capstone-agent/src/capstone_agent/native_materials.py',
+    'packages/capstone-agent/src/capstone_agent/native_series.py',
     'packages/capstone-agent/src/capstone_agent/reader_update.py',
     'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
 }
 WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
+    'tools/tests/test_native_series.py',
     *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{name}.py'
       for name in ('graph', 'runtime', 'journal')),
     *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
@@ -739,6 +741,9 @@ def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
     reader = '     packages/capstone-agent/src/capstone_agent/reader_update.py \\\n'
     owner = reader.replace('reader_update.py', 'native_work.py')
     material = reader.replace('reader_update.py', 'native_materials.py')
+    series = reader.replace('reader_update.py', 'native_series.py')
+    if old.count(material) == 1 and series not in old and new == old.replace(material, material + series):
+        return True
     if old.count(owner) == 1 and material not in old and new == old.replace(owner, owner + material):
         return True
     if old.count(owner) == 1 and reader not in old and new == old.replace(owner, owner + reader):
@@ -1345,6 +1350,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'product'
     if (target == 'dev' and WORK_HARNESS_SOURCES.intersection(paths)
             and 'packages/capstone-agent/tests/test_native_work.py' in paths
+            and (not any(p.endswith('/native_series.py') for p in paths) or 'tools/tests/test_native_series.py' in paths)
             and ('packages/capstone-agent/src/capstone_agent/resources/model-request-pool.mjs' not in paths
                  or 'packages/capstone-agent/tests/fixtures/model-request-pool.test.mjs' in paths)
             and (not any(p.endswith(('/delegated_runtime.py', '/reader_update.py')) for p in paths)

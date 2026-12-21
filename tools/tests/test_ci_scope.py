@@ -1130,6 +1130,10 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new)
     material = owner + owner.replace("native_work", "native_materials")
     assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material)
+    series = material + owner.replace("native_work", "native_series")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", material, series)
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", material, series + "COPY . .")
+    assert gate([p for p in paths if not p.endswith("test_native_series.py")]) != "work-harness"
     assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material + "COPY . .")
     assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new + "COPY . .")
     assert gate([*paths, "compose.yaml"]) != "work-harness"

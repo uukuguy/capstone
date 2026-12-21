@@ -3413,12 +3413,11 @@ def test_reject_substituted_material_receipts(tmp_path, change):
     assert not any("receipt" in row for row in port.work.journal.load()["nodes"].values())
 
 
-def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path):
+def sdk_material(tmp_path, data):
     from hashlib import sha256
     from capability_agent.runtime.work_graph import digest
 
     cfg = config()
-    data = "时刻,数值\n".encode("gbk") + b"0,1\n" * 2000
     resource = dict(INPUT_RECORD, file_name="测'量.csv", size_bytes=len(data), sha256=sha256(data).hexdigest())
     rpc = tmp_path / "rpc"
     for folder in ("requests", "responses"):
@@ -3433,6 +3432,11 @@ def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path)
                resourceInputRoot=str(inputs))
     cfg["applicationPolicy"]["allowed_tools"] += ["agent_resource_open", "agent_runtime_tools", "agent_tool_load"]
     first = select("agent_resource_open", {"resource_id": "source-1"}, "openfile")
+    return cfg, first, resource, path
+
+
+def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path):
+    cfg, first, resource, path = sdk_material(tmp_path, "时刻,数值\n".encode("gbk") + b"0,1\n" * 2000)
     second = select("bash", {"command": 'wc -l < "$CAPSTONE_INPUT_1"'}, "process")
     requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
     assert all(str(path) not in json.dumps(item, ensure_ascii=False) for item in requests)
@@ -3449,6 +3453,42 @@ def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path)
     assert "2001" in command["receipt"]["summary"]
     assert command["receipt"]["outline"]["program_inputs"][0]["sha256"] == resource["sha256"]
     assert state["result"]["outcome"] == "complete"
+
+
+def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, monkeypatch):
+    from math import sin, pi
+    import sys
+    from capstone_agent.native_materials import material_limits
+
+    numeric_bin = Path(__file__).resolve().parents[2] / "pandapower-application/.venv/bin"
+    assert (numeric_bin / "python3").exists(), "Run make setup first"
+    launch = native_pi_launch
+
+    def local_python(**kwargs):
+        argv, env = launch(**kwargs)
+        env["PATH"] = str(numeric_bin) + ":" + env["PATH"]
+        return argv, env
+
+    monkeypatch.setattr(sys.modules[__name__], "native_pi_launch", local_python)
+    name = "agent_series_analyze"
+    data = ("秒,振幅\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, first, resource, path = sdk_material(tmp_path, data)
+    second = select(name, {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
+    assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
+    assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
+    assert name in {t["function"]["name"] for t in requests[1]["tools"]}
+    nodes = state["nodes"]
+    record = next(r for r in nodes.values() if r.get("tool") == name)
+    result = json.loads(record["receipt"]["summary"])
+    assert result["signals"][0]["fft_hz"] == pytest.approx(1.25)
+    assert result["samples"] == 3200 and result["sha256"] == resource["sha256"]
+    assert "1.25" in json.dumps(work_view(requests[-1]))
+    assert not material_limits(nodes, [])
+    assert state["result"]["outcome"] == "complete"
+    record["receipt"]["summary"] = json.dumps(dict(result, samples=120))
+    with pytest.raises(ValueError):
+        material_limits(nodes, [])
 
 
 def test_failed_discovery_cannot_be_dispatched_again_in_the_same_revision(tmp_path):

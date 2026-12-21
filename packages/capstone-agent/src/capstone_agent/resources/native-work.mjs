@@ -1,6 +1,7 @@
 /** Private Pi/host protocol. Tool permissions, source admission and final delivery
  * stay at their existing boundaries. No model can call the transport directly. */
 import {createHash} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
 export const workToolName='agent_work';
@@ -55,11 +56,57 @@ export function bindWorkInputs(config,tool){
   }};
 }
 
+// A restricted numerical read. It inherits the same isolated process, file
+// bindings, deadline and cancellation as the native program tool. Neither
+// executable, script path nor user-supplied text becomes shell syntax.
+export const seriesName='agent_series_analyze';
+export function seriesTool(config,bash){
+  const run=bindWorkInputs(config,bash);
+  const path=fileURLToPath(new URL('../native_series.py',import.meta.url));
+  const position={type:'integer',minimum:1,maximum:64};
+  return {
+    name:seriesName,label:'Sampled series',
+    description:'Analyze an opened time-series table. Compute FFT and Welch peaks, band energy, narrow-band RMS, Prony and matrix pencil estimates, and an illustrative causal alert replay for the first signal. Default: timestamp first, up to 8 varying signals, full record. No live notification.',
+    parameters:{type:'object',additionalProperties:false,properties:{
+      input:{type:'string',pattern:'^CAPSTONE_INPUT_[1-9][0-9]*$',description:'Required only for multiple opened files.'},
+      time_column:{...position,description:'One-based timestamp or seconds column.'},
+      columns:{type:'array',items:position,uniqueItems:true,minItems:1,maxItems:8,description:'One-based signal column indices, primary first.'},
+      band_hz:{type:'array',items:{type:'number',minimum:0},minItems:2,maxItems:2,description:'[lower, upper] in Hz, within Nyquist.'},
+      sample_rate_hz:{type:'number',exclusiveMinimum:0,description:'Known rate for an index. Checked against timestamps.'},
+      last_seconds:{type:'number',exclusiveMinimum:0,description:'Restrict the analysis to a trailing interval.'},
+    }},
+    async execute(id,args,signal){
+      const {input,...options}=args;
+      const candidates=(config.workInputs??[]).filter(r=>input===undefined||r.variable===input);
+      if(candidates.length!==1)throw Error('Select one opened input by its variable in file_access.');
+      const {variable,sha256}=candidates[0];
+      const request=JSON.stringify({variable,sha256,options});
+      if(Buffer.byteLength(request)>8192||/[\r\n]/.test(request))throw Error('Invalid series selection.');
+      const command="export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"+
+        "exec python3 -I -B '"+path.replaceAll("'","'\\''")+"' <<'CAPSTONE_REQUEST'\n"+request+"\nCAPSTONE_REQUEST";
+      let result;
+      try{
+        const raw=await run.execute(id,{command,timeout:45},signal);
+        if(raw.isError||raw.content?.length!==1)throw Error();
+        result=JSON.parse(raw.content[0].text);
+      }catch{
+        signal?.throwIfAborted();
+        throw Error('The isolated series calculation did not return a usable result.');
+      }
+      if(result?.error)throw Error(result.error);
+      if(result?.schema!=='sampled-series/1'||result.sha256!==sha256)throw Error('Invalid series receipt.');
+      return {content:[{type:'text',text:JSON.stringify(result)}],
+        details:{capability:seriesName,ok:true,variable,selection:args}};
+    },
+  };
+}
+
 // Change only the model-facing menu. The dispatcher, authority and exact
 // contracts remain at their original boundaries. No tool is auto-selected.
 export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={},state){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
+  if(!state?.opened?.size)active=active.filter(t=>t.name!==seriesName);
   if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
     active=active.filter(t=>t.name!=='agent_resource_open');
   // Rebuild from the registered schema for each claim. Never carry an
@@ -502,7 +549,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     const materials=packet.eligible_refs.map(key=>packet.index[key]?.outline?.material).filter(item=>item?.variable);
     bindInputs?.(materials);
     if(materials.length)packet.file_access={opened:materials,
-      variables:'Read-only files in bash. Python can use os.environ[variable]. A preview alone does not establish a calculation.'};
+      variables:'The full files are available by variable. Use os.environ[variable] in Python through bash. A preview alone does not establish a calculation.'};
     const task=acceptedRequest?[{type:'text',text:JSON.stringify({original_request:acceptedRequest,
       current_user_selection_and_updates:instruction})}]:[{type:'text',text:instruction}];
     // The publication describes alternatives, not granted actions or evidence.

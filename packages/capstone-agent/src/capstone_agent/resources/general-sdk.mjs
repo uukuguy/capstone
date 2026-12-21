@@ -22,7 +22,7 @@ import {createToolCompositionTool,compositionPolicy} from './tool-composition.mj
 import {applicationToolDispatcher,createToolBatchObserver} from './tool-call-scheduler.mjs';
 import {createLlmCallTools,llmCallToolNames,buildLlmCallPrompt} from './llm-call-tools.mjs';
 import {createModelRequestPool} from './model-request-pool.mjs';
-import {bindWorkInputs,followupGuidance,installWorkLoop,projectWorkTools,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
+import {bindWorkInputs,followupGuidance,installWorkLoop,projectWorkTools,seriesName,seriesTool,workPolicy,workReader,workTool,workToolName,workTransport} from './native-work.mjs';
 import {configureCommittedDelivery} from './committed-delivery.mjs';
 import {alignmentFor,alignmentHintObserver,alignmentToolNames} from './alignment-checkpoint.mjs';
 import {taskTurnGuidance} from './task-turn-guidance.mjs';
@@ -601,6 +601,10 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     ?[createSkillRecordTool(config.taskSkills,config.contextDiagnosticSources)]:[];
   const customTools=[...nativeTools,...externalTools,...createMissionTools(config),...(config.debugTools?createMissionTools(config,{channel:config.debugTools}):[]),...createDiagnosisTools(config),...createResourceReferenceTools(config),...createManagedResourceTools(config),...createPresentationTools(config),...skillTools,...(alignmentFor(config)?.tools??[])].map(wrap);
   if(config.workRuntime&&!graphBinding){
+    const bash=nativeTools.find(tool=>tool.name==='bash');
+    if(bash&&config.resourceReferences?.length&&[seriesName,'agent_resource_open','bash']
+        .every(name=>applicationToolAdmission(config,name).accepted))
+      customTools.push(wrap(seriesTool(config,bash)));
     const reads=new Map(customTools.filter(t=>['agent_resource_open','agent_resource_read'].includes(t.name))
       .map(t=>[t.name,t]));
     for(const leaf of createDataGatewayTools(config)){
@@ -1859,7 +1863,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const gatewayNames=Object.keys(config.dataGateway?.catalog?.tools??{});
     const canLoad=['agent_runtime_tools','agent_tool_load'].every(name=>config.applicationPolicy.allowed_tools.includes(name));
     const residentWork=compactWork&&canLoad?[
-      workToolName,'agent_resource_open','agent_resource_read','bash','write',
+      workToolName,'agent_resource_open',seriesName,'agent_resource_read','bash','write',
       ...(config.alignment?['agent_align_checkpoint']:[]),
       ...domainNames,...gatewayNames,
       ...([config.domainTools,config.dataGateway].some(c=>c?.catalog?.entry_tools?.length)?discoveryToolNames:[]),
@@ -1869,7 +1873,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     config.thinToolView=createThinToolView(config.applicationPolicy.allowed_tools,
       residentWork??[...discoveryToolNames,...domainNames,...gatewayNames,
         ...(config.workRuntime?[workToolName,...(config.resourceReferences?.length
-          ?['agent_resource_open','agent_resource_read','bash','write']:[])]:['bash','write','agent_tools_execute']),
+          ?['agent_resource_open',seriesName,'agent_resource_read','bash','write']:[])]:['bash','write','agent_tools_execute']),
         'agent_presentation_guide','agent_capacity_guide','agent_gateway_guide',
         ...(config.workRuntime&&config.dataGateway&&!config.selectedGatewayObservations?.length?[]:['agent_observation_read']),
         'agent_gateway_follow','agent_skill_step',...(config.alignment?alignmentToolNames:[])],
@@ -2010,7 +2014,6 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')
         ?'Other tools and guide sections are available through agent_runtime_tools. Load needed tools by name with agent_tool_load.'
         :savedProductGuidance,
-      config.presentationGuide?'For a new PPTX, call agent_presentation_guide before authoring.':'',
       workAnswerGuidance,
     ].filter(Boolean).join(' '):thin?
       'You are Capstone. Answer the current request directly when the supplied information is sufficient. '+

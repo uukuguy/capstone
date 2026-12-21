@@ -22,13 +22,14 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import NativeMaterials, material_limits, program_inputs
+from .native_materials import SERIES, NativeMaterials, material_limits, program_inputs, series_receipt
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/1"
 _SELECTIONS = {
     "agent_tool_search": {},
     "agent_resource_open": {"retry_error": True},
+    SERIES: {"retry_error": True},
     "agent_runtime_tools": {"until": "agent_tool_load"},
     "agent_tool_load": {"until": "agent_tool_load"},
 }
@@ -911,7 +912,7 @@ class NativeWork:
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()
-            together = {"agent_tool_search", "agent_tool_load", INSPECT, "agent_gateway_guide", "agent_runtime_tools",
+            together = {"agent_tool_search", "agent_tool_load", INSPECT, SERIES, "agent_gateway_guide", "agent_runtime_tools",
                         "agent_capacity_guide", "agent_presentation_guide"}
             if access:
                 together.update(self.gateway_names.intersection(access.grants))
@@ -1136,6 +1137,8 @@ class NativeWork:
         else:
             if name in self.resources and not failed:
                 preview, outline = self.materials.receipt(name, call, result)
+            if name == SERIES and not failed:
+                preview, outline = series_receipt(self.work.journal.load()["nodes"], call, result)
             if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
                 selection = outline
                 preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
@@ -1282,6 +1285,9 @@ def configure_work(root, request, config, gateway, cancelled, *, storage=None, r
         tools.append("agent_runtime_tools")
     if {"read", "bash"}.intersection(tools) and "agent_observation_read" not in tools:
         tools.append("agent_observation_read")
+    if ({"bash", "agent_resource_open"} <= set(tools) and config.get("resourceReferences")
+            and config.get("resourceReferencePath") and SERIES not in tools):
+        tools.append(SERIES)
     config["applicationPolicy"] = {**policy, "allowed_tools": tools}
     port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled,
                       storage=storage, read_plan=read_plan, requirements=requirements)
