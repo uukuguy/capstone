@@ -112,5 +112,7 @@ def material_limits(nodes, basis):
         if observed:
             last = max(observed)[0]
             gaps.extend(key for seq, key in observed if seq == last and (
-                nodes[key].get("tool") in DISCOVERY or nodes[key]["status"] == "error"))
+                nodes[key].get("tool") in DISCOVERY or
+                nodes[key]["kind"] == "external" and nodes[key]["status"] == "error"
+                and nodes[key].get("tool") in {OPEN, RANGE, "bash", "read", "write", "edit"}))
     return gaps

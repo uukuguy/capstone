@@ -15,7 +15,7 @@ from .work_graph import (
     bound_transfer, classify, closure, continuation, digest, encode, identifier, refs, require, revise, text, view,
     withdraw_observations,
 )
-from .work_journal import WorkJournal
+from .work_journal import ACTIONS, WorkJournal
 from . import work_contract
 
 
@@ -887,7 +887,7 @@ class Work:
         # inputs but retains their requirements. Never replay work on correction.
         previous = predecessor or state.get("predecessor")
         work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
-        updates = dict(binding=access.binding(), instruction=instruction, scope=scope,
+        updates = dict(binding=access.binding(), instruction=instruction, scope=scope, action_contract=ACTIONS,
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}),
@@ -1103,7 +1103,7 @@ class Work:
         if evidence:
             claim["evidence"] = evidence
         self._commit(state, dict(claim=claim, recent=[], wake=None, diagnostic=None,
-                                 model_count=state["model_count"] + 1), "model_claim")
+                                 model_count=state["model_count"] + 1), "model_claim", capacity=capacity)
         return {"request": request, "view": packet, "digest": claim["digest"]}
 
     @staticmethod
@@ -1282,9 +1282,16 @@ class Work:
             require(all(_direct_key(call["tool"], call[field]) not in pending for field in
                         ("fingerprint", "original_fingerprint") if field in call),
                     "The same action has an unconfirmed outcome. Check its original request before repeating it.")
+            frozen = call.get("frozen_selection") is True
+            if frozen:
+                require(not any(row.get("frozen_selection") and row["revision"] == state["revision"]
+                                and row["tool"] == call["tool"] and row["fingerprint"] == call["fingerprint"]
+                                for row in nodes.values()),
+                        "That catalog selection was already made. Use its result or change the selection.")
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
+                              **({"frozen_selection": True} if frozen else {}),
                               author="host", text=call["tool"], targets=targets, recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
@@ -1338,7 +1345,7 @@ class Work:
                      author="model", **note)
         return updates.get("selection")
 
-    def finish_limit(self, message, *, expected, capacity):
+    def finish_limit(self, message, *, expected, capacity, additional_limits=()):
         """Close only a verified stalled or exhausted view, without a synthetic model response."""
         state, _ = self._prepare()
         require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
@@ -1346,7 +1353,8 @@ class Work:
         route = _route(state, capacity)
         require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
                 and not _waiting(state), "Work can still progress")
-        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=delivery_limits(state["nodes"])))
+        limits = list(dict.fromkeys([*delivery_limits(state["nodes"]), *additional_limits]))
+        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits))
         self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
 
@@ -1412,7 +1420,8 @@ class Work:
                               **({"fresh": True} if action.fresh else {})))
         self._commit(state, dict(nodes=nodes, read_count=state["read_count"] + len(calls), recent=recent,
                                  unresolved=unresolved),
-                     "dispatch", requests=[c["request"] for c in calls], **({"during": during} if during else {}))
+                     "dispatch", capacity=capacity, requests=[c["request"] for c in calls],
+                     **({"during": during} if during else {}))
         return calls
 
     def confirm_retired(self, request, tool, fingerprint):

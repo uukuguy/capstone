@@ -3600,3 +3600,52 @@ def test_aligned_context_links_only_the_selected_revision_of_the_current_work():
         assert native_context_for(claim, binding)["session_work"]["previous"] is None
     claim.submission = {}
     assert "session_work" not in native_context_for(claim, binding)
+
+
+def test_no_match_is_observed_once_and_recovery_retains_the_open_material(tmp_path):
+    from capstone_agent.native_work import delivery_receipt
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    args = {"query": "no such selection"}
+    work_step(port, 1, "agent_tool_search", args)
+    for step in range(2, 5):
+        work_step(port, step)
+        call = dict(tool="agent_tool_search", id=f"retry-{step}", fingerprint=digest(args))
+        rejected = port.exchange(dict(type="work_request", seq=3*step+3, operation="choose",
+                                      payload=dict(request=port.claim, proposal={}, calls=[call])))
+        assert rejected["result"]["accepted"] is False and not port.calls
+    route = port.exchange(dict(type="work_request", seq=16, operation="next", payload={}))["result"]
+    assert route["action"] == "limited" and route["reason"] == "no_progress"
+    answer = port.finish_limit(route)
+    saved = port.work.journal.load(replay=True)
+    assert len(saved["nodes"]) == 2
+    assert saved["result"]["limits"] == ["t1_0"]
+    assert delivery_receipt(tmp_path, REQUEST, answer)["outcome"] == "limited"
+
+
+def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path):
+    cfg = config()
+    cfg.update(thinInitialContext=True, contextFiles=[
+        {"path": "answer-format", "content": "legacy-envelope-example"},
+        {"path": "verified-programming-environment", "content": "installed-runtime-description"},
+    ])
+    gateway = gateway_config(cfg, None)
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["dataGateway"]["catalog"]["entry_tools"] = []
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    requests, _, state = run_sdk(tmp_path, cfg, [
+        select("agent_runtime_tools", {"guide": True}, "catalog"),
+        select("agent_runtime_tools", {"section": "environment"}, "environment"),
+        select("agent_tool_load", {"names": ["agent_tool_search"]}, "load"),
+        select("agent_tool_search", {"query": "missing"}, "search"), DONE,
+    ], gateway)
+    def menu(index):
+        return {row["function"]["name"] for row in requests[index]["tools"]}
+    assert "agent_tool_search" not in menu(0)
+    assert "agent_tool_search" in menu(3)
+    assert "legacy-envelope-example" not in json.dumps(requests)
+    assert "installed-runtime-description" not in json.dumps(requests[:2])
+    assert "installed-runtime-description" in json.dumps(requests[2])
+    assert state["result"]["outcome"] == "limited"

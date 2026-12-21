@@ -2908,3 +2908,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 00:39 [937d60696] Preserve gateway identity and withhold unavailable tools so disconnected sessions still accept ordinary instructions.
 - 2026-12-22 00:51 [21d391b5f] Check fifteen injected faults against both specifications and real interfaces. Cover two-read permutations and recovery.
 - 2026-12-22 01:07 [505f2a234] Bind current file versions to decisions and commands so a preview alone cannot certify processing.
+- 2026-12-22 01:16 [efd241e98] Link ordinary turns to verified predecessor receipts without inheriting evidence or replaying unknown actions.

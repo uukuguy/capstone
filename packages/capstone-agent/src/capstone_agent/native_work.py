@@ -674,7 +674,10 @@ class NativeWork:
         message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
                    "本次任务已达到模型调用上限，尚未完成全部要求。")
         message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
-        return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity)
+        nodes = self.work.journal.load()["nodes"]
+        limits = material_limits(nodes, delivery_limits(nodes))
+        return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity,
+                                      additional_limits=limits)
 
     def _links(self, values):
         """Resolve obvious references. A diagnosis cannot become a citation."""
@@ -939,15 +942,10 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
+            if call["tool"] == "agent_tool_search":
+                external[-1]["frozen_selection"] = True
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
-        searches = [c["fingerprint"] for c in external if c["tool"] == "agent_tool_search"]
-        if searches:
-            state = self.work.journal.load()
-            failed = {r["fingerprint"] for r in state["nodes"].values() if r.get("tool") == "agent_tool_search"
-                      and r["status"] == "error" and r["revision"] == state["revision"]}
-            require(len(set(searches)) == len(searches) and failed.isdisjoint(searches),
-                    "That catalog selection already failed in this revision. Use the available results or change the selection.")
         selection = self.work.decide(self.claim, proposal, external=external, records=records,
                                      fallback_questions=questions)
         if "reader" in payload:

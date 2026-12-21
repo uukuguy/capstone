@@ -11,7 +11,7 @@ from pathlib import Path
 import sqlite3
 from time import time_ns
 
-from .work_graph import digest, encode, require, text
+from .work_graph import classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
 INDEXES = {"nodes", "instructions", "settled"}
@@ -36,6 +36,112 @@ def changes(previous, current):
 
 
 CONTROL = "work-lifecycle/1"
+ACTIONS = "work-actions/1"
+
+
+def _verify_model(before, kind, patch, details):
+    """Verify a single-use model ticket without consulting the scheduler."""
+    claim = before.get("claim")
+    updated = patch.get("claim", claim)
+    owner = digest(before["binding"])
+    if kind == "model_claim":
+        capacity = details.get("capacity")
+        nodes = before["nodes"]
+        pending = {r["request"] for r in nodes.values() if r["status"] == "running"}
+        require(type(capacity) is int and capacity > 0 and updated["through"] == before["seq"]
+                and not {"dispatch", "permitted", "withdrawn"}.intersection(updated)
+                and updated.get("dispatch_owner", owner) == owner, "Invalid decision ticket")
+        require(before["model_count"] < before["max_models"]
+                and (before.get("repair") or {}).get("stage") != "held"
+                and (not pending or updated.get("ready_issues") and before["model_count"] + 1 < before["max_models"]),
+                "No decision budget or new actionable issue")
+        cache = {}
+        if len(pending) < capacity and before["read_count"] < before["max_reads"]:
+            require(not any(classify(nodes, key, cache) == "ready" for key in nodes),
+                    "A ready read must run before the model")
+        return
+    if kind not in {"model_queue", "model_permit", "model_superseded", "decision", "inspect", "rejected"}:
+        return
+    require(claim["revision"] == before["revision"] and not claim.get("withdrawn"), "Stale model ticket")
+    if kind in {"decision", "inspect", "rejected"}:
+        require("dispatch_owner" not in claim or claim.get("permitted") is True, "Model response before send")
+        return
+    require((not claim.get("permitted") or kind == "model_superseded" and details.get("sent") is False)
+            and claim.get("dispatch_owner") == owner, "Ticket owner or usage changed")
+    dispatch = text(details.get("dispatch"), 128)
+    if kind == "model_queue":
+        require("dispatch" not in claim and updated == dict(claim, dispatch=dispatch), "Invalid queue reservation")
+        return
+    require(dispatch == claim.get("dispatch"), "Wrong dispatch owner")
+    if kind == "model_permit":
+        require(updated == dict(claim, permitted=True)
+                and all(details.get(k) == claim[k] for k in ("revision", "through", "digest"))
+                and all(key in before["nodes"] and digest(before["nodes"][key]) == fingerprint
+                        for key, fingerprint in claim["inputs"].items()), "Model permit changed since selection")
+    else:
+        require(updated == dict(claim, withdrawn=True) or updated is None and details.get("sent") is False,
+                "Invalid dispatch withdrawal")
+
+
+def _verify_reads(before, patch, details):
+    capacity = details.get("capacity")
+    running = {r["request"] for r in before["nodes"].values() if r["status"] == "running"}
+    issued = details.get("requests")
+    require(type(capacity) is int and capacity > len(running) and isinstance(issued, list)
+            and len(issued) == len(set(issued)) <= capacity - len(running)
+            and running.isdisjoint(issued) and set(before["settled"]).isdisjoint(issued),
+            "Invalid dispatch capacity or request identity")
+    claim = before.get("claim")
+    require((not claim and "during" not in details) or (claim and claim.get("permitted") is True
+            and claim["dispatch_owner"] == digest(before["binding"]) and details.get("during") == claim["request"]),
+            "Concurrent dispatch has no owner")
+    starts = set()
+    unresolved = patch.get("unresolved", before["unresolved"])
+    for key, row in patch.get("nodes", {}).items():
+        if row["status"] != "running":
+            continue
+        previous = before["nodes"].get(key)
+        require(previous and row["kind"] == previous["kind"] == "read" and previous["tool"] == row["tool"]
+                and row["revision"] == before["revision"] and row["scope"] == previous["scope"]
+                and all(before["scope"].get(k) == v for k, v in row["scope"].items())
+                and row["contract"] == previous["contract"] and row["arguments"] == previous["arguments"]
+                and classify(before["nodes"], key) == "ready" and (not claim or key in claim.get("continuing", {})),
+                "Read was not ready in the authorized scope")
+        request = row["request"]
+        require(unresolved.get(row["fingerprint"]) == request, "Missing unresolved request")
+        if request not in running:
+            starts.add(request)
+    require(starts == set(issued) and before["read_count"] + len(starts)
+            == patch.get("read_count", before["read_count"]) <= before["max_reads"], "Dispatch count changed")
+
+
+def _verify_actions(before, kind, patch, details):
+    if kind == "instruction":
+        require(patch.get("action_contract", before.get("action_contract")) == ACTIONS, "Invalid action contract")
+        return
+    require(before.get("action_contract") == ACTIONS and "action_contract" not in patch,
+            "Action policy changed during work")
+    require(patch.get("model_count", before["model_count"]) == before["model_count"] + int(kind == "model_claim")
+            and (kind == "dispatch" or "read_count" not in patch), "Action counters changed")
+    _verify_model(before, kind, patch, details)
+    if kind == "dispatch":
+        _verify_reads(before, patch, details)
+    if kind != "decision":
+        return
+    frozen = {(r["tool"], r["fingerprint"]) for r in before["nodes"].values()
+              if r.get("frozen_selection") and r["revision"] == before["revision"]}
+    requests = {r["request"] for r in before["nodes"].values() if "request" in r}
+    for key, row in patch.get("nodes", {}).items():
+        if row["status"] != "running":
+            continue
+        require(row["kind"] == "external" and key not in before["nodes"] and row["scope"] == before["scope"]
+                and row["revision"] == before["revision"] and row["request"] not in requests
+                and row["request"] not in before["settled"], "Unowned action")
+        requests.add(row["request"])
+        signature = row["tool"], row["fingerprint"]
+        require(signature not in frozen, "Repeated frozen selection")
+        if row.get("frozen_selection"):
+            frozen.add(signature)
 
 
 def verify_transition(before, event):
@@ -85,11 +191,15 @@ def verify_transition(before, event):
     require(type(proposed_revision) is int and proposed_revision == revision, "Invalid work revision")
     require((new == "done" and isinstance(result, dict) and next_claim is None)
             or (new != "done" and result is None), "Invalid work result ownership")
+    if "action_contract" in before or "action_contract" in patch:
+        _verify_actions(before, kind, patch, details)
 
 
 def reduce_event(state, event):
     require(event["schema"] == SCHEMA and event["seq"] == state.get("seq", 0) + 1,
             "Invalid work stream sequence")
+    if "action_contract" in state or "action_contract" in event["patch"]:
+        require("control" in event, "Missing action controls")
     if "control" in event:  # Historical events predate lifecycle enforcement.
         verify_transition(state, event)
     for key, value in event["patch"].items():

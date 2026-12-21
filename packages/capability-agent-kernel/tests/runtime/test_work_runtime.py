@@ -2312,3 +2312,59 @@ def test_fresh_receipt_can_retire_an_old_lead_only_by_its_verified_origin(tmp_pa
     assert "prior value" not in str(review["view"])
     cold.decide(review["request"], {"recheck": ["other"]})
     assert cold.journal.load(replay=True)["nodes"]["other"]["targets"] == []
+
+
+def _check_invalid_actions(work, changes):
+    from copy import deepcopy
+    from capability_agent.runtime.work_journal import CONTROL, SCHEMA, reduce_event
+    before = work.journal.load()
+    for kind, patch, details in changes:
+        state = deepcopy(before)
+        event = dict(schema=SCHEMA, control=CONTROL, seq=before["seq"] + 1, kind=kind, patch=patch, details=details)
+        with pytest.raises(InvalidPlan):
+            reduce_event(state, event)
+        assert state == before
+        with pytest.raises(InvalidPlan):
+            work.journal.append(before, {**before, **patch}, kind, details)
+        assert work.journal.load(replay=True) == before
+
+
+def test_action_verification_rejects_early_wake_and_forged_starts(tmp_path):
+    work = start(tmp_path)
+    select(work, read("x"))
+    before = work.journal.load()
+    claim = dict(request="spurious", through=before["seq"], revision=1)
+    new = dict(before["nodes"]["x"], status="running", request="read-other", fingerprint="bound")
+    def dispatch(**fields):
+        return ("dispatch", dict(nodes={"x": dict(new, **fields)}, read_count=1, unresolved={"bound": "read-other"}),
+                dict(capacity=1, requests=["read-other"]))
+    _check_invalid_actions(work, [
+        ("model_claim", dict(claim=claim, model_count=2), dict(capacity=1)),
+        ("model_claim", dict(claim=claim, model_count=1), dict(capacity=1)),
+        dispatch(revision=2), dispatch(scope={"day": "D2"}), dispatch(contract="unpublished"),
+        dispatch(arguments={"q": "other"}), dispatch(tool="count"), dispatch(request="read-uncommitted"),
+        ("dispatch", dict(read_count=1), dict(capacity=1, requests=["not-issued"])),
+        ("dispatch", dict(action_contract="unknown"), dict(capacity=1, requests=[])),
+    ])
+    observe(work, work.dispatch()[0])
+    assert open_work(tmp_path).journal.load(replay=True)["read_count"] == 1
+
+
+def test_action_verification_rechecks_model_permit_and_view_on_replay(tmp_path):
+    work = start(tmp_path)
+    claim = work.claim(managed=True)
+    work.bind_dispatch(claim["request"], "dispatch")
+    before = work.journal.load()
+    held = before["claim"]
+    details = dict(request=claim["request"], dispatch="dispatch", revision=1, digest=claim["digest"], through=held["through"])
+    permit = dict(claim=dict(held, permitted=True))
+    _check_invalid_actions(work, [
+        ("model_permit", permit, dict(details, digest="substituted")),
+        ("model_permit", permit, dict(details, dispatch="other")),
+        ("model_permit", dict(claim=dict(held, permitted=True, dispatch_owner="new")), details),
+        ("decision", {"claim": None}, dict(request=claim["request"])),
+    ])
+    assert work.permit_dispatch(claim["request"], "dispatch", claim["digest"])
+    _check_invalid_actions(work, [("model_permit", permit, details)])
+    work.decide(claim["request"], {"answer": {"text": "Ready."}})
+    assert open_work(tmp_path).journal.load(replay=True)["status"] == "done"

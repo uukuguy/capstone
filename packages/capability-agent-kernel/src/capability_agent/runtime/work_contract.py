@@ -1,7 +1,22 @@
 """Application-confirmed commitments. Only journaled host instructions may change them."""
+from typing import Any, Literal, TypedDict
+
 from .work_graph import MAX_EDITS, MAX_NODES, digest, identifier, require, text
 
 SCHEMA = "capstone-work-contract/1"
+
+
+class ContractView(TypedDict):
+    schema: str
+    revision: int
+    through: int
+    instruction: str
+    source: str
+    requirements: dict[str, dict[str, Any]]
+    proposals: dict[str, dict[str, Any]]
+    uncovered: list[list[int]]
+    unlinked: list[list[int]]
+    semantic_coverage: Literal["unverified"]
 
 
 def amend(nodes, edits, *, identity, instruction, revision, through):
@@ -93,7 +108,7 @@ def _uncovered(spans, length):
     return gaps
 
 
-def project(state):
+def project(state) -> ContractView:
     """Report lexical coverage separately from the semantic judgment it cannot prove."""
     instruction = state["instruction"]
     source = digest(instruction)
@@ -110,6 +125,6 @@ def project(state):
         if rule["instruction"] == current and rule["source"] == source and not rule["withdrawn"]:
             spans.append((rule["start"], rule["end"]))
     linked = [(p["start"], p["end"]) for p in proposed.values() if p["status"] == "matched"]
-    return dict(schema=SCHEMA, revision=state["revision"], through=state["seq"], instruction=current, source=source,
+    return ContractView(schema=SCHEMA, revision=state["revision"], through=state["seq"], instruction=current, source=source,
                 requirements=items, uncovered=_uncovered(spans, len(instruction)), proposals=proposed,
                 unlinked=_uncovered(spans + linked, len(instruction)), semantic_coverage="unverified")
