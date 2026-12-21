@@ -274,6 +274,8 @@ class DelegatedRuntime:
         for identity in dependencies:
             if identity in self._general_results:
                 dependency = self._general_results[identity].to_document()
+                if dependency.pop('work_receipt', None) is not None:
+                    dependency['schema'] = 'capstone-pi-task-result/1'
                 dependency['sources'] = [source for source in dependency['sources']
                                          if source['kind'] not in {AUTHORITY_REFERENCE_SOURCE, GATEWAY_OPERATION_SOURCE}]
                 dependency_results.append(dependency)
@@ -689,13 +691,18 @@ class DelegatedRuntime:
                                       'reference': reference})
         if result.failure is not None and result.failure.get('code') == 'native_product_delivery_incomplete':
             raise GoalReceiptPersistenceError('required report delivery was not confirmed')
+        def delivered(text):
+            if recoverable and result.work_receipt is not None:
+                self.work_fulfillment = (text, result.fulfillment())
+            return result.status, text
+
         if core_reply and result.status == 'completed':
             from .answer_layout import reader_bundle, resolve_answer_layout
             from .answer_presentation import UNCONFIRMED
             layout = resolve_answer_layout(result.answer)
             if layout:
                 self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
-                return result.status, layout.formal_markdown
+                return delivered(layout.formal_markdown)
             bundle = reader_bundle(result.answer)
             if bundle is None:
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
@@ -711,8 +718,8 @@ class DelegatedRuntime:
                     self.task_state_report = (bundle.answer, report)
             if bundle.summary:
                 self.answer_core_bundle = (bundle.answer, bundle.summary)
-            return result.status, bundle.answer
-        return result.status, result.answer
+            return delivered(bundle.answer)
+        return delivered(result.answer)
 
     def summarize_answer(self, answer):
         submission = self._resources.get('submission') or {}
@@ -946,6 +953,7 @@ class DelegatedRuntime:
     def prompt(self, question, *, on_event, correlation_id=None, on_heartbeat=None):
         del question, correlation_id
         self.answer_core_bundle = None
+        self.work_fulfillment = None
         if self._resources.get('assemble_domain_report'):
             from .domain_node_report import assemble_domain_report
             node = str(self._resources.get('node_text') or '')

@@ -516,6 +516,12 @@ class PiTaskResult:
                   if field not in ('failure', 'work_receipt') or getattr(self, field) is not None}
         return {"schema": _result_schema(fields), **_json_document(fields, native_result=True)}
 
+    def fulfillment(self):
+        if self.work_receipt is None:
+            return None
+        return {"outcome": self.work_receipt["outcome"],
+                "gap_count": sum(self.work_receipt["gaps"].values())}
+
 
 @runtime_checkable
 class GeneralPiExecutor(Protocol):

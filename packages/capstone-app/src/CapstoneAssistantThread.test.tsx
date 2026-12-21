@@ -2070,6 +2070,19 @@ describe('CapstoneAssistantThread', () => {
     expect(viewport.scrollTop).toBe(0)
   })
 
+  it('keeps host limits on their own answer across delivery recovery and later turns', () => {
+    const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
+      fulfillment: {outcome: 'limited', gap_count: 3}}}
+    render(<CapstoneAssistantThread inlineExecution events={[
+      event('attempt_delivery_recovered', 1, {answer:'已保存分析。', work}, 'attempt_1'),
+      event('attempt_completed', 2, {answer:'下一轮。', work}, 'attempt_2'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    expect(screen.getAllByText('还有 3 项未解决。')).toHaveLength(1)
+    expect(screen.getAllByText('结果受限')).toHaveLength(1)
+    expect(within(screen.getByText('下一轮。').closest('.capstone-chat-message') as HTMLElement)
+      .queryByLabelText('本轮仍需处理')).toBeNull()
+  })
+
   it('shows reported gaps only under the answer that recorded them', () => {
     const report = {completed: ['草稿已保存'], open: ['补充签署件'], defects: [], blockers: ['正式提交缺少授权']}
     const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',

@@ -242,6 +242,11 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         assert restarted.recover(received[0]) == saved
         terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
         assert terminal.payload["alignment_checkpoint_id"] in first.answer
+        state = terminal.payload["work"]["task_state"]
+        assert state["fulfillment"]["outcome"] == "needs_input"
+        assert state["open_items"] == [{"kind": "work_incomplete", "reason": "needs_input"}]
+        assert state["acceptance"] == "undecided" and state["execution"]["phase"] == "completed"
+        assert "work_receipt" not in str(terminal.payload) and "work_fulfillment" not in terminal.payload
         selected = {"checkpoint_id": terminal.payload["alignment_checkpoint_id"], "decisions": [
             {"decision_id": "window", "title": "范围", "option_ids": ["day"], "option_labels": ["当日"]}]}
         work = store.snapshot(tid).works[0]
@@ -254,6 +259,7 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         assert second and second.answer == "按新选择继续。"
         from capstone_agent.native_task_context import public_document
         continuation = public_document(received[1].native_context)
+        assert "fulfillment" not in store.snapshot(tid).works[0]["task_state"]
         assert isinstance(continuation, dict) and continuation["alignment_response"] == selected
     finally:
         server.shutdown()

@@ -83,6 +83,8 @@ def recover_exited_native_deliveries(service, executor) -> int:
                             else AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
                         if summary:
                             payload['answer_core_summary'] = summary
+                        if result.work_receipt is not None and answer != UNCONFIRMED:
+                            payload['work_fulfillment'] = result.fulfillment()
                         outcome = 'recovered'
         except Exception as error:
             logging.getLogger(__name__).warning(

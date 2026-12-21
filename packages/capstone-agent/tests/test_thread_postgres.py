@@ -994,11 +994,29 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
             work_id=work['work_id'], revision=work['revision'], payload={'text': 'New user instruction'}))
         assert receipt.status == 'accepted'
     failure = {'code': 'runtime_failed', 'phase': 'execution'} if terminal == 'failed' else None
+    work_receipt = None
+    if workflow in {'conversation', 'changed_conversation'} and terminal == 'completed':
+        from capability_agent.runtime.work_graph import digest
+        work_receipt = dict(schema='work-receipt/1', owner=digest([DEFAULT_WORKSPACE, attempt_id, task_id]),
+                       revision=1, through=127, answer=digest('Source checked'), outcome='limited',
+                       limits=digest(['a', 'b', 'c']), gaps={'question': 3})
     result = PiTaskResult(task_id, attempt_id, identity, terminal,
-                          'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure)
+                          'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure,
+                          work_receipt=work_receipt)
     executor = SimpleNamespace(observe_terminal_task=lambda *_: result)
     assert recover_exited_native_deliveries(service, executor) == 1
     assert recover_exited_native_deliveries(service, executor) == 0
+    if work_receipt:
+        recovered, = [e for e in service.read_events(thread_id, 0).events
+                      if e.event_type == 'attempt_delivery_recovered']
+        assert 'work_fulfillment' not in recovered.payload and 'work_receipt' not in str(recovered.payload)
+        if workflow == 'conversation':
+            state = recovered.payload['work']['task_state']
+            assert state['fulfillment'] == {'outcome': 'limited', 'gap_count': 3}
+            assert state['open_items'] == [{'kind': 'work_incomplete', 'reason': 'limited'}]
+            assert state['execution']['phase'] == 'completed' and state['acceptance'] == 'undecided'
+        else:
+            assert 'work' not in recovered.payload
     if workflow == 'conversation':
         successor = service.claim_attempt('native-owner', 30)
         assert successor is not None

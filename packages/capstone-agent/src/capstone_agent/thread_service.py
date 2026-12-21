@@ -464,7 +464,7 @@ def _recover_workflow_delivery(snapshot, original, payload, artifacts, *, termin
     attempt = AttemptSnapshot(original['turn_id'], attempt_id, 'completed', None, snapshot.runtime_mode)
     return settle_task_state(updated, {'work_id': restored['work_id'], 'work': project_work(updated, restored)},
                              context, attempt, 'completed', original['submission_snapshot'],
-                             payload.get('task_state_report'))
+                             payload.get('task_state_report'), payload.get('work_fulfillment'))
 
 
 def _prepare_terminal_transition(
@@ -482,7 +482,8 @@ def _prepare_terminal_transition(
     if any(item.result_id in existing_result_ids for item in result_projections):
         raise ThreadProtocolError("result projection already exists")
     business_report = payload.get('task_state_report')
-    public_payload = {key: value for key, value in payload.items() if key != 'task_state_report'}
+    public_payload = {key: value for key, value in payload.items()
+                      if key not in {'task_state_report', 'work_fulfillment'}}
     event_payload, projection_parts = _terminal_result_delivery(public_payload, result_projections)
     from .thread_work import settle_task_state, work_event_payload
     updated, work_payload = work_event_payload(
@@ -579,7 +580,8 @@ def _prepare_terminal_transition(
                 works.append(work)
             updated = replace(updated, works=tuple(works))
     updated, work_payload = settle_task_state(
-        updated, work_payload, claim.task_context, claim.attempt, phase, claim.submission, business_report)
+        updated, work_payload, claim.task_context, claim.attempt, phase, claim.submission, business_report,
+        payload.get('work_fulfillment'))
     updated = _result_projection_window(updated, result_projections)
     return updated, {**event_payload, **work_payload}, projection_parts
 
@@ -6044,7 +6046,7 @@ class PostgresThreadService(NativeExecutionOwner):
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(snapshot, original, payload, artifacts)
                     payload = {**payload, **work_payload}
-                append('attempt_delivery_recovered', payload)
+                append('attempt_delivery_recovered', {k: v for k, v in payload.items() if k != 'work_fulfillment'})
             elif status == 'terminal_observed':
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(

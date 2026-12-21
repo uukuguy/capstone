@@ -106,7 +106,23 @@ def checked_business_report(value):
     return report
 
 
-def settle_task_state(snapshot, work_payload, task_context, attempt, phase, submission, business_report=None):
+def _open_items(phase, fulfillment):
+    if fulfillment is None:
+        return [] if phase == 'completed' else [{'kind': 'execution_incomplete', 'reason': phase}]
+    from capability_agent.runtime.work_graph import MAX_NODES
+    if (phase != 'completed' or not isinstance(fulfillment, dict)
+            or set(fulfillment) != {'outcome', 'gap_count'}
+            or fulfillment['outcome'] not in ('complete', 'limited', 'needs_input')
+            or type(fulfillment['gap_count']) is not int or not 0 <= fulfillment['gap_count'] <= MAX_NODES
+            or fulfillment['outcome'] == 'complete' and fulfillment['gap_count']):
+        raise ThreadProtocolError('invalid task fulfillment')
+    if fulfillment['outcome'] == 'complete':
+        return []
+    return [{'kind': 'work_incomplete', 'reason': fulfillment['outcome']}]
+
+
+def settle_task_state(snapshot, work_payload, task_context, attempt, phase, submission, business_report=None,
+                      fulfillment=None):
     if task_context is None:
         return snapshot, work_payload
     work_id = task_context.binding.work_id
@@ -124,8 +140,10 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
         'previous_revision_ref': predecessor,
         'execution': {'attempt_id': attempt.attempt_id, 'turn_id': attempt.turn_id, 'phase': phase},
         'acceptance': 'undecided',
-        'open_items': [] if phase == 'completed' else [{'kind': 'execution_incomplete', 'reason': phase}],
+        'open_items': _open_items(phase, fulfillment),
     }
+    if fulfillment is not None:
+        state['fulfillment'] = dict(fulfillment)
     instruction_command = (submission or {}).get('_instruction_command_id')
     if instruction_command is not None:
         state['instruction_command_id'] = instruction_command
@@ -776,7 +794,7 @@ def parse_snapshot(document):
             state = work['task_state']
             if (not isinstance(state, dict)
                     or set(state) - {'business_report', 'business_report_source', 'handoff', 'workflow',
-                                     'instruction_command_id', 'unconfirmed_instruction_refs'} != {
+                                     'instruction_command_id', 'unconfirmed_instruction_refs', 'fulfillment'} != {
                         'schema', 'task', 'revision_ref', 'previous_revision_ref',
                         'execution', 'acceptance', 'open_items'}
                     or state['schema'] != 'capstone-task-state/1'
@@ -806,8 +824,9 @@ def parse_snapshot(document):
             _identifier(execution['turn_id'], name='task_state.turn_id')
             if state['previous_revision_ref'] is not None:
                 _identifier(state['previous_revision_ref'], name='task_state.previous_revision_ref')
-            expected_open = [] if execution['phase'] == 'completed' else [
-                {'kind': 'execution_incomplete', 'reason': execution['phase']}]
+            if 'fulfillment' in state and state['fulfillment'] is None:
+                raise ThreadProtocolError('invalid task fulfillment')
+            expected_open = _open_items(execution['phase'], state.get('fulfillment'))
             if state['open_items'] != expected_open:
                 raise ThreadProtocolError('invalid task state open items')
             if 'business_report' in state or 'business_report_source' in state:

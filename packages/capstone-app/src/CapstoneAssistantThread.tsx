@@ -426,14 +426,24 @@ function terminalContent(event: EventEnvelope): string {
 
 function reportedTaskIssues(work: unknown, attemptId?: string) {
   const state = (work as {task_state?: {schema?: unknown; revision_ref?: unknown;
+    fulfillment?: {outcome?: unknown; gap_count?: unknown};
     business_report_source?: unknown; business_report?: Record<string, unknown>}} | undefined)?.task_state
-  if (!attemptId || state?.schema !== 'capstone-task-state/1'
-      || state.revision_ref !== attemptId || state.business_report_source !== attemptId) return []
-  return ([['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const).flatMap(([field, label]) => {
+  if (!attemptId || state?.schema !== 'capstone-task-state/1' || state.revision_ref !== attemptId) return []
+  const issues: {label: string; text: string; outcome?: 'limited' | 'needs_input'}[] = []
+  const count = state.fulfillment?.gap_count
+  if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+    if (state.fulfillment?.outcome === 'limited') {
+      issues.push({outcome: 'limited', label: '未完成', text: count ? `还有 ${count} 项未解决。` : '本轮未能完成全部要求。'})
+    } else if (state.fulfillment?.outcome === 'needs_input') {
+      issues.push({outcome: 'needs_input', label: '待确认', text: '请补充本轮所需的信息后继续。'})
+    }
+  }
+  if (state.business_report_source !== attemptId) return issues
+  return issues.concat(([['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const).flatMap(([field, label]) => {
     const items = state.business_report?.[field]
     return Array.isArray(items) ? items.slice(0, 8).flatMap(text =>
       typeof text === 'string' && text.trim() && Array.from(text.trim()).length <= 160 ? [{label, text: text.trim()}] : []) : []
-  })
+  }))
 }
 
 export function projectAssistantMessages(events: readonly EventEnvelope[], instructionModels: readonly { contextId: string; modelId: string }[] = [], previews:readonly ThinkingPreview[]=[], details:readonly EventEnvelope[] = []): ThreadMessageLike[] {
@@ -1268,7 +1278,9 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const messageState = status?.type === 'running' ? 'running' : typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : status?.type
   const alignment = useContext(AlignmentInteractionContext)
   const pendingChoice = role === 'assistant' && Boolean(attemptId && alignment.sourceAttemptId === attemptId && alignment.activeCheckpointId)
-  const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:'已完成',failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
+  const outcome = taskIssues?.find(issue => issue.outcome)?.outcome
+  const completedLabel = outcome === 'limited' ? '结果受限' : outcome === 'needs_input' ? '待确认' : '已完成'
+  const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:completedLabel,failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
   const retryable = ['failed', 'cancelled', 'interrupted'].includes(String(custom?.terminalPhase)) ||
     (!pendingChoice && custom?.terminalPhase === 'completed' && canRerunCompleted && instruction?.trim() &&
       (!modelSummary || contextId === modelSummary.contextId))
