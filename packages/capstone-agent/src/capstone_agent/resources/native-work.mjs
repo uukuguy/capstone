@@ -204,13 +204,17 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       if(!state.recheck)delete properties.recheck;
       if(!state.pending)delete properties.wait;
       if(!state.indexed)delete properties.focus;
-      if(!state.indexed&&!state.pending){
+      const noBasis=state.hasBasis===false||!state.indexed&&!state.pending;
+      if(noBasis){
+        delete properties.deliver;
         delete properties.basis;
         delete properties.findings;
       }
-      if(!state.grants&&!state.indexed)delete properties.changes;
+      if(!state.indexed&&(!state.grants||state.referenced===1&&!state.published))delete properties.changes;
       if(!state.grants||!state.published){
-        return {...tool,description:'Record questions with selected reads. To finish, send deliver with the answer and its basis or findings, alone.',
+        const description=noBasis?'Record questions with selected reads.':
+          'Record questions with selected reads. To finish, send deliver with the answer and its basis or findings, alone.';
+        return {...tool,description,
           parameters:{...tool.parameters,properties}};
       }
     }

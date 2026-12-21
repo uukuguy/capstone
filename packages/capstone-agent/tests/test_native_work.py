@@ -3947,8 +3947,9 @@ def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work
 def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):
     from copy import deepcopy
     from math import sin, pi
+    from capability_agent.runtime.work_graph import InvalidPlan
     from capstone_agent.general_pi_storage import GeneralPiStorage
-    from capstone_agent.native_materials import verify_predecessor, material_limits
+    from capstone_agent.native_materials import current_citation, verify_predecessor, material_limits
 
     data = ("time,channel\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
     storage = GeneralPiStorage(tmp_path / "receipts")
@@ -3972,6 +3973,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         request.executor_identity = executor
         cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
+        cfg["resourceReadBytes"] = 1024
+        cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
         cfg["input"]["text"] = request.instruction
         cfg.update(context=session["context"], taskId=request.task_id)
         cfg["alignment"]["attemptId"] = request.parent_attempt_id
@@ -3998,6 +4001,12 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         sent = []
         if passive:
             responses = [DONE] if passive == "concept" else [first, DONE]
+            if passive == "declined":
+                responses = [select("agent_work", {"decision": "Check the most recent calculation."}, "decide"),
+                             *(rejected_call(i) for i in range(3))]
+            if passive == "raw":
+                responses = [select("agent_runtime_tools", {}, "catalog"),
+                             select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"), DONE]
         if program:
             from capability_agent.runtime.work_graph import digest
             key = digest(["program", resource["resource_id"]]) + ".json"
@@ -4019,14 +4028,19 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 props = tools["agent_series_analyze"]["parameters"]["properties"]
                 assert props["result_ref"]["enum"] == [ref["result_ref"]]
                 assert set(props) == {"result_ref", "fresh"}
-                assert "agent_resource_open" not in tools
+                assert not {"agent_resource_open", "agent_resource_read"}.intersection(tools)
+                assert "deliver" not in tools["agent_work"]["parameters"]["properties"]
                 assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
                 assert "bind_recheck_0" not in work_view(sent[0])["scope"]
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
                 assert "proof" not in ref and "body" not in ref
                 args = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
                 return select("agent_series_analyze", args, "lookup")
-            responses = [recall, DONE]
+            def cite():
+                product, = work_view(sent[0])["inputs"]["results"]
+                return select("agent_work", dict(deliver="The checked measurement is available.",
+                                                   basis=[product["result_ref"]]), "cite")
+            responses = [recall, cite]
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
                                             on_checkpoint=lambda answer, events: answers.append(answer))
         starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
@@ -4051,11 +4065,19 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         if passive:
             assert "recheck_0" in state["scope"]
             assert not any(r.get("tool") == "agent_series_analyze" for r in state["nodes"].values())
+            if passive == "declined":
+                assert state["repair"]["stage"] == "held"
+            if passive == "raw":
+                assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
+                        for req in sent] == [False, False, True]
             return state, {}
         if lookup or amendment or protected:
             requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
             assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
+        if lookup:
+            assert state["model_count"] == 2 and list(state["result"]["references"].values()) == ["lookup"]
+            assert state["result"]["text"].count("1.25 Hz") >= 1
         if lookup == "refresh":
             assert not work_view(sent[-1])["inputs"].get("results")
             assert "agent_series_analyze" not in [item["function"]["name"] for item in sent[-1]["tools"]]
@@ -4153,8 +4175,31 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     assert again["repetition"]["result_digest"] == saved["result_digest"] == again["result_digest"]
     assert again["reference"]["effects"] == ["bind", "run"] and "revalidation" not in again
     assert "recomputed" in refreshed["result"]["text"]
-    execute(14, {}, body=replacement, executor=upgraded, goal=2, program=True)
-    invalidated, _ = execute(15, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    key, = refreshed["result"]["references"]
+    row = refreshed["nodes"][key]
+    product = dict(proof=again["repetition"], source=row["receipt"]["outline"]["program_inputs"][0],
+                   options=dict(opts, last_seconds=60))
+    assert current_citation(product, refreshed, [key]) == key
+    for mutation in ("hidden", "other", "version", "ambiguous", "changed"):
+        foreign = deepcopy(refreshed)
+        item = foreign["nodes"][key]
+        if mutation == "other":
+            item["scope"] = {}
+        elif mutation == "version":
+            item["revision"] -= 1
+        elif mutation == "ambiguous":
+            foreign["nodes"]["copy"] = deepcopy(item)
+        elif mutation == "changed":
+            item["receipt"]["outline"]["calculation"]["result_digest"] = "c"*64
+        with pytest.raises(InvalidPlan):
+            current_citation(product, foreign, [] if mutation == "hidden" else [key])
+    execute(14, {}, body=replacement, executor=upgraded, goal=2, passive="declined")
+    _, carried_again = execute(15, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    assert carried_again["revalidation"]["via"] == 1
+    execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
+    execute(17, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    execute(18, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(19, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
     assert "recheck_0" not in invalidated["scope"]
 
 

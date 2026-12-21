@@ -521,6 +521,32 @@ def reference_actions(origin, nodes, *, before=None):
         seen=seen, repeated=repeated, equal=equal, fresh=op == "refresh")]
 
 
+def current_citation(product, state, eligible):
+    """A saved selector can name only an already admitted, identical current observation."""
+    origin, name = product["proof"], result_ref(product)
+    matches = []
+    for key, row in state["nodes"].items():
+        if row.get("tool") != SERIES or row["status"] != "ok":
+            continue
+        outline = row["receipt"]["outline"]
+        proof = outline["calculation"]
+        if (proof.get("reference", {}).get("result_ref") == name
+                and (proof.get("revalidation") == origin or proof.get("repetition") == origin)
+                and proof["result_digest"] == origin["result_digest"]):
+            matches.append(key)
+    require(matches, "No current observation matches this reference")
+    key = matches[0]
+    row = state["nodes"][key]
+    outline = row["receipt"]["outline"]
+    route = work_reference.resolve("recall", allowed=key in eligible, unique=len(matches) == 1,
+        current=row["revision"] == state["revision"] and row["scope"] == state["scope"],
+        matched=outline["program_inputs"] == [product["source"]]
+                and _parameters(outline["calculation"]["options"]) == product["options"])
+    require(route == "saved", "Select one verified measurement from the current work")
+    _series_source(row, state["nodes"])
+    return key
+
+
 def bind_reference(materials, product, operation, selection):
     """Resolve an already selected operation before permitting an SDK call."""
     source, previous, proof = product["source"], product["options"], product["proof"]
@@ -620,7 +646,11 @@ def passive_revision(state, depth, previous_executor, executor):
                      and len(state["instructions"]) == 1)
     nodes = state["nodes"]
     previews = uncovered_previews(nodes)
-    passive = not nodes or (len(previews) == 1 and state["result"]["outcome"] == "limited"
+    stopped = ((state.get("repair") or {}).get("stage") == "held"
+               and state["result"]["outcome"] == "limited" and not state["result"]["references"]
+               and not state["result"]["limits"] and all(r["kind"] == "decision" and r["status"] == "selected"
+                   and not r.get("targets") and not r.get("refs") for r in nodes.values()))
+    passive = not nodes or stopped or (len(previews) == 1 and state["result"]["outcome"] == "limited"
         and all(r["kind"] == "external" and k in previews or r["kind"] == "finding"
                 and r["status"] in {"supported", "limited"} and r["refs"] == previews
                 for k, r in nodes.items()))

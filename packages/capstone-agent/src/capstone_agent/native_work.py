@@ -23,7 +23,7 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (SERIES, NativeMaterials, bind_reference, material_limits, passive_revision,
+from .native_materials import (SERIES, NativeMaterials, bind_reference, current_citation, material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
                                revalidate_calculation, series_receipt,
                                verify_predecessor)
@@ -930,6 +930,9 @@ class NativeWork:
                 # A paired request id adds nothing. Never let it establish
                 # a citation on its own or bind a different node.
                 continue
+            elif self.products and any(result_ref(item) == key for item in self.products):
+                item = self._checked_product(key)
+                verified[current_citation(item, self.work.journal.load(), self.index)] = None
             else:
                 raise InvalidPlan("Unknown reference. Use eligible_refs for evidence, diagnostic_refs for failures. "
                                   "Omit optional findings that have no current basis.")
@@ -1136,6 +1139,7 @@ class NativeWork:
             access = self.access()
             together = {"agent_tool_search", "agent_tool_load", INSPECT, SERIES, "agent_gateway_guide", "agent_runtime_tools",
                         "agent_capacity_guide", "agent_presentation_guide"}
+            together.update(name for name, grant in self.resources.items() if grant.reusable)
             if access:
                 together.update(self.gateway_names.intersection(access.grants))
             require(not proposal.keys() & {"focus", "history", "wait"} and all(

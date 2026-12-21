@@ -414,19 +414,27 @@ export function createApplicationToolDiscovery(config) {
 
 export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{}, maxActiveTools=16, history=[], instruction, historyBatchBytes=24576, sections=[], indexedWork=false) {
   const {inline}=historyInlineSelection(history,instruction,indexedWork);
-  const grants=new Set(admitted), stable=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
+  const grants=new Set(admitted), defaults=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
+  let stable=defaults;
   const loaded=new Set();
   let contracts=new Map();
   let listed=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
-    project(context){
+    project(context,deferRanges=false){
+      // Retain the exact range contract in the authorized directory. It is
+      // independently selectable when a saved result is the active input.
+      stable=defaults;
+      if(deferRanges&&grants.has('agent_runtime_tools')&&grants.has('agent_tool_load')){
+        stable=new Set(defaults);
+        stable.delete('agent_resource_read');
+      }
       const current=new Map((context.tools??[]).filter(tool=>grants.has(tool.name))
         .map(tool=>[tool.name,tool]));
       for(const name of loaded){
         const previous=contracts.get(name);
         const next=current.get(name);
-        if(!next||previous.description!==next.description||
+        if(stable.has(name)||!next||previous.description!==next.description||
           JSON.stringify(canonical(previous.parameters))!==JSON.stringify(canonical(next.parameters))){
           loaded.delete(name);
         }
@@ -2085,7 +2093,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin||config.workRuntime?(context=>{
       const projected=guideProjection?.project(context)??context;
-      const active=config.thinToolView?config.thinToolView.project(projected):projected;
+      const deferRanges=config.workMenu?.referenced===1&&config.workMenu?.materialCount===1;
+      const active=config.thinToolView?config.thinToolView.project(projected,deferRanges):projected;
       if(!config.workRuntime)return active;
       return projectWorkTools(active,tool=>{
         const schema=config.dataGateway?.catalog.tools[tool.name];
@@ -2276,6 +2285,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           materialCount:config.resourceReferences?.length??0,
           results:packet.inputs?.results,
           referenced:packet.inputs?.referenced?.length??0,
+          hasBasis:Boolean(packet.eligible_refs.length||packet.diagnostic_refs.length||Object.keys(packet.findings).length),
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
           timestamped:packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.clock)
             && !packet.eligible_refs.some(k=>packet.index[k]?.outline?.material?.variable&&!packet.index[k].outline.material.clock),
