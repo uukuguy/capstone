@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import product
 import json
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 from capstone_agent.answer_presentation import UNCONFIRMED
@@ -24,12 +25,13 @@ BODIES = {
 BRIEFS = {"none": None, "clean": "Brief", "broken": '{"answer":'}
 
 
-def exercise(kind, core, gap, fault=None):
+def exercise(kind, core, gap, fault=None, *, sample=None):
     service = session()
     assert service.submit_command(command(service, "send_message", "first")).status == "accepted"
     claim = service.claim_attempt("delivery", 60)
+    assert claim is not None
     before = service.snapshot(THREAD)
-    raw, body, derived = BODIES[kind]
+    raw, body, derived = BODIES[kind] if sample is None else (sample, UNCONFIRMED, None)
     summary = derived or ("Brief" if core == "clean" and body != UNCONFIRMED else None)
     payload = {"answer": raw, "admission": {"mode": "offline_information", "assurance": "general_knowledge"},
                "work_fulfillment": {"outcome": "limited" if gap else "complete", "gap_count": int(gap)}}
@@ -81,6 +83,11 @@ def compare_delivery(traces):
     for kind, core, gap in product(BODIES, BRIEFS, (False, True)):
         exercise(kind, core, gap)
     print("Delivery 36 publication combinations checked before commit, after commit and on both reads")
+    cases = json.loads(Path(__file__).with_name("reader_cases.json").read_text())
+    rejected = cases["internal"] + cases["invalid"]
+    for raw in rejected:
+        exercise("broken", "clean", False, sample=raw)
+    print(f"Delivery {len(rejected)} malformed or private replies isolated across commit and recovery")
     for fault, states in traces.items():
         start, end = states[0], states[-1]
         assert all((s["input"], s["core"], s["requiredOpen"]) ==

@@ -1,4 +1,4 @@
-# Harness 控制性质实验
+# Harness 控制性质与实现对照
 
 本实验只覆盖[推理执行链提案](../../docs/superpowers/specs/2026-12-21-reasoning-execution.md)的一小部分。它不改变运行时。使用仓库已安装的 capstone-agent Python 环境、Java 及 [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)。在仓库根目录运行以下命令。检查器先核对发布文件摘要。运行过程中使用临时目录，不访问用户数据或模型。
 
@@ -34,6 +34,17 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 模型只投影已生效的要求，保留项沿用自身修订。受限说明、非托管移交、在途并行读取授权、
 文本意图、数据库实现和外部事实不在这些定理内。归纳证明适用于 Lean 规格。
 有限对照不能推出完整 Python 实现与规格对任意轨迹等价。并发、故障和恢复仍由下列模型及回放检查。
+
+## 交付判定及实现
+
+[Reader.lean](Reader.lean) 的八个定理覆盖结构化开头、协议隔离、解码失败、流式片段、合法数据、原始输入独立性、摘要与完成状态。四个单点变异须分别使对应证明失败。运行下列命令可在修改规格后重新生成判定表。
+
+```sh
+uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py --write
+make check-harness-lean
+```
+
+默认模式只读。八个控制证明与八个交付证明均检查依赖。后端和 App 的两份表必须与可执行规格的全部 32 行一致。生产请求只读表，执行各自的解码和分类。前端没有从内部协议还原业务答案的权限。使用[公共样本](reader_cases.json)分别驱动后端与前端测试，另对每个保留字段的每个字母位置构造转义。交付回放对真实 Thread 另送入 28 条损坏或私有输入。分类错误、可读信息丢失和真实界面错误仍需独立测试。原始 JSON 字符串识别、源代码生成器和浏览器不在证明范围。
 
 ## 模型边界
 

@@ -119,25 +119,25 @@ def tickets():
         yield (2, *args), str(accepted).lower()
 
 
-def verify_proofs(lines: list[str]) -> list[str]:
+def verify_proofs(lines: list[str], namespace="Control", proofs=PROOFS) -> list[str]:
     verified = set()
     for index, line in enumerate(lines):
-        match = re.fullmatch(r"'Control\.(\w+)' (?:depends on axioms: \[([^]]+)\]|does not depend on any axioms)", line)
+        match = re.fullmatch(rf"'{namespace}\.(\w+)' (?:depends on axioms: \[([^]]+)\]|does not depend on any axioms)", line)
         if not match:
-            if verified != PROOFS:
-                raise AssertionError(f"Missing checked theorems {PROOFS - verified}. Output {line[:240]}")
+            if verified != proofs:
+                raise AssertionError(f"Missing checked theorems {proofs - verified}. Output {line[:240]}")
             return lines[index:]
         name, dependencies = match.groups()
         unexpected = set(dependencies.split(", ") if dependencies else ()) - {"propext", "Classical.choice", "Quot.sound"}
-        if unexpected or name not in PROOFS or name in verified:
+        if unexpected or name not in proofs or name in verified:
             raise AssertionError(f"Invalid proof audit: {line}")
         verified.add(name)
     raise AssertionError("No conformance output")
 
 
-def reject_mutations(lean: str, source: str):
+def reject_mutations(lean: str, source: str, faults=None, namespace="Control"):
     # A guard that can be removed without invalidating its theorem is not a gate.
-    faults = [
+    faults = faults or [
         ("staleIgnored", "(s.revision == t.revision)", "true"),
         ("unownedIgnored", "(s.owner == t.owner)", "true"),
         ("deliveredBasis", "r.ok && r.present", "r.ok"),
@@ -151,16 +151,21 @@ def reject_mutations(lean: str, source: str):
             spec.write_text(source.replace(guard, mutation))
             result = subprocess.run([lean, str(spec)], capture_output=True, text=True, timeout=30)
             output = result.stdout + result.stderr
-            if result.returncode == 0 or not re.search(rf"'Control\.{theorem}' .*sorryAx", output):
+            if result.returncode == 0 or not re.search(rf"'{namespace}\.{theorem}' .*sorryAx", output):
                 raise AssertionError(f"Expected a failed {theorem} proof. Got {output[:1200]}")
     print(f"Lean rejected {len(faults)} guard mutations")
 
 
+def checked_source(spec: Path) -> str:
+    source = spec.read_text()
+    if re.search(r"\b(sorry|admit|axiom|unsafe|native_decide|implemented_by)\b", source):
+        raise AssertionError(f"Unapproved proof escape or custom axiom in {spec.name}")
+    return source
+
+
 def main():
     lean = lean_binary()
-    source = SPEC.read_text()
-    if re.search(r"\b(sorry|admit|axiom|unsafe|native_decide|implemented_by)\b", source):
-        raise AssertionError("Unapproved proof escape or custom axiom in Control.lean")
+    source = checked_source(SPEC)
     cases = [*schedules(), *deliveries(), *tickets()]
     data = "".join(" ".join(str(int(v)) for v in vector) + "\n" for vector, _ in cases)
     checked = subprocess.run([lean, "--run", str(SPEC)], input=data, text=True, capture_output=True, timeout=60)

@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from .json_repair import detect_and_repair_json_object
+from .reader_admission import allows_projection, candidate as _candidate, reader_text as reader_text
 from .ste_vocabulary import apply_replacements
 
 SCHEMA = "capstone-answer-view/1"
@@ -29,7 +30,6 @@ STRUCTURED_ANSWER_VIEW_INSTRUCTION = (
     '(6) 所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
 )
 
-_CODE_FENCE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
 _ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "summary_points", "metrics", "table", "items", "findings", "limits", "basis", "report"})
 _UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 _VALUE_UNIT_CLUTTER = re.compile(
@@ -411,56 +411,6 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
     return rendered
 
 
-_INTERNAL = re.compile(
-    r'</?capstone-(?:work|answer(?:-summary)?)(?:[>\s]|$)|"schema"\s*:\s*"capstone-(?:answer-view|work)/'
-    r'|"(?:verdict|summary_points|task_state_report)"\s*:'
-    r'|[{,]\s*"(?:decision|findings|answer)"\s*:|\{\s*"summary"\s*:'
-)
-_JSON_START = re.compile(r'^(?:\[\s*)*\{\s*(?:"|$)')
-_PROTOCOL_FIELDS = frozenset({"answer", "summary", "verdict", "summary_points", "task_state_report", "decision"})
-
-
-def _candidate(raw: str) -> str:
-    text = raw.strip().lstrip("\ufeff").strip()
-    fenced = _CODE_FENCE.fullmatch(text)
-    if fenced is not None:
-        return fenced.group(1).strip()
-    # A cut-off fence is not a way to turn an incomplete envelope into prose.
-    return re.sub(r'^```(?:json)?[ \t]*\r?\n\s*', '', text, count=1, flags=re.IGNORECASE)
-
-
-def _protocol_data(data) -> bool:
-    pending = [data]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, dict):
-            if (item.keys() & _PROTOCOL_FIELDS
-                    or str(item.get("schema", "")).startswith(("capstone-answer-view/", "capstone-work/"))):
-                return True
-            pending.extend(item.values())
-        elif isinstance(item, list):
-            pending.extend(item)
-    return False
-
-
-def reader_text(value: str) -> bool:
-    """Check the final rendered body and summary independently, including escaped keys."""
-    from .answer_presentation import UNCONFIRMED, unique_fields
-
-    candidate = _candidate(value)
-    if not candidate or candidate == UNCONFIRMED or _INTERNAL.search(candidate) or _UNSAFE_CONTROL.search(candidate):
-        return False
-    if _JSON_START.match(candidate) or candidate.startswith(("[", '"')):
-        try:
-            data = json.loads(candidate, object_pairs_hook=unique_fields)
-        except (ValueError, RecursionError):
-            return not _JSON_START.match(candidate)
-        if isinstance(data, str):
-            return not _INTERNAL.search(data)
-        return not _protocol_data(data)
-    return True
-
-
 def reader_bundle(raw: str):
     """Decode a single closed legacy envelope. Never pick a nested or adjacent answer."""
     from capability_agent.application.answer_format import AnswerBundle, parse_answer_bundle
@@ -486,7 +436,8 @@ def reader_bundle(raw: str):
             return None
         candidate = json.dumps(decoded, ensure_ascii=False)
     bundle = parse_answer_bundle(candidate, runtime_limits={"answer_summary_chars": 480}, allow_preamble=False)
-    if not reader_text(bundle.answer) or (bundle.summary and not reader_text(bundle.summary)):
+    if (not allows_projection(raw) or not reader_text(bundle.answer)
+            or (bundle.summary and not reader_text(bundle.summary))):
         return None
     return bundle
 
@@ -507,7 +458,7 @@ def admit_native_answer(raw: str, *, core: bool):
                 if candidate[end:].strip() and ("answer" in fields or candidate[end:].lstrip().startswith(("{", "["))):
                     return None
             layout = resolve_answer_layout(candidate)
-            if layout is not None:
+            if layout is not None and allows_projection(raw):
                 return AnswerBundle(layout.formal_markdown, layout.summary_markdown if core else None)
         bundle = reader_bundle(raw)
         if bundle is not None and not core:

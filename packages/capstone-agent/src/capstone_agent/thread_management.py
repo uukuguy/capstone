@@ -82,10 +82,14 @@ def reader_event(event: EventEnvelope) -> EventEnvelope:
             'attempt_completed', 'attempt_delivery_recovered', 'answer_summary_recovered',
             'attempt_interrupted', 'attempt_failed', 'attempt_cancelled'}:
         return event
-    from .answer_layout import checked_reader_payload
+    from .answer_layout import checked_reader_payload, reader_text
 
     payload = checked_reader_payload(event.payload,
         terminal=event.event_type in {'attempt_completed', 'attempt_delivery_recovered'})
+    if event.event_type in {'attempt_failed', 'attempt_interrupted', 'attempt_cancelled'}:
+        for key in ("message", "error", "reason"):
+            if isinstance(payload.get(key), str) and not reader_text(payload[key]):
+                payload.pop(key)
     return event if payload == event.payload else replace(event, payload=payload)
 
 

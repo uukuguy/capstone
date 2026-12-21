@@ -258,6 +258,7 @@ check-fast: check-package-boundaries check-types test
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
 
 check-harness: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
@@ -275,6 +276,7 @@ check-harness: check-harness-lean
 		packages/capstone-agent/tests/test_main_chain_context.py \
 		packages/capstone-agent/tests/test_thread_postgres.py \
 		packages/capstone-agent/tests/test_thread_management.py \
+		packages/capstone-agent/tests/test_alignment_memory.py \
 		packages/capability-agent-kernel/tests/application/test_answer_format.py \
 		packages/capstone-agent/tests/test_enterprise_normal_chat.py \
 		packages/capstone-agent/tests/test_answer_*.py
@@ -282,7 +284,7 @@ check-harness: check-harness-lean
 		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
 		packages/capstone-agent/tests/resource-range-sdk.test.mjs
 	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx \
-		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx
+		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx src/readerAdmission.test.ts
 
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application

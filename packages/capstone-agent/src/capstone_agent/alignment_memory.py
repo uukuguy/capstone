@@ -112,21 +112,37 @@ def _valid_questions(card):
     return True
 
 
-def _checkpoint(answer, attempt_id):
+def public_checkpoint(answer):
+    """Parse display data only. An actionable question also requires bind_checkpoint."""
+    from .answer_presentation import unique_fields
+
     if not isinstance(answer, str) or answer.count('```capstone-alignment-checkpoint') != 1:
         return None
     match = _FENCE.search(answer)
     if not match:
         return None
     try:
-        card = json.loads(match.group(1))
+        card = json.loads(match.group(1), object_pairs_hook=unique_fields)
+        _exact(card, {'schema', 'checkpoint_id', 'source_attempt_id', 'reason', 'summary', 'decisions'},
+               {'confirmed_anchors', 'estimated_scope', 'remember_default'})
+        _text(card['source_attempt_id'], 'source_attempt_id', 128)
+        _text(card['summary'], 'summary', 180)
     except (ValueError, RecursionError):
         return None
-    if (not isinstance(card, dict) or card.get('source_attempt_id') != attempt_id
-            or card.get('schema') != CHECKPOINT_SCHEMA or not isinstance(card.get('checkpoint_id'), str)
+    if (card['schema'] not in ('capstone-alignment-checkpoint/1', CHECKPOINT_SCHEMA)
+            or card['reason'] not in ('ambiguity', 'cost_scope', 'gap_fallback')
+            or not isinstance(card.get('checkpoint_id'), str)
             or not CHECKPOINT_ID.fullmatch(card['checkpoint_id']) or not _valid_questions(card)):
         return None
-    return card
+    return answer[:match.start()], card, answer[match.end():]
+
+
+def _checkpoint(answer, attempt_id):
+    parsed = public_checkpoint(answer)
+    if parsed is None:
+        return None
+    card = parsed[1]
+    return card if card['source_attempt_id'] == attempt_id and card['schema'] == CHECKPOINT_SCHEMA else None
 
 
 def bind_checkpoint(payload, claim, phase, read_tool_end):

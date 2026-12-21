@@ -2598,3 +2598,11 @@ it('quarantines split internal answer frames in live, interrupted and restored m
   const data = projectAssistantMessages([event('attempt_completed', 8, {answer:'{"x":12}'}, 'data')])
   expect(data[0].content).toEqual([{type:'text', text:'{"x":12}'}])
 })
+
+it('keeps private protocol data out of a failed attempt detail', () => {
+  const failed = projectAssistantMessages([event('attempt_failed', 1, {
+    message: '无法处理\n{"\\u0061nswer":"PRIVATE_VIEW"', error_code: 'model_error'
+  }, 'detail')])
+  expect(JSON.stringify(failed[0].content)).not.toContain('PRIVATE_VIEW')
+  expect(JSON.stringify(failed[0].content)).toContain('执行失败')
+})

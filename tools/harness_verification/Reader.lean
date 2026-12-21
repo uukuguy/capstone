@@ -1,0 +1,98 @@
+/- Publication decisions. Classification is performed by the host and is
+   checked separately. No decoder failure has an edge to raw presentation. -/
+import Std
+
+set_option autoImplicit false
+
+namespace Reader
+
+inductive Shape where
+  | prose | structured | internal | invalid
+  deriving DecidableEq, Repr
+inductive Decode where
+  | untouched | data | extracted | failed
+  deriving DecidableEq, Repr
+inductive Channel where
+  | text | data | projected | reject
+  deriving DecidableEq, Repr
+
+def choose (pending : Bool) : Shape → Decode → Channel
+  | .prose, .untouched => .text
+  | .structured, .data => if pending then .reject else .data
+  | .structured, .extracted | .internal, .extracted => if pending then .reject else .projected
+  | _, _ => .reject
+
+-- A structured head takes precedence over the plain-text fallback.
+-- Fence handling, escaped names and schema validation are host obligations.
+def classify (trimmed : List Char) (marker invalid otherStructured : Bool) : Shape :=
+  if invalid then .invalid
+  else if marker then .internal
+  else if trimmed.head? == some '{' || otherStructured then .structured
+  else .prose
+
+theorem noObjectFallback (tail : List Char) (marker invalid other pending : Bool) (d : Decode) :
+    choose pending (classify ('{' :: tail) marker invalid other) d ≠ .text := by
+  cases invalid <;> cases marker <;> cases pending <;> cases d <;> simp [classify, choose]
+
+theorem failureHidden (s : Shape) (p : Bool) : choose p s .failed = .reject := by
+  cases s <;> rfl
+
+theorem protocolSeparated (p : Bool) (d : Decode) :
+    choose p .internal d = .projected ∨ choose p .internal d = .reject := by
+  cases p <;> cases d <;> decide
+
+theorem fragmentHidden (s : Shape) (d : Decode) (h : s ≠ .prose) :
+    choose true s d = .reject := by
+  cases s <;> cases d <;> simp_all [choose]
+
+theorem checkedDataOnly (s : Shape) (d : Decode) (p : Bool) :
+    choose p s d = .data ↔ s = .structured ∧ d = .data ∧ p = false := by
+  cases p <;> cases d <;> cases s <;> decide
+
+structure Visible (α : Type) where
+  body : α
+  brief : Option α
+  complete : Bool
+
+def publish {α : Type} (channel : Channel) (raw annotated extracted notice : α)
+    (brief : Option α) (finished : Bool) : Visible α :=
+  match channel with
+  | .text => ⟨raw, brief, finished⟩
+  | .data => ⟨annotated, brief, finished⟩
+  | .projected => ⟨extracted, brief, finished⟩
+  | .reject => ⟨notice, none, false⟩
+
+theorem rawIndependent {α : Type} (p : Bool) (s : Shape) (d : Decode) (h : s ≠ .prose)
+    (raw₁ raw₂ data answer notice : α) (brief : Option α) (finished : Bool) :
+    publish (choose p s d) raw₁ data answer notice brief finished =
+    publish (choose p s d) raw₂ data answer notice brief finished := by
+  cases p <;> cases s <;> cases d <;> simp_all [choose, publish]
+
+theorem rejectedHasNoBriefOrSuccess {α : Type} (raw data answer notice : α)
+    (brief : Option α) (finished : Bool) :
+    publish .reject raw data answer notice brief finished = ⟨notice, none, false⟩ := rfl
+
+theorem noCompletionUpgrade {α : Type} (channel : Channel) (raw data answer notice : α)
+    (brief : Option α) : (publish channel raw data answer notice brief false).complete = false := by
+  cases channel <;> rfl
+
+end Reader
+
+#print axioms Reader.noObjectFallback
+#print axioms Reader.failureHidden
+#print axioms Reader.protocolSeparated
+#print axioms Reader.fragmentHidden
+#print axioms Reader.checkedDataOnly
+#print axioms Reader.rawIndependent
+#print axioms Reader.rejectedHasNoBriefOrSuccess
+#print axioms Reader.noCompletionUpgrade
+
+open Reader
+
+def main : IO Unit := do
+  for pending in [false, true] do
+    for shape in [Shape.prose, .structured, .internal, .invalid] do
+      for decoded in [Decode.untouched, .data, .extracted, .failed] do
+        let channel := choose pending shape decoded
+        let v := publish channel "text" "data" "projected" "reject" (some "brief") true
+        IO.println s!"{pending} {repr shape} {repr decoded} {repr channel} {v.body} {v.brief.isSome} {v.complete}"

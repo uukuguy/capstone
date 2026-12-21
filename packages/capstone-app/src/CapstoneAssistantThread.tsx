@@ -59,6 +59,7 @@ import {
 } from '@assistant-ui/react'
 import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
+import {readerMessage} from './readerAdmission'
 import { AlignmentInteractionContext } from './AlignmentCheckpointCard'
 import { alignmentChoices, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
@@ -402,29 +403,10 @@ function durationBetween(startedAt: string | undefined, finishedAt: string | und
 function terminalDetail(event: EventEnvelope): string | undefined {
   const candidates = [event.payload.message, event.payload.error, event.payload.reason]
   const detail = candidates.find((value): value is string => typeof value === 'string' && value.trim().length > 0)
-  return detail?.trim()
+  return detail && readerMessage(detail.trim())
 }
 
-// The API owns envelope decoding. Older events and interrupted deltas can
-// still contain a prefix. Do not guess at a reply or expose the raw protocol.
-function readerMessage(value: string, pending = false) {
-  const trimmed = value.trim()
-  if (!trimmed) return value
-  const candidate = trimmed.replace(/^```(?:json)?[ \t]*\r?\n\s*/i, '').replace(/\s*```$/, '')
-  const marker = /<\/?capstone-(?:answer(?:-summary)?|work)(?:[\s>]|$)|"schema"\s*:\s*"capstone-(?:answer-view|work)\/|"(?:verdict|summary_points|task_state_report)"\s*:|[{,]\s*"(?:decision|findings|answer)"\s*:|\{\s*"summary"\s*:/i
-  const object = /^(?:\[\s*)*\{\s*(?:"|$)/.test(candidate)
-  if (pending && (object || '<capstone-answer>'.startsWith(trimmed) || '<capstone-work>'.startsWith(trimmed))) return ''
-  if (marker.test(candidate)) return ''
-  if (object) {
-    try {
-      const normalized = JSON.stringify(JSON.parse(candidate))
-      if (marker.test(normalized)) return ''
-    } catch {
-      return ''
-    }
-  }
-  return value
-}
+
 
 const missingReaderMessage = '答复格式异常，无法确认正式正文。已保存的制品仍可查看。'
 
