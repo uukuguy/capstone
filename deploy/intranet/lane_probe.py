@@ -50,6 +50,7 @@ def inspect_lane():
 
 
 def verify_reader(thread, attempt):
+    saved = None
     for history in (True, False):
         path = 'history' if history else f'attempts/{attempt}/records'
         query = {'limit': 50} if history else {'limit': 50, 'after': 0}
@@ -65,6 +66,16 @@ def verify_reader(thread, attempt):
                 if (payload.get('reader_update') or {}).get('kind') == 'step':
                     step = True
                 if event['event_type'] == 'attempt_completed' and payload.get('answer'):
+                    body = payload['answer'].strip()
+                    # The release probe requests prose about the catalog. No
+                    # internal envelope or delivery error is a valid response.
+                    if (not body or body.startswith(('{', '[{', '```json', '答复格式异常'))
+                            or any(token in body for token in ('<capstone-', '"verdict":', 'capstone-answer-view/'))
+                            or (payload.get('admission') or {}).get('mode') == 'limited'):
+                        raise RuntimeError('Unusable public probe answer')
+                    if saved is not None and body != saved:
+                        raise RuntimeError('Public probe answers differ')
+                    saved = body
                     answer = True
             if (step and answer) or not page['has_more']:
                 break

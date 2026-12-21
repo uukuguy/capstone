@@ -24,6 +24,18 @@ def test_reader_requires_step_and_answer_for_this_attempt_on_both_routes(monkeyp
     lane_probe.verify_reader('thr_a', 'attempt_a')
 
 
+@pytest.mark.parametrize('body', ['{"verdict":"ok"}', '答复格式异常，无法确认正式正文。', ' <capstone-work>{}', '  '])
+def test_reader_rejects_internal_or_failed_delivery(monkeypatch, body):
+    from deploy.intranet import lane_probe
+
+    monkeypatch.setattr(lane_probe, 'call', lambda path: dict(thread_id='thr_a', has_more=False, events=[
+        dict(attempt_id='a', event_type='runtime_event', payload={'reader_update': {'kind': 'step'}}),
+        dict(attempt_id='a', event_type='attempt_completed', payload={'answer': body}),
+    ]))
+    with pytest.raises(RuntimeError, match='Unusable'):
+        lane_probe.verify_reader('thr_a', 'a')
+
+
 def test_wrong_bundle_despite_correct_title():
     identity = 'revision:`abc`,dirty:!1,sourceId:`xyz`,environment:`dky3-dev`'
     validate_bundle(identity, 'dky3-dev', 'abc', 'xyz')

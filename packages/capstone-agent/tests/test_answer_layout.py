@@ -1,0 +1,168 @@
+"""Unit tests for deterministic ASD-STE100 formal + summary answer layout."""
+import json
+
+from capstone_agent.answer_layout import SCHEMA, parse_answer_view, resolve_answer_layout
+
+
+def test_resolves_structured_view_into_formal_and_summary_markdown():
+    raw = json.dumps({
+        "schema": SCHEMA,
+        "verdict": "2026-12-01 安徽电网新能源出力渗透率最大 64.7909%（12:53，北京时间）。",
+        "metrics": [
+            {"label": "渗透率最大值", "value": "64.7909%", "note": "12:53（北京时间）"},
+            {"label": "最大值时新能源总出力", "value": "28845.16407", "note": "风电 940.19507 + 光伏 27904.969"},
+            {"label": "最大值时发受电电力", "value": "44520.38", "note": "含低压分布式口径"},
+        ],
+        "findings": [
+            "新能源总出力全天最大 28924.2433（12:48），非渗透率最大时刻。",
+        ],
+        "limits": [
+            "源未声明单位（unit unknown），数值为原始读数。",
+            "51032001 为 object_type_match，带 catalog_table_mismatch=true 标记。",
+        ],
+        "basis": {
+            "object": "安徽电网（0101340000）",
+            "window": "2026-12-01 00:00–12-02 00:00（1 分钟，1440 点）",
+            "source": "0021340000 · PwrgridConMeasure · SG_DEV_GENERATOR_B",
+        },
+    }, ensure_ascii=False)
+
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    # Verdict leads both formal and summary outputs.
+    assert layout.formal_markdown.startswith("**2026-12-01 安徽电网新能源出力渗透率最大 64.7909%")
+    assert layout.summary_markdown.startswith("**2026-12-01 安徽电网新能源出力渗透率最大 64.7909%")
+    assert len(layout.summary_markdown) <= 480
+    # Deterministic Markdown table in formal output, exact numbers preserved.
+    assert "| 指标 | 结果 | 说明 |" in layout.formal_markdown
+    assert "| 渗透率最大值 | **64.7909%** | 12:53（北京时间） |" in layout.formal_markdown
+    assert "28845.16407" in layout.formal_markdown
+    # Controlled vocabulary replaced prose jargon in limits while keeping technical codes in basis.
+    assert "unit unknown" not in layout.formal_markdown
+    assert "object_type_match" not in layout.formal_markdown
+    assert "catalog_table_mismatch=true" not in layout.formal_markdown
+    assert "按对象类型匹配" in layout.formal_markdown
+    assert "目录定义表不一致" in layout.formal_markdown
+    assert "SG_DEV_GENERATOR_B" in layout.formal_markdown
+    assert "0101340000" in layout.formal_markdown
+
+
+def test_ignores_plain_text_and_unknown_schemas_safely():
+    assert parse_answer_view("这是一段普通中文回答。") is None
+    assert parse_answer_view(json.dumps({"answer": "legacy", "summary": "ok"})) is None
+    assert parse_answer_view(json.dumps({"schema": SCHEMA, "verdict": "ok", "extra": 1})) is None
+    assert resolve_answer_layout("```json\n" + json.dumps({"schema": SCHEMA, "verdict": "Check completed."}) + "\n```") is not None
+
+
+def test_composable_blocks_primary_selection_and_value_unit_decluttering():
+    raw = json.dumps({
+        "schema": SCHEMA,
+        "verdict": "前三条重载线路负载率均超过 75%。",
+        "summary_points": ["最高负载线路为 Line-21（84.2%）。"],
+        "metrics": [
+            {"label": "全网平均负载率", "value": "42.1%", "primary": False},
+            {"label": "最高线路负载率", "value": "84.2%", "note": "Line-21", "primary": True},
+            {"label": "对应有功功率", "value": "28845.16（源单位未核实）", "primary": True},
+        ],
+        "table": {
+            "title": "重载线路明细",
+            "columns": ["线路", "负载率", "状态"],
+            "rows": [
+                ["Line-21", "84.2%", "重点关注"],
+                ["Line-11", "78.5%", "重点关注"],
+            ],
+        },
+        "items": {
+            "title": "后续建议",
+            "entries": ["核查 Line-21 断面稳控策略。", "校核 N-1 预想故障裕度。"],
+        },
+        "limits": ["源接口未显式返回单位字段；按国调有功功率常规量纲一般为 MW，本计算采用同源原值。"],
+    }, ensure_ascii=False)
+
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    # Repetitive unit clutter stripped from metric value, while limit keeps clear engineering note once.
+    assert layout.view["metrics"][2]["value"] == "28845.16"
+    assert "源单位未核实" not in layout.formal_markdown
+    # Summary selects primary metrics (even when secondary metric came first) + summary_points.
+    assert "最高线路负载率：**84.2%**" in layout.summary_markdown
+    assert "28845.16" in layout.summary_markdown
+    assert "全网平均负载率" not in layout.summary_markdown
+    assert "最高负载线路为 Line-21" in layout.summary_markdown
+    # Formal Markdown renders table & items blocks cleanly.
+    assert "#### 重载线路明细" in layout.formal_markdown
+    assert "| Line-21 | 84.2% | 重点关注 |" in layout.formal_markdown
+    assert "#### 后续建议" in layout.formal_markdown
+    assert "- 核查 Line-21 断面稳控策略。" in layout.formal_markdown
+
+
+def test_parse_answer_view_handles_trailing_domain_evidence_appendix():
+    raw = json.dumps(
+        {
+            "schema": "capstone-answer-view/1",
+            "verdict": "已复现病态 11 节点算例：交流潮流不收敛，直流潮流收敛。",
+            "summary_points": ["交流潮流（含 Iwamoto 算法）均返回不收敛，直流潮流收敛。"],
+            "metrics": [{"label": "算例规模", "value": "11 母线 / 11 线路", "primary": True}],
+            "table": {
+                "title": "诊断摘要",
+                "columns": ["检查项", "数量"],
+                "rows": [["implausible_impedance_values", "2"]],
+            },
+            "basis": [{"label": "模型", "value": "case11_iwamoto"}],
+        },
+        ensure_ascii=False,
+    ) + "\n\n| index | check |\n| --- | --- |\n| 0 | implausible_impedance_values |\n\n证据：evidence:sha256:63b2c5ed36eb4e1ece8aa0dad790ef937c6f37d4f287d248bd03efe9ae4bcd24"
+    layout = resolve_answer_layout(raw)
+    assert layout is not None
+    assert layout.view["verdict"].startswith("已复现病态 11 节点算例")
+    assert any("evidence:sha256:63b2c5ed36eb4e1e" in row["value"] for row in layout.view["basis"])
+    assert not layout.formal_markdown.lstrip().startswith("{")
+
+
+def test_resolve_answer_layout_repairs_missing_table_brace_and_hoists_sections():
+    # Regression test for real model output that omitted '}' after table.rows before "items".
+    broken = (
+        '{"schema":"capstone-answer-view/1",'
+        '"verdict":"有条件可行：国调目录提供了拓扑与设备表，但缺线路电气参数。",'
+        '"summary_points":["拓扑骨架齐备。","线路缺少阻抗参数。"],'
+        '"table":{"title":"表映射","columns":["国调表","pandapower"],"rows":[["SG_CON_PWRGRID_P_NODE","bus"]],'
+        '"items":{"title":"落地路径","entries":["1) 补齐线路参数","2) 导出标准模型"]},'
+        '"findings":["发现多张分区域拓扑表。"],'
+        '"limits":["回放窗口限制。"],'
+        '"basis":[{"label":"模型表","value":"SG_CON_PWRGRID_B"}]}'
+    )
+    layout = resolve_answer_layout(broken)
+    assert layout is not None
+    assert layout.view["verdict"].startswith("有条件可行")
+    assert layout.view["table"]["title"] == "表映射"
+    assert layout.view["items"]["title"] == "落地路径"
+    assert len(layout.view["items"]["entries"]) == 2
+    assert layout.view["findings"] == ["发现多张分区域拓扑表。"]
+    assert layout.view["limits"] == ["回放窗口限制。"]
+    assert layout.view["basis"][0]["value"] == "SG_CON_PWRGRID_B"
+    assert "#### 表映射" in layout.formal_markdown
+    assert "#### 落地路径" in layout.formal_markdown
+    assert not layout.formal_markdown.lstrip().startswith("{")
+
+
+def test_formal_delivery_repair_and_public_boundary():
+    from capstone_agent.answer_layout import reader_bundle
+    from capstone_agent.answer_presentation import public_answer, UNCONFIRMED
+
+    obj = dict(verdict="文件已读取。", summary_points=["选取第一列。"], limits=["仅测试。"],
+               basis=[], findings=[], report={"worthy": True})
+    raw = json.dumps(obj, ensure_ascii=False)
+    for source in (raw, '<capstone-answer>' + raw, '```json\n' + raw + '\n```'):
+        body = public_answer(source, answer_format='formal-and-core/1', recover_unique=True)
+        view = resolve_answer_layout(body)
+        assert 'missing_view_schema' in view.repairs
+        assert '选取第一列。' in view.formal_markdown
+        assert not view.view.get('report', {}).get('worthy')
+        assert 'verdict' not in view.formal_markdown
+    for invalid in (UNCONFIRMED, raw[:-50], '<capstone-work>{}</capstone-work>',
+                    json.dumps(dict(obj, schema='capstone-answer-view/2')),
+                    json.dumps({'answer': raw, 'summary': 'ok'})):
+        assert reader_bundle(invalid) is None
+    assert reader_bundle('{"x": 12}').answer == '{"x": 12}'
+    assert reader_bundle('{"answer":"完成","summary":"结果"}').answer == "完成"
+    assert reader_bundle("普通正文").answer == "普通正文"

@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-21 · shared-agent 附件计算与答复交付
+
+`fix/dky3-delivery-1221` 从三区实际版本 `f03f6990b` 修复。`fix/reader-delivery-1221` 向 dev 回流答复解析、恢复和文件计算。验证非 UTF-8 附件计算、历史读回和网关回归后，依次更新开发、灰度与稳定版。保留原始会话。
+
 ## 2026-12-20 · shared-agent 三区候选验证
 
 `fix/work-wake-activation-limits-20261219` 面向 dev。`f6581d0f2` 已部署 local-dev 与 dky3-dev，尚未合入。见[实测与限制](../../reviews/2026-12-20-dky3-dev.md)。验收须区分取数、状态回放和实际交付。优先复现工具参数错误重复、制品修订与恢复问题，再验证同口径多轮、目录查询、预览和直接生成 PPTX。`docs/dky3-dev-verification-1220` 只向 dev 登记运行版本和验证证据，核对来源连线后关闭。
