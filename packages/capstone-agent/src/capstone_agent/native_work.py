@@ -12,7 +12,7 @@ import re
 import sqlite3
 from typing import Any
 
-from capability_agent.runtime import work_acceptance
+from capability_agent.runtime import work_acceptance, work_reference
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
@@ -23,11 +23,13 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
-                               revalidate_calculation, series_receipt, verify_predecessor)
+from .native_materials import (SERIES, NativeMaterials, bind_reference, material_limits, passive_revision,
+                               prior_calculations, program_inputs, relink_calculation, result_ref,
+                               revalidate_calculation, series_receipt,
+                               verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, measurement_reply,
                                    timeout_report, verify_report)
-from .work_selection import parameter_edit, series_action, series_reference
+from .work_selection import parameter_edit, plan_references, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/2"
@@ -409,7 +411,7 @@ def _matches_session(link, prior, previous, record, state):
     return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
 
 
-def _selected_work(storage, request, config, source_revision):
+def _selected_work(storage, request, config, source_revision, *, depth=0):
     """Reopen only the historical version authorized by this instruction.
 
     Each receiving attempt gets its own journal and lease. The link retains
@@ -523,8 +525,19 @@ def _selected_work(storage, request, config, source_revision):
         products = []
         if (link and compatible and state["status"] == "done" and not recovery["unconfirmed"]
                 and link["goal_revision"] == prior["session_work"]["goal_revision"]):
-            products = prior_calculations(state, predecessor, original.get("executor_identity"),
-                                          getattr(request, "executor_identity", None))
+            old_executor = original.get("executor_identity")
+            executor = getattr(request, "executor_identity", None)
+            products = prior_calculations(state, predecessor, old_executor, executor)
+            if (not products and not direct_guards(state) and not prior.get("work_selection")
+                    and prior.get("work_inputs") == {"schema": "work-inputs/1", "attached": []}
+                    and passive_revision(state, depth, old_executor, executor)):
+                # Check every sealed link. Do not scan adjacent tasks or trust a model-supplied id.
+                from types import SimpleNamespace
+                previous_config = dict(config, context=dict(context,
+                    selected_task_source=prior.get("selected_task_source")))
+                earlier = _selected_work(storage, SimpleNamespace(**original), previous_config,
+                                         source_revision, depth=depth + 1)
+                products = relink_calculation(state, earlier, predecessor)
         return predecessor, historical, direct_guards(state), products
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
@@ -554,8 +567,10 @@ class NativeWork:
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
         self.products = prior[3] if prior and SERIES in self.allowed else []
+        if any(not self.materials.admits(item["source"]) for item in self.products):
+            self.products = []
         self.parameter_edit = None
-        if self.products and self.materials.bash and "agent_resource_open" in self.resources:
+        if self.products:
             from .native_task_context import public_document
             amendment = parameter_edit(self.input, products=self.products,
                 inputs=public_document(native.get("work_inputs")), resources=config.get("resourceReferences", ()),
@@ -563,6 +578,10 @@ class NativeWork:
                 settled=bool(prior and not prior[2] and not config["alignment"].get("response")))
             if amendment:
                 read_plan, requirements, self.parameter_edit = amendment
+        self.bound_reads = {}
+        if (prior and self.products and not prior[2] and read_plan and requirements
+                and (self.parameter_edit or "work_selection" in native)):
+            read_plan, self.bound_reads = plan_references(read_plan, requirements, self.products, self.materials)
         self.programs = {}
         selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
         if selected:
@@ -631,6 +650,11 @@ class NativeWork:
                                                     separators=(",", ":"), sort_keys=True)
             if identity == self.task:
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
+                if self.products:
+                    scope["reference_policy"] = work_reference.POLICY
+                    for item in self.products:
+                        variable = self.materials.variables[item["source"]["id"]]
+                        scope["bind_" + item["proof"]["slot"]] = digest([item["stamp"], variable])
                 if self.parameter_edit:
                     scope["parameter_edit"] = self.parameter_edit
         native = getattr(self.request, "native_context", None)
@@ -711,12 +735,36 @@ class NativeWork:
         self.claim = None
         self.terminal = None
 
+    def _checked_product(self, ref):
+        """Reopen the selected chain at dispatch, including authority or goal changes."""
+        require(isinstance(ref, str) and self.products and not self.supplements and not self.cancelled(),
+                "No available result reference")
+        prior = _selected_work(self.storage, self.request, self.config, self.source)
+        require(prior and prior[0] == self.predecessor and not prior[2] and prior[3] == self.products,
+                "The previous result is no longer current")
+        matches = [row for row in self.products if result_ref(row) == ref]
+        require(len(matches) == 1 and self.materials.admits(matches[0]["source"]), "Select a current result reference")
+        return matches[0]
+
     def _series_selection(self, call):
         """Freeze the effective coverage before the SDK starts the selected tool."""
         state = self.work.journal.load()
         requested = call.get("selection")
         require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
                 "Unmatched series proposal")
+        if "result_ref" in requested:
+            require(not requested.keys() - {"result_ref", "fresh"} and type(requested.get("fresh", False)) is bool,
+                    "Select just one result reference and an optional refresh")
+            item = self._checked_product(requested["result_ref"])
+            bounds = json.loads(state["scope"]["series_reference"])
+            require(all(item["options"].get(k) == v for k, v in bounds.items()),
+                    "The saved result does not cover the requested parameters")
+            selected: dict[str, Any] = dict(item["options"], input=self.materials.variables[item["source"]["id"]])
+            if requested.get("fresh"):
+                selected["fresh"] = True
+            host, binding = bind_reference(self.materials, item, "refresh" if requested.get("fresh") else "recall",
+                                           selected)
+            return selected, "result", host, binding
         opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
                   and row["status"] == "ok" and row["revision"] == state["revision"]
                   and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
@@ -730,7 +778,7 @@ class NativeWork:
                                  clock=opened[variable].get("clock"))
         if selected.get("fresh") is False:
             selected.pop("fresh")
-        return selected, "comparison" if prior else "reference"
+        return selected, "comparison" if prior else "reference", {}, {}
 
     def _rechecks(self, calls):
         """Resolve only admitted actions and recheck the previous owner on use."""
@@ -754,18 +802,33 @@ class NativeWork:
 
     def _dispatch(self, *, during=None):
         calls = self.work.dispatch(self.capacity, during=during)
+        dispatched = []
         for call in calls:
             self.calls[call["request"]] = dict(call)
-            if call["tool"] == SERIES:
+            if call["tool"] == SERIES and call["id"] in self.bound_reads:
+                try:
+                    product = self._checked_product(self.bound_reads[call["id"]])
+                    intent = "refresh" if call["arguments"].get("fresh") else "calculate"
+                    host, binding = bind_reference(self.materials, product, intent, call["arguments"])
+                except InvalidPlan:
+                    self.calls.pop(call["request"])
+                    self.work.observe(call["request"], status="error", summary="The selected result is no longer current.",
+                                      ref=call["request"])
+                    continue
+                self.calls[call["request"]].update(host)
+                call["revalidated"] = dict(binding, request=call["request"])
+            elif call["tool"] == SERIES:
                 call["inputs"] = [item for row in self.work.journal.load()["nodes"].values()
                                   if row["status"] == "ok" and row.get("tool") == "agent_resource_open"
                                   and (item := row.get("receipt", {}).get("outline", {}).get("material"))
                                   and item.get("variable") == call["arguments"].get("input")]
-        validated = {item["request"]: item for item in self._rechecks(calls)}
-        for call in calls:
+            dispatched.append(call)
+        unbound = [c for c in dispatched if "revalidated" not in c]
+        validated = {item["request"]: item for item in self._rechecks(unbound)}
+        for call in unbound:
             if call["request"] in validated:
                 call["revalidated"] = validated[call["request"]]
-        return calls
+        return dispatched
 
     def _next(self):
         route = self.work.next(self.capacity)
@@ -774,7 +837,8 @@ class NativeWork:
         if route["action"] == "model":
             if self.parameter_edit and not self.supplements:
                 state = self.work.journal.load()
-                if (not state["model_count"] and len(state["nodes"]) == 3 and not delivery_limits(state["nodes"])
+                if (not state["model_count"] and len(state["nodes"]) == (2 if self.bound_reads else 3)
+                        and not delivery_limits(state["nodes"])
                         and all(r["status"] in {"ok", "resolved"} for r in state["nodes"].values())):
                     return {"action": "direct", "through": state["seq"]}
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
@@ -783,8 +847,10 @@ class NativeWork:
             if (self.config.get("thinInitialContext") and self.gateway_names
                     and self.config["dataGateway"].get("onDemandTools")):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
+            products = (self.products if previous and selected and selected[3] == self.products
+                        and not self.supplements and not selected[2] else [])
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
-                                    inputs=self.materials.available(), managed=True)
+                                    inputs=self.materials.available(products), managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
@@ -814,7 +880,8 @@ class NativeWork:
                 "Direct delivery is unavailable")
         state = self.work.journal.load()
         require(self.parameter_edit and state["scope"].get("parameter_edit") == self.parameter_edit
-                and not state["model_count"] and len(state["nodes"]) == 3, "Open delivery contract")
+                and not state["model_count"] and len(state["nodes"]) == (2 if self.bound_reads else 3),
+                "Open delivery contract")
         verify_predecessor(state)
         answer = measurement_reply(state["nodes"], self.input)
         self.work.deliver(answer, expected=route["through"])
@@ -1087,6 +1154,7 @@ class NativeWork:
             proposal["changes"] = self._edits(proposal)
         external = []
         series = {}
+        references = {}
         for call in calls:
             require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection"}
                     == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] == SERIES),
@@ -1100,10 +1168,12 @@ class NativeWork:
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
             if call["tool"] == SERIES:
-                selected, role = self._series_selection(call)
+                selected, role, host, binding = self._series_selection(call)
                 require(all(item["selection"]["input"] != selected["input"] for item in series.values()),
                         "Review the first calculation before selecting a second view of the same input")
-                series[call_id] = dict(request=call_id, selection=selected, role=role)
+                series[call_id] = dict(binding, request=call_id, selection=selected, role=role)
+                if host:
+                    references[call_id] = host
                 external[-1].update(fingerprint=digest(selected), original_fingerprint=call["fingerprint"])
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
@@ -1114,11 +1184,12 @@ class NativeWork:
         for row in external:
             if row["request"] in series:
                 row["series_role"] = series[row["request"]]["role"]
+                row.update(references.get(row["request"], {}))
             self.calls[row["request"]] = row
             if row["request"] in self.early_errors:
                 self.event(self.early_errors.pop(row["request"]))
         self.claim = None
-        for item in self._rechecks(external):
+        for item in self._rechecks([item for item in external if "reference" not in item]):
             series[item["request"]].update(item)
         return {"accepted": True, **({"calculations": list(series.values())} if series else {})}
 
@@ -1464,7 +1535,8 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     if "product_policy" in state["scope"] or check_coverage:
         direct = "parameter_edit" in state["scope"] and state["model_count"] == 0 and result["outcome"] == "complete"
         if direct:
-            require(work_acceptance.direct_reply(closed=len(nodes) == 3 and not limits,
+            count = 2 if "reference_policy" in state["scope"] else 3
+            require(work_acceptance.direct_reply(closed=len(nodes) == count and not limits,
                                                  verdict=result["acceptance"]["verdict"]),
                     "Unverified direct reply")
         verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),

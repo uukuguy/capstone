@@ -23,6 +23,55 @@ export function previewText(bytes,truncated,resource){
  return {...sample,format:'binary'};
 }
 
+/** Materialization is private. Reading a text sample is a separate operation. */
+async function materialize(config,callId,resource,signal,preview=false){
+   signal?.throwIfAborted();
+   const key=createHash('sha256').update(JSON.stringify([callId,resource.resource_id])).digest('hex')+'.json';
+   const request=JSON.stringify({resource_id:resource.resource_id});
+   const temporary=join(config.resourceReferencePath,'requests',key+'.tmp');
+   try{await writeFile(temporary,request,{flag:'wx'});await rename(temporary,join(config.resourceReferencePath,'requests',key));}
+   catch(error){if(error.code!=='EEXIST'||await readFile(join(config.resourceReferencePath,'requests',key),'utf8')!==request)throw error;}
+   while(Date.now()<config.deadlineAt){
+    signal?.throwIfAborted();
+    try{
+     const raw=await readFile(join(config.resourceReferencePath,'responses',key),'utf8');
+     if(Buffer.byteLength(raw)>8192)throw Error('Resource receipt exceeds bounds');
+     const receipt=JSON.parse(raw);
+     if(receipt.ok!==true)return null;
+     const expected=resolve(config.resourceInputRoot,'resources',resource.resource_id,resource.file_name);
+     if(receipt.path!==expected||JSON.stringify(canonical(receipt.resource))!==JSON.stringify(canonical(resource)))throw Error('Resource receipt identity changed');
+     const file=await open(receipt.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+     try{
+      const stat=await file.stat();
+      if(!stat.isFile()||stat.size!==resource.size_bytes)throw Error('Resource source identity changed');
+      if(preview){
+       const buffer=Buffer.alloc(Math.min(4096,stat.size));
+       const {bytesRead}=await file.read(buffer,0,buffer.length,0);
+       receipt.preview=previewText(buffer.subarray(0,bytesRead),bytesRead<stat.size,resource);
+      }
+     }finally{await file.close();}
+     const source_ref=`resource:${resource.resource_id}:${resource.version}:${resource.sha256}`;
+     const historical=Boolean(config.resourceOrigins?.some(item=>item.resource_id===resource.resource_id));
+     config.deliveryReviewSources??=[];
+     if(!config.deliveryReviewSources.some(item=>item.source_ref===source_ref))config.deliveryReviewSources.push({path:receipt.path,file_name:resource.file_name,size_bytes:resource.size_bytes,sha256:resource.sha256,source_ref,origin:historical?'previous_product':'original_input'});
+     return {receipt,source_ref,historical};
+    }catch(error){if(error.code!=='ENOENT')throw error;}
+    await delay(10,undefined,{signal});
+   }
+   throw Error('Resource open deadline expired; do not claim source bytes were read');
+}
+
+export async function bindCalculationSource(config,callId,material,signal){
+ const resource=config.resourceReferences?.find(r=>r.resource_id===material.id&&
+   r.version===material.version&&r.sha256===material.sha256);
+ if(!resource||config.resourceOrigins?.some(row=>row.resource_id===material.id))
+   throw Error('File reference unavailable');
+ const ref=`resource:${material.id}:${material.version}:${material.sha256}`;
+ if(config.deliveryReviewSources?.some(source=>source.source_ref===ref))return;
+ const bound=await materialize(config,callId,resource,signal);
+ if(!bound||bound.historical||bound.source_ref!==ref)throw Error('File reference changed');
+}
+
 /** Source references are frozen by the host; models cannot select paths or endpoints. */
 export function createResourceReferenceTools(config){
  if(!config.resourceReferencePath||!config.resourceReferences?.length)return [];
@@ -36,42 +85,13 @@ export function createResourceReferenceTools(config){
   async execute(callId,args,signal){
    const resource=resources.get(args?.resource_id);
    if(!resource||Object.keys(args).some(key=>key!=='resource_id'))return {isError:true,content:[{type:'text',text:'Resource reference is not admitted for this task.'}]};
-   signal?.throwIfAborted();
-   const key=createHash('sha256').update(JSON.stringify([callId,resource.resource_id])).digest('hex')+'.json';
-   const request=JSON.stringify({resource_id:resource.resource_id});
-   const temporary=join(config.resourceReferencePath,'requests',key+'.tmp');
-   try{await writeFile(temporary,request,{flag:'wx'});await rename(temporary,join(config.resourceReferencePath,'requests',key));}
-   catch(error){if(error.code!=='EEXIST'||await readFile(join(config.resourceReferencePath,'requests',key),'utf8')!==request)throw error;}
-   while(Date.now()<config.deadlineAt){
-    signal?.throwIfAborted();
-    try{
-     const raw=await readFile(join(config.resourceReferencePath,'responses',key),'utf8');
-     if(Buffer.byteLength(raw)>8192)throw Error('Resource receipt exceeds bounds');
-     const receipt=JSON.parse(raw);
-     if(receipt.ok!==true)return {isError:true,content:[{type:'text',text:'The referenced resource could not be opened. Do not claim it was read.'}]};
-     const expected=resolve(config.resourceInputRoot,'resources',resource.resource_id,resource.file_name);
-     if(receipt.path!==expected||JSON.stringify(canonical(receipt.resource))!==JSON.stringify(canonical(resource)))throw Error('Resource receipt identity changed');
-     const file=await open(receipt.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-     try{
-      const stat=await file.stat();
-      if(!stat.isFile()||stat.size!==resource.size_bytes)throw Error('Resource source identity changed');
-      const buffer=Buffer.alloc(Math.min(4096,stat.size));
-      const {bytesRead}=await file.read(buffer,0,buffer.length,0);
-      const truncated=bytesRead<stat.size;
-      receipt.preview=previewText(buffer.subarray(0,bytesRead),truncated,resource);
-     }finally{await file.close();}
-     const source_ref=`resource:${resource.resource_id}:${resource.version}:${resource.sha256}`;
-     const historical=Boolean(config.resourceOrigins?.some(item=>item.resource_id===resource.resource_id));
-     config.deliveryReviewSources??=[];
-     if(!config.deliveryReviewSources.some(item=>item.source_ref===source_ref))config.deliveryReviewSources.push({path:receipt.path,file_name:resource.file_name,size_bytes:resource.size_bytes,sha256:resource.sha256,source_ref,origin:historical?'previous_product':'original_input'});
-     config.contextDiagnosticSources?.set(callId,{kind:'file',id:resource.resource_id,
-       revision:String(resource.version),digest:resource.sha256,offset:0,length:receipt.preview.bytes_read,
-       delivery:receipt.preview.text===undefined?'reference':'preview'});
-     return {content:[{type:'text',text:JSON.stringify({...receipt,source_ref,historical_only:historical})}],details:{event:'tool_result',capability:'agent_resource_open',ok:true,result:receipt,evidence_refs:[]}};
-    }catch(error){if(error.code!=='ENOENT')throw error;}
-    await delay(10,undefined,{signal});
-   }
-   throw Error('Resource open deadline expired; do not claim source bytes were read');
+   const bound=await materialize(config,callId,resource,signal,true);
+   if(!bound)return {isError:true,content:[{type:'text',text:'The referenced resource could not be opened. Do not claim it was read.'}]};
+   const {receipt,source_ref,historical}=bound;
+   config.contextDiagnosticSources?.set(callId,{kind:'file',id:resource.resource_id,
+     revision:String(resource.version),digest:resource.sha256,offset:0,length:receipt.preview.bytes_read,
+     delivery:receipt.preview.text===undefined?'reference':'preview'});
+   return {content:[{type:'text',text:JSON.stringify({...receipt,source_ref,historical_only:historical})}],details:{event:'tool_result',capability:'agent_resource_open',ok:true,result:receipt,evidence_refs:[]}};
   }},...(Number.isSafeInteger(config.resourceReadBytes)&&rangeResources.size?[createRangeTool(config,rangeResources)]:[])];
 }
 

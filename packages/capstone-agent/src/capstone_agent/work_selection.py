@@ -104,6 +104,39 @@ def compile_selection(value, instruction, resources):
     return list(plan.values()), requirements
 
 
+def plan_references(plan, requirements, products, materials):
+    """Remove redundant preparation only for selections with one verified source.
+
+    A preview that was itself selected remains a separate read. A different
+    consumer of the same input also keeps its own dependency.
+    """
+    from .native_materials import OPEN, SERIES, result_ref
+
+    index = {row["id"]: row for row in plan}
+    retained = {rule["read"] for rule in requirements}
+    bindings, replaced = {}, set()
+    for key, row in index.items():
+        if row["tool"] != SERIES or len(row["depends"]) != 1:
+            continue
+        dependency, = row["depends"]
+        source = index.get(dependency)
+        if not source or source["tool"] != OPEN:
+            continue
+        resource = source["arguments"]["resource_id"]
+        args = row["arguments"]
+        matches = [p for p in products if p["source"]["id"] == resource and materials.admits(p["source"])]
+        if len(matches) > 1:
+            options = {k: v for k, v in args.items() if k not in {"input", "fresh"}}
+            matches = [p for p in matches if p["options"] == options]
+        if len(matches) != 1 or materials.variables.get(resource) != args["input"]:
+            continue
+        bindings[key] = result_ref(matches[0])
+        replaced.add(dependency)
+        index[key] = dict(row, depends=[])
+    retained.update(key for row in index.values() for key in row["depends"])
+    return [row for key, row in index.items() if key not in replaced - retained], bindings
+
+
 # Parse a closed quantity notation only after a series operation is chosen.
 # The notation alone cannot choose an operation or an input.
 _QUANTITY = r"([0-9]{1,9}(?:\.[0-9]{1,9})?)"

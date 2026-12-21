@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import stat
 
+from capability_agent.runtime import work_reference
 from capability_agent.runtime.work_graph import digest, require
 
 
@@ -89,7 +90,12 @@ class NativeMaterials:
         self.variables = {key: f"CAPSTONE_INPUT_{i}" for i, key in enumerate(self.records, 1)}
         self.bash = "bash" in config["applicationPolicy"]["allowed_tools"]
 
-    def available(self):
+    def admits(self, source):
+        row = self.records.get(source["id"])
+        return bool(self.bash and OPEN in self.methods and row and source["id"] not in self.historical
+                    and _identity(row) == source)
+
+    def available(self, products=()):
         if not self.records:
             return None
         rows = []
@@ -102,7 +108,13 @@ class NativeMaterials:
             if self.attached is not None:
                 summary["attached_here"] = key in self.attached
             rows.append(dict(summary, origin="previous_product" if key in self.historical else "input"))
-        return dict(available=rows, total=len(self.records), methods=self.methods)
+        directory = dict(available=rows, total=len(self.records), methods=self.methods)
+        results = [dict(result_ref=result_ref(item), resource_id=item["source"]["id"],
+                        version=item["source"]["version"], parameters=item["options"], tool=SERIES)
+                   for item in products if self.admits(item["source"])]
+        if results:
+            directory["results"] = results
+        return directory
 
     def receipt(self, name, call, result):
         details = result.get("details") or {}
@@ -346,6 +358,12 @@ def series_receipt(nodes, call, result, *, task, call_id):
             and isinstance(args, dict) and digest(args) == expected, "Unmatched calculation")
     opened = {item["variable"]: item for row in nodes.values() if row["status"] == "ok"
               and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
+    if "reference" in call:
+        require(args.get("input") == variable, "Changed result reference input")
+        work_reference.verify_effects(call["reference"]["route"], details.get("effects"))
+        opened = {variable: call["source"]}
+    else:
+        require("effects" not in details, "Unselected reference")
     require(variable in opened and (args.get("input") == variable or "input" not in args and len(opened) == 1),
             "Unopened series input")
     source = {key: opened[variable][key] for key in ("id", "version", "sha256")}
@@ -354,6 +372,8 @@ def series_receipt(nodes, call, result, *, task, call_id):
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
     proof = dict(options=args, variable=variable, result_digest=digest(parsed))
+    if "reference" in call:
+        proof["reference"] = dict(call["reference"], effects=details["effects"])
     if "series_role" in call:
         proof["role"] = call["series_role"]
         if call["series_role"] == "reference" and (clock := opened[variable].get("clock")):
@@ -384,10 +404,12 @@ def _series_source(row, nodes):
                  and (item := node.get("receipt", {}).get("outline", {}).get("material"))
                  and item.get("variable") == proof["variable"] and _source(item) == _source(source)]
     require(digest(options) == expected and proof["result_digest"] == digest(summary)
-            and options.get("input", proof["variable"]) == proof["variable"] and bool(materials),
+            and options.get("input", proof["variable"]) == proof["variable"] and (materials or "reference" in proof),
             "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
-    if row["kind"] == "external" and "series_reference" in row["scope"]:
+    if "reference" in proof:
+        _verify_reference(row, source, proof)
+    elif row["kind"] == "external" and "series_reference" in row["scope"]:
         from .work_selection import series_action
         earlier = any(
             previous["status"] == "ok" and previous.get("tool") == SERIES
@@ -462,6 +484,69 @@ def _stamp(record, source, options):
     return digest(["calculation-recheck/1", record, source, _parameters(options)])
 
 
+def result_ref(product):
+    """A stable selector within an authenticated chain. It is never a credential."""
+    proof = product["proof"]
+    return "result_" + digest([proof.get("original", proof["predecessor"]), proof["node"], proof["method"],
+                               product["source"], product["options"], proof["result_digest"]])[:32]
+
+
+def bind_reference(materials, product, operation, selection):
+    """Resolve an already selected operation before permitting an SDK call."""
+    source, previous, proof = product["source"], product["options"], product["proof"]
+    variable = materials.variables.get(source["id"])
+    matched = previous == _parameters(selection)
+    current = (product["stamp"] == _stamp(proof, source, previous)
+               and digest(json.loads(product["body"])) == proof["result_digest"])
+    route = work_reference.resolve(operation, allowed=materials.admits(source), current=current,
+                                   unique=bool(variable and variable == selection.get("input")), matched=matched)
+    require(route != "blocked" and (operation == "refresh") == selection.get("fresh", False),
+            "Invalid or stale result reference")
+    record = dict(operation=operation, result_ref=result_ref(product), route=route)
+    if not matched:
+        record.update(origin=proof, parameters=previous)
+    bound = dict(material=dict(source, variable=variable), selection=selection, route=route)
+    host = dict(reference=record, source=source)
+    if route == "saved":
+        host["revalidation"] = proof
+        bound.update(body=product["body"], variable=variable)
+    elif matched:
+        host["repetition"] = proof
+    return host, bound
+
+
+def _verify_reference(row, source, proof):
+    ref = proof["reference"]
+    operation = ref["operation"]
+    scope = row["scope"]
+    options = proof["options"]
+    saved = proof.get("revalidation")
+    origin = saved or proof.get("repetition") or ref.get("origin")
+    require(isinstance(origin, dict) and scope.get("reference_policy") == work_reference.POLICY
+            and origin.get("slot") in scope, "Missing reference owner")
+    previous = ref.get("parameters", _parameters(options))
+    stamp = _stamp(origin, source, previous)
+    matched = previous == _parameters(options)
+    require(scope[origin["slot"]] == stamp and scope.get("bind_" + origin["slot"]) == digest([stamp, proof["variable"]])
+            and ref["result_ref"] == result_ref(dict(proof=origin, source=source, options=previous)),
+            "Reference does not match the admitted source and method")
+    route = work_reference.resolve(operation, allowed=True, current=True, unique=True, matched=matched)
+    require(route != "blocked" and ref["route"] == route and (route == "saved") == bool(saved)
+            and (operation == "refresh") is options.get("fresh", False)
+            and (("repetition" in proof) == (operation == "refresh" and matched))
+            and ("origin" in ref) == ("parameters" in ref) == (not matched)
+            and options.get("input") == proof["variable"], "Incorrect reference action")
+    work_reference.verify_effects(route, ref["effects"])
+    if row["kind"] == "external":
+        bounds = json.loads(scope["series_reference"])
+        require(matched and operation in {"recall", "refresh"} and proof.get("role") == "result"
+                and all(previous.get(k) == v for k, v in bounds.items()), "Conflicting result reference")
+    else:
+        require(row["kind"] == "read" and row.get("host_required") and not row["depends"],
+                "Reference must be selected by the host")
+    return origin
+
+
 def prior_calculations(state, predecessor, previous_executor, executor):
     """Offer a bounded private index of settled, explicitly delivered products."""
     if not previous_executor or not executor or dict(executor) != previous_executor:
@@ -490,6 +575,43 @@ def prior_calculations(state, predecessor, previous_executor, executor):
         choices.append(dict(proof=proof, source=source, options=options, body=receipt["summary"],
                             stamp=_stamp(proof, source, options)))
     return choices
+
+
+def passive_revision(state, depth, previous_executor, executor):
+    """A neutral turn can preserve a reference, never a right to use it."""
+    scope = state["scope"]
+    settled = (state["status"] == "done" and not state.get("interruption")
+               and not state["prior_direct"] and not state["unresolved"]
+               and state["result"]["outcome"] in {"complete", "limited"})
+    unchanged = bool(previous_executor and executor and previous_executor == dict(executor)
+                     and state.get("predecessor") and "recheck_0" in scope and "recheck_1" not in scope
+                     and scope.get("work_inputs") == digest({"schema": "work-inputs/1", "attached": []})
+                     and scope.get("series_reference") == "{}" and "parameter_edit" not in scope
+                     and len(state["instructions"]) == 1)
+    nodes = state["nodes"]
+    previews = uncovered_previews(nodes)
+    passive = not nodes or (len(previews) == 1 and state["result"]["outcome"] == "limited"
+        and all(r["kind"] == "external" and k in previews or r["kind"] == "finding"
+                and r["status"] in {"supported", "limited"} and r["refs"] == previews
+                for k, r in nodes.items()))
+    return work_reference.retain(depth, settled=settled, unchanged=unchanged, passive=passive)
+
+
+def relink_calculation(state, earlier, predecessor):
+    """Use only the exact predecessor, verified receipt and version indexed when this turn started."""
+    if (not earlier or earlier[0] != state["predecessor"] or earlier[2] or len(earlier[3]) != 1):
+        return []
+    product, = earlier[3]
+    if state["scope"]["recheck_0"] != product["stamp"]:
+        return []
+    for key in uncovered_previews(state["nodes"]):
+        item = state["nodes"][key]["receipt"]["outline"]["material"]
+        if _source(item) != _source(product["source"]):
+            return []
+    old = product["proof"]
+    proof = dict(old, original=old.get("original", old["predecessor"]), via=old.get("via", 0) + 1,
+                 predecessor=digest(predecessor))
+    return [dict(product, proof=proof, stamp=_stamp(proof, product["source"], product["options"]))]
 
 
 def revalidate_calculation(nodes, call, materials, choices):
@@ -537,19 +659,28 @@ def verify_parameter_edit(state):
             and scope.get("work_inputs") == digest({"schema": "work-inputs/1", "attached": []})
             and "recheck_1" not in scope, "Ambiguous parameter update")
     key, row = reads[0]
+    by_reference = "reference_policy" in scope
     require(row["scope"] == scope and row.get("host_required") and row.get("author") == "host"
-            and len(row["depends"]) == 1, "Unbound parameter update")
+            and len(row["depends"]) == (0 if by_reference else 1), "Unbound parameter update")
     origin = json.loads(encoded)
     source, proof, options = origin["source"], origin["proof"], origin["options"]
     require(proof["predecessor"] == digest(state["predecessor"]) and proof["slot"] == "recheck_0"
             and scope["recheck_0"] == _stamp(proof, source, options), "Unbound previous operation")
-    opened = state["nodes"][row["depends"][0]]
     update = single_parameter(state["instruction"])
     require(len(update) == 1 and _parameters(row["arguments"]) == {**options, **update}
-            and opened.get("tool") == OPEN and opened["arguments"] == {"resource_id": source["id"]}
-            and opened.get("author") == "host" and opened.get("host_required")
-            and opened.get("revision") == state["revision"] and not row["arguments"].get("fresh"),
-            "Incorrect parameter replacement")
+            and not row["arguments"].get("fresh"), "Incorrect parameter replacement")
+    if by_reference:
+        require(scope.get("bind_recheck_0") == digest([scope["recheck_0"], row["arguments"].get("input")]),
+                "Unbound source reference")
+        if row["status"] == "ok":
+            ref = row["receipt"]["outline"]["calculation"].get("reference", {})
+            require(ref.get("operation") == "calculate" and ref.get("result_ref") == result_ref(origin),
+                    "Missing parameter reference")
+    else:
+        opened = state["nodes"][row["depends"][0]]
+        require(opened.get("tool") == OPEN and opened["arguments"] == {"resource_id": source["id"]}
+                and opened.get("author") == "host" and opened.get("host_required")
+                and opened.get("revision") == state["revision"], "Incorrect parameter dependency")
     if row["status"] == "ok":
         require(_series_source(row, state["nodes"]) == _source(source), "Changed source version")
     rules = [r for r in state["nodes"].values() if r.get("host_requirement", {}).get("read") == key]
@@ -565,6 +696,12 @@ def verify_predecessor(state):
         if row.get("tool") != SERIES or row["status"] != "ok":
             continue
         proof = row["receipt"]["outline"]["calculation"]
+        if "reference" in proof:
+            source, = row["receipt"]["outline"]["program_inputs"]
+            origin = _verify_reference(row, source, proof)
+            require(state.get("predecessor") and origin["predecessor"] == digest(state["predecessor"])
+                    and row["revision"] == state["revision"] and row["scope"] == state["scope"],
+                    "Reference belongs to a different revision")
         if row["kind"] == "external" and ("series_reference" in state["scope"] or "role" in proof):
             require(row["revision"] == state["revision"] and "series_reference" in state["scope"]
                     and row["scope"].get("series_reference") == state["scope"]["series_reference"],

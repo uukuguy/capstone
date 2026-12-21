@@ -222,6 +222,10 @@ def render_series(record, zh, *, policy=POLICY):
 
 def _calculation_history(proof, zh):
     if "revalidation" in proof:
+        if "reference" in proof:
+            return ("已核对文件版本、计算方法和参数，按引用取回此前的结果。本轮没有重新读取原文件或重新计算。" if zh else
+                    "This run verified the file version, method and parameters. It reused the result by reference "
+                    "without reopening the original file or repeating the calculation.")
         return ("本轮重新核对了附件内容、版本和计算参数，复用了此前的计算结果。" if zh else
                 "This run checked the file contents, version and parameters again and reused the verified result.")
     if "repetition" in proof:

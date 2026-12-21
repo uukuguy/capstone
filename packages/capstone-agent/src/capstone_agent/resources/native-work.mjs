@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
+import {bindCalculationSource} from './resource-reference-tools.mjs';
 
 export const workToolName='agent_work';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -68,6 +69,7 @@ export function seriesTool(config,bash){
     name:seriesName,label:'Sampled series',
     description:'Analyze an opened time-series table. Compute FFT and Welch peaks, band energy, narrow-band RMS, Prony and matrix pencil estimates, and an illustrative causal alert replay for the first signal. Default: timestamp first, up to 8 varying signals, full record. No live notification.',
     parameters:{type:'object',additionalProperties:false,properties:{
+      result_ref:{type:'string',pattern:'^result_[a-f0-9]{32}$'},
       input:{type:'string',pattern:'^CAPSTONE_INPUT_[1-9][0-9]*$',description:'Required only for multiple opened files.'},
       time_column:{...position,description:'One-based timestamp or seconds column.'},
       columns:{type:'array',items:position,uniqueItems:true,minItems:1,maxItems:8,description:'One-based signal column indices, primary first.'},
@@ -82,7 +84,7 @@ export function seriesTool(config,bash){
       if(binding&&binding.request!==id)throw Error('Wrong calculation request.');
       const args=binding?.selection??proposed;
       const {input,fresh,...options}=args;
-      const candidates=(config.workInputs??[]).filter(r=>input===undefined||r.variable===input);
+      const candidates=(binding?.material?[binding.material]:config.workInputs??[]).filter(r=>input===undefined||r.variable===input);
       if(candidates.length!==1)throw Error('Select one opened input by its variable in file_access.');
       const {variable,sha256}=candidates[0];
       const request=JSON.stringify({variable,sha256,options});
@@ -90,14 +92,25 @@ export function seriesTool(config,bash){
       const command="export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"+
         "exec python3 -I -B '"+path.replaceAll("'","'\\''")+"' <<'CAPSTONE_REQUEST'\n"+request+"\nCAPSTONE_REQUEST";
       const previous=binding?.body?binding:undefined;
+      const effects=[];
       let result;
       try{
         signal?.throwIfAborted();
         if(previous){
           if(fresh||previous.request!==id||previous.variable!==variable)throw Error();
+          if(binding.material&&binding.route!=='saved')throw Error();
           result=JSON.parse(previous.body);
+          effects.push('lookup');
         }else{
-          const raw=await run.execute(id,{command,timeout:45},signal);
+          let runner=run;
+          if(binding?.material){
+            if(binding.route!=='evaluate')throw Error('Unbound reference');
+            await bindCalculationSource(config,id,binding.material,signal);
+            effects.push('bind');
+            runner=bindWorkInputs({...config,workInputs:[binding.material]},bash);
+          }
+          const raw=await runner.execute(id,{command,timeout:45},signal);
+          effects.push('run');
           if(raw.isError||raw.content?.length!==1)throw Error();
           result=JSON.parse(raw.content[0].text);
         }
@@ -108,7 +121,8 @@ export function seriesTool(config,bash){
       if(result?.error)throw Error(result.error);
       if(result?.schema!=='sampled-series/2'||result.sha256!==sha256)throw Error('Invalid series receipt.');
       return {content:[{type:'text',text:JSON.stringify(result)}],
-        details:{capability:seriesName,ok:true,variable,selection:args,...(previous?{revalidated:true}:{})}};
+        details:{capability:seriesName,ok:true,variable,selection:args,...(previous?{revalidated:true}:{}),
+          ...(binding?.material?{effects}:{})}};
     },
   };
 }
@@ -118,7 +132,7 @@ export function seriesTool(config,bash){
 export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={},state){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
-  if(!state?.opened?.size)active=active.filter(t=>t.name!==seriesName);
+  if(!state?.opened?.size&&!state?.results?.length)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
   // Published catalog searches retain the external loader and its exact schema.
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
@@ -129,6 +143,15 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
     if(!tool.parameters?.properties)return tool;
+    if(tool.name===seriesName){
+      const base={...tool.parameters.properties};
+      if(state?.results?.length)base.result_ref={type:'string',enum:state.results};
+      else delete base.result_ref;
+      if(!state?.opened?.size)return {...tool,
+        description:'Read a verified analysis from inputs.results. Set fresh to recompute the same measurements from the file reference.',
+        parameters:{...tool.parameters,properties:{result_ref:base.result_ref,fresh:base.fresh},required:['result_ref']}};
+      tool={...tool,parameters:{...tool.parameters,properties:base}};
+    }
     if(tool.name===seriesName&&!state?.measurements){
       const {band_hz,last_seconds,columns,...properties}=tool.parameters.properties;
       if(state.timestamped){
@@ -533,6 +556,8 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     // Keep unchanged selected originals in event order. Changing request
     // identity, remaining budget and latest trigger follow the stable data.
     const packet={observations,findings,objects,limits,index,...other,diagnostic,decision_need};
+    if(packet.scope)packet.scope=Object.fromEntries(Object.entries(packet.scope)
+      .filter(([name])=>!name.startsWith('recheck_')&&!name.startsWith('bind_recheck_')&&name!=='parameter_edit'));
     // A checked response continues one specific request. Keep that request
     // with the current selection, separate from historical model judgments.
     const prior=packet.historical_work;

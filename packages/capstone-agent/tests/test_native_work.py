@@ -3956,7 +3956,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
     previous = None
 
-    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False, amendment=False):
+    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
+                amendment=False, passive=None, lookup=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
@@ -3965,6 +3966,9 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         request.native_context["session_work"]["goal_revision"] = goal
         if amendment:
             request.instruction = "只看最后 60 秒。"
+            request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
+        if passive or lookup:
+            request.instruction = "What is damping?" if passive == "concept" else "Check the previous result."
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         request.executor_identity = executor
         cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
@@ -3991,7 +3995,31 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
                 dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
         responses = [] if amendment else [DONE] if protected else [first, choice, DONE]
-        _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage,
+        sent = []
+        if passive:
+            responses = [DONE] if passive == "concept" else [first, DONE]
+        if lookup:
+            if lookup == "refresh":
+                from capability_agent.runtime.work_graph import digest
+                key = digest(["lookup", resource["resource_id"]]) + ".json"
+                (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(
+                    json.dumps(dict(ok=True, path=str(path), resource=resource)))
+            else:
+                # A result lookup has no staged bytes and no materialization response for its call.
+                path.unlink()
+            def recall():
+                ref, = work_view(sent[0])["inputs"]["results"]
+                tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
+                props = tools["agent_series_analyze"]["parameters"]["properties"]
+                assert props["result_ref"]["enum"] == [ref["result_ref"]]
+                assert set(props) == {"result_ref", "fresh"}
+                assert "bind_recheck_0" not in work_view(sent[0])["scope"]
+                assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
+                assert "proof" not in ref and "body" not in ref
+                return select("agent_series_analyze",
+                              dict(result_ref=ref["result_ref"], fresh=lookup == "refresh"), "lookup")
+            responses = [recall, DONE]
+        _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
                                             on_checkpoint=lambda answer, events: answers.append(answer))
         starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
         assert len(starts) == len(responses)
@@ -4004,6 +4032,14 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=request.parent_attempt_id,
                      status="completed", answer=answers[0], work_receipt=receipt))
         previous = request.parent_attempt_id
+        if passive:
+            assert "recheck_0" in state["scope"]
+            assert not any(r.get("tool") == "agent_series_analyze" for r in state["nodes"].values())
+            return state, {}
+        if lookup or amendment or protected:
+            requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+            assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
+            assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
         calc, = [r for r in state["nodes"].values() if r.get("tool") == "agent_series_analyze"]
         if tamper:
             assert calc["status"] == "error" and "1.25 Hz" not in answers[0]
@@ -4051,11 +4087,13 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     selected, loaded = execute(8, dict(opts, last_seconds=40), body=replacement,
                                executor=upgraded, goal=2, protected=True)
     assert loaded["revalidation"]["result_digest"] == retargeted["result_digest"]
-    assert selected["model_count"] == 1 and selected["read_count"] == 2
+    assert selected["model_count"] == 1 and selected["read_count"] == 1
+    assert loaded["reference"]["effects"] == ["lookup"]
     amended, actual = execute(9, {}, body=replacement, executor=upgraded, goal=2, amendment=True)
     assert actual["options"] == dict(opts, last_seconds=60, input="CAPSTONE_INPUT_1")
     assert "revalidation" not in actual and actual["result_digest"] != loaded["result_digest"]
-    assert amended["model_count"] == 0 and amended["read_count"] == 2
+    assert amended["model_count"] == 0 and amended["read_count"] == 1
+    assert actual["reference"]["effects"] == ["bind", "run"]
     assert amended["result"]["acceptance"] == dict(schema="work-acceptance/1", covered=True, required=1,
                                                     resolved=1, cited=1, verdict="complete")
     assert "2400" in amended["result"]["text"]
@@ -4073,7 +4111,27 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         with pytest.raises(ValueError):
             _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-9",
                            "只看最后 60 秒。", forged["result"]["text"])
-    execute(10, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    execute(10, {}, body=replacement, executor=upgraded, goal=2, passive="preview")
+    concept, _ = execute(11, {}, body=replacement, executor=upgraded, goal=2, passive="concept")
+    assert not concept["nodes"]
+    carried, saved = execute(12, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    assert saved["revalidation"]["via"] == 2 and saved["result_digest"] == actual["result_digest"]
+    assert saved["reference"]["effects"] == ["lookup"]
+    assert carried["predecessor"]["run"] == "attempt-11"
+    assert "without reopening" in carried["result"]["text"] and "file contents" not in carried["result"]["text"]
+    for origin in (carried, amended):
+        for key, value in (("effects", ["bind", "run", "preview"]), ("route", "blocked"),
+                           ("operation", "refresh"), ("result_ref", "result_fake")):
+            forged = deepcopy(origin)
+            calc = next(r for r in forged["nodes"].values() if r.get("tool") == "agent_series_analyze")
+            calc["receipt"]["outline"]["calculation"]["reference"][key] = value
+            with pytest.raises(ValueError):
+                verify_predecessor(forged)
+    refreshed, again = execute(13, {}, body=replacement, executor=upgraded, goal=2, lookup="refresh")
+    assert again["repetition"]["result_digest"] == saved["result_digest"] == again["result_digest"]
+    assert again["reference"]["effects"] == ["bind", "run"] and "revalidation" not in again
+    assert "recomputed" in refreshed["result"]["text"]
+    execute(14, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
 
 
 @pytest.mark.parametrize("scoped", [False, True])
