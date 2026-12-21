@@ -586,6 +586,7 @@ class GeneralPiProcess:
         committed_delivery = None
         committed_alignment = None
         completed_answer: str | None = None
+        waiting_for_main = False
         work_instructions = {}
 
         def forward_instructions(poll):
@@ -821,10 +822,23 @@ class GeneralPiProcess:
                     if work_port and event['type'] == 'general_pi_instruction_consumed':
                         key = event['instruction_id']
                         work_port.supplement(key, work_instructions[key])
+                    # An SDK turn may only run application-selected reads.
+                    # Publish its model boundary after the main queue entry
+                    # is checked and bound to the current Work claim.
+                    if work_port and event['type'] == 'turn_start':
+                        waiting_for_main = True
+                        continue
+                    if work_port and event['type'] == 'turn_end' and waiting_for_main:
+                        waiting_for_main = False
+                        continue
                     preview = event.pop('work_preview', None)
                     on_event(event)
                     if work_port:
                         work_port.event(event, preview=preview)
+                        if (waiting_for_main and event['type'] == 'model_request_pool'
+                                and event.get('kind') == 'main' and event.get('status') == 'queued'):
+                            waiting_for_main = False
+                            on_event({'type': 'turn_start'})
                         for update in work_port.updates.drain():
                             on_event(update)
         except Exception as error:

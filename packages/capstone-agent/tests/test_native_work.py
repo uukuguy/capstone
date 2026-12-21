@@ -3991,8 +3991,14 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
                 dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
         responses = [] if amendment else [DONE] if protected else [first, choice, DONE]
-        _, _, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage,
-                               on_checkpoint=lambda answer, events: answers.append(answer))
+        _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage,
+                                            on_checkpoint=lambda answer, events: answers.append(answer))
+        starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
+        assert len(starts) == len(responses)
+        for i in starts:
+            queued = observed_events[i - 1]
+            assert i > 0 and queued["type"] == "model_request_pool" and queued["kind"] == "main"
+            assert queued["status"] == "queued"
         receipt = delivery_receipt(tmp_path, request, answers[0])
         assert state["revision"] == index and receipt["revision"] == index
         storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=request.parent_attempt_id,
