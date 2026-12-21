@@ -1,5 +1,7 @@
 # Capstone Harness 任务契约与推理执行链
 
+评审入口为[指令级十一点设计](2026-12-21-harness-instruction-architecture.md)与[会话级多轮设计](2026-12-21-harness-session-architecture.md)。本文细化单次求解的契约。多轮归属、纠偏生效、继承和跨轮交付按会话级提案单独核对。
+
 2026-12-21 · 架构决策与实施基线。关联[执行链重设计](2026-12-21-reasoning-execution.md)、[框架分层](../../architecture/capstone-framework.md)、[实施清单](../plans/2026-10-16-enterprise-unified-execution.md)和[实测记录](../../reviews/2026-12-21-reasoning-chain.md)。
 
 ## 0. 统一控制与验证架构

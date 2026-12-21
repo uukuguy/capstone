@@ -1,8 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-21 23:30 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-21 23:45 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
+
+已保存[指令级十一点](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级多轮设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)。会话层仍是提案，首步只读核对已有记录能否重建接收、归属、生效、交付与读回。下文单次求解任务属于指令级路径。保持本地研发。
 
 优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 
