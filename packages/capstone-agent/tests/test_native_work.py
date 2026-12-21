@@ -4267,3 +4267,80 @@ def test_current_attachments_have_priority_in_the_view_without_rebinding_prior_f
     assert port.materials.variables["source-21"] == "CAPSTONE_INPUT_21"
     assert not view["open"] and not view["eligible_refs"] and not port.calls
     assert not port.work.journal.load()["nodes"]
+
+
+def test_timeout_preserves_only_verified_measurements_and_rejects_late_text(tmp_path, numeric_python, monkeypatch):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_work import NativeWork, _bound_receipt
+
+    data = ("秒,振幅\n" + "".join(f"{i/40},{sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", dict(time_column=1, columns=[2]), "analysis")
+    original = NativeWork.event
+    expired = []
+
+    def expire_final_request(self, event, **kw):
+        if (event.get("type") == "model_request_pool" and event.get("kind") == "main"
+                and event["status"] == "completed" and self.work.journal.load()["model_count"] == 3):
+            expired.append(event["request_id"])
+            event = dict(event, cancel_reason="timeout", status="cancelled")
+        return original(self, event, **kw)
+
+    monkeypatch.setattr(NativeWork, "event", expire_final_request)
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    body, = answers
+    assert len(expired) == 1 and len(requests) == 3
+    assert "1.25 Hz" in body and "timed out" in body and "Ready." not in body
+    assert state["interruption"]["model"] == "permitted" and state["interruption"]["reason"] == "timeout"
+    receipt = delivery_receipt(tmp_path, REQUEST, body)
+    assert receipt["outcome"] == receipt["acceptance"]["verdict"] == "limited"
+    assert len(state["result"]["references"]) == 1
+
+    for change in ("note", "source", "cause", "marker", "policy", "added_ref"):
+        forged = deepcopy(state)
+        result = forged["result"]
+        if change == "note":
+            result["text"] += "\n\nLate message"
+        elif change == "source":
+            result["text"] = result["text"].replace("1.25 Hz", "2.25 Hz")
+        elif change == "cause":
+            forged["interruption"]["reason"] = "cancelled"
+        elif change == "marker":
+            del forged["interruption"]
+        elif change == "policy":
+            forged["scope"]["product_policy"] = "measurement-delivery/2"
+        else:
+            key, node = next((k, v) for k, v in forged["nodes"].items() if v.get("tool") == "agent_resource_open")
+            result["references"][key] = node["receipt"]["ref"]
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                           REQUEST.instruction, result["text"])
+
+
+def test_timeout_cannot_publish_without_a_product_or_use_a_late_model_permit(tmp_path):
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False)
+    assert port is not None
+    claimed = port.exchange(dict(type="work_request", operation="next", seq=1, payload={}))["result"]
+    permit(port, 2, claimed)
+    previous = port.work.journal.load()
+    for kind, reason in (("child", "timeout"), ("main", "cancelled"), ("main", "closed")):
+        port.event(dict(type="model_request_pool", kind=kind, status="cancelled",
+                        request_id="request-2", cancel_reason=reason))
+        assert port.timeout_dispatch is None
+    port.event(dict(type="model_request_pool", kind="main", status="cancelling",
+                    request_id="request-2", cancel_reason="timeout"))
+    assert port.timeout_dispatch == "request-2"
+    assert port.finish_timeout() is None
+    with pytest.raises(ValueError, match="permit has timed out"):
+        port.finish("Late answer")
+    with pytest.raises(ValueError, match="permit has timed out"):
+        port.exchange(dict(type="work_request", operation="choose", seq=3,
+                           payload=dict(request=claimed["request"], calls=[], proposal={})))
+    assert port.work.journal.load() == previous
+    port.interrupt(RuntimeError("General Pi did not complete"))
+    state = port.work.journal.load(replay=True)
+    assert state["status"] == "interrupted" and state["result"] is None
+    assert state["interruption"]["reason"] == "timeout"

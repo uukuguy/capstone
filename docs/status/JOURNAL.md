@@ -2933,3 +2933,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 05:07 [29c4ccbf3] Bind uploads to their exact turn and index prior text on demand. Verified SDK, native scope and PostgreSQL follow-ups.
 - 2026-12-22 05:08 [5dbc021e8] Verify ordinary read dependencies in TLC. Reject dispatch after a missing prerequisite and replay both real timeout traces.
 - 2026-12-22 05:10 [7b5825768] Record timeout delivery preconditions and isolated WAMS evidence. The original model permit must remain auditable.
+- 2026-12-22 05:13 [777a50a60] Commit limited delivery and timeout atomically. Check original permits, current receipts and six independent WorkTrace corruption cases.

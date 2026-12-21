@@ -11,7 +11,8 @@ from .native_materials import SERIES, _series_source
 
 
 LEGACY_POLICY = "measurement-delivery/1"
-POLICY = "measurement-delivery/2"
+PLAN_POLICY = "measurement-delivery/2"
+POLICY = "measurement-delivery/3"
 
 
 def _fmt(value):
@@ -189,7 +190,7 @@ def _replay(record, zh, policy):
     events.append(f"末窗状态为{state}" if zh else f"Final state is {state}")
     lines.append(("时间从所选窗口起点算起。" + "，".join(events) + "。" if zh else
                   "Times are relative to the selected window. " + ". ".join(events) + "."))
-    if policy == POLICY:
+    if policy in (POLICY, PLAN_POLICY):
         lines.extend(_monitoring_plan(record, zh))
     lines.append("以上为离线示例，未接入实时流或发送通知。上线前需用正常工况和已知事件校准阈值与误报率。"
                  if zh else "This offline example has no live feed and sends no alerts. "
@@ -199,7 +200,7 @@ def _replay(record, zh, policy):
 
 def render_series(record, zh, *, policy=POLICY):
     """Project only values checked by the sampled-series contract."""
-    require(policy in (POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
     return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh), *_replay(record, zh, policy)])
 
 
@@ -285,9 +286,27 @@ def bind_report(nodes, delivery, instruction):
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
-def verify_report(nodes, result, instruction, *, policy=POLICY):
+def timeout_report(nodes, instruction):
+    """Construct a partial report from immutable measurements alone."""
+    zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
+    keys, panel = _assemblies(nodes, (), zh)
+    require(keys, "No independent calculation to deliver")
+    notice = ("已保存计算结果。模型解读超时，以下只列出已核对的计算和离线说明。"
+              "可在本会话继续解读这些结果。" if zh else
+              "The calculations are saved. Interpretation timed out. Only checked measurements and offline notes "
+              "follow. You can continue the interpretation in this conversation.")
+    return keys, notice + "\n\n" + panel
+
+
+def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
-    require(policy in (POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    if timed_out:
+        keys, expected = timeout_report(nodes, instruction)
+        require(policy == POLICY and result["outcome"] == "limited" and result["text"] == expected
+                and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
+                "Timeout delivery differs from the checked products")
+        return
     if result["outcome"] == "needs_input":
         return
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))

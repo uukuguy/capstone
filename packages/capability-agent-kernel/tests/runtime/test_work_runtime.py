@@ -2676,7 +2676,7 @@ def test_timeout_ledger_rejects_corruption_even_with_recomputed_scope(tmp_path):
     details = dict(request=ticket, dispatch="channel")
     marker = dict(owner=digest(ACCESS.binding()), through=before["seq"], reason="timeout",
                   ticket=digest(before["claim"]), model="permitted")
-    result = dict(text="Checked", outcome="limited", references={"sample": "receipt"}, limits=[])
+    result: dict = dict(text="Checked", outcome="limited", references={"sample": "receipt"}, limits=[])
     result["acceptance"] = work_acceptance.assess(before, before["nodes"], result)
     patch = dict(status="done", claim=None, result=result, interruption=marker)
     mutations = []

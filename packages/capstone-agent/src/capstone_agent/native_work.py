@@ -25,7 +25,7 @@ from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
                                revalidate_calculation, series_receipt, verify_predecessor)
-from .native_series_report import POLICY as REPORT_POLICY, bind_report, verify_report
+from .native_series_report import POLICY as REPORT_POLICY, bind_report, timeout_report, verify_report
 from .work_selection import series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
@@ -574,6 +574,7 @@ class NativeWork:
         self.input = config["input"]["text"]
         self.sequence = 0
         self.claim = None
+        self.timeout_dispatch: str | None = None
         self.terminal: dict[str, Any] | None = None
         self.last_reply = None
         self.last_hash = None
@@ -605,7 +606,7 @@ class NativeWork:
         from .general_pi_executor import NativeProcessCleanupUnconfirmed
         reason = ("cleanup_unconfirmed" if isinstance(error, NativeProcessCleanupUnconfirmed)
                   else "cancelled" if isinstance(error, InterruptedError)
-                  else "timeout" if isinstance(error, TimeoutError) else "failed")
+                  else "timeout" if isinstance(error, TimeoutError) or self.timeout_dispatch else "failed")
         if self.work.interrupt(owner=self.exit_owner, reason=reason):
             self.claim = None
             self.terminal = None
@@ -1091,6 +1092,7 @@ class NativeWork:
 
     def exchange(self, frame):
         """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
+        require(self.timeout_dispatch is None, "The model permit has timed out")
         require(set(frame) == {"type", "seq", "operation", "payload"} and frame["type"] == "work_request"
                 and type(frame["seq"]) is int and frame["seq"] > 0 and isinstance(frame["payload"], dict),
                 "Invalid work frame")
@@ -1185,6 +1187,13 @@ class NativeWork:
             if event.get("status") == "queued":
                 require(self.claim, "No claim for model dispatch")
                 self.work.bind_dispatch(self.claim, event["request_id"])
+                self.timeout_dispatch = None
+            elif (event.get("status") in {"cancelling", "cancelled", "failed"}
+                  and event.get("cancel_reason") == "timeout" and self.claim):
+                ticket = self.work.journal.load()["claim"]
+                if (ticket and ticket["request"] == self.claim and ticket.get("dispatch") == event["request_id"]
+                        and ticket.get("permitted") is True and not ticket.get("withdrawn")):
+                    self.timeout_dispatch = event["request_id"]
             return
         if event.get("type") == "tool_execution_start":
             # Pi emits start before validation for the first call of a batch.
@@ -1330,8 +1339,30 @@ class NativeWork:
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
         return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
 
+    def finish_timeout(self):
+        """Only independently replayable products can survive a main request timeout."""
+        from .application_capacity import require_capacity
+        if (not self.timeout_dispatch or not self.claim or self.calls or self.retiring or self.terminal
+                or self.supplements or self.cancelled() or SERIES not in self.allowed):
+            return None
+        state = self.work.journal.load()
+        if (not any(n.get("tool") == SERIES and n["status"] == "ok" and n["revision"] == state["revision"]
+                    for n in state["nodes"].values()) or state["recent"] or state["unresolved"] or direct_guards(state)):
+            return None
+
+        def build(nodes):
+            keys, body = timeout_report(nodes, self.input)
+            require_capacity("answer_bytes", len(body.encode("utf-8")), "native_answer")
+            limits = list(dict.fromkeys([*delivery_limits(nodes), *material_limits(nodes, keys)]))
+            return dict(text=body, outcome="limited", refs=keys, limits=limits)
+
+        answer = self.work.deliver_timeout(self.claim, self.timeout_dispatch, build)
+        self.claim = None
+        return answer
+
     def finish(self, answer, *, alignment=False, record=None):
         """Save normalized delivery with explicit findings from this same decision, if any."""
+        require(self.timeout_dispatch is None, "The model permit has timed out")
         if self.claim:
             records = None
             explicit = []
@@ -1378,12 +1409,18 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     limits = result["limits"]
     work_acceptance.verify(state, nodes, result)
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
+    marker = state.get("interruption")
+    if marker is not None:
+        require(marker.get("reason") == "timeout" and marker.get("model") == "permitted"
+                and marker.get("owner") == digest(state["binding"]) and marker.get("through") == state["seq"] - 1
+                and state["scope"].get("product_policy") == REPORT_POLICY,
+                "Invalid timeout delivery marker")
     if "product_policy" in state["scope"]:
         if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:
             require(json.loads(state["scope"]["series_reference"]) == series_reference(instruction),
                     "Reference scope does not match the instruction")
         verify_predecessor(state)
-        verify_report(nodes, result, instruction, policy=state["scope"]["product_policy"])
+        verify_report(nodes, result, instruction, policy=state["scope"]["product_policy"], timed_out=marker is not None)
     else:
         require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
                     for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),

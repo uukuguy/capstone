@@ -725,6 +725,19 @@ class GeneralPiProcess:
                 if event.get('type') == 'agent_end':
                     if event.get('success') is False and event.get('code') == 'continuation_no_progress':
                         raise RuntimeError('continuation_no_progress')
+                    if work_port and getattr(work_port, 'timeout_dispatch', None):
+                        # Never consume a late model answer. Confirm local cleanup
+                        # before committing an independent, limited host result.
+                        self.stop()
+                        if (not work_instructions.keys() - work_port.supplements.keys()
+                                and not revoked.is_set() and not cancelled() and time.monotonic() < deadline):
+                            partial = work_port.finish_timeout()
+                            if partial is not None:
+                                self.usage = accounting.summary()
+                                self.usage['native_tools'] = self.tools
+                                completed_answer = partial
+                                return partial
+                        raise RuntimeError('General Pi did not complete')
                     messages = event.get('messages', [])
                     assistants = [item for item in messages if item.get('role') == 'assistant']
                     delivered = event.get('committed_delivery')
