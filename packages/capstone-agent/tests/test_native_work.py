@@ -3957,7 +3957,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     previous = None
 
     def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
-                amendment=False, passive=None, lookup=False):
+                amendment=False, passive=None, lookup=False, program=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
@@ -3967,7 +3967,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         if amendment:
             request.instruction = "只看最后 60 秒。"
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
-        if passive or lookup:
+        if passive or lookup or program:
             request.instruction = "What is damping?" if passive == "concept" else "Check the previous result."
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         request.executor_identity = executor
@@ -3998,6 +3998,12 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         sent = []
         if passive:
             responses = [DONE] if passive == "concept" else [first, DONE]
+        if program:
+            from capability_agent.runtime.work_graph import digest
+            key = digest(["program", resource["resource_id"]]) + ".json"
+            (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(
+                json.dumps(dict(ok=True, path=str(path), resource=resource)))
+            responses = [select("bash", dict(command='wc -l < "$CAPSTONE_INPUT_1"'), "program"), DONE]
         if lookup:
             if lookup == "refresh":
                 from capability_agent.runtime.work_graph import digest
@@ -4013,11 +4019,13 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 props = tools["agent_series_analyze"]["parameters"]["properties"]
                 assert props["result_ref"]["enum"] == [ref["result_ref"]]
                 assert set(props) == {"result_ref", "fresh"}
+                assert "agent_resource_open" not in tools
+                assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
                 assert "bind_recheck_0" not in work_view(sent[0])["scope"]
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
                 assert "proof" not in ref and "body" not in ref
-                return select("agent_series_analyze",
-                              dict(result_ref=ref["result_ref"], fresh=lookup == "refresh"), "lookup")
+                args = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
+                return select("agent_series_analyze", args, "lookup")
             responses = [recall, DONE]
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
                                             on_checkpoint=lambda answer, events: answers.append(answer))
@@ -4032,6 +4040,14 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=request.parent_attempt_id,
                      status="completed", answer=answers[0], work_receipt=receipt))
         previous = request.parent_attempt_id
+        if program:
+            row, = state["nodes"].values()
+            assert row["tool"] == "bash" and row["status"] == "ok" and "3201" in row["receipt"]["summary"]
+            assert row["receipt"]["outline"]["program_inputs"] == [
+                dict(id=resource["resource_id"], version=resource["version"], sha256=resource["sha256"])]
+            assert len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
+            assert str(path) not in json.dumps(sent, ensure_ascii=False)
+            return state, {}
         if passive:
             assert "recheck_0" in state["scope"]
             assert not any(r.get("tool") == "agent_series_analyze" for r in state["nodes"].values())
@@ -4131,7 +4147,9 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     assert again["repetition"]["result_digest"] == saved["result_digest"] == again["result_digest"]
     assert again["reference"]["effects"] == ["bind", "run"] and "revalidation" not in again
     assert "recomputed" in refreshed["result"]["text"]
-    execute(14, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    execute(14, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(15, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    assert "recheck_0" not in invalidated["scope"]
 
 
 @pytest.mark.parametrize("scoped", [False, True])
@@ -4386,6 +4404,28 @@ def test_aligned_followup_does_not_receive_an_old_answer_from_word_overlap(tmp_p
     assert "earlier_record_count" in json.dumps(requests[0]["messages"])
     assert "91.87" not in json.dumps(requests[0]["messages"])
     assert "91.87" in json.dumps(requests[1]["messages"])
+
+
+def test_reference_binding_requires_one_current_grant_and_no_new_attachment():
+    from capstone_agent.native_materials import NativeMaterials, OPEN
+
+    source = dict(id=INPUT_RECORD["resource_id"], version=INPUT_RECORD["version"], sha256=INPUT_RECORD["sha256"])
+    product = dict(source=source)
+    empty = {"schema": "work-inputs/1", "attached": []}
+
+    def candidates(*, records=(INPUT_RECORD,), products=(product,), tools=("bash", OPEN), inputs=empty, origins=()):
+        cfg = dict(resourceReferences=records, resourceOrigins=origins, applicationPolicy=dict(allowed_tools=tools))
+        return NativeMaterials(cfg, {t: None for t in tools if t == OPEN}, inputs).referenced(products)
+
+    assert candidates() == [dict(source, variable="CAPSTONE_INPUT_1")]
+    assert not candidates(records=[dict(INPUT_RECORD, sha256="f"*64)])
+    assert not candidates(records=[INPUT_RECORD, dict(INPUT_RECORD, resource_id="source-2")])
+    assert not candidates(products=[product, product])
+    assert not candidates(tools=(OPEN,))
+    assert not candidates(tools=("bash",))
+    assert not candidates(inputs=None)
+    assert not candidates(inputs=dict(empty, attached=[source["id"]]))
+    assert not candidates(origins=[dict(resource_id=source["id"])])
 
 
 def test_current_attachments_have_priority_in_the_view_without_rebinding_prior_files(tmp_path):

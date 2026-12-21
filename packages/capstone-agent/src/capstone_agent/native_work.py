@@ -579,6 +579,7 @@ class NativeWork:
             if amendment:
                 read_plan, requirements, self.parameter_edit = amendment
         self.bound_reads = {}
+        self.referenced = []
         if (prior and self.products and not prior[2] and read_plan and requirements
                 and (self.parameter_edit or "work_selection" in native)):
             read_plan, self.bound_reads = plan_references(read_plan, requirements, self.products, self.materials)
@@ -721,6 +722,7 @@ class NativeWork:
         self.work.instruct(identity, merged, scope=self._scope(identity, content),
                            expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
+        self.referenced = []
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
@@ -752,6 +754,10 @@ class NativeWork:
         requested = call.get("selection")
         require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
                 "Unmatched series proposal")
+        if (not requested.keys() - {"fresh"} and self.referenced and len(self.products) == 1
+                and not any(row.get("tool") == "agent_resource_open" and row["status"] == "ok"
+                            and row["revision"] == state["revision"] for row in state["nodes"].values())):
+            requested = dict(requested, result_ref=result_ref(self.products[0]))
         if "result_ref" in requested:
             require(not requested.keys() - {"result_ref", "fresh"} and type(requested.get("fresh", False)) is bool,
                     "Select just one result reference and an optional refresh")
@@ -849,6 +855,7 @@ class NativeWork:
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
             products = (self.products if previous and selected and selected[3] == self.products
                         and not self.supplements and not selected[2] else [])
+            self.referenced = self.materials.referenced(products)
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
                                     inputs=self.materials.available(products), managed=True)
             packet = claim["view"]
@@ -1161,6 +1168,8 @@ class NativeWork:
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
+            if call["tool"] == "bash" and self.referenced:
+                self._checked_product(result_ref(self.products[0]))
             require(call_id not in self.calls and not call_id.startswith("read-"), "Duplicate tool identity")
             external.append(dict(id=f"t{self.through}_{len(external)}",
                                  tool=text(call["tool"], 256), request=call_id,
@@ -1388,7 +1397,7 @@ class NativeWork:
                                                       failed=failed, tool=name)
                 if (name == "bash" and not failed and selection and "bindings" in selection
                         and selection["fingerprint"] == call.get("fingerprint")):
-                    sources = program_inputs(self.work.journal.load()["nodes"], selection["bindings"])
+                    sources = program_inputs(self.work.journal.load()["nodes"], selection["bindings"], self.referenced)
                     if sources:
                         outline = {**(outline or {}), "program_inputs": sources}
             summary = _summary(result, call_id, preview)

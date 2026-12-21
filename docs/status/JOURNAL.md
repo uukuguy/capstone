@@ -2948,3 +2948,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 06:24 [41ec1253d] Proved bounded reference routing. Rejected ten faulty policies. Made formal review the first step for recurring failures.
 - 2026-12-22 06:34 [b4a817104] Bound session result references across neutral turns. Verified zero source requests on lookup and actual execution on refresh.
 - 2026-12-22 06:37 [c7ee3a9a6] Added independent TLC checks for reference effects. Rejected 12 mutations. Retained legacy replay for two WAMS journals.
+- 2026-12-22 06:41 [4c055a5e3] Verified local control links and layout at three widths. Documented the difference between reference resolution and semantic selection.

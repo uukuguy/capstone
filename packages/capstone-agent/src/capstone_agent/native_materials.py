@@ -95,6 +95,15 @@ class NativeMaterials:
         return bool(self.bash and OPEN in self.methods and row and source["id"] not in self.historical
                     and _identity(row) == source)
 
+    def referenced(self, products):
+        """An unambiguous existing input can be bound on demand without another preview."""
+        if self.attached != () or len(products) != 1 or len(self.records) != 1:
+            return []
+        source = products[0]["source"]
+        if not self.admits(source):
+            return []
+        return [dict(source, variable=self.variables[source["id"]])]
+
     def available(self, products=()):
         if not self.records:
             return None
@@ -114,6 +123,8 @@ class NativeMaterials:
                    for item in products if self.admits(item["source"])]
         if results:
             directory["results"] = results
+            if attached := self.referenced(products):
+                directory["referenced"] = attached
         return directory
 
     def receipt(self, name, call, result):
@@ -188,9 +199,10 @@ class NativeMaterials:
             return False
 
 
-def program_inputs(nodes, bindings):
+def program_inputs(nodes, bindings, referenced=()):
     available = {_source(item) for row in nodes.values() if row["status"] == "ok"
                  and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
+    available.update(_source(item) for item in referenced)
     return [ref for ref in bindings if _source(ref) in available]
 
 

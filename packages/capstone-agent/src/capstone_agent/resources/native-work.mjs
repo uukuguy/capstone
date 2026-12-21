@@ -45,6 +45,11 @@ export function bindWorkInputs(config,tool){
   return {...tool,async execute(id,args,...rest){
     const exports=[];
     for(const material of config.workInputs??[]){
+      if(material.deferred){
+        const variables=String(args.command??'').match(/\bCAPSTONE_INPUT_[1-9][0-9]*\b/g)??[];
+        if(!variables.includes(material.variable))continue;
+        await bindCalculationSource(config,id,material,rest[0]);
+      }
       const index=config.resourceReferences.findIndex(r=>r.resource_id===material.id&&
         r.version===material.version&&r.sha256===material.sha256);
       if(index<0||material.variable!=='CAPSTONE_INPUT_'+(index+1))throw Error('Material binding changed');
@@ -139,17 +144,21 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   if(localLoader&&!state.loadable.length)active=active.filter(t=>t.name!=='agent_tool_load');
   if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
     active=active.filter(t=>!['agent_resource_open','agent_resource_read'].includes(t.name));
+  if(state?.referenced===1&&state.materialCount===1)
+    active=active.filter(t=>t.name!=='agent_resource_open');
   // Rebuild from the registered schema for each claim. Never carry an
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
     if(!tool.parameters?.properties)return tool;
     if(tool.name===seriesName){
       const base={...tool.parameters.properties};
-      if(state?.results?.length)base.result_ref={type:'string',enum:state.results};
+      if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results};
       else delete base.result_ref;
       if(!state?.opened?.size)return {...tool,
-        description:'Read a verified analysis from inputs.results. Set fresh to recompute the same measurements from the file reference.',
-        parameters:{...tool.parameters,properties:{result_ref:base.result_ref,fresh:base.fresh},required:['result_ref']}};
+        description:'Use a verified time-series analysis from inputs.results. Set fresh to repeat it from the source. '+
+          'Includes FFT, Welch, narrow-band, Prony, matrix pencil and offline alert replay.',
+        parameters:{...tool.parameters,properties:{result_ref:base.result_ref,fresh:base.fresh},
+          ...(state.referenced===1?{}:{required:['result_ref']})}};
       tool={...tool,parameters:{...tool.parameters,properties:base}};
     }
     if(tool.name===seriesName&&!state?.measurements){
@@ -606,8 +615,11 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       &&Object.values(packet.observations).some(o=>o.ref===m.toolCallId))
       .flatMap(m=>m.content.filter(p=>p.type==='image'));
     const materials=packet.eligible_refs.map(key=>packet.index[key]?.outline?.material).filter(item=>item?.variable);
-    bindInputs?.(materials);
-    if(materials.length)packet.file_access={opened:materials,
+    const referenced=(packet.inputs?.referenced??[]).filter(r=>!materials.some(m=>m.id===r.id));
+    if(packet.inputs?.referenced)delete packet.inputs.referenced;
+    bindInputs?.([...materials,...referenced.map(item=>({...item,deferred:true}))]);
+    if(materials.length||referenced.length)packet.file_access={opened:materials,
+      ...(referenced.length?{referenced}:{}),
       variables:'The full files are available by variable. Use os.environ[variable] in Python through bash. A preview alone does not establish a calculation.'};
     const task=acceptedRequest?[{type:'text',text:JSON.stringify({original_request:acceptedRequest,
       current_user_selection_and_updates:instruction})}]:[{type:'text',text:instruction}];
