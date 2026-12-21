@@ -221,6 +221,10 @@ def test_ledger_projection_rejects_invalid_cores_without_erasing_work():
     assert payload == original and projected["answer"] == UNCONFIRMED
     assert projected["work_application"] == payload["work_application"]
     assert projected["work_fulfillment"] == {"outcome": "limited", "gap_count": 1}
+    reported = {"outcome": "reported", "gap_count": 0}
+    assert checked_reader_payload(dict(payload, work_fulfillment=reported), terminal=True) == projected
+    with pytest.raises(ValueError):
+        verify_reader_payload(dict(projected, work_fulfillment=reported), terminal=True)
     assert projected["result_refs"] == ["published"]
     assert not {"answer_core_summary", "task_state_report"}.intersection(projected)
     assert checked_reader_payload(projected, terminal=True) == projected

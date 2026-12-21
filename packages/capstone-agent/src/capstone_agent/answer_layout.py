@@ -514,7 +514,7 @@ def reader_payload(payload, *, terminal):
             if terminal:
                 result["admission"] = {"mode": "limited", "assurance": "limited"}
                 fulfillment = result.get("work_fulfillment")
-                if fulfillment == {"outcome": "complete", "gap_count": 0}:
+                if fulfillment in ({"outcome": "complete", "gap_count": 0}, {"outcome": "reported", "gap_count": 0}):
                     result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
         else:
             result["answer"] = bundle.answer
@@ -532,7 +532,7 @@ def verify_reader_payload(payload, *, terminal):
         if body == UNCONFIRMED:
             if "answer_core_summary" in payload or terminal and (
                 payload.get("admission", {}).get("mode") != "limited" or
-                (payload.get("work_fulfillment") or {}).get("outcome") == "complete"
+                (payload.get("work_fulfillment") or {}).get("outcome") in ("complete", "reported")
             ):
                 raise ValueError("Unconfirmed delivery was projected as a completed answer")
         elif not isinstance(body, str) or not reader_text(body):

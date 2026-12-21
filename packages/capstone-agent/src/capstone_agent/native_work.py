@@ -12,6 +12,7 @@ import re
 import sqlite3
 from typing import Any
 
+from capability_agent.runtime import work_acceptance
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import WorkJournal
 from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
@@ -404,7 +405,7 @@ def _matches_session(link, prior, previous, record, state):
         return False
     expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
                               request["instruction"], result["answer"])
-    return expected["schema"] == "work-receipt/2" and digest(result.get("work_receipt")) == digest(expected)
+    return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
 
 
 def _selected_work(storage, request, config, source_revision):
@@ -599,7 +600,8 @@ class NativeWork:
 
     def _scope(self, identity, instruction=None):
         from .native_task_context import public_document
-        scope = {"instruction": identity, "material_policy": MATERIAL_POLICY}
+        scope = {"instruction": identity, "material_policy": MATERIAL_POLICY,
+                 "acceptance_policy": work_acceptance.POLICY}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
             scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
@@ -1360,6 +1362,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
             and result.get("text") == answer and bool(answer.strip()), "Unmatched work delivery")
     nodes = state["nodes"]
     limits = result["limits"]
+    work_acceptance.verify(state, nodes, result)
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
     if "product_policy" in state["scope"]:
         require(state["scope"]["product_policy"] == REPORT_POLICY, "Unknown report policy")
@@ -1395,6 +1398,9 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                 and state["binding"]["run"] == attempt and state["binding"]["lease"] == task,
                 "Work instruction belongs to a different request")
         receipt.update(schema="work-receipt/2", applied=applied)
+    if "acceptance" in result:
+        require("applied" in receipt, "Scope assessment needs applied instructions")
+        receipt.update(schema="work-receipt/3", acceptance=result["acceptance"])
     return receipt
 
 

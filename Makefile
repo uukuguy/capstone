@@ -259,6 +259,7 @@ TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/acceptance_check.py
 
 check-harness: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"

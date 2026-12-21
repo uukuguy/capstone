@@ -1,0 +1,104 @@
+/- I5. A successful execution is distinct from acceptance of the selected scope.
+   The host authenticates sources and maps Unicode ranges and receipts to facts. -/
+import Std
+
+set_option autoImplicit false
+
+namespace Acceptance
+
+inductive Execution where
+  | complete | limited | needs_input
+  deriving DecidableEq, Repr
+
+inductive Verdict where
+  | complete | reported | limited | needs_input
+  deriving DecidableEq, Repr
+
+def decideScope (phase : Execution) (registered covered resolved cited : Bool) : Verdict :=
+  match phase with
+  | .limited => .limited
+  | .needs_input => .needs_input
+  | .complete =>
+      if registered && covered && resolved && cited then .complete else .reported
+
+theorem completeIff (p : Execution) (r c s b : Bool) :
+    decideScope p r c s b = .complete ↔
+      p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
+  cases p <;> cases r <;> cases c <;> cases s <;> cases b <;> decide
+
+theorem noVacuousSuccess (p : Execution) (c s b : Bool) :
+    decideScope p false c s b ≠ .complete := by
+  cases p <;> simp [decideScope]
+
+theorem incompleteCoverage (p : Execution) (r s b : Bool) :
+    decideScope p r false s b ≠ .complete := by
+  cases p <;> simp [decideScope]
+
+theorem unresolvedRequirement (p : Execution) (r c b : Bool) :
+    decideScope p r c false b ≠ .complete := by
+  cases p <;> simp [decideScope]
+
+theorem missingBasis (p : Execution) (r c s : Bool) :
+    decideScope p r c s false ≠ .complete := by
+  cases p <;> simp [decideScope]
+
+theorem preserveQuestion (r c s b : Bool) :
+    decideScope .needs_input r c s b = .needs_input := by rfl
+
+theorem preserveLimit (r c s b : Bool) :
+    decideScope .limited r c s b = .limited := by rfl
+
+abbrev Span := Nat × Nat
+
+-- Use half-open ranges. No sorting assumption is necessary for soundness.
+def reach (cursor : Nat) : List Span → Nat
+  | [] => cursor
+  | (lo, hi) :: rest =>
+      if lo ≤ cursor then reach (max cursor hi) rest else cursor
+
+theorem reachCovered (pairs : List Span) (cursor k : Nat)
+    (after : cursor ≤ k) (within : k < reach cursor pairs) :
+    ∃ p ∈ pairs, p.1 ≤ k ∧ k < p.2 := by
+  induction pairs generalizing cursor with
+  | nil => simp [reach] at within; omega
+  | cons pair rest ih =>
+    obtain ⟨lo, hi⟩ := pair
+    simp only [reach] at within
+    split at within
+    · by_cases beforeEnd : k < hi
+      · exact ⟨(lo, hi), by simp, by simp; omega⟩
+      · obtain ⟨q, mem, h⟩ := ih (max cursor hi) (by omega) within
+        exact ⟨q, List.mem_cons_of_mem _ mem, h⟩
+    · omega
+
+theorem allPositions (pairs : List Span) (len : Nat)
+    (covered : len ≤ reach 0 pairs) (k : Nat) (inside : k < len) :
+    ∃ p ∈ pairs, p.1 ≤ k ∧ k < p.2 :=
+  reachCovered pairs 0 k (Nat.zero_le _) (by omega)
+
+end Acceptance
+
+#print axioms Acceptance.completeIff
+#print axioms Acceptance.noVacuousSuccess
+#print axioms Acceptance.incompleteCoverage
+#print axioms Acceptance.unresolvedRequirement
+#print axioms Acceptance.missingBasis
+#print axioms Acceptance.preserveQuestion
+#print axioms Acceptance.preserveLimit
+#print axioms Acceptance.reachCovered
+#print axioms Acceptance.allPositions
+
+open Acceptance
+
+def main : IO Unit := do
+  for p in [Execution.complete, .limited, .needs_input] do
+    for r in [false, true] do
+      for c in [false, true] do
+        for s in [false, true] do
+          for b in [false, true] do
+            IO.println s!"{repr p} {r} {c} {s} {b} {repr (decideScope p r c s b)}"
+  for a in [:5] do
+    for b in [:5] do
+      for c in [:5] do
+        for d in [:5] do
+          IO.println s!"{a} {b} {c} {d} {reach 0 [(a,b),(c,d)]}"

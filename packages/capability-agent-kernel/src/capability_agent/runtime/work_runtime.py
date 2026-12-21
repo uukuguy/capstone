@@ -16,7 +16,7 @@ from .work_graph import (
     withdraw_observations,
 )
 from .work_journal import ACTIONS, WorkJournal
-from . import work_contract
+from . import work_acceptance, work_contract
 
 
 @dataclass(frozen=True)
@@ -833,6 +833,10 @@ class Work:
                 updates = dict(updates, repair=None)
             if kind in {"dispatch", "observed", "retired_confirmed"} and state.get("wake") in {"repair", "replan"}:
                 updates = dict(updates, wake=None, diagnostic=None)
+        if "result" in updates and "acceptance_policy" in state.get("scope", {}):
+            result = updates["result"]
+            review = work_acceptance.assess(state, updates.get("nodes", state["nodes"]), result)
+            updates = dict(updates, result=dict(result, acceptance=review))
         after = _lifecycle(state, kind, updates, details)
         current = self._access()
         if after["binding"] != current.binding():

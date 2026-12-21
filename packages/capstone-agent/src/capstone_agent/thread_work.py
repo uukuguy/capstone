@@ -112,11 +112,11 @@ def _open_items(phase, fulfillment):
     from capability_agent.runtime.work_graph import MAX_NODES
     if (phase != 'completed' or not isinstance(fulfillment, dict)
             or set(fulfillment) != {'outcome', 'gap_count'}
-            or fulfillment['outcome'] not in ('complete', 'limited', 'needs_input')
+            or fulfillment['outcome'] not in ('complete', 'reported', 'limited', 'needs_input')
             or type(fulfillment['gap_count']) is not int or not 0 <= fulfillment['gap_count'] <= MAX_NODES
-            or fulfillment['outcome'] == 'complete' and fulfillment['gap_count']):
+            or fulfillment['outcome'] in ('complete', 'reported') and fulfillment['gap_count']):
         raise ThreadProtocolError('invalid task fulfillment')
-    if fulfillment['outcome'] == 'complete':
+    if fulfillment['outcome'] in ('complete', 'reported'):
         return []
     return [{'kind': 'work_incomplete', 'reason': fulfillment['outcome']}]
 

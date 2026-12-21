@@ -32,7 +32,8 @@ Life(p, e) ==
     /\ (e.kind = "handoff" => (e.reset = (e.policy # p.policy)))
     /\ (e.kind = "handoff" /\ p.phase = "interrupted" => ~e.reset)
     /\ (e.kind \notin {"instruction", "handoff"} => e.owner = p.owner)
-    /\ (e.kind # "instruction" => e.scope = p.scope)
+    /\ (e.kind # "instruction" => e.scope = p.scope /\ e.source = p.source)
+    /\ (p.phase # "new" => (p.checked => e.checked))
     /\ (e.phase = "done") = (e.result # 0)
     /\ (e.phase # "active" => e.ticket = 0)
 
@@ -125,6 +126,17 @@ Delivery(p, e) ==
         /\ Missing(e) \subseteq e.limits
         /\ (e.outcome = "complete" => Missing(e) = {} /\ e.ready = {}))
 
+Scope(e) ==
+    IF ~e.checked \/ e.phase # "done" THEN e.review = <<"none", 0, 0, 0, FALSE>>
+    ELSE LET done == {r \in e.rules : <<r[2], r[3]>> \in e.confirmed}
+             linked == {r \in done : \E ref \in e.cited : ref[1] = r[2]}
+             full == e.segments # {} /\ \A part \in e.segments :
+                      \E span \in e.intervals : span[1] <= part[1] /\ span[2] >= part[2]
+             verdict == IF e.outcome # "complete" THEN e.outcome
+                        ELSE IF full /\ e.rules # {} /\ linked = e.rules THEN "complete"
+                        ELSE "reported"
+         IN e.review = <<verdict, Cardinality(e.rules), Cardinality(done), Cardinality(linked), full>>
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -150,6 +162,7 @@ Check(i) ==
        ELSE IF ~Retry(p, e) THEN "Retry"
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
+       ELSE IF ~Scope(e) THEN "Scope"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
        ELSE "OK"

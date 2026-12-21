@@ -389,10 +389,14 @@ def _validate_work_receipt(receipt, document):
     from capability_agent.runtime.work_graph import MAX_NODES, STATES, digest
     if not isinstance(receipt, dict):
         raise ValueError("Invalid work receipt")
-    applied = receipt.get("schema") == "work-receipt/2"
+    schema = receipt.get("schema")
+    if schema not in ("work-receipt/1", "work-receipt/2", "work-receipt/3"):
+        raise ValueError("Unknown work receipt")
+    applied = schema != "work-receipt/1"
     fields = {"owner", "revision", "through", "answer", "outcome", "limits", "gaps"}
-    _fields(receipt, fields | {"applied"} if applied else fields,
-            "work-receipt/2" if applied else "work-receipt/1")
+    if schema == "work-receipt/3":
+        fields.add("acceptance")
+    _fields(receipt, fields | {"applied"} if applied else fields, schema)
     gaps = receipt["gaps"]
     if (document.get("status") != "completed" or not isinstance(document.get("answer"), str)
             or not document["answer"].strip() or receipt["answer"] != digest(document["answer"])
@@ -405,6 +409,9 @@ def _validate_work_receipt(receipt, document):
             or sum(gaps.values()) > MAX_NODES or (not gaps) != (receipt["limits"] == digest([]))
             or receipt["outcome"] == "complete" and gaps):
         raise ValueError("Invalid work receipt")
+    if schema == "work-receipt/3":
+        from capability_agent.runtime.work_acceptance import verify_counts
+        verify_counts(receipt["acceptance"], receipt["outcome"])
     if applied:
         entries = receipt["applied"]
         if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
@@ -548,7 +555,8 @@ class PiTaskResult:
     def fulfillment(self):
         if self.work_receipt is None:
             return None
-        return {"outcome": self.work_receipt["outcome"],
+        review = self.work_receipt.get("acceptance")
+        return {"outcome": review["verdict"] if review else self.work_receipt["outcome"],
                 "gap_count": sum(self.work_receipt["gaps"].values())}
 
 

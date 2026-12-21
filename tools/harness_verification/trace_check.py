@@ -150,6 +150,44 @@ def identity(alias, node):
     )])
 
 
+def acceptance(state, result, alias):
+    """Independent partition of source positions. Never send source text to TLC."""
+    policy = state["scope"].get("acceptance_policy")
+    if policy not in (None, "work-acceptance/1"):
+        raise ValueError("Unknown acceptance policy")
+    measured = result.get("acceptance")
+    stamped = ("none", 0, 0, 0, False)
+    if "acceptance" in result:
+        fields = {"schema", "verdict", "required", "resolved", "cited", "covered"}
+        if not (isinstance(measured, dict) and set(measured) == fields
+                and measured["schema"] == "work-acceptance/1"
+                and type(measured["covered"]) is bool
+                and all(type(measured[k]) is int for k in ("required", "resolved", "cited"))
+                and measured["verdict"] in OUTCOMES | {"reported"}):
+            raise ValueError("Invalid acceptance projection")
+        stamped = tuple(measured[k] for k in ("verdict", "required", "resolved", "cited", "covered"))
+    bound, ranges = set(), set()
+    text = state["instruction"]
+    for key, node in state["nodes"].items():
+        rule = node.get("host_requirement")
+        if not rule or rule["withdrawn"] or not rule["required"]:
+            continue
+        bound.add((alias(key), alias(rule["read"]), rule["revision"]))
+        if rule["revision"] != state["revision"]:
+            continue
+        original = state["instructions"].get(rule["instruction"])
+        lo, hi = rule["start"], rule["end"]
+        if (not original or original["revision"] != state["revision"] or rule["source"] != stamp(text)
+                or node.get("author") != "host" or node.get("kind") != "commitment"
+                or not 0 <= lo < hi <= len(text) or text[lo:hi] != node["text"]):
+            raise ValueError("Invalid instruction coverage")
+        ranges.add((lo, hi))
+    # Each segment [a,b) has uniform membership. Endpoints alone are sufficient.
+    cuts = sorted({0, len(text)} | {edge for span in ranges for edge in span})
+    return dict(checked=policy is not None, review=stamped, rules=bound, intervals=ranges,
+                segments=set(zip(cuts, cuts[1:])), source=alias.fingerprint([text, state["instructions"]]))
+
+
 def projection(state, patch, details, kind, alias):
     binding, nodes = state["binding"], state["nodes"]
     rules = binding.get("selections") or {}
@@ -193,7 +231,8 @@ def projection(state, patch, details, kind, alias):
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
     lost = state.get("interruption") or {}
-    return dict(kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
+    return dict(**acceptance(state, result, alias),
+                kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
                 maxModels=state["max_models"], maxReads=state["max_reads"], capacity=details.get("capacity", 0),
@@ -232,7 +271,7 @@ def tla(value):
         return "TRUE" if value else "FALSE"
     if type(value) is int and 0 <= value < 2**31:
         return str(value)
-    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | {"new"}:
+    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | {"new", "reported"}:
         return json.dumps(value)
     if isinstance(value, tuple):
         return "<<" + ",".join(map(tla, value)) + ">>"
@@ -330,7 +369,7 @@ def main():
     counts = Counter(row["kind"] for row in rows[1:])
     mode = "prefix" if args.prefix else "closed"
     print(f"TLC checked {len(events)} events ({mode}). Final phase {rows[-1]['phase']}. "
-          f"Model permits {counts['model_permit']}. Outcomes {rows[-1]['outcome']}.")
+          f"Model permits {counts['model_permit']}. Execution {rows[-1]['outcome']}. Scope {rows[-1]['review'][0]}.")
 
 
 if __name__ == "__main__":

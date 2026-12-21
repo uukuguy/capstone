@@ -53,6 +53,37 @@ def example(path: Path):
     return open_rows(path)
 
 
+def check_scope(root, jar):
+    """Hold execution constant. Change the declared scope and delivered references."""
+    access = Access("session", "run", "owner", "access", "source",
+                    {"compute": Grant("v1", (), lambda args: not args)})
+    text = "Inspect. Recommend."
+    for variant in ("empty", "partial", "uncited", "full"):
+        path = root / f"{variant}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        quotes = {"empty": [], "partial": ["Inspect."], "uncited": [text],
+                  "full": ["Inspect. ", "Recommend."]}[variant]
+        work.instruct("input", text, expected=0, scope={"acceptance_policy": "work-acceptance/1"},
+                      read_plan=[dict(id="measure", tool="compute", arguments={}, version=0, required=True)],
+                      requirements=[dict(id=f"need{i}", version=0, required=True, read="measure",
+                                         start=text.index(q), quote=q) for i, q in enumerate(quotes)])
+        job, = work.dispatch()
+        assert work.observe(job["request"], status="ok", ref="verified", summary="checked")
+        work.deliver(dict(text="Answer", refs=[] if variant == "uncited" else ["measure"]))
+        events = open_rows(path)
+        validate(project(events), jar)
+        review = events[-1]["patch"]["result"]["acceptance"]
+        assert review["verdict"] == ("complete" if variant == "full" else "reported")
+        review.update(verdict="reported" if variant == "full" else "complete")
+        try:
+            validate(project(checked_events(reseal(events))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Scope", len(events)), str(exc)
+        else:
+            raise AssertionError(f"Unverified scope verdict {variant}")
+    print("WorkTrace checked four deliveries and rejected all four scope substitutions")
+
+
 def interrupted_sample(path, jar):
     """Exercise the revocation path. A permit must survive as uncertainty."""
     access = Access("session", "run", "owner", "access", "source", {})
@@ -87,6 +118,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        check_scope(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         path = Path(tmp) / "events.sqlite3"
         events = example(path)

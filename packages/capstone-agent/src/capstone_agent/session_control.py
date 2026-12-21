@@ -159,6 +159,7 @@ def progress_text(progress):
     if fulfillment:
         message += {
             "complete": "已登记的要求已完成。",
+            "reported": "已提供答复，尚未核实是否覆盖全部要求。",
             "limited": "部分要求或结果仍未核实。",
             "needs_input": "请先回答上一次提出的问题。",
         }[fulfillment["outcome"]]

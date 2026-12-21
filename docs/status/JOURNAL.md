@@ -2926,3 +2926,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 04:07 [2f0b54427] Derive shared publication rules from Lean to isolate malformed replies across live and recovered readers.
 - 2026-12-22 04:21 [79278aa60] Check real journal events against TLA+ to detect illegal dispatches and cap retries across recovery.
 - 2026-12-22 04:27 [bdf1409d0] Confirm the timing column against the whole file so a wrapped counter cannot replace the reference clock.
+- 2026-12-22 04:37 [8f4ae3777] Sealed abnormal exits against the original lease. Recovery preserves uncertain calls. Both WAMS calculations passed, design coverage remains open.

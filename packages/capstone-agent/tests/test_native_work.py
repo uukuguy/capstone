@@ -51,7 +51,9 @@ def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path
     port.supplement("update-2", "Retain the original report.")
     port.work.deliver({"text": "Done"})
     receipt = delivery_receipt(tmp_path, request, "Done")
-    assert receipt["schema"] == "work-receipt/2"
+    assert receipt["schema"] == "work-receipt/3"
+    assert receipt["acceptance"] == dict(schema="work-acceptance/1", verdict="reported",
+                                         required=0, resolved=0, cited=0, covered=False)
     assert receipt["applied"] == [
         dict(id=identity, revision=n, through=n, content=digest([identity, text]))
         for n, (identity, text) in enumerate([
@@ -61,7 +63,15 @@ def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path
     result = PiTaskResult("task-1", "attempt-1", request.executor_identity, "completed", "Done", (), (), {},
                           work_receipt=receipt)
     document = result.to_document()
+    assert result.fulfillment() == {"outcome": "reported", "gap_count": 0}
     assert PiTaskResult.from_document(document, request).to_document() == document
+    for change in (dict(verdict="complete"), dict(covered=True), dict(cited=1), dict(required=False),
+                   dict(proposed=True), dict(schema="work-acceptance/2")):
+        with pytest.raises(ValueError):
+            invalid_review = dict(receipt, acceptance=receipt["acceptance"] | change)
+            PiTaskResult.from_document(dict(document, work_receipt=invalid_review), request)
+    with pytest.raises(ValueError):
+        PiTaskResult.from_document(dict(document, work_receipt=dict(receipt, schema="work-receipt/2")), request)
     first, second, last = receipt["applied"]
     for invalid in ([], [first, second], [first, last, second], [first, dict(second, id=first["id"]), last],
                     [dict(first, content="a"*64), second, last], [first, dict(second, through=1), last],
@@ -2714,7 +2724,8 @@ def test_invalid_final_work_record_never_changes_delivery_or_grants_an_action(tm
     last = {"content": "<capstone-work>" + note + "</capstone-work>\n" + DONE["content"]}
     _, _, state = run_sdk(tmp_path, config(), [read, last])
     assert set(state["nodes"]) == {"t1_0", "source"}
-    assert state["result"] == {"text": "Ready.", "limits": ["source"], "outcome": "limited", "references": {}}
+    assert state["result"] == {"text": "Ready.", "limits": ["source"], "outcome": "limited", "references": {},
+        "acceptance": dict(schema="work-acceptance/1", verdict="limited", required=0, resolved=0, cited=0, covered=False)}
 
 
 def test_final_record_is_never_extracted_from_cited_text_or_an_unfinished_answer():

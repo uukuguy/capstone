@@ -94,3 +94,23 @@ def test_work_progress_during_reservation_preserves_queue_and_survives_restart(q
     assert "1 条补充指令等待确认" in event.payload["answer"]
     update = restored.acknowledge_instruction(claim, "cmd_change")
     assert update and update["state"] == "admitted"
+
+
+def test_an_answer_without_a_scoped_contract_is_not_reported_as_accepted(queue_store):
+    store, thread_id = queue_store
+    request = command(store, thread_id, "send_message", "first", payload={"text": "Inspect and advise"})
+    assert store.submit_command(request).status == "accepted"
+    claim = store.claim_attempt("worker", 30)
+    status = {"outcome": "reported", "gap_count": 0}
+    store.finish_attempt(claim, phase="completed", payload={"answer": "Here is a result.", "work_fulfillment": status})
+    saved = store.snapshot(thread_id)
+    work = saved.works[0]
+    assert work["task_state"]["fulfillment"] == status
+    assert not work["task_state"]["open_items"]
+    query = command(store, thread_id, "inspect_work", "progress", work_id=work["work_id"], revision=work["revision"],
+                    payload={"text": "现在算到哪里了"})
+    assert store.submit_command(query).status == "accepted"
+    event, = store.read_events(thread_id, saved.last_event_seq).events
+    assert event.payload["fulfillment"] == status
+    assert "尚未核实是否覆盖全部要求" in event.payload["answer"]
+    assert "已完成" not in event.payload["answer"] and store.claim_attempt("unused", 30) is None

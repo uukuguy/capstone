@@ -11,6 +11,7 @@ from pathlib import Path
 import sqlite3
 from time import time_ns
 
+from . import work_acceptance
 from .work_graph import CITABLE, OBSERVED, classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
@@ -197,9 +198,15 @@ def _verify_basis(before, kind, patch):
         row = nodes.get(key, {})
         require(row.get("status") in CITABLE and row.get("receipt", {}).get("ref") == ref,
                 "Unbound delivery reference")
+    work_acceptance.verify(before, nodes, result)
 
 
 def _verify_actions(before, kind, patch, details):
+    require(kind == "instruction" or not patch.keys() & {"instruction", "instructions", "scope"},
+            "Instruction scope changed outside instruction admission")
+    if "acceptance_policy" in before.get("scope", {}):
+        require(patch.get("scope", before["scope"]).get("acceptance_policy") == work_acceptance.POLICY,
+                "Cannot discard the scope policy")
     require(kind in {"handoff", "instruction"} or not patch.keys() & {"binding", "scope", "prior_direct"},
             "Action binding changed")
     require(kind in {"handoff", "instruction", "retired_confirmed"} or "retired_direct" not in patch,
