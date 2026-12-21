@@ -261,6 +261,39 @@ const event = (eventType: string, eventSeq: number, payload: Record<string, unkn
   occurredAt, visibility: 'public', payload,
 })
 
+it('marks a read-only progress reply with its time and the subsequent outcome of that work', async () => {
+  const progress = event('work_progress_reported', 2, {
+    schema:'work-progress/1', text:'现在算到哪里了', answer:'任务正在执行。', through:1,
+    work_id:'job', source_attempt_id:'original', phase:'running',
+  })
+  const start = event('command_accepted',1,{kind:'send_auto',payload:{text:'原任务'}},'original')
+  const result = event('attempt_completed',3,{work_id:'job',answer:'本轮测量结果。',work:{task_state:{
+    schema:'capstone-task-state/1',revision_ref:'original',fulfillment:{outcome:'limited',gap_count:0},
+  }}},'original')
+  const props = {disabled:false,inlineExecution:true,isRunning:false,activity:[],onSend:async()=>{},onCancel:async()=>{}}
+  const view = render(<CapstoneAssistantThread {...props} events={[start,progress]}/>)
+  const then = await screen.findByLabelText('进度查询记录')
+  expect(then.textContent).toContain('查询时')
+  expect(then.querySelector('time')?.dateTime).toBe(progress.occurredAt)
+  expect(within(then).queryByRole('button')).toBeNull()
+  view.rerender(<CapstoneAssistantThread {...props} events={[start,progress,result]}/>)
+  const jump = await screen.findByRole('button',{name:'查看原任务答复'})
+  const snapshot = screen.getByLabelText('进度查询记录')
+  expect(snapshot.textContent).toContain('任务正在执行。')
+  expect(snapshot.textContent).toContain('原任务随后交付了部分结果')
+  const target = view.container.querySelector<HTMLElement>('[data-message-id="assistant-original"]')!
+  target.scrollIntoView = vi.fn()
+  fireEvent.click(jump)
+  expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+  for (const unrelated of [{...result, attemptId:'other'}, {...result,threadId:'other'}, {...result,runId:'other'},
+      {...result,payload:{...result.payload,work_id:'other'}}, {...result,visibility:'internal' as const},
+      {...result,eventSeq:1}]) {
+    const row = projectAssistantMessages([start, progress, unrelated as EventEnvelope])
+      .find(item=>item.id==='progress-evt_2')
+    expect(row?.metadata?.custom?.progressFollowup).toBeUndefined()
+  }
+})
+
 it('keeps a saved progress exchange separate from the eventual answer', () => {
   const payload={schema:'work-progress/1',text:'现在算到哪里了',answer:'已接收。',through:1}
   const rows=projectAssistantMessages([

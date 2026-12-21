@@ -451,6 +451,23 @@ function reportedTaskIssues(work: unknown, attemptId?: string) {
   }))
 }
 
+type ProgressFollowup = {id: string; description: string}
+
+function progressFollowup(query: EventEnvelope, terminal?: EventEnvelope): ProgressFollowup | undefined {
+  if (!terminal || terminal.visibility !== 'public' || terminal.eventSeq <= query.eventSeq
+      || terminal.threadId !== query.threadId || terminal.runId !== query.runId
+      || !terminal.attemptId || terminal.attemptId !== query.payload.source_attempt_id
+      || typeof query.payload.work_id !== 'string' || !query.payload.work_id
+      || terminal.payload.work_id !== query.payload.work_id) return
+  const outcome = reportedTaskIssues(terminal.payload.work, terminal.attemptId).find(issue => issue.outcome)?.outcome
+  const description = terminal.eventType === 'attempt_failed' ? '原任务随后执行失败。'
+    : terminal.eventType === 'attempt_cancelled' ? '原任务随后已停止。'
+    : terminal.eventType === 'attempt_interrupted' ? '原任务随后中断。'
+    : outcome === 'limited' ? '原任务随后交付了部分结果。'
+    : outcome === 'needs_input' ? '原任务还有待确认的内容。' : '原任务随后已有答复。'
+  return {id: `assistant-${terminal.attemptId}`, description}
+}
+
 export function projectAssistantMessages(events: readonly EventEnvelope[], instructionModels: readonly { contextId: string; modelId: string }[] = [], previews:readonly ThinkingPreview[]=[], details:readonly EventEnvelope[] = []): ThreadMessageLike[] {
   const models = new Map(instructionModels.map(model => [model.contextId, model.modelId]))
   // The selected Attempt's records supply detail panels. The paged history
@@ -484,6 +501,11 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     }
   }
   const messages: ThreadMessageLike[] = []
+  // Only a terminal in the displayed history can be a navigation target.
+  const terminals = new Map(events.flatMap(event =>
+    event.attemptId && event.visibility === 'public' &&
+    ['attempt_completed','attempt_delivery_recovered','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType)
+      ? [[event.attemptId,event] as const] : []))
   const assistantByAttempt = new Map<string, ThreadMessageLike & { content: string }>()
   const instructionByAttempt = new Map<string, { text: string; mode: SendMode; messageId: string }>()
   const instructionByTurn = new Map<string, { text: string; mode: SendMode; messageId: string }>()
@@ -512,9 +534,12 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
           || !text.trim() || !answer.trim() || readerMessage(answer) !== answer) continue
       messages.push({ id: `user-${event.eventId}`, role: 'user', content: text,
         metadata: {custom: {eventId: event.eventId, sentAt: event.occurredAt}} })
+      const source = event.payload.source_attempt_id
+      const followup = typeof source === 'string' ? progressFollowup(event, terminals.get(source)) : undefined
       messages.push({ id: `progress-${event.eventId}`, role: 'assistant', content: answer,
         status: {type:'complete', reason:'stop'},
-        metadata: {custom: {eventId: event.eventId, instruction: text, completedAt: event.occurredAt}} })
+        metadata: {custom: {eventId: event.eventId, instruction: text, progressAt: event.occurredAt,
+          ...(followup ? {progressFollowup: followup} : {})}} })
       continue
     }
     const eventKey = event.attemptId || event.turnId
@@ -1305,6 +1330,25 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
       (!modelSummary || contextId === modelSummary.contextId))
   const notice = custom?.systemNotice as SystemNotice | undefined
   const onSystemAction = useContext(SystemActionContext)
+  if (role === 'assistant' && typeof custom?.progressAt === 'string') {
+    const link = custom.progressFollowup as ProgressFollowup | undefined
+    const jump = () => {
+      const viewport = footerRef.current?.closest('.capstone-chat-viewport')
+      const target = Array.from(viewport?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+        .find(node => node.dataset.messageId === link?.id)
+      target?.scrollIntoView?.({block:'start'})
+      target?.querySelector<HTMLElement>('button')?.focus({preventScroll:true})
+    }
+    return <MessagePrimitive.Root data-message-id={id} aria-label="进度查询记录" className="capstone-chat-message is-system">
+      <div ref={footerRef}>
+        <ThreadSystemNotice action={link ? '查看原任务答复' : undefined} onAction={jump}>
+          查询时的进度 <InstructionTime value={custom.progressAt} completion/>
+          <MarkdownMessage>{text}</MarkdownMessage>
+          {link && <strong>{link.description}</strong>}
+        </ThreadSystemNotice>
+      </div>
+    </MessagePrimitive.Root>
+  }
   if (notice) return <MessagePrimitive.Root data-message-id={id} tabIndex={-1} aria-label="系统提示" className="capstone-chat-message is-system">
     <ThreadSystemNotice tone={notice.tone} instruction={notice.instruction} action={notice.action === 'resync' ? '重新同步' : notice.action === 'reconnect' ? '重新连接' : undefined} onAction={notice.action ? () => onSystemAction?.(notice.action!) : undefined}>{notice.text}</ThreadSystemNotice>
   </MessagePrimitive.Root>
