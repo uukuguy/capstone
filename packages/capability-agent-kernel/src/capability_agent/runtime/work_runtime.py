@@ -1099,7 +1099,8 @@ class Work:
         claim = self._claimed(state, request, response=True)
         _annotate(state["nodes"], records, claim, state, access, (), final=True)
 
-    def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False):
+    def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False,
+               fallback_questions=None):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
         claim = self._claimed(state, request, response=True)
@@ -1140,6 +1141,19 @@ class Work:
                     raise
                 note["record_omitted"] = True
                 note["record_stage"] = "admission" if records else "normalization"
+                if (fallback_questions and build_answer is None and
+                        (external or any("tool" in c for c in changes))):
+                    try:
+                        require(isinstance(fallback_questions, list) and all(
+                            isinstance(q, dict) and q.get("kind") == "question"
+                            and set(q) == {"id", "version", "kind", "text", "status"}
+                            for q in fallback_questions), "Only independent questions may survive")
+                        nodes = _annotate(nodes, fallback_questions, claim, state, access, external)
+                    except InvalidPlan:
+                        note["questions_omitted"] = True
+                    else:
+                        changes = [*changes, *fallback_questions]
+                        note["retained_questions"] = [q["id"] for q in fallback_questions]
         directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]
         targets = nodes[directions[0]].get("targets", directions) if len(directions) == 1 else []
         for edit in changes:

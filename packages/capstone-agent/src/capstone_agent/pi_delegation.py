@@ -396,7 +396,6 @@ def _validate_work_receipt(receipt, document):
             or not document["answer"].strip() or receipt["answer"] != digest(document["answer"])
             or receipt["outcome"] not in ("complete", "limited", "needs_input")
             or any(type(receipt[k]) is not int or receipt[k] < 1 for k in ("revision", "through"))
-            or receipt["through"] < receipt["revision"]
             or any(not isinstance(receipt[k], str) or not re.fullmatch("[0-9a-f]{64}", receipt[k])
                    for k in ("owner", "limits"))
             or not isinstance(gaps, dict) or set(gaps) - STATES.keys() - {"read", "external"}

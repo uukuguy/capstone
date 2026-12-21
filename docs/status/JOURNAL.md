@@ -2894,3 +2894,4 @@ check passed. No CI, integration or remote deployment performed.
 - 21:00 [894e73940] Isolated lost fulfillment and measured host dispatch. Verified local receipt recovery without rewriting history.
 - 21:18 [b0868ff2c] Integrated journal-bound native results locally. Replayed both WAMS records and tested restart without execution.
 - 21:29 [8c21d2112] Preserved fulfillment through conversation and recovery. Checked PostgreSQL isolation and two browser widths.
+- 21:55 [180b6ff7a] Preserved questions despite invalid references. Separated inherited revisions from local event positions. Passed 37 checks.

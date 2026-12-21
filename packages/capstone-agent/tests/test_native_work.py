@@ -2556,6 +2556,18 @@ def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_ba
     assert len([e for e in events if e.get("type") == "model_request_pool" and e["status"] == "queued"]) == 2
 
 
+@pytest.mark.parametrize("bad", [{"basis": ["unseen"]}, {"addresses": ["missing"]}])
+def test_invalid_advisory_keeps_independent_questions_without_an_extra_call(tmp_path, bad):
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "Which unit?"}],
+        "decision": "Inspect the source.", **bad})
+    requests, _, state = run_sdk(tmp_path, config(), [first, DONE])
+    assert work_view(requests[1])["open"] == ["unit"]
+    assert state["result"]["outcome"] == "limited" and state["result"]["limits"] == ["unit"]
+    assert not state["result"]["references"]
+    assert len(requests) == 2 and sum(n["kind"] == "external" for n in state["nodes"].values()) == 1
+
+
 def test_new_questions_can_follow_a_previous_read_without_issuing_a_planning_request(tmp_path):
     async def upstream(name, arguments, catalog):
         return {"structuredContent": {"status": "ok", "data": {"id": arguments["key"]}}}

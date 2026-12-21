@@ -848,6 +848,12 @@ class NativeWork:
             record = {k: proposal.pop(k) for k in annotations if k in proposal}
             payload = dict(payload, record=record)
         records = self._record(payload, proposal)
+        # An invalid citation must not erase independently valid questions.
+        # Re-run the same admission rules, without any decision or evidence.
+        questions = None
+        record = payload.get("record")
+        if isinstance(record, dict) and record.get("questions") and not record.keys() - annotations:
+            questions = self._record({"record": {"questions": record["questions"]}}, proposal)
         if proposal.keys() & {"changes", "decision", "basis", "findings", "questions", "addresses",
                               "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
@@ -865,7 +871,8 @@ class NativeWork:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
-        selection = self.work.decide(self.claim, proposal, external=external, records=records)
+        selection = self.work.decide(self.claim, proposal, external=external, records=records,
+                                     fallback_questions=questions)
         if "reader" in payload:
             self.updates.selected(payload["reader"], selection)
         for row in external:

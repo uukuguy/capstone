@@ -619,7 +619,8 @@ def test_committed_work_recovery_and_binding(tmp_path, outcome, open_question):
         path.parent.mkdir(parents=True)
         journal = WorkJournal(path, req.task_id, req.parent_attempt_id)
         work = Work(journal, lambda: Access("s", "r", "l", "scope", "catalog", {}))
-        work.instruct(req.task_id, req.instruction, scope={}, expected=0)
+        work.instruct(req.task_id, req.instruction, scope={}, expected=0,
+                      predecessor=dict(work_id="parent", run="prior", revision=40, through=500, digest="base"))
         if open_question:
             work.decide(work.claim()["request"], {"changes": [
                 dict(kind="question", id="need", version=0, text="private need", status="open")]})
@@ -635,6 +636,7 @@ def test_committed_work_recovery_and_binding(tmp_path, outcome, open_question):
     result = host.read("task")["result"]
     assert result["schema"] == "capstone-pi-task-result/3"
     receipt = result["work_receipt"]
+    assert receipt["revision"] == 41 and receipt["through"] < 41
     assert receipt["outcome"] == outcome
     assert receipt["gaps"] == ({"question": 1} if open_question else {})
     assert "private need" not in str(receipt)
