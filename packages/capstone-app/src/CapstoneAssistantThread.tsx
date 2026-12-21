@@ -405,6 +405,29 @@ function terminalDetail(event: EventEnvelope): string | undefined {
   return detail?.trim()
 }
 
+// The API owns envelope decoding. Older events and interrupted deltas can
+// still contain a prefix. Do not guess at a reply or expose the raw protocol.
+function readerMessage(value: string, pending = false) {
+  const trimmed = value.trim()
+  if (!trimmed) return value
+  const candidate = trimmed.replace(/^```(?:json)?[ \t]*\r?\n\s*/i, '').replace(/\s*```$/, '')
+  const marker = /<\/?capstone-(?:answer(?:-summary)?|work)(?:[\s>]|$)|"schema"\s*:\s*"capstone-(?:answer-view|work)\/|"(?:verdict|summary_points|task_state_report)"\s*:|[{,]\s*"(?:decision|findings|answer)"\s*:|\{\s*"summary"\s*:/i
+  const object = /^(?:\[\s*)*\{\s*(?:"|$)/.test(candidate)
+  if (pending && (object || '<capstone-answer>'.startsWith(trimmed) || '<capstone-work>'.startsWith(trimmed))) return ''
+  if (marker.test(candidate)) return ''
+  if (object) {
+    try {
+      const normalized = JSON.stringify(JSON.parse(candidate))
+      if (marker.test(normalized)) return ''
+    } catch {
+      return ''
+    }
+  }
+  return value
+}
+
+const missingReaderMessage = '答复格式异常，无法确认正式正文。已保存的制品仍可查看。'
+
 function terminalContent(event: EventEnvelope): string {
   if (event.eventType === 'attempt_failed') {
     const capacity=capacityFailureNotice(event.payload)
@@ -419,7 +442,7 @@ function terminalContent(event: EventEnvelope): string {
   const answer = event.payload.answer
   if (event.eventType === 'attempt_interrupted' && typeof code === 'string' && typeof answer === 'string') {
     const title = code === 'terminal_write_failed' ? '执行结果结算失败' : '执行已中断'
-    return `**${title}**\n\n${answer}\n\n诊断代码：${code}`
+    return `**${title}**\n\n${readerMessage(answer) || missingReaderMessage}\n\n诊断代码：${code}`
   }
   return '**本次 Attempt 已中断**\n\n可以查看执行过程，并在确认模型上下文后重新运行。'
 }
@@ -456,7 +479,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
   const recoveredSummaries = new Map(events.flatMap(event =>
     event.visibility === 'public' && event.eventType === 'answer_summary_recovered'
       && event.attemptId && typeof event.payload.answer_core_summary === 'string'
-      ? [[event.attemptId, event.payload.answer_core_summary.trim()] as const] : []))
+      ? [[event.attemptId, readerMessage(event.payload.answer_core_summary.trim())] as const] : []))
   const runtimeModes = new Map<string, RuntimeMode>()
   const eventsByAttempt = new Map<string | undefined, EventEnvelope[]>()
   const toolCounts = new Map<string | undefined, number>()
@@ -540,6 +563,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       continue
     }
     if (event.eventType === 'assistant_text_delta') {
+      if (event.visibility !== 'public') continue
       const key = event.attemptId || event.turnId || `event-${event.eventId}`
       ensureAssistant(key).content += payloadText(event)
       continue
@@ -556,11 +580,12 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       const delivered = completed ||
         (event.eventType === 'attempt_failed' && typeof event.payload.outcome === 'object' && event.payload.outcome !== null)
       const answer = delivered && typeof event.payload.answer === 'string'
-        ? event.payload.answer
+        ? readerMessage(event.payload.answer) || missingReaderMessage
         : ''
       const terminalAnswer = delivered ? answer : terminalContent(event)
       const capacityNotice=event.eventType==='attempt_failed'?capacityFailureNotice(event.payload):undefined
       if (!message && key) message = ensureAssistant(key, key ? startedAtByAttempt.get(key) : undefined)
+      if (message && !completed && typeof message.content === 'string') message.content = readerMessage(message.content, true)
       const partialText = !completed ? message?.content : undefined
       if (message && terminalAnswer && (delivered || !message.content)) {
         message.content = terminalAnswer
@@ -583,8 +608,8 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             resultRefs: stringRefs(event.payload.result_refs),
             evidenceRefs: stringRefs(event.payload.evidence_refs),
             admission: event.payload.admission,
-            coreReply: event.visibility === 'public' && completed
-              ? (typeof event.payload.answer_core_summary === 'string' ? event.payload.answer_core_summary.trim() : '')
+            coreReply: event.visibility === 'public' && completed && answer !== missingReaderMessage
+              ? (typeof event.payload.answer_core_summary === 'string' ? readerMessage(event.payload.answer_core_summary.trim()) : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
@@ -694,7 +719,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     const initialThinking=nativeAttempts.has(attemptId)&&initialProjection?.handedOff&&modelRequests.some(call=>call.thinking)?undefined:initialProjection
     const withMetadata = { ...message, metadata: { custom: { ...custom, readerUpdates: updates, activities, modelRequests, compactions, initialThinking, nativeGraphFocus: nativeGraphFocus(executionGraph) ?? (nativeAttempts.has(attemptId) ? 'tools' : undefined), runtimeMode, acceptedContext, failureResults, researchGoal, retainedResearchGoal, researchSnapshot, toolExecutions, taskProgress, taskSteps, stepDiagnostics, researchBranches, executionGraph, stepStorageKey: `${events[0]?.threadId ?? ''}:${attemptId ?? ''}` } } }
     return typeof message.content === 'string'
-      ? { ...withMetadata, content: [{ type: 'text' as const, text: message.content }] }
+      ? { ...withMetadata, content: [{ type: 'text' as const, text: readerMessage(message.content, !custom.terminalPhase) }] }
       : withMetadata
   })
 }

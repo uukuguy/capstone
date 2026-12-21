@@ -2535,3 +2535,51 @@ it('does not activate an old aligned draft while its capability is unavailable',
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledWith('automatic','with',expect.objectContaining({work_mode:'aligned'})))
 })
+
+
+it('keeps formatted labels in expanded replies, tables and restored summaries', () => {
+  const labels = ['接入层', '检测算法·在线', '告警分级', '态势展示方式', '处置建议自动生成', '闭环验证']
+  const answer = '#### 实时告警方案设计建议\n\n' +
+    labels.map((label, i) => i % 2 ? '- ** 【' + label + '】 ** 说明。' : '- **【' + label + '】**说明。').join('\n') +
+    '\n\n| 项目 | 状态 |\n| --- | --- |\n| **【频率】**峰值 | 已读取 |'
+  render(<CapstoneAssistantThread inlineExecution events={[
+    event('attempt_delivery_recovered', 1, {answer,answer_core_summary:'**【摘要】**已读取。'}, 'report'),
+  ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+  const expanded = () => {
+    const list = screen.getByRole('list')
+    expect(Array.from(list.querySelectorAll('strong'), n => n.textContent)).toEqual(labels.map(label => '【' + label + '】'))
+    expect(list.textContent).not.toContain('**')
+    expect(screen.getByRole('table').querySelector('strong')?.textContent).toBe('【频率】')
+  }
+  expanded()
+  fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
+  expect(screen.getByLabelText('答复摘要').querySelector('strong')?.textContent).toBe('【摘要】')
+  fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
+  expanded()
+})
+
+
+it('quarantines split internal answer frames in live, interrupted and restored messages', () => {
+  const protocol = '{"summary":"PRIVATE_VIEW","answer":'
+  const parts = ['{"sum', 'mary":"PRIVATE_VIEW",', '"answer":'].map((text, i) =>
+    event('assistant_text_delta', i+1, {text}, 'partial'))
+  for (let i = 1; i <= parts.length; i++) {
+    const pending = projectAssistantMessages(parts.slice(0, i))
+    expect(JSON.stringify(pending[0].content)).not.toMatch(/sum|PRIVATE_VIEW|answer/)
+  }
+  const interrupted = projectAssistantMessages([...parts, event('attempt_interrupted', 4,
+    {answer:protocol,error_code:'terminal_write_failed'}, 'partial')])
+  expect(JSON.stringify(interrupted[0].content)).not.toContain('PRIVATE_VIEW')
+  expect(interrupted[0].metadata?.custom?.partialText).toBeFalsy()
+  const restored = projectAssistantMessages([
+    ...parts, event('attempt_delivery_recovered', 5, {answer:'已确认正文。',answer_core_summary:protocol}, 'partial'),
+    event('answer_summary_recovered', 6, {answer_core_summary:protocol}, 'partial'),
+  ])
+  expect(JSON.stringify(restored[0].content)).toContain('已确认正文。')
+  expect(restored[0].metadata?.custom?.coreReply).toBeFalsy()
+  const historical = projectAssistantMessages([event('attempt_completed', 7, {answer:protocol}, 'old')])
+  expect(JSON.stringify(historical[0].content)).toContain('无法确认')
+  expect(JSON.stringify(historical[0].content)).not.toContain('PRIVATE_VIEW')
+  const data = projectAssistantMessages([event('attempt_completed', 8, {answer:'{"x":12}'}, 'data')])
+  expect(data[0].content).toEqual([{type:'text', text:'{"x":12}'}])
+})

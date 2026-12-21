@@ -268,13 +268,14 @@ check-harness:
 		packages/capstone-agent/tests/test_terminal_transition.py \
 		packages/capstone-agent/tests/test_main_chain_context.py \
 		packages/capstone-agent/tests/test_thread_postgres.py \
+		packages/capstone-agent/tests/test_thread_management.py \
 		packages/capability-agent-kernel/tests/application/test_answer_format.py \
 		packages/capstone-agent/tests/test_enterprise_normal_chat.py \
 		packages/capstone-agent/tests/test_answer_*.py
 	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
 		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
 		packages/capstone-agent/tests/resource-range-sdk.test.mjs
-	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx
+	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx
 
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application

@@ -67,7 +67,7 @@ from .alignment_memory import bind_checkpoint, checks_pending_choice, selection_
 from .thread_management import (
     CONVERSATION_EVENT_SQL, conversation_event,
     CONVERSATION_HISTORY_PAGE_ITEMS, CONVERSATION_HISTORY_TYPES, history_cursor, history_page,
-    network_context_page, thread_descriptor, thread_list_page, validate_limit,
+    network_context_page, reader_event, thread_descriptor, thread_list_page, validate_limit,
 )
 from .thread_model_workspace import MODEL_COMMANDS, migrate_workspace, restore_work_contexts, prepare_workspace_change, synchronize_workspace, workspace_projection, workspace_outcome, workspace_has_capacity
 from .session_title import SessionTitle
@@ -1471,6 +1471,7 @@ def _bounded_event_page(thread_id: str, after: int, last: int, events: tuple[Eve
     selected: list[EventEnvelope] = []
     size = 1024
     for event in events[:limits.history_page_items]:
+        event = reader_event(event)
         event_size = len(_canonical(event.to_document()).encode("utf-8")) + 2
         if size + event_size > limits.event_page_bytes:
             if not selected:
