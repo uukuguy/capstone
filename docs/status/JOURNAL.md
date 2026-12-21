@@ -2888,3 +2888,4 @@ check passed. No CI, integration or remote deployment performed.
 - 18:12 [8553dee82] Fixed structured field emphasis after screenshot identified a separate renderer. Verified six labels against saved input.
 - 18:28 [8553dee82] Rebuilt from shallower images after depth failure. Verified all lanes, task readers and stable entry bundle.
 - 20:25 [010b1b0e7] Reviewed rollout record after #810. Reproduced missing obligations across both source revisions before redesign.
+- 20:47 [45e831338] Checked six injected faults. Missing requirement registration permits false completion. Prioritized execution-chain redesign over verification alone.
