@@ -5,7 +5,7 @@ from itertools import product
 import pytest
 
 from capability_agent.runtime.work_graph import InvalidPlan
-from capability_agent.runtime.work_reference import can_select, resolve, retain, verify_effects
+from capability_agent.runtime.work_reference import can_select, replace_source, resolve, retain, verify_effects
 
 
 @pytest.mark.parametrize("operation,allowed,current,unique,matched",
@@ -57,3 +57,13 @@ def test_repetition_can_also_discharge_a_requested_comparison():
         else:
             assert available == (not seen and (not repeated or not equal))
     assert not can_select(seen=False, repeated=True, equal=1, fresh=False)
+
+
+def test_new_source_requires_a_new_selection_and_cannot_read_previous_results():
+    good = dict(authorized=True, settled=True, compatible=True, unique=True, selected=True)
+    for flags in product((False, True), repeat=len(good)):
+        route = replace_source(**dict(zip(good, flags, strict=True)))
+        assert route == ("blocked" if not all(flags[:-1]) else "evaluate" if flags[-1] else "offer")
+        assert route != "saved"
+    for key in good:
+        assert replace_source(**{**good, key: 1}) == "blocked"

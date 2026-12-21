@@ -57,6 +57,11 @@ EFFECTS = {
     'evaluate': ('bind', 'run'),
 }
 
+REPLACEMENT = {
+    (True, True, True, True, False): 'offer',
+    (True, True, True, True, True): 'evaluate',
+}
+
 RETAIN = frozenset({
     (0, True, True, True),
     (1, True, True, True),

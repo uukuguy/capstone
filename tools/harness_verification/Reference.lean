@@ -89,6 +89,30 @@ theorem lookupPreservesRefresh (equal : Bool) :
 theorem oneLookup (repeated equal : Bool) :
     canSelect true repeated equal false = false := by rfl
 
+-- A changed input may keep an operator's scope but never its result.
+-- An offer is inert until a new action selects that input and method.
+inductive Replacement where
+  | blocked | offer | evaluate
+  deriving DecidableEq, Repr
+
+def replaceSource (authorized settled compatible single selected : Bool) : Replacement :=
+  if !(authorized && settled && compatible && single) then .blocked
+  else if selected then .evaluate else .offer
+
+theorem replacementSelected (a s c u x : Bool) :
+    replaceSource a s c u x = .evaluate ↔
+      a = true ∧ s = true ∧ c = true ∧ u = true ∧ x = true := by
+  cases a <;> cases s <;> cases c <;> cases u <;> cases x <;> decide
+
+theorem replacementOffered (a s c u x : Bool) :
+    replaceSource a s c u x = .offer ↔
+      a = true ∧ s = true ∧ c = true ∧ u = true ∧ x = false := by
+  cases a <;> cases s <;> cases c <;> cases u <;> cases x <;> decide
+
+theorem changedInputRequiresRun (a c u : Bool) :
+    Effect.lookup ∉ effects (resolve .calculate a c u false) := by
+  cases a <;> cases c <;> cases u <;> decide
+
 -- Between selections, only passive, unchanged and settled revisions
 -- can carry a reference. Their count is bounded even for a long session.
 def retain (depth : Nat) (settled unchanged passive : Bool) : Bool :=
@@ -131,6 +155,9 @@ end Reference
 #print axioms Reference.oneRefresh
 #print axioms Reference.lookupPreservesRefresh
 #print axioms Reference.oneLookup
+#print axioms Reference.replacementSelected
+#print axioms Reference.replacementOffered
+#print axioms Reference.changedInputRequiresRun
 #print axioms Reference.retainIff
 #print axioms Reference.boundedChain
 
@@ -155,3 +182,9 @@ def main : IO Unit := do
       for e in [false, true] do
         for f in [false, true] do
           IO.println s!"{s} {r} {e} {f} {canSelect s r e f}"
+  for a in [false, true] do
+    for s in [false, true] do
+      for c in [false, true] do
+        for u in [false, true] do
+          for x in [false, true] do
+            IO.println s!"{a} {s} {c} {u} {x} {repr (replaceSource a s c u x)}"
