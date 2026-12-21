@@ -207,6 +207,18 @@ Reference(e) ==
            THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
            ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
 
+\* Test or application intent is supplied separately. A locally legal refusal
+\* cannot satisfy a request for one saved measurement or one fresh comparison.
+ReferenceGoal(e) ==
+    e.expectedReference = "none" \/
+      /\ e.phase = "done" /\ e.visible /\ e.outcome # "needs_input"
+      /\ e.rawReads = {} /\ Cardinality(e.resolutions) = 1
+      /\ \E r \in e.resolutions :
+          /\ r.matched /\ e.selectedCalculations = {r.node}
+          /\ r.reused = (e.expectedReference = "recall")
+          /\ r.repeated = (e.expectedReference = "refresh")
+          /\ \E link \in e.cited : link[1] = r.node /\ link \in e.products
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -241,6 +253,7 @@ Check(i) ==
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
+       ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ReferenceGoal(e) THEN "ReferenceGoal"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
        ELSE "OK"
 

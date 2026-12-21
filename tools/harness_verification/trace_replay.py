@@ -240,6 +240,19 @@ def reference_sample(path, jar):
         rows = project(events)
         assert "private-" not in tla(tuple(rows))
         validate(rows, jar)
+        if mode in {"reuse", "refresh"}:
+            goal = "recall" if mode == "reuse" else "refresh"
+            required = project(events, expected_reference=goal)
+            validate(required, jar)
+            for substitution in (dict(rawReads={1}), dict(selectedCalculations=set()),
+                                 dict(expectedReference="refresh" if mode == "reuse" else "recall")):
+                changed = [*required[:-1], dict(required[-1], **substitution)]
+                try:
+                    validate(changed, jar)
+                except TraceError as exc:
+                    assert (exc.rule, exc.position) == ("ReferenceGoal", len(events)), str(exc)
+                else:
+                    raise AssertionError("A successful task missed its reference goal")
         mutants = [dict(effects=["preview", *ref["effects"]]), dict(effects=["model", *ref["effects"]]),
                    dict(route="evaluate" if mode == "reuse" else "saved"), dict(result_ref="private-other")]
         for edits in mutants:
@@ -331,6 +344,12 @@ def rejection_sample(path, jar):
         else:
             raise AssertionError(f"Recovery accepted a substitution at {position}")
     print("WorkTrace preserved the verified result across three rejections and rejected eight recovery faults.")
+    try:
+        validate(project(events, expected_reference="recall"), jar)
+    except TraceError as exc:
+        assert (exc.rule, exc.position) == ("ReferenceGoal", len(events)), str(exc)
+    else:
+        raise AssertionError("A bounded failure cannot satisfy an unfulfilled request")
 
 
 def parallel_sample(path, jar):

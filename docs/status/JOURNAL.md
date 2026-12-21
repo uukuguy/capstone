@@ -2951,3 +2951,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 06:41 [4c055a5e3] Verified local control links and layout at three widths. Documented the difference between reference resolution and semantic selection.
 - 2026-12-22 06:49 [c8ce05bec] Validated lazy source binding, raw program input and distinct selection menus. Passed 241 targeted checks and type checking.
 - 2026-12-22 06:56 [879f1c267] Verified 17 reference theorems and 242 tests. Replay rejects the duplicate lookup at event 12 and preserves divergent comparisons.
+- 2026-12-22 07:05 [9c9fa0571] Bound correction stages in Lean, journal and TLC. Reject budget resets and work changes during failed proposals.

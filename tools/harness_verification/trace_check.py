@@ -199,6 +199,7 @@ def reference_projection(state, alias):
     facts = set()
     uses = "reference_policy" in scope and "parameter_edit" in scope
     extra, measured = False, False
+    raw_reads, selected = set(), set()
 
     def tag(value):
         return value if value in REFERENCE_VALUES else "unknown"
@@ -206,6 +207,10 @@ def reference_projection(state, alias):
     for key, row in state["nodes"].items():
         if row["revision"] != state["revision"]:
             continue
+        if row.get("tool") in {"agent_resource_open", "agent_resource_read", "bash"} and row.get("request"):
+            raw_reads.add(alias(key))
+        if row.get("tool") == "agent_series_analyze" and row.get("request"):
+            selected.add(alias(key))
         if row.get("tool") == "agent_resource_open" and row.get("request"):
             extra = True
         if row.get("tool") != "agent_series_analyze" or row["status"] != "ok":
@@ -245,6 +250,7 @@ def reference_projection(state, alias):
                          renewed=options.get("fresh", False), reused="revalidation" in proof,
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
     return dict(resolutions=facts, referenceEdit=uses, redundantOpen=extra, measured=measured,
+                rawReads=raw_reads, selectedCalculations=selected,
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
 
@@ -417,7 +423,9 @@ def tla(value):
     raise ValueError("Invalid trace projection")
 
 
-def project(events, *, current_materials=False, current_references=False):
+def project(events, *, current_materials=False, current_references=False, expected_reference=None):
+    if expected_reference not in (None, "recall", "refresh"):
+        raise ValueError("Unknown reference expectation")
     state = {}
     alias = Aliases()
     rows = []
@@ -436,6 +444,7 @@ def project(events, *, current_materials=False, current_references=False):
                     state[key] = value
             state["seq"] = event["seq"]
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials)
+            row["expectedReference"] = expected_reference or "none"
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
                 row["referencePriority"] = True
             total += len(tla(row))
@@ -491,6 +500,8 @@ def main():
                         help="Also check a previous version's captions against the current release contract.")
     parser.add_argument("--current-references", action="store_true",
                         help="Check archived reference operations for redundant selections.")
+    parser.add_argument("--expect-reference", choices=("recall", "refresh"),
+                        help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
     args = parser.parse_args()
     try:
@@ -501,7 +512,8 @@ def main():
             if len(body) > MAX_BYTES:
                 raise TraceError(0, "InputBudget")
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
-        rows = project(events, current_materials=args.current_materials, current_references=args.current_references)
+        rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
+                       expected_reference=args.expect_reference)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None
