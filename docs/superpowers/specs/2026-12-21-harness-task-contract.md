@@ -87,3 +87,5 @@ flowchart TD
 应用通过 `Work.instruct` 或 `configure_work` 的 `requirements` 参数提交增量。每项携带稳定的 `id`、期望 `version`、本次指令的 `start` 与 `quote`、`required` 和 `read`。起始版本为零。读取绑定必须指向同一修订下对应必做属性的应用计划节点。未绑定时 `read` 为 null。撤销使用相同身份、期望版本、更正来源和 `withdraw=true`。修改已绑定项须同时替换旧计划。撤销记录不删除。契约版本与工作图节点版本独立。
 
 `Work.contract_view()` 从当前日志导出 `capstone-work-contract/1`。覆盖范围按当前指令身份和内容共同核对。返回未覆盖区间，语义覆盖保持未验证。核销只针对获准的读取。终态用要求 ID 表示缺口，同一个绑定读取失败不会再计第二项。模型只能看到待判断的投影，不能写入确认字段。
+
+模型可在 `questions[].quote` 提供当前指令的原文片段。投影中 `proposals` 区分唯一匹配、重复、未匹配和未提供。只有唯一匹配产生位置。`uncovered` 表示未被本次确认项引用的区间。`unlinked` 再扣除明确关联的模型提议。两者均不触发自动核销。日志保留原始指令及修订，不向公开回执复制原文。

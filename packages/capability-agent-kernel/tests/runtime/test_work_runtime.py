@@ -73,6 +73,22 @@ def test_contract_survives_plan_replacement_restart_and_explicit_withdrawal(tmp_
     assert w.next()["result"]["outcome"] == "complete"
 
 
+def test_proposal_coverage_cannot_confirm_a_requirement_or_survive_a_correction(tmp_path):
+    w = open_work(tmp_path)
+    w.instruct("first", "ABABA🧭CD", scope={}, expected=0)
+    select(w, question("one", quote="🧭CD"), question("two", quote="ABA"),
+           question("three", quote="unseen"), question("four"))
+    view = open_work(tmp_path).contract_view()
+    assert view["proposals"] == {"one": {"status": "matched", "start": 5, "end": 8},
+                                 "two": {"status": "ambiguous"}, "three": {"status": "unmatched"},
+                                 "four": {"status": "unspecified"}}
+    assert view["requirements"] == {} and view["uncovered"] == [[0, 8]]
+    assert view["unlinked"] == [[0, 5]]
+    assert view["semantic_coverage"] == "unverified"
+    w.instruct("second", "🧭CD", scope={}, expected=1)
+    assert w.contract_view()["proposals"] == {}
+
+
 def test_contract_span_union_and_instruction_identity(tmp_path):
     w = open_work(tmp_path)
     items = [dict(id=key, start=start, quote=quote, version=0, required=False, read=None)

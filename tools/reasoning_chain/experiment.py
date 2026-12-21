@@ -8,7 +8,7 @@ from capability_agent.runtime.work_runtime import Access, Work
 from capstone_agent.native_work import NativeWork
 
 
-def run(steps, *, planned, admitted=False):
+def run(steps, *, planned, admitted=False, contracted=False):
     """Each step is a trusted, read-only fixture callable. Do not execute model code here."""
     with TemporaryDirectory() as tmp:
         journal = WorkJournal(Path(tmp) / "work.db", "test", "comparison")
@@ -28,7 +28,12 @@ def run(steps, *, planned, admitted=False):
             # The application requires the final check. Its inputs are prerequisites.
             plan = [dict({k: v for k, v in job.items() if k != "targets"}, required=job["id"] == keys[-1])
                     for job in jobs]
-        work.instruct("start", "Produce the checked result", scope={}, expected=0, read_plan=plan)
+        if contracted and not admitted:
+            raise ValueError("The check must be an admitted read")
+        requirements = [dict(id="deliverable", version=0, start=12, quote="checked result",
+                             required=True, read=keys[-1])] if contracted else None
+        work.instruct("start", "Produce the checked result", scope={}, expected=0, read_plan=plan,
+                      requirements=requirements)
         if planned and not admitted:
             work.decide(work.claim()["request"], {"changes": [need, *jobs]})
         value = None

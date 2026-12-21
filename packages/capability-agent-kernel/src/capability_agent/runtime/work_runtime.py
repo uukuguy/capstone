@@ -726,7 +726,7 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
     remaining = {"decision": 1, "question": 8, "finding": 16}
     for item in records:
         require(isinstance(item, dict) and item.get("kind") in ("decision", "finding", "question")
-                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets"}
+                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets", "quote"}
                 and item.get("version") == 0 and identifier(item.get("id")) not in reserved
                 and (item["kind"] != "question" or item.get("status") == "open")
                 and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
@@ -1202,7 +1202,7 @@ class Work:
                     try:
                         require(isinstance(fallback_questions, list) and all(
                             isinstance(q, dict) and q.get("kind") == "question"
-                            and set(q) == {"id", "version", "kind", "text", "status"}
+                            and set(q) - {"quote"} == {"id", "version", "kind", "text", "status"}
                             for q in fallback_questions), "Only independent questions may survive")
                         nodes = _annotate(nodes, fallback_questions, claim, state, access, external)
                     except InvalidPlan:

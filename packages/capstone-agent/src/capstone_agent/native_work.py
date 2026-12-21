@@ -655,12 +655,14 @@ class NativeWork:
         questions = proposal.pop("questions", [])
         require(isinstance(questions, list) and len(questions) <= 8, "Invalid questions")
         for question in questions:
-            require(isinstance(question, dict) and set(question) == {"id", "text"}, "Invalid question")
+            require(isinstance(question, dict) and set(question) - {"quote"} == {"id", "text"}, "Invalid question")
             key, label = identifier(question["id"]), text(question["text"])
             if key in self.questions:
                 require(self.questions[key] == label, "Use a versioned edit to change a question")
                 continue
-            edits.append(dict(id=key, version=0, kind="question", status="open", text=label))
+            quote = question.get("quote")
+            source = {"quote": quote} if isinstance(quote, str) and quote.strip() and len(quote) <= 1024 else {}
+            edits.append(dict(id=key, version=0, kind="question", status="open", text=label, **source))
         findings = proposal.pop("findings", [])
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         identities = set()

@@ -8,7 +8,7 @@ from capability_agent.runtime.work_runtime import Access, Work
 from capstone_agent.native_work import NativeWork
 
 
-def replay(states, path, *, register=True, admitted=False):
+def replay(states, path, *, register=True, admitted=False, contracted=False):
     access = Access("session", "run", "lease", "scope", "catalog",
                     {"compute": Grant("v1", ("period",), lambda args: not args)})
 
@@ -23,8 +23,11 @@ def replay(states, path, *, register=True, admitted=False):
         if not previous or revision != previous["rev"]:
             plan = [dict(id=f"job{revision}", version=0, tool="compute", arguments={},
                          required=state["required"])] if admitted else None
+            requirements = [dict(id="analysis", version=revision-1, start=0, quote="Analyze selected samples",
+                                 required=state["required"], read=None)] if contracted else None
             work.instruct(f"input{revision}", "Analyze selected samples",
-                          scope={"period": str(revision)}, expected=revision-1, read_plan=plan)
+                          scope={"period": str(revision)}, expected=revision-1, read_plan=plan,
+                          requirements=requirements)
         elif state["offline"] != previous["offline"]:
             if not state["offline"]:
                 saved = work.journal.load()
@@ -109,3 +112,5 @@ def compare(traces):
         assert replay(timeout, directory / "required", register=False, admitted=True) == "limited"
         assert replay(optional, directory / "nonessential", register=False, admitted=True) == "complete"
         print("Host plan without model registration: required timeout limited, optional timeout complete.")
+        assert replay(timeout, directory / "unbound", register=False, contracted=True) == "limited"
+        print("Confirmed requirement without a bound read or model question: limited.")

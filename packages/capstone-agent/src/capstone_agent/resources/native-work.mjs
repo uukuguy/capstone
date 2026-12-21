@@ -159,7 +159,8 @@ export function workTool(reader){
       advance:{...list,minItems:1,maxItems:16,
         description:'Continue a selected incomplete series from decision_need.can_advance. Use the issued cursor or live job to completion, up to 16 more steps. Omit for a preview or a single page.'},
       questions:{type:'array',maxItems:8,description:'New questions that affect delivery. Use stable, short letter-leading ids.',
-        items:{type:'object',additionalProperties:false,required:['id','text'],properties:{id:{type:'string'},text:{type:'string'}}}},
+        items:{type:'object',additionalProperties:false,required:['id','text'],properties:{id:{type:'string'},text:{type:'string'},
+          quote:{type:'string',maxLength:1024,description:'Optional exact phrase from this instruction.'}}}},
       addresses:{...list,maxItems:8,description:'Question ids investigated by this decision.'},
       findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question.',
         items:{type:'object',required:['text','refs'],additionalProperties:false,
@@ -242,7 +243,7 @@ function workRecord(message){
     const ids=v=>v===undefined||(Array.isArray(v)&&v.length<=32&&v.every(id=>typeof id==='string'));
     if(!keys(record,['decision','basis','findings','reader','questions','addresses'])||!ids(record.basis)||!ids(record.addresses)||
        (record.questions!==undefined&&(!Array.isArray(record.questions)||record.questions.length>8||
-         !record.questions.every(q=>keys(q,['id','text'])&&typeof q.id==='string'&&typeof q.text==='string')))||
+         !record.questions.every(q=>keys(q,['id','text','quote'])&&typeof q.id==='string'&&typeof q.text==='string')))||
        (record.decision!==undefined&&typeof record.decision!=='string')||
        (record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>4||
          !record.findings.every(f=>keys(f,['id','text','refs','status','answers'])&&(f.id===undefined||typeof f.id==='string')&&

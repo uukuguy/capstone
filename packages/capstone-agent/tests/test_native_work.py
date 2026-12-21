@@ -2370,6 +2370,18 @@ def with_record(call, record):
     return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
 
 
+def test_sdk_question_links_a_quote_without_promoting_it_to_a_requirement(tmp_path):
+    from capability_agent.runtime.work_contract import project
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "Which unit?", "quote": "selected source"}],
+        "decision": "Check the source.", "addresses": ["unit"]})
+    requests, _, state = run_sdk(tmp_path, config(), [first, DONE])
+    view = project(state)
+    assert view["proposals"]["unit"] == {"status": "matched", "start": 12, "end": 27}
+    assert not view["requirements"] and view["semantic_coverage"] == "unverified"
+    assert state["result"]["outcome"] == "limited" and len(requests) == 2
+
+
 @pytest.mark.parametrize("required", [False, True])
 def test_unbound_host_requirement_is_not_lost_in_sdk_delivery(tmp_path, required):
     from capstone_agent.native_work import delivery_receipt

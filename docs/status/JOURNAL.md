@@ -2898,3 +2898,4 @@ check passed. No CI, integration or remote deployment performed.
 - 22:01 [34d4064eb] Registered application reads before dispatch. Verified failure isolation, typed inputs and WAMS replay without model registration.
 - 23:06 [d3535b0db] Saved task contract architecture. Started independent requirement registration and verification across plan changes.
 - 23:09 [85367a965] Implemented protected commitments, versioned amendments, source coverage and read settlement. Kernel and SDK checks passed.
+- 23:12 [e41f53fb1] Linked proposed questions separately from confirmed requirements. Replayed WAMS timeouts and unbound commitments.

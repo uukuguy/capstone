@@ -71,25 +71,45 @@ def bound_reads(nodes):
             and rule["required"] and rule["read"] is not None and not rule["withdrawn"]}
 
 
+def _locate(instruction, quote):
+    if quote is None:
+        return {"status": "unspecified"}
+    start = instruction.find(quote)
+    if start < 0:
+        return {"status": "unmatched"}
+    if instruction.find(quote, start + 1) >= 0:
+        return {"status": "ambiguous"}
+    return dict(status="matched", start=start, end=start + len(quote))
+
+
+def _uncovered(spans, length):
+    cursor, gaps = 0, []
+    for start, end in sorted(spans):
+        if cursor < start:
+            gaps.append([cursor, start])
+        cursor = max(cursor, end)
+    if cursor < length:
+        gaps.append([cursor, length])
+    return gaps
+
+
 def project(state):
     """Report lexical coverage separately from the semantic judgment it cannot prove."""
     instruction = state["instruction"]
     source = digest(instruction)
     current = max(state["instructions"], key=lambda key: state["instructions"][key]["revision"])
-    spans, items = [], {}
+    spans, items, proposed = [], {}, {}
     for key, row in state["nodes"].items():
+        if (row["kind"] == "question" and row["revision"] == state["revision"]
+                and row["status"] not in {"invalidated", "abandoned", "withdrawn"}):
+            proposed[key] = _locate(instruction, row.get("quote"))
         rule = row.get("host_requirement")
         if not rule:
             continue
         items[key] = dict(rule, status="withdrawn" if rule["withdrawn"] else row["status"])
         if rule["instruction"] == current and rule["source"] == source and not rule["withdrawn"]:
             spans.append((rule["start"], rule["end"]))
-    cursor, uncovered = 0, []
-    for start, end in sorted(spans):
-        if cursor < start:
-            uncovered.append([cursor, start])
-        cursor = max(cursor, end)
-    if cursor < len(instruction):
-        uncovered.append([cursor, len(instruction)])
+    linked = [(p["start"], p["end"]) for p in proposed.values() if p["status"] == "matched"]
     return dict(schema=SCHEMA, revision=state["revision"], through=state["seq"], instruction=current, source=source,
-                requirements=items, uncovered=uncovered, semantic_coverage="unverified")
+                requirements=items, uncovered=_uncovered(spans, len(instruction)), proposals=proposed,
+                unlinked=_uncovered(spans + linked, len(instruction)), semantic_coverage="unverified")
