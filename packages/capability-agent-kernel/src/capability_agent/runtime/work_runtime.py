@@ -36,6 +36,11 @@ class Access:
     direct: frozenset[str] | None = None
 
     def binding(self):
+        for rule in (self.selections or {}).values():
+            require(isinstance(rule, dict) and not rule.keys() - {"until", "max_retries"}
+                    and type(rule.get("max_retries", 0)) is int and rule.get("max_retries", 0) in (0, 1)
+                    and ("until" not in rule or isinstance(rule["until"], str) and bool(rule["until"].strip())),
+                    "Invalid direct selection policy")
         contracts = {k: v.version for k, v in self.grants.items()}
         if self.publication is not None:
             # Exact schemas may arrive after the first turn. Only expand the
@@ -45,7 +50,7 @@ class Access:
         return dict(session=text(self.session), lease=text(self.lease), run=text(self.run),
                     authorization=text(self.authorization), source=text(self.source),
                     contracts=digest(contracts),
-                    **({"selections": dict(self.selections)} if self.selections is not None else {}),
+                    **({"selections": deepcopy(dict(self.selections))} if self.selections is not None else {}),
                     **({"direct": sorted(self.direct)} if self.direct is not None else {}))
 
 
@@ -55,9 +60,9 @@ def _selection_exists(state, nodes, tool, fingerprint, rule):
     changed = max((row.get("observed_at", 0) for row in same
                    if row["tool"] == rule.get("until") and row["status"] == "ok"
                    and (row["tool"], row["fingerprint"]) != (tool, fingerprint)), default=0)
-    return any(row.get("frozen_selection") and row["recorded_at"] > changed
-               and (row["tool"], row["fingerprint"]) == (tool, fingerprint)
-               and not (rule.get("retry_error") and row["status"] == "error") for row in same)
+    attempts = [row for row in same if row.get("frozen_selection") and row["recorded_at"] > changed
+                and (row["tool"], row["fingerprint"]) == (tool, fingerprint)]
+    return len(attempts) > rule.get("max_retries", 0) or any(row["status"] != "error" for row in attempts)
 
 
 def _waiting(state):

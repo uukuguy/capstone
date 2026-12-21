@@ -1,0 +1,130 @@
+"""Drive the independent specification from real writes, then introduce one fault at a time."""
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from capability_agent.runtime.work_graph import Grant, InvalidPlan
+from capability_agent.runtime.work_journal import WorkJournal
+from capability_agent.runtime.work_runtime import Access, Work
+from trace_check import TraceError, checked_events, encode, open_rows, project, stamp, tla, validate
+
+
+def example(path: Path):
+    """Use real storage, including a recovery and one known failing direct operation."""
+    access = Access("private-session", "private-run", "private-owner", "private-access", "private-source",
+                    {"compute": Grant("v1", (), lambda args: not args)},
+                    selections={"open": {"max_retries": 1}}, direct=frozenset({"open"}))
+
+    def reopen():
+        return Work(WorkJournal(path, "private-ws", "private-work", checkpoint_every=3), lambda: access)
+
+    def claim(work, token):
+        call = work.claim(managed=True)
+        work.bind_dispatch(call["request"], token)
+        assert work.permit_dispatch(call["request"], token, call["digest"])
+        return call["request"]
+
+    work = reopen()
+    work.instruct("input", "Verify private-material", expected=0, scope={"test": "private-data"},
+                  read_plan=[dict(id="measure", tool="compute", arguments={}, version=0, required=True)],
+                  requirements=[dict(id="verify", version=0, required=True, read="measure", start=0,
+                                     quote="Verify private-material")])
+    step, = work.dispatch()
+    assert work.observe(step["request"], status="ok", ref="private-verified", summary="private-result")
+    # First dispatch followed by one authorized retry. A third attempt is invalid.
+    selected = dict(tool="open", fingerprint="private-args")
+    for i in range(2):
+        action = dict(selected, id=f"op{i}", request=f"private-op{i}")
+        work.decide(claim(work, f"private-ticket{i}"), {}, external=[action])
+        assert work.observe(action["request"], status="error", ref=f"private-ref{i}", summary="private-error")
+        work = reopen()
+    request = claim(work, "private-final")
+    try:
+        work.decide(request, {}, external=[dict(selected, id="third", request="private-another")])
+    except InvalidPlan:
+        pass
+    else:
+        raise AssertionError("Recovery renewed the retry budget")
+    work.decide(request, {"answer": dict(text="private-answer", refs=["measure"], outcome="limited",
+                                         limits=["op0", "op1"])})
+    access = replace(access, lease="private-next")
+    work.attach(expected=work.journal.load()["seq"])
+    return open_rows(path)
+
+
+def reseal(events):
+    """Rebuild checksums for semantic negative controls. Never write to a database."""
+    previous = ""
+    for i, event in enumerate(events, 1):
+        event["previous"] = previous
+        previous = stamp(event)
+        yield event["stream"], i, encode(event), previous
+
+
+def compare_observations(jar):
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "events.sqlite3"
+        events = example(path)
+        saved = path.read_bytes()
+        rows = project(events)
+        if "private-" in tla(tuple(rows)):
+            raise AssertionError("Private content reached the TLC boundary")
+        validate(rows, jar)
+        assert path.read_bytes() == saved
+    print(f"WorkTrace checked {len(events)} committed events including restart, retry and transfer")
+    tampered = list(reseal(deepcopy(events)))
+    tampered[1] = (*tampered[1][:-1], "bad")
+    try:
+        checked_events(tampered)
+    except TraceError as exc:
+        assert (exc.rule, exc.position) == ("Ledger", 2)
+    else:
+        raise AssertionError("Invalid checksums escaped the input validator")
+
+    positions = {typ: [n for n, e in enumerate(events, 1) if e["kind"] == typ]
+                 for typ in {e["kind"] for e in events}}
+    def at(key):
+        return positions[key][0]
+
+    controls = (
+        ("Lifecycle", 1, 1, lambda e: e["patch"].update(revision=2)),
+        ("Budget", at("model_claim"), at("model_claim"), lambda e: e["patch"].update(model_count=4)),
+        ("Ticket", at("model_claim"), at("model_claim"), lambda e: e["patch"]["claim"].pop("dispatch_owner")),
+        ("Ticket", at("model_permit"), at("model_permit"), lambda e: e["details"].update(revision=9)),
+        ("Dispatch", at("decision"), at("decision"), lambda e: e["patch"]["nodes"]["op0"].update(tool="foreign")),
+        ("Receipt", 3, 3, lambda e: e["details"].update(request="foreign")),
+        ("Retry", 1, positions["decision"][1], lambda e: e["patch"]["binding"]["selections"]["open"].update(max_retries=0)),
+        ("Delivery", positions["decision"][-1], positions["decision"][-1],
+         lambda e: e["patch"]["result"]["references"].update(measure="stale")),
+        ("Delivery", positions["decision"][-1], positions["decision"][-1],
+         lambda e: e["patch"].setdefault("nodes", {}).update(
+             measure=dict(events[2]["patch"]["nodes"]["measure"], status="error"))),
+    )
+    for rule, index, expected, change in controls:
+        altered = deepcopy(events)
+        change(altered[index - 1])
+        if rule == "Retry":
+            # The policy is part of the owner digest. Preserve all valid dispatch tickets.
+            old = stamp(events[0]["patch"]["binding"])
+            new = stamp(altered[0]["patch"]["binding"])
+            for event in altered:
+                ticket = event["patch"].get("claim")
+                if ticket and ticket.get("dispatch_owner") == old:
+                    ticket["dispatch_owner"] = new
+        forged = checked_events(reseal(altered))
+        try:
+            validate(project(forged), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == (rule, expected), (rule, expected, str(exc))
+        else:
+            raise AssertionError(f"Missing {rule} counterexample")
+    prefix = project(events[:at("model_permit")])
+    validate(prefix, jar, closed=False)
+    try:
+        validate(prefix, jar)
+    except TraceError as exc:
+        assert exc.rule == "Unfinished" and exc.position == at("model_permit")
+    else:
+        raise AssertionError("An open request was mistaken for completed work")
+    print(f"WorkTrace rejected {len(controls)} semantic faults, a corrupt chain and a premature close")

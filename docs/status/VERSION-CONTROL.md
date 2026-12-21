@@ -2941,7 +2941,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | docs/attachment-replay-1221 | 已关闭 | #809 合入 e52d0a9c3，原附件复跑和独立复算。 | 保留未通过项。 | shared-agent |
 | fix/dky3-inline-bold-1221 | 三区修复 | `8553dee82` 修复结构化答复加粗。 | 保留本地 Vite 检出，随结构化视图回流。 | shared-agent |
 | docs/inline-bold-1221 | 已关闭 | #810 合入 30072656c。 | 三区指向 8553dee82。 | shared-agent |
-| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | 已在本地对齐 Lean 的 32 条发布判定，复查真实交付开销。原 WAMS 再跑发现预览后提前结束，未验收。 下一步独立核对真实工作迁移，补材料主线与续办。 未部署。 | shared-agent |
+| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | WorkTrace 从真实事件定位第 25 步重复派发。调度与重放已限制同一选择重试，300 项 Kernel 测试通过。 下一步保护采样时标来源，验证原附件执行和超时恢复。 未部署。 | shared-agent |
 | fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 已通过 #802 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-executor-generation-1220 | 部署检查 | 启动顺序与运行开关检查 `f167ee636`。 | 已通过 #803 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-release-gate-1220 | 部署检查 | 统一发布入口 `0ae3dc20c`。三端只读检查与开发版真实任务通过。 | 已通过 #804 合入并关闭。下一次获准部署验证真实切换与回退。 | shared-agent |

@@ -1,0 +1,146 @@
+------------------------------ MODULE WorkTrace ------------------------------
+EXTENDS Naturals, Sequences, FiniteSets
+CONSTANT Rows, Closed, Managed
+VARIABLES pos, fault
+vars == <<pos, fault>>
+
+\* Rows[1] is an unowned initial state. Every later row is one committed event.
+\* All identifiers are equality-preserving aliases. No user text is needed.
+Renew(e) == e.kind = "instruction" \/ (e.kind = "handoff" /\ e.reset)
+Response == {"decision", "inspect", "rejected"}
+Release == Response \cup {"model_failure"}
+Queue == {"model_queue", "model_permit", "model_superseded"}
+Bookkeeping == {"handoff", "retired_confirmed"}
+Operations == {"observed", "dispatch", "withdrawn"}
+Live == Release \cup Queue \cup Operations \cup {"model_claim", "delivery", "cancelled"}
+
+Life(p, e) ==
+    /\ (p.phase = "new" => e.kind = "instruction")
+    /\ IF Renew(e) THEN
+          /\ e.rev = p.rev + 1
+          /\ e.phase = (IF e.kind = "handoff" /\ p.phase = "cancelled" THEN "cancelled" ELSE "active")
+          /\ e.ticket = 0
+       ELSE
+          /\ e.rev = p.rev
+          /\ IF e.kind \in Bookkeeping THEN e.phase = p.phase /\ e.result = p.result
+             ELSE /\ e.kind \in Live /\ p.phase = "active"
+                  /\ CASE e.kind = "delivery" -> e.phase = "done"
+                       [] e.kind = "decision" -> e.phase \in {"active", "done"}
+                       [] e.kind = "cancelled" -> e.phase = "cancelled"
+                       [] OTHER -> e.phase = "active"
+    /\ (e.kind = "handoff" => (e.reset = (e.policy # p.policy)))
+    /\ (e.kind \notin {"instruction", "handoff"} => e.owner = p.owner)
+    /\ (e.kind # "instruction" => e.scope = p.scope)
+    /\ (e.phase = "done") = (e.result # 0)
+    /\ (e.phase # "active" => e.ticket = 0)
+
+Budgets(p, e) ==
+    /\ e.models = p.models + (IF e.kind = "model_claim" THEN 1 ELSE 0)
+    /\ e.reads = p.reads + (IF e.kind = "dispatch" THEN Cardinality(e.sent) ELSE 0)
+    /\ e.models <= e.maxModels /\ e.reads <= e.maxReads
+    /\ (e.kind # "instruction" => e.maxModels = p.maxModels /\ e.maxReads = p.maxReads)
+    /\ (e.kind = "model_claim" =>
+        /\ e.capacity > 0 /\ ~p.held
+        /\ ~(p.ready # {} /\ Cardinality(p.running) < e.capacity /\ p.reads < p.maxReads)
+        /\ (p.running = {} \/ (e.issue /\ e.models < e.maxModels)))
+
+Ticket(p, e) ==
+    CASE Renew(e) \/ e.kind = "cancelled" -> e.ticket = 0
+      [] e.kind = "model_claim" ->
+        /\ p.ticket = 0 /\ e.ticket # 0 /\ e.through = p.seq /\ e.version = p.rev
+        /\ (Managed => e.holder = p.owner)
+        /\ e.holder \in {0, p.owner} /\ e.queue = 0 /\ ~e.permit /\ ~e.withdrawn
+      [] e.kind \in Release \cup Queue ->
+        /\ e.request = p.ticket /\ p.ticket # 0 /\ p.version = p.rev
+        /\ IF e.kind = "model_failure" THEN e.ticket = 0
+           ELSE
+             /\ ~p.withdrawn
+             /\ (p.holder = p.owner \/ (p.holder = 0 /\ p.queue = 0 /\ e.kind \in Response))
+             /\ CASE e.kind \in Response ->
+                     e.ticket = 0 /\ (p.holder = 0 \/ p.permit) /\ p.basis \subseteq p.observed
+                  [] e.kind = "model_queue" ->
+                     p.queue = 0 /\ ~p.permit /\ e.core = p.core /\ ~e.permit /\ ~e.withdrawn
+                       /\ e.queue # 0 /\ e.queue = e.dispatch
+                  [] e.kind = "model_permit" ->
+                     p.queue # 0 /\ e.queue = p.queue /\ p.queue = e.dispatch /\ ~p.permit
+                       /\ e.permit /\ ~e.withdrawn /\ e.core = p.core
+                       /\ e.stamp = <<p.version, p.through, p.view>> /\ p.basis \subseteq p.observed
+                  [] OTHER -> e.dispatch = p.queue /\ p.queue # 0 /\ e.unsent
+                       /\ (e.ticket = 0 \/ (e.core = p.core /\ e.withdrawn /\ e.queue = p.queue /\ e.permit = p.permit))
+      [] OTHER -> p.fullTicket = e.fullTicket
+
+\* A new request ID alone cannot renew a frozen operation. A distinct
+\* successful activation may have made the same selection meaningful again.
+Active(p, a) ==
+    {h \in p.history : h.signature = a.signature /\ h.rev = p.rev /\
+        ~(\E b \in p.history : b.tool = a.until /\ b.ok /\ b.rev = p.rev
+           /\ b.signature # a.signature /\ b.at > h.start)}
+CanRun(p, a) ==
+    /\ (p.unrestricted \/ a.tool \in p.allowed)
+    /\ a.frozen = (a.tool \in p.frozen)
+    /\ a.signature \notin p.blocked
+
+Retry(p, e) ==
+    e.kind = "decision" => \A a \in e.starts :
+        a.frozen => /\ a.retries <= 1
+                    /\ Cardinality(Active(p, a)) <= a.retries
+                    /\ \A h \in Active(p, a) : h.failed
+
+Issued(e) == {a.req : a \in e.starts}
+Dispatch(p, e) ==
+    /\ (e.starts # {} => e.kind \in {"decision", "dispatch"})
+    /\ Issued(e) \cap (p.running \cup p.settled) = {}
+    /\ \A a \in e.starts : a.rev = p.rev /\ a.req # 0
+    /\ (e.kind = "decision" =>
+         /\ Cardinality(Issued(e)) = Cardinality(e.starts)
+         /\ \A a \in e.starts : a.direct /\ a.scope = p.scope)
+    /\ (e.kind = "dispatch" =>
+         /\ Issued(e) = e.sent /\ Cardinality(e.sent) + Cardinality(p.running) <= e.capacity
+         /\ (p.ticket # 0 => p.permit /\ p.holder = p.owner /\ e.during = p.ticket)
+         /\ \A a \in e.starts : ~a.direct /\ a.node \in p.ready)
+    /\ (e.kind \in {"decision", "dispatch"} => e.running = p.running \cup Issued(e))
+    /\ (e.kind = "decision" => \A a \in e.starts : CanRun(p, a))
+
+Receipt(p, e) ==
+    /\ (e.kind \notin {"observed", "retired_confirmed"} => e.settled = p.settled)
+    /\ (e.kind = "observed" =>
+          /\ e.request # 0 /\ e.charged = {e.request} /\ e.received # {}
+          /\ e.settled = p.settled \cup {e.request}
+          /\ e.running = p.running \ {e.request}
+          /\ \A r \in e.received :
+             /\ r.req = e.request /\ r.rev = p.rev /\ r.at = e.seq
+             /\ (<<r.node, r.req, r.identity>> \in p.owed \/
+                   (r.parent \in p.executing /\ e.request \notin p.settled /\ p.ticket = 0))
+          /\ \A o \in p.owed : o[2] = e.request => \E r \in e.received : r.node = o[1])
+
+Missing(e) ==
+    {x[1] : x \in {o \in e.obligations : <<o[2], o[3]>> \notin e.confirmed}}
+Delivery(p, e) ==
+    /\ (e.kind \notin {"instruction", "handoff"} => e.obligations = p.obligations)
+    /\ (e.phase = "done" =>
+        /\ e.outcome \in {"complete", "limited", "needs_input"} /\ e.visible
+        /\ e.cited \subseteq e.citable /\ e.running = {}
+        /\ Missing(e) \subseteq e.limits
+        /\ (e.outcome = "complete" => Missing(e) = {} /\ e.ready = {}))
+
+Check(i) ==
+    LET p == Rows[i]
+        e == Rows[i+1]
+    IN IF e.seq # i \/ ~Life(p, e) THEN "Lifecycle"
+       ELSE IF ~Budgets(p, e) THEN "Budget"
+       ELSE IF ~Ticket(p, e) THEN "Ticket"
+       ELSE IF ~Dispatch(p, e) THEN "Dispatch"
+       ELSE IF ~Retry(p, e) THEN "Retry"
+       ELSE IF ~Receipt(p, e) THEN "Receipt"
+       ELSE IF ~Delivery(p, e) THEN "Delivery"
+       ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
+       ELSE "OK"
+
+\* Always consume the next event, including a bad one. A disabled Next
+\* action must never turn a truncated validation into a successful result.
+Init == pos = 0 /\ fault = "OK"
+Next == IF pos+1 < Len(Rows)
+        THEN pos' = pos+1 /\ fault' = Check(pos+1)
+        ELSE UNCHANGED vars
+Conforms == fault = "OK"
+=============================================================================

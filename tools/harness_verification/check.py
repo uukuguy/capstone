@@ -75,6 +75,8 @@ def main():
     compare_session(suite(jar, "Session", SESSION_FAULTS))
     from delivery_replay import compare_delivery
     compare_delivery(suite(jar, "Delivery", DELIVERY_FAULTS))
+    from trace_replay import compare_observations
+    compare_observations(jar)
 
 
 if __name__ == "__main__":

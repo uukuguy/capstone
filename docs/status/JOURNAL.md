@@ -2923,3 +2923,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 03:24 [bd08389b3] Recheck identical admitted calculations across turns to avoid duplicate execution without carrying prior grants.
 - 2026-12-22 03:37 [f8af78be1] Prove control invariants and compare Kernel gates to block stale dispatches and unsupported completion.
 - 2026-12-22 03:46 [5b6b6d0eb] Preserve reference measurement coverage to prevent speculative windows from replacing confirmed results.
+- 2026-12-22 04:07 [2f0b54427] Derive shared publication rules from Lean to isolate malformed replies across live and recovered readers.

@@ -2479,3 +2479,37 @@ def test_journal_rejects_forged_fulfillment_and_loss_of_required_basis(tmp_path)
     ])
     work.deliver({"text": "All done", "refs": ["selected"]})
     assert work.journal.load(replay=True)["result"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+def test_selection_retry_budget_survives_checkpoint_and_distinct_call_ids(tmp_path, limit):
+    access = replace(ACCESS, selections={"probe": {"max_retries": limit}}, direct=frozenset({"probe"}))
+    work = start(tmp_path, access=access)
+    for i in range(limit + 1):
+        work.decide(work.claim()["request"], {}, external=[direct_call(f"probe{i}", f"try-{i}", "probe")])
+        work.observe(f"try-{i}", status="error", summary="fixed input rejected", ref=f"issue-{i}")
+        work = open_work(tmp_path, access)
+    claim = work.claim()
+    before = work.journal.load(replay=True)
+    with pytest.raises(InvalidPlan, match="already made"):
+        work.decide(claim["request"], {}, external=[direct_call("replacement", "new-request", "probe")])
+    assert before == work.journal.load()
+    forged = dict(before["nodes"]["probe0"], request="new-request", status="running", recorded_at=before["seq"] + 1)
+    forged.pop("receipt")
+    forged.pop("observed_at")
+    _check_invalid_actions(work, [
+        ("decision", dict(claim=None, nodes=dict(before["nodes"], replacement=forged)),
+         dict(request=claim["request"])),
+    ])
+    # A genuinely different operation stays available.
+    work.decide(claim["request"], {}, external=[direct_call("other", "other", "probe", "corrected-input")])
+    assert work.journal.load(replay=True)["nodes"]["other"]["status"] == "running"
+
+
+@pytest.mark.parametrize("rule", [
+    {"retry_error": True}, {"max_retries": -1}, {"max_retries": True},
+    {"max_retries": 2}, {"until": ""}, {"unbounded": True},
+])
+def test_new_bindings_reject_unbounded_or_ambiguous_retries(rule):
+    with pytest.raises(InvalidPlan, match="selection policy"):
+        replace(ACCESS, selections={"probe": rule}).binding()

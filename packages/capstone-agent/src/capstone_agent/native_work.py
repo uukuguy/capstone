@@ -31,8 +31,8 @@ SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/1"
 _SELECTIONS = {
     "agent_tool_search": {},
-    "agent_resource_open": {"retry_error": True},
-    SERIES: {"retry_error": True},
+    "agent_resource_open": {"max_retries": 1},
+    SERIES: {},
     "agent_runtime_tools": {"until": "agent_tool_load"},
     "agent_tool_load": {"until": "agent_tool_load"},
 }

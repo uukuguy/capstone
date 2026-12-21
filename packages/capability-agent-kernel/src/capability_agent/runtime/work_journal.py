@@ -225,17 +225,26 @@ def _verify_actions(before, kind, patch, details):
     rules = before["binding"].get("selections")
     frozen = set()
     activations = {}
+    failures = {}
     rows = (r for r in before["nodes"].values() if r["revision"] == before["revision"]
             and r["kind"] == "external" and not r.get("member_of"))
     for prior in sorted(rows, key=lambda r: r.get("observed_at") or before["seq"] + 1):
         key = prior["tool"], prior["fingerprint"]
         rule = (rules or {}).get(key[0], {})
-        if prior.get("frozen_selection") and not (rule.get("retry_error") and prior["status"] == "error"):
-            if prior["recorded_at"] > activations.get(rule.get("until"), 0):
+        if prior.get("frozen_selection") and prior["recorded_at"] > activations.get(rule.get("until"), 0):
+            if prior["status"] == "error":
+                # Historical journals may have an unbounded flag. Access.binding
+                # never issues that policy for new work.
+                if rule.get("retry_error") is True:
+                    continue
+                failures[key] = failures.get(key, 0) + 1
+            if prior["status"] != "error" or failures[key] > rule.get("max_retries", 0):
                 frozen.add(key)
         if prior["status"] == "ok" and rules:
             activations[key[0]] = prior["observed_at"]
             frozen = {pair for pair in frozen if pair == key or rules[pair[0]].get("until") != key[0]}
+            failures = {pair: count for pair, count in failures.items()
+                        if pair == key or rules[pair[0]].get("until") != key[0]}
     requests = {r["request"] for r in before["nodes"].values() if "request" in r}
     guards = set(before.get("prior_direct", [])) | set(before.get("retired_direct", {}).values())
     guards.update(digest(["direct", r["tool"], r["fingerprint"]]) for r in before["nodes"].values()

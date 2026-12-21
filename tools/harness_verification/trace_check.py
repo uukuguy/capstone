@@ -1,0 +1,330 @@
+"""Independent, read-only projection of a Work stream for offline TLC checking.
+
+The application reducer, admission checks and model are deliberately absent.
+Only bounded control values and local aliases reach the generated TLA+ module.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from check import JAR_SHA256
+
+SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
+KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
+                  "model_superseded decision inspect model_failure rejected cancelled observed "
+                  "delivery dispatch withdrawn".split())
+FLAGS = {"active", "done", "cancelled"}
+OUTCOMES = {"complete", "limited", "needs_input"}
+PENDING = {"waiting", "running", "ready", "suspended"}
+MAX_ROWS = 4096
+MAX_BYTES = 64 << 20
+
+
+class TraceError(ValueError):
+    """Report the failed rule and position without embedding a sensitive value."""
+
+    def __init__(self, position, rule):
+        super().__init__(f"Event {position} failed {rule}")
+        self.position, self.rule = position, rule
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def stamp(value):
+    return hashlib.sha256(encode(value)).hexdigest()
+
+
+def distinct(fields):
+    data = dict(fields)
+    if len(data) != len(fields):
+        raise ValueError("Repeated key")
+    return data
+
+
+def checked_events(rows):
+    """Accept one stream, with contiguous IDs and the original database checksums."""
+    previous = ""
+    stream = None
+    total = 0
+    events = []
+    for position, item in enumerate(rows, 1):
+        try:
+            key, seq, raw, checksum = item
+            total += len(raw)
+            if position > MAX_ROWS or total > MAX_BYTES:
+                raise TraceError(position, "InputBudget")
+            event = json.loads(raw, object_pairs_hook=distinct)
+            if position == 1:
+                stream = key
+            if (not isinstance(stream, str) or not stream or key != stream or event["stream"] != stream
+                    or type(seq) is not int or type(event["seq"]) is not int or event["seq"] != seq
+                    or seq != position or event["previous"] != previous or stamp(event) != checksum):
+                raise TraceError(position, "Ledger")
+            if (event["kind"] not in KINDS or event["schema"] != "capstone-work/1"
+                    or event["control"] != "work-lifecycle/1"):
+                raise TraceError(position, "Contract")
+            previous = checksum
+            events.append(event)
+        except TraceError:
+            raise
+        except (KeyError, TypeError, ValueError, RecursionError, AttributeError):
+            raise TraceError(position, "Encoding") from None
+    if not events:
+        raise TraceError(0, "Empty")
+    return events
+
+
+def open_rows(path: Path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA query_only=ON")
+        return checked_events(db.execute(
+            "SELECT stream,seq,body,checksum FROM work_events ORDER BY seq LIMIT ?", (MAX_ROWS + 1,)))
+
+
+def ready(nodes):
+    """Resolve graph readiness from raw dependencies, including optional branches."""
+    states = {}
+    def evaluate(key):
+        if key in states:
+            return states[key]
+        node = nodes[key]
+        status = node["status"]
+        if status == "planned":
+            status = "ready"
+            for prior in node["depends"]:
+                got = evaluate(prior)
+                if got in PENDING:
+                    status = "waiting"
+                elif (node.get("follow", {}).get("node") == prior and prior not in node["when"]
+                      and got in ("ok", "partial")):
+                    continue
+                elif got in {"blocked", "invalidated", "withdrawn", "refuted", "abandoned"} or (
+                        nodes[prior]["kind"] in {"read", "external"} and got != node["when"].get(prior, "ok")):
+                    status = "blocked"
+                    break
+            if status == "ready" and any(evaluate(k) in PENDING for k in node["after"]):
+                status = "waiting"
+        states[key] = status
+        return status
+    return {key for key in nodes if evaluate(key) == "ready"}
+
+
+class Aliases:
+    """Zero means absent. Equal private identifiers receive equal local aliases."""
+
+    def __init__(self):
+        self.ids = {}
+
+    def __call__(self, value):
+        if value is None:
+            return 0
+        if not isinstance(value, str) or not value:
+            raise ValueError("Invalid identity")
+        return self.ids.setdefault(value, len(self.ids) + 1)
+
+    def fingerprint(self, value):
+        return self(stamp(value))
+
+    def many(self, items):
+        return {self(item) for item in items}
+
+
+def identity(alias, node):
+    return alias.fingerprint([node.get(k) for k in (
+        "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection", "scope"
+    )])
+
+
+def projection(state, patch, details, kind, alias):
+    binding, nodes = state["binding"], state["nodes"]
+    rules = binding.get("selections") or {}
+    phase = state["status"]
+    claim = state["claim"] or {}
+    result = state["result"]
+    outcome = result["outcome"] if result is not None else "none"
+    if (state["action_contract"] != "work-actions/1" or phase not in FLAGS
+            or result is not None and outcome not in OUTCOMES):
+        raise ValueError("Unrecognized work state")
+    result = result or {}
+    active = [(k, n) for k, n in nodes.items() if n["status"] == "running"]
+    observed = {(alias(key), alias.fingerprint(nodes[key])) for key in claim.get("inputs", {}) if key in nodes}
+    basis = {(alias(key), alias(d)) for key, d in claim.get("inputs", {}).items()}
+    starts, received = set(), set()
+    for key, n in patch.get("nodes", {}).items():
+        if n["status"] == "running":
+            rule = rules.get(n["tool"], {})
+            starts.add(record(node=alias(key), req=alias(n["request"]), rev=n["revision"],
+                              scope=alias.fingerprint(n["scope"]), direct=n["kind"] == "external",
+                              tool=alias(n["tool"]), signature=alias.fingerprint(["direct", n["tool"], n["fingerprint"]]),
+                              frozen=n.get("frozen_selection", False), until=alias(rule.get("until")),
+                              retries=rule.get("max_retries", int(rule.get("retry_error", False)))))
+        elif kind == "observed" and n.get("receipt") is not None:
+            received.add(record(node=alias(n.get("part_of", key)), parent=alias(n.get("member_of")),
+                                req=alias(n["request"]), rev=n["revision"], at=n["observed_at"],
+                                identity=identity(alias, n)))
+    history = {record(tool=alias(n["tool"]), signature=alias.fingerprint(["direct", n["tool"], n["fingerprint"]]),
+                      rev=n["revision"], start=n["recorded_at"], at=n.get("observed_at", 0),
+                      ok=n["status"] == "ok", failed=n["status"] == "error")
+               for n in nodes.values() if n["kind"] == "external" and not n.get("member_of")
+               and "fingerprint" in n and n["revision"] == state["revision"]}
+    obligations = {(alias(k), alias(r["read"]), r["revision"]) for k, n in nodes.items()
+                   if (r := n.get("host_requirement")) and not r["withdrawn"] and r["required"]}
+    bound = {read for _, read, _ in obligations}
+    necessary = [(alias(k), n) for k, n in nodes.items() if n.get("host_required") is True]
+    obligations.update((k, k, n["revision"]) for k, n in necessary if k not in bound)
+    confirmed = {(k, n["revision"]) for k, n in necessary if n["status"] == "ok" and n.get("receipt") is not None}
+    citable = {(alias(k), alias.fingerprint(n["receipt"]["ref"])) for k, n in nodes.items()
+               if n["status"] in {"ok", "gap", "partial", "conflict"} and "receipt" in n}
+    core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
+    policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
+    return dict(kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
+                policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
+                models=state["model_count"], reads=state["read_count"],
+                maxModels=state["max_models"], maxReads=state["max_reads"], capacity=details.get("capacity", 0),
+                ready=alias.many(ready(nodes)), issue=bool(claim.get("ready_issues")),
+                held=(state.get("repair") or {}).get("stage") == "held",
+                ticket=alias(claim.get("request")), version=claim.get("revision", 0), through=claim.get("through", 0),
+                core=alias.fingerprint(core), fullTicket=alias.fingerprint(claim), holder=alias(claim.get("dispatch_owner")),
+                queue=alias(claim.get("dispatch")), permit=claim.get("permitted", False),
+                withdrawn=claim.get("withdrawn", False), view=alias(claim.get("digest")), basis=basis, observed=observed,
+                stamp=(details.get("revision", 0), details.get("through", 0), alias(details.get("digest"))),
+                request=alias(details.get("request")), dispatch=alias(details.get("dispatch")),
+                during=alias(details.get("during")), unsent=details.get("sent") is False,
+                allowed=alias.many(binding.get("direct") or []), unrestricted=binding.get("direct") is None,
+                blocked=alias.many(state.get("prior_direct", [])) | alias.many(state.get("retired_direct", {}).values()),
+                frozen=alias.many(rules), history=history, starts=starts, sent=alias.many(details.get("requests", [])),
+                received=received, settled=alias.many(state["settled"]), charged=alias.many(patch.get("settled", [])),
+                running=alias.many(n["request"] for _, n in active), executing=alias.many(k for k, _ in active),
+                owed={(alias(k), alias(n["request"]), identity(alias, n)) for k, n in nodes.items()
+                      if n["status"] in ("running", "unknown") and n.get("request")},
+                obligations=obligations, confirmed=confirmed, result=alias.fingerprint(result) if result else 0,
+                visible=isinstance(result.get("text"), str) and bool(result["text"].strip()),
+                outcome=outcome, limits=alias.many(result.get("limits", [])), citable=citable,
+                cited={(alias(k), alias.fingerprint(ref)) for k, ref in result.get("references", {}).items()})
+
+def record(**fields):
+    return frozenset(fields.items())
+
+
+def tla(value):
+    """Serialize only the closed, sanitized alphabet. Fail closed on other values."""
+    if type(value) is bool:
+        return "TRUE" if value else "FALSE"
+    if type(value) is int and 0 <= value < 2**31:
+        return str(value)
+    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | {"none", "new"}:
+        return json.dumps(value)
+    if isinstance(value, tuple):
+        return "<<" + ",".join(map(tla, value)) + ">>"
+    if isinstance(value, set):
+        return "{" + ",".join(sorted(map(tla, value))) + "}"
+    if isinstance(value, (dict, frozenset)):
+        return "[" + ", ".join(f"{k} |-> {tla(v)}" for k, v in sorted(dict(value).items())) + "]"
+    raise ValueError("Invalid trace projection")
+
+
+def project(events):
+    state = {}
+    alias = Aliases()
+    rows = []
+    total = 0
+    for pos, event in enumerate(events, 1):
+        try:
+            patch = event["patch"]
+            if pos == 1:
+                parent = patch.get("predecessor") or {}
+                rows.append(dict(phase="new", rev=parent.get("revision", 0), seq=0,
+                                 models=0, reads=0, running=set(), settled=set(), result=0))
+            for key, value in patch.items():
+                if key in ("nodes", "instructions", "settled"):
+                    state.setdefault(key, {}).update(value)
+                else:
+                    state[key] = value
+            state["seq"] = event["seq"]
+            row = projection(state, patch, event["details"], event["kind"], alias)
+            total += len(tla(row))
+            if total > MAX_BYTES:
+                raise TraceError(pos, "ProjectionBudget")
+            rows.append(row)
+        except TraceError:
+            raise
+        except (TypeError, ValueError, KeyError, AttributeError, RecursionError):
+            raise TraceError(pos, "Projection") from None
+    return rows
+
+
+def validate(rows, jar, *, closed=True, managed=True):
+    jar = Path(jar).resolve()
+    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+        raise ValueError("Expected pinned TLC release")
+    if len(rows) <= 1:
+        raise TraceError(0, "Empty")
+    content = ",\n".join(tla(row) for row in rows)
+    if len(content) > MAX_BYTES:
+        raise TraceError(0, "ProjectionBudget")
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        shutil.copy(SPEC, root)
+        (root / "Observed.tla").write_text(
+            "---- MODULE Observed ----\nEXTENDS WorkTrace\nSample == <<\n" + content + "\n>>\n====\n")
+        (root / "Observed.cfg").write_text(
+            "CONSTANTS Rows <- Sample\nClosed = " + tla(closed) + "\nManaged = " + tla(managed)
+            + "\nINIT Init\nNEXT Next\nINVARIANT Conforms\n")
+        run = subprocess.run(["java", "-XX:+UseParallelGC", "-Xmx512m", "-Xss8m", "-cp", str(jar),
+                              "tlc2.TLC", "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json",
+                              "counterexample.json", "Observed"], cwd=root, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=120, text=True)
+        if run.returncode == 12 and "Invariant Conforms is violated." in run.stdout:
+            data = json.loads((root / "counterexample.json").read_text())
+            failure = data["counterexample"]["state"][-1][1]
+            raise TraceError(failure["pos"], failure["fault"])
+        count = re.search(r"([\d,]+) distinct states found", run.stdout)
+        if (run.returncode or "No error has been found" not in run.stdout or not count
+                or int(count[1].replace(",", "")) != len(rows)):
+            raise RuntimeError(f"TLC did not visit all {len(rows)} positions. {run.stdout[-1700:]}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jar", type=Path, default=Path("runs/verification/tla2tools.jar"))
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--journal", type=Path, help="One private Work SQLite journal, opened read-only.")
+    source.add_argument("--stdin", action="store_true", help="Receive a private JSON array of database rows.")
+    parser.add_argument("--prefix", action="store_true", help="Allow a still-active work stream.")
+    parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
+    args = parser.parse_args()
+    try:
+        if args.journal:
+            events = open_rows(args.journal)
+        else:
+            body = sys.stdin.buffer.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                raise TraceError(0, "InputBudget")
+            events = checked_events(json.loads(body, object_pairs_hook=distinct))
+        rows = project(events)
+        validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
+    except TraceError as exc:
+        raise SystemExit(str(exc)) from None
+    except (ValueError, sqlite3.Error, RecursionError, TypeError, KeyError):
+        raise SystemExit("Invalid trace source") from None
+    counts = Counter(row["kind"] for row in rows[1:])
+    mode = "prefix" if args.prefix else "closed"
+    print(f"TLC checked {len(events)} events ({mode}). Final phase {rows[-1]['phase']}. "
+          f"Model permits {counts['model_permit']}. Outcomes {rows[-1]['outcome']}.")
+
+
+if __name__ == "__main__":
+    main()
