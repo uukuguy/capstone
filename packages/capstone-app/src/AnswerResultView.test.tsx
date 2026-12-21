@@ -1,10 +1,26 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
-import {parseAnswerView, parseAnswerViewFromText} from './AnswerResultView'
+import AnswerResultView, {parseAnswerView, parseAnswerViewFromText} from './AnswerResultView'
 import CapstoneAssistantThread from './CapstoneAssistantThread'
 import type {EventEnvelope} from './threadProtocol'
 
 afterEach(() => {cleanup(); localStorage.clear(); sessionStorage.clear()})
+
+it('shows bold labels in structured fields without activating HTML or changing literal expressions', () => {
+  const view = {...sampleView, verdict: '**结论**', summaryPoints: ['**简报**'],
+    metrics: [{label: '结果', value: '**数值**', note: 'x ** 2 + y ** 2'}],
+    items: {entries: ['**【接入层】** 通过接口', '**【检测算法·在线】** 继续 **复核**', '<img src=x>']},
+    table: {columns: ['**标题**'], rows: [['**表格**']]},
+    limits: ['未闭合**', '`**字面值**`', '\\**保留**']}
+  const {container, rerender} = render(<AnswerResultView view={view} folded={false} />)
+  for (const label of ['结论','数值','【接入层】','【检测算法·在线】','复核','标题','表格'])
+    expect(screen.getByText(label).tagName).toBe('STRONG')
+  expect(container.querySelector('img')).toBeNull()
+  for (const literal of [...view.limits, view.metrics[0].note, '<img src=x>'])
+    expect(screen.getByText(literal)).toBeTruthy()
+  rerender(<AnswerResultView view={view} folded />)
+  expect(screen.getByText('简报').tagName).toBe('STRONG')
+})
 
 const sampleView = {
   schema: 'capstone-answer-view/1' as const,

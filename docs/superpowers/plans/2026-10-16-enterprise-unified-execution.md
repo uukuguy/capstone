@@ -1,5 +1,7 @@
 # Unified Enterprise Execution Implementation Plan
 
+`fix/dky3-inline-bold-1221` 从三区部署源 `6fd9564c1` 修正结构化卡片和列表的行内加粗。仅部署到使用该视图的三区版本。验证摘要、展开正文、单元格和字面量后复核部署身份。dev 尚无该组件，保留补丁用于后续集成。
+
 ## 2026-12-21 · shared-agent 附件计算与答复交付
 
 `fix/dky3-delivery-1221` 从三区实际版本 `f03f6990b` 修复，通用改动单独回流 dev。验证正常交付与恢复、非 UTF-8 附件计算、历史读回和网关回归后，依次更新开发、灰度与稳定版。保留原始会话。

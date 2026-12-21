@@ -1,5 +1,19 @@
 import './AnswerResultView.css'
 
+// Structured fields are plain text with optional strong emphasis. Keep URLs,
+// HTML, code spans and unmatched markers inert, including in compact cards.
+function field(text: string) {
+  if (!text.includes('**')) return text
+  const parts = []
+  let start = 0
+  for (const match of text.matchAll(/\x60+[^\x60\n]*\x60+|(?<![\\*])\*\*(?!\s)([^*\n\x60]+)(?<![\s\\])\*\*(?!\*)/gu)) {
+    if (!match[1]) continue
+    parts.push(text.slice(start, match.index), <strong key={match.index}>{match[1]}</strong>)
+    start = match.index + match[0].length
+  }
+  return start ? [...parts, text.slice(start)] : text
+}
+
 export type AnswerViewMetric = {
   label: string
   value: string
@@ -233,35 +247,35 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
     : view.metrics
 
   return <div className={`answer-result-view${folded ? ' is-folded' : ' is-expanded'}`} data-answer-view="capstone-answer-view/1">
-    <p className="answer-view-verdict">{view.verdict}</p>
+    <p className="answer-view-verdict">{field(view.verdict)}</p>
     {visibleMetrics.length > 0 && (
       <div className={`answer-view-metrics${folded ? ' is-compact' : ''}`} role="list" aria-label={isZh ? '核心指标' : 'Key metrics'}>
         {visibleMetrics.map((metric, index) => {
           const highlight = metric.primary === true || (primaryMetrics.length === 0 && index === 0)
           return <div className={`answer-view-metric${highlight ? ' is-primary' : ''}`} role="listitem" key={`${metric.label}-${index}`}>
-            <span className="answer-view-metric-label">{metric.label}</span>
-            <span className="answer-view-metric-value">{metric.value}</span>
-            {metric.note && <span className="answer-view-metric-note">{metric.note}</span>}
+            <span className="answer-view-metric-label">{field(metric.label)}</span>
+            <span className="answer-view-metric-value">{field(metric.value)}</span>
+            {metric.note && <span className="answer-view-metric-note">{field(metric.note)}</span>}
           </div>
         })}
       </div>
     )}
     {folded && view.summaryPoints && view.summaryPoints.length > 0 && (
       <ul className="answer-view-list answer-view-summary-points">
-        {view.summaryPoints.map((point, index) => <li key={index}>{point}</li>)}
+        {view.summaryPoints.map((point, index) => <li key={index}>{field(point)}</li>)}
       </ul>
     )}
     {!folded && view.table && (
       <section className="answer-view-section" aria-label={view.table.title || (isZh ? '明细表' : 'Details table')}>
-        {view.table.title && <h4 className="answer-view-heading">{view.table.title}</h4>}
+        {view.table.title && <h4 className="answer-view-heading">{field(view.table.title)}</h4>}
         <div className="answer-view-table-wrap">
           <table className="answer-view-table">
             <thead>
-              <tr>{view.table.columns.map((col, idx) => <th key={idx}>{col}</th>)}</tr>
+              <tr>{view.table.columns.map((col, idx) => <th key={idx}>{field(col)}</th>)}</tr>
             </thead>
             <tbody>
               {view.table.rows.map((row, rIdx) => (
-                <tr key={rIdx}>{row.map((cell, cIdx) => <td key={cIdx}>{cell}</td>)}</tr>
+                <tr key={rIdx}>{row.map((cell, cIdx) => <td key={cIdx}>{field(cell)}</td>)}</tr>
               ))}
             </tbody>
           </table>
@@ -270,9 +284,9 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
     )}
     {!folded && view.items && (
       <section className="answer-view-section" aria-label={view.items.title || (isZh ? '核心要点' : 'Key points')}>
-        <h4 className="answer-view-heading">{view.items.title || (isZh ? '核心要点' : 'Key Points')}</h4>
+        <h4 className="answer-view-heading">{field(view.items.title || (isZh ? '核心要点' : 'Key Points'))}</h4>
         <ul className="answer-view-list">
-          {view.items.entries.map((entry, index) => <li key={index}>{entry}</li>)}
+          {view.items.entries.map((entry, index) => <li key={index}>{field(entry)}</li>)}
         </ul>
       </section>
     )}
@@ -280,7 +294,7 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
       <section className="answer-view-section" aria-label={isZh ? '补充发现' : 'Key findings'}>
         <h4 className="answer-view-heading">{isZh ? '补充发现' : 'Key Findings'}</h4>
         <ul className="answer-view-list">
-          {view.findings.map((item, index) => <li key={index}>{item}</li>)}
+          {view.findings.map((item, index) => <li key={index}>{field(item)}</li>)}
         </ul>
       </section>
     )}
@@ -288,7 +302,7 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
       <aside className="answer-view-limits" aria-label={isZh ? '边界与限制' : 'Limits'}>
         <h4 className="answer-view-heading is-limit">{isZh ? '边界与限制' : 'Limits'}</h4>
         <ul className="answer-view-list">
-          {view.limits.map((item, index) => <li key={index}>{item}</li>)}
+          {view.limits.map((item, index) => <li key={index}>{field(item)}</li>)}
         </ul>
       </aside>
     )}
@@ -298,8 +312,8 @@ export default function AnswerResultView({ view, folded }: { view: AnswerView; f
         <dl className="answer-view-dl">
           {view.basis.map((item, index) => (
             <div className="answer-view-dl-row" key={`${item.label}-${index}`}>
-              <dt>{item.label}</dt>
-              <dd>{item.value}</dd>
+              <dt>{field(item.label)}</dt>
+              <dd>{field(item.value)}</dd>
             </div>
           ))}
         </dl>

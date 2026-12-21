@@ -2863,3 +2863,4 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-21
 
 - 17:08 Confirmed a missing view schema exposed JSON. Six attempts had no gateway calls. Audited three lanes at f03f6990b.
+- 18:12 Reproduced visible bold markers in structured answers. Eight focused App tests and type checking passed after repair.
