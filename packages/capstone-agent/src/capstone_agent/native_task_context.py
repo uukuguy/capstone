@@ -224,9 +224,48 @@ def public_document(value):
     return value
 
 
+def checked_session_work(link, source):
+    """An application-selected work revision, separate from prior message history."""
+    ids = {'thread_id', 'work_id', 'research_id', 'attempt_id'}
+    if (not isinstance(link, dict) or set(link) != ids | {'schema', 'goal_revision', 'previous'}
+            or link['schema'] != 'session-work/1' or type(link['goal_revision']) is not int
+            or not 0 < link['goal_revision'] < 2**53
+            or any(not isinstance(link[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', link[key])
+                   for key in ids)):
+        raise ValueError('Invalid session work identity')
+    previous = link['previous']
+    if previous is not None and (
+            not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', previous)
+            or previous == link['attempt_id']
+            or source != {'thread_id': link['thread_id'], 'attempt_id': previous}):
+        raise ValueError('Invalid session work predecessor')
+    return link
+
+
+def _session_work(claim, source):
+    task = getattr(claim, 'task_context', None)
+    if task is None or (claim.submission or {}).get('work_mode') != 'aligned':
+        return {}
+    binding = task.binding
+    if binding.thread_id != claim.thread_id:
+        raise ValueError('Session work thread changed')
+    # Reading history alone does not authorize inheriting its work.
+    previous = task.task_state_ref
+    if (source != {'thread_id': claim.thread_id, 'attempt_id': previous}
+            or (claim.submission or {}).get('_debug_investigation')):
+        previous = None
+    return {'session_work': {'schema': 'session-work/1', **binding.to_document(),
+            'goal_revision': task.goal_revision, 'attempt_id': claim.attempt.attempt_id, 'previous': previous}}
+
+
 def checked_native_context(value):
     value = public_document(value)
     fields = {'policy', 'selected_task_records', 'selected_task_source', 'records_truncated'}
+    if isinstance(value, dict) and 'session_work' in value:
+        if value.get('work_mode') != 'aligned':
+            raise ValueError('Session work requires an aligned instruction')
+        checked_session_work(value['session_work'], value.get('selected_task_source'))
+        fields.add('session_work')
     if isinstance(value, dict) and 'debug_scope' in value:
         from .debug_sources import checked_debug_scope
         checked_debug_scope(value['debug_scope'])
@@ -501,7 +540,7 @@ def native_context_for(claim, binding):
     return checked_native_context({'policy': {'schema': 'capstone-conversation-policy/1',
         'system_policy': profile.application_policy.load(), 'allowed_tools': sorted(tools),
         'external_lookup_enabled': False}, 'selected_task_records': pages,
-        'selected_task_source': source, 'records_truncated': truncated, **work,
+        'selected_task_source': source, 'records_truncated': truncated, **work, **_session_work(claim, source),
         **({'goal_step': goal_step} if goal_step is not None else {}),
         **({'mission_binding': mission} if mission is not None else {}),
         **({'mission_review': review} if review is not None else {}),

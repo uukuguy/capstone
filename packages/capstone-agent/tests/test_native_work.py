@@ -3463,3 +3463,140 @@ def test_failed_discovery_cannot_be_dispatched_again_in_the_same_revision(tmp_pa
     assert not port.calls
     work_step(port, 2, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
     assert port.work.journal.load()["settled"].keys() == {"call-0", "call-2"}
+
+
+def same_work_request(number, previous=None, *, work_id="work-a", thread="thread-a"):
+    from hashlib import sha256
+    attempt = f"attempt-{number}"
+    task = "pi-" + sha256((attempt + "\0conversation").encode()).hexdigest()
+    source = dict(attempt_id=previous, thread_id=thread) if previous else None
+    session = dict(schema="session-work/1", thread_id=thread, work_id=work_id, research_id="research",
+                   attempt_id=attempt, goal_revision=1, previous=previous)
+    native = dict(work_mode="aligned", session_work=session, selected_task_source=source,
+                  policy=dict(allowed_tools=["read", "bash"]), records_truncated=False,
+                  selected_task_records=[dict(source, historical_only=True, instruction=QUERY)] if source else [])
+    cfg = config()
+    cfg["context"].update(business_context={"workspace_id": thread}, selected_task_source=source)
+    req = SimpleNamespace(task_id=task, instruction=QUERY, parent_attempt_id=attempt, managed_workspace="workspace-1",
+                          native_context=native, business_context=cfg["context"]["business_context"])
+    return cfg, req
+
+
+def save_work(root, storage, number, previous=None, **options):
+    from capstone_agent.native_work import delivery_receipt
+    cfg, req = same_work_request(number, previous, **options)
+    port = configure_work(root, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    work_step(port, 0, "read", dict(path="confidential"))
+    view = work_step(port, 1)
+    port.finish("Saved.")
+    receipt = delivery_receipt(root, req, "Saved.")
+    storage.save(vars(req), dict(task_id=req.task_id, parent_attempt_id=req.parent_attempt_id, status="completed",
+                                 answer="Saved.", work_receipt=receipt))
+    return view, port.work.journal.load(), req
+
+
+def test_session_log_retains_work_and_never_treats_history_as_evidence(tmp_path):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    identity = None
+    previous = None
+    for revision in range(1, 8):
+        _, state, req = save_work(tmp_path, storage, revision, previous)
+        identity = identity or state["work_id"]
+        assert (state["work_id"], state["revision"]) == (identity, revision)
+        if revision > 1:
+            assert state["predecessor"]["run"] == previous
+            assert state["predecessor"]["revision"] == revision - 1
+        assert len(state["nodes"]) == 1 and not state["result"]["references"]
+        previous = req.parent_attempt_id
+
+
+@pytest.mark.parametrize("change", ["none", "version", "grant", "owner", "attempt", "thread", "work", "research",
+                                   "previous", "rollback", "receipt", "answer", "record", "pages", "unselected"])
+def test_session_source_requires_current_binding_and_verified_delivery(tmp_path, change):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    _, prior, original = save_work(tmp_path, storage, 1)
+    cfg, req = same_work_request(2, original.parent_attempt_id)
+    native = req.native_context
+    link = native["session_work"]
+    if change == "version":
+        cfg["resourceReferences"] = [INPUT_RECORD]
+    if change == "grant":
+        native["policy"]["allowed_tools"] = ["read"]
+    if change == "owner":
+        req.managed_workspace = "workspace-2"
+    if change == "attempt":
+        link["attempt_id"] = "not-this-attempt"
+    if change == "thread":
+        link["thread_id"] = "thread-b"
+    if change == "work":
+        link["work_id"] = "other"
+    if change == "research":
+        link["research_id"] = "other"
+    if change == "previous":
+        link["previous"] = "attempt-0"
+    if change == "rollback":
+        link["goal_revision"] = 0
+    if change in {"receipt", "answer", "record"}:
+        record = storage.load(original.task_id)
+        assert record
+        if change == "receipt":
+            record["result"]["work_receipt"]["through"] += 1
+        elif change == "answer":
+            record["result"]["answer"] = "replaced"
+        else:
+            record["request"]["instruction"] = "replacement"
+        storage.save(record["request"], record["result"])
+    if change == "pages":
+        native["selected_task_records"][0]["attempt_id"] = "another"
+    if change == "unselected":
+        native["selected_task_source"] = None
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    view = work_step(port, 0)
+    assert not view["index"] and not view["eligible_refs"] and not view["observations"]
+    if change in {"none", "version", "grant"}:
+        assert view["revision"] == 2 and port.work.journal.load()["work_id"] == prior["work_id"]
+        history = view["historical_work"]
+        assert history["historical_only"] and history["source_attempt"] == original.parent_attempt_id
+        assert history["source_compatible"] == (change == "none")
+        if change != "none":
+            assert not ({"judgments", "instruction"} & history.keys())
+    else:
+        assert view["revision"] == 1 and "historical_work" not in view
+
+
+def test_aligned_context_links_only_the_selected_revision_of_the_current_work():
+    from capstone_agent.enterprise_context import WorkBinding
+    from capstone_agent.native_task_context import checked_native_context, native_context_for
+    from test_research_policy_compatibility import registered_binding
+
+    binding = registered_binding("1.2.0")
+    task = SimpleNamespace(binding=WorkBinding("thread-A", "work-B", "case"), goal_revision=2,
+                           task_state_ref="attempt-1")
+    source = {"thread_id": "thread-A", "attempt_id": "attempt-1"}
+
+    def read(**kwargs):
+        return dict(**source, schema="capstone-selected-task-records/1", events=[], historical_only=True,
+                    instruction="prior request", next_after=0, has_more=False)
+
+    claim = SimpleNamespace(submission={"work_mode": "aligned"}, thread_id="thread-A",
+                            attempt=SimpleNamespace(attempt_id="attempt-2"),
+                            task_context=task, selected_task_reader=SimpleNamespace(read=read))
+    context = native_context_for(claim, binding)
+    link = context["session_work"]
+    assert link == dict(schema="session-work/1", attempt_id="attempt-2", thread_id="thread-A",
+                        work_id="work-B", research_id="case", goal_revision=2, previous="attempt-1")
+    for change in (dict(schema="session-work/2"), dict(thread_id="elsewhere"), dict(attempt_id="attempt-1"),
+                   dict(unknown=True), dict(previous="unselected"), dict(goal_revision=True), dict(work_id="../")):
+        with pytest.raises(ValueError):
+            checked_native_context(dict(context, session_work={**link, **change}))
+    with pytest.raises(ValueError):
+        checked_native_context({k: v for k, v in context.items() if k != "work_mode"})
+    for different in (None, "older-attempt"):
+        task.task_state_ref = different
+        assert native_context_for(claim, binding)["session_work"]["previous"] is None
+    claim.submission = {}
+    assert "session_work" not in native_context_for(claim, binding)

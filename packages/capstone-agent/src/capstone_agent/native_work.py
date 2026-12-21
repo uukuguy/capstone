@@ -354,6 +354,38 @@ def _frozen_source(native, source, thread):
             and type(frozen.get("through_event_seq")) is int and frozen["through_event_seq"] >= 0)
 
 
+def _session_source(native, source, current, thread):
+    from .native_task_context import checked_session_work
+
+    link = checked_session_work(native.get("session_work"), source)
+    pages = native.get("selected_task_records")
+    if (native.get("work_mode") != "aligned" or link["attempt_id"] != current
+            or link["thread_id"] != thread or link["previous"] != source["attempt_id"]
+            or native.get("selected_task_source") != source or not pages
+            or not all(isinstance(page, dict) and page.get("historical_only") is True
+                       and all(page.get(k) == v for k, v in source.items()) and "task_handoff" not in page
+                       for page in pages)):
+        return None
+    return link
+
+
+def _matches_session(link, prior, previous, record, state):
+    from .native_task_context import checked_session_work
+
+    saved = checked_session_work(prior.get("session_work"), prior.get("selected_task_source"))
+    if (state["scope"].get("session_work") != digest(saved)
+            or saved["attempt_id"] != previous or saved["goal_revision"] > link["goal_revision"]
+            or any(saved[k] != link[k] for k in ("thread_id", "work_id", "research_id"))):
+        return False
+    result, request = record["result"], record["request"]
+    if (result.get("status") != "completed" or result.get("task_id") != request["task_id"]
+            or result.get("parent_attempt_id") != previous or not isinstance(result.get("answer"), str)):
+        return False
+    expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
+                              request["instruction"], result["answer"])
+    return expected["schema"] == "work-receipt/2" and digest(result.get("work_receipt")) == digest(expected)
+
+
 def _selected_work(storage, request, config, source_revision):
     """Reopen only the historical version authorized by this instruction.
 
@@ -368,18 +400,27 @@ def _selected_work(storage, request, config, source_revision):
         return None
     previous = source.get("attempt_id")
     if (not storage or not workspace or not isinstance(previous, str) or not previous or previous == request.parent_attempt_id
-            or not source.get("thread_id") or not (context.get("task_handoff_selected") is True or alignment)):
+            or not source.get("thread_id")):
         return None
     task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
     from .native_task_context import public_document
-    native = public_document(request.native_context or {})
+    native = public_document(getattr(request, "native_context", None) or {})
     policy = native.get("policy") if isinstance(native, dict) else None
     if not isinstance(native, dict) or not isinstance(policy, dict):
         return None
     try:
         thread = (context.get("business_context") or {}).get("workspace_id")
-        if not alignment and not _frozen_source(native, source, thread):
-            return None
+        link = None
+        if not alignment:
+            if context.get("task_handoff_selected") is True:
+                if not _frozen_source(native, source, thread):
+                    return None
+            elif "session_work" in native:
+                link = _session_source(native, source, request.parent_attempt_id, thread)
+                if not link:
+                    return None
+            else:
+                return None
         with storage.lock:
             record = storage.load(task)
             if not record or record.get("expired") or not record.get("result"):
@@ -389,16 +430,22 @@ def _selected_work(storage, request, config, source_revision):
             if (request_hash(original) != record["request_hash"] or original["task_id"] != task
                     or original["parent_attempt_id"] != previous or original.get("managed_workspace") != workspace
                     or original["business_context"]["workspace_id"] != source["thread_id"]
-                    or prior.get("work_mode") != "aligned"
-                    or prior.get("gateway_binding") != native.get("gateway_binding")
-                    or not set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"])):
+                    or prior.get("work_mode") != "aligned"):
                 return None
             path = storage.root / "work" / task / "events.sqlite3"
             if not path.is_file():
                 return None
             state = WorkJournal(path, workspace, previous, read_only=True).load()
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
-                or state["binding"]["session"] != source["thread_id"] or state["binding"]["source"] != source_revision):
+                or state["binding"]["session"] != source["thread_id"]):
+            return None
+        compatible = (state["binding"]["source"] == source_revision
+                      and prior.get("gateway_binding") == native.get("gateway_binding")
+                      and set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"]))
+        if link:
+            if not _matches_session(link, prior, previous, record, state):
+                return None
+        elif not compatible:
             return None
         if alignment and not _continues_question(state, record, native, source, alignment, thread):
             return None
@@ -417,10 +464,18 @@ def _selected_work(storage, request, config, source_revision):
                 "record_pages": len(native["selected_task_records"]),
                 "records_truncated": native.get("records_truncated") is True,
             }
-        if alignment:
+        if link:
+            # Only continuity and replay protection survive a grant or
+            # source change. Do not expose even an old judgment as context.
+            if not compatible:
+                historical = {k: historical[k] for k in ("historical_only", "source_attempt", "prior_stage",
+                                                          "unconfirmed_requests", "notice")}
+            historical.update(response_kind="followup", source_compatible=compatible)
+        if alignment or (link and compatible):
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
-            historical["response_kind"] = "selection" if alignment.get("decisions") else "clarification"
+            if alignment:
+                historical["response_kind"] = "selection" if alignment.get("decisions") else "clarification"
             instruction = state["instruction"]
             if len(instruction) <= 4096:
                 historical["instruction"] = instruction
@@ -493,9 +548,13 @@ class NativeWork:
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
-    @staticmethod
-    def _scope(identity):
-        return {"instruction": identity, "material_policy": MATERIAL_POLICY}
+    def _scope(self, identity):
+        from .native_task_context import public_document
+        scope = {"instruction": identity, "material_policy": MATERIAL_POLICY}
+        native = getattr(self.request, "native_context", None)
+        if native and "session_work" in native:
+            scope["session_work"] = digest(public_document(native["session_work"]))
+        return scope
 
     def access(self):
         if self.cancelled():
@@ -1165,6 +1224,10 @@ def delivery_receipt(root, request, answer):
         state = WorkJournal(path, workspace, attempt, read_only=True).load()
     except sqlite3.Error as error:
         raise ValueError("Cannot verify work delivery") from error
+    return _bound_receipt(state, task, workspace, attempt, request.instruction, answer)
+
+
+def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     result = state.get("result") or {}
     require(state.get("status") == "done" and task in state["instructions"]
             and result.get("text") == answer and bool(answer.strip()), "Unmatched work delivery")
@@ -1190,7 +1253,7 @@ def delivery_receipt(root, request, answer):
                 "Incomplete instruction record")
         applied = [dict(id=key, revision=row["revision"], through=row["through"], content=row["content"])
                    for key, row in sorted(instructions.items(), key=lambda item: item[1]["through"])]
-        require(applied[0]["id"] == task and applied[0]["content"] == digest([task, request.instruction])
+        require(applied[0]["id"] == task and applied[0]["content"] == digest([task, instruction])
                 and state["binding"]["run"] == attempt and state["binding"]["lease"] == task,
                 "Work instruction belongs to a different request")
         receipt.update(schema="work-receipt/2", applied=applied)

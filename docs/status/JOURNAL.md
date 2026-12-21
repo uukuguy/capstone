@@ -2907,3 +2907,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 00:36 [22b61f3de] Check session ownership, revision effects and terminal transfer before both ledger writes. Recover late input exactly once.
 - 2026-12-22 00:39 [937d60696] Preserve gateway identity and withhold unavailable tools so disconnected sessions still accept ordinary instructions.
 - 2026-12-22 00:51 [21d391b5f] Check fifteen injected faults against both specifications and real interfaces. Cover two-read permutations and recovery.
+- 2026-12-22 01:07 [505f2a234] Bind current file versions to decisions and commands so a preview alone cannot certify processing.
