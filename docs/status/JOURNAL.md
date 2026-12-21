@@ -2873,3 +2873,9 @@ check passed. No CI, integration or remote deployment performed.
 - 17:08 Confirmed missing view schema exposed internal JSON. Six file-analysis attempts made no gateway calls.
 - 17:13 [6fd9564c1] Guarded delivery and exposed granted computation. 560 checks passed in 139 seconds. Pi setup used the process proxy.
 - 17:19 Local CSV and XLSX both computed 0.65 Hz, 20 Hz, 800 samples. Retries persisted. Dev backport passed 549 checks.
+- 17:22 [62fb5de27] Merged #807 via process proxy. Local follow-up recomputed both 400-sample ranges at 2 MW peak-to-peak.
+- 17:25 DKY3 development passed gateway and CSV checks. Canary and stable reused verified images.
+- 17:28 PR 807 type check flagged one conditional import and 142 diagnostics in unchanged artifact modules.
+- 17:29 [6953f7470] Moved recovery import. Seven changed modules passed Pyright. Four recovery checks passed.
+- 17:30 Canary passed restart, gateway, XLSX and reader checks. Stable rollout started after the idle check.
+- 17:35 Stable recovered three script errors, computed CSV correctly and passed reader checks. All three lanes audited at 6fd9564c1.

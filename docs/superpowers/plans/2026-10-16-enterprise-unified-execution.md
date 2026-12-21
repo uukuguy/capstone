@@ -2,7 +2,7 @@
 
 ## 2026-12-21 · shared-agent 附件计算与答复交付
 
-`fix/dky3-delivery-1221` 从三区实际版本 `f03f6990b` 修复。`fix/reader-delivery-1221` 向 dev 回流答复解析、恢复和文件计算。验证非 UTF-8 附件计算、历史读回和网关回归后，依次更新开发、灰度与稳定版。保留原始会话。
+`fix/dky3-delivery-1221` 从三区实际版本 `f03f6990b` 修复。三区和本机已验证 `6fd9564c1`。PR #807 向 dev 回流答复解析、恢复和文件计算。`docs/delivery-receipts-1221` 向 dev 同步恢复导入修正及[部署核验](../../reviews/2026-12-21-attachment-delivery.md)。继续排查重复运算与工具错误，保留原始会话。
 
 ## 2026-12-20 · shared-agent 三区候选验证
 

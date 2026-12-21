@@ -3,6 +3,7 @@ from hashlib import sha256
 import logging
 from types import SimpleNamespace
 
+from .answer_presentation import UNCONFIRMED
 from .native_failure_origin import native_failure_origin
 
 
@@ -69,7 +70,6 @@ def recover_exited_native_deliveries(service, executor) -> int:
                         answer, summary = result.answer, None
                         if binding['delivery_recovery_format'] == 'formal-and-core/1':
                             from .answer_layout import reader_bundle, resolve_answer_layout
-                            from .answer_presentation import UNCONFIRMED
                             layout = resolve_answer_layout(answer)
                             if layout:
                                 answer, summary = layout.formal_markdown, layout.summary_markdown
