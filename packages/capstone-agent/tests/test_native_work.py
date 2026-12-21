@@ -3478,6 +3478,7 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
     assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
     assert name in {t["function"]["name"] for t in requests[1]["tools"]}
+    assert "agent_tool_load" not in {t["function"]["name"] for t in requests[1]["tools"]}
     nodes = state["nodes"]
     record = next(r for r in nodes.values() if r.get("tool") == name)
     result = json.loads(record["receipt"]["summary"])
@@ -3679,7 +3680,7 @@ def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path
     cfg["dataGateway"]["catalog"]["entry_tools"] = []
     cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
     requests, _, state = run_sdk(tmp_path, cfg, [
-        select("agent_runtime_tools", {"guide": True}, "catalog"),
+        select("agent_runtime_tools", {"guide": True, "include_tools": True}, "catalog"),
         select("agent_runtime_tools", {"section": "environment"}, "environment"),
         select("agent_tool_load", {"names": ["agent_tool_search"]}, "load"),
         select("agent_tool_search", {"query": "missing"}, "search"), DONE,
@@ -3687,6 +3688,10 @@ def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path
     def menu(index):
         return {row["function"]["name"] for row in requests[index]["tools"]}
     assert "agent_tool_search" not in menu(0)
+    assert "agent_tool_load" not in menu(0) and "agent_tool_load" in menu(1)
+    offered = next(t["function"] for t in requests[1]["tools"] if t["function"]["name"] == "agent_tool_load")
+    names = offered["parameters"]["properties"]["names"]["items"]["enum"]
+    assert "agent_tool_search" in names and "bash" not in names
     assert "agent_tool_search" in menu(3)
     assert "legacy-envelope-example" not in json.dumps(requests)
     assert "installed-runtime-description" not in json.dumps(requests[:2])

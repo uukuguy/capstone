@@ -107,12 +107,22 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
   if(!state?.opened?.size)active=active.filter(t=>t.name!==seriesName);
+  // The loader only has a role after publication of inactive contracts.
+  // Published catalog searches retain the external loader and its exact schema.
+  const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
+  if(localLoader&&!state.loadable.length)active=active.filter(t=>t.name!=='agent_tool_load');
   if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
     active=active.filter(t=>t.name!=='agent_resource_open');
   // Rebuild from the registered schema for each claim. Never carry an
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
     if(!tool.parameters?.properties)return tool;
+    if(localLoader&&tool.name==='agent_tool_load'){
+      const {names,...properties}=tool.parameters.properties;
+      return {...tool,description:'Activate inactive tools listed in the current directory.',
+        parameters:{...tool.parameters,properties:{...properties,
+          names:{...names,minItems:1,items:{...names.items,enum:state.loadable}}}}};
+    }
     if(state?.catalogFailure&&tool.name==='agent_tool_search'){
       const {exact_contract,contract_pointers,...properties}=tool.parameters.properties;
       return {...tool,description:'Search the admitted business tool catalog by purpose and return matching names.',
@@ -596,7 +606,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       accepted=await request('choose',{request:claim.request,proposal,...workRecord(context.assistantMessage),
         ...(edits.length===1&&proposal.deliver!==undefined?{delivery_call:edits[0].id}:{}),
         calls:calls.filter(c=>c.name!==workToolName).map(c=>{
-          const args=c.arguments??{},fingerprint=hash(canonicalize(args)),original=hash(args);
+          const args=c.arguments??{};
+          const selection=c.name==='agent_tool_load'&&args.replace===false?
+            Object.fromEntries(Object.entries(args).filter(([k])=>k!=='replace')):args;
+          const fingerprint=hash(canonicalize(selection)),original=hash(args);
           return {id:c.id,tool:c.name,fingerprint,...(original===fingerprint?{}:{original_fingerprint:original})};
         })});
     }

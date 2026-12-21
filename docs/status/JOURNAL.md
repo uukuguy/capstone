@@ -2913,3 +2913,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 01:41 [437c4f06c] Use one reader admission path for live and restored work. Preserve verified products on malformed delivery.
 - 2026-12-22 01:54 [261f4ec10] Isolate gateway guidance and check repeated selections, direct grants and receipt ownership on commit and replay.
 - 2026-12-22 02:02 [7eae48b05] Validate both event directions, hide incomplete protocol frames and recover CJK strong labels outside literal text.
+- 2026-12-22 02:17 [334437496] Bind optional series analysis to verified opened versions so a preview cannot substantiate numerical results.

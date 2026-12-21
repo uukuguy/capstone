@@ -417,6 +417,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   const grants=new Set(admitted), stable=new Set(['agent_runtime_tools','agent_tool_load',...residents]);
   const loaded=new Set();
   let contracts=new Map();
+  let listed=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
     project(context){
@@ -436,6 +437,10 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         ...[...loaded].flatMap(name=>contracts.has(name)?[contracts.get(name)]:[]),
       ]};
     },
+    availableForLoad(){
+      return [...listed].filter(([name,signature])=>contracts.has(name)&&!loaded.has(name)&&
+        signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name);
+    },
     loader(external){
       return {
         name:'agent_tool_load',label:'Load admitted tools',
@@ -444,10 +449,11 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           replace:{type:'boolean'}},
           required:['names'],additionalProperties:false},
         async execute(callId,args,signal){
-          const local=[],additional=[];
+          const local=[],additional=[],residents=[];
           for(const name of args.names){
             if(contracts.has(name)){
-              if(!stable.has(name))local.push(name);
+              if(stable.has(name))residents.push(name);
+              else local.push(name);
             }else additional.push(name);
           }
           const next=new Set(args.replace===true?local:[...loaded,...local]);
@@ -458,11 +464,11 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
           if(result?.isError)return result;
           signal?.throwIfAborted();
           const newlyLoaded=local.filter(name=>!loaded.has(name));
-          const alreadyActive=local.filter(name=>loaded.has(name));
+          const alreadyActive=[...residents,...local.filter(name=>loaded.has(name))];
           loaded.clear();
           for(const name of next)loaded.add(name);
           return {...result,content:[...(result?.content??[]),
-            ...(local.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive})]:[])]};
+            ...(residents.length||local.length||!result?[text({loaded:local,newly_loaded:newlyLoaded,already_active:alreadyActive})]:[])]};
         },
       };
     },
@@ -515,7 +521,9 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         if(args.section!==undefined&&!sections.includes(args.section))throw Error('Unknown runtime guide section');
         if(args.guide||args.section)content.push(loadRuntimeGuide(args.section)??text({guide:'loaded for the next request'}));
         if(!(args.guide||args.section)||args.include_tools){
-          content.push(text([...contracts.values()].filter(tool=>!stable.has(tool.name)&&!loaded.has(tool.name)).map(tool=>({
+          const directory=[...contracts.values()].filter(tool=>!stable.has(tool.name)&&!loaded.has(tool.name));
+          listed=new Map(directory.map(tool=>[tool.name,JSON.stringify(canonical(tool.parameters))]));
+          content.push(text(directory.map(tool=>({
             name:tool.name,summary:(tool.label??tool.description??'').split('. ')[0].slice(0,120),
           }))));
         }
@@ -2012,7 +2020,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
       config.thinExternalAccess===false?'External network access is disabled.':'',
       config.applicationPolicy.allowed_tools.includes('bash')?nativeShellGuidance:'',
       config.applicationPolicy.allowed_tools.includes('agent_runtime_tools')
-        ?'Other tools and guide sections are available through agent_runtime_tools. Load needed tools by name with agent_tool_load.'
+        ?'Other tools and guide sections are available through agent_runtime_tools.'
         :savedProductGuidance,
       workAnswerGuidance,
     ].filter(Boolean).join(' '):thin?
@@ -2083,7 +2091,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         const schema=config.dataGateway?.catalog.tools[tool.name];
         const inputs=schema?.inputSchema?.properties??{};
         return schema?.inputSchema&&reusableGatewayRead(schema,inputs);
-      },config.workOptions,config.workReconsider,config.workLocations,config.workExecutions,config.workMenu);
+      },config.workOptions,config.workReconsider,config.workLocations,config.workExecutions,{
+        ...config.workMenu,loadable:config.thinToolView?.availableForLoad(),
+      });
     }):undefined,thin,thin?error=>{modelBudgetFailure=error}:undefined);
   const model = modelRuntime.getModel("capstone-general", config.model);
   if (!model) throw new Error("Managed native model is unavailable");

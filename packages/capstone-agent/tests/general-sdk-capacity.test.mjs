@@ -125,6 +125,11 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
     },
   });
   assert.ok(!Object.hasOwn(view.tool.parameters.properties,'names'));
+  const resident=await loader.execute('resident',{names:['agent_tool_search']});
+  assert.deepEqual(JSON.parse(resident.content[0].text),{
+    loaded:[],newly_loaded:[],already_active:['agent_tool_search'],
+  });
+  assert.deepEqual(seen,[]);
   const denied=await loader.execute('denied',{names:['write','run']});
   assert.equal(denied.isError,true);
   assert.deepEqual(view.project({tools:[search,a,b]}).tools,[search]);
