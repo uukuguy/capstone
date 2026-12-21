@@ -1,10 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-22 01:41 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-22 01:52 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
 
-新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。已统一正常交付、恢复和落库检查，547 项通过，1 项跳过。原附件已打开，重复读取和追问超时仍未通过。 下一步限制同一版本的重复读取并验证实际计算。 保留本机和远端服务。
+新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。按能力隔离网关说明，冻结当前动作权限并检查选择与回执归属。发现与内核 48、328 项通过，确认卡接续已回归。 下一步复核新版的真实模型输入、原始附件分析和多轮接续。 保留本机和远端服务。
 
 优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 

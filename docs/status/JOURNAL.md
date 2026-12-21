@@ -2910,3 +2910,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 01:07 [505f2a234] Bind current file versions to decisions and commands so a preview alone cannot certify processing.
 - 2026-12-22 01:16 [efd241e98] Link ordinary turns to verified predecessor receipts without inheriting evidence or replaying unknown actions.
 - 2026-12-22 01:27 [7e2700b27] Check model and action admission independently on commit and replay. Bound empty catalog loops and expose optional guides.
+- 2026-12-22 01:41 [437c4f06c] Use one reader admission path for live and restored work. Preserve verified products on malformed delivery.

@@ -886,3 +886,20 @@ test('agent_tool_load with appendLoads auto-includes companions unless legacy mo
   const legacyOptIn=JSON.parse((await legacyController.tools[1].execute('load-opt-in',{names:['data_gateway_list_slice_views'],include_companions:true})).content[0].text);
   assert.ok(legacyOptIn.auto_included_companions.includes('data_gateway_describe_slice_view'));
 });
+
+
+test('a domain publication cannot inject an unbound gateway guide into the reasoning loop',()=>{
+  const publication={description:'Inspect a published model',inputSchema:{type:'object'}};
+  for(const workRuntime of [undefined,{}]){
+    const config={thinInitialContext:true,workRuntime,
+      applicationPolicy:{allowed_tools:['agent_tool_search','agent_tool_load','pack_inspect']},
+      domainTools:{onDemandTools:true,catalog:{tools:{pack_inspect:publication}}}};
+    const discovery=host.createApplicationToolDiscovery(config);
+    const hooks={};
+    discovery.configure({on:(name,handler)=>{hooks[name]=handler;}});
+    const guidance=hooks.before_agent_start?.({systemPrompt:'Current turn.'})?.systemPrompt??'Current turn.';
+    assert.doesNotMatch(guidance,/physical partition|gateway|Before expanding a retrieval/i);
+    assert.ok(guidance.length<1100);
+    discovery.close();
+  }
+});

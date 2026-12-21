@@ -30,6 +30,10 @@ class Access:
     source: str
     grants: Mapping[str, Grant]
     publication: Mapping[str, str] | None = None
+    # Direct host selections. A successful activation can change the set
+    # visible to an otherwise identical request.
+    selections: Mapping[str, dict] | None = None
+    direct: frozenset[str] | None = None
 
     def binding(self):
         contracts = {k: v.version for k, v in self.grants.items()}
@@ -40,7 +44,20 @@ class Access:
             contracts = dict(self.publication)
         return dict(session=text(self.session), lease=text(self.lease), run=text(self.run),
                     authorization=text(self.authorization), source=text(self.source),
-                    contracts=digest(contracts))
+                    contracts=digest(contracts),
+                    **({"selections": dict(self.selections)} if self.selections is not None else {}),
+                    **({"direct": sorted(self.direct)} if self.direct is not None else {}))
+
+
+def _selection_exists(state, nodes, tool, fingerprint, rule):
+    same = [row for row in nodes.values() if row["revision"] == state["revision"]
+            and row["kind"] == "external" and not row.get("member_of")]
+    changed = max((row.get("observed_at", 0) for row in same
+                   if row["tool"] == rule.get("until") and row["status"] == "ok"
+                   and (row["tool"], row["fingerprint"]) != (tool, fingerprint)), default=0)
+    return any(row.get("frozen_selection") and row["recorded_at"] > changed
+               and (row["tool"], row["fingerprint"]) == (tool, fingerprint)
+               and not (rule.get("retry_error") and row["status"] == "error") for row in same)
 
 
 def _waiting(state):
@@ -834,7 +851,8 @@ class Work:
         require(state and expected == state["seq"], "Stale handoff")
         binding = access.binding()
         previous = state["binding"]
-        reset = any(binding[k] != previous[k] for k in ("run", "source", "authorization", "contracts"))
+        reset = any(binding.get(k) != previous.get(k)
+                    for k in ("run", "source", "authorization", "contracts", "selections", "direct"))
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
@@ -1273,6 +1291,7 @@ class Work:
         pending = set(direct_guards(state)) if external else set()
         for call in external:
             key = identifier(call["id"])
+            require(access.direct is None or call["tool"] in access.direct, "Direct action not granted")
             require(key not in nodes and call["request"] not in state.get("retired_direct", {})
                     and call["request"] not in state["settled"]
                     and not any(row.get("request") == call["request"] for row in nodes.values()),
@@ -1282,12 +1301,12 @@ class Work:
             require(all(_direct_key(call["tool"], call[field]) not in pending for field in
                         ("fingerprint", "original_fingerprint") if field in call),
                     "The same action has an unconfirmed outcome. Check its original request before repeating it.")
-            frozen = call.get("frozen_selection") is True
+            rules = state["binding"].get("selections")
+            frozen = call["tool"] in rules if rules is not None else call.get("frozen_selection") is True
             if frozen:
-                require(not any(row.get("frozen_selection") and row["revision"] == state["revision"]
-                                and row["tool"] == call["tool"] and row["fingerprint"] == call["fingerprint"]
-                                for row in nodes.values()),
-                        "That catalog selection was already made. Use its result or change the selection.")
+                rule = rules[call["tool"]] if rules is not None else {}
+                require(not _selection_exists(state, nodes, call["tool"], call["fingerprint"], rule),
+                        "This input or catalog selection was already made. Use its result or choose a different action.")
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],

@@ -11,7 +11,7 @@ from pathlib import Path
 import sqlite3
 from time import time_ns
 
-from .work_graph import classify, digest, encode, require, text
+from .work_graph import OBSERVED, classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
 INDEXES = {"nodes", "instructions", "settled"}
@@ -115,7 +115,51 @@ def _verify_reads(before, patch, details):
             == patch.get("read_count", before["read_count"]) <= before["max_reads"], "Dispatch count changed")
 
 
+def _verify_observation(before, patch, details):
+    request = text(details.get("request"), 256)
+    settled = patch.get("settled", {})
+    require(set(settled) == {request}, "Unrelated settlement")
+    owed = {key for key, row in before["nodes"].items()
+            if row.get("request") == request and row["status"] in {"running", "unknown"}}
+    received = set()
+    for key, row in patch.get("nodes", {}).items():
+        if "receipt" not in row:
+            continue
+        owner = row.get("part_of", key)
+        old = before["nodes"].get(owner)
+        if owner != key:
+            continuation = patch["nodes"].get(owner, {})
+            require(key not in before["nodes"] and old and old["kind"] == "read"
+                    and continuation.get("status") == "planned" and key in continuation.get("parts", ()),
+                    "Unowned continuation receipt")
+        if old is None:
+            parent = before["nodes"].get(row.get("member_of"))
+            require(not owed and not received and not before["claim"] and request not in before["settled"]
+                    and parent and parent["kind"] == "external" and parent["status"] == "running"
+                    and parent["revision"] == before["revision"] and row["kind"] == "external"
+                    and row["fingerprint"] == settled[request], "Unowned child receipt")
+        else:
+            require(owner in owed and owner not in received and all(old.get(field) == row.get(field) for field in (
+                "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection")),
+                "Changed action on settlement")
+            if old["status"] == "unknown":
+                require(not before["claim"] and row["status"] != "unknown", "Invalid reconciliation")
+        require(row["status"] in OBSERVED and row["request"] == request
+                and row["scope"] == (old["scope"] if old else before["scope"])
+                and row["revision"] == before["revision"] and row.get("observed_at") == before["seq"] + 1,
+                "Unbound action receipt")
+        received.add(owner)
+    require(received and owed <= received, "Missing observation")
+
+
 def _verify_actions(before, kind, patch, details):
+    require(kind in {"handoff", "instruction"} or not patch.keys() & {"binding", "scope", "prior_direct"},
+            "Action binding changed")
+    require(kind in {"handoff", "instruction", "retired_confirmed"} or "retired_direct" not in patch,
+            "Pending action guard changed")
+    if kind not in {"dispatch", "decision"}:
+        require(not any(row["status"] == "running" for row in patch.get("nodes", {}).values()),
+                "Action started outside dispatch")
     if kind == "instruction":
         require(patch.get("action_contract", before.get("action_contract")) == ACTIONS, "Invalid action contract")
         return
@@ -126,11 +170,29 @@ def _verify_actions(before, kind, patch, details):
     _verify_model(before, kind, patch, details)
     if kind == "dispatch":
         _verify_reads(before, patch, details)
+    if kind == "observed":
+        _verify_observation(before, patch, details)
     if kind != "decision":
         return
-    frozen = {(r["tool"], r["fingerprint"]) for r in before["nodes"].values()
-              if r.get("frozen_selection") and r["revision"] == before["revision"]}
+    rules = before["binding"].get("selections")
+    frozen = set()
+    activations = {}
+    rows = (r for r in before["nodes"].values() if r["revision"] == before["revision"]
+            and r["kind"] == "external" and not r.get("member_of"))
+    for prior in sorted(rows, key=lambda r: r.get("observed_at") or before["seq"] + 1):
+        key = prior["tool"], prior["fingerprint"]
+        rule = (rules or {}).get(key[0], {})
+        if prior.get("frozen_selection") and not (rule.get("retry_error") and prior["status"] == "error"):
+            if prior["recorded_at"] > activations.get(rule.get("until"), 0):
+                frozen.add(key)
+        if prior["status"] == "ok" and rules:
+            activations[key[0]] = prior["observed_at"]
+            frozen = {pair for pair in frozen if pair == key or rules[pair[0]].get("until") != key[0]}
     requests = {r["request"] for r in before["nodes"].values() if "request" in r}
+    guards = set(before.get("prior_direct", [])) | set(before.get("retired_direct", {}).values())
+    guards.update(digest(["direct", r["tool"], r["fingerprint"]]) for r in before["nodes"].values()
+                  if r["kind"] == "external" and not r.get("member_of") and r["status"] in {"running", "unknown"})
+    direct = before["binding"].get("direct")
     for key, row in patch.get("nodes", {}).items():
         if row["status"] != "running":
             continue
@@ -139,6 +201,11 @@ def _verify_actions(before, kind, patch, details):
                 and row["request"] not in before["settled"], "Unowned action")
         requests.add(row["request"])
         signature = row["tool"], row["fingerprint"]
+        require((direct is None or row["tool"] in direct) and row["request"] not in before.get("retired_direct", {})
+                and digest(["direct", *signature]) not in guards, "Unconfirmed or ungranted direct action")
+        if rules is not None:
+            require((row.get("frozen_selection") is True) == (row["tool"] in rules),
+                    "Selection policy changed")
         require(signature not in frozen, "Repeated frozen selection")
         if row.get("frozen_selection"):
             frozen.add(signature)

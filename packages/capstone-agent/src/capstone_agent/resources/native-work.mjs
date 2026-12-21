@@ -60,6 +60,8 @@ export function bindWorkInputs(config,tool){
 export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={},state){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
+  if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
+    active=active.filter(t=>t.name!=='agent_resource_open');
   // Rebuild from the registered schema for each claim. Never carry an
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{

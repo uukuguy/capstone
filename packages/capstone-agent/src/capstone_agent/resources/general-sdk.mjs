@@ -15,7 +15,7 @@ import {createManagedResourceTools} from './managed-resource-tools.mjs';
 import {createPresentationTools} from './presentation-templates.mjs';
 import {createSkillRecordTool,admitSkillPresentation,skillContextFiles} from './investigation-skills.mjs';
 import {createToolDiscovery,discoveryToolNames} from './general-tool-discovery.mjs';
-import {gatewayUseLedger} from './gateway-tool-use.mjs';
+import {gatewayToolUseGuidance,gatewayUseLedger} from './gateway-tool-use.mjs';
 import {createTaskNodeReturn} from './task-node-return.mjs';
 import {boundToolResult,createObservationReadTool,projectNativeRead,restoreToolResult,savedToolObservation,configureObservationHistory,projectObservationHistory,frameGatewayResults} from './tool-result-context.mjs';
 import {createToolCompositionTool,compositionPolicy} from './tool-composition.mjs';
@@ -406,7 +406,7 @@ export function createApplicationToolDiscovery(config) {
     maxSummaryChars:config.thinInitialContext?Math.min(config.runtimeLimits?.tool_summary_chars??240,240):config.runtimeLimits?.tool_summary_chars,
     initialNames:[...new Set([...(gateway?.catalog.entry_tools??[]),...(config.initialActiveGatewayTools??[])])]
       .filter(name=>Object.hasOwn(publications,name)),
-    detailedGuidance:config.thinInitialContext!==true||!config.gatewayGuide,
+    detailedGuidance:Boolean(gateway)&&(!config.thinInitialContext||(!config.gatewayGuide&&!config.workRuntime)),
     verifiedViewSummary:gateway?.catalog.verified_view_summary,
     viewSearchAliases:gateway?.catalog.view_search_aliases,
     contractHashes:{...gateway?.catalog.tool_hashes,...domain?.catalog.tool_hashes},admittedNames,cwd:config.toolResultCwd,useLedger:gatewayUseLedger(config)});
@@ -1841,6 +1841,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     environment:verifiedEnvironment,programs:currentExecutionGuidance,products:savedProductGuidance,
     decisions:workPolicy,batches:nativeBatchGuidance,
     domains:config.contextFiles.find(f=>f.path==='published-domain-tools')?.content,
+    gateway:config.dataGateway&&!config.gatewayGuide?gatewayToolUseGuidance:undefined,
   }).filter(([,text])=>text)):{};
   const workflowGuide=compactWork?JSON.stringify({sections:Object.keys(guideParts),shell:nativeShellGuidance}):
     thin?[nativeBatchGuidance,currentExecutionGuidance,verifiedEnvironment].filter(Boolean).join('\n\n'):undefined;
@@ -2255,6 +2256,9 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workReconsider=reconsider;
         config.workExecutions=executions;
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
+          materialCount:config.resourceReferences?.length??0,
+          opened:new Set(packet.eligible_refs.map(k=>packet.index[k]?.outline?.material)
+            .filter(file=>file?.variable).map(file=>file.id)),
           catalogFailure:packet.decision_need.failed?.some(k=>packet.index[k]?.tool==='agent_tool_search'),
           historyAvailable:Object.values(packet.objects).some(row=>row.previous_through),
           recheck:packet.prior_scope,pending:packet.decision_need.pending?.length,

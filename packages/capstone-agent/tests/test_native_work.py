@@ -3326,7 +3326,8 @@ INPUT_RECORD = dict(resource_id="source-1", file_name="测量.csv", version=3, s
 def material_port(tmp_path, *, permitted=True):
     cfg = config()
     if permitted:
-        cfg["applicationPolicy"]["allowed_tools"].extend(["agent_resource_open", "agent_tool_search"])
+        cfg["applicationPolicy"]["allowed_tools"].extend([
+            "agent_resource_open", "agent_tool_search", "agent_runtime_tools", "agent_tool_load"])
     cfg.update(resourceReferences=[INPUT_RECORD], resourceReferencePath=str(tmp_path / "rpc"),
                resourceInputRoot=str(tmp_path / "inputs"))
     port = configure_work(tmp_path, REQUEST, cfg, None, lambda: False)
@@ -3440,6 +3441,8 @@ def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path)
     assert "agent_resource_open" in menu and "bash" in menu and "agent_tool_search" not in menu
     assert "findings" not in menu["agent_work"]["parameters"]["properties"]
     inspection = work_view(requests[1])
+    next_menu = {row["function"]["name"] for row in requests[1]["tools"]}
+    assert "agent_resource_open" not in next_menu and "bash" in next_menu
     assert "时刻,数值" in json.dumps(inspection, ensure_ascii=False)
     assert inspection["file_access"]["opened"][0]["variable"] == "CAPSTONE_INPUT_1"
     command = next(r for r in state["nodes"].values() if r.get("tool") == "bash")
@@ -3649,3 +3652,34 @@ def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path
     assert "installed-runtime-description" not in json.dumps(requests[:2])
     assert "installed-runtime-description" in json.dumps(requests[2])
     assert state["result"]["outcome"] == "limited"
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("agent_resource_open", {"resource_id": "source-1"}),
+    ("agent_tool_load", {"names": ["bash"]}),
+    ("agent_runtime_tools", {"guide": True}),
+])
+def test_host_selection_is_stable_even_when_unrelated_work_runs(tmp_path, tool, args):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    work_step(port, 0, tool, args, input_observation(port) if tool == "agent_resource_open" else None)
+    work_step(port, 1, "bash", {"command": "pwd"})
+    work_step(port, 2)
+    call = dict(id="again", tool=tool, fingerprint=digest(args))
+    result = port.exchange(dict(type="work_request", seq=9, operation="choose",
+                                payload=dict(request=port.claim, proposal={}, calls=[call])))
+    assert result["result"]["accepted"] is False and not port.calls
+    assert len(port.work.journal.load(replay=True)["nodes"]) == 2
+    if tool != "agent_resource_open":
+        work_step(port, 3, "agent_tool_load", {"names": ["read"], "replace": True})
+        work_step(port, 4, tool, args)
+        assert len(port.work.journal.load(replay=True)["nodes"]) == 4
+
+
+def test_transient_failure_does_not_consume_the_open_file_selection(tmp_path):
+    port = material_port(tmp_path)
+    args = {"resource_id": "source-1"}
+    work_step(port, 0, "agent_resource_open", args, failed=True)
+    work_step(port, 1, "agent_resource_open", args, input_observation(port))
+    assert port.work.journal.load(replay=True)["nodes"]["t6_0"]["status"] == "ok"

@@ -26,6 +26,12 @@ from .native_materials import NativeMaterials, material_limits, program_inputs
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/1"
+_SELECTIONS = {
+    "agent_tool_search": {},
+    "agent_resource_open": {"retry_error": True},
+    "agent_runtime_tools": {"until": "agent_tool_load"},
+    "agent_tool_load": {"until": "agent_tool_load"},
+}
 INSPECT = "agent_observation_read"
 INSPECT_VERSION = digest([SCHEMA, INSPECT, "issued-fields/1"])
 ALIGNMENT_POLICY = (
@@ -564,7 +570,9 @@ class NativeWork:
             grants.update(self.gateway.work_grants(self.task, self.allowed & self.gateway_names))
             if INSPECT in self.publication and self.index:
                 grants[INSPECT] = Grant(INSPECT_VERSION, None, self._can_inspect, reusable=True)
-        return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication)
+        return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication,
+                      selections={name: rule for name, rule in _SELECTIONS.items() if name in self.allowed},
+                      direct=self.allowed)
 
     def _can_inspect(self, args):
         return _valid_selection(args) and any(
@@ -942,8 +950,6 @@ class NativeWork:
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
-            if call["tool"] == "agent_tool_search":
-                external[-1]["frozen_selection"] = True
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
         selection = self.work.decide(self.claim, proposal, external=external, records=records,

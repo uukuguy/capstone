@@ -2368,3 +2368,57 @@ def test_action_verification_rechecks_model_permit_and_view_on_replay(tmp_path):
     _check_invalid_actions(work, [("model_permit", permit, details)])
     work.decide(claim["request"], {"answer": {"text": "Ready."}})
     assert open_work(tmp_path).journal.load(replay=True)["status"] == "done"
+
+
+def test_replay_checks_selection_ownership_and_cannot_erase_repetition_policy(tmp_path):
+    access = replace(ACCESS, selections={"catalog": {"until": "activate"}}, direct=frozenset({"catalog", "activate"}))
+    work = start(tmp_path, access=access)
+    work.decide(work.claim()["request"], {}, external=[direct_call("first", "original", "catalog")])
+    work.observe("original", status="ok", summary="empty", ref="record")
+    claim = work.claim()
+    before = work.journal.load()
+    row = dict(before["nodes"]["first"], request="other", status="running", recorded_at=before["seq"] + 1)
+    row.pop("receipt")
+    row.pop("observed_at")
+    assert row.pop("frozen_selection")
+    request = dict(request=claim["request"])
+    def start_request(**changes):
+        proposal = dict(**before["nodes"], another=dict(row, **changes))
+        return "decision", dict(claim=None, nodes=proposal), request
+
+    _check_invalid_actions(work, [
+        start_request(), start_request(frozen_selection=True), start_request(tool="ungranted"),
+        ("decision", dict(claim=None, binding=dict(before["binding"], selections={})), request),
+        ("decision", dict(claim=None, prior_direct=["changed"]), request),
+        ("decision", dict(claim=None, retired_direct={"new": "unknown"}), request),
+    ])
+    with pytest.raises(InvalidPlan, match="not granted"):
+        work.decide(claim["request"], {}, external=[direct_call("rejected", "other", "ungranted")])
+    work.decide(claim["request"], {}, external=[direct_call("next", "activate-id", "activate")])
+    work.observe("activate-id", status="ok", summary="new menu", ref="new")
+    work.decide(work.claim()["request"], {}, external=[direct_call("refresh", "other", "catalog")])
+    assert work.journal.load(replay=True)["nodes"]["refresh"]["frozen_selection"]
+
+
+def test_replay_checks_receipt_scope_owner_and_no_extra_dispatch(tmp_path):
+    work = start(tmp_path)
+    select(work, read("site"))
+    call, = work.dispatch()
+    before = work.journal.load()
+    issued = before["nodes"]["site"]
+    received = dict(issued, status="ok", observed_at=before["seq"] + 1,
+                    receipt={"ref": "item", "summary": "admitted", "fields": {}})
+    def settle(**changes):
+        return "observed", dict(nodes={"site": dict(received, **changes)}, settled={call["request"]: "hash"}), {
+            "request": call["request"]}
+    _check_invalid_actions(work, [
+        settle(tool="other"), settle(request="foreign"), settle(scope={"day": "D2"}), settle(revision=4),
+        settle(status="running"), settle(arguments={"q": "other"}), settle(observed_at=1),
+        ("observed", dict(nodes={"site": received}, settled={"foreign": "hash"}), dict(request=call["request"])),
+        ("observed", dict(nodes={"site": received, "extra": dict(issued, request="other")},
+                          settled={call["request"]: "hash"}), dict(request=call["request"])),
+        ("observed", dict(nodes={"site": issued, "extra": dict(received, member_of="site", request="other")},
+                          settled={"other": "hash"}), dict(request="other")),
+    ])
+    observe(work, call)
+    assert work.journal.load(replay=True)["nodes"]["site"]["status"] == "ok"

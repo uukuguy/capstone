@@ -414,7 +414,7 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
 _INTERNAL = re.compile(
     r'</?capstone-(?:work|answer(?:-summary)?)(?:[>\s]|$)|"schema"\s*:\s*"capstone-(?:answer-view|work)/'
     r'|"(?:verdict|summary_points|task_state_report)"\s*:'
-    r'|[{,]\s*"(?:decision|findings|answer|summary)"\s*:'
+    r'|[{,]\s*"(?:decision|findings|answer)"\s*:|\{\s*"summary"\s*:'
 )
 _JSON_START = re.compile(r'^(?:\[\s*)*\{\s*(?:"|$)')
 _PROTOCOL_FIELDS = frozenset({"answer", "summary", "verdict", "summary_points", "task_state_report", "decision"})
