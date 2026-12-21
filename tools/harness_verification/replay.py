@@ -8,7 +8,7 @@ from capability_agent.runtime.work_runtime import Access, Work
 from capstone_agent.native_work import NativeWork
 
 
-def replay(states, path, *, register=True):
+def replay(states, path, *, register=True, admitted=False):
     access = Access("session", "run", "lease", "scope", "catalog",
                     {"compute": Grant("v1", ("period",), lambda args: not args)})
 
@@ -21,8 +21,10 @@ def replay(states, path, *, register=True):
     for previous, state in zip([None] + states, states):
         revision = state["rev"]
         if not previous or revision != previous["rev"]:
+            plan = [dict(id=f"job{revision}", version=0, tool="compute", arguments={},
+                         required=state["required"])] if admitted else None
             work.instruct(f"input{revision}", "Analyze selected samples",
-                          scope={"period": str(revision)}, expected=revision-1)
+                          scope={"period": str(revision)}, expected=revision-1, read_plan=plan)
         elif state["offline"] != previous["offline"]:
             if not state["offline"]:
                 saved = work.journal.load()
@@ -33,6 +35,9 @@ def replay(states, path, *, register=True):
             access = None
             continue
         elif previous["phase"] == "plan":
+            if admitted:
+                assert work.next()["action"] == "execute"
+                continue
             assert work.next()["action"] == "model"
             edits = []
             job = dict(id=f"job{revision}", tool="compute", arguments={}, version=0)
@@ -100,5 +105,7 @@ def compare(traces):
         assert replay(optional, directory / "optional") == "complete"
         missing = replay(timeout, directory / "missing", register=False)
         print(f"Required timeout with omitted registration -> {missing}")
-        if missing == "complete":
-            print("GAP: the unregistered requirement did not block completion.")
+        assert missing == "complete"  # Negative control. No host contract and no question.
+        assert replay(timeout, directory / "required", register=False, admitted=True) == "limited"
+        assert replay(optional, directory / "nonessential", register=False, admitted=True) == "complete"
+        print("Host plan without model registration: required timeout limited, optional timeout complete.")

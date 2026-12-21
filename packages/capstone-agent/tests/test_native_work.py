@@ -57,7 +57,7 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0, workspace=None):
+            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -70,7 +70,7 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, task, cfg, gateway, lambda: False)
+    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan)
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -2367,6 +2367,30 @@ def test_correction_rechecks_exact_original_again_after_selection(tmp_path, chan
 def with_record(call, record):
     raw = record if isinstance(record, str) else json.dumps(record)
     return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_host_selected_reads_run_before_first_sdk_decision(tmp_path, fail):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        calls.append(key)
+        if fail:
+            return {"isError": True, "content": [{"type": "text", "text": "No data"}]}
+        return {"structuredContent": {"status": "ok", "data": {"value": key}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [dict(id="source", version=0, tool=READ, arguments={"key": "source"}, required=False),
+            dict(id="check", version=0, tool=READ, arguments={"key": "check"}, required=True,
+                 depends=["source"])]
+    requests, _, state = run_sdk(tmp_path, cfg, [DONE], gateway, read_plan=plan)
+    assert calls == (["source"] if fail else ["source", "check"])
+    assert state["model_count"] == len(requests) == 1
+    assert state["result"]["outcome"] == ("limited" if fail else "complete")
+    assert state["result"]["limits"] == (["check"] if fail else [])
+    assert work_view(requests[0])["decision_need"].get("required_reads", []) == state["result"]["limits"]
 
 
 @pytest.mark.parametrize("status", ["partial", "error"])

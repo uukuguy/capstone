@@ -21,3 +21,8 @@ def test_planned_and_direct_paths_use_identical_operations(fail):
     assert planned["claims"] == 2
     assert planned["dispatched"] == len(planned["executed"])
     assert direct["dispatched"] == 0
+    admitted = run(steps, planned=True, admitted=True)
+    assert admitted["executed"] == planned["executed"]
+    assert admitted["value"] == planned["value"] and admitted["outcome"] == planned["outcome"]
+    assert admitted["claims"] == 1 and admitted["dispatched"] == len(admitted["executed"])
+    assert admitted["limits"] == (["verify"] if fail else [])

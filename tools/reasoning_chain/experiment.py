@@ -8,21 +8,28 @@ from capability_agent.runtime.work_runtime import Access, Work
 from capstone_agent.native_work import NativeWork
 
 
-def run(steps, *, planned):
+def run(steps, *, planned, admitted=False):
     """Each step is a trusted, read-only fixture callable. Do not execute model code here."""
     with TemporaryDirectory() as tmp:
         journal = WorkJournal(Path(tmp) / "work.db", "test", "comparison")
         access = Access("s", "r", "l", "scope", "catalog",
                         {name: Grant("v1", (), lambda args: not args) for name in steps})
         work = Work(journal, lambda: access)
-        work.instruct("start", "Produce the checked result", scope={}, expected=0)
         keys = list(steps)
         need = dict(id="need", kind="question", status="open", text="Checked result", version=0)
         jobs = [dict(id=key, version=0, tool=key, arguments={}, targets=["need"],
                      depends=keys[i-1:i] if i else []) for i, key in enumerate(keys)]
         if not jobs:
             raise ValueError("Select at least one action")
-        if planned:
+        if admitted and not planned:
+            raise ValueError("An admitted chain must use host dispatch")
+        plan = None
+        if admitted:
+            # The application requires the final check. Its inputs are prerequisites.
+            plan = [dict({k: v for k, v in job.items() if k != "targets"}, required=job["id"] == keys[-1])
+                    for job in jobs]
+        work.instruct("start", "Produce the checked result", scope={}, expected=0, read_plan=plan)
+        if planned and not admitted:
             work.decide(work.claim()["request"], {"changes": [need, *jobs]})
         value = None
         executed = []
@@ -45,12 +52,13 @@ def run(steps, *, planned):
                 break
             work.observe(call["request"], status="ok", summary="ready", ref=f"receipt{i}")
         claim = work.claim()
-        records = None if value is None else [
+        records = None if value is None or admitted else [
             dict(id="checked", kind="finding", text="Checked", status="supported",
                  version=0, refs=executed, targets=["need"])]
         work.decide(claim["request"], {}, records=records,
                     build_answer=lambda nodes: NativeWork._delivery(
-                        nodes, "Result available" if records else "Computation incomplete", False))
+                        nodes, "Result available" if value is not None else "Computation incomplete", False))
         state = journal.load(replay=True)
         return dict(claims=state["model_count"], dispatched=state["read_count"],
-                    executed=executed, value=value, outcome=state["result"]["outcome"])
+                    executed=executed, value=value, outcome=state["result"]["outcome"],
+                    limits=state["result"]["limits"])

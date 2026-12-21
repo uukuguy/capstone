@@ -46,6 +46,86 @@ def observe(w, call, status="ok", summary="found"):
     return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
 
 
+def test_host_plan_dispatches_before_judgment_and_preserves_required_timeout(tmp_path):
+    w = open_work(tmp_path)
+    plan = [read("source", required=False), read("verify", depends=["source"], required=True),
+            read("independent", required=True)]
+    def submit():
+        return w.instruct("first", "Check result", scope={}, expected=0, read_plan=plan)
+    assert submit() == submit() == 1
+    assert w.next(2)["action"] == "execute"
+    with pytest.raises(InvalidPlan):
+        w.claim()
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    assert set(calls) == {"source", "independent"}
+    observe(w, calls["source"], "error")
+    observe(w, calls["independent"])
+    w = open_work(tmp_path)
+    assert w.snapshot()["model_count"] == 0
+    assert w.journal.load() == w.journal.load(replay=True)
+    with pytest.raises(InvalidPlan):
+        w.deliver({"text": "Done"})
+    claim = w.claim()
+    assert claim["view"]["decision_need"]["required_reads"] == ["verify"]
+    for edit in [read("verify", version=1), dict(id="verify", version=1, op="abandon", reason="skip")]:
+        with pytest.raises(InvalidPlan):
+            w.decide(claim["request"], {"changes": [edit]})
+    with pytest.raises(InvalidPlan):
+        w.decide(claim["request"], {"answer": {"text": "Done"}})
+    w.decide(claim["request"], {"answer": dict(text="Partial", outcome="limited", limits=["verify"])})
+    assert w.next()["result"]["limits"] == ["verify"]
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_host_plan_requires_typed_inputs_and_can_finish_without_a_model(tmp_path, present):
+    source = replace(GRANTS["lookup"], outputs={"name": "str"})
+    check = replace(GRANTS["lookup"], inputs={"q": "str"})
+    w = open_work(tmp_path, replace(ACCESS, grants={"source": source, "check": check}))
+    plan = [read("a", "source", required=False),
+            read("b", "check", required=True, arguments={}, bind={"q": ["a", "name"]})]
+    w.instruct("first", "Check", scope={}, expected=0, read_plan=plan)
+    call, = w.dispatch()
+    w.observe(call["request"], status="ok", summary="name=not-a-binding", ref="ref-a",
+              fields={"name": "chosen"} if present else {})
+    if present:
+        bound, = w.dispatch()
+        assert bound["arguments"] == {"q": "chosen"}
+        observe(w, bound)
+        w.deliver({"text": "Checked"})
+    else:
+        assert not w.dispatch()
+        with pytest.raises(InvalidPlan):
+            w.deliver({"text": "Checked"})
+        w.deliver(dict(text="Field unavailable", outcome="limited", limits=["b"]))
+    assert w.next()["result"]["outcome"] == ("complete" if present else "limited")
+    assert w.snapshot()["model_count"] == 0
+
+
+def test_host_plan_is_atomic_and_requires_explicit_revision(tmp_path):
+    w = open_work(tmp_path)
+    def submit(plan):
+        return w.instruct("first", "Check result", scope={}, expected=0, read_plan=plan)
+    for invalid in [[read("a")], [read("a", required=1)], [read("a", tool="unknown", required=True)],
+                    [read("a", required=True, depends=["b"]), read("b", required=True, depends=["a"])]]:
+        with pytest.raises(InvalidPlan):
+            submit(invalid)
+        assert not w.journal.load()
+    submit([read("a", required=True)])
+    with pytest.raises(InvalidPlan):
+        submit([read("a", required=False)])
+    old, = w.dispatch()
+    w.instruct("update", "New scope", scope={}, expected=1)
+    assert not observe(w, old)
+    assert not w.dispatch()
+    with pytest.raises(InvalidPlan):
+        w.deliver({"text": "Done"})
+    w.instruct("replacement", "Revised contract", scope={}, expected=2, read_plan=[read("b", required=True)])
+    current, = w.dispatch()
+    observe(w, current)
+    w.deliver({"text": "Done"})
+    assert w.next()["result"]["outcome"] == "complete"
+
+
 def test_delivery_precheck_is_not_a_commit_and_explicit_assessments_cannot_be_omitted(tmp_path):
     w = start(tmp_path)
     select(w, read("a"))

@@ -11,7 +11,7 @@ from typing import Any, TypedDict
 from uuid import uuid4
 
 from .work_graph import (
-    CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
+    CITABLE, MAX_EDITS, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
     bound_transfer, classify, closure, continuation, digest, encode, identifier, refs, require, revise, text, view,
     withdraw_observations,
 )
@@ -288,9 +288,36 @@ def handoff_view(nodes) -> HandoffView:
                        other_unresolved=len(unresolved.difference(keep)))
 
 
+def _missing_reads(nodes):
+    """Only an admitted receipt can discharge a required host read."""
+    return sorted(k for k, row in nodes.items() if row.get("host_required")
+                  and (row["status"] != "ok" or "receipt" not in row))
+
+
+def _admit_read_plan(nodes, plan, access, scope, revision, position):
+    """Install a closed graph of application-selected reads, without extending grants."""
+    require(isinstance(plan, list) and len(plan) <= MAX_EDITS, "Expected a bounded read plan")
+    jobs = []
+    for step in plan:
+        require(isinstance(step, dict) and type(step.get("required")) is bool
+                and not step.keys() - {"id", "version", "tool", "arguments", "depends", "after",
+                                       "bind", "purpose", "required"}
+                and "tool" in step and identifier(step.get("id")) not in nodes,
+                "Expected a new read with explicit required status")
+        jobs.append({k: v for k, v in step.items() if k != "required"})
+    # Validate in isolation. Previous revisions cannot supply implicit inputs.
+    admitted = revise({}, jobs, grants=access.grants, scope=scope, revision=revision)
+    require(len(nodes) + len(admitted) <= MAX_NODES, "Work graph full")
+    for step in plan:
+        admitted[step["id"]].update(host_required=step["required"], author="host", recorded_at=position)
+    for row in nodes.values():
+        row.pop("host_required", None)
+    nodes.update(admitted)
+
+
 def delivery_limits(nodes):
     """Conservative coverage for a plain-text delivery without an explicit resolution."""
-    outstanding = set(_outstanding(nodes, _questions(nodes)))
+    outstanding = set(_outstanding(nodes, _questions(nodes))) | set(_missing_reads(nodes))
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
@@ -633,7 +660,7 @@ def _answer(nodes, answer):
     require(outcome in ("complete", "limited", "needs_input"), "Invalid outcome")
     basis = refs(answer.get("refs", []), nodes, MAX_NODES)
     require(all(nodes[k]["status"] in CITABLE and "receipt" in nodes[k] for k in basis), "Unverified citation")
-    outstanding = set(_outstanding(nodes, _questions(nodes)))
+    outstanding = set(_outstanding(nodes, _questions(nodes))) | set(_missing_reads(nodes))
     limits = refs(answer.get("limits", []), nodes, MAX_NODES)
     require(not outstanding or outcome != "complete" and outstanding <= set(limits), "Unreported open work")
     require(not any(r["status"] == "running" for r in nodes.values()), "Pending requests")
@@ -785,7 +812,8 @@ class Work:
                            status="cancelled" if state["status"] == "cancelled" else "active")
         return self._commit(state, updates, "handoff", reset=reset)
 
-    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None):
+    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None,
+                 read_plan=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
@@ -796,7 +824,8 @@ class Work:
                 isinstance(key, str) and len(key) == 64 and not set(key) - set("0123456789abcdef")
                 for key in prior_direct), "Invalid inherited action guard")
         signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else [])
-                           + ([prior_direct] if prior_direct else []))
+                           + ([prior_direct] if prior_direct else [])
+                           + ([{"read_plan": read_plan}] if read_plan is not None else []))
         old = state.get("instructions", {}).get(identity)
         if old:
             require(old["digest"] == signature, "Instruction identity changed")
@@ -811,6 +840,10 @@ class Work:
                     and all(type(predecessor[k]) is int and predecessor[k] > 0 for k in ("revision", "through")),
                     "Invalid work predecessor")
         revision = (predecessor["revision"] if predecessor else expected) + 1
+        if read_plan is not None:
+            _admit_read_plan(nodes, read_plan, access, scope, revision, state.get("seq", 0) + 1)
+        # Without an explicit replacement, carry_forward invalidates affected
+        # inputs but retains their requirements. Never replay work on correction.
         previous = predecessor or state.get("predecessor")
         work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
         updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
@@ -868,7 +901,7 @@ class Work:
                     adopted.add((current["tool"], origin))
         candidates = {}
         for key, row in old["nodes"].items():
-            if (row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
+            if ("host_required" in row or row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
                     or row.get("member_of") or row.get("part_of") or row.get("follow") or row.get("repeat")
                     or row["receipt"].get("outline", {}).get("continuation_pointer")
                     or state["nodes"][key]["status"] != "invalidated" or row["revision"] != prior["revision"]
@@ -933,6 +966,8 @@ class Work:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
+        if missing := _missing_reads(nodes):
+            packet["decision_need"]["required_reads"] = missing
         if state.get("repair"):
             packet["decision_need"]["recovery"] = {
                 key: state["repair"][key] for key in ("stage", "since", "repeated")}
@@ -1160,6 +1195,7 @@ class Work:
             require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
                     "Review rechecked observations before editing or citing them")
             prior = state["nodes"].get(edit["id"])
+            require(not prior or "host_required" not in prior, "Only the host can revise an admitted read")
             require(not prior or edit["id"] in claim["inputs"] or (
                     prior["status"] == "planned" and claim.get("continuing", {}).get(edit["id"]) == digest(prior)),
                     "Cannot edit a concurrent read")
