@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {ChevronLeft,ChevronRight,Pencil,Pin,Search,Trash2} from 'lucide-react'
 import './wave4Workbench.css'
 import './GatewayKnowledgeSection.css'
+import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
 import SessionRow from './SessionRow'
 import SessionCleanup from './SessionCleanup'
 import {navigateSession,sessionName,orderSessions,useSessionPins,type SessionNavItem} from './sessionNavigationState'
@@ -10,6 +11,13 @@ import type {SessionManagementActions} from './sessionManagement'
 import {currentWorkspaceName,isWorkspaceActive} from './workspaceName'
 import {rememberResolvedSessionHistory,useResolvedSessionHistory} from './sessionCatalog'
 export {navigateSession,sessionName,type SessionNavItem} from './sessionNavigationState'
+
+function matchesGateway(item:SessionNavItem,filter?:GatewayConnectionEntry){
+  if(!filter)return true
+  const binding=item.gatewaySummary
+  if(binding?.connectionId)return binding.connectionId===filter.id
+  return Boolean(binding?.instanceId&&binding.instanceId===filter.identity?.instance_id)
+}
 
 export function SessionAdjacentControls({items,currentId,storageKey}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string}) {
   const {pins}=useSessionPins(storageKey),ordered=orderSessions(items,pins)
@@ -36,7 +44,7 @@ function classifySessionBucket(item: SessionNavItem, nowMs: number): TimeBucket 
 
 /** Workspace preferences and mutations use the host management ports. */
 export default memo(SessionNavigation)
-function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds,knowledgeSlot,filterConnectionId=null,showGatewayBadges=false,onSessionOpened}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>;knowledgeSlot?:ReactNode;filterConnectionId?:string|null;showGatewayBadges?:boolean;onSessionOpened?:()=>void}) {
+function SessionNavigation({items,currentId,storageKey='workspace',actions,persistent=false,onOpenQuickPalette,activeThreadIds,knowledgeSlot,gatewayFilter,gatewayEntries,hasMore=false,onSessionOpened}: {items:readonly SessionNavItem[];currentId?:string;storageKey?:string;actions?:SessionManagementActions;persistent?:boolean;onOpenQuickPalette?:()=>void;activeThreadIds?:ReadonlySet<string>;knowledgeSlot?:ReactNode;gatewayFilter?:GatewayConnectionEntry;gatewayEntries?:readonly GatewayConnectionEntry[];hasMore?:boolean;onSessionOpened?:()=>void}) {
   const list=useRef<HTMLDivElement>(null),menuElement=useRef<HTMLDivElement>(null)
   const [searchQuery,setSearchQuery]=useState(''),[navFilter,setNavFilter]=useState<'all'|'active'>('all')
   const [topicsCollapsed,setTopicsCollapsed]=useState(false),[ephemeralCollapsed,setEphemeralCollapsed]=useState(false)
@@ -58,19 +66,20 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
   },[deleting,deleteAnchor,error])
   const resolved=useResolvedSessionHistory(storageKey),olderPins=resolved.threads
   const historyLoader=useRef(actions?.history);historyLoader.current=actions?.history
+  const includeHistory=Boolean(gatewayEntries?.length&&hasMore)
   const missingPins=JSON.stringify(pins.filter(id=>!items.some(item=>item.threadId===id)))
   useEffect(()=>{
     const wanted:string[]=JSON.parse(missingPins),load=historyLoader.current
-    if(!wanted.length||!load)return
+    if((!wanted.length&&!includeHistory)||!load)return
     const controller=new AbortController()
     void load(false,controller.signal).then(records=>{
       // Retained views can have different recent pages. Share every pin, not
       // only the subset missing from this view, or another view loses rows.
-      if(!controller.signal.aborted&&mayUpdate())rememberResolvedSessionHistory(storageKey,records.filter(item=>pins.includes(item.threadId)),resolved.revision)
-    }).catch(()=>{if(!controller.signal.aborted&&mayUpdate())setError('长期专题暂时无法读取，请刷新重试。')})
+      if(!controller.signal.aborted&&mayUpdate())rememberResolvedSessionHistory(storageKey,includeHistory?records:records.filter(item=>pins.includes(item.threadId)),resolved.revision)
+    }).catch(()=>{if(!controller.signal.aborted&&mayUpdate())setError('会话历史暂时无法读取，请刷新重试。')})
     return()=>controller.abort()
-  },[missingPins,storageKey,Boolean(actions?.history),resolved.revision])
-  const recent=[...olderPins.filter(item=>pins.includes(item.threadId)&&!items.some(existing=>existing.threadId===item.threadId)),...items]
+  },[missingPins,includeHistory,storageKey,Boolean(actions?.history),resolved.revision])
+  const recent=[...olderPins.filter(item=>(includeHistory||pins.includes(item.threadId))&&!items.some(existing=>existing.threadId===item.threadId)),...items]
   const normalizedQuery=searchQuery.trim().toLowerCase()
   const displayed=orderSessions(recent,pins)
     .filter(item=>!removed.includes(item.threadId))
@@ -80,11 +89,11 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
       return `${sessionName(item)} ${item.threadId} ${item.modelId??''}`.toLowerCase().includes(normalizedQuery)
     })
     .filter(item=>{
-      if(filterConnectionId && item.gatewaySummary?.connectionId !== filterConnectionId)return false
+      if(!matchesGateway(item,gatewayFilter))return false
       if(navFilter==='active')return Boolean(activeThreadIds?.has(item.threadId))
       return true
     })
-  const scrollKey=`capstone.session-navigation.scroll:${storageKey}:active`
+  const scrollKey=`capstone.session-navigation.scroll:${storageKey}:active${gatewayFilter?`:${gatewayFilter.id}`:""}`
   useLayoutEffect(()=>{
     const container=list.current;if(!container)return
     let pending:number|undefined,position=0,userScrolling=false
@@ -134,7 +143,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
     onSessionOpened?.()
     navigateSession(item.threadId)
   }
-  const rows=(values:SessionNavItem[],{topic=false}:{topic?:boolean}={})=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} isTopic={topic} gatewayBadge={showGatewayBadges?item.gatewaySummary?.instanceName:undefined} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
+  const rows=(values:SessionNavItem[],{topic=false}:{topic?:boolean}={})=>values.map(item=><SessionRow key={item.threadId} item={item} current={item.threadId===currentId} running={Boolean(activeThreadIds?.has(item.threadId))} isTopic={topic} gatewayBadge={gatewayEntries?.find(entry=>entry.id===item.gatewaySummary?.connectionId)?.label||item.gatewaySummary?.instanceName||item.gatewaySummary?.connectionId||item.gatewaySummary?.instanceId} editing={editing===item.threadId} onEdit={()=>setEditing(previous=>previous===item.threadId?undefined:item.threadId)}
     onDelete={actions?(x,y)=>{setDeleteAnchor({left:x,top:y});setDeleting(item);setError('')}:undefined}
     onActivate={()=>openSession(item)}
     onToggleTopic={pinsReady?()=>toggle(item.threadId):undefined}
@@ -192,7 +201,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
               <span className="rail-zone-chevron" aria-hidden="true">{ephemeralCollapsed?'▸':'▾'}</span>
             </button>
           </h2>
-          {actions && <SessionCleanup compact items={displayed} currentId={currentId} storageKey={storageKey} scopeLabel="临时会话" remove={actions.cleanup??actions.remove} loadItems={actions.history?signal=>actions.history!(false,signal):undefined} onRemoved={ids=>setRemoved(previous=>[...new Set([...previous,...ids])])}/>}
+          {actions && <SessionCleanup key={gatewayFilter?.id} compact items={displayed} currentId={currentId} storageKey={storageKey} scopeLabel="临时会话" remove={actions.cleanup??actions.remove} loadItems={actions.history?async signal=>(await actions.history!(false,signal)).filter(item=>matchesGateway(item,gatewayFilter)):undefined} onRemoved={ids=>setRemoved(previous=>[...new Set([...previous,...ids])])}/>}
         </div>
         {!ephemeralCollapsed && (ephemeralItems.length ? bucketDefs.map(({key,label})=>{
           const bucketRows=groupedEphemeral[key]

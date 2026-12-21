@@ -18,7 +18,7 @@ export default function SessionRow({item,current,running=false,isTopic=false,gat
   return <div className="session-navigation-row" data-selected={current||undefined} onContextMenu={event=>{event.preventDefault();onMenu(event.clientX,event.clientY)}}
     onKeyDown={event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();const r=event.currentTarget.getBoundingClientRect();onMenu(r.left+16,r.top+24)}}}>
     {editing?<form onSubmit={event=>{event.preventDefault();void save()}}><input autoFocus aria-label="会话名称" maxLength={applicationCapacity('ui_session_title_chars')} disabled={busy} value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(!busy){setDraft(sessionName(item));onEdit();setError('');link.current?.focus()}}}}/><button type="submit" disabled={busy} aria-label="保存会话名称">保存</button>{error&&<span role="alert">{error}</span>}</form>:
-      <a ref={link} aria-current={current?'page':undefined} aria-label={`${sessionName(item)}${item.modelId?` · ${item.modelId}`:''}`} title={`${sessionName(item)}${item.modelId?` · ${item.modelId}`:''} · ${item.threadId}${gatewayBadge?`\n数据网关：${gatewayBadge}`:''}\n最后更新：${updated}`} href={workspaceThreadUrl(item.threadId)}
+      <a ref={link} aria-description={gatewayBadge?`数据网关：${gatewayBadge}`:undefined} aria-current={current?'page':undefined} aria-label={`${sessionName(item)}${item.modelId?` · ${item.modelId}`:''}`} title={`${sessionName(item)}${item.modelId?` · ${item.modelId}`:''} · ${item.threadId}${gatewayBadge?`\n数据网关：${gatewayBadge}`:''}\n最后更新：${updated}`} href={workspaceThreadUrl(item.threadId)}
         onDoubleClick={event=>{if(!onRename)return;event.preventDefault();clearTimeout(timer.current);setDraft(sessionName(item));onEdit()}}
         onClick={event=>{
           if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
@@ -27,7 +27,7 @@ export default function SessionRow({item,current,running=false,isTopic=false,gat
           const activate=()=>onActivate?onActivate():navigateSession(item.threadId)
           if(event.detail>0&&onRename)timer.current=setTimeout(activate,220)
           else activate()
-        }}><span>{running&&<span className="session-status-dot" aria-hidden="true"/>}{isTopic&&<Star size={11} className="session-topic-star" fill="currentColor" aria-hidden="true"/>}{sessionName(item)}{item.modelId&&<small> · {item.modelId}</small>}{gatewayBadge&&<span className="session-gw-badge">{gatewayBadge}</span>}</span></a>}
+        }}><span>{running&&<span className="session-status-dot" aria-hidden="true"/>}{isTopic&&<Star size={11} className="session-topic-star" fill="currentColor" aria-hidden="true"/>}{sessionName(item)}{item.modelId&&<small> · {item.modelId}</small>}</span>{gatewayBadge&&<span className="session-gw-badge" title={gatewayBadge}>{gatewayBadge}</span>}</a>}
     {!editing&&<span className="session-row-actions">
       {onToggleTopic&&<button type="button" className={`session-row-promote${isTopic?' is-topic':''}`} aria-label={isTopic?`降回临时会话：${sessionName(item)}`:`升级为长期专题：${sessionName(item)}`} title={isTopic?'降回临时会话':'升级为长期专题'} onClick={onToggleTopic}><Star size={13} fill={isTopic?'currentColor':'none'}/></button>}
       <button type="button" className="session-row-menu" aria-label={`会话操作：${sessionName(item)}`} title="会话操作" onClick={event=>{const r=event.currentTarget.getBoundingClientRect();onMenu(r.left,r.bottom)}}><MoreHorizontal size={14}/></button>

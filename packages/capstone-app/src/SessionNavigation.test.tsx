@@ -2,6 +2,8 @@ import {Activity,useEffect,useState} from 'react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
 import SessionNavigation,{SessionAdjacentControls} from './SessionNavigation'
+import GatewayKnowledgeSection,{useSessionGatewayScope} from './GatewayKnowledgeSection'
+import type {HttpThreadTransport} from './threadHttpTransport'
 import {removeCatalogSession} from './sessionCatalog'
 const items=['a','b','c'].map(threadId=>({threadId,modelId:null,implementationFamily:null,createdAt:'2026-10-24',archived:false,lastEventSeq:0,sessionTitle:{text:`会话${threadId}`,source:'user' as const,source_ref:null,revision:1}}))
 it('anchors deletion confirmation beside its menu instead of the screen center',()=>{
@@ -270,4 +272,39 @@ it('double-clicks to rename without navigation and supports confirmed deletion',
   expect(actions.remove).not.toHaveBeenCalled()
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'删除'}))
   await waitFor(()=>expect(actions.remove).toHaveBeenCalledWith('c'))
+})
+
+it('follows the confirmed gateway across history pages without moving the open thread',async()=>{
+  const entries=['a','b'].map(id=>({id,label:'网关'+id,url:'',status:'connected',identity:{instance_id:'instance-'+id}}))
+  const select=vi.fn(async(selected_id:string)=>({entries,selected_id}))
+  const transport={gatewayConnections:async()=>({entries,selected_id:'a'}),selectGatewayConnection:select,
+    gatewayKnowledgeSummary:async()=>({counts:null})} as unknown as HttpThreadTransport
+  const a={...items[0],gatewaySummary:{connectionId:'a',instanceId:'instance-b',instanceName:'原网关',locked:true}}
+  const b={...items[1],gatewaySummary:{instanceId:'instance-b',locked:true}}
+  const history=vi.fn(async()=>[a,b,items[2]])
+  const actions={rename:vi.fn(),archive:vi.fn(),remove:vi.fn(),archived:vi.fn(),history}
+  function Rail(){
+    const scope=useSessionGatewayScope(transport)
+    return <SessionNavigation storageKey="gateway-history" items={[a,items[2]]} currentId="a" hasMore actions={actions}
+      gatewayFilter={scope.filter} gatewayEntries={scope.entries} knowledgeSlot={<GatewayKnowledgeSection transport={transport} scope={scope}
+        threadLocked threadLabel="原网关" onOpenDossier={vi.fn()}/>}/>
+  }
+  render(<Rail/>)
+  await screen.findByText('仅看当前网关')
+  expect(screen.queryByRole('link',{name:'会话c'})).toBeNull()
+  expect(screen.getByRole('link',{name:'会话a'}).textContent).toContain('网关a')
+  fireEvent.click(screen.getByText('查看全部'))
+  expect(screen.getByRole('link',{name:'会话c'})).toBeTruthy()
+  fireEvent.click(screen.getByText('切换'))
+  fireEvent.click(screen.getByText('网关b'))
+  await waitFor(()=>expect(screen.queryByRole('link',{name:'会话a'})).toBeNull())
+  expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
+  expect(screen.queryByRole('link',{name:'会话c'})).toBeNull()
+  expect(screen.getByText(/当前会话网关 · 原网关/)).toBeTruthy()
+  expect(select).toHaveBeenCalledWith('b')
+  select.mockRejectedValueOnce(new Error('切换失败'))
+  fireEvent.click(screen.getByText('切换'))
+  fireEvent.click(screen.getByText('网关a'))
+  await screen.findByText('切换失败')
+  expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
 })

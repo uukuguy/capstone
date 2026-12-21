@@ -1,44 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Filter, Lock, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronDown, Lock, RefreshCw } from 'lucide-react'
 import { useGatewayConnections } from './gatewayConnectionsStore'
 import type { GatewayConnectionEntry } from './gatewayConnectionTypes'
 import type { GatewayKnowledgeCounts, HttpThreadTransport } from './threadHttpTransport'
 import './GatewayKnowledgeSection.css'
 
+const noTransport = {}
+export function useSessionGatewayScope(transport?: HttpThreadTransport) {
+  const instances = useGatewayConnections(transport ?? noTransport)
+  const entries = instances.data?.entries ?? []
+  const target = instances.data?.selected_id ?? instances.data?.default_id
+  const activeEntry = entries.find(entry => entry.id === target) ?? entries[0]
+  const [allFor, setAllFor] = useState<string>()
+  useEffect(() => { setAllFor(undefined) }, [activeEntry?.id, transport])
+  const filter = allFor === activeEntry?.id ? undefined : activeEntry
+  return { instances, entries, activeEntry, filter, setAllFor }
+}
+
 export default function GatewayKnowledgeSection({
-  transport,
-  dossierOpen = false,
-  threadLocked = false,
-  filterConnectionId = null,
-  onOpenDossier,
-  onFilterConnection,
-  onMultiGatewayChange,
+  transport, scope, dossierOpen = false, threadLocked, threadLabel, onOpenDossier,
 }: {
   transport: HttpThreadTransport
+  scope: ReturnType<typeof useSessionGatewayScope>
   dossierOpen?: boolean
   threadLocked?: boolean
-  filterConnectionId?: string | null
+  threadLabel?: string
   onOpenDossier: (entry: GatewayConnectionEntry) => void
-  onFilterConnection?: (connectionId: string | null) => void
-  onMultiGatewayChange?: (multi: boolean, entries: readonly GatewayConnectionEntry[]) => void
 }) {
-  const instances = useGatewayConnections(transport)
-  const entries = instances.data?.entries ?? []
+  const { instances, entries, activeEntry, filter, setAllFor } = scope
   const multiGateway = entries.length > 1
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [counts, setCounts] = useState<GatewayKnowledgeCounts | null>(null)
   const [selecting, setSelecting] = useState<string | null>(null)
   const popRef = useRef<HTMLDivElement>(null)
-
-  const activeEntry = useMemo(() => {
-    if (!entries.length) return undefined
-    const targetId = instances.data?.selected_id ?? instances.data?.default_id
-    return entries.find(item => item.id === targetId) ?? entries[0]
-  }, [entries, instances.data?.selected_id, instances.data?.default_id])
-
-  useEffect(() => {
-    onMultiGatewayChange?.(multiGateway, entries)
-  }, [multiGateway, entries, onMultiGatewayChange])
 
   useEffect(() => {
     if (!popoverOpen) return
@@ -81,14 +75,16 @@ export default function GatewayKnowledgeSection({
   if (!activeEntry) return null
 
   const label = activeEntry.label || activeEntry.identity?.instance_name || activeEntry.url
-  const filteredEntry = filterConnectionId ? entries.find(e => e.id === filterConnectionId) : undefined
 
   const pickDefault = async (entry: GatewayConnectionEntry) => {
     if (selecting) return
     setSelecting(entry.id)
     try {
       await instances.select(entry.id)
+      setAllFor(undefined)
       setPopoverOpen(false)
+    } catch {
+      // The store reports the error and keeps the last confirmed selection.
     } finally {
       setSelecting(null)
     }
@@ -109,11 +105,7 @@ export default function GatewayKnowledgeSection({
               <span className="gks-strip-kicker">数据认知</span>
               <span className="gks-strip-sep" aria-hidden="true">·</span>
               <span className="gks-card-name">{label}</span>
-              {threadLocked && (
-                <span className="gks-card-lock" title="当前会话已锁定该网关">
-                  <Lock size={10} aria-hidden="true" />
-                </span>
-              )}
+
             </span>
             <span className="gks-card-stats">
               {counts
@@ -127,7 +119,7 @@ export default function GatewayKnowledgeSection({
               type="button"
               className="gks-switch-btn"
               aria-expanded={popoverOpen}
-              title="开发者多网关切换与筛选"
+              title="切换数据网关并筛选会话"
               onClick={event => { event.stopPropagation(); setPopoverOpen(v => !v) }}
             >
               <span>切换</span>
@@ -155,7 +147,6 @@ export default function GatewayKnowledgeSection({
               {entries.map(item => {
                 const itemLabel = item.label || item.identity?.instance_name || item.url
                 const isCurrent = item.id === activeEntry.id
-                const isFiltered = filterConnectionId === item.id
                 return (
                   <div key={item.id} className={`gks-pop-item${isCurrent ? ' is-selected' : ''}`}>
                     <button
@@ -168,20 +159,7 @@ export default function GatewayKnowledgeSection({
                       <span className="gks-pop-name">{itemLabel}</span>
                     </button>
                     <div className="gks-pop-ops">
-                      {onFilterConnection && (
-                        <button
-                          type="button"
-                          className={`gks-pop-mini${isFiltered ? ' is-active' : ''}`}
-                          title={isFiltered ? '清除网关筛选' : `仅看「${itemLabel}」的会话`}
-                          onClick={() => {
-                            onFilterConnection(isFiltered ? null : item.id)
-                            setPopoverOpen(false)
-                          }}
-                        >
-                          <Filter size={10} aria-hidden="true" />
-                          <span>{isFiltered ? '已筛' : '筛选'}</span>
-                        </button>
-                      )}
+
                       <button
                         type="button"
                         className="gks-pop-mini"
@@ -200,12 +178,16 @@ export default function GatewayKnowledgeSection({
           </div>
         )}
 
-        {multiGateway && filteredEntry && onFilterConnection && (
-          <div className="gks-filter-banner">
-            <span>仅看：{filteredEntry.label || filteredEntry.identity?.instance_name}</span>
-            <button type="button" onClick={() => onFilterConnection(null)}>清除</button>
-          </div>
-        )}
+        {instances.error && <span role="status">{instances.error}</span>}
+        <div className="gks-filter-banner">
+          <span>{filter ? '仅看当前网关' : '全部网关会话'}</span>
+          <button type="button" onClick={() => setAllFor(filter ? activeEntry.id : undefined)}>
+            {filter ? '查看全部' : '仅看当前网关'}
+          </button>
+        </div>
+        {threadLabel && <div className="gks-thread-binding" title={threadLabel}>
+          {threadLocked && <Lock size={11} aria-label="已锁定" />} 当前会话网关 · {threadLabel}
+        </div>}
       </div>
     </section>
   )

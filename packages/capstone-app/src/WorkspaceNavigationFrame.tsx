@@ -7,7 +7,7 @@ import {CompanionLaneSwitcher,FamilySystemLinks,RailBrandHead,WorkspaceBuildStat
 import NetworkAccessLamp from './NetworkAccessLamp'
 import SessionNavigation,{navigateSession,sessionName} from './SessionNavigation'
 import SessionNewPopover from './SessionNewPopover'
-import GatewayKnowledgeSection from './GatewayKnowledgeSection'
+import GatewayKnowledgeSection,{useSessionGatewayScope} from './GatewayKnowledgeSection'
 import GatewayInstanceDossier from './GatewayInstanceDossier'
 import type {GatewayConnectionEntry} from './gatewayConnectionTypes'
 import {HttpThreadTransport,ThreadTransportError,type WorkspaceRecord} from './threadHttpTransport'
@@ -81,9 +81,11 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
   const [sessions,setSessions]=useSessionCatalog(namespace)
   const [revision,setRevision]=useState(0),[error,setError]=useState(false),[paletteOpen,setPaletteOpen]=useState(false),[switchingAccount,setSwitchingAccount]=useState(false)
   const [dossierEntry,setDossierEntry]=useState<GatewayConnectionEntry|null>(null)
-  const [filterConnectionId,setFilterConnectionId]=useState<string|null>(null)
-  const [multiGateway,setMultiGateway]=useState(false)
-  const handleMultiGatewayChange=useCallback((multi:boolean)=>{setMultiGateway(multi);if(!multi)setFilterConnectionId(null)},[])
+  const scope=useSessionGatewayScope(transport)
+  const binding=sessions?.threads.find(item=>item.threadId===currentId)?.gatewaySummary
+  const threadGateway=gateway?.threadId===currentId&&currentId!=='new'?gateway.value:undefined
+  const threadLabel=scope.entries.find(entry=>entry.id===binding?.connectionId)?.label||binding?.instanceName||
+    binding?.connectionId||binding?.instanceId||(gateway?.locked?(threadGateway?.instance_name||threadGateway?.connection_name||threadGateway?.instance_id):undefined)
   const sessionTitleMap=useMemo(()=>{
     const map=new Map<string,string>()
     for(const item of sessions?.threads??[])map.set(item.threadId,sessionName(item))
@@ -280,7 +282,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
     triggerRef:copilotTriggerRef,
   }):undefined,[canReview,reviewOpen,toggleCopilot,summon])
   const accessMode=accessReady?auth.mode:undefined
-  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
+  const context=useMemo(()=>({enterprise,open,setOpen:changeOpen,panelId,toggleRef,gateway:gateway?.threadId===currentId?gateway.value:undefined,threadGatewayLabel:threadLabel,catalog:sessions,refreshCatalog,toggle:()=>changeOpen(!open),compact,toggleCompact,myRole:activeWorkspace?.my_role,roleReady,authUser:auth.user,accessMode,copilot:copilotControl}),[enterprise,open,panelId,gateway,threadLabel,currentId,sessions,refreshCatalog,compact,toggleCompact,activeWorkspace?.my_role,roleReady,auth.user,accessMode,copilotControl])
   if(accessReady&&auth.mode==='account'&&!auth.authenticated){
     return <AuthGate apiOrigin={origin} bootstrapRequired={auth.bootstrapRequired} authProviders={auth.authProviders} onAuthenticated={handleAuthenticated}/>
   }
@@ -304,17 +306,17 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
             storageKey={namespace}
             actions={actions}
             onOpenQuickPalette={()=>setPaletteOpen(true)}
-            filterConnectionId={multiGateway?filterConnectionId:null}
-            showGatewayBadges={multiGateway}
+            gatewayFilter={scope.filter}
+            gatewayEntries={scope.entries}
+            hasMore={sessions?.hasMore}
             onSessionOpened={()=>setDossierEntry(null)}
             knowledgeSlot={transport?<GatewayKnowledgeSection
               transport={transport}
               dossierOpen={Boolean(dossierEntry)}
-              threadLocked={Boolean(gateway?.threadId===currentId&&gateway.locked)}
-              filterConnectionId={filterConnectionId}
+              scope={scope}
+              threadLabel={threadLabel}
+              threadLocked={binding?.locked||Boolean(gateway?.threadId===currentId&&gateway.locked)}
               onOpenDossier={entry=>setDossierEntry(entry)}
-              onFilterConnection={setFilterConnectionId}
-              onMultiGatewayChange={handleMultiGatewayChange}
             />:undefined}
           />
         </nav>

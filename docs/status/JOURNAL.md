@@ -2864,3 +2864,4 @@ check passed. No CI, integration or remote deployment performed.
 
 - 17:08 Confirmed a missing view schema exposed JSON. Six attempts had no gateway calls. Audited three lanes at f03f6990b.
 - 18:12 Reproduced visible bold markers in structured answers. Eight focused App tests and type checking passed after repair.
+- 2026-12-21: The App on fix/gateway-session-scope-1221 follows the confirmed workspace gateway for session lists and cleanup. The open session keeps its binding. Type checking and 61 focused tests passed. Carry this patch with the gateway rail from the local Vite baseline 8553dee82 when it returns to dev.
