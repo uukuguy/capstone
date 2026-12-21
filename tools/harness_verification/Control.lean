@@ -46,6 +46,54 @@ theorem modelBudget (claimed : Bool) (w : Window) (h : route claimed w = .model)
   all_goals simp_all
   all_goals omega
 
+/- Compile the unbounded scheduler to a finite table. The independent specification
+   above still works on the original counters. An in-flight model can never be
+   woken again. Its pre-authorized independent reads have their own route. -/
+inductive Mode where
+  | ordinary | occupied | parallel
+  deriving DecidableEq, Repr
+
+inductive Budget where
+  | empty | last | more
+  deriving DecidableEq, Repr
+
+def budget (w : Window) : Budget :=
+  if w.models ≥ w.maxModels then .empty
+  else if w.models + 1 ≥ w.maxModels then .last else .more
+
+def schedule (m : Mode) (canRun held pending : Bool) (left : Budget) (issue : Bool) : Route :=
+  match m with
+  | .occupied => .wait
+  | .parallel => if canRun then .execute else .wait
+  | .ordinary =>
+    if canRun then .execute
+    else if held then (if pending then .wait else .limited)
+    else if pending = true ∧ (issue = false ∨ left ≠ .more) then .wait
+    else if left = .empty then .limited
+    else .model
+
+theorem scheduleRefines (claimed : Bool) (w : Window) :
+    schedule (if claimed then .occupied else .ordinary) (executable w) w.held
+      (decide (w.pending > 0)) (budget w) w.issue = route claimed w := by
+  have last : budget w ≠ .more ↔ w.models + 1 ≥ w.maxModels := by
+    unfold budget
+    split
+    · simp; omega
+    · split <;> simp_all
+  have empty : budget w = .empty ↔ w.models ≥ w.maxModels := by
+    unfold budget
+    split <;> simp_all
+    split <;> simp_all
+  cases claimed <;> simp [schedule, route, last, empty]
+
+theorem parallelReads (w : Window) :
+    schedule .parallel (executable w) w.held (decide (w.pending > 0)) (budget w) w.issue =
+      (if w.ready = true ∧ w.pending < w.capacity ∧ w.reads < w.maxReads then .execute else .wait) := by
+  simp [schedule, executable, and_assoc]
+
+theorem oneOwner (r h p i : Bool) (b : Budget) :
+    schedule .occupied r h p b i = .wait := by rfl
+
 structure Receipt where
   key : Nat
   revision : Nat
@@ -189,6 +237,9 @@ end Control
 #print axioms Control.deliveredBasis
 #print axioms Control.terminalStable
 #print axioms Control.noOpenWork
+#print axioms Control.scheduleRefines
+#print axioms Control.parallelReads
+#print axioms Control.oneOwner
 
 open Control
 
@@ -200,7 +251,9 @@ private def evaluate : List Nat → Option String
   | [0, claimed, ready, pending, capacity, reads, maxReads, models, maxModels, held, issue] =>
     let w : Window := ⟨flag ready, pending, capacity, reads, maxReads, models, maxModels,
                        flag held, flag issue⟩
-    some (match route (flag claimed) w with
+    let actual := if claimed == 2 then (if executable w then Route.execute else .wait)
+                  else if claimed == 3 then Route.wait else route (flag claimed) w
+    some (match actual with
       | .execute => "execute"
       | .model => "model"
       | .wait => "wait"
@@ -218,6 +271,14 @@ private def evaluate : List Nat → Option String
   | _ => none
 
 def main : IO Unit := do
+  for mode in [Mode.ordinary, .occupied, .parallel] do
+    for canRun in [false, true] do
+      for held in [false, true] do
+        for pending in [false, true] do
+          for left in [Budget.empty, .last, .more] do
+            for issue in [false, true] do
+              let result := schedule mode canRun held pending left issue
+              IO.println s!"{repr mode} {canRun} {held} {pending} {repr left} {issue} {repr result}"
   let input ← IO.getStdin
   repeat
     let line ← input.getLine

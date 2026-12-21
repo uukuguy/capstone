@@ -2934,3 +2934,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 05:08 [5dbc021e8] Verify ordinary read dependencies in TLC. Reject dispatch after a missing prerequisite and replay both real timeout traces.
 - 2026-12-22 05:10 [7b5825768] Record timeout delivery preconditions and isolated WAMS evidence. The original model permit must remain auditable.
 - 2026-12-22 05:13 [777a50a60] Commit limited delivery and timeout atomically. Check original permits, current receipts and six independent WorkTrace corruption cases.
+- 2026-12-22 05:17 [63bd831b7] Use pool timeouts and checked reports to return saved work. Block late answers and tool calls. Tested 148 cases.

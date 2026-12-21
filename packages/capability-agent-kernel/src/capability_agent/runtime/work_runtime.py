@@ -16,6 +16,7 @@ from .work_graph import (
     withdraw_observations,
 )
 from .work_journal import ACTIONS, WorkJournal
+from .scheduling_policy import ROUTES
 from . import work_acceptance, work_contract
 
 
@@ -643,28 +644,29 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "new"}
     if state["status"] != "active":
         return {"action": state["status"], "result": state.get("result")}
-    if state["claim"] and during is None:
-        return {"action": "wait", "requests": [state["claim"]["request"]]}
-    pending = _waiting(state)
-    ready = _ready(state)
+    mode = "parallel" if during is not None else "occupied" if state["claim"] else "ordinary"
+    # An occupied slot is independent of every graph and budget input.
+    pending = [] if mode == "occupied" else _waiting(state)
+    ready = [] if mode == "occupied" else _ready(state)
     if during is not None:
         ready = [key for key in ready if key in state["claim"].get("continuing", {})]
-    if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
+    can_run = bool(ready) and len(pending) < capacity and state["read_count"] < state["max_reads"]
+    held = (state.get("repair") or {}).get("stage") == "held"
+    budget = max(0, min(2, state["max_models"] - state["model_count"]))
+    action, with_issue = ROUTES[mode, can_run, held, bool(pending), budget]
+    if action != with_issue:
+        # Only construct the review when it can change the decision.
+        window = window or _review(state)
+        if window.ready:
+            action = with_issue
+    if action == "execute":
         return {"action": "execute", "ready": ready}
-    if during is not None:
-        return {"action": "wait", "requests": [during]}
-    if (state.get("repair") or {}).get("stage") == "held":
-        # A rejected proposal is not new information. A receipt can still
-        # open another decision, and ready actions above always run first.
-        if pending:
-            return {"action": "wait", "requests": pending}
-        return {"action": "limited", "reason": "no_progress"}
+    if action == "wait":
+        return {"action": "wait", "requests": [state["claim"]["request"]] if state["claim"] else pending}
+    if action == "limited":
+        return {"action": "limited", "reason": "no_progress" if held else "model_budget"}
+    require(action == "model" and mode == "ordinary", "Invalid scheduling decision")
     window = window or _review(state)
-    # A final decision cannot deliver while any request is outstanding.
-    if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
-        return {"action": "wait", "requests": pending}
-    if state["model_count"] >= state["max_models"]:
-        return {"action": "limited", "reason": "model_budget"}
     # A reused partial window can still report the same gap. A new
     # failure or an earlier issue now ready for review takes priority.
     if not state["wake"] and not pending and not ready and set(window.ready).issubset(state["recent"]):
