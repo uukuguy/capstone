@@ -51,3 +51,51 @@ VERDICTS = {
     ('needs_input', True, True, True, False): 'needs_input',
     ('needs_input', True, True, True, True): 'needs_input',
 }
+
+# Existing plan, current inputs, settled predecessor, unique operation, explicit parameter.
+AMEND = {
+    (False, False, False, False, False): False,
+    (False, False, False, False, True): False,
+    (False, False, False, True, False): False,
+    (False, False, False, True, True): False,
+    (False, False, True, False, False): False,
+    (False, False, True, False, True): False,
+    (False, False, True, True, False): False,
+    (False, False, True, True, True): False,
+    (False, True, False, False, False): False,
+    (False, True, False, False, True): False,
+    (False, True, False, True, False): False,
+    (False, True, False, True, True): False,
+    (False, True, True, False, False): False,
+    (False, True, True, False, True): False,
+    (False, True, True, True, False): False,
+    (False, True, True, True, True): True,
+    (True, False, False, False, False): False,
+    (True, False, False, False, True): False,
+    (True, False, False, True, False): False,
+    (True, False, False, True, True): False,
+    (True, False, True, False, False): False,
+    (True, False, True, False, True): False,
+    (True, False, True, True, False): False,
+    (True, False, True, True, True): False,
+    (True, True, False, False, False): False,
+    (True, True, False, False, True): False,
+    (True, True, False, True, False): False,
+    (True, True, False, True, True): False,
+    (True, True, True, False, False): False,
+    (True, True, True, False, True): False,
+    (True, True, True, True, False): False,
+    (True, True, True, True, True): False,
+}
+
+# Closed contract, verdict.
+DIRECT = {
+    (False, 'complete'): False,
+    (False, 'reported'): False,
+    (False, 'limited'): False,
+    (False, 'needs_input'): False,
+    (True, 'complete'): True,
+    (True, 'reported'): False,
+    (True, 'limited'): False,
+    (True, 'needs_input'): False,
+}

@@ -25,8 +25,8 @@ from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
                                revalidate_calculation, series_receipt, verify_predecessor)
-from .native_series_report import POLICY as REPORT_POLICY, bind_report, timeout_report, verify_report
-from .work_selection import series_action, series_reference
+from .native_series_report import POLICY as REPORT_POLICY, bind_report, measurement_reply, timeout_report, verify_report
+from .work_selection import parameter_edit, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/2"
@@ -546,6 +546,22 @@ class NativeWork:
         native = getattr(request, "native_context", None) or {}
         self.materials = NativeMaterials(config, self.resources, native.get("work_inputs"))
         self.publication = {name: g.version for name, g in self.resources.items()}
+        self.input = config["input"]["text"]
+        self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
+                              config.get("resourceReferences", []),
+                              config.get("domainTools", {}).get("catalog", {}).get("revision")])
+        prior = _selected_work(storage, request, config, self.source)
+        self.predecessor = prior[0] if prior else None
+        self.products = prior[3] if prior and SERIES in self.allowed else []
+        self.parameter_edit = None
+        if self.products and self.materials.bash and "agent_resource_open" in self.resources:
+            from .native_task_context import public_document
+            amendment = parameter_edit(self.input, products=self.products,
+                inputs=public_document(native.get("work_inputs")), resources=config.get("resourceReferences", ()),
+                planned=read_plan is not None or requirements is not None,
+                settled=bool(prior and not prior[2] and not config["alignment"].get("response")))
+            if amendment:
+                read_plan, requirements, self.parameter_edit = amendment
         self.programs = {}
         selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
         if selected:
@@ -571,7 +587,6 @@ class NativeWork:
         self.early_errors = {}
         self.selections = {}
         self.supplements: dict[str, str] = {}
-        self.input = config["input"]["text"]
         self.sequence = 0
         self.claim = None
         self.timeout_dispatch: str | None = None
@@ -581,9 +596,6 @@ class NativeWork:
         self.workspace = request.managed_workspace or request.task_id
         self.storage, self.request = storage, request
         self.session = (config.get("context", {}).get("business_context") or {}).get("workspace_id") or self.task
-        self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
-                              config.get("resourceReferences", []),
-                              config.get("domainTools", {}).get("catalog", {}).get("revision")])
         self.permission = digest([self.workspace, self.session, sorted(self.allowed), request.parent_attempt_id,
                                   config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})])
         directory = root / "receipts" / "work" / self.task
@@ -592,9 +604,6 @@ class NativeWork:
                               write_budget=storage.work_write_budget if storage else None)
         self.work = Work(journal, self.access,
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
-        prior = _selected_work(storage, request, config, self.source)
-        self.predecessor = prior[0] if prior else None
-        self.products = prior[3] if prior and SERIES in self.allowed else []
         revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
@@ -621,6 +630,8 @@ class NativeWork:
                                                     separators=(",", ":"), sort_keys=True)
             if identity == self.task:
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
+                if self.parameter_edit:
+                    scope["parameter_edit"] = self.parameter_edit
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
@@ -757,6 +768,11 @@ class NativeWork:
         if route["action"] == "execute":
             return {"action": "execute", "calls": self._dispatch()}
         if route["action"] == "model":
+            if self.parameter_edit and not self.supplements:
+                state = self.work.journal.load()
+                if (not state["model_count"] and len(state["nodes"]) == 3 and not delivery_limits(state["nodes"])
+                        and all(r["status"] in {"ok", "resolved"} for r in state["nodes"].values())):
+                    return {"action": "direct", "through": state["seq"]}
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected[1] if selected and selected[0] == self.predecessor else None
             options = None
@@ -787,6 +803,18 @@ class NativeWork:
         if route["action"] == "limited":
             return {**route, "through": self.work.snapshot()["seq"]}
         return route
+
+    def finish_direct(self, route):
+        """A single parameter replacement needs only its verified result."""
+        require(not self.claim and not self.calls and not self.terminal and not self.supplements,
+                "Direct delivery is unavailable")
+        state = self.work.journal.load()
+        require(self.parameter_edit and state["scope"].get("parameter_edit") == self.parameter_edit
+                and not state["model_count"] and len(state["nodes"]) == 3, "Open delivery contract")
+        verify_predecessor(state)
+        answer = measurement_reply(state["nodes"], self.input)
+        self.work.deliver(answer, expected=route["through"])
+        return answer["text"]
 
     def finish_limit(self, route):
         """The host owns this receipt. Never publish a rejected model draft."""
@@ -1430,8 +1458,13 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
             "Material policy differs from the execution scope")
     if "product_policy" in state["scope"] or check_coverage:
+        direct = "parameter_edit" in state["scope"] and state["model_count"] == 0 and result["outcome"] == "complete"
+        if direct:
+            require(work_acceptance.direct_reply(closed=len(nodes) == 3 and not limits,
+                                                 verdict=result["acceptance"]["verdict"]),
+                    "Unverified direct reply")
         verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
-                      timed_out=marker is not None, check_coverage=check_coverage)
+                      timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
     if "material_policy" in state["scope"]:
         require(check_coverage or state["scope"]["material_policy"] == "material-receipt/1", "Unknown material policy")
         if result["outcome"] != "needs_input":

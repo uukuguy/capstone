@@ -649,13 +649,14 @@ class GeneralPiProcess:
                     reply = work_port.exchange(event)
                     for update in work_port.updates.drain():
                         on_event(update)
-                    if event["operation"] == "next" and reply["result"].get("action") == "limited":
+                    if event["operation"] == "next" and reply["result"].get("action") in {"limited", "direct"}:
                         # Recheck the inbox at the delivery boundary. A pending
                         # instruction travels before the reply on the same pipe.
                         if callable(poll):
                             forward_instructions(poll)
                         if not work_instructions.keys() - work_port.supplements.keys():
-                            answer = work_port.finish_limit(reply["result"])
+                            finish = work_port.finish_direct if reply["result"]["action"] == "direct" else work_port.finish_limit
+                            answer = finish(reply["result"])
                             self.usage = accounting.summary()
                             self.usage["native_tools"] = self.tools
                             completed_answer = answer

@@ -330,6 +330,15 @@ def bind_report(nodes, delivery, instruction):
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
+def measurement_reply(nodes, instruction, *, policy=POLICY):
+    """A closed request for one current measurement needs no free-form interpretation."""
+    route, _ = _material_route(nodes)
+    require(route == "measured" and not delivery_limits(nodes), "Incomplete measurement")
+    keys, panel = _assemblies(nodes, (), bool(re.search(r"[\u3400-\u9fff]", instruction)), policy=policy)
+    require(len(keys) == 1 and nodes[keys[0]].get("host_required"), "Ambiguous measurement")
+    return dict(text=panel, refs=keys, outcome="complete", limits=[])
+
+
 def timeout_report(nodes, instruction, *, check_coverage=True):
     """Construct a partial report from immutable measurements alone."""
     route, missing = _material_route(nodes, timed_out=True)
@@ -347,9 +356,15 @@ def timeout_report(nodes, instruction, *, check_coverage=True):
     return keys, notice + "\n\n" + panel
 
 
-def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True):
+def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True, direct=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
     require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    if direct:
+        reply = measurement_reply(nodes, instruction, policy=policy)
+        require(not timed_out and result["text"] == reply["text"] and result["outcome"] == "complete"
+                and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in reply["refs"]},
+                "Direct delivery differs from the checked measurement")
+        return
     if timed_out:
         keys, expected = timeout_report(nodes, instruction, check_coverage=check_coverage)
         require(policy == POLICY and result["outcome"] == "limited" and result["text"] == expected

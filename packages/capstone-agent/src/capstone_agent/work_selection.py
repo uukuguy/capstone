@@ -1,10 +1,12 @@
 """Application-owned selection of read-only work. No tool, path or grant comes from a client."""
 
 from copy import deepcopy
+import json
 import math
 import re
 
-from capability_agent.runtime.work_graph import digest, identifier, require, text
+from capability_agent.runtime import work_acceptance
+from capability_agent.runtime.work_graph import InvalidPlan, digest, identifier, require, text
 
 SCHEMA = "work-selection/1"
 _FIELDS = {"id", "start", "quote", "resource_id", "version", "sha256", "operation", "parameters"}
@@ -103,7 +105,7 @@ def compile_selection(value, instruction, resources):
 
 
 # Parse a closed quantity notation only after a series operation is chosen.
-# No match can select a capability, open a resource or create an obligation.
+# The notation alone cannot choose an operation or an input.
 _QUANTITY = r"([0-9]{1,9}(?:\.[0-9]{1,9})?)"
 _TRAILING = re.compile(
     rf"(?:(?:只看|仅看|只分析|仅分析|分析|取)?最后|(?:(?:use|analy[sz]e) (?:the )?)?last )\s*"
@@ -130,6 +132,39 @@ def series_reference(instruction):
 
 def _canonical_number(value):
     return int(value) if value.is_integer() else value
+
+
+def single_parameter(instruction):
+    """A whole command assigns one field. Embedded quantities carry no implicit action."""
+    if len(instruction) > 256 or len(instruction.splitlines()) != 1:
+        return {}
+    item = instruction.strip().rstrip("。.!！").strip()
+    if not (_TRAILING.fullmatch(item) or _BAND.fullmatch(item)):
+        return {}
+    return series_reference(instruction)
+
+
+def parameter_edit(instruction, *, products, inputs, resources, planned, settled):
+    """Only a previously selected read can be revised. Never import its grant or result."""
+    update = single_parameter(instruction)
+    if not work_acceptance.can_amend(planned=planned, current=inputs == {"schema": "work-inputs/1", "attached": []},
+                                     settled=settled, unique=len(products) == 1, edit=len(update) == 1):
+        return None
+    product, = products
+    source = product["source"]
+    origin = json.dumps({k: product[k] for k in ("source", "proof", "options")},
+                        ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    if len(origin) > 1024:
+        return None
+    item = dict(id="parameter", start=0, quote=instruction, operation="series",
+                parameters={**product["options"], **update}, resource_id=source["id"],
+                version=source["version"], sha256=source["sha256"])
+    try:
+        plan, required = compile_selection(dict(schema=SCHEMA, requirements=[item]), instruction, resources)
+    except InvalidPlan:
+        # A stale source or incompatible parameter cannot drive a new read.
+        return None
+    return plan, required, origin
 
 
 def series_action(proposed, bounds, *, comparison, clock=None):

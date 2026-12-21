@@ -106,3 +106,38 @@ def test_contiguous_coverage_agrees_with_enumerating_all_positions():
     for choice in product(spans, repeat=3):
         points = set().union(*(set(range(a, b)) for a, b in choice))
         assert reach(sorted(choice)) == next(k for k in range(7) if k not in points)
+
+
+def test_generated_controls_cover_every_amendment_and_direct_reply():
+    from capability_agent.runtime.work_acceptance import can_amend, direct_reply
+
+    for flags in product((False, True), repeat=5):
+        planned, current, settled, unique, edit = flags
+        assert can_amend(planned=planned, current=current, settled=settled, unique=unique,
+                         edit=edit) is (flags == (False, True, True, True, True))
+    assert not can_amend(planned=False, current=True, settled=1, unique=True, edit=True)
+    for closed, verdict in product((False, True), ("complete", "reported", "limited", "needs_input")):
+        assert direct_reply(closed=closed, verdict=verdict) is (closed and verdict == "complete")
+
+
+def test_direct_reply_requires_current_checked_obligations_and_the_same_event_position(tmp_path):
+    work = opened(tmp_path, [(0, len(TEXT))])
+    before = work.journal.load()
+    seq = before["seq"]
+    ok = dict(text="Checked", refs=["source"])
+    for answer, position in ((ok, seq - 1), (ok, True), (dict(text="No evidence"), seq),
+                             (dict(ok, outcome="limited"), seq), (dict(ok, outcome="needs_input"), seq)):
+        with pytest.raises(InvalidPlan):
+            work.deliver(answer, expected=position)
+        assert work.journal.load(replay=True) == before
+    work.deliver(ok, expected=seq)
+    state = work.journal.load(replay=True)
+    assert state["result"]["acceptance"]["verdict"] == "complete" and state["model_count"] == 0
+
+
+@pytest.mark.parametrize("spans", [[], [(0, len(TEXT) - 1)]])
+def test_direct_reply_requires_a_nonempty_contract_covering_the_entire_request(tmp_path, spans):
+    work = opened(tmp_path, spans)
+    with pytest.raises(InvalidPlan):
+        work.deliver(dict(text="Unchecked", refs=["source"] if spans else []), expected=work.snapshot()["seq"])
+    assert work.snapshot()["status"] == "active"

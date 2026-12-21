@@ -2937,3 +2937,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 05:17 [63bd831b7] Use pool timeouts and checked reports to return saved work. Block late answers and tool calls. Tested 148 cases.
 - 2026-12-22 05:23 [cf5c3e9fb] Generate 144 scheduling decisions from Control.lean. Match unbounded budgets, single-owner waits and permitted parallel reads before release.
 - 2026-12-22 05:33 [2f7e3a299] Label historical progress and link only later replies from the matching work. Confirmed session readback and responsive rendering.
+- 2026-12-22 05:44 [1cbbf902d] Prevent overclaims from partial material reads. Reject both real preview-only replies. Verified 395 tests and eight Lean routes.

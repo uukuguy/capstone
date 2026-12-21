@@ -171,3 +171,30 @@ def test_reference_and_comparison_are_separate_selections():
                 dict(columns=[3, 3]), dict(fresh=1), dict(band_hz=[4, 1])):
         with pytest.raises(ValueError):
             series_action(bad, {}, comparison=False)
+
+
+@pytest.mark.parametrize("instruction", [
+    "只看最后60秒。", "Last 60 seconds", "频带 0.25 至 1.5 Hz。", "Band: 0.1-2 Hz",
+])
+def test_parameter_edit_rebinds_one_verified_operation_without_selecting_a_new_service(instruction):
+    from capstone_agent.work_selection import parameter_edit, series_reference
+    source = dict(id=SOURCE["resource_id"], version=SOURCE["version"], sha256=SOURCE["sha256"])
+    product = dict(source=source, options=dict(time_column=1, last_seconds=40, band_hz=[0, 4]),
+                   proof={"slot": "recheck_0"})
+    args = dict(products=[product], inputs=dict(schema="work-inputs/1", attached=[]),
+                resources=[SOURCE], planned=False, settled=True)
+
+    def compile(text=instruction, **edits):
+        return parameter_edit(text, **{**args, **edits})
+
+    plan, rules, origin = compile()
+    assert len(plan) == 2 and len(rules) == 1 and origin
+    assert rules[0]["quote"] == instruction and rules[0]["read"] == plan[1]["id"]
+    assert plan[1]["arguments"] == {**product["options"], **series_reference(instruction), "input": "CAPSTONE_INPUT_1"}
+    for change in (dict(products=[]), dict(products=[product, product]), dict(inputs=None),
+                   dict(inputs=dict(schema="work-inputs/1", attached=[source["id"]])), dict(planned=True),
+                   dict(resources=[]), dict(resources=[dict(SOURCE, version=8)]), dict(settled=False)):
+        assert compile(**change) is None
+    for other in ("", "分析这份附件。", "给我讲讲阻尼比。", "不要只看最后60秒。", "last 5 seconds?",
+                  "只看最后60秒。\n继续", "最后 0 秒", "最后 60 秒还是 30 秒", "频带 10-1 Hz", "“最后60秒”"):
+        assert compile(other) is None

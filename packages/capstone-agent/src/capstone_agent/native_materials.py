@@ -512,7 +512,44 @@ def revalidate_calculation(nodes, call, materials, choices):
     return None
 
 
+def verify_parameter_edit(state):
+    """Replay the host's selected predecessor, amended field, read and instruction anchor."""
+    from .work_selection import single_parameter
+    scope = state["scope"]
+    encoded = scope.get("parameter_edit")
+    reads = [(key, row) for key, row in state["nodes"].items() if row.get("tool") == SERIES
+             and row["kind"] == "read" and row["revision"] == state["revision"]
+             and "parameter_edit" in row["scope"]]
+    if encoded is None and not reads:
+        return
+    require(encoded and len(reads) == 1 and not state["prior_direct"] and state.get("predecessor")
+            and scope.get("work_inputs") == digest({"schema": "work-inputs/1", "attached": []})
+            and "recheck_1" not in scope, "Ambiguous parameter update")
+    key, row = reads[0]
+    require(row["scope"] == scope and row.get("host_required") and row.get("author") == "host"
+            and len(row["depends"]) == 1, "Unbound parameter update")
+    origin = json.loads(encoded)
+    source, proof, options = origin["source"], origin["proof"], origin["options"]
+    require(proof["predecessor"] == digest(state["predecessor"]) and proof["slot"] == "recheck_0"
+            and scope["recheck_0"] == _stamp(proof, source, options), "Unbound previous operation")
+    opened = state["nodes"][row["depends"][0]]
+    update = single_parameter(state["instruction"])
+    require(len(update) == 1 and _parameters(row["arguments"]) == {**options, **update}
+            and opened.get("tool") == OPEN and opened["arguments"] == {"resource_id": source["id"]}
+            and opened.get("author") == "host" and opened.get("host_required")
+            and opened.get("revision") == state["revision"] and not row["arguments"].get("fresh"),
+            "Incorrect parameter replacement")
+    if row["status"] == "ok":
+        require(_series_source(row, state["nodes"]) == _source(source), "Changed source version")
+    rules = [r for r in state["nodes"].values() if r.get("host_requirement", {}).get("read") == key]
+    require(len(rules) == 1 and rules[0]["text"] == state["instruction"]
+            and rules[0]["host_requirement"]["required"] and not rules[0]["host_requirement"]["withdrawn"]
+            and rules[0]["host_requirement"]["instruction"] == scope["instruction"],
+            "Parameter instruction is not bound to the read")
+
+
 def verify_predecessor(state):
+    verify_parameter_edit(state)
     for row in state["nodes"].values():
         if row.get("tool") != SERIES or row["status"] != "ok":
             continue

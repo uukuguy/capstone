@@ -21,10 +21,36 @@ def decideScope (phase : Execution) (registered covered resolved cited : Bool) :
   | .complete =>
       if registered && covered && resolved && cited then .complete else .reported
 
+-- A parameter edit continues a single selected, current operation. It
+-- cannot replace an explicit plan or choose between competing products.
+def canAmend (planned current settled unique edit : Bool) : Bool :=
+  !planned && current && settled && unique && edit
+
+theorem amendIff (p c s u e : Bool) :
+    canAmend p c s u e = true ↔
+      p = false ∧ c = true ∧ s = true ∧ u = true ∧ e = true := by
+  simp [canAmend, and_assoc]
+
+theorem preservePlan (c s u e : Bool) :
+    canAmend true c s u e = false := by rfl
+
+theorem noImplicitChoice (p c s e : Bool) :
+    canAmend p c s false e = false := by simp [canAmend]
+
+-- A direct application reply may avoid model interpretation only under
+-- a closed contract and the usual full-scope acceptance conditions.
+def direct (closed : Bool) (v : Verdict) : Bool :=
+  closed && decide (v = .complete)
+
 theorem completeIff (p : Execution) (r c s b : Bool) :
     decideScope p r c s b = .complete ↔
       p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
   cases p <;> cases r <;> cases c <;> cases s <;> cases b <;> decide
+
+theorem directIff (closed : Bool) (p : Execution) (r c s b : Bool) :
+    direct closed (decideScope p r c s b) = true ↔
+      closed = true ∧ p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
+  simp [direct, completeIff]
 
 theorem noVacuousSuccess (p : Execution) (c s b : Bool) :
     decideScope p false c s b ≠ .complete := by
@@ -79,6 +105,10 @@ theorem allPositions (pairs : List Span) (len : Nat)
 end Acceptance
 
 #print axioms Acceptance.completeIff
+#print axioms Acceptance.amendIff
+#print axioms Acceptance.preservePlan
+#print axioms Acceptance.noImplicitChoice
+#print axioms Acceptance.directIff
 #print axioms Acceptance.noVacuousSuccess
 #print axioms Acceptance.incompleteCoverage
 #print axioms Acceptance.unresolvedRequirement
@@ -97,6 +127,15 @@ def main : IO Unit := do
         for s in [false, true] do
           for b in [false, true] do
             IO.println s!"{repr p} {r} {c} {s} {b} {repr (decideScope p r c s b)}"
+  for p in [false, true] do
+    for c in [false, true] do
+      for s in [false, true] do
+        for u in [false, true] do
+          for e in [false, true] do
+            IO.println s!"{p} {c} {s} {u} {e} {canAmend p c s u e}"
+  for closed in [false, true] do
+    for v in [Verdict.complete, .reported, .limited, .needs_input] do
+      IO.println s!"{closed} {repr v} {direct closed v}"
   for a in [:5] do
     for b in [:5] do
       for c in [:5] do

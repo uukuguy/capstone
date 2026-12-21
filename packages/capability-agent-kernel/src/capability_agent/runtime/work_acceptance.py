@@ -1,8 +1,19 @@
 """A host-selected scope can be checked. An unscoped answer is only reported."""
-from .acceptance_policy import VERDICTS
+from .acceptance_policy import AMEND, DIRECT, VERDICTS
 from .work_graph import MAX_NODES, digest, require
 
 POLICY = "work-acceptance/1"
+
+
+def can_amend(*, planned, current, settled, unique, edit):
+    """The application authenticates these facts before selecting the operation."""
+    facts = (planned, current, settled, unique, edit)
+    return all(type(fact) is bool for fact in facts) and AMEND[facts]
+
+
+def direct_reply(*, closed, verdict):
+    """A qualified host response can settle a closed contract without a model call."""
+    return type(closed) is bool and DIRECT.get((closed, verdict), False)
 
 
 def reach(spans):

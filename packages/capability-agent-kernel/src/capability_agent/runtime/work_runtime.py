@@ -1428,11 +1428,16 @@ class Work:
         self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
 
-    def deliver(self, answer):
+    def deliver(self, answer, *, expected=None):
         """Only for an application-owned, explicitly satisfied delivery contract."""
         state, _ = self._load()
         require(state.get("status") == "active" and not state["claim"], "Not available for delivery")
         result = _answer(state["nodes"], answer)
+        if expected is not None:
+            require(type(expected) is int and expected == state["seq"], "Work changed before direct delivery")
+            assessment = work_acceptance.assess(state, state["nodes"], result)
+            require(work_acceptance.direct_reply(closed=not delivery_limits(state["nodes"]),
+                                                 verdict=assessment["verdict"]), "Incomplete direct delivery")
         self._commit(state, dict(result=result), "delivery", author="host")
 
     def dispatch(self, capacity=1, *, during=None):

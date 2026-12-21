@@ -3956,13 +3956,16 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
     previous = None
 
-    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False):
+    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False, amendment=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
         if "last_seconds" in args:
             request.instruction += "\nLast 40 seconds"
         request.native_context["session_work"]["goal_revision"] = goal
+        if amendment:
+            request.instruction = "只看最后 60 秒。"
+            request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         request.executor_identity = executor
         cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
         cfg["input"]["text"] = request.instruction
@@ -3972,7 +3975,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             path.write_bytes(b"x" * len(body))
         answers = []
         choice = select("agent_series_analyze", args, "analyze")
-        if protected:
+        if protected or amendment:
             from uuid import UUID
             from itertools import count
             from capability_agent.runtime import work_runtime
@@ -3983,10 +3986,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
                 record = dict(ok=True, path=str(path), resource=resource)
                 (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(json.dumps(record))
+        if protected:
             item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
             request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
                 dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
-        responses = [DONE] if protected else [first, choice, DONE]
+        responses = [] if amendment else [DONE] if protected else [first, choice, DONE]
         _, _, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage,
                                on_checkpoint=lambda answer, events: answers.append(answer))
         receipt = delivery_receipt(tmp_path, request, answers[0])
@@ -4033,7 +4037,28 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                                executor=upgraded, goal=2, protected=True)
     assert loaded["revalidation"]["result_digest"] == retargeted["result_digest"]
     assert selected["model_count"] == 1 and selected["read_count"] == 2
-    execute(9, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    amended, actual = execute(9, {}, body=replacement, executor=upgraded, goal=2, amendment=True)
+    assert actual["options"] == dict(opts, last_seconds=60, input="CAPSTONE_INPUT_1")
+    assert "revalidation" not in actual and actual["result_digest"] != loaded["result_digest"]
+    assert amended["model_count"] == 0 and amended["read_count"] == 2
+    assert amended["result"]["acceptance"] == dict(schema="work-acceptance/1", covered=True, required=1,
+                                                    resolved=1, cited=1, verdict="complete")
+    assert "2400" in amended["result"]["text"]
+    from capstone_agent.native_work import _bound_receipt
+    for mutation in ("method", "input", "origin", "result"):
+        forged = deepcopy(amended)
+        if mutation == "method":
+            forged["scope"]["recheck_0"] = "a"*64
+        elif mutation == "input":
+            forged["scope"]["work_inputs"] = "b"*64
+        elif mutation == "origin":
+            forged["scope"].pop("parameter_edit")
+        else:
+            forged["result"]["text"] += "\n\n已核实上轮全部结论。"
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-9",
+                           "只看最后 60 秒。", forged["result"]["text"])
+    execute(10, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
 
 
 @pytest.mark.parametrize("scoped", [False, True])
