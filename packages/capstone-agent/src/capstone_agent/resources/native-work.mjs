@@ -75,6 +75,7 @@ export function seriesTool(config,bash){
     description:'Analyze an opened time-series table. Compute FFT and Welch peaks, band energy, narrow-band RMS, Prony and matrix pencil estimates, and an illustrative causal alert replay for the first signal. Default: timestamp first, up to 8 varying signals, full record. No live notification.',
     parameters:{type:'object',additionalProperties:false,properties:{
       result_ref:{type:'string',pattern:'^result_[a-f0-9]{32}$'},
+      scope_ref:{type:'string',pattern:'^scope_[a-f0-9]{32}$'},
       input:{type:'string',pattern:'^CAPSTONE_INPUT_[1-9][0-9]*$',description:'Required only for multiple opened files.'},
       time_column:{...position,description:'One-based timestamp or seconds column.'},
       columns:{type:'array',items:position,uniqueItems:true,minItems:1,maxItems:8,description:'One-based signal column indices, primary first.'},
@@ -137,7 +138,7 @@ export function seriesTool(config,bash){
 export function projectWorkTools(context,isRead,available={},reconsider=false,locations,executions={},state){
   let active=context.tools??[];
   if(!active.some(t=>t.name===workToolName))return context;
-  if(!state?.opened?.size&&!state?.results?.length)active=active.filter(t=>t.name!==seriesName);
+  if(!state?.opened?.size&&!state?.results?.length&&!state?.previousScope)active=active.filter(t=>t.name!==seriesName);
   // The loader only has a role after publication of inactive contracts.
   // Published catalog searches retain the external loader and its exact schema.
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
@@ -152,6 +153,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     if(!tool.parameters?.properties)return tool;
     if(tool.name===seriesName){
       const base={...tool.parameters.properties};
+      if(state?.previousScope&&!state.opened?.size){
+        const scope_ref={type:'string',enum:[state.previousScope.scope_ref]};
+        return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
+          parameters:{...tool.parameters,properties:{scope_ref,time_column:base.time_column},required:['scope_ref']}};
+      }
+      delete base.scope_ref;
       if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results.map(v=>v.result_ref)};
       else delete base.result_ref;
       if(!state?.opened?.size){

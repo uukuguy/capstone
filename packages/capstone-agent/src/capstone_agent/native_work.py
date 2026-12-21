@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from typing import Any, NamedTuple
 
 from capability_agent.runtime import work_acceptance, work_reference
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
@@ -23,9 +23,10 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (SERIES, NativeMaterials, bind_reference, current_citation, material_limits, passive_revision,
+from .native_materials import (SERIES, NativeMaterials, ScopeCandidate, bind_reference, current_citation,
+                               material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
-                               revalidate_calculation, series_receipt,
+                               replacement_scope, revalidate_calculation, series_receipt,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, measurement_reply,
                                    timeout_report, verify_report)
@@ -411,7 +412,20 @@ def _matches_session(link, prior, previous, record, state):
     return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
 
 
-def _selected_work(storage, request, config, source_revision, *, depth=0):
+class SelectedWork(NamedTuple):
+    predecessor: dict
+    historical: dict
+    guards: list[str]
+    products: list
+    replacement: ScopeCandidate | None
+
+
+def _source_revision(config, resources):
+    return digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"), resources,
+                   config.get("domainTools", {}).get("catalog", {}).get("revision")])
+
+
+def _selected_work(storage, request, config, source_revision, *, depth=0, selected_scope=None):
     """Reopen only the historical version authorized by this instruction.
 
     Each receiving attempt gets its own journal and lease. The link retains
@@ -464,9 +478,9 @@ def _selected_work(storage, request, config, source_revision, *, depth=0):
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
                 or state["binding"]["session"] != source["thread_id"]):
             return None
-        compatible = (state["binding"]["source"] == source_revision
-                      and prior.get("gateway_binding") == native.get("gateway_binding")
+        authorized = (prior.get("gateway_binding") == native.get("gateway_binding")
                       and set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"]))
+        compatible = state["binding"]["source"] == source_revision and authorized
         if link:
             if not _matches_session(link, prior, previous, record, state):
                 return None
@@ -523,10 +537,12 @@ def _selected_work(storage, request, config, source_revision, *, depth=0):
         predecessor = dict(work_id=state["work_id"], run=previous, revision=state["revision"],
                            through=state["seq"], digest=digest(historical))
         products = []
-        if (link and compatible and state["status"] == "done" and not recovery["unconfirmed"]
-                and link["goal_revision"] == prior["session_work"]["goal_revision"]):
-            old_executor = original.get("executor_identity")
-            executor = getattr(request, "executor_identity", None)
+        replacement = None
+        settled = bool(link and state["status"] == "done" and not recovery["unconfirmed"]
+                       and link["goal_revision"] == prior["session_work"]["goal_revision"])
+        old_executor = original.get("executor_identity")
+        executor = getattr(request, "executor_identity", None)
+        if settled and compatible:
             products = prior_calculations(state, predecessor, old_executor, executor)
             if (not products and not direct_guards(state) and not prior.get("work_selection")
                     and prior.get("work_inputs") == {"schema": "work-inputs/1", "attached": []}
@@ -538,7 +554,24 @@ def _selected_work(storage, request, config, source_revision, *, depth=0):
                 earlier = _selected_work(storage, SimpleNamespace(**original), previous_config,
                                          source_revision, depth=depth + 1)
                 products = relink_calculation(state, earlier, predecessor)
-        return predecessor, historical, direct_guards(state), products
+        elif settled and authorized and not depth and "work_selection" not in native:
+            # A new attachment invalidates all values. Only consider a
+            # parameter offer if removing just that input restores the
+            # exact prior catalog, including both service revisions.
+            inputs = native.get("work_inputs") or {}
+            attached = inputs.get("attached", []) if isinstance(inputs, dict) else []
+            resources = config.get("resourceReferences", [])
+            if len(attached) == 1:
+                rows = [r for r in resources if r["resource_id"] != attached[0]]
+                if (rows and len(rows) + 1 == len(resources)
+                        and _source_revision(config, rows) == state["binding"]["source"]):
+                    allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
+                    materials = NativeMaterials(config, _resource_grants(config, allowed), inputs)
+                    choices = prior_calculations(state, predecessor, old_executor, executor)
+                    replacement = replacement_scope(materials, inputs, choices, selected_scope,
+                        settled=not direct_guards(state) and not state["unresolved"] and not state.get("interruption"),
+                        bounds=series_reference(config["input"]["text"]))
+        return SelectedWork(predecessor, historical, direct_guards(state), products, replacement)
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
         return None
@@ -561,12 +594,12 @@ class NativeWork:
         self.materials = NativeMaterials(config, self.resources, native.get("work_inputs"))
         self.publication = {name: g.version for name, g in self.resources.items()}
         self.input = config["input"]["text"]
-        self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
-                              config.get("resourceReferences", []),
-                              config.get("domainTools", {}).get("catalog", {}).get("revision")])
+        self.source = _source_revision(config, config.get("resourceReferences", []))
         prior = _selected_work(storage, request, config, self.source)
-        self.predecessor = prior[0] if prior else None
-        self.products = prior[3] if prior and SERIES in self.allowed else []
+        self.predecessor = prior.predecessor if prior else None
+        self.products = prior.products if prior and SERIES in self.allowed else []
+        self.replacement = (prior.replacement if prior and SERIES in self.allowed
+                            and read_plan is None and requirements is None else None)
         if any(not self.materials.admits(item["source"]) for item in self.products):
             self.products = []
         self.parameter_edit = None
@@ -575,12 +608,12 @@ class NativeWork:
             amendment = parameter_edit(self.input, products=self.products,
                 inputs=public_document(native.get("work_inputs")), resources=config.get("resourceReferences", ()),
                 planned=read_plan is not None or requirements is not None,
-                settled=bool(prior and not prior[2] and not config["alignment"].get("response")))
+                settled=bool(prior and not prior.guards and not config["alignment"].get("response")))
             if amendment:
                 read_plan, requirements, self.parameter_edit = amendment
         self.bound_reads = {}
         self.referenced = []
-        if (prior and self.products and not prior[2] and read_plan and requirements
+        if (prior and self.products and not prior.guards and read_plan and requirements
                 and (self.parameter_edit or "work_selection" in native)):
             read_plan, self.bound_reads = plan_references(read_plan, requirements, self.products, self.materials)
         self.programs = {}
@@ -626,7 +659,7 @@ class NativeWork:
         self.work = Work(journal, self.access,
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
         revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
-                                      predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
+                                      predecessor=self.predecessor, prior_direct=prior.guards if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
         self.exit_owner = digest(self.work.journal.load()["binding"])
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
@@ -650,6 +683,8 @@ class NativeWork:
             scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
                                                     separators=(",", ":"), sort_keys=True)
             if identity == self.task:
+                if self.replacement:
+                    scope["replacement"] = self.replacement["stamp"]
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
                 if self.products:
                     scope["reference_policy"] = work_reference.POLICY
@@ -742,7 +777,7 @@ class NativeWork:
         require(isinstance(ref, str) and self.products and not self.supplements and not self.cancelled(),
                 "No available result reference")
         prior = _selected_work(self.storage, self.request, self.config, self.source)
-        require(prior and prior[0] == self.predecessor and not prior[2] and prior[3] == self.products,
+        require(prior and prior.predecessor == self.predecessor and not prior.guards and prior.products == self.products,
                 "The previous result is no longer current")
         matches = [row for row in self.products if result_ref(row) == ref]
         require(len(matches) == 1 and self.materials.admits(matches[0]["source"]), "Select a current result reference")
@@ -754,6 +789,28 @@ class NativeWork:
         requested = call.get("selection")
         require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
                 "Unmatched series proposal")
+        if "scope_ref" in requested:
+            if not self.replacement:
+                raise InvalidPlan("No analysis scope has been offered")
+            require(not set(requested) - {"scope_ref", "time_column"} and not self.supplements
+                    and requested["scope_ref"] == self.replacement["offer"]["scope_ref"] and not self.cancelled()
+                    and not any(row.get("tool") == SERIES for row in state["nodes"].values()),
+                    "Select one active analysis scope before calculating")
+            prior = _selected_work(self.storage, self.request, self.config, self.source,
+                                   selected_scope=requested["scope_ref"])
+            require(prior and prior.predecessor == self.predecessor and not prior.guards
+                    and prior.replacement == dict(self.replacement, route="evaluate")
+                    and state["scope"].get("replacement") == self.replacement["stamp"],
+                    "Previous analysis scope is no longer current")
+            origin = self.replacement["origin"]
+            variable, target = origin["variable"], origin["source"]
+            require(self.materials.admits(target) and self.materials.variables.get(target["id"]) == variable,
+                    "New source is unavailable")
+            axis = {"time_column": requested["time_column"]} if "time_column" in requested else {}
+            selection = series_action(dict(axis, input=variable), origin["parameters"], comparison=False)
+            transfer = dict(origin=origin, scope_ref=requested["scope_ref"], route="evaluate", axis=axis)
+            return (selection, "replacement", dict(replacement=transfer, source=target),
+                    dict(material=dict(target, variable=variable), route="evaluate"))
         if (not requested.keys() - {"fresh"} and self.referenced and len(self.products) == 1
                 and not any(row.get("tool") == "agent_resource_open" and row["status"] == "ok"
                             and row["revision"] == state["revision"] for row in state["nodes"].values())):
@@ -793,12 +850,12 @@ class NativeWork:
                 or not any(call["tool"] == SERIES for call in calls)):
             return []
         prior = _selected_work(self.storage, self.request, self.config, self.source)
-        if not prior or prior[0] != self.predecessor or prior[3] != self.products:
+        if not prior or prior.predecessor != self.predecessor or prior.products != self.products:
             return []
         state = self.work.journal.load()
         results = []
         for call in calls:
-            selected = revalidate_calculation(state["nodes"], call, self.materials, prior[3])
+            selected = revalidate_calculation(state["nodes"], call, self.materials, prior.products)
             if selected and call["request"] in self.calls:
                 if "repetition" in selected:
                     self.calls[call["request"]]["repetition"] = selected["repetition"]
@@ -849,17 +906,21 @@ class NativeWork:
                         and all(r["status"] in {"ok", "resolved"} for r in state["nodes"].values())):
                     return {"action": "direct", "through": state["seq"]}
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
-            previous = selected[1] if selected and selected[0] == self.predecessor else None
+            previous = selected.historical if selected and selected.predecessor == self.predecessor else None
             options = None
             if (self.config.get("thinInitialContext") and self.gateway_names
                     and self.config["dataGateway"].get("onDemandTools")):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
-            products = (self.products if previous and selected and selected[3] == self.products
-                        and not self.supplements and not selected[2] else [])
+            usable = selected if previous and selected and not self.supplements and not selected.guards else None
+            products = self.products if usable and usable.products == self.products else []
             self.referenced = self.materials.referenced(products)
-            observations = self.work.journal.load()["nodes"] if products else None
+            observations = self.work.journal.load()["nodes"] if products or self.replacement else None
+            inputs = self.materials.available(products, observations)
+            if (inputs and usable and self.replacement and usable.replacement == self.replacement
+                    and not any(r.get("tool") == SERIES for r in (observations or {}).values())):
+                inputs["previous_scope"] = self.replacement["offer"]
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
-                                    inputs=self.materials.available(products, observations), managed=True)
+                                    inputs=inputs, managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
@@ -1207,7 +1268,7 @@ class NativeWork:
             if row["request"] in self.early_errors:
                 self.event(self.early_errors.pop(row["request"]))
         self.claim = None
-        for item in self._rechecks([item for item in external if "reference" not in item]):
+        for item in self._rechecks([item for item in external if not {"reference", "replacement"} & item.keys()]):
             series[item["request"]].update(item)
         return {"accepted": True, **({"calculations": list(series.values())} if series else {})}
 

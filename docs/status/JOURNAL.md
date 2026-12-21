@@ -2957,3 +2957,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 07:15 [467e4c5b9] Record recovery limits and independently tested WAMS goals. Check overview at three widths, doctor, links and symlink.
 - 2026-12-22 07:22 [74ef1fc42] Verify 32 source-replacement decisions in Lean. Keep offers inert until selected and forbid reuse across inputs.
 - 2026-12-22 07:28 [74ef1fc42] Deferred the replacement SDK case in `packages/capstone-agent/tests/test_native_work.py` during the observed planning loop fix. Recover `runs/verification/attachment-selection-74ef1fc42.patch` from Git blob `d1c2c2b017858c301a2b97a60b7402c37efb980d`.
+- 2026-12-22 07:40 [7f66bdd27] Bound repeated plans in live control and replay. Lean verified 18 theorems. Reject archived loops at events 9 and 17.

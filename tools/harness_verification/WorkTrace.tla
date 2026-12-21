@@ -221,16 +221,30 @@ Reference(e) ==
            THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
            ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
 
+\* A new attachment can inherit bounds. The calculation must consume
+\* the new attachment and obtain its own measurement and receipt.
+Replacement(e) ==
+    /\ Cardinality(e.replacements) <= 1
+    /\ \A r \in e.replacements :
+        /\ r.scoped /\ r.portable /\ ~r.reused
+        /\ r.ticket = r.expected /\ r.selected = r.offered /\ r.grant = r.attached
+        /\ r.owner = r.parent /\ r.source # r.prior /\ r.source = r.target
+        /\ r.variable = r.bound /\ r.measured = r.content
+        /\ r.requested = r.effective /\ r.effective = r.proposed
+        /\ r.route = "evaluate" /\ r.effects = <<"bind", "run">> /\ r.receipt = r.body
+
 \* Test or application intent is supplied separately. A locally legal refusal
 \* cannot satisfy a request for one saved measurement or one fresh comparison.
 ReferenceGoal(e) ==
     e.expectedReference = "none" \/
       /\ e.phase = "done" /\ e.visible /\ e.outcome # "needs_input"
-      /\ e.rawReads = {} /\ Cardinality(e.resolutions) = 1
-      /\ \E r \in e.resolutions :
-          /\ r.matched /\ e.selectedCalculations = {r.node}
-          /\ r.reused = (e.expectedReference = "recall")
-          /\ r.repeated = (e.expectedReference = "refresh")
+      /\ e.rawReads = {} /\ Cardinality(e.replacements \cup e.resolutions) = 1
+      /\ \E r \in e.replacements \cup e.resolutions :
+          /\ e.selectedCalculations = {r.node}
+          /\ IF e.expectedReference = "replacement" THEN r \in e.replacements
+             ELSE IF r \in e.replacements THEN FALSE
+             ELSE r.matched /\ r.reused = (e.expectedReference = "recall")
+                  /\ r.repeated = (e.expectedReference = "refresh")
           /\ \E link \in e.cited : link[1] = r.node /\ link \in e.products
 
 Stage(p) ==
@@ -265,6 +279,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"

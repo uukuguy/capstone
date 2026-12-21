@@ -31,7 +31,7 @@ RECOVERY = {"clear", "correct", "replan", "held", "changed", "repair"}
 OUTCOMES = {"complete", "limited", "needs_input"}
 PENDING = {"waiting", "running", "ready", "suspended"}
 REFERENCE_VALUES = {"saved", "evaluate", "lookup", "bind", "run", "preview", "model", "recall",
-                    "calculate", "refresh", "unknown"}
+                    "calculate", "refresh", "replacement", "unknown"}
 MAX_ROWS = 4096
 MAX_BYTES = 64 << 20
 
@@ -197,6 +197,7 @@ def reference_projection(state, alias):
     if scope.get("reference_policy") not in (None, "work-reference/1", "work-reference/2"):
         raise ValueError("Unrecognized reference policy")
     facts = set()
+    replacements = set()
     uses = "reference_policy" in scope and "parameter_edit" in scope
     extra, measured = False, False
     raw_reads, selected = set(), set()
@@ -220,6 +221,35 @@ def reference_projection(state, alias):
         outline = receipt.get("outline") or {}
         proof = outline.get("calculation") or {}
         ref = proof.get("reference")
+        if "replacement" in proof or proof.get("role") == "replacement":
+            transfer = proof["replacement"]
+            origin = transfer["origin"]
+            source, = outline["program_inputs"]
+            grant = stamp({"schema": "work-inputs/1", "attached": [source["id"]]})
+            ticket = stamp(["series-scope/1", origin, grant])
+            params = origin["parameters"]
+            axis = transfer["axis"]
+            options = proof["options"]
+            body = json.loads(receipt["summary"], object_pairs_hook=distinct)
+            replacements.add(record(
+                node=alias(key), scoped=bool(state.get("predecessor")) and row["scope"] == scope
+                    and row["kind"] == "external" and proof.get("role") == "replacement",
+                ticket=alias(scope.get("replacement")), expected=alias(ticket),
+                selected=alias(transfer["scope_ref"]), offered=alias("scope_" + ticket[:32]),
+                grant=alias(scope.get("work_inputs")), attached=alias(grant),
+                parent=alias(origin["parent"]), owner=alias.fingerprint(state.get("predecessor")),
+                source=alias.fingerprint(source), prior=alias(origin["prior_source"]),
+                target=alias.fingerprint(origin["source"]), measured=alias(body.get("sha256")),
+                content=alias(source["sha256"]), variable=alias(proof["variable"]), bound=alias(origin["variable"]),
+                portable=bool(params) and set(params) <= {"last_seconds", "band_hz"}
+                    and (not axis or set(axis) == {"time_column"} and type(axis["time_column"]) is int
+                         and 1 <= axis["time_column"] <= 64),
+                requested=alias(row.get("fingerprint")), effective=alias.fingerprint(options),
+                proposed=alias.fingerprint(dict(params, **axis, input=origin["variable"])),
+                reused=bool(set(proof) & {"reference", "revalidation", "repetition"}),
+                route=tag(transfer["route"]), effects=tuple(tag(s) for s in transfer["effects"]),
+                receipt=alias(proof["result_digest"]), body=alias.fingerprint(body)))
+            continue
         if not ref:
             if uses:
                 extra = True
@@ -249,7 +279,7 @@ def reference_projection(state, alias):
                          body=alias.fingerprint(json.loads(receipt["summary"], object_pairs_hook=distinct)),
                          renewed=options.get("fresh", False), reused="revalidation" in proof,
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
-    return dict(resolutions=facts, referenceEdit=uses, redundantOpen=extra, measured=measured,
+    return dict(resolutions=facts, replacements=replacements, referenceEdit=uses, redundantOpen=extra, measured=measured,
                 rawReads=raw_reads, selectedCalculations=selected,
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
@@ -436,7 +466,7 @@ def tla(value):
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
             current_planning=False):
-    if expected_reference not in (None, "recall", "refresh"):
+    if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
     state = {}
     alias = Aliases()
@@ -515,7 +545,7 @@ def main():
                         help="Check archived reference operations for redundant selections.")
     parser.add_argument("--current-planning", action="store_true",
                         help="Check archived decisions for repeated plans without action.")
-    parser.add_argument("--expect-reference", choices=("recall", "refresh"),
+    parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
     args = parser.parse_args()

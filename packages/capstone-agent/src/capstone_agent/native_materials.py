@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import stat
+from typing import TypedDict
 
 from capability_agent.runtime import work_reference
 from capability_agent.runtime.work_graph import digest, require
@@ -360,6 +361,67 @@ def _program_body(content, details, task, call_id):
     return content[0]["text"]
 
 
+class ScopeCandidate(TypedDict):
+    offer: dict
+    origin: dict
+    stamp: str
+    route: str
+
+
+def replacement_scope(materials, inputs, choices, selected, *, settled, bounds) -> ScopeCandidate | None:
+    """Offer portable parameters only. An explicit selection binds a new source."""
+    if len(choices) != 1 or not materials.attached or len(materials.attached) != 1:
+        return None
+    original, = choices
+    key, = materials.attached
+    if key not in materials.records:
+        return None
+    target = _identity(materials.records[key])
+    parameters = {k: v for k, v in original["options"].items() if k in {"last_seconds", "band_hz"}}
+    if not parameters or original["source"]["id"] == key:
+        return None
+    origin = dict(source=target, variable=materials.variables[key], parent=original["proof"]["predecessor"],
+                  method=original["proof"]["method"], prior_source=digest(original["source"]), parameters=parameters)
+    stamp = digest(["series-scope/1", origin, digest(inputs)])
+    name = "scope_" + stamp[:32]
+    if selected is not None and selected != name:
+        return None
+    route = work_reference.replace_source(
+        authorized=materials.admits(target), settled=settled,
+        compatible=all(parameters.get(k) == v for k, v in bounds.items()),
+        unique=len(choices) == len(materials.attached) == 1, selected=selected == name)
+    if route == "blocked":
+        return None
+    offer = dict(resource_id=key, variable=origin["variable"], parameters=parameters, scope_ref=name)
+    return ScopeCandidate(offer=offer, origin=origin, stamp=stamp, route=route)
+
+
+def _verify_replacement(row, source, proof):
+    from .work_selection import series_action
+    ref, scope = proof.get("replacement"), row["scope"]
+    require(isinstance(ref, dict) and set(ref) == {"origin", "axis", "scope_ref", "route", "effects"}
+            and isinstance(ref["axis"], dict) and isinstance(ref["origin"], dict)
+            and set(ref["origin"]) == {"parent", "prior_source", "source", "method", "variable", "parameters"},
+            "Missing replacement binding")
+    origin = ref["origin"]
+    params = origin["parameters"]
+    attached = digest({"schema": "work-inputs/1", "attached": [source["id"]]})
+    ticket = digest(["series-scope/1", origin, attached])
+    require(row["kind"] == "external" and proof.get("role") == "replacement"
+            and not {"revalidation", "repetition", "reference"} & proof.keys()
+            and origin["prior_source"] != digest(source) and origin["source"] == source
+            and origin["variable"] == proof["variable"] and scope.get("work_inputs") == attached
+            and scope.get("replacement") == ticket and ref["scope_ref"] == "scope_" + ticket[:32]
+            and ref["route"] == "evaluate", "Invalid replacement source")
+    require(isinstance(params, dict) and params and set(params) <= {"last_seconds", "band_hz"}
+            and set(ref["axis"]) <= {"time_column"}
+            and proof["options"] == series_action(dict(ref["axis"], input=proof["variable"]), params, comparison=False)
+            and all(params.get(k) == v for k, v in json.loads(scope["series_reference"]).items())
+            and row["fingerprint"] == digest(proof["options"]), "Invalid transferred parameters")
+    work_reference.verify_effects("evaluate", ref["effects"])
+    return origin
+
+
 def series_receipt(nodes, call, result, *, task, call_id):
     details = result.get("details") or {}
     variable = details.get("variable")
@@ -371,9 +433,10 @@ def series_receipt(nodes, call, result, *, task, call_id):
             and isinstance(args, dict) and digest(args) == expected, "Unmatched calculation")
     opened = {item["variable"]: item for row in nodes.values() if row["status"] == "ok"
               and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
-    if "reference" in call:
+    binding = "replacement" if "replacement" in call else "reference"
+    if binding in call:
         require(args.get("input") == variable, "Changed result reference input")
-        work_reference.verify_effects(call["reference"]["route"], details.get("effects"))
+        work_reference.verify_effects(call[binding]["route"], details.get("effects"))
         opened = {variable: call["source"]}
     else:
         require("effects" not in details, "Unselected reference")
@@ -385,8 +448,8 @@ def series_receipt(nodes, call, result, *, task, call_id):
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
     proof = dict(options=args, variable=variable, result_digest=digest(parsed))
-    if "reference" in call:
-        proof["reference"] = dict(call["reference"], effects=details["effects"])
+    if binding in call:
+        proof[binding] = dict(call[binding], effects=details["effects"])
     if "series_role" in call:
         proof["role"] = call["series_role"]
         if call["series_role"] == "reference" and (clock := opened[variable].get("clock")):
@@ -417,10 +480,13 @@ def _series_source(row, nodes):
                  and (item := node.get("receipt", {}).get("outline", {}).get("material"))
                  and item.get("variable") == proof["variable"] and _source(item) == _source(source)]
     require(digest(options) == expected and proof["result_digest"] == digest(summary)
-            and options.get("input", proof["variable"]) == proof["variable"] and (materials or "reference" in proof),
+            and options.get("input", proof["variable"]) == proof["variable"]
+            and (materials or "reference" in proof or "replacement" in proof),
             "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
-    if "reference" in proof:
+    if "replacement" in proof:
+        _verify_replacement(row, source, proof)
+    elif "reference" in proof:
         _verify_reference(row, source, proof)
     elif row["kind"] == "external" and "series_reference" in row["scope"]:
         from .work_selection import series_action
@@ -659,9 +725,9 @@ def passive_revision(state, depth, previous_executor, executor):
 
 def relink_calculation(state, earlier, predecessor):
     """Use only the exact predecessor, verified receipt and version indexed when this turn started."""
-    if (not earlier or earlier[0] != state["predecessor"] or earlier[2] or len(earlier[3]) != 1):
+    if (not earlier or earlier.predecessor != state["predecessor"] or earlier.guards or len(earlier.products) != 1):
         return []
-    product, = earlier[3]
+    product, = earlier.products
     if state["scope"]["recheck_0"] != product["stamp"]:
         return []
     for key in uncovered_previews(state["nodes"]):
@@ -752,10 +818,18 @@ def verify_parameter_edit(state):
 
 def verify_predecessor(state):
     verify_parameter_edit(state)
+    replaced = False
     for row in state["nodes"].values():
         if row.get("tool") != SERIES or row["status"] != "ok":
             continue
         proof = row["receipt"]["outline"]["calculation"]
+        if "replacement" in proof or proof.get("role") == "replacement":
+            source, = row["receipt"]["outline"]["program_inputs"]
+            origin = _verify_replacement(row, source, proof)
+            require(not replaced and state.get("predecessor") and origin["parent"] == digest(state["predecessor"])
+                    and row["revision"] == state["revision"] and row["scope"] == state["scope"],
+                    "Replacement belongs to a different instruction")
+            replaced = True
         if "reference" in proof:
             source, = row["receipt"]["outline"]["program_inputs"]
             origin = _verify_reference(row, source, proof)

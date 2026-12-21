@@ -3483,12 +3483,13 @@ def test_reject_substituted_material_receipts(tmp_path, change):
     assert not any("receipt" in row for row in port.work.journal.load()["nodes"].values())
 
 
-def sdk_material(tmp_path, data):
+def sdk_material(tmp_path, data, *, resource_id="source-1"):
     from hashlib import sha256
     from capability_agent.runtime.work_graph import digest
 
     cfg = config()
-    resource = dict(INPUT_RECORD, file_name="测'量.csv", size_bytes=len(data), sha256=sha256(data).hexdigest())
+    resource = dict(INPUT_RECORD, resource_id=resource_id, file_name="测'量.csv",
+                    size_bytes=len(data), sha256=sha256(data).hexdigest())
     rpc = tmp_path / "rpc"
     for folder in ("requests", "responses"):
         (rpc / folder).mkdir(parents=True)
@@ -3501,7 +3502,7 @@ def sdk_material(tmp_path, data):
     cfg.update(thinInitialContext=True, resourceReferences=[resource], resourceReferencePath=str(rpc),
                resourceInputRoot=str(inputs))
     cfg["applicationPolicy"]["allowed_tools"] += ["agent_resource_open", "agent_runtime_tools", "agent_tool_load"]
-    first = select("agent_resource_open", {"resource_id": "source-1"}, "openfile")
+    first = select("agent_resource_open", {"resource_id": resource_id}, "openfile")
     return cfg, first, resource, path
 
 
@@ -3969,6 +3970,118 @@ def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work
     failed = next(row for row in state["nodes"].values() if row.get("tool") == "agent_series_analyze")
     assert failed["status"] == "error" and failed["receipt"]["outline"]["rejected"] == "calculation_receipt"
     assert any(row.get("tool") == "write" and row["status"] == "ok" for row in state["nodes"].values())
+
+
+@pytest.mark.parametrize("timestamped", [True, False])
+def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_path, numeric_python, timestamped):
+    from copy import deepcopy
+    from datetime import datetime, timedelta
+    from math import sin, pi
+    from capability_agent.runtime.work_graph import InvalidPlan, digest
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.native_materials import verify_predecessor
+
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    executor = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+
+    def series(rate, hz):
+        def coordinate(i):
+            if timestamped and rate == 50:
+                return (datetime(2026, 1, 1) + timedelta(seconds=i/rate)).isoformat()
+            return i/rate
+        return ("time,channel\n" + "".join(f"{coordinate(i)},{sin(2*pi*hz*i/rate)}\n" for i in range(rate*90))).encode()
+
+    def setup(index, old=None, *, goal=1):
+        session, request = same_work_request(index, "attempt-1" if old else None)
+        request.instruction = "换成文件 B，告警设计先保留。" if old else "只看最后 60 秒。"
+        request.executor_identity = executor
+        request.native_context["session_work"]["goal_revision"] = goal
+        data = series(50, 1.25) if old else series(40, .75)
+        cfg, first, resource, path = sdk_material(tmp_path / f"case{index}", data, resource_id="B" if old else "A")
+        cfg.update(taskId=request.task_id, context=session["context"])
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        cfg["input"]["text"] = request.instruction
+        if old:
+            cfg["resourceReferences"].insert(0, old)
+        request.native_context.update(resource_manifests=cfg["resourceReferences"],
+                                      work_inputs={"schema": "work-inputs/1", "attached": [resource["resource_id"]]})
+        return cfg, request, first, resource, path
+
+    cfg, original, first, a, _ = setup(1)
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
+
+    _, _, prior = run_sdk(tmp_path, cfg, [first, select("agent_series_analyze", {"time_column": 1}, "measure"), DONE],
+                          task=original, storage=storage, on_checkpoint=save)
+    text = prior["result"]["text"]
+    assert replies == [text] and "2400" in text and "0.75 Hz" in text
+    storage.save(vars(original), dict(task_id=original.task_id, parent_attempt_id=original.parent_attempt_id,
+                 status="completed", answer=text, work_receipt=delivery_receipt(tmp_path, original, text)))
+
+    cfg, second, _, b, path = setup(2, a)
+    root = Path(cfg["resourceReferencePath"])
+    name = digest(["new-analysis", "B"]) + ".json"
+    (root / "responses" / name).write_text(json.dumps(dict(ok=True, path=str(path), resource=b)))
+    sent = []
+
+    axis = {} if timestamped else {"time_column": 1}
+
+    def select_scope():
+        inputs = work_view(sent[0])["inputs"]
+        assert "results" not in inputs
+        offer = inputs["previous_scope"]
+        assert offer["resource_id"] == "B" and offer["variable"] == "CAPSTONE_INPUT_2"
+        assert offer["parameters"] == {"last_seconds": 60}
+        assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
+        schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
+        assert "result_ref" not in schema["parameters"]["properties"]
+        assert schema["parameters"]["properties"]["scope_ref"]["enum"] == [offer["scope_ref"]]
+        return select("agent_series_analyze", dict(axis, scope_ref=offer["scope_ref"]), "new-analysis")
+
+    _, _, state = run_sdk(tmp_path, cfg, [select_scope, DONE], task=second, storage=storage,
+                          on_request=sent.append, on_checkpoint=save)
+    assert replies[-1] == state["result"]["text"]
+    assert len(list((root / "requests").iterdir())) == 1 and (root / "requests" / name).is_file()
+    measured, = state["nodes"].values()
+    assert measured["status"] == "ok", measured["receipt"].get("summary")
+    outline = measured["receipt"]["outline"]
+    assert outline["program_inputs"] == [dict(id="B", version=b["version"], sha256=b["sha256"])]
+    proof = outline["calculation"]
+    assert "revalidation" not in proof and "repetition" not in proof and "reference" not in proof
+    assert proof["replacement"]["effects"] == ["bind", "run"]
+    assert proof["options"] == dict(axis, last_seconds=60, input="CAPSTONE_INPUT_2")
+    assert "沿用前次选定的分析范围" in state["result"]["text"]
+    assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
+    assert delivery_receipt(tmp_path, second, state["result"]["text"])["revision"] == 2
+    for tamper in ("source", "scope", "effects", "parent", "grant"):
+        copied = deepcopy(state)
+        row, = copied["nodes"].values()
+        receipt = row["receipt"]["outline"]
+        if tamper == "source":
+            receipt["program_inputs"][0]["id"] = "A"
+        elif tamper == "scope":
+            receipt["calculation"]["options"]["last_seconds"] = 30
+        elif tamper == "effects":
+            receipt["calculation"]["replacement"]["effects"] = ["lookup"]
+        elif tamper == "parent":
+            copied["predecessor"]["revision"] += 1
+        else:
+            copied["scope"]["work_inputs"] = "a"*64
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(copied)
+
+    for i, case in enumerate(("declined", "changed_goal", "changed_method", "different_catalog", "ambiguous"), 3):
+        cfg, request, _, _, _ = setup(i, a, goal=2 if case == "changed_goal" else 1)
+        if case == "changed_method":
+            request.executor_identity = dict(executor, executor_revision="c"*64)
+        elif case == "different_catalog":
+            cfg["resourceReferences"][0] = dict(a, version=a["version"] + 1)
+        elif case == "ambiguous":
+            request.native_context["work_inputs"]["attached"].append("A")
+        requests, _, passive = run_sdk(tmp_path, cfg, [DONE], task=request, storage=storage)
+        assert ("previous_scope" in work_view(requests[0])["inputs"]) == (case == "declined")
+        assert not passive["nodes"] and not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
 
 
 def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):

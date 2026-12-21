@@ -305,6 +305,56 @@ def reference_sample(path, jar):
     print("WorkTrace kept the unequal comparison and rejected the redundant lookup.")
 
 
+def replacement_sample(path, jar):
+    """A second input can copy a window, never a value or an old axis."""
+    from capstone_agent.native_materials import NativeMaterials, replacement_scope, verify_predecessor
+    tool = "agent_series_analyze"
+    access = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({tool}))
+    parent = dict(work_id="private-work", run="prior", revision=1, through=3, digest="c" * 64)
+    previous = dict(source=dict(id="old", version=1, sha256="a" * 64), options=dict(time_column=2, last_seconds=60),
+                    proof=dict(predecessor=stamp(parent), method="d" * 64))
+    inputs = dict(schema="work-inputs/1", attached=["new"])
+    materials = NativeMaterials(dict(resourceReferences=[dict(resource_id="new", version=1, sha256="b" * 64)],
+                                applicationPolicy=dict(allowed_tools=["bash"])), {"agent_resource_open"}, inputs)
+    offered = replacement_scope(materials, inputs, [previous], None, settled=True, bounds={})
+    assert offered and offered["route"] == "offer"
+    chosen = offered["offer"]["scope_ref"]
+    accepted = replacement_scope(materials, inputs, [previous], chosen, settled=True, bounds={})
+    assert accepted and accepted == dict(offered, route="evaluate")
+    origin = accepted["origin"]
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    scope = dict(work_inputs=stamp(inputs), replacement=accepted["stamp"], series_reference="{}",
+                 planning_policy=PLANNING)
+    work.instruct("input", "Change input", expected=0, scope=scope, predecessor=parent)
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    options = dict(origin["parameters"], input=origin["variable"])
+    work.decide(call["request"], {}, external=[
+        dict(tool=tool, request="private-request", id="new", fingerprint=stamp(options))])
+    result = dict(sha256=origin["source"]["sha256"], synthetic=True)
+    transfer = dict(origin=origin, scope_ref=chosen, route=accepted["route"], effects=["bind", "run"], axis={})
+    proof = dict(options=options, variable=origin["variable"], result_digest=stamp(result),
+                 role="replacement", replacement=transfer)
+    assert work.observe("private-request", status="ok", ref="private-receipt", summary=encode(result).decode(),
+                        outline=dict(program_inputs=[origin["source"]], calculation=proof))
+    work.deliver(dict(text="Done.", outcome="complete", refs=["new"], limits=[]))
+    verify_predecessor(work.journal.load(replay=True))
+    events = open_rows(path)
+    validate(project(events, expected_reference="replacement"), jar)
+    for change in (dict(effects=["lookup"]), dict(scope_ref="wrong"), dict(axis={"time_column": 2}),
+                   dict(origin=dict(origin, parent="f" * 64))):
+        changed = deepcopy(events)
+        changed[-2]["patch"]["nodes"]["new"]["receipt"]["outline"]["calculation"]["replacement"].update(change)
+        try:
+            validate(project(checked_events(reseal(changed))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Replacement", len(events) - 1), str(exc)
+        else:
+            raise AssertionError("Replacement accepted an invalid transfer")
+    print("WorkTrace checked the new input and rejected four scope substitutions.")
+
+
 def planning_sample(root, jar):
     """Exercise the archived loop and a live plan, operation and delivery."""
     access = Access("session", "run", "owner", "access", "source", {"read": Grant("v1", (), lambda _: True)})
@@ -475,6 +525,7 @@ def compare_observations(jar):
         planning_sample(Path(tmp), jar)
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
+        replacement_sample(Path(tmp) / "replacement.sqlite3", jar)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
         check_scope(Path(tmp), jar)

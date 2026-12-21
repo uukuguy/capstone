@@ -221,6 +221,9 @@ def render_series(record, zh, *, policy=POLICY):
 
 
 def _calculation_history(proof, zh):
+    if "replacement" in proof:
+        return ("沿用前次选定的分析范围。以下结果均来自本轮新附件的重新计算。" if zh else
+                "This run applied the previous analysis bounds to the new file and calculated new results.")
     if "revalidation" in proof:
         if "reference" in proof:
             return ("已核对文件版本、计算方法和参数，按引用取回此前的结果。本轮没有重新读取原文件或重新计算。" if zh else
@@ -254,7 +257,7 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY):
         summary = json.loads(row["receipt"]["summary"])
         require(summary["schema"] == "sampled-series/2", "Unbound measurements cannot be promoted")
         role = row["receipt"]["outline"]["calculation"].get("role")
-        if key in refs or row.get("host_required") or role == "reference":
+        if key in refs or row.get("host_required") or role in {"reference", "replacement"}:
             selected[key] = summary
         latest[source] = (key, summary)
     if not selected:

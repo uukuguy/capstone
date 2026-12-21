@@ -2285,6 +2285,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           planned:packet.decision_need.planned===true,
           materialCount:config.resourceReferences?.length??0,
           results:packet.inputs?.results,
+          previousScope:packet.inputs?.previous_scope,
           referenced:packet.inputs?.referenced?.length??0,
           hasBasis:Boolean(packet.eligible_refs.length||packet.diagnostic_refs.length||Object.keys(packet.findings).length),
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
