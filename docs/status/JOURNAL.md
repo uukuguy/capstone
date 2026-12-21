@@ -2870,3 +2870,6 @@ check passed. No CI, integration or remote deployment performed.
 ## 2026-12-21
 
 - 16:47 [a1e195b58] Saved approved handoff with pinned research references and retained the deployment baseline. GitHub used the process proxy.
+- 17:08 Confirmed missing view schema exposed internal JSON. Six file-analysis attempts made no gateway calls.
+- 17:13 [6fd9564c1] Guarded delivery and exposed granted computation. 560 checks passed in 139 seconds. Pi setup used the process proxy.
+- 17:19 Local CSV and XLSX both computed 0.65 Hz, 20 Hz, 800 samples. Retries persisted. Dev backport passed 549 checks.

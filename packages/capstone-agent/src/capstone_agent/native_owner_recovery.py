@@ -68,11 +68,19 @@ def recover_exited_native_deliveries(service, executor) -> int:
                     if len(artifacts) == len(projected):
                         answer, summary = result.answer, None
                         if binding['delivery_recovery_format'] == 'formal-and-core/1':
-                            from capability_agent.application.answer_format import parse_answer_bundle
-                            bundle = parse_answer_bundle(answer, runtime_limits={'answer_summary_chars': 480})
-                            answer, summary = bundle.answer, bundle.summary
+                            from .answer_layout import reader_bundle, resolve_answer_layout
+                            from .answer_presentation import UNCONFIRMED
+                            layout = resolve_answer_layout(answer)
+                            if layout:
+                                answer, summary = layout.formal_markdown, layout.summary_markdown
+                            elif (bundle := reader_bundle(answer)) is not None:
+                                answer, summary = bundle.answer, bundle.summary
+                            else:
+                                answer = UNCONFIRMED
                         payload = terminal_payload_for_admission(
-                            AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
+                            AdmittedAttemptAnswer(answer, 'limited', 'limited')
+                            if binding['delivery_recovery_format'] == 'formal-and-core/1' and answer == UNCONFIRMED
+                            else AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
                         if summary:
                             payload['answer_core_summary'] = summary
                         outcome = 'recovered'

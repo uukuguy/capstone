@@ -372,6 +372,8 @@ class DelegatedRuntime:
                 # The text event is the replay record. A second metadata-only
                 # event for the same chunk carries no additional observation.
                 steps.annotate(event)
+                if core_reply and (request.native_context or {}).get('work_mode') == 'aligned':
+                    return
                 on_event({'event_type': 'assistant_process_delta', 'runtime_mode': self.runtime_mode,
                     'visibility': 'diagnostic', 'payload': {'text': delta[:16384]}})
                 return
@@ -688,8 +690,16 @@ class DelegatedRuntime:
         if result.failure is not None and result.failure.get('code') == 'native_product_delivery_incomplete':
             raise GoalReceiptPersistenceError('required report delivery was not confirmed')
         if core_reply and result.status == 'completed':
-            from capability_agent.application.answer_format import parse_answer_bundle
-            bundle = parse_answer_bundle(result.answer, runtime_limits={'answer_summary_chars': 480})
+            from .answer_layout import reader_bundle, resolve_answer_layout
+            from .answer_presentation import UNCONFIRMED
+            layout = resolve_answer_layout(result.answer)
+            if layout:
+                self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
+                return result.status, layout.formal_markdown
+            bundle = reader_bundle(result.answer)
+            if bundle is None:
+                self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
+                return 'blocked', UNCONFIRMED
             if track_business_state:
                 from .thread_work import checked_business_report
                 try:
