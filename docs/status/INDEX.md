@@ -9,7 +9,7 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 
 ## Active (read on resume & live project control)
 
-- [附件计算与答复交付](../reviews/2026-12-21-attachment-delivery.md)记录独立数据测试和部署边界。
+- [附件计算与答复交付](../reviews/2026-12-21-attachment-delivery.md)区分合成数据验收、原附件复跑和独立复算。
 
 - [三区开发版切换与实测](../reviews/2026-12-20-dky3-dev.md)记录当前候选、回退和未通过的交付项。
 

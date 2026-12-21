@@ -2879,3 +2879,8 @@ check passed. No CI, integration or remote deployment performed.
 - 17:29 [6953f7470] Moved recovery import. Seven changed modules passed Pyright. Four recovery checks passed.
 - 17:30 Canary passed restart, gateway, XLSX and reader checks. Stable rollout started after the idle check.
 - 17:35 Stable recovered three script errors, computed CSV correctly and passed reader checks. All three lanes audited at 6fd9564c1.
+- 17:37 [6578009c4] Merged #808 via process proxy. Offline rendering of the original 848-character answer recovered the missing schema.
+- 17:45 Local default model timed out. Original attempts selected the intranet model. Matched file digests and explicit model selection.
+- 17:51 Local original first turn completed. Verified both reader endpoints and independently reproduced the principal spectral peaks.
+- 17:56 The follow-up timed out during computation. Both reader endpoints returned a plan marked complete. Guided retries and a separate supplied-script run did not pass original follow-up acceptance.
+- 18:07 Audited a user-initiated stable run read-only. Reproduced the spectral result, isolated ten failed tool calls and checked Markdown rendering separately. No rollout or user-session edits.
