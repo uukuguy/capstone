@@ -1,10 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-22 06:38 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-22 07:15 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
 
-新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。状态机已接入引用优先级。Lean 验证 12 条引用性质，TLC 拒绝 12 条替换轨迹。14 轮执行器测试通过，查旧结果零次文件请求，时窗修改和重算均直接绑定。 下一步验证原 WAMS 连续追问、切换附件和重连接续，单独核对实际选择和任务交付。 保留本机和远端服务。
+新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。新增拒绝后的恢复验证，15 条控制定理和 17 条引用定理通过。19 轮 SDK 测试覆盖回看、重算和中间失败。WAMS 旧轨迹暴露合法拒绝仍未履行，独立验收可识别。 下一步用新构建复测 WAMS 及换附件、重连和引用场景。 保留本机和远端服务。
 
 优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 

@@ -22,6 +22,7 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 |---|---|---|
 | `readyFirst`、`modelBudget` | 可执行读取优先。已有票据、无预算或保留最终判断时不会重复唤醒 | 普通调度 `_route` |
 | `scheduleRefines`、`oneOwner`、`parallelReads` | 任意预算在有限判定表上保持调度结果。已占用请求不会另领模型，已许可独立读可并行推进 | 由 `lean_check.py --write` 生成 `scheduling_policy.py` 中的 144 个决定 |
+| `orderedRecovery`、`boundedRecovery`、`concurrentReceipt`、`heldSchedule` | 连续拒绝进入修正、换方案、停止重试。并发到达的回执另行处理。停止重试仍可推进独立读取或等待回执 | 同一生成文件中的 8 个恢复判定、`Work.reject` 和工作日志 |
 | `trace`、`terminalStable` | 修订不回退，同一修订的完成状态不变 | 指令、接管、领取、更新和交付的控制投影 |
 | `staleIgnored`、`unownedIgnored` | 旧修订、错误派发者、错误请求、撤回、未授权或依据变化均不能推进交付 | 托管票据 `_claimed`、`verify_transition` |
 | `deliveredBasis`、`noOpenWork` | 完整交付无待处理操作，每个有效必做项有同标识、同规则修订的成功回执 | `reconcile`、`_answer` 与工作日志核对 |
@@ -137,4 +138,17 @@ uv run --project packages/capstone-agent python tools/harness_verification/accep
 
 [Reference.lean](Reference.lean) 在操作已经选定后检查引用解析。宿主必须提供当前授权、同一版本、对象是否唯一、是否有与参数及方法完全相同的已核验结果。引用本身不授予权限。查询旧结果若未命中就停止该操作。普通计算命中则复用，未命中才允许绑定数据并计算。明确重算总是从数据来源执行。三种路径均无预览和模型调用。语义选择、结果解释、其他独立任务在此小步之外。
 
-[reference_check.py](reference_check.py) 审查 12 条定理的依赖，拒绝 10 个故障变体，生成 48 条路由、3 种调用序列和 72 个跨轮判定的有限表。可保留的引用最多经过 8 次已结束、范围不变、没有替换操作的中间轮次。归纳证明覆盖整个连续区间，缺一条件即中断。更长会话可重新选择明确来源。这个上限只限制自动接续。引用解析器的证明不证明输入事实的真实性，也不证明原始自然语言任务已识别完整。实际接入范围见[验证记录](../../docs/reviews/2026-12-22-harness-verification.md)。
+[reference_check.py](reference_check.py) 审查 17 条定理的依赖，拒绝 14 个故障变体，生成 48 条路由、3 种调用序列、72 个跨轮判定和 16 个重复选择判定。可保留的引用最多经过 8 次已结束、范围不变、没有替换操作的中间轮次。归纳证明覆盖整个连续区间，缺一条件即中断。更长会话可重新选择明确来源。这个上限只限制自动接续。引用解析器的证明不证明输入事实的真实性，也不证明原始自然语言任务已识别完整。实际接入范围见[验证记录](../../docs/reviews/2026-12-22-harness-verification.md)。
+
+### 区分迁移合法与请求履行
+
+同一份日志可以通过所有迁移规则，同时未交付用户要求的计算。用独立验收用例指定预期，避免从系统实际执行的动作反推目标。
+
+```sh
+python tools/harness_verification/trace_check.py --journal "$JOURNAL" --jar "$JAR" --expect-reference recall
+python tools/harness_verification/trace_check.py --journal "$JOURNAL" --jar "$JAR" --expect-reference refresh
+```
+
+选择与单次任务相符的一条命令。只对终态做目标验收。回看要求唯一的当前等值调用，仅查询原结果。重算要求按匹配口径重新绑定并执行。两者都须存在对这个回执的实际引用，不能另读文件开头、原始片段或另行运行脚本。合法受限的回复可以交付已核对的数值。仅有一条停止提示不满足目标。此检查不能证明表格算法或建议正确，也不能从自然语言中自动识别每一项要求。
+
+`Recovery` 独立核对拒绝后的阶段、原始判断位置、诊断是否相同、最近回执、工作图和许可。测试故意改变这几项事实，需要在首次错误处停止。拒绝响应的记录不得修改实际工作或模型预算。检查器不会写回用户日志。
