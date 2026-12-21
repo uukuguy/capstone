@@ -233,10 +233,15 @@ def _check_replay(replay, rate, n):
         require(math.isclose(tick, round(tick), abs_tol=1e-8) and 0 <= round(tick) < replay["windows"],
                 "Timestamp off the replay clock")
         ticks.append(round(tick))
-    _, candidate, confirmed, cleared = ticks
-    require((candidate is not None) == (replay["max_amplitude"] > replay["confirm_above"])
+    peak, candidate, confirmed, cleared = ticks
+    require((peak == 0) == (replay["max_amplitude"] == replay["reference"])
+            and (candidate is not None) == (replay["max_amplitude"] > replay["confirm_above"])
+            and (candidate is None or 0 < candidate <= peak)
             and (confirmed is None or candidate is not None and confirmed >= candidate + 2)
             and (cleared is None or confirmed is not None and cleared >= confirmed + 5)
+            and (replay["final_state"] == "baseline") == (replay["windows"] == 1)
+            and (replay["final_state"] != "candidate" or candidate is not None)
+            and (confirmed is None or cleared is not None or replay["final_state"] == "confirmed")
             and (replay["final_state"] != "confirmed" or confirmed is not None),
             "Invalid replay order")
 

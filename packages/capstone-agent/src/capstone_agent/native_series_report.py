@@ -10,7 +10,8 @@ from .answer_presentation import UNCONFIRMED
 from .native_materials import SERIES, _series_source
 
 
-POLICY = "measurement-delivery/1"
+LEGACY_POLICY = "measurement-delivery/1"
+POLICY = "measurement-delivery/2"
 
 
 def _fmt(value):
@@ -120,7 +121,44 @@ def _fits(record, zh):
     return lines
 
 
-def _replay(record, zh):
+def _monitoring_plan(record, zh):
+    """Describe the checked window rule and separate proposed actions from observations."""
+    trace = record["replay"]
+    maximum = _fmt(trace["max_amplitude"])
+    at = _fmt(trace["max_at_s"])
+    lower, upper = map(_fmt, record["band_hz"])
+    if zh:
+        return [
+            f"全部滑窗的幅值最大值为 **{maximum}**，出现在 {at} s。"
+            f"回放逐窗跟踪 {lower}–{upper} Hz 内的最大非直流分量，各窗峰值可能对应不同频率。"
+            "若只监测特定振荡，应限定频带，并核对相邻窗口的峰频是否连续。",
+            "#### 实时接入与通知建议",
+            "- **接入。** 接收通道标识、采样时间、测量值和质量标志。按采样时间对齐、去重。"
+            "缺样或失步时单独报告数据质量，停止累计连续窗，恢复后重新积累完整窗口。\n"
+            "- **首次越限。** 立即向值班台推送候选事件。附通道、起始时间、峰频、幅值、阈值和最近波形。"
+            "候选阶段明确标注待确认。\n"
+            "- **确认与跟踪。** 满足连续窗条件后用同一事件号升级通知，按订阅同步到移动端。"
+            "逐窗更新峰频和幅值趋势，标记确认、峰值和解除时刻，避免每窗重复推送。\n"
+            "- **人工复核。** 比对同时段其他通道和原始波形。幅值持续增长或影响范围扩大时，"
+            "升级给值班负责人并附相应处置预案。满足解除条件后通知并保留事件片段。",
+        ]
+    return [
+        f"The maximum window amplitude was **{maximum}** at {at} s. Each window selects the largest "
+        f"non-DC component in {lower}–{upper} Hz. This can select different frequencies. To track one "
+        "oscillation, set the target band and check frequency continuity between windows.",
+        "#### Proposed live feed and notifications",
+        "- **Input.** Collect the channel, timestamp, value and quality flag. Align times and remove duplicates. "
+        "Report gaps or loss of time sync separately. Reset the counters and wait for a complete window.\n"
+        "- **Candidate.** Notify the operator immediately. Mark the event as unconfirmed. Include the channel, "
+        "start time, peak frequency, amplitude, threshold and recent waveform.\n"
+        "- **Confirmation.** Update the same event and notify subscribers. Update frequency and amplitude trends "
+        "each window. Mark confirmation, peak and clearance times. Avoid duplicate alerts.\n"
+        "- **Review.** Compare other channels and the original waveform. If amplitude or scope keeps growing, "
+        "notify the lead operator and attach the applicable procedure. Report clearance and save the event data.",
+    ]
+
+
+def _replay(record, zh, policy):
     trace = record.get("replay")
     if not trace:
         return ["当前参数未生成滑窗告警回放。" if zh else "No sliding-window replay is available for these parameters."]
@@ -151,18 +189,21 @@ def _replay(record, zh):
     events.append(f"末窗状态为{state}" if zh else f"Final state is {state}")
     lines.append(("时间从所选窗口起点算起。" + "，".join(events) + "。" if zh else
                   "Times are relative to the selected window. " + ". ".join(events) + "."))
+    if policy == POLICY:
+        lines.extend(_monitoring_plan(record, zh))
     lines.append("以上为离线示例，未接入实时流或发送通知。上线前需用正常工况和已知事件校准阈值与误报率。"
                  if zh else "This offline example has no live feed and sends no alerts. "
                  "Calibrate thresholds and test false alerts on normal operation and known events before deployment.")
     return lines
 
 
-def render_series(record, zh):
+def render_series(record, zh, *, policy=POLICY):
     """Project only values checked by the sampled-series contract."""
-    return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh), *_replay(record, zh)])
+    require(policy in (POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh), *_replay(record, zh, policy)])
 
 
-def _assemblies(nodes, refs, zh):
+def _assemblies(nodes, refs, zh, *, policy=POLICY):
     """Preserve reference coverage alongside explicitly selected comparisons.
 
     Rebuild this selection during receipt recovery. Observations carried as
@@ -190,7 +231,7 @@ def _assemblies(nodes, refs, zh):
             title = "### 补充比较" if zh else "### Additional comparison"
         if len(selected) > 1:
             title += f" · {record['sha256'][:10]} · {len(products) + 1}"
-        products.append(title + "\n\n" + render_series(record, zh))
+        products.append(title + "\n\n" + render_series(record, zh, policy=policy))
     return list(selected), "\n\n".join(products)
 
 
@@ -244,13 +285,14 @@ def bind_report(nodes, delivery, instruction):
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
-def verify_report(nodes, result, instruction):
+def verify_report(nodes, result, instruction, *, policy=POLICY):
     """Check the panel, its owner refs and its separation from prose on replay."""
+    require(policy in (POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
     if result["outcome"] == "needs_input":
         return
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     refs = result["references"]
-    keys, panel = _assemblies(nodes, refs, zh)
+    keys, panel = _assemblies(nodes, refs, zh, policy=policy)
     if not keys:
         return
     require(all(refs.get(key) == nodes[key]["receipt"]["ref"] for key in keys), "Missing measurement reference")

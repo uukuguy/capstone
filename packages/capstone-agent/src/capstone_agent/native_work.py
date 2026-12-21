@@ -1365,12 +1365,11 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     work_acceptance.verify(state, nodes, result)
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
     if "product_policy" in state["scope"]:
-        require(state["scope"]["product_policy"] == REPORT_POLICY, "Unknown report policy")
         if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:
             require(json.loads(state["scope"]["series_reference"]) == series_reference(instruction),
                     "Reference scope does not match the instruction")
         verify_predecessor(state)
-        verify_report(nodes, result, instruction)
+        verify_report(nodes, result, instruction, policy=state["scope"]["product_policy"])
     else:
         require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
                     for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),

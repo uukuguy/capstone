@@ -3529,7 +3529,9 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     def check(updated):
         return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
                               REQUEST.instruction, updated["result"]["text"])
-    for mutation in ("reference", "measure", "prose", "owner", "policy"):
+    assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
+    assert "maximum window amplitude" in body and "different frequencies" in body
+    for mutation in ("reference", "measure", "prose", "owner", "policy", "version", "channel", "threshold"):
         changed = deepcopy(state)
         delivery = changed["result"]
         if mutation == "reference":
@@ -3540,6 +3542,12 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
             delivery["references"] = dict.fromkeys(delivery["references"], "foreign")
         elif mutation == "policy":
             changed["scope"].pop("product_policy")
+        elif mutation == "version":
+            changed["scope"]["product_policy"] = "measurement-delivery/1"
+        elif mutation == "channel":
+            delivery["text"] = body.replace("no live feed", "a live feed")
+        elif mutation == "threshold":
+            delivery["text"] = body.replace("consecutive exceedances", "missed observations")
         else:
             delivery["text"] += "\n\nIt was 31 Hz."
         with pytest.raises(ValueError):
@@ -3548,7 +3556,15 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         delivery = bind_report(state["nodes"], dict(text=raw, refs=[], outcome="complete"), "分析本轮数据")
         assert delivery["outcome"] == "limited" and "重复分量" in delivery["text"]
         assert "离线示例" in delivery["text"] and raw not in delivery["text"]
+        assert "实时接入与通知建议" in delivery["text"] and "同一事件号" in delivery["text"]
         verify_report(state["nodes"], dict(delivery, references=state["result"]["references"]), "分析本轮数据")
+    from capstone_agent.native_series_report import _assemblies, _compose, LEGACY_POLICY
+    legacy = deepcopy(state)
+    legacy["scope"]["product_policy"] = LEGACY_POLICY
+    _, panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=LEGACY_POLICY)
+    legacy["result"]["text"] = _compose(panel, "Retain the original interpretation.", False, False)
+    assert "Proposed live feed" not in legacy["result"]["text"]
+    assert check(legacy)["outcome"] == "complete"
     assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
     assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
     assert name in {t["function"]["name"] for t in requests[1]["tools"]}
@@ -4196,3 +4212,21 @@ def test_runner_records_abnormal_exit_before_failure_and_preserves_original_erro
         assert state["status"] == "interrupted" and state["interruption"]["model"] == "permitted"
     else:
         assert state["status"] == "active" and state["claim"]["permitted"]
+
+
+def test_measurement_peak_and_state_must_agree_with_first_events():
+    from capstone_agent.native_materials import _check_replay
+    from capstone_agent.native_series_report import _replay, POLICY
+
+    valid = dict(window_s=10, hop_s=1, windows=21, confirm_windows=3, clear_windows=5,
+                 first_candidate_s=12, first_confirmed_s=14, first_clear_s=25, max_at_s=18,
+                 final_state="watch", max_amplitude=8, reference=1, confirm_above=3, clear_below=1.5, column=2)
+    _check_replay(valid, 20, 600)
+    for changes in (dict(max_at_s=11), dict(first_candidate_s=10), dict(first_clear_s=None),
+                    dict(max_at_s=10), dict(final_state="baseline")):
+        with pytest.raises(ValueError):
+            _check_replay(valid | changes, 20, 600)
+    body = "\n".join(_replay(dict(replay=valid, band_hz=[0.1, 2]), True, POLICY))
+    assert all(fragment in body for fragment in (
+        "首次候选 12 s", "首次确认 14 s", "首次解除 25 s", "最大值为 **8**，出现在 18 s", "0.1–2 Hz", "未接入实时流"))
+    assert "建议" not in "\n".join(_replay({"replay": None}, True, POLICY))
