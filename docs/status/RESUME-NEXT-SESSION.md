@@ -1,8 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-21 23:12 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-21 23:30 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
+
+优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 
 用户指定内网离线期间只在本地研发。分支 `research/reasoning-execution-1221` 位于 `.worktrees/attachment-replay-1221`。[任务契约基线](../superpowers/specs/2026-12-21-harness-task-contract.md)已保存。[本地验证](../reviews/2026-12-21-reasoning-chain.md)覆盖同流确认项、核销、模型引用定位和未绑定反例。下一步接入语义复核触发条件和应用确认流程。保留原始输入，区分未关联文字与未确认意图。未推送、未部署。
 

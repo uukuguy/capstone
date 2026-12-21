@@ -745,6 +745,32 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
     return annotated
 
 
+def _lifecycle(state, kind, updates, details):
+    """Derive the host lifecycle from a domain-neutral event, before any I/O."""
+    require(not {"status", "revision"} & updates.keys(), "Lifecycle fields belong to the host")
+    require(state or kind == "instruction", "Work must start with an instruction")
+    after = {**state, **updates}
+    if kind == "instruction" or kind == "handoff" and details.get("reset"):
+        parent = state or updates.get("predecessor") or {}
+        cancelled = kind == "handoff" and state["status"] == "cancelled"
+        after.update(revision=parent.get("revision", 0) + 1, claim=None, result=None,
+                     status="cancelled" if cancelled else "active")
+    elif kind in {"retired_confirmed", "handoff"}:
+        require(state, "No work to reconcile")
+    else:
+        require(state.get("status") == "active", "Work is not active")
+        if kind == "cancelled":
+            after.update(status="cancelled", claim=None)
+        elif kind == "delivery" or kind == "decision" and "result" in updates:
+            after["status"] = "done"
+        elif kind not in {"dispatch", "observed", "withdrawn", "model_claim", "model_queue",
+                          "model_permit", "model_superseded", "decision", "inspect", "rejected", "model_failure"}:
+            raise InvalidPlan("Unknown work event")
+        if kind in {"decision", "inspect", "rejected", "model_failure"}:
+            after["claim"] = None
+    return after
+
+
 class Work:
     def __init__(self, journal: WorkJournal, authorize: Callable[[], Access | None], *,
                  max_models=64, max_reads=256):
@@ -779,7 +805,7 @@ class Work:
                 updates = dict(updates, repair=None)
             if kind in {"dispatch", "observed", "retired_confirmed"} and state.get("wake") in {"repair", "replan"}:
                 updates = dict(updates, wake=None, diagnostic=None)
-        after = {**state, **updates}
+        after = _lifecycle(state, kind, updates, details)
         current = self._access()
         if after["binding"] != current.binding():
             raise PermissionError("Work grant changed")
@@ -812,11 +838,9 @@ class Work:
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], claim=None, result=None, wake="revalidate", history=None,
+            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], wake="revalidate", history=None,
                            retired_direct={}, prior_direct=direct_guards(state),
-                           unresolved={}, diagnostic=None, correction=None, selection=None,
-                           revision=state["revision"] + 1,
-                           status="cancelled" if state["status"] == "cancelled" else "active")
+                           unresolved={}, diagnostic=None, correction=None, selection=None)
         return self._commit(state, updates, "handoff", reset=reset)
 
     def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None,
@@ -857,11 +881,11 @@ class Work:
         # inputs but retains their requirements. Never replay work on correction.
         previous = predecessor or state.get("predecessor")
         work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
-        updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
+        updates = dict(binding=access.binding(), instruction=instruction, scope=scope,
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
                        instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[], joining=[],
+                       nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        retired_direct=_open_direct(state), prior_direct=state.get("prior_direct", prior_direct or []),
@@ -959,7 +983,7 @@ class Work:
     def cancel(self):
         state, _ = self._load()
         if state.get("status") == "active":
-            self._commit(state, dict(status="cancelled", claim=None), "cancelled")
+            self._commit(state, {}, "cancelled")
 
     def claim(self, *, capacity=1, historical=None, capabilities=None, managed=False):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
@@ -1088,7 +1112,7 @@ class Work:
         state, _ = self._load()
         self._claimed(state, request)
         require(reason in ("confirmed_failure", "confirmed_not_sent"), "Verify the pending request first")
-        self._commit(state, dict(claim=None, wake="retry", diagnostic=reason,
+        self._commit(state, dict(wake="retry", diagnostic=reason,
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "model_failure", request=request)
 
@@ -1144,7 +1168,7 @@ class Work:
         recovery = None if state["recent"] else dict(
             stage=stage, since=previous.get("since", claim["through"]), constraint=digest(diagnostic),
             repeated=previous.get("constraint") == digest(diagnostic))
-        self._commit(state, dict(claim=None, wake="replan" if recovery and stage == "replan" else "repair",
+        self._commit(state, dict(wake="replan" if recovery and stage == "replan" else "repair",
                                  repair=recovery, diagnostic=diagnostic,
                                  recent=list(dict.fromkeys([*claim["recent"], *state["recent"]]))),
                      "rejected", request=request, recovery=stage if recovery else "changed")
@@ -1172,7 +1196,7 @@ class Work:
                     and set(record) == {"key", "through"} and isinstance(record["key"], str)
                     and record != state.get("history"), "Invalid history selection")
             self.history(**record)
-            self._commit(state, dict(claim=None, history=record, wake="inspect", recent=claim["recent"] + state["recent"]),
+            self._commit(state, dict(history=record, wake="inspect", recent=claim["recent"] + state["recent"]),
                          "inspect", request=request, selection=record)
             return
         changes = proposal.get("changes", [])
@@ -1271,7 +1295,7 @@ class Work:
         # rejected proposals and a lost lease cannot consume a presentation.
         deferred = [key for key in claim.get("deferred", ()) if nodes[key] == state["nodes"][key]]
         joining = [k for k in claim.get("joining", ()) if nodes[k] == state["nodes"][k]]
-        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working,
+        updates: dict[str, Any] = dict(nodes=nodes, focus=focus, history=None, working=working,
                                       deferred=deferred, joining=joining)
         actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
                    and nodes[c["id"]] != state["nodes"].get(c["id"])]
@@ -1294,7 +1318,7 @@ class Work:
             # Only the host can supply this callback. Optional final findings
             # and the normalized delivery share a single revision check.
             answer = build_answer(deepcopy(nodes)) if build_answer is not None else proposal["answer"]
-            updates.update(result=_answer(nodes, answer), status="done")
+            updates.update(result=_answer(nodes, answer))
         elif "focus" in proposal and not changes and not external:
             require(focus and focus != state["focus"], "Already in focus")
             updates.update(wake="inspect")
@@ -1314,7 +1338,7 @@ class Work:
         require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
                 and not _waiting(state), "Work can still progress")
         result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=delivery_limits(state["nodes"])))
-        self._commit(state, dict(result=result, status="done"), "delivery", author="host", reason=route["reason"])
+        self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
 
     def deliver(self, answer):
@@ -1322,7 +1346,7 @@ class Work:
         state, _ = self._load()
         require(state.get("status") == "active" and not state["claim"], "Not available for delivery")
         result = _answer(state["nodes"], answer)
-        self._commit(state, dict(result=result, status="done"), "delivery", author="host")
+        self._commit(state, dict(result=result), "delivery", author="host")
 
     def dispatch(self, capacity=1, *, during=None):
         """Return only newly committed requests. Never re-send an unresolved request."""

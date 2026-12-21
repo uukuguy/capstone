@@ -35,9 +35,63 @@ def changes(previous, current):
     return patch
 
 
+CONTROL = "work-lifecycle/1"
+
+
+def verify_transition(before, event):
+    """Check the control projection of a proposed event without applying its data patch."""
+    require(event["control"] == CONTROL, "Unsupported work lifecycle")
+    kind, patch, details = event["kind"], event["patch"], event["details"]
+    old = before.get("status")
+    new = patch.get("status", old)
+    revision = before.get("revision", 0)
+    claim = before.get("claim")
+    next_claim = patch.get("claim", claim)
+    result = patch.get("result", before.get("result"))
+    reset = kind == "handoff" and details.get("reset") is True
+    require(old in {"active", "done", "cancelled"} or not before and kind == "instruction",
+            "Work must start with an instruction")
+    if kind == "instruction" or reset:
+        if not before and patch.get("predecessor"):
+            revision = patch["predecessor"]["revision"]
+        revision += 1
+        target = "cancelled" if reset and old == "cancelled" else "active"
+        require(new == target and next_claim is None, "Invalid work revision change")
+    elif kind in {"handoff", "retired_confirmed"}:
+        require(new == old and next_claim == claim and result == before.get("result"),
+                "Bookkeeping changed the work outcome")
+    else:
+        require(old == "active", "Closed work cannot advance")
+        if kind in {"decision", "inspect", "model_failure", "rejected", "model_queue",
+                    "model_superseded", "model_permit"}:
+            require(claim and details.get("request") == claim["request"], "Unowned model transition")
+            if kind in {"model_queue", "model_permit", "model_superseded"} and next_claim is not None:
+                require(next_claim["request"] == claim["request"], "Changed model request")
+            else:
+                require(next_claim is None and kind not in {"model_queue", "model_permit"},
+                        "Invalid model claim release")
+        elif kind == "model_claim":
+            require(claim is None and next_claim and next_claim.get("revision") == revision
+                    and next_claim.get("request"), "Invalid model claim")
+        elif kind == "cancelled":
+            require(next_claim is None, "Cancelled work retained a claim")
+        elif kind in {"dispatch", "observed", "withdrawn", "delivery"}:
+            require(next_claim == claim, "Unexpected model claim change")
+        else:
+            require(False, "Unknown work transition")
+        allowed = {"delivery": {"done"}, "decision": {"active", "done"}, "cancelled": {"cancelled"}}
+        require(new in allowed.get(kind, {"active"}), "Invalid work status change")
+    proposed_revision = patch.get("revision", before.get("revision"))
+    require(type(proposed_revision) is int and proposed_revision == revision, "Invalid work revision")
+    require((new == "done" and isinstance(result, dict) and next_claim is None)
+            or (new != "done" and result is None), "Invalid work result ownership")
+
+
 def reduce_event(state, event):
     require(event["schema"] == SCHEMA and event["seq"] == state.get("seq", 0) + 1,
             "Invalid work stream sequence")
+    if "control" in event:  # Historical events predate lifecycle enforcement.
+        verify_transition(state, event)
     for key, value in event["patch"].items():
         if key in INDEXES:
             state.setdefault(key, {}).update(value)
@@ -121,7 +175,8 @@ class WorkJournal:
                 raise ConcurrentUpdate("Work advanced")
             seq = head[0] + 1
             event = dict(schema=SCHEMA, stream=self.stream, seq=seq, at_ns=time_ns(), previous=head[1],
-                         kind=kind, details=details, patch=changes(before, after))
+                         control=CONTROL, kind=kind, details=details, patch=changes(before, after))
+            verify_transition(before, event)
             checksum = digest(event)
             db.execute("INSERT INTO work_events VALUES(?,?,?,?)", (self.stream, seq, encode(event), checksum))
             if seq % self.interval == 0:
