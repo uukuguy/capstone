@@ -2903,3 +2903,4 @@ check passed. No CI, integration or remote deployment performed.
 - 23:45 [f62604325] Separated instruction execution from session coordination to review multi-turn ownership, recovery and verification.
 - 2026-12-22 00:07 [2c7229bee] Separated session and instruction responsibilities to define multi-turn acceptance.
 - 2026-12-22 00:16 [c481d6fff] Audited two original attachment rounds and distinguished selected history from committed continuation.
+- 2026-12-22 00:23 [093efc47a] Bind primary and supplemental instruction application proofs to conversation settlement even after lost transport acknowledgements.

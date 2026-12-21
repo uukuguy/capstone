@@ -3,39 +3,67 @@ from hashlib import sha256
 
 from capability_agent.runtime.work_graph import digest
 
-from .thread_protocol import ThreadProtocolError
+from .session_verification import _check, _ordered_updates, verify_application
 
 
-def _check(condition):
-    if not condition:
-        raise ThreadProtocolError("instruction application does not match the current work")
+def command_gate(snapshot, command, archived):
+    """Only control of a running owner is legal until the Thread has execution capacity."""
+    if archived:
+        return 'thread_archived'
+    if snapshot.run.state != 'open':
+        return 'run_not_open'
+    if command['run_id'] is not None and command['run_id'] != snapshot.run.run_id:
+        return 'run_mismatch'
+    if snapshot.current_attempt is not None and command['kind'] not in {
+            'cancel_work', 'pause_goal', 'cancel_goal', 'revise_goal_objective',
+            'queue_instruction', 'withdraw_instruction'}:
+        return 'attempt_in_progress'
+    return None
 
 
-def _positive(value):
-    return type(value) is int and value > 0
+def close_transport(work, attempt_id):
+    """Close only the current transport. Already sent input is never implicitly retried."""
+    for item in work.get('instruction_queue', ()):
+        if item['attempt_id'] != attempt_id:
+            continue
+        if item['state'] == 'delivering':
+            item['state'] = 'delivery_unknown'
+        elif (item['state'] == 'pending' and item.get('mode') == 'interrupt'
+              and work.get('cancel_requested')):
+            item['state'] = 'withdrawn'
 
 
-def _ordered_updates(work, attempt_id):
-    return [item for item in work.get("instruction_queue", ())
-            if item["attempt_id"] == attempt_id and item.get("mode") is None]
-
-
-def verify_application(work, attempt_id, application):
-    """Recheck the public control fields independently on admission and snapshot read."""
-    _check(isinstance(application, dict)
-           and set(application) == {"schema", "revision", "through", "updates"}
-           and application["schema"] == "instruction-application/1"
-           and _positive(application["revision"]) and _positive(application["through"])
-           and application["through"] > 1 and isinstance(application["updates"], list))
-    admitted = [row["id"] for row in _ordered_updates(work, attempt_id) if row["state"] == "admitted"]
-    _check(len(admitted) == len(application["updates"]))
-    through = 1
-    for index, (identity, update) in enumerate(zip(admitted, application["updates"], strict=True), 1):
-        _check(isinstance(update, dict) and set(update) == {"id", "revision", "through"}
-               and update["id"] == identity and _positive(update["revision"])
-               and update["revision"] == application["revision"] + index
-               and _positive(update["through"]) and through < update["through"] < application["through"])
-        through = update["through"]
+def select_successor(before, terminal, attempt_id, phase, terminal_payload, organizer_active, recovered_work_id):
+    """Return (work, instruction, explicit interrupt) without allocating an Attempt."""
+    if terminal.current_attempt is not None:
+        return None
+    source = before.current_attempt
+    if recovered_work_id is None:
+        if source is None or source.attempt_id != attempt_id:
+            return None
+    elif source is not None:
+        return None
+    outcome = terminal_payload or {}
+    settled_failure = (phase == 'failed' and terminal_payload is not None
+                       and (outcome.get('outcome') or {}).get('execution_state') not in {
+                           'unknown', 'delivery_recovery_pending'}
+                       and outcome.get('error_code') not in {
+                           'native_execution_outcome_unknown', 'native_process_cleanup_unconfirmed',
+                           'native_result_retention_expired'})
+    for work in before.works:
+        if (work.get('latest_attempt_id') != attempt_id or not work.get('conversation_mode')
+                or work.get('cancel_requested') or 'goal_mode' in work
+                or recovered_work_id is not None and recovered_work_id != work['work_id']):
+            continue
+        pending = [item for item in work.get('instruction_queue', ())
+                   if item['attempt_id'] == attempt_id and item['state'] == 'pending']
+        for item in pending:
+            if item.get('mode') == 'interrupt' and recovered_work_id is None:
+                return work['work_id'], item, True
+        if (pending and not organizer_active and (phase == 'completed' or settled_failure)
+                and pending[0].get('mode') != 'interrupt'):
+            return work['work_id'], pending[0], False
+    return None
 
 
 def apply_committed(work, attempt_id, receipt):

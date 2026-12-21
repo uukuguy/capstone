@@ -82,6 +82,38 @@ def test_mission_ownership_check_precedes_settlement_lock(execution_store, monke
     assert observations == [claim.workspace_name]
 
 
+def test_supplement_arriving_at_completion_has_only_one_owner(queue_store):
+    """Pending input becomes a new instruction. It was not applied to the previous result."""
+    from hashlib import sha256
+    from capstone_agent.thread_protocol import ThreadSnapshot
+
+    store, tid = queue_store
+    store.submit_command(command(store, tid, "send_message", "first", payload={"text": "Read A"}))
+    first = store.claim_attempt("first_worker", 30)
+    work = store.snapshot(tid).works[0]
+    attempt = first.attempt.attempt_id
+    change = command(store, tid, "queue_instruction", "late", work_id=work["work_id"],
+                     revision=work["revision"], payload={"text": "Read B instead"})
+    assert store.submit_command(change).status == "accepted"
+    effect = dict(attempt_id=attempt, task_id="pi-" + sha256((attempt + "\0conversation").encode()).hexdigest(),
+                  through=9, revision=1, updates=[])
+    store.finish_attempt(first, phase="completed", payload=dict(
+        answer="Read A", work_application=effect, work_fulfillment=dict(outcome="complete", gap_count=0)))
+    snap = store.snapshot(tid)
+    saved = ThreadSnapshot.from_document(snap.to_document()).works[0]
+    assert saved["task_state"]["revision_ref"] == attempt
+    assert saved["task_state"]["instruction_application"]["updates"] == []
+    successor = store.claim_attempt("second_worker", 30)
+    assert successor.attempt.attempt_id != attempt
+    assert successor.instruction == "Read B instead"
+    assert successor.submission["_instruction_command_id"] == "cmd_late"
+    assert "Read B instead" not in [m["content"] for m in successor.conversation_context.messages]
+    assert store.submit_command(change).status == "accepted"
+    store.finish_attempt(successor, phase="completed", payload={"answer": "Read B"})
+    assert store.snapshot(tid).current_attempt is None
+    assert store.snapshot(tid).works[0]["task_state"]["instruction_command_id"] == "cmd_late"
+
+
 @pytest.mark.parametrize("lost_ack", [True, False])
 def test_session_effect_is_bound_to_work_and_replayed_once(queue_store, lost_ack):
     from hashlib import sha256

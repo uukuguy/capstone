@@ -130,6 +130,7 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
     if work is None or not (work.get('conversation_mode') or 'goal_mode' in work):
         return snapshot, work_payload
     previous = work.get('task_state')
+    original = work
     predecessor = None if previous is None else previous['revision_ref']
     if predecessor == attempt.attempt_id:
         predecessor = previous['previous_revision_ref']
@@ -174,6 +175,8 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
             state['business_report_source'] = report_source['business_report_source']
     settled = {**work, 'task_state': state}
     settled.pop('task_decision', None)
+    from .session_verification import verify_settlement
+    verify_settlement(snapshot.thread_id, original, settled, attempt, phase, submission)
     snapshot = replace(snapshot, works=tuple(
         settled if item['work_id'] == work_id else item for item in snapshot.works))
     return snapshot, {**work_payload, 'work': project_work(snapshot, settled)}
@@ -203,13 +206,8 @@ def transition_work(snapshot, task_context, attempt_id, status):
             work['consumed_message_count'] = len(work['messages'])
     if status in {'completed', 'failed', 'cancelled', 'interrupted'}:
         goal_followup = work.pop('goal_followup', False)
-        for item in work.get('instruction_queue', []):
-            if item['attempt_id'] != attempt_id:
-                continue
-            if item['state'] == 'delivering':
-                item['state'] = 'delivery_unknown'
-            elif item['state'] == 'pending' and item.get('mode') == 'interrupt' and work.get('cancel_requested'):
-                item['state'] = 'withdrawn'
+        from .session_control import close_transport
+        close_transport(work, attempt_id)
         work['cancel_requested'] = False
         pending = work.pop('pending_goal_control', None)
         if pending is not None:
@@ -354,17 +352,17 @@ def parse_command(command):
 
 
 def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_after_attempt=False):
-    """Return a new snapshot and rejection; never queue an unsupported executor."""
-    if archived:
-        return snapshot, 'thread_archived', None
-    if snapshot.run.state != 'open':
-        return snapshot, 'run_not_open', None
-    if command['run_id'] is not None and command['run_id'] != snapshot.run.run_id:
-        return snapshot, 'run_mismatch', None
-    if snapshot.current_attempt is not None and command['kind'] not in {
-            'cancel_work', 'pause_goal', 'cancel_goal', 'revise_goal_objective',
-            'queue_instruction', 'withdraw_instruction'}:
-        return snapshot, 'attempt_in_progress', None
+    """Check a command proposal before either Thread store may persist it."""
+    from .session_control import command_gate
+    from .session_verification import verify_command
+    rejection = command_gate(snapshot, command, archived)
+    decision = ((snapshot, rejection, None) if rejection is not None else
+                _propose_work(snapshot, command, goal_followup=goal_followup, queue_after_attempt=queue_after_attempt))
+    verify_command(snapshot, command, decision)
+    return decision
+
+
+def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
     from .thread_service import _application_case_active, _application_context_lock
     if (context_lock := _application_context_lock(snapshot)) is not None:
         return snapshot, context_lock, None
@@ -628,8 +626,8 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
             prior = next(item for item in works if item['work_id'] == previous['work_id'])
             prior['consumed_message_count'] = len(prior['messages'])
             staged = replace(snapshot, works=tuple(works))
-        saved, rejection, work = apply_work(staged, {**command, 'kind': 'work_message',
-            'payload': {'text': command['payload'].get('text')}}, archived=archived, goal_followup=followup)
+        saved, rejection, work = _propose_work(staged, {**command, 'kind': 'work_message',
+            'payload': {'text': command['payload'].get('text')}}, goal_followup=followup, queue_after_attempt=False)
         if rejection is not None:
             return snapshot, rejection, None
         assert work is not None
@@ -888,7 +886,7 @@ def parse_snapshot(document):
                 seen_instructions.add(item['id'])
                 previous_sequence = item['sequence']
         if 'instruction_application' in work.get('task_state', {}):
-            from .session_control import verify_application
+            from .session_verification import verify_application
             state = work['task_state']
             if state['execution']['phase'] != 'completed' or 'fulfillment' not in state:
                 raise ThreadProtocolError('missing instruction fulfillment')

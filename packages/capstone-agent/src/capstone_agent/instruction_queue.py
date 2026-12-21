@@ -173,6 +173,8 @@ def access(service, claim, operation, identity=None):
             return snapshot, item, None
         if item is None:
             raise ThreadExecutionError('changed instruction is unavailable')
+        from .session_verification import verify_transport
+        verify_transport(queue, updated, identity, claim.attempt.attempt_id, operation)
         works = deepcopy(list(snapshot.works))
         saved = next(item for item in works if item['work_id'] == work['work_id'])
         saved['instruction_queue'] = updated
@@ -242,36 +244,21 @@ def prepare_replacement(before, terminal, attempt_id, submission, *, phase=None,
     from .enterprise_context import TaskContext
     import secrets
 
-    selection = replacement_item(before, attempt_id) if recovered_work_id is None else None
-    interrupt = selection is not None
-    outcome = terminal_payload or {}
-    settled_failure = (phase == 'failed' and terminal_payload is not None
-                       and (outcome.get('outcome') or {}).get('execution_state') not in {'unknown', 'delivery_recovery_pending'}
-                       and outcome.get('error_code') not in {
-                           'native_execution_outcome_unknown', 'native_process_cleanup_unconfirmed',
-                           'native_result_retention_expired'})
-    if (selection is None and not organizer_active and (phase == 'completed' or settled_failure)
-            and terminal.current_attempt is None):
-        source = before.current_attempt
-        if recovered_work_id is not None or (source is not None and source.attempt_id == attempt_id):
-            for work in before.works:
-                if recovered_work_id is not None and work['work_id'] != recovered_work_id:
-                    continue
-                if (work.get('latest_attempt_id') == attempt_id and work.get('conversation_mode')
-                        and not work.get('cancel_requested') and 'goal_mode' not in work):
-                    item = next((item for item in work.get('instruction_queue', ())
-                                 if item['attempt_id'] == attempt_id and item['state'] == 'pending'
-                                 and item.get('mode') != 'interrupt'), None)
-                    if item is not None:
-                        selection = (work['work_id'], item)
-                        break
+    from .session_control import select_successor
+    from .session_verification import verify_successor
+
+    selection = select_successor(before, terminal, attempt_id, phase, terminal_payload,
+                                 organizer_active, recovered_work_id)
     if selection is None:
         return None
-    work_id, selected = selection
+    work_id, selected, interrupt = selection
     works = deepcopy(terminal.works)
     work = next(item for item in works if item['work_id'] == work_id)
     queued = next(item for item in work['instruction_queue'] if item['id'] == selected['id'])
     queued['state'] = 'admitted'
+    # The source stays traceable. This is now the successor's primary input,
+    # not a supplement applied to the already committed source revision.
+    queued.setdefault('mode', 'after_attempt')
     work.update(status='queued', revision=work['revision'] + 1, messages=[queued['text']],
                 consumed_message_count=0, cancel_requested=False)
     context = TaskContext.from_document(work['task_context'])
@@ -293,4 +280,6 @@ def prepare_replacement(before, terminal, attempt_id, submission, *, phase=None,
                   if attachments else {}),
                **({'supersedes_attempt_id': attempt_id} if interrupt else {}), 'work_id': work_id,
                'work': project_work(snapshot, work)}
-    return snapshot, current, task_context, frozen, payload
+    result = snapshot, current, task_context, frozen, payload
+    verify_successor(before, terminal, result, attempt_id)
+    return result
