@@ -26,8 +26,8 @@ def _number(value):
 
 def _series_parameters(args):
     require(isinstance(args, dict) and not args.keys() - {
-        "time_column", "columns", "sample_rate_hz", "last_seconds", "band_hz"
-    }, "Unknown sample selection")
+        "time_column", "columns", "sample_rate_hz", "last_seconds", "band_hz", "fresh"
+    } and type(args.get("fresh", False)) is bool, "Unknown sample selection")
     if "time_column" in args:
         require(type(args["time_column"]) is int and 1 <= args["time_column"] <= 64, "Invalid time column")
     if "columns" in args:

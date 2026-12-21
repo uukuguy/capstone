@@ -3,8 +3,10 @@
 from hashlib import sha256
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
 
 from capability_agent.runtime.work_graph import digest, require
 
@@ -84,6 +86,33 @@ class NativeMaterials:
             return []
         names = set(re.findall(r"\bCAPSTONE_INPUT_[1-9][0-9]*\b", command))
         return [_identity(self.records[key]) for key, variable in self.variables.items() if variable in names][:16]
+
+    def current_bytes(self, source):
+        """The new owner must verify its own staged bytes, even on a cache hit."""
+        row = self.records.get(source["id"])
+        if (not self.bash or not row or OPEN not in self.methods or source["id"] in self.historical
+                or _identity(row) != source or not 0 < row["size_bytes"] <= 64 * 1024 * 1024):
+            return False
+        try:
+            root = self.root.resolve(strict=True) / "resources"
+            path = root / source["id"] / row["file_name"]
+            if (path.resolve(strict=True) != path or path.parent.parent != root
+                    or path.parent.name != source["id"] or path.name != row["file_name"]):
+                return False
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size != row["size_bytes"]:
+                    return False
+                checksum, remaining = sha256(), info.st_size
+                while remaining:
+                    chunk = handle.read(min(1 << 20, remaining))
+                    if not chunk:
+                        return False
+                    checksum.update(chunk)
+                    remaining -= len(chunk)
+                return not handle.read(1) and checksum.hexdigest() == source["sha256"]
+        except (OSError, ValueError, RuntimeError):
+            return False
 
 
 def program_inputs(nodes, bindings):
@@ -167,8 +196,8 @@ def _verify_series(result, source, options, *, history=False):
             result.get("sha256") == source["sha256"] and result.get("checks") == {
                 "uniform_time": True, "direct_dft": True}, "Unverified series input")
     require(isinstance(options, dict) and options.keys() <= {
-        "input", "time_column", "columns", "band_hz", "sample_rate_hz", "last_seconds"
-    }, "Invalid series options")
+        "input", "time_column", "columns", "band_hz", "sample_rate_hz", "last_seconds", "fresh"
+    } and type(options.get("fresh", False)) is bool, "Invalid series options")
     require({"sample_rate_hz", "samples", "source_rows", "band_hz", "signals", "modes"} <= result.keys(),
             "Incomplete series receipt")
     rate, n, count = result["sample_rate_hz"], result["samples"], result["source_rows"]
@@ -258,8 +287,14 @@ def series_receipt(nodes, call, result, *, task, call_id):
     require(isinstance(text, str) and len(text.encode()) <= 12000, "Series receipt exceeds its budget")
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
-    return [text], dict(program_inputs=[source], calculation=dict(options=args, variable=variable,
-                                                                result_digest=digest(parsed)))
+    proof = dict(options=args, variable=variable, result_digest=digest(parsed))
+    previous = call.get("revalidation")
+    require(details.get("revalidated", False) is (previous is not None), "Unconfirmed reuse")
+    if previous:
+        require(not args.get("fresh") and proof["result_digest"] == previous["result_digest"],
+                "Revalidated calculation changed")
+        proof["revalidation"] = previous
+    return [text], dict(program_inputs=[source], calculation=proof)
 
 
 def _series_source(row, nodes):
@@ -277,6 +312,13 @@ def _series_source(row, nodes):
                     and item.get("variable") == proof["variable"] and _source(item) == _source(source)
                     for node in nodes.values()), "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
+    if "revalidation" in proof:
+        record = proof["revalidation"]
+        require(isinstance(record, dict) and isinstance(record.get("slot"), str)
+                and record["slot"].startswith("recheck_") and not options.get("fresh")
+                and record.get("result_digest") == digest(summary)
+                and row["scope"].get(record["slot"]) == _stamp(record, source, options),
+                "Revalidation is not bound to this input and method")
     return _source(source)
 
 
@@ -312,3 +354,81 @@ def material_limits(nodes, basis):
                 nodes[key]["kind"] == "external" and nodes[key]["status"] == "error"
                 and nodes[key].get("tool") in {OPEN, RANGE, SERIES, "bash", "read", "write", "edit"}))
     return gaps
+
+
+def _parameters(options):
+    # The private variable is a binding in this process. It is not part of
+    # the computation. Its exact source is checked independently.
+    return {k: v for k, v in options.items() if k not in {"input", "fresh"}}
+
+
+def _stamp(record, source, options):
+    return digest(["calculation-recheck/1", record, source, _parameters(options)])
+
+
+def prior_calculations(state, predecessor, previous_executor, executor):
+    """Offer a bounded private index of settled, explicitly delivered products."""
+    if not previous_executor or not executor or dict(executor) != previous_executor:
+        return []
+    if not all(isinstance(executor.get(k), str) and len(executor[k]) == 64
+               for k in ("executor_revision", "runtime_lock_sha256")):
+        return []
+    nodes = state["nodes"]
+    refs = state["result"]["references"]
+    eligible = sorted((k for k in refs if k in nodes and nodes[k].get("tool") == SERIES
+                       and nodes[k]["status"] == "ok" and nodes[k]["receipt"]["ref"] == refs[k]),
+                      key=lambda k: (-nodes[k]["observed_at"], k))
+    choices = []
+    for key in eligible[:8]:
+        row = nodes[key]
+        receipt = row["receipt"]
+        summary = json.loads(receipt["summary"])
+        if summary.get("schema") != "sampled-series/2":
+            continue
+        _series_source(row, nodes)
+        outline = receipt["outline"]
+        source, = outline["program_inputs"]
+        options = _parameters(outline["calculation"]["options"])
+        proof = dict(predecessor=digest(predecessor), node=key, method=digest(previous_executor),
+                     slot=f"recheck_{len(choices)}", result_digest=digest(summary))
+        choices.append(dict(proof=proof, source=source, options=options, body=receipt["summary"],
+                            stamp=_stamp(proof, source, options)))
+    return choices
+
+
+def revalidate_calculation(nodes, call, materials, choices):
+    """Only an already committed selection can claim an equivalent computation."""
+    if call["tool"] != SERIES or not choices:
+        return None
+    opened = {item["variable"]: item for row in nodes.values() if row.get("tool") == OPEN and row["status"] == "ok"
+              and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
+    selection = digest(call["arguments"]) if "arguments" in call else call["fingerprint"]
+    for candidate in choices:
+        source = candidate["source"]
+        variable = materials.variables.get(source["id"])
+        if variable not in opened or _source(opened[variable]) != _source(source):
+            continue
+        options = candidate["options"]
+        alternatives = [dict(options, input=variable)]
+        if len(opened) == 1:
+            alternatives.append(options)
+        if not any(selection == digest(args) or selection == digest(dict(args, fresh=False)) for args in alternatives):
+            continue
+        if not materials.current_bytes(source):
+            return None
+        return dict(proof=candidate["proof"], result=dict(request=call["request"], variable=variable,
+                                                         body=candidate["body"]))
+    return None
+
+
+def verify_predecessor(state):
+    for row in state["nodes"].values():
+        if row.get("tool") != SERIES or row["status"] != "ok":
+            continue
+        proof = row["receipt"]["outline"]["calculation"]
+        if "revalidation" in proof:
+            recheck = proof["revalidation"]
+            slot = recheck["slot"]
+            require(state.get("predecessor") and recheck["predecessor"] == digest(state["predecessor"])
+                    and slot in state["scope"] and row["scope"].get(slot) == state["scope"][slot],
+                    "Calculation belongs to a different predecessor")

@@ -41,6 +41,7 @@ def test_application_selection_has_exact_unicode_source_and_no_raw_tool_or_path(
     {"parameters": {"band_hz": [1, 0]}}, {"parameters": {"sample_rate_hz": float('nan')}},
     {"parameters": {"columns": [2, 2]}}, {"parameters": {"last_seconds": -1}},
     {"operation": "bash"}, {"required": False}, {"withdraw": True}, {"sha256": "malformed"},
+    {"parameters": {"fresh": 1}}, {"parameters": {"revalidated": True}},
 ])
 def test_selection_rejects_model_fields_and_invalid_source(change):
     with pytest.raises(InputRejected):

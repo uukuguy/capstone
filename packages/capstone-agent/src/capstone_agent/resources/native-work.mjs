@@ -74,9 +74,10 @@ export function seriesTool(config,bash){
       band_hz:{type:'array',items:{type:'number',minimum:0},minItems:2,maxItems:2,description:'[lower, upper] in Hz, within Nyquist.'},
       sample_rate_hz:{type:'number',exclusiveMinimum:0,description:'Known rate for an index. Checked against timestamps.'},
       last_seconds:{type:'number',exclusiveMinimum:0,description:'Restrict the analysis to a trailing interval.'},
+      fresh:{type:'boolean',description:'Run again even when an identical verified result is available.'},
     }},
     async execute(id,args,signal){
-      const {input,...options}=args;
+      const {input,fresh,...options}=args;
       const candidates=(config.workInputs??[]).filter(r=>input===undefined||r.variable===input);
       if(candidates.length!==1)throw Error('Select one opened input by its variable in file_access.');
       const {variable,sha256}=candidates[0];
@@ -84,11 +85,19 @@ export function seriesTool(config,bash){
       if(Buffer.byteLength(request)>8192||/[\r\n]/.test(request))throw Error('Invalid series selection.');
       const command="export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"+
         "exec python3 -I -B '"+path.replaceAll("'","'\\''")+"' <<'CAPSTONE_REQUEST'\n"+request+"\nCAPSTONE_REQUEST";
+      const previous=config.workRechecks?.get(id);
+      config.workRechecks?.delete(id);
       let result;
       try{
-        const raw=await run.execute(id,{command,timeout:45},signal);
-        if(raw.isError||raw.content?.length!==1)throw Error();
-        result=JSON.parse(raw.content[0].text);
+        signal?.throwIfAborted();
+        if(previous){
+          if(fresh||previous.request!==id||previous.variable!==variable)throw Error();
+          result=JSON.parse(previous.body);
+        }else{
+          const raw=await run.execute(id,{command,timeout:45},signal);
+          if(raw.isError||raw.content?.length!==1)throw Error();
+          result=JSON.parse(raw.content[0].text);
+        }
       }catch{
         signal?.throwIfAborted();
         throw Error('The isolated series calculation did not return a usable result.');
@@ -96,7 +105,7 @@ export function seriesTool(config,bash){
       if(result?.error)throw Error(result.error);
       if(result?.schema!=='sampled-series/2'||result.sha256!==sha256)throw Error('Invalid series receipt.');
       return {content:[{type:'text',text:JSON.stringify(result)}],
-        details:{capability:seriesName,ok:true,variable,selection:args}};
+        details:{capability:seriesName,ok:true,variable,selection:args,...(previous?{revalidated:true}:{})}};
     },
   };
 }
@@ -413,7 +422,7 @@ function decisionBrief(view){
     'Otherwise choose only work that can change the answer. Keep findings in that same decision.';
 }
 
-export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,canonicalize,bindInputs}){
+export function installWorkLoop(session,{request,invoke,prepare,steering,emit,project,bindReferences,options,canonicalize,bindInputs,bindRechecks}){
   const agent=session.agent;
   const {transformContext:transform,beforeToolCall:before,shouldStopAfterTurn:stop}=agent;
   const running=new Map();
@@ -430,6 +439,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       combined.throwIfAborted();
       if(call.wait_ms)await delay(call.wait_ms,undefined,{signal:combined});
       if(call.tool===seriesName)bindInputs?.(call.inputs??[]);
+      if(call.tool===seriesName&&call.revalidated)bindRechecks?.([call.revalidated]);
       result=await invoke(call.tool,call.request,call.arguments,combined,call.fresh);
     }catch(error){
       result={isError:true,content:[{type:'text',text:String(error?.message??error).slice(0,2048)}]};
@@ -615,6 +625,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
           const fingerprint=hash(canonicalize(selection)),original=hash(args);
           return {id:c.id,tool:c.name,fingerprint,...(original===fingerprint?{}:{original_fingerprint:original})};
         })});
+      if(accepted.revalidated)bindRechecks?.(accepted.revalidated);
     }
     if(steering.workPending())return {block:true,reason:'User correction pending'};
     if(!accepted.accepted)return {block:true,reason:accepted.diagnostic};

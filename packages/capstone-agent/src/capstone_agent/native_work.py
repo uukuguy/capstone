@@ -22,7 +22,8 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import SERIES, NativeMaterials, material_limits, program_inputs, series_receipt
+from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
+                               revalidate_calculation, series_receipt, verify_predecessor)
 from .native_series_report import POLICY as REPORT_POLICY, bind_report, verify_report
 
 SCHEMA = "capstone-native-work/2"
@@ -490,8 +491,14 @@ def _selected_work(storage, request, config, source_revision):
             else:
                 historical["instruction_excerpt"] = instruction[:2048] + "…" + instruction[-2048:]
                 historical["instruction_incomplete"] = True
-        return (dict(work_id=state["work_id"], run=previous, revision=state["revision"], through=state["seq"],
-                     digest=digest(historical)), historical, direct_guards(state))
+        predecessor = dict(work_id=state["work_id"], run=previous, revision=state["revision"],
+                           through=state["seq"], digest=digest(historical))
+        products = []
+        if (link and compatible and state["status"] == "done" and not recovery["unconfirmed"]
+                and link["goal_revision"] == prior["session_work"]["goal_revision"]):
+            products = prior_calculations(state, predecessor, original.get("executor_identity"),
+                                          getattr(request, "executor_identity", None))
+        return predecessor, historical, direct_guards(state), products
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
         return None
@@ -559,6 +566,7 @@ class NativeWork:
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
         prior = _selected_work(storage, request, config, self.source)
         self.predecessor = prior[0] if prior else None
+        self.products = prior[3] if prior and SERIES in self.allowed else []
         revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
                                       read_plan=read_plan, requirements=requirements, source_text=self.input)
@@ -569,6 +577,8 @@ class NativeWork:
         scope = {"instruction": identity, "material_policy": MATERIAL_POLICY}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
+            if identity == self.task:
+                scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
@@ -645,6 +655,23 @@ class NativeWork:
         self.claim = None
         self.terminal = None
 
+    def _rechecks(self, calls):
+        """Resolve only admitted actions and recheck the previous owner on use."""
+        if (not self.products or self.supplements or self.cancelled()
+                or not any(call["tool"] == SERIES for call in calls)):
+            return []
+        prior = _selected_work(self.storage, self.request, self.config, self.source)
+        if not prior or prior[0] != self.predecessor or prior[3] != self.products:
+            return []
+        state = self.work.journal.load()
+        results = []
+        for call in calls:
+            selected = revalidate_calculation(state["nodes"], call, self.materials, prior[3])
+            if selected and call["request"] in self.calls:
+                self.calls[call["request"]]["revalidation"] = selected["proof"]
+                results.append(selected["result"])
+        return results
+
     def _dispatch(self, *, during=None):
         calls = self.work.dispatch(self.capacity, during=during)
         for call in calls:
@@ -654,6 +681,10 @@ class NativeWork:
                                   if row["status"] == "ok" and row.get("tool") == "agent_resource_open"
                                   and (item := row.get("receipt", {}).get("outline", {}).get("material"))
                                   and item.get("variable") == call["arguments"].get("input")]
+        validated = {item["request"]: item for item in self._rechecks(calls)}
+        for call in calls:
+            if call["request"] in validated:
+                call["revalidated"] = validated[call["request"]]
         return calls
 
     def _next(self):
@@ -980,7 +1011,8 @@ class NativeWork:
             if row["request"] in self.early_errors:
                 self.event(self.early_errors.pop(row["request"]))
         self.claim = None
-        return {"accepted": True}
+        validated = self._rechecks(external)
+        return {"accepted": True, **({"revalidated": validated} if validated else {})}
 
     def exchange(self, frame):
         """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
@@ -1272,6 +1304,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
     if "product_policy" in state["scope"]:
         require(state["scope"]["product_policy"] == REPORT_POLICY, "Unknown report policy")
+        verify_predecessor(state)
         verify_report(nodes, result, instruction)
     else:
         require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"

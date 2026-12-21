@@ -2919,3 +2919,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 02:41 [3f94f6c33] Model delivery failures and check the stored reply so online and historical projections agree.
 - 2026-12-22 02:49 [911840a0a] Exclude redundant clocks, bind all reported estimates to measurement columns, and check both Fourier peaks independently.
 - 2026-12-22 03:00 [35deb67a4] Project verified measurements into final answers so estimates and recovered reports keep the same sources.
+- 2026-12-22 03:10 [02c31e67f] Add a replayable progress query so status checks leave attempts, revisions and queued updates untouched.

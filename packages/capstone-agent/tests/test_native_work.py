@@ -94,7 +94,8 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None, requirements=None):
+            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None, requirements=None,
+            storage=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -107,8 +108,11 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan,
+    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan, storage=storage,
                           requirements=requirements)
+    if storage is not None:
+        root = root / task.task_id
+        root.mkdir()
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -3867,3 +3871,91 @@ def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work
     failed = next(row for row in state["nodes"].values() if row.get("tool") == "agent_series_analyze")
     assert failed["status"] == "error" and failed["receipt"]["outline"]["rejected"] == "calculation_receipt"
     assert any(row.get("tool") == "write" and row["status"] == "ok" for row in state["nodes"].values())
+
+
+def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.native_materials import verify_predecessor, material_limits
+
+    data = ("time,channel\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    opts = dict(time_column=1, band_hz=[.1, 4])
+    runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+    previous = None
+
+    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False):
+        nonlocal previous
+        session, request = same_work_request(index, previous)
+        request.native_context["session_work"]["goal_revision"] = goal
+        request.executor_identity = executor
+        cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
+        cfg.update(context=session["context"], taskId=request.task_id)
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        if tamper:
+            path.write_bytes(b"x" * len(body))
+        answers = []
+        choice = select("agent_series_analyze", args, "analyze")
+        if protected:
+            from uuid import UUID
+            from itertools import count
+            from capability_agent.runtime import work_runtime
+            from capability_agent.runtime.work_graph import digest
+            ids = count(1)
+            monkeypatch.setattr(work_runtime, "uuid4", lambda: UUID(int=next(ids)))
+            for num in range(1, 5):
+                key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
+                record = dict(ok=True, path=str(path), resource=resource)
+                (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(json.dumps(record))
+            item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+            request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
+                dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
+        responses = [DONE] if protected else [first, choice, DONE]
+        _, _, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage,
+                               on_checkpoint=lambda answer, events: answers.append(answer))
+        receipt = delivery_receipt(tmp_path, request, answers[0])
+        assert state["revision"] == index and receipt["revision"] == index
+        storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=request.parent_attempt_id,
+                     status="completed", answer=answers[0], work_receipt=receipt))
+        previous = request.parent_attempt_id
+        calc, = [r for r in state["nodes"].values() if r.get("tool") == "agent_series_analyze"]
+        if tamper:
+            assert calc["status"] == "error" and "1.25 Hz" not in answers[0]
+            return state, {}
+        assert "1.25 Hz" in answers[0] and calc["status"] == "ok"
+        return state, calc["receipt"]["outline"]["calculation"]
+
+    first, original = execute(1, opts)
+    assert "revalidation" not in original
+    second, verified = execute(2, dict(opts, input="CAPSTONE_INPUT_1"))
+    assert verified["revalidation"]["result_digest"] == original["result_digest"] == verified["result_digest"]
+    assert "recheck_0" in second["scope"]
+    assert second["work_id"] == first["work_id"] and second["predecessor"]["run"] == "attempt-1"
+    forged = deepcopy(second)
+    forged["predecessor"]["revision"] += 1
+    with pytest.raises(ValueError):
+        verify_predecessor(forged)
+    forged = deepcopy(second["nodes"])
+    calculation = next(r for r in forged.values() if r.get("tool") == "agent_series_analyze")
+    calculation["receipt"]["outline"]["calculation"]["revalidation"]["method"] = "foreign"
+    with pytest.raises(ValueError):
+        material_limits(forged, [])
+    window, changed = execute(3, dict(opts, last_seconds=40))
+    assert "revalidation" not in changed and changed["result_digest"] != original["result_digest"]
+    forced = dict(opts, last_seconds=40, fresh=True)
+    _, repeated = execute(4, forced)
+    assert "revalidation" not in repeated
+    upgraded = dict(runtime, executor_revision="c"*64)
+    _, migrated = execute(5, dict(opts, last_seconds=40), executor=upgraded)
+    assert "revalidation" not in migrated
+    replacement = data.replace(b"channel", b"value")
+    _, replaced = execute(6, dict(opts, last_seconds=40), body=replacement, executor=upgraded)
+    assert "revalidation" not in replaced
+    _, retargeted = execute(7, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    assert "revalidation" not in retargeted
+    selected, loaded = execute(8, dict(opts, last_seconds=40), body=replacement,
+                               executor=upgraded, goal=2, protected=True)
+    assert loaded["revalidation"]["result_digest"] == retargeted["result_digest"]
+    assert selected["model_count"] == 1 and selected["read_count"] == 2
+    execute(9, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)

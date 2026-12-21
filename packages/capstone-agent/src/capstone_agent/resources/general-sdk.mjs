@@ -2263,6 +2263,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
     const transport=config.workRuntime?workTransport(emit):undefined;
     work=transport?installWorkLoop(session,{request:transport.request,canonicalize:canonical,
       bindInputs:items=>{config.workInputs=items;},
+      bindRechecks:items=>{
+        config.workRechecks??=new Map();
+        for(const item of items)config.workRechecks.set(item.request,item);
+      },
       invoke:config.invokeWorkRead,prepare:config.prepareWorkReads,steering,emit,project:workEvent,
       options:(available,reconsider,executions,packet)=>{
         config.workOptions=available;
