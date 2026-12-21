@@ -98,6 +98,7 @@ def _verify_reads(before, patch, details):
             "Invalid dispatch capacity or request identity")
     claim = before.get("claim")
     require((not claim and "during" not in details) or (claim and claim.get("permitted") is True
+            and not claim.get("withdrawn")
             and claim["dispatch_owner"] == digest(before["binding"]) and details.get("during") == claim["request"]),
             "Concurrent dispatch has no owner")
     starts = set()

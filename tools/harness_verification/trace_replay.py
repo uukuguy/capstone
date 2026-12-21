@@ -161,6 +161,103 @@ def timeout_sample(path, jar):
     print(f"WorkTrace verified a limited timeout delivery and rejected {len(controls)} substitutions")
 
 
+def material_sample(path, jar):
+    """Drive the real coverage renderer. TLC uses its own versioned caption grammar."""
+    from capstone_agent.native_series_report import bind_report
+    name = "agent_resource_open"
+    access = Access("session", "run", "owner", "access", "source",
+                    {name: Grant("v1", (), lambda args: set(args) == {"resource_id"})})
+    for count in (1, 2):
+        store = path.with_name(f"material-{count}.sqlite3")
+        work = Work(WorkJournal(store, "ws", "work"), lambda: access)
+        instruction = "只看最后60秒。" if count == 1 else "Compare both sources."
+        plan = [dict(id=f"open{i}", tool=name, arguments=dict(resource_id=f"file{i}"), version=0, required=True)
+                for i in range(count)]
+        work.instruct("input", instruction, expected=0, scope={"material_policy": "material-receipt/2"}, read_plan=plan)
+        for i, call in enumerate(work.dispatch(count)):
+            item = dict(id=call["arguments"]["resource_id"], version=3, sha256=str(i)*64,
+                        coverage="preview", bytes=4096)
+            assert work.observe(call["request"], status="ok", ref=f"preview{i}", summary="Opened.",
+                                outline={"material": item})
+        original = "The full 60 seconds were processed."
+        reply = bind_report(work.journal.load()["nodes"], dict(outcome="complete", text=original, refs=[]), instruction)
+        assert reply["text"] != original and reply["outcome"] == "limited"
+        work.deliver(reply)
+        events = open_rows(store)
+        validate(project(events), jar)
+        change = ("4096", "4095") if count == 1 else ("2 file", "1 file")
+        for body in (original, reply["text"].replace(*change), original + "\n\n" + reply["text"]):
+            changed = deepcopy(events)
+            changed[-1]["patch"]["result"]["text"] = body
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Material", len(changed)), str(exc)
+            else:
+                raise AssertionError("A claim replaced an independently checked result")
+    print("WorkTrace checked two preview captions and rejected six substituted answers")
+
+
+def parallel_sample(path, jar):
+    """Recheck an independent continuation under a live managed permit."""
+    grant = Grant("v1", (), lambda args: set(args) == {"q"}, reusable=True)
+    access = Access("session", "run", "owner", "access", "source", {"read": grant})
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    work.instruct("input", "Check both", expected=0, scope={})
+
+    def claim(token):
+        call = work.claim(capacity=2, managed=True)
+        work.bind_dispatch(call["request"], token)
+        assert work.permit_dispatch(call["request"], token, call["digest"])
+        return call
+
+    changes = [dict(id=k, kind="question", text="Check " + k, version=0, status="open") for k in ("a", "b")]
+    for key, target, deps in (("issue", "a", []), ("source", "b", []), ("then", "b", ["source"])):
+        changes.append(dict(id=key, version=0, tool="read", arguments={"q": key}, targets=[target], depends=deps))
+    work.decide(claim("start")["request"], {"changes": changes})
+    jobs = {item["id"]: item["request"] for item in work.dispatch(2)}
+    work.observe(jobs["issue"], status="conflict", ref="issue", summary="Check")
+    review = claim("second")
+    work.observe(jobs["source"], status="ok", ref="input", summary="Checked")
+    active = work.journal.load()
+    assert "then" in active["claim"]["continuing"]
+    work.dispatch(2, during=review["request"])
+    events = open_rows(path)
+    assert events[-1]["kind"] == "dispatch"
+    validate(project(events), jar, closed=False)
+    from capability_agent.runtime.work_journal import _verify_reads
+    _verify_reads(active, events[-1]["patch"], events[-1]["details"])
+    for case in ("removed", "withdrawn"):
+        changed = deepcopy(events)
+        damaged = deepcopy(active)
+        if case == "removed":
+            damaged["claim"]["continuing"] = {}
+            for event in changed:
+                ticket = event["patch"].get("claim")
+                if ticket and ticket["request"] == review["request"]:
+                    ticket["continuing"] = {}
+        else:
+            damaged["claim"]["withdrawn"] = True
+            withdrawal = dict(changed[-1], kind="model_superseded",
+                patch=dict(claim=dict(active["claim"], withdrawn=True)),
+                details=dict(request=review["request"], dispatch="second", sent=False))
+            changed.insert(-1, withdrawal)
+            changed[-1]["seq"] += 1
+        try:
+            _verify_reads(damaged, events[-1]["patch"], events[-1]["details"])
+        except InvalidPlan:
+            pass
+        else:
+            raise AssertionError("The journal allowed an unauthorized parallel read")
+        try:
+            validate(project(checked_events(reseal(changed))), jar, closed=False)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Dispatch", len(changed)), str(exc)
+        else:
+            raise AssertionError("An unauthorized parallel read escaped validation")
+    print("WorkTrace checked a parallel read and rejected missing or withdrawn authorization")
+
+
 def reseal(events):
     """Rebuild checksums for semantic negative controls. Never write to a database."""
     previous = ""
@@ -172,6 +269,8 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
+        material_sample(Path(tmp) / "materials.sqlite3", jar)
         check_scope(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         timeout_sample(Path(tmp) / "timeout.sqlite3", jar)

@@ -103,7 +103,9 @@ Dispatch(p, e) ==
          /\ \A a \in e.starts : a.direct /\ a.scope = p.scope)
     /\ (e.kind = "dispatch" =>
          /\ Issued(e) = e.sent /\ Cardinality(e.sent) + Cardinality(p.running) <= e.capacity
-         /\ (p.ticket # 0 => p.permit /\ p.holder = p.owner /\ e.during = p.ticket)
+         /\ e.during = p.ticket
+         /\ (p.ticket # 0 => p.permit /\ ~p.withdrawn /\ p.holder = p.owner
+                              /\ \A a \in e.starts : a.node \in p.continuing)
          /\ \A a \in e.starts : ~a.direct /\ a.node \in p.ready)
     /\ (e.kind \in {"decision", "dispatch"} => e.running = p.running \cup Issued(e))
     /\ (e.kind = "decision" => \A a \in e.starts : CanRun(p, a))
@@ -141,6 +143,22 @@ Scope(e) ==
                         ELSE "reported"
          IN e.review = <<verdict, Cardinality(e.rules), Cardinality(done), Cardinality(linked), full>>
 
+\* Source identities include version and content. A caption cannot claim
+\* a different byte count or carry a free-form answer with no computation.
+Material(e) ==
+    LET gaps == {v \in e.previews : v[2] \notin e.processed}
+    IN /\ (e.edited /\ e.phase = "done" /\ e.models = 0 /\ e.outcome = "complete" =>
+             /\ e.review = <<"complete", 1, 1, 1, TRUE>> /\ e.limits = {}
+             /\ e.cited = e.measures /\ Cardinality(e.measures) = 1)
+       /\ (e.bound /\ e.phase = "done" /\ e.outcome # "needs_input" /\
+           (gaps # {} \/ (e.calcFailed /\ e.measures = {})) =>
+             /\ e.outcome = "limited" /\ {g[1] : g \in gaps} \subseteq e.limits
+             /\ e.cited \subseteq e.measures /\ (e.cited = {}) = (e.measures = {})
+             /\ (e.measures = {}) = e.captionOnly
+             /\ IF gaps = {} THEN e.noCalculation
+                ELSE IF Cardinality(gaps) = 1 THEN \A g \in gaps : e.previewSize = g[3]
+                ELSE e.previewCount = Cardinality(gaps))
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -171,6 +189,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
        ELSE "OK"

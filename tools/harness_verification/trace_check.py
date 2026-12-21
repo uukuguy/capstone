@@ -188,7 +188,70 @@ def acceptance(state, result, alias):
                 segments=set(zip(cuts, cuts[1:])), source=alias.fingerprint([text, state["instructions"]]))
 
 
-def projection(state, patch, details, kind, alias):
+def material_projection(state, result, alias, current):
+    """Independent observation alphabet. Keep file identities and all text out of TLC."""
+    nodes, scope = state["nodes"], state["scope"]
+    policy = scope.get("material_policy")
+    if policy not in (None, "material-receipt/1", "material-receipt/2"):
+        raise ValueError("Unknown material policy")
+    facts = dict(bound=policy == "material-receipt/2" or current and policy is not None,
+                 edited="parameter_edit" in scope, calcFailed=False, measures=set(), previews=set(), processed=set(),
+                 captionOnly=False, previewSize=0, previewCount=0, noCalculation=False)
+    if not result or not (facts["bound"] or facts["edited"]):
+        return facts
+
+    def source(item):
+        return alias.fingerprint([item["id"], item["version"], item["sha256"]])
+
+    requested = {r["host_requirement"]["read"] for r in nodes.values()
+                 if r.get("host_requirement") and r["status"] == "resolved"}
+    for key, row in nodes.items():
+        tool = row.get("tool")
+        series = tool == "agent_series_analyze"
+        if row["status"] != "ok":
+            if series and row["status"] in {"error", "gap", "unknown", "partial", "conflict"}:
+                facts["calcFailed"] = True
+            continue
+        receipt = row.get("receipt") or {}
+        outline = receipt.get("outline") or {}
+        if series:
+            facts["measures"].add((alias(key), alias.fingerprint(receipt["ref"])))
+        if series or tool == "bash":
+            facts["processed"].update(source(item) for item in outline.get("program_inputs", []))
+        item = outline.get("material")
+        selected = (key in requested and row.get("host_required") and row.get("author") == "host"
+                    and row["kind"] == "read")
+        if tool == "agent_resource_open" and item and item["coverage"] == "preview" and not selected:
+            if type(item["bytes"]) is not int or not 0 <= item["bytes"] <= 4096:
+                raise ValueError("Invalid preview")
+            facts["previews"].add((alias(key), source(item), alias.fingerprint(item["bytes"])))
+    # Golden grammar for the two versioned coverage captions. A separate
+    # result renderer validates the entire numerical panel on recovery.
+    prefix, separator, caption = result["text"].rpartition("\n\n")
+    facts["captionOnly"] = not separator and not prefix
+    for one, many, limit, failure, end in CAPTIONS:
+        if caption == failure + end:
+            facts["noCalculation"] = True
+        if match := re.fullmatch(one + re.escape(limit + end), caption):
+            facts["previewSize"] = alias.fingerprint(int(match[1]))
+        if match := re.fullmatch(many + re.escape(limit + end), caption):
+            facts["previewCount"] = int(match[1])
+    return facts
+
+
+CAPTIONS = [
+    (r"有一份附件只核对了开头的 (0|[1-9][0-9]{0,3}) 字节。", r"有 ([1-9][0-9]{0,3}) 次文件读取只核对了开头的部分内容。",
+     "这些预览不足以确认完整数据或指定范围的计算结果。", "本轮未取得可核对的时序计算结果。",
+     "已保留执行记录，可在本会话继续核对数据范围并完成计算。"),
+    (r"Only a preview of the first (0|[1-9][0-9]{0,3}) bytes was checked for one file\. ",
+     r"Only a preview was checked for ([1-9][0-9]{0,3}) file reads\. ",
+     "A preview cannot establish results for the full file or the requested range. ",
+     "The time series calculation has no verified result. ",
+     "The execution record is saved. You can continue here to check the range and complete the calculation."),
+]
+
+
+def projection(state, patch, details, kind, alias, current_materials=False):
     binding, nodes = state["binding"], state["nodes"]
     rules = binding.get("selections") or {}
     phase = state["status"]
@@ -231,12 +294,13 @@ def projection(state, patch, details, kind, alias):
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
     lost = state.get("interruption") or {}
-    return dict(**acceptance(state, result, alias),
+    return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
                 maxModels=state["max_models"], maxReads=state["max_reads"], capacity=details.get("capacity", 0),
                 ready=alias.many(ready(nodes)), issue=bool(claim.get("ready_issues")),
+                continuing=alias.many(claim.get("continuing", {})),
                 held=(state.get("repair") or {}).get("stage") == "held",
                 ticket=alias(claim.get("request")), version=claim.get("revision", 0), through=claim.get("through", 0),
                 core=alias.fingerprint(core), fullTicket=alias.fingerprint(state["claim"]), holder=alias(claim.get("dispatch_owner")),
@@ -286,7 +350,7 @@ def tla(value):
     raise ValueError("Invalid trace projection")
 
 
-def project(events):
+def project(events, *, current_materials=False):
     state = {}
     alias = Aliases()
     rows = []
@@ -304,7 +368,7 @@ def project(events):
                 else:
                     state[key] = value
             state["seq"] = event["seq"]
-            row = projection(state, patch, event["details"], event["kind"], alias)
+            row = projection(state, patch, event["details"], event["kind"], alias, current_materials)
             total += len(tla(row))
             if total > MAX_BYTES:
                 raise TraceError(pos, "ProjectionBudget")
@@ -354,6 +418,8 @@ def main():
     source.add_argument("--journal", type=Path, help="One private Work SQLite journal, opened read-only.")
     source.add_argument("--stdin", action="store_true", help="Receive a private JSON array of database rows.")
     parser.add_argument("--prefix", action="store_true", help="Allow a still-active work stream.")
+    parser.add_argument("--current-materials", action="store_true",
+                        help="Also check a previous version's captions against the current release contract.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
     args = parser.parse_args()
     try:
@@ -364,7 +430,7 @@ def main():
             if len(body) > MAX_BYTES:
                 raise TraceError(0, "InputBudget")
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
-        rows = project(events)
+        rows = project(events, current_materials=args.current_materials)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None
