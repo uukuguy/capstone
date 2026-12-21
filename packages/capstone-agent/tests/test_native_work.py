@@ -3455,24 +3455,44 @@ def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path)
     assert state["result"]["outcome"] == "complete"
 
 
-def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, monkeypatch):
-    from math import sin, pi
+@pytest.fixture
+def numeric_python(monkeypatch):
     import sys
-    from capstone_agent.native_materials import material_limits
 
-    numeric_bin = Path(__file__).resolve().parents[2] / "pandapower-application/.venv/bin"
+    numeric_bin = ROOT / "packages/pandapower-application/.venv/bin"
     assert (numeric_bin / "python3").exists(), "Run make setup first"
     launch = native_pi_launch
 
     def local_python(**kwargs):
         argv, env = launch(**kwargs)
         env["PATH"] = str(numeric_bin) + ":" + env["PATH"]
+        if kwargs["sdk_config"].get("researchChannelPath"):
+            # Exercise the real graph observation wrapper without connecting
+            # the standalone research extension to an enterprise service.
+            config_path = Path(argv[-1])
+            body = json.loads(config_path.read_text())
+            body["extensions"] = [p for p in body["extensions"] if not p.endswith("/general-research.mjs")]
+            fixture = config_path.parent.parent / "graph-sdk.json"
+            body["configPath"] = str(fixture)
+            fixture.write_text(json.dumps(body))
+            fixture.chmod(0o400)
+            argv = (*argv[:-1], str(fixture))
         return argv, env
 
     monkeypatch.setattr(sys.modules[__name__], "native_pi_launch", local_python)
+
+
+@pytest.mark.parametrize("with_graph", [False, True])
+def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, numeric_python, with_graph):
+    from math import sin, pi
+    from capstone_agent.native_materials import material_limits
+
     name = "agent_series_analyze"
     data = ("秒,振幅\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
     cfg, first, resource, path = sdk_material(tmp_path, data)
+    if with_graph:
+        cfg.update(researchChannelPath=str(tmp_path / "channel"), researchTaskId=REQUEST.task_id)
+        cfg["researchRuntime"]["graphSchema"] = "capstone-enterprise-graph/2"
     second = select(name, {"time_column": 1, "band_hz": [.3, 4]}, "measure")
     requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
     assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
@@ -3728,3 +3748,56 @@ def test_transient_failure_does_not_consume_the_open_file_selection(tmp_path):
     work_step(port, 0, "agent_resource_open", args, failed=True)
     work_step(port, 1, "agent_resource_open", args, input_observation(port))
     assert port.work.journal.load(replay=True)["nodes"]["t6_0"]["status"] == "ok"
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path, numeric_python, monkeypatch, corrupt):
+    from math import sin, pi
+    from uuid import UUID
+    from itertools import count
+    from capability_agent.runtime import work_runtime
+    from capability_agent.runtime.work_graph import digest
+
+    data = ("秒,振幅\n" + "".join(f"{i/40},{sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, _, resource, path = sdk_material(tmp_path, data)
+    ids = count(1)
+    monkeypatch.setattr(work_runtime, "uuid4", lambda: UUID(int=next(ids)))
+    for num in range(1, 5):
+        key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
+        record = dict(ok=True, path=str(path), resource=resource)
+        (tmp_path / "rpc" / "responses" / key).write_text(json.dumps(record))
+    if corrupt:
+        path.write_bytes(data.replace(b"0.0,", b"0.9,", 1))
+    item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+    selection = {"schema": "work-selection/1", "requirements": [
+        dict(item, id="a", quote="Inspect", start=0, operation="preview", parameters={}),
+        dict(item, id="b", quote="selected source", start=12, operation="series",
+             parameters=dict(time_column=1, columns=[2], last_seconds=30)),
+    ]}
+    task = SimpleNamespace(**vars(REQUEST), native_context={"work_selection": selection, "work_mode": "aligned"})
+    requests, _, state = run_sdk(tmp_path, cfg, [DONE], task=task)
+    assert len(requests) == 1 and state["model_count"] == 1
+    assert state["read_count"] == 2
+    actions = [row for row in state["nodes"].values() if row["kind"] == "read"]
+    assert {r["tool"] for r in actions} == {"agent_resource_open", "agent_series_analyze"}
+    assert all("host_required" in row for row in actions)
+    rules = [row for row in state["nodes"].values() if row.get("host_requirement")]
+    assert len(rules) == 2
+    assert state["result"]["outcome"] == ("limited" if corrupt else "complete")
+    if not corrupt:
+        assert all(row["status"] == "resolved" for row in rules)
+        report = json.loads(next(row["receipt"]["summary"] for row in actions if row["tool"] == "agent_series_analyze"))
+        assert report["samples"] == 1200 and report["source_rows"] == 3200
+        assert "1.25" in json.dumps(work_view(requests[0]))
+        assert str(path) not in json.dumps(requests, ensure_ascii=False)
+
+
+def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work(tmp_path):
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    work_step(port, 1, "agent_series_analyze", {}, {"capability": "unverified", "selection": {}})
+    work_step(port, 2, "write", {"path": "independent.txt", "content": "available"})
+    state = port.work.journal.load()
+    failed = next(row for row in state["nodes"].values() if row.get("tool") == "agent_series_analyze")
+    assert failed["status"] == "error" and failed["receipt"]["outline"]["rejected"] == "calculation_receipt"
+    assert any(row.get("tool") == "write" and row["status"] == "ok" for row in state["nodes"].values())

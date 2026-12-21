@@ -1578,6 +1578,8 @@ def _admission_rejection(command: Mapping[str, Any]) -> str | None:
         return "unsupported_command"
     if "alignment_response" in command["payload"] and command.get("schema") != "capstone-command/2":
         return "alignment_checkpoint_unavailable"
+    if "work_selection" in command["payload"] and command.get("schema") != "capstone-command/2":
+        return "invalid_work_selection"
     text = command["payload"].get("text")
     if not isinstance(text, str) or not text.strip():
         return "message_text_required"

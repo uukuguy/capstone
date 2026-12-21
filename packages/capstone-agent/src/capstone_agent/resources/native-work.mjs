@@ -112,7 +112,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
   if(localLoader&&!state.loadable.length)active=active.filter(t=>t.name!=='agent_tool_load');
   if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
-    active=active.filter(t=>t.name!=='agent_resource_open');
+    active=active.filter(t=>!['agent_resource_open','agent_resource_read'].includes(t.name));
   // Rebuild from the registered schema for each claim. Never carry an
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
@@ -427,6 +427,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     try{
       combined.throwIfAborted();
       if(call.wait_ms)await delay(call.wait_ms,undefined,{signal:combined});
+      if(call.tool===seriesName)bindInputs?.(call.inputs??[]);
       result=await invoke(call.tool,call.request,call.arguments,combined,call.fresh);
     }catch(error){
       result={isError:true,content:[{type:'text',text:String(error?.message??error).slice(0,2048)}]};

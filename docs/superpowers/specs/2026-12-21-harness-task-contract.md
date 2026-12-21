@@ -160,3 +160,29 @@ flowchart TD
 `Work.contract_view()` 从当前日志导出 `capstone-work-contract/1`。覆盖范围按当前指令身份和内容共同核对。返回未覆盖区间，语义覆盖保持未验证。核销只针对获准的读取。终态用要求 ID 表示缺口，同一个绑定读取失败不会再计第二项。模型只能看到待判断的投影，不能写入确认字段。
 
 模型可在 `questions[].quote` 提供当前指令的原文片段。投影中 `proposals` 区分唯一匹配、重复、未匹配和未提供。只有唯一匹配产生位置。`uncovered` 表示未被本次确认项引用的区间。`unlinked` 再扣除明确关联的模型提议。两者均不触发自动核销。日志保留原始指令及修订，不向公开回执复制原文。
+
+
+## 8. 应用明确选择的只读要求
+
+本地实现从 `capstone-command/2` 的 `send_message.payload.work_selection` 接收应用明确选定的只读要求。仅允许协作模式下的普通文本任务。调用方应使用当前资源清单中的真实标识、版本和 SHA-256。例中占位符必须替换，文本为“核对此列”。
+
+```json
+{
+  "schema": "work-selection/1",
+  "requirements": [{
+    "id": "primary",
+    "start": 0,
+    "quote": "核对此列",
+    "resource_id": "<resource_id>",
+    "version": 1,
+    "sha256": "<sha256>",
+    "operation": "series",
+    "parameters": {"time_column": 1, "columns": [2], "last_seconds": 60}
+  }]
+}
+```
+
+- `preview` 接收空参数对象，只要求查看开头。`series` 的参数是可选的一基时间列、信号列、采样率、分析频带和末段时长。方法由用户或受信应用显式选择。普通文本请求没有这个字段，不据附件推导工作。
+- 一次选择包含 1 至 16 个独立要求。应用先校验指令原文码点位置、选择标识唯一性、执行器能力和冻结资源版本，拒绝额外参数。拒绝不采纳草稿附件。原生入口按实际授权复查。同一操作只生成一个节点，多个要求可共享读取。文件别名和依赖由宿主产生。调用方不能指定工具名、路径、命令、权限、核销标志或证据。
+- 打开和计算通过既有只读调度器执行，执行前检查实际授权，工作日志分别保留要求、动作和结果。计算失败时原文与未核销项仍保留。成功只说明所选操作履行，不代表开放问题都已解释。此接口绑定本轮，不能把旧数值当作后续版本的结果。
+- 实现见[选择校验](../../../packages/capstone-agent/src/capstone_agent/work_selection.py)、[工作适配器](../../../packages/capstone-agent/src/capstone_agent/native_work.py)和[双存储测试](../../../packages/capstone-agent/tests/test_work_selection.py)。旧客户端仍可仅提交原文和附件。

@@ -511,6 +511,14 @@ class NativeWork:
         self.resources = _resource_grants(config, self.allowed)
         self.materials = NativeMaterials(config, self.resources)
         self.publication = {name: g.version for name, g in self.resources.items()}
+        self.programs = {}
+        selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
+        if selected:
+            require(SERIES in self.allowed and "agent_resource_open" in self.resources and "bash" in self.allowed,
+                    "Selected calculation is unavailable")
+            self.publication[SERIES] = digest(["sampled-series/1", self.publication["agent_resource_open"], selected])
+            self.programs[SERIES] = Grant(self.publication[SERIES], None,
+                lambda args: any(digest(args) == digest(entry) for entry in selected), reusable=True)
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
         self.index = {}
@@ -567,6 +575,7 @@ class NativeWork:
         if self.cancelled():
             return None
         grants = dict(self.resources)
+        grants.update(self.programs)
         if self.gateway_names:
             grants.update(self.gateway.work_grants(self.task, self.allowed & self.gateway_names))
             if INSPECT in self.publication and self.index:
@@ -637,6 +646,11 @@ class NativeWork:
         calls = self.work.dispatch(self.capacity, during=during)
         for call in calls:
             self.calls[call["request"]] = dict(call)
+            if call["tool"] == SERIES:
+                call["inputs"] = [item for row in self.work.journal.load()["nodes"].values()
+                                  if row["status"] == "ok" and row.get("tool") == "agent_resource_open"
+                                  and (item := row.get("receipt", {}).get("outline", {}).get("material"))
+                                  and item.get("variable") == call["arguments"].get("input")]
         return calls
 
     def _next(self):
@@ -1138,7 +1152,13 @@ class NativeWork:
             if name in self.resources and not failed:
                 preview, outline = self.materials.receipt(name, call, result)
             if name == SERIES and not failed:
-                preview, outline = series_receipt(self.work.journal.load()["nodes"], call, result)
+                current = self.work.journal.load()["nodes"]
+                try:
+                    preview, outline = series_receipt(current, call, result, task=self.task, call_id=call_id)
+                except (ValueError, KeyError, IndexError, TypeError, OverflowError) as error:
+                    logging.getLogger(__name__).warning("Rejected series observation. Type %s", type(error).__name__)
+                    status, outline = "error", {"rejected": "calculation_receipt"}
+                    preview = ["The calculation receipt did not verify. No numerical result was admitted."]
             if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
                 selection = outline
                 preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
@@ -1276,6 +1296,14 @@ def eligible(config):
 
 def configure_work(root, request, config, gateway, cancelled, *, storage=None, read_plan=None, requirements=None):
     """Only an explicitly selected interactive aligned instruction uses this path."""
+    native = getattr(request, "native_context", None) or {}
+    if "work_selection" in native:
+        from .native_task_context import public_document
+        from .work_selection import compile_selection
+        require(read_plan is None and requirements is None and native.get("work_mode") == "aligned",
+                "Conflicting work selection")
+        read_plan, requirements = compile_selection(public_document(native["work_selection"]),
+            request.instruction, config.get("resourceReferences", ()))
     if not config.get("alignment") or not eligible(config):
         require(read_plan is None and requirements is None, "Cannot apply a host contract outside the work runtime")
         return None

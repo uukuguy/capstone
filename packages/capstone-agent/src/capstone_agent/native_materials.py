@@ -1,5 +1,6 @@
 """Bound material views and delivery checks for the private general executor."""
 
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -143,21 +144,35 @@ def _verify_series(result, source, options):
             "Invalid replay scope")
 
 
-def series_receipt(nodes, call, result):
+def _program_body(content, details, task, call_id):
+    """A graph transport may append its own observation ref after the program output."""
+    require(isinstance(content, list) and content and isinstance(content[0], dict)
+            and content[0].get("type") == "text" and isinstance(content[0].get("text"), str),
+            "Expected one program result")
+    if len(content) != 1 or "native_research_source" in details:
+        ref = "native-observation:" + task + ":" + sha256(call_id.encode()).hexdigest()
+        require(details.get("native_research_source") == {
+            "task_id": task, "tool_call_id": call_id, "source_ref": ref
+        } and content[1:] == [{"type": "text", "text": "Host observation reference: " + ref}],
+                "Invalid program observation reference")
+    return content[0]["text"]
+
+
+def series_receipt(nodes, call, result, *, task, call_id):
     details = result.get("details") or {}
     variable = details.get("variable")
     require("selection" in details, "Missing series selection")
     args = details["selection"]
     content = result.get("content") or []
+    expected = digest(call["arguments"]) if "arguments" in call else call.get("fingerprint")
     require(details.get("capability") == SERIES and details.get("ok") is True
-            and isinstance(args, dict) and digest(args) == call.get("fingerprint")
-            and len(content) == 1 and content[0].get("type") == "text", "Unmatched calculation")
+            and isinstance(args, dict) and digest(args) == expected, "Unmatched calculation")
     opened = {item["variable"]: item for row in nodes.values() if row["status"] == "ok"
               and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
     require(variable in opened and (args.get("input") == variable or "input" not in args and len(opened) == 1),
             "Unopened series input")
     source = {key: opened[variable][key] for key in ("id", "version", "sha256")}
-    text = content[0]["text"]
+    text = _program_body(content, details, task, call_id)
     require(isinstance(text, str) and len(text.encode()) <= 12000, "Series receipt exceeds its budget")
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
@@ -172,7 +187,8 @@ def _series_source(row, nodes):
     summary = json.loads(receipt["summary"])
     source, = outline["program_inputs"]
     options = proof["options"]
-    require(digest(options) == row["fingerprint"] and proof["result_digest"] == digest(summary)
+    expected = digest(row["arguments"]) if row["kind"] == "read" else row["fingerprint"]
+    require(digest(options) == expected and proof["result_digest"] == digest(summary)
             and options.get("input", proof["variable"]) == proof["variable"]
             and any(node["status"] == "ok" and node.get("tool") == OPEN and node["observed_at"] < row["observed_at"]
                     and (item := node.get("receipt", {}).get("outline", {}).get("material"))
@@ -194,7 +210,10 @@ def material_limits(nodes, basis):
         if row["status"] != "ok":
             continue
         outline = row.get("receipt", {}).get("outline", {})
-        if row.get("tool") == OPEN and (item := outline.get("material")) and item["coverage"] == "preview":
+        if (row.get("tool") == OPEN and (item := outline.get("material")) and item["coverage"] == "preview"
+                and not (row["kind"] == "read" and row.get("author") == "host" and row.get("host_required")
+                         and any(r.get("host_requirement", {}).get("read") == key
+                                 and r["status"] == "resolved" for r in nodes.values()))):
             selected[key] = _source(item)
         if row.get("tool") == "bash":
             programs.update(_source(item) for item in outline.get("program_inputs", ()))

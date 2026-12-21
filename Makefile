@@ -262,6 +262,7 @@ check-harness:
 	uv run --project packages/capstone-agent python -m pytest -q \
 		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
 		packages/capstone-agent/tests/test_native_work.py \
+		packages/capstone-agent/tests/test_work_selection.py \
 		packages/capstone-agent/tests/test_reader_update.py \
 		packages/capstone-agent/tests/test_instruction_*.py \
 		packages/capstone-agent/tests/test_native_instruction_transport.py \

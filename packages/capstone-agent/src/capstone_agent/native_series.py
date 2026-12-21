@@ -109,7 +109,7 @@ def _time_axis(rows, index, options):
     rate = round((len(times) - 1) / float(times[-1]), 9)
     check(0 < rate <= 1e6, "The sample rate is out of range.")
     check(requested is None or math.isclose(rate, requested, rel_tol=1e-5),
-          "The provided rate does not match the time axis.")
+          f"The provided rate conflicts with the measured time axis ({rate:g} Hz).")
     return rate, times, basis
 
 

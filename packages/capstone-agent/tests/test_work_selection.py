@@ -1,0 +1,129 @@
+"""Explicit application scope, distinct from an attachment advertisement or model proposal."""
+
+from copy import deepcopy
+
+import pytest
+
+from capstone_agent.thread_input import InputRejected, validate_submission
+from capstone_agent.work_selection import checked_selection, compile_selection
+from test_enterprise_normal_chat import chat_store
+from test_thread_postgres import postgres_thread_service
+
+TEXT = "🧭核对这段。核对这段。"
+SOURCE = dict(resource_id="resource_001", version=7, sha256="1"*64, size_bytes=1000)
+ITEM = dict(id="measurement", start=6, quote="核对这段", resource_id=SOURCE["resource_id"],
+            version=7, sha256=SOURCE["sha256"], operation="series", parameters={"columns": [2], "band_hz": [.1, 1]})
+SELECTION = {"schema": "work-selection/1", "requirements": [ITEM]}
+
+
+def validate(value, **fields):
+    payload = dict(work_mode="aligned", text=TEXT, work_selection=value)
+    return validate_submission({**payload, **fields}, mode="capstone", objects=[])
+
+
+def test_application_selection_has_exact_unicode_source_and_no_raw_tool_or_path():
+    frozen = validate(SELECTION)["work_selection"]
+    assert frozen == SELECTION and frozen is not SELECTION
+    other = dict(SOURCE, resource_id="other")
+    plan, requirements = compile_selection(frozen, TEXT, [other, SOURCE])
+    assert [op["tool"] for op in plan] == ["agent_resource_open", "agent_series_analyze"]
+    assert plan[1]["depends"] == [plan[0]["id"]]
+    assert plan[1]["arguments"] == {"columns": [2], "band_hz": [.1, 1], "input": "CAPSTONE_INPUT_2"}
+    assert requirements[0]["read"] == plan[1]["id"] and requirements[0]["start"] == 6
+    assert requirements[0]["required"] and requirements[0]["version"] == 0
+    assert "work_selection" not in validate_submission({"text": TEXT, "work_mode": "aligned"},
+                                                       mode="capstone", objects=[])
+
+
+@pytest.mark.parametrize("change", [
+    {"start": 2}, {"start": True}, {"id": "../files"}, {"quote": "胡说"}, {"version": 0},
+    {"parameters": {"command": "x"}}, {"parameters": {"input": "CAPSTONE_INPUT_1"}},
+    {"parameters": {"band_hz": [1, 0]}}, {"parameters": {"sample_rate_hz": float('nan')}},
+    {"parameters": {"columns": [2, 2]}}, {"parameters": {"last_seconds": -1}},
+    {"operation": "bash"}, {"required": False}, {"withdraw": True}, {"sha256": "malformed"},
+])
+def test_selection_rejects_model_fields_and_invalid_source(change):
+    with pytest.raises(InputRejected):
+        validate(dict(SELECTION, requirements=[{**ITEM, **change}]))
+
+
+def test_selection_does_not_add_a_grant_or_bind_a_new_version():
+    for resources in ([], [dict(SOURCE, version=8)], [dict(SOURCE, sha256="4"*64)], [SOURCE, SOURCE]):
+        with pytest.raises(ValueError):
+            compile_selection(SELECTION, TEXT, resources)
+    with pytest.raises(InputRejected):
+        validate(SELECTION, work_mode="standard")
+    with pytest.raises(InputRejected):
+        validate(dict(SELECTION, schema="work-selection/2"))
+    with pytest.raises(InputRejected):
+        validate(dict(SELECTION, requirements=[ITEM, ITEM]))
+
+
+def test_independent_requirements_can_share_a_single_read_and_keep_separate_anchors():
+    request = deepcopy(SELECTION)
+    request["requirements"].append(dict(ITEM, id="source", start=1, operation="preview", parameters={}))
+    plan, requirements = compile_selection(request, TEXT, [SOURCE])
+    assert len(plan) == 2 and len(requirements) == 2
+    assert requirements[1]["read"] == plan[0]["id"]
+    assert checked_selection(request, instruction=TEXT, resources=[SOURCE]) == request
+
+
+def test_transport_ownership_and_single_value_are_verified_separately():
+    from hashlib import sha256
+    from capstone_agent.native_materials import _program_body
+
+    text = {"type": "text", "text": "body"}
+    ref = "native-observation:owner:" + sha256(b"request").hexdigest()
+    source = {"task_id": "owner", "tool_call_id": "request", "source_ref": ref}
+    trailer = {"type": "text", "text": "Host observation reference: " + ref}
+    details = {"native_research_source": source}
+    assert _program_body([text], {}, "owner", "request") == "body"
+    assert _program_body([text, trailer], details, "owner", "request") == "body"
+    for content, metadata in (([text, trailer], {}), ([text], details), ([text, trailer, text], details),
+                              ([text, text], details), ([text, trailer], {"native_research_source": {}})):
+        with pytest.raises(ValueError):
+            _program_body(content, metadata, "owner", "request")
+    for task, call in (("other", "request"), ("owner", "other")):
+        with pytest.raises(ValueError):
+            _program_body([text, trailer], details, task, call)
+
+
+def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store):
+    from capstone_agent.artifacts import MemoryObjectStore
+    from capstone_agent.native_task_context import native_context_for
+    from capstone_agent.native_work import SCHEMA as WORK_SCHEMA
+    from capstone_agent.thread_resources import ResourceUploads
+    from test_enterprise_normal_chat import native_executor
+    from test_thread_work_execution import command
+
+    service, thread = chat_store
+    service._material_objects = MemoryObjectStore()
+    uploads = ResourceUploads(service, service._material_objects, chunk_bytes=4)
+    uid = uploads.begin(thread, 'data.csv', 4, 'scope', True)['upload_id']
+    uploads.part(thread, uid, 0, b'abcd')
+    resource = uploads.complete(thread, uid)
+    item = {**ITEM, **{k: resource[k] for k in ("resource_id", "version", "sha256")}}
+
+    def send(identity, selected):
+        payload = dict(work_mode="aligned", attachment_refs=[resource["resource_id"]],
+                       text=TEXT, work_selection=dict(SELECTION, requirements=[selected]))
+        return service.submit_command(command(service, thread, 'send_message', identity, payload=payload))
+
+    executor = native_executor()
+    service.set_native_executor(executor)
+    assert send("unsupported", item).status == "rejected"
+    executor.capability = {**executor.capability, 'work_runtime': {'schema': WORK_SCHEMA},
+                           'work_selection_schema': SELECTION['schema']}
+    service.set_native_executor(executor)
+    assert send("mismatch", dict(item, version=item["version"] + 1)).status == "rejected"
+    assert uploads.resources(thread) == []
+    receipt = send("selected", item)
+    assert receipt.status == "accepted"
+    claim = service.claim_attempt("selection", 30, "native")
+    assert claim.task_context.binding.work_id == receipt.target["id"]
+    binding = service._native_binding
+    context = native_context_for(claim, binding)
+    assert context["work_selection"]["requirements"] == [item]
+    assert context["resource_manifests"][0]["sha256"] == item["sha256"]
+    with pytest.raises(ValueError):
+        native_context_for(claim, {**binding, 'capability': {**binding['capability'], 'work_runtime': {}}})

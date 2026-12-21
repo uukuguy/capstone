@@ -613,7 +613,7 @@ export function applicationToolOptions(config, nativeTools, research=()=>undefin
     if(bash&&config.resourceReferences?.length&&[seriesName,'agent_resource_open','bash']
         .every(name=>applicationToolAdmission(config,name).accepted))
       customTools.push(wrap(seriesTool(config,bash)));
-    const reads=new Map(customTools.filter(t=>['agent_resource_open','agent_resource_read'].includes(t.name))
+    const reads=new Map(customTools.filter(t=>['agent_resource_open','agent_resource_read',seriesName].includes(t.name))
       .map(t=>[t.name,t]));
     for(const leaf of createDataGatewayTools(config)){
       if(applicationToolAdmission(config,leaf.name).accepted)reads.set(leaf.name,wrap(leaf));

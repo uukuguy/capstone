@@ -644,7 +644,9 @@ class GeneralPiHost:
             self.capability['llm_call_pool'] = dict(LLM_CALL_POOL_POLICY)
         if getattr(run_task, 'autonomous_work', False) is True:
             from .native_work import SCHEMA as WORK_SCHEMA
+            from .work_selection import SCHEMA as WORK_SELECTION_SCHEMA
             self.capability['work_runtime'] = {'schema': WORK_SCHEMA}
+            self.capability['work_selection_schema'] = WORK_SELECTION_SCHEMA
         if getattr(run_task, 'experimental_llm_pool', False) is True or 'work_runtime' in self.capability:
             from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
             self.capability['model_request_pool'] = dict(MODEL_REQUEST_POOL_POLICY)
@@ -2949,6 +2951,8 @@ class NativeTaskRunner:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+            if not work_port and 'work_selection' in (request.native_context or {}):
+                raise ValueError('Selected work is unavailable for this executor')
             if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':
@@ -4301,7 +4305,7 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'native_materials.py', 'native_series.py',
+                                 'native_work.py', 'native_materials.py', 'native_series.py', 'work_selection.py',
                                  'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',

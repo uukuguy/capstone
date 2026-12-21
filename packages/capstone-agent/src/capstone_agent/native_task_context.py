@@ -261,6 +261,10 @@ def _session_work(claim, source):
 def checked_native_context(value):
     value = public_document(value)
     fields = {'policy', 'selected_task_records', 'selected_task_source', 'records_truncated'}
+    if isinstance(value, dict) and 'work_selection' in value:
+        if value.get('work_mode') != 'aligned' or 'alignment_response' in value:
+            raise ValueError('Selected work needs an aligned instruction')
+        fields.add('work_selection')
     if isinstance(value, dict) and 'session_work' in value:
         if value.get('work_mode') != 'aligned':
             raise ValueError('Session work requires an aligned instruction')
@@ -327,6 +331,9 @@ def checked_native_context(value):
     for resource in resources:
         if checked_resource(resource) != resource:
             raise ValueError('resource manifest is not canonical')
+    if 'work_selection' in value:
+        from .work_selection import checked_selection
+        checked_selection(value['work_selection'], resources=resources)
     from .continuation_resources import checked_origin
     origins = value.get('resource_origins', [])
     # Each entry has already passed checked_resource and canonical equality.
@@ -531,6 +538,14 @@ def native_context_for(claim, binding):
     if frozen_gateway['instance_id'] is None:
         frozen_gateway['catalog_revision'] = None
     selection = submission.get('_mission_equipment')
+    confirmed = {}
+    if 'work_selection' in submission:
+        from .work_selection import checked_selection, supported
+        if (not supported(binding, submission['work_selection'])
+                or submission.get('work_mode') != 'aligned' or claim.task_context is None):
+            raise ValueError('Selected work requires an authorized work executor')
+        confirmed['work_selection'] = checked_selection(public_document(submission['work_selection']),
+            instruction=claim.instruction, resources=public_document(submission.get('_resource_manifests', [])))
     if selection is not None:
         from .native_mission import equipment_tools, registry_revision,resource_protocol_tools
         if submission.get('_mission_equipment_binding_revision') != registry_revision(public_document(binding)):
@@ -540,7 +555,7 @@ def native_context_for(claim, binding):
     return checked_native_context({'policy': {'schema': 'capstone-conversation-policy/1',
         'system_policy': profile.application_policy.load(), 'allowed_tools': sorted(tools),
         'external_lookup_enabled': False}, 'selected_task_records': pages,
-        'selected_task_source': source, 'records_truncated': truncated, **work, **_session_work(claim, source),
+        'selected_task_source': source, 'records_truncated': truncated, **work, **_session_work(claim, source), **confirmed,
         **({'goal_step': goal_step} if goal_step is not None else {}),
         **({'mission_binding': mission} if mission is not None else {}),
         **({'mission_review': review} if review is not None else {}),
