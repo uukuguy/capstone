@@ -156,13 +156,19 @@ def terminal_payload_for_admission(admission: AdmittedAttemptAnswer, *, answer: 
 
 
 def _core_summary_payload(runtime: object, answer: str, admitted_answer: str, recovery_attempted: bool) -> dict[str, str]:
+    from .answer_layout import reader_text
+
+    if not reader_text(admitted_answer):
+        return {}
     bundle = getattr(runtime, 'answer_core_bundle', None)
     if bundle is not None and not recovery_attempted and bundle[0] == answer == admitted_answer:
-        return {'answer_core_summary': bundle[1]}
+        return {'answer_core_summary': bundle[1]} if reader_text(bundle[1]) else {}
+    if getattr(runtime, 'work_fulfillment', None) is not None:
+        return {}
     summarize = getattr(runtime, 'summarize_answer', None)
     if callable(summarize):
         summary = summarize(admitted_answer)
-        if isinstance(summary, str) and summary:
+        if isinstance(summary, str) and 0 < len(summary) <= 480 and reader_text(summary):
             return {'answer_core_summary': summary}
     return {}
 
@@ -984,9 +990,10 @@ class HarnessAttemptRunner:
             retain_rule_input(bundle, admitted_answer)
             record_rule_diagnostic({"stage": "answer_presentation", "status": "bundle_selected",
                                     "rule_bundle_version": bundle.version, "rule_bundle_sha256": bundle.digest})
+            from .answer_layout import reader_text
             presentation = bundle.pipeline().run(
                 admitted_answer, observe=observe_rule,
-                accept_correction=lambda value: isinstance(value, str) and bool(value.strip())
+                accept_correction=lambda value: isinstance(value, str) and reader_text(value)
                 and len(value.encode('utf-8')) <= limits.answer_bytes,
             )
             result_refs = () if candidate is None else candidate.result_refs
@@ -1030,6 +1037,14 @@ class HarnessAttemptRunner:
                 if application is not None:
                     terminal_payload['work_application'] = application
             admitted_answer = presentation.value
+            # Check the actual value about to be persisted, including adapters
+            # that do not run through the native executor.
+            if not reader_text(admitted_answer):
+                from .answer_presentation import UNCONFIRMED
+                admitted_answer = UNCONFIRMED
+                admission = {'mode': 'limited', 'assurance': 'limited'}
+                for field in ('answer_core_summary', 'task_state_report', 'work_fulfillment', 'work_application'):
+                    terminal_payload.pop(field, None)
             terminal_payload["answer"] = admitted_answer
             self._publish_shadow_decision(claim, plan)
             if admission is not None:

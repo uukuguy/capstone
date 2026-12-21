@@ -25,7 +25,7 @@ class AnswerBundle:
     diagnostic_codes: tuple[str, ...] = ()
 
 
-def parse_answer_bundle(value: str, *, runtime_limits=None) -> AnswerBundle:
+def parse_answer_bundle(value: str, *, runtime_limits=None, allow_preamble: bool = True) -> AnswerBundle:
     """Parse the opt-in JSON response while preserving legacy plain text."""
 
     if not isinstance(value, str) or not value.strip():
@@ -35,7 +35,7 @@ def parse_answer_bundle(value: str, *, runtime_limits=None) -> AnswerBundle:
     fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", raw, re.IGNORECASE)
     if fenced is not None:
         candidate = fenced.group(1).strip()
-    decoded = _decode_json_object(candidate)
+    decoded = _decode_json_object(candidate, allow_preamble=allow_preamble)
     if decoded is None or 'answer' not in decoded:
         decoded = _recover_quoted_answer(candidate) or decoded
     if decoded is None:
@@ -52,12 +52,14 @@ def parse_answer_bundle(value: str, *, runtime_limits=None) -> AnswerBundle:
     return AnswerBundle(answer, summary.strip(), ())
 
 
-def _decode_json_object(value: str) -> dict[str, object] | None:
+def _decode_json_object(value: str, *, allow_preamble: bool = True) -> dict[str, object] | None:
     """Decode a JSON answer bundle, tolerating a provider preamble."""
 
     try:
         decoded = json.loads(value)
     except json.JSONDecodeError:
+        if not allow_preamble:
+            return None
         decoder = json.JSONDecoder()
         decoded = None
         for index, character in enumerate(value):

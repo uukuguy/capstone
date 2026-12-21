@@ -812,13 +812,16 @@ def test_native_recovery_observes_bound_result_without_settling_attempt(postgres
 
 
 @pytest.mark.parametrize('confirmation', ['worker_exit', 'native_receipt'])
-def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_service, confirmation):
+@pytest.mark.parametrize('delivery_format, damaged', [
+    ('plain', False), ('plain', True), ('formal-and-core/1', True)])
+def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_service, confirmation, delivery_format, damaged):
     from hashlib import sha256
     from types import SimpleNamespace
     from concurrent.futures import ThreadPoolExecutor
 
     from capstone_agent.artifacts import MemoryObjectStore
     from capstone_agent.native_artifact_projection import artifact_object_key, native_artifact_page
+    from capstone_agent.answer_presentation import UNCONFIRMED
     from capstone_agent.native_owner_recovery import observe_lost_contact, recover_exited_native_deliveries
     from capstone_agent.pi_delegation import PiTaskResult
 
@@ -833,7 +836,7 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     service.append_runtime_event(claim, event_type='runtime_event', payload={
         'task_id': task_id, 'parent_attempt_id': attempt_id, 'entrypoint': 'delegated',
         'goal_id': 'conversation', 'child_status': 'started', 'executor_identity': identity,
-        'route_source': 'native_conversation', 'delivery_recovery_format': 'plain',
+        'route_source': 'native_conversation', 'delivery_recovery_format': delivery_format,
     }, visibility='diagnostic')
     digest = sha256(b'report').hexdigest()
     file_id = 'file-' + sha256(b'report.md').hexdigest()[:16] + '-' + digest
@@ -841,7 +844,8 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     artifact = {'artifact_id': file_id, 'task_id': task_id, 'parent_attempt_id': attempt_id,
                 'kind': 'workspace_file', 'metadata': {'path': 'report.md', 'sha256': digest, 'size_bytes': 6}}
     sibling = {**artifact, 'artifact_id': sibling_id, 'metadata': {**artifact['metadata'], 'path': 'appendix.md'}}
-    result = PiTaskResult(task_id, attempt_id, identity, 'completed', 'Recovered delivery', (), (artifact, sibling), {})
+    raw = '{"summary":"unfinished","answer":' if damaged else 'Recovered delivery'
+    result = PiTaskResult(task_id, attempt_id, identity, 'completed', raw, (), (artifact, sibling), {})
     def read_file(task, artifact_id, *, expected_sha256, expected_size):
         assert artifact_id in {file_id, sibling_id}
         assert (task, expected_sha256, expected_size) == (task_id, digest, 6)
@@ -875,7 +879,11 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     assert [event.event_type for event in events if event.event_type in {
         'attempt_interrupted', 'attempt_completed', 'attempt_delivery_recovered',
     }] == ['attempt_interrupted', 'attempt_delivery_recovered']
-    assert events[-1].payload['answer'] == 'Recovered delivery'
+    public = events[-1].payload
+    assert public['answer'] == (UNCONFIRMED if damaged else 'Recovered delivery')
+    if damaged:
+        assert public['admission']['mode'] == 'limited'
+        assert 'answer_core_summary' not in public and 'work_fulfillment' not in public
     published = native_artifact_page(service, thread_id, attempt_id, include_presentation=False)['artifacts']
     assert {item['file_name'] for item in published} == {'report.md', 'appendix.md'}
     assert all(service._material_objects.get(artifact_object_key(item), 6) == b'report' for item in published)

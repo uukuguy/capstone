@@ -701,14 +701,10 @@ class DelegatedRuntime:
                 self.work_application = result.applied_instructions()
             return result.status, text
 
-        if core_reply and result.status == 'completed':
-            from .answer_layout import reader_bundle, resolve_answer_layout
+        if recoverable and result.status == 'completed':
+            from .answer_layout import admit_native_answer
             from .answer_presentation import UNCONFIRMED
-            layout = resolve_answer_layout(result.answer)
-            if layout:
-                self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
-                return delivered(layout.formal_markdown)
-            bundle = reader_bundle(result.answer)
+            bundle = admit_native_answer(result.answer, core=core_reply)
             if bundle is None:
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
                 return 'blocked', UNCONFIRMED

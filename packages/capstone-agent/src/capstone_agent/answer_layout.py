@@ -412,21 +412,109 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
 
 
 _INTERNAL = re.compile(
-    r'</?capstone-(?:work|answer(?:-summary)?)>|"schema"\s*:\s*"capstone-answer-view/'
+    r'</?capstone-(?:work|answer(?:-summary)?)(?:[>\s]|$)|"schema"\s*:\s*"capstone-(?:answer-view|work)/'
     r'|"(?:verdict|summary_points|task_state_report)"\s*:'
-    r'|\{\s*"(?:decision|findings|answer)"\s*:'
+    r'|[{,]\s*"(?:decision|findings|answer|summary)"\s*:'
 )
+_JSON_START = re.compile(r'^(?:\[\s*)*\{\s*(?:"|$)')
+_PROTOCOL_FIELDS = frozenset({"answer", "summary", "verdict", "summary_points", "task_state_report", "decision"})
+
+
+def _candidate(raw: str) -> str:
+    text = raw.strip().lstrip("\ufeff").strip()
+    fenced = _CODE_FENCE.fullmatch(text)
+    if fenced is not None:
+        return fenced.group(1).strip()
+    # A cut-off fence is not a way to turn an incomplete envelope into prose.
+    return re.sub(r'^```(?:json)?[ \t]*\r?\n\s*', '', text, count=1, flags=re.IGNORECASE)
+
+
+def _protocol_data(data) -> bool:
+    pending = [data]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if (item.keys() & _PROTOCOL_FIELDS
+                    or str(item.get("schema", "")).startswith(("capstone-answer-view/", "capstone-work/"))):
+                return True
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
+
+
+def reader_text(value: str) -> bool:
+    """Check the final rendered body and summary independently, including escaped keys."""
+    from .answer_presentation import UNCONFIRMED, unique_fields
+
+    candidate = _candidate(value)
+    if not candidate or candidate == UNCONFIRMED or _INTERNAL.search(candidate) or _UNSAFE_CONTROL.search(candidate):
+        return False
+    if _JSON_START.match(candidate) or candidate.startswith(("[", '"')):
+        try:
+            data = json.loads(candidate, object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
+            return not _JSON_START.match(candidate)
+        if isinstance(data, str):
+            return not _INTERNAL.search(data)
+        return not _protocol_data(data)
+    return True
 
 
 def reader_bundle(raw: str):
-    """Admit legacy prose or an explicit answer, never a failed internal envelope."""
-    from capability_agent.application.answer_format import parse_answer_bundle
-    from .answer_presentation import UNCONFIRMED
-    bundle = parse_answer_bundle(raw, runtime_limits={"answer_summary_chars": 480})
-    if (bundle.answer == UNCONFIRMED or _INTERNAL.search(bundle.answer)
-            or (bundle.summary and _INTERNAL.search(bundle.summary))):
+    """Decode a single closed legacy envelope. Never pick a nested or adjacent answer."""
+    from capability_agent.application.answer_format import AnswerBundle, parse_answer_bundle
+    from .answer_presentation import unique_fields
+
+    candidate = _candidate(raw)
+    if reader_text(raw):
+        return AnswerBundle(raw.strip(), None)
+    if not candidate.startswith("{"):
+        return None
+    try:
+        decoded = json.loads(candidate, strict=False, object_pairs_hook=unique_fields)
+    except json.JSONDecodeError:
+        # Preserve the bounded repair for literal quotes in a complete old envelope.
+        if not re.match(r'^\{\s*"answer"\s*:\s*"', candidate) or not candidate.endswith("}"):
+            return None
+    except (ValueError, RecursionError):
+        return None
+    else:
+        if (not isinstance(decoded, dict) or "answer" not in decoded
+                or decoded.keys() - {"answer", "summary", "task_state_report"}
+                or not isinstance(decoded.get("task_state_report", {}), dict)):
+            return None
+        candidate = json.dumps(decoded, ensure_ascii=False)
+    bundle = parse_answer_bundle(candidate, runtime_limits={"answer_summary_chars": 480}, allow_preamble=False)
+    if not reader_text(bundle.answer) or (bundle.summary and not reader_text(bundle.summary)):
         return None
     return bundle
+
+
+def admit_native_answer(raw: str, *, core: bool):
+    """One reader projection for a live completion and a restored owner receipt."""
+    from capability_agent.application.answer_format import AnswerBundle
+    from .answer_presentation import unique_fields
+
+    try:
+        candidate = _candidate(raw)
+        if candidate.startswith("{"):
+            try:
+                fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(candidate)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if candidate[end:].strip() and ("answer" in fields or candidate[end:].lstrip().startswith(("{", "["))):
+                    return None
+            layout = resolve_answer_layout(candidate)
+            if layout is not None:
+                return AnswerBundle(layout.formal_markdown, layout.summary_markdown if core else None)
+        bundle = reader_bundle(raw)
+        if bundle is not None and not core:
+            return AnswerBundle(bundle.answer, None, bundle.diagnostic_codes)
+        return bundle
+    except (ValueError, RecursionError):
+        return None
 
 
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
@@ -441,7 +529,7 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     if appendix and not view.get("table"):
         formal = f"{formal}\n\n{appendix}"
     summary = render_summary_markdown(view, max_chars=summary_max_chars)
-    if _INTERNAL.search(formal) or _INTERNAL.search(summary):
+    if not reader_text(formal) or not reader_text(summary):
         return None
     return RenderedAnswerLayout(
         formal_markdown=formal,

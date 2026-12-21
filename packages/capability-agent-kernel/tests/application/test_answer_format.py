@@ -77,3 +77,10 @@ def test_parse_answer_bundle_rejects_empty_or_oversized_summary() -> None:
     assert empty.diagnostic_codes == ("answer_summary_invalid",)
     assert oversized.summary is None
     assert oversized.diagnostic_codes == ("answer_summary_invalid",)
+
+
+def test_exact_envelope_does_not_extract_prose_or_nested_and_multiple_bodies():
+    message = '{"answer":"one","summary":"one"}'
+    assert parse_answer_bundle("preamble " + message).answer == 'one'
+    for raw in ("preamble " + message, message + message, '{"item":' + message + '}', '{"item":' + message):
+        assert parse_answer_bundle(raw, allow_preamble=False).answer == raw
