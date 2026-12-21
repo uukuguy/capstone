@@ -14,7 +14,9 @@ from .reader_policy import MATERIAL_ROUTES
 
 LEGACY_POLICY = "measurement-delivery/1"
 PLAN_POLICY = "measurement-delivery/2"
-POLICY = "measurement-delivery/3"
+TIMEOUT_POLICY = "measurement-delivery/3"
+POLICY = "measurement-delivery/4"
+POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
 
 
 def _fmt(value):
@@ -90,7 +92,7 @@ def _spectrum(record, zh):
     return lines
 
 
-def _fits(record, zh):
+def _fits(record, zh, *, policy=POLICY):
     modes = record["modes"]
     label = _channel(record["signals"][0], zh)
     lines = [f"#### {label} 的离线估计" if zh else f"#### Offline estimates for {label}"]
@@ -118,6 +120,18 @@ def _fits(record, zh):
             fits.append(f"- {label} 未取得与目标匹配的有效估计。" if zh else
                         f"- {label} produced no matching estimate.")
     lines.append("\n".join(fits))
+    left, right = modes.get("prony"), modes.get("matrix_pencil")
+    if left and right and policy == POLICY:
+        delta = _fmt(abs(left["frequency_hz"] - right["frequency_hz"]))
+        a, b = left["damping_ratio"], right["damping_ratio"]
+        points = _fmt(100 * abs(a - b))
+        comparison = (f"同一拟合段内，两种方法的频率估计相差 {delta} Hz，阻尼比相差 {points} 个百分点。" if zh else
+                      f"On the same segment the frequency estimates differ by {delta} Hz and the damping estimates "
+                      f"differ by {points} percentage points.")
+        if a < 0 < b or b < 0 < a:
+            comparison += ("两项阻尼估计符号相反，无法据此确定振幅增长或衰减。" if zh else
+                           " The estimates have opposite signs. They do not establish growth or decay.")
+        lines.append(comparison)
     lines.append("阻尼比受方法和时窗影响。需用其他时窗与通道复核。单段数据无法确定振荡来源或风险等级。" if zh else
                  "Damping estimates depend on the method and window. Check other windows and channels. "
                  "This record alone cannot establish a source or a risk level.")
@@ -192,7 +206,7 @@ def _replay(record, zh, policy):
     events.append(f"末窗状态为{state}" if zh else f"Final state is {state}")
     lines.append(("时间从所选窗口起点算起。" + "，".join(events) + "。" if zh else
                   "Times are relative to the selected window. " + ". ".join(events) + "."))
-    if policy in (POLICY, PLAN_POLICY):
+    if policy in (POLICY, TIMEOUT_POLICY, PLAN_POLICY):
         lines.extend(_monitoring_plan(record, zh))
     lines.append("以上为离线示例，未接入实时流或发送通知。上线前需用正常工况和已知事件校准阈值与误报率。"
                  if zh else "This offline example has no live feed and sends no alerts. "
@@ -202,8 +216,22 @@ def _replay(record, zh, policy):
 
 def render_series(record, zh, *, policy=POLICY):
     """Project only values checked by the sampled-series contract."""
-    require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
-    return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh), *_replay(record, zh, policy)])
+    require(policy in POLICIES, "Unknown measurement delivery policy")
+    return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh, policy=policy), *_replay(record, zh, policy)])
+
+
+def _calculation_history(proof, zh):
+    if "revalidation" in proof:
+        return ("本轮重新核对了附件内容、版本和计算参数，复用了此前的计算结果。" if zh else
+                "This run checked the file contents, version and parameters again and reused the verified result.")
+    if "repetition" in proof:
+        matches = proof["repetition"]["result_digest"] == proof["result_digest"]
+        if zh:
+            return "本轮对同一版本的附件按相同参数重新计算。" + (
+                "计算结果与前次一致。" if matches else "计算结果与前次不同，需核对差异。")
+        return "This run recomputed the same file version with the same parameters. " + (
+            "The result matches the previous result." if matches else "The results differ. Check the discrepancy.")
+    return ""
 
 
 def _assemblies(nodes, refs, zh, *, policy=POLICY):
@@ -234,7 +262,9 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY):
             title = "### 补充比较" if zh else "### Additional comparison"
         if len(selected) > 1:
             title += f" · {record['sha256'][:10]} · {len(products) + 1}"
-        products.append(title + "\n\n" + render_series(record, zh, policy=policy))
+        proof = nodes[key]["receipt"]["outline"]["calculation"]
+        history = _calculation_history(proof, zh) if policy == POLICY else ""
+        products.append("\n\n".join(s for s in (title, history, render_series(record, zh, policy=policy)) if s))
     return list(selected), "\n\n".join(products)
 
 
@@ -282,12 +312,12 @@ def _material_route(nodes, *, timed_out=False):
     return MATERIAL_ROUTES[timed_out, computed, bool(missing) or (failed and not computed)], missing
 
 
-def _coverage_report(nodes, instruction, route, missing):
+def _coverage_report(nodes, instruction, route, missing, *, policy=POLICY):
     """No draft text enters a material coverage notice, even after a limited verdict."""
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     keys, panel = [], ""
     if route == "partialReport":
-        keys, panel = _assemblies(nodes, (), zh)
+        keys, panel = _assemblies(nodes, (), zh, policy=policy)
         require(keys, "Missing checked products")
     if missing:
         # Only report verified read counts. Never republish a preview as a raw answer.
@@ -339,15 +369,15 @@ def measurement_reply(nodes, instruction, *, policy=POLICY):
     return dict(text=panel, refs=keys, outcome="complete", limits=[])
 
 
-def timeout_report(nodes, instruction, *, check_coverage=True):
+def timeout_report(nodes, instruction, *, check_coverage=True, policy=POLICY):
     """Construct a partial report from immutable measurements alone."""
     route, missing = _material_route(nodes, timed_out=True)
     require(route == "timeout", "No independent delivery after timeout")
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     if missing and check_coverage:
-        keys, panel = _coverage_report(nodes, instruction, "partialReport", missing)
+        keys, panel = _coverage_report(nodes, instruction, "partialReport", missing, policy=policy)
     else:
-        keys, panel = _assemblies(nodes, (), zh)
+        keys, panel = _assemblies(nodes, (), zh, policy=policy)
     require(keys, "No independent calculation to deliver")
     notice = ("已保存计算结果。模型解读超时，以下只列出已核对的计算和离线说明。"
               "可在本会话继续解读这些结果。" if zh else
@@ -358,7 +388,7 @@ def timeout_report(nodes, instruction, *, check_coverage=True):
 
 def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True, direct=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
-    require(policy in (POLICY, PLAN_POLICY, LEGACY_POLICY), "Unknown measurement delivery policy")
+    require(policy in POLICIES, "Unknown measurement delivery policy")
     if direct:
         reply = measurement_reply(nodes, instruction, policy=policy)
         require(not timed_out and result["text"] == reply["text"] and result["outcome"] == "complete"
@@ -366,8 +396,8 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
                 "Direct delivery differs from the checked measurement")
         return
     if timed_out:
-        keys, expected = timeout_report(nodes, instruction, check_coverage=check_coverage)
-        require(policy == POLICY and result["outcome"] == "limited" and result["text"] == expected
+        keys, expected = timeout_report(nodes, instruction, check_coverage=check_coverage, policy=policy)
+        require(policy in (POLICY, TIMEOUT_POLICY) and result["outcome"] == "limited" and result["text"] == expected
                 and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
                 "Timeout delivery differs from the checked products")
         return
@@ -376,7 +406,7 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
     if check_coverage:
         route, missing = _material_route(nodes)
         if route in {"coverage", "partialReport"}:
-            keys, expected = _coverage_report(nodes, instruction, route, missing)
+            keys, expected = _coverage_report(nodes, instruction, route, missing, policy=policy)
             require(result["outcome"] == "limited" and result["text"] == expected
                     and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},
                     "Material coverage differs from the checked receipts")

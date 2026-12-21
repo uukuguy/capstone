@@ -4009,6 +4009,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     assert "revalidation" not in original
     second, verified = execute(2, dict(opts, input="CAPSTONE_INPUT_1"))
     assert verified["revalidation"]["result_digest"] == original["result_digest"] == verified["result_digest"]
+    assert "reused" in second["result"]["text"] and "recomputed" not in second["result"]["text"]
     assert "recheck_0" in second["scope"]
     assert second["work_id"] == first["work_id"] and second["predecessor"]["run"] == "attempt-1"
     forged = deepcopy(second)
@@ -4023,11 +4024,19 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     window, changed = execute(3, dict(opts, last_seconds=40))
     assert "revalidation" not in changed and changed["result_digest"] != original["result_digest"]
     forced = dict(opts, last_seconds=40, fresh=True)
-    _, repeated = execute(4, forced)
-    assert "revalidation" not in repeated
+    fresh, repeated = execute(4, forced)
+    assert "revalidation" not in repeated and repeated["repetition"]["result_digest"] == changed["result_digest"]
+    assert "recomputed" in fresh["result"]["text"] and "matches" in fresh["result"]["text"]
+    assert "reused" not in fresh["result"]["text"]
+    for key in ("predecessor", "method", "result_digest", "slot"):
+        forged = deepcopy(fresh["nodes"])
+        row = next(r for r in forged.values() if r.get("tool") == "agent_series_analyze")
+        row["receipt"]["outline"]["calculation"]["repetition"][key] = "foreign"
+        with pytest.raises(ValueError):
+            material_limits(forged, [])
     upgraded = dict(runtime, executor_revision="c"*64)
     _, migrated = execute(5, dict(opts, last_seconds=40), executor=upgraded)
-    assert "revalidation" not in migrated
+    assert "revalidation" not in migrated and "repetition" not in migrated
     replacement = data.replace(b"channel", b"value")
     _, replaced = execute(6, dict(opts, last_seconds=40), body=replacement, executor=upgraded)
     assert "revalidation" not in replaced
@@ -4410,3 +4419,19 @@ def test_timeout_cannot_publish_without_a_product_or_use_a_late_model_permit(tmp
     state = port.work.journal.load(replay=True)
     assert state["status"] == "interrupted" and state["result"] is None
     assert state["interruption"]["reason"] == "timeout"
+
+
+@pytest.mark.parametrize("other,opposed", [(0.00393, False), (-0.00393, True), (0., False)])
+def test_measurement_fit_comparison_discloses_method_spread_without_claiming_a_cause(other, opposed):
+    from capstone_agent.native_series_report import _fits, TIMEOUT_POLICY
+    record = dict(signals=[dict(column=2, label="sensor")], modes=dict(
+        prony=dict(frequency_hz=.599, damping_ratio=.05335),
+        matrix_pencil=dict(frequency_hz=.586, damping_ratio=other)))
+    cn = "\n".join(_fits(record, True))
+    en = "\n".join(_fits(record, False))
+    assert "0.013 Hz" in cn and f"{100 * abs(.05335 - other):.6g} 个百分点" in cn
+    assert ("符号相反" in cn) == opposed and ("opposite signs" in en) == opposed
+    assert "风险等级" in cn and "risk level" in en
+    assert "百分点" not in "\n".join(_fits(record, True, policy=TIMEOUT_POLICY))
+    record["modes"]["prony"] = None
+    assert "百分点" not in "\n".join(_fits(record, True))

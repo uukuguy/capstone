@@ -25,7 +25,8 @@ from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import (SERIES, NativeMaterials, material_limits, prior_calculations, program_inputs,
                                revalidate_calculation, series_receipt, verify_predecessor)
-from .native_series_report import POLICY as REPORT_POLICY, bind_report, measurement_reply, timeout_report, verify_report
+from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, measurement_reply,
+                                   timeout_report, verify_report)
 from .work_selection import parameter_edit, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
@@ -744,6 +745,9 @@ class NativeWork:
         for call in calls:
             selected = revalidate_calculation(state["nodes"], call, self.materials, prior[3])
             if selected and call["request"] in self.calls:
+                if "repetition" in selected:
+                    self.calls[call["request"]]["repetition"] = selected["repetition"]
+                    continue
                 self.calls[call["request"]]["revalidation"] = selected["proof"]
                 results.append(selected["result"])
         return results
@@ -1441,7 +1445,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     if marker is not None:
         require(marker.get("reason") == "timeout" and marker.get("model") == "permitted"
                 and marker.get("owner") == digest(state["binding"]) and marker.get("through") == state["seq"] - 1
-                and state["scope"].get("product_policy") == REPORT_POLICY,
+                and state["scope"].get("product_policy") in (REPORT_POLICY, TIMEOUT_POLICY),
                 "Invalid timeout delivery marker")
     if "product_policy" in state["scope"]:
         if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:

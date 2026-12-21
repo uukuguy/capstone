@@ -365,6 +365,9 @@ def series_receipt(nodes, call, result, *, task, call_id):
         require(not args.get("fresh") and proof["result_digest"] == previous["result_digest"],
                 "Revalidated calculation changed")
         proof["revalidation"] = previous
+    if "repetition" in call:
+        require(not previous and args.get("fresh") is True, "Cannot reuse a fresh measurement")
+        proof["repetition"] = call["repetition"]
     return [text], dict(program_inputs=[source], calculation=proof)
 
 
@@ -399,13 +402,15 @@ def _series_source(row, nodes):
         require(proof.get("role") == ("comparison" if earlier else "reference")
                 and series_action(options, bounds, comparison=earlier, clock=clock) == options,
                 "Unconfirmed analysis scope")
-    if "revalidation" in proof:
-        record = proof["revalidation"]
+    require(not ("revalidation" in proof and "repetition" in proof), "Conflicting calculation history")
+    if "revalidation" in proof or "repetition" in proof:
+        repeated = "repetition" in proof
+        record = proof["repetition" if repeated else "revalidation"]
         require(isinstance(record, dict) and isinstance(record.get("slot"), str)
-                and record["slot"].startswith("recheck_") and not options.get("fresh")
-                and record.get("result_digest") == digest(summary)
+                and record["slot"].startswith("recheck_") and options.get("fresh", False) is repeated
+                and (repeated or record.get("result_digest") == digest(summary))
                 and row["scope"].get(record["slot"]) == _stamp(record, source, options),
-                "Revalidation is not bound to this input and method")
+                "Prior measurement is not bound to this input and method")
     return _source(source)
 
 
@@ -503,10 +508,16 @@ def revalidate_calculation(nodes, call, materials, choices):
         alternatives = [dict(options, input=variable)]
         if len(opened) == 1:
             alternatives.append(options)
-        if not any(selection == digest(args) or selection == digest(dict(args, fresh=False)) for args in alternatives):
+        repeated = any(selection == digest(dict(args, fresh=True)) for args in alternatives)
+        if not repeated and not any(selection in {digest(args), digest(dict(args, fresh=False))}
+                                    for args in alternatives):
             continue
         if not materials.current_bytes(source):
             return None
+        if repeated:
+            # Only the prior identity goes to the host. Never send a cached
+            # value to an executor that must run the computation again.
+            return dict(repetition=candidate["proof"])
         return dict(proof=candidate["proof"], result=dict(request=call["request"], variable=variable,
                                                          body=candidate["body"]))
     return None
@@ -558,8 +569,8 @@ def verify_predecessor(state):
             require(row["revision"] == state["revision"] and "series_reference" in state["scope"]
                     and row["scope"].get("series_reference") == state["scope"]["series_reference"],
                     "Measurement scope is not bound to the current instruction")
-        if "revalidation" in proof:
-            recheck = proof["revalidation"]
+        if "revalidation" in proof or "repetition" in proof:
+            recheck = proof["repetition" if "repetition" in proof else "revalidation"]
             slot = recheck["slot"]
             require(state.get("predecessor") and recheck["predecessor"] == digest(state["predecessor"])
                     and slot in state["scope"] and row["scope"].get(slot) == state["scope"][slot],
