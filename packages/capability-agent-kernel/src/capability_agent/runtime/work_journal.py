@@ -12,6 +12,7 @@ import sqlite3
 from time import time_ns
 
 from . import work_acceptance
+from .scheduling_policy import ON_REJECT
 from .work_graph import CITABLE, OBSERVED, classify, digest, encode, require, text
 
 SCHEMA = "capstone-work/1"
@@ -86,6 +87,31 @@ def _verify_model(before, kind, patch, details):
     else:
         require(updated == dict(claim, withdrawn=True) or updated is None and details.get("sent") is False,
                 "Invalid dispatch withdrawal")
+
+
+def _verify_recovery(before, kind, patch, details):
+    """Only a rejection can charge a correction. Its draft changes no work."""
+    old = before.get("repair")
+    new = patch.get("repair", old)
+    if kind != "rejected":
+        progress = (kind in {"instruction", "decision", "inspect", "dispatch", "observed", "withdrawn", "retired_confirmed"}
+                    or kind == "handoff" and details.get("reset") is True)
+        require(new == (None if progress else old), "Unexpected rejection reset")
+        return
+    require(not patch.keys() - {"claim", "diagnostic", "wake", "repair", "recent"}
+            and set(details) == {"request", "recovery"}, "Work changed on rejection")
+    previous = old or {}
+    stage = ON_REJECT.get((previous.get("stage", "clear"), bool(before["recent"])))
+    claim = before["claim"]
+    key = digest(text(patch.get("diagnostic", before.get("diagnostic"))))
+    expected = None if stage == "clear" else dict(
+        stage=stage, since=previous.get("since", claim["through"]), constraint=key,
+        repeated=previous.get("constraint") == key)
+    require(stage and digest(new) == digest(expected)
+            and details["recovery"] == ("changed" if stage == "clear" else stage)
+            and patch.get("wake", before.get("wake")) == ("replan" if stage == "replan" else "repair")
+            and patch.get("recent", before["recent"]) == list(dict.fromkeys([*claim["recent"], *before["recent"]])),
+            "Invalid rejection recovery")
 
 
 def _verify_reads(before, patch, details):
@@ -203,6 +229,7 @@ def _verify_basis(before, kind, patch):
 
 
 def _verify_actions(before, kind, patch, details):
+    _verify_recovery(before, kind, patch, details)
     require(kind == "instruction" or not patch.keys() & {"instruction", "instructions", "scope"},
             "Instruction scope changed outside instruction admission")
     if "acceptance_policy" in before.get("scope", {}):

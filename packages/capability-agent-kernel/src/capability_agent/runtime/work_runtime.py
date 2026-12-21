@@ -16,7 +16,7 @@ from .work_graph import (
     withdraw_observations,
 )
 from .work_journal import ACTIONS, WorkJournal
-from .scheduling_policy import ROUTES
+from .scheduling_policy import ON_REJECT, ROUTES
 from . import work_acceptance, work_contract
 
 
@@ -1240,10 +1240,10 @@ class Work:
         claim = self._claimed(state, request, response=True)
         diagnostic = text(diagnostic)
         previous = state.get("repair") or {}
-        stage = {None: "correct", "correct": "replan", "replan": "held"}[previous.get("stage")]
+        stage = ON_REJECT[previous.get("stage", "clear"), bool(state["recent"])]
         # A proposal made before a concurrent receipt did not get a chance
         # to consider it. Charge no failed correction to the new view.
-        recovery = None if state["recent"] else dict(
+        recovery = None if stage == "clear" else dict(
             stage=stage, since=previous.get("since", claim["through"]), constraint=digest(diagnostic),
             repeated=previous.get("constraint") == digest(diagnostic))
         self._commit(state, dict(wake="replan" if recovery and stage == "replan" else "repair",

@@ -1732,6 +1732,56 @@ def rejected_round(w, message="Constraint unsatisfied"):
     return claimed["view"]
 
 
+@pytest.mark.parametrize("fault", ["skip", "reset", "lost", "changed", "rewrite", "lie", "extra", "wakeup"])
+def test_rejection_cannot_change_work_or_grant_a_fresh_repair_cycle(tmp_path, fault):
+    from capability_agent.runtime.work_graph import digest
+
+    w = start(tmp_path)
+    select(w, question("open"), read("input"))
+    observe(w, w.dispatch()[0])
+    rejected_round(w, "constraint")
+    request = w.claim()["request"]
+    before = w.journal.load()
+    assert before["claim"]["recent"] == ["input"]
+    repair = dict(before["repair"], stage="replan", repeated=True)
+    details = dict(request=request, recovery="replan")
+    after = dict(before, claim=None, diagnostic="constraint", repair=repair, wake="replan", recent=["input"])
+    if fault == "skip":
+        repair["stage"] = details["recovery"] = "held"
+    elif fault == "reset":
+        repair["stage"] = details["recovery"] = "correct"
+        after["wake"] = "repair"
+    elif fault == "lost":
+        after["recent"] = []
+    elif fault == "changed":
+        after.update(repair=None, wake="repair")
+        details["recovery"] = "changed"
+    elif fault == "rewrite":
+        after["nodes"] = dict(before["nodes"], open=dict(before["nodes"]["open"], text="Replacement"))
+    elif fault == "lie":
+        repair["constraint"] = digest("not the diagnosis")
+    elif fault == "extra":
+        after["max_models"] += 1
+    else:
+        after["wake"] = "inspect"
+    with pytest.raises(InvalidPlan, match="rejection"):
+        w.journal.append(before, after, "rejected", details)
+    assert w.journal.load(replay=True) == before
+    w.reject(request, "constraint")
+    assert w.journal.load(replay=True)["repair"]["stage"] == "replan"
+
+
+def test_queue_bookkeeping_cannot_clear_a_rejection(tmp_path):
+    w = start(tmp_path)
+    rejected_round(w)
+    request = w.claim(managed=True)["request"]
+    before = w.journal.load()
+    after = dict(before, repair=None, claim=dict(before["claim"], dispatch="queue"))
+    with pytest.raises(InvalidPlan, match="rejection"):
+        w.journal.append(before, after, "model_queue", dict(request=request, dispatch="queue"))
+    assert w.journal.load(replay=True) == before
+
+
 @pytest.mark.parametrize("diagnostics", [
     ["same"] * 3,
     ["invalid selection", "different field name", "new id"],

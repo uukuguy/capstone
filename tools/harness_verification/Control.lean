@@ -94,6 +94,33 @@ theorem parallelReads (w : Window) :
 theorem oneOwner (r h p i : Bool) (b : Budget) :
     schedule .occupied r h p b i = .wait := by rfl
 
+-- The counter belongs to the work, not a diagnostic string or dispatch id.
+-- An observation that arrived during the decision belongs to a new view.
+inductive Repair where
+  | clear | correct | replan | held
+  deriving DecidableEq, Repr
+
+def onReject (r : Repair) (changed : Bool) : Repair :=
+  if changed then .clear else
+    match r with
+    | .clear => .correct
+    | .correct => .replan
+    | .replan | .held => .held
+
+theorem orderedRecovery :
+    onReject .clear false = .correct ∧ onReject .correct false = .replan := by decide
+
+theorem boundedRecovery (r : Repair) :
+    onReject (onReject (onReject r false) false) false = .held := by cases r <;> decide
+
+theorem concurrentReceipt (r : Repair) :
+    onReject r true = .clear := by rfl
+
+theorem heldSchedule (canRun pending issue : Bool) (left : Budget) :
+    schedule .ordinary canRun true pending left issue =
+      (if canRun then .execute else if pending then .wait else .limited) := by
+  cases canRun <;> rfl
+
 structure Receipt where
   key : Nat
   revision : Nat
@@ -240,6 +267,10 @@ end Control
 #print axioms Control.scheduleRefines
 #print axioms Control.parallelReads
 #print axioms Control.oneOwner
+#print axioms Control.orderedRecovery
+#print axioms Control.boundedRecovery
+#print axioms Control.concurrentReceipt
+#print axioms Control.heldSchedule
 
 open Control
 
@@ -279,6 +310,9 @@ def main : IO Unit := do
             for issue in [false, true] do
               let result := schedule mode canRun held pending left issue
               IO.println s!"{repr mode} {canRun} {held} {pending} {repr left} {issue} {repr result}"
+  for r in [Repair.clear, .correct, .replan, .held] do
+    for changed in [false, true] do
+      IO.println s!"{repr r} {changed} {repr (onReject r changed)}"
   let input ← IO.getStdin
   repeat
     let line ← input.getLine

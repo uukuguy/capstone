@@ -27,6 +27,7 @@ KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permi
 FLAGS = {"active", "done", "cancelled", "interrupted"}
 STAGES = {"permitted", "withdrawn", "claimed", "queued", "unknown", "none"}
 REASONS = {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
+RECOVERY = {"clear", "correct", "replan", "held", "changed", "repair"}
 OUTCOMES = {"complete", "limited", "needs_input"}
 PENDING = {"waiting", "running", "ready", "suspended"}
 REFERENCE_VALUES = {"saved", "evaluate", "lookup", "bind", "run", "preview", "model", "recall",
@@ -353,6 +354,7 @@ def projection(state, patch, details, kind, alias, current_materials=False):
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
     lost = state.get("interruption") or {}
+    repair = state.get("repair") or {}
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
                 **reference_projection(state, alias),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
@@ -361,7 +363,12 @@ def projection(state, patch, details, kind, alias, current_materials=False):
                 maxModels=state["max_models"], maxReads=state["max_reads"], capacity=details.get("capacity", 0),
                 ready=alias.many(ready(nodes)), issue=bool(claim.get("ready_issues")),
                 continuing=alias.many(claim.get("continuing", {})),
-                held=(state.get("repair") or {}).get("stage") == "held",
+                repairStage=repair.get("stage", "clear"), since=repair.get("since", 0),
+                constraintKey=alias(repair.get("constraint")), repeated=repair.get("repeated", False),
+                reportedStage=details.get("recovery", "none") if kind == "rejected" else "none",
+                rejectWake=state.get("wake") if kind == "rejected" else "none",
+                diagnosis=alias.fingerprint(state["diagnostic"]) if kind == "rejected" and state.get("diagnostic") else 0,
+                recentKeys=alias.many(state["recent"]), claimedKeys=alias.many(claim.get("recent", [])),
                 ticket=alias(claim.get("request")), version=claim.get("revision", 0), through=claim.get("through", 0),
                 core=alias.fingerprint(core), fullTicket=alias.fingerprint(state["claim"]), holder=alias(claim.get("dispatch_owner")),
                 graph=alias.fingerprint([nodes, state["unresolved"], state["settled"], state["instructions"]]),
@@ -399,7 +406,7 @@ def tla(value):
         return "TRUE" if value else "FALSE"
     if type(value) is int and 0 <= value < 2**31:
         return str(value)
-    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | REFERENCE_VALUES | {"new", "reported"}:
+    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | REFERENCE_VALUES | RECOVERY | {"new", "reported"}:
         return json.dumps(value)
     if isinstance(value, tuple):
         return "<<" + ",".join(map(tla, value)) + ">>"

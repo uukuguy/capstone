@@ -43,9 +43,31 @@ Budgets(p, e) ==
     /\ e.models <= e.maxModels /\ e.reads <= e.maxReads
     /\ (e.kind # "instruction" => e.maxModels = p.maxModels /\ e.maxReads = p.maxReads)
     /\ (e.kind = "model_claim" =>
-        /\ e.capacity > 0 /\ ~p.held
+        /\ e.capacity > 0 /\ p.repairStage # "held"
         /\ ~(p.ready # {} /\ Cardinality(p.running) < e.capacity /\ p.reads < p.maxReads)
         /\ (p.running = {} \/ (e.issue /\ e.models < e.maxModels)))
+
+\* A rejection consumes the ticket. It never edits facts or grants a new budget.
+\* Only work that committed independently can start a fresh correction cycle.
+Repair(e) == <<e.repairStage, e.since, e.constraintKey, e.repeated>>
+Clear == <<"clear", 0, 0, FALSE>>
+Recovery(p, e) ==
+    CASE Renew(e) \/ e.kind \in Operations \cup {"retired_confirmed", "decision", "inspect"} ->
+             Repair(e) = Clear
+      [] e.kind = "rejected" ->
+             /\ e.graph = p.graph
+             /\ e.recentKeys = p.claimedKeys \cup p.recentKeys
+             /\ e.diagnosis # 0
+             /\ IF p.changed
+                THEN /\ Repair(e) = Clear /\ e.reportedStage = "changed" /\ e.rejectWake = "repair"
+                ELSE /\ e.constraintKey = e.diagnosis
+                     /\ e.repeated = (p.constraintKey = e.diagnosis)
+                     /\ e.since = (IF p.repairStage = "clear" THEN p.through ELSE p.since)
+                     /\ e.repairStage = e.reportedStage
+                     /\ e.rejectWake = (IF e.repairStage = "replan" THEN "replan" ELSE "repair")
+                     /\ <<p.repairStage, e.repairStage>> \in
+                            {<<"clear","correct">>, <<"correct","replan">>, <<"replan","held">>}
+      [] OTHER -> Repair(e) = Repair(p)
 
 Ticket(p, e) ==
     CASE Renew(e) \/ e.kind \in {"cancelled", "interrupted"} -> e.ticket = 0
@@ -210,6 +232,7 @@ Check(i) ==
     IN IF e.seq # i \/ ~Life(p, e) THEN "Lifecycle"
        ELSE IF ~Budgets(p, e) THEN "Budget"
        ELSE IF ~Ticket(p, e) THEN "Ticket"
+       ELSE IF ~Recovery(p, e) THEN "Recovery"
        ELSE IF ~Dispatch(p, e) THEN "Dispatch"
        ELSE IF ~Retry(p, e) THEN "Retry"
        ELSE IF ~Receipt(p, e) THEN "Receipt"

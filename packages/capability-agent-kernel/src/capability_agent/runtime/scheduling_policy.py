@@ -78,3 +78,15 @@ ROUTES = MappingProxyType({
     ('parallel', True, True, True, 1): ('execute', 'execute'),
     ('parallel', True, True, True, 2): ('execute', 'execute'),
 })
+
+# Previous repair stage and whether a concurrent observation changed the view.
+ON_REJECT = MappingProxyType({
+    ('clear', False): 'correct',
+    ('clear', True): 'clear',
+    ('correct', False): 'replan',
+    ('correct', True): 'clear',
+    ('replan', False): 'held',
+    ('replan', True): 'clear',
+    ('held', False): 'held',
+    ('held', True): 'clear',
+})

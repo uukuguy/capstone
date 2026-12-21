@@ -290,6 +290,49 @@ def reference_sample(path, jar):
     print("WorkTrace kept the unequal comparison and rejected the redundant lookup.")
 
 
+def rejection_sample(path, jar):
+    """Check recovery from a real rejection through restart and bounded delivery."""
+    grant = Grant("v1", (), lambda args: not args)
+    access = Access("session", "run", "owner", "access", "source", {"read": grant})
+
+    def reopen():
+        return Work(WorkJournal(path, "ws", "work"), lambda: access)
+
+    work = reopen()
+    work.instruct("input", "Check", expected=0, scope={},
+                  read_plan=[dict(id="sample", tool="read", arguments={}, version=0, required=True)])
+    job, = work.dispatch()
+    work.observe(job["request"], status="ok", ref="private-data", summary="private-result")
+    for i, reason in enumerate(("private-a", "private-a", "private-b")):
+        call = work.claim(managed=True)
+        token = f"private-channel-{i}"
+        work.bind_dispatch(call["request"], token)
+        assert work.permit_dispatch(call["request"], token, call["digest"])
+        work.reject(call["request"], reason)
+        work = reopen()
+    assert work.next() == {"action": "limited", "reason": "no_progress"}
+    work.finish_limit("Saved.", expected=work.journal.load()["seq"], capacity=1, references=["sample"])
+    events = open_rows(path)
+    rows = project(events)
+    validate(rows, jar)
+    assert "private-" not in tla(tuple(rows))
+    first, second, third = [e["seq"] for e in events if e["kind"] == "rejected"]
+    for position, change in ((first, dict(repairStage="replan", reportedStage="replan", rejectWake="replan")),
+                             (first, dict(recentKeys=set())), (first, dict(graph=0)),
+                             (second - 1, dict(repairStage="clear")), (second, dict(repeated=False)),
+                             (second, dict(since=0)), (third, dict(reportedStage="changed")),
+                             (third, dict(diagnosis=0))):
+        edited = list(rows)
+        edited[position] = dict(edited[position], **change)
+        try:
+            validate(edited, jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Recovery", position), str(exc)
+        else:
+            raise AssertionError(f"Recovery accepted a substitution at {position}")
+    print("WorkTrace preserved the verified result across three rejections and rejected eight recovery faults.")
+
+
 def parallel_sample(path, jar):
     """Recheck an independent continuation under a live managed permit."""
     grant = Grant("v1", (), lambda args: set(args) == {"q"}, reusable=True)
@@ -348,6 +391,10 @@ def parallel_sample(path, jar):
         else:
             raise AssertionError("An unauthorized parallel read escaped validation")
     print("WorkTrace checked a parallel read and rejected missing or withdrawn authorization")
+    work.reject(review["request"], "Recheck the request")
+    updated = open_rows(path)
+    assert updated[-1]["details"]["recovery"] == "changed"
+    validate(project(updated), jar, closed=False)
 
 
 def reseal(events):
@@ -361,6 +408,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
