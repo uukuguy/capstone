@@ -1,6 +1,6 @@
 # Harness 控制性质与实现对照
 
-本实验只覆盖[推理执行链提案](../../docs/superpowers/specs/2026-12-21-reasoning-execution.md)的一小部分。它不改变运行时。使用仓库已安装的 capstone-agent Python 环境、Java 及 [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)。在仓库根目录运行以下命令。检查器先核对发布文件摘要。运行过程中使用临时目录，不访问用户数据或模型。
+本管道覆盖[指令级架构](../../docs/superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级架构](../../docs/superpowers/specs/2026-12-21-harness-session-architecture.md)中明确列出的性质。Lean 和 TLC 在离线检查中运行。线上使用已生成的交付和范围判定表，以及派发、提交、读回时的独立检查。使用仓库已安装的 capstone-agent Python 环境、Java 及 [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)。在仓库根目录运行以下命令。检查器先核对发布文件摘要。默认验证使用临时目录和合成样本，不访问用户数据或模型。
 
 ```sh
 mkdir -p runs/verification
