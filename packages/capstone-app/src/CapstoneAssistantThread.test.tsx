@@ -2118,6 +2118,24 @@ describe('CapstoneAssistantThread', () => {
     expect(viewport.scrollTop).toBe(0)
   })
 
+  it.each(['attempt_completed', 'attempt_delivery_recovered'] as const)(
+    'preserves scope verdicts without promoting a reported answer on %s', eventType => {
+      const cases = [
+        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '结果受限', 1],
+        ['needs_input', '待确认', 0], ['future', '已答复', 0], ['complete', '已答复', -1],
+      ] as const
+      const events = cases.map(([outcome, , gap_count], index) => {
+        const attempt = 'attempt_' + (index + 1)
+        const work = {task_state:{schema:'capstone-task-state/1',revision_ref:attempt,fulfillment:{outcome,gap_count}}}
+        return event(eventType, index + 1, {answer:'测量答复 ' + index, work}, attempt)
+      })
+      const {container} = render(<CapstoneAssistantThread inlineExecution events={events} disabled={false}
+        isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+      const labels = Array.from(container.querySelectorAll('.capstone-answer-status'), node => node.textContent)
+      expect(labels).toEqual(cases.map(([, label]) => label))
+      expect(container.querySelectorAll('.capstone-task-issues')).toHaveLength(2)
+    })
+
   it('keeps host limits on their own answer across delivery recovery and later turns', () => {
     const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
       fulfillment: {outcome: 'limited', gap_count: 3}}}

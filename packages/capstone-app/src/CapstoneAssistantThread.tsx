@@ -429,26 +429,47 @@ function terminalContent(event: EventEnvelope): string {
   return '**本次 Attempt 已中断**\n\n可以查看执行过程，并在确认模型上下文后重新运行。'
 }
 
-function reportedTaskIssues(work: unknown, attemptId?: string) {
+type TaskIssue = {label: string; text: string}
+type TaskOutcome = 'complete' | 'reported' | 'limited' | 'needs_input'
+const taskLabels: Record<TaskOutcome, string> = {
+  complete: '已完成', reported: '已答复', limited: '结果受限', needs_input: '待确认',
+}
+
+function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOutcome; taskIssues?: TaskIssue[]} {
   const state = (work as {task_state?: {schema?: unknown; revision_ref?: unknown;
     fulfillment?: {outcome?: unknown; gap_count?: unknown};
     business_report_source?: unknown; business_report?: Record<string, unknown>}} | undefined)?.task_state
-  if (!attemptId || state?.schema !== 'capstone-task-state/1' || state.revision_ref !== attemptId) return []
-  const issues: {label: string; text: string; outcome?: 'limited' | 'needs_input'}[] = []
-  const count = state.fulfillment?.gap_count
-  if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
-    if (state.fulfillment?.outcome === 'limited') {
-      issues.push({outcome: 'limited', label: '未完成', text: count ? `还有 ${count} 项未解决。` : '本轮未能完成全部要求。'})
-    } else if (state.fulfillment?.outcome === 'needs_input') {
-      issues.push({outcome: 'needs_input', label: '待确认', text: '请补充本轮所需的信息后继续。'})
+  if (!attemptId || state?.schema !== 'capstone-task-state/1' || state.revision_ref !== attemptId) return {}
+  const issues: TaskIssue[] = []
+  let taskOutcome: TaskOutcome | undefined
+  if ('fulfillment' in state) {
+    const count = state.fulfillment?.gap_count
+    const verdict = state.fulfillment?.outcome
+    // Unknown or malformed receipts cannot promote a report to a verified result.
+    taskOutcome = 'reported'
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+      if (verdict === 'limited') {
+        taskOutcome = verdict
+        issues.push({label: '未完成', text: count ? `还有 ${count} 项未解决。` : '本轮未能完成全部要求。'})
+      } else if (verdict === 'needs_input') {
+        taskOutcome = verdict
+        issues.push({label: '待确认', text: '请补充本轮所需的信息后继续。'})
+      } else if (verdict === 'complete' && count === 0) {
+        taskOutcome = verdict
+      }
     }
   }
-  if (state.business_report_source !== attemptId) return issues
-  return issues.concat(([['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const).flatMap(([field, label]) => {
-    const items = state.business_report?.[field]
-    return Array.isArray(items) ? items.slice(0, 8).flatMap(text =>
-      typeof text === 'string' && text.trim() && Array.from(text.trim()).length <= 160 ? [{label, text: text.trim()}] : []) : []
-  }))
+  if (state.business_report_source === attemptId) {
+    for (const [field, label] of [['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const) {
+      const items = state.business_report?.[field]
+      if (Array.isArray(items)) for (const text of items.slice(0, 8)) {
+        if (typeof text === 'string' && text.trim() && Array.from(text.trim()).length <= 160) {
+          issues.push({label, text: text.trim()})
+        }
+      }
+    }
+  }
+  return {taskOutcome, taskIssues: issues.length ? issues : undefined}
 }
 
 type ProgressFollowup = {id: string; description: string}
@@ -459,7 +480,7 @@ function progressFollowup(query: EventEnvelope, terminal?: EventEnvelope): Progr
       || !terminal.attemptId || terminal.attemptId !== query.payload.source_attempt_id
       || typeof query.payload.work_id !== 'string' || !query.payload.work_id
       || terminal.payload.work_id !== query.payload.work_id) return
-  const outcome = reportedTaskIssues(terminal.payload.work, terminal.attemptId).find(issue => issue.outcome)?.outcome
+  const outcome = taskDelivery(terminal.payload.work, terminal.attemptId).taskOutcome
   const description = terminal.eventType === 'attempt_failed' ? '原任务随后执行失败。'
     : terminal.eventType === 'attempt_cancelled' ? '原任务随后已停止。'
     : terminal.eventType === 'attempt_interrupted' ? '原任务随后中断。'
@@ -619,11 +640,11 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         ;(message as unknown as { status?: ThreadMessageLike['status'] }).status = status
         const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
         const relatedTools = toolCounts.get(key) ?? 0
-        const taskIssues = event.visibility === 'public' ? reportedTaskIssues(event.payload.work, event.attemptId) : []
+        const task = event.visibility === 'public' ? taskDelivery(event.payload.work, event.attemptId) : {}
         ;(message as unknown as { metadata?: unknown }).metadata = {
           custom: {
             ...custom,
-            ...(taskIssues.length ? {taskIssues} : {}),
+            ...task,
             resultRefs: stringRefs(event.payload.result_refs),
             evidenceRefs: stringRefs(event.payload.evidence_refs),
             admission: event.payload.admission,
@@ -1230,7 +1251,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   useLayoutEffect(() => restoreAnchor(id), [id, restoreAnchor])
   const status = useAuiState((state) => state.message.status)
   const custom = useAuiState((state) => state.message.metadata?.custom) as Record<string, unknown> | undefined
-  const taskIssues = custom?.taskIssues as ReturnType<typeof reportedTaskIssues> | undefined
+  const taskIssues = custom?.taskIssues as TaskIssue[] | undefined
   const updates = Array.isArray(custom?.readerUpdates) ? custom.readerUpdates as ReaderUpdate[] : []
   const author = custom?.runtimeMode === 'pi_reference' ? 'Pi' : 'CAPSTONE'
   const rawText=messageText({content})
@@ -1322,8 +1343,8 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const messageState = status?.type === 'running' ? 'running' : typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : status?.type
   const alignment = useContext(AlignmentInteractionContext)
   const pendingChoice = role === 'assistant' && Boolean(attemptId && alignment.sourceAttemptId === attemptId && alignment.activeCheckpointId)
-  const outcome = taskIssues?.find(issue => issue.outcome)?.outcome
-  const completedLabel = outcome === 'limited' ? '结果受限' : outcome === 'needs_input' ? '待确认' : '已完成'
+  const outcome = custom?.taskOutcome as TaskOutcome | undefined
+  const completedLabel = outcome ? taskLabels[outcome] : '已完成'
   const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:completedLabel,failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
   const retryable = ['failed', 'cancelled', 'interrupted'].includes(String(custom?.terminalPhase)) ||
     (!pendingChoice && custom?.terminalPhase === 'completed' && canRerunCompleted && instruction?.trim() &&

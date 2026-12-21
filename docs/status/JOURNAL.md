@@ -2942,3 +2942,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 05:54 [606593ca8] Ship the missing policy. Check startup imports and fingerprint every application Python module in the executor image.
 - 2026-12-22 05:54 [37518c5bc] Reject withdrawn reads and false coverage captions in TLC. Flagged three real answers at their delivery events.
 - 2026-12-22 06:00 [2a89637a6] Record verified and open boundaries. Compare the isolated container inputs and separate legal traces from task success.
+- 2026-12-22 06:06 [f62c77e4c] Compare fresh results without supplying saved output to the executor. Explain estimate differences and replay earlier report versions.
