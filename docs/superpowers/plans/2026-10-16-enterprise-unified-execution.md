@@ -1,5 +1,7 @@
 # Unified Enterprise Execution Implementation Plan
 
+`fix/dky3-inline-bold-1221` 从 `6fd9564c1` 修正结构化答复中的行内加粗，验证折叠、展开、表格与字面量。`docs/inline-bold-1221` 向 dev 记录三区验收。dev 尚未采用该视图，保留修复来源，不引入独立功能分支。
+
 ## 2026-12-21 · shared-agent 附件计算与答复交付
 
 `docs/attachment-replay-1221` 向 dev 记录原任务复跑。验收核对原始字节、模型配置、指令顺序、工具计算、正式答复和接口读回。只记录脱敏结论。保留原会话和私有数据。

@@ -1,10 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-21 18:01 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-21 18:28 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
 
-`shared-agent` 仍在推进。三区附件分析与答复交付故障，详见[验证记录](../reviews/2026-12-21-attachment-delivery.md)。本机和三区部署源为 `6fd9564c1`，基于实际旧版 `f03f6990b`。三区完成切换、重启、网关与合成附件计算验证、双接口读回及只读审计。详见 `runs/delivery-1221/promote.log`。无需重复切换。只读命令为 `python3 -m deploy.intranet.release audit 6fd9564c1`。
+`shared-agent` 仍在推进。本机及三区部署源 `8553dee82` 修复结构化字段加粗，回退源 `6fd9564c1`。三区已完成切换、重启、网关、历史与记录核对及只读审计。见[验证记录](../reviews/2026-12-21-attachment-delivery.md)和 `runs/delivery-1221/bold-audit.log`。读回命令为 `python3 -m deploy.intranet.release audit 8553dee82`。先前合成附件验证与本次真实输入渲染复核分开记录。
 
 - 本机 Vite 依赖 `.worktrees/delivery-1221`。保留检出和历史数据。原工作区 `fix/work-wake-activation-limits-20261219` 及 `.observations/` 未改动。
 - 通用改动经 #807 合入 dev。类型检查发现的恢复导入已在 `6953f7470` 修正。142 条既有制品类型诊断独立处理。

@@ -2884,3 +2884,6 @@ check passed. No CI, integration or remote deployment performed.
 - 17:51 Local original first turn completed. Verified both reader endpoints and independently reproduced the principal spectral peaks.
 - 17:56 The follow-up timed out during computation. Both reader endpoints returned a plan marked complete. Guided retries and a separate supplied-script run did not pass original follow-up acceptance.
 - 18:07 Audited a user-initiated stable run read-only. Reproduced the spectral result, isolated ten failed tool calls and checked Markdown rendering separately. No rollout or user-session edits.
+- 18:08 [32869328e] Recorded failed follow-up and stable timing to separate execution quality from format acceptance. Merged via #809.
+- 18:12 [8553dee82] Fixed structured field emphasis after screenshot identified a separate renderer. Verified six labels against saved input.
+- 18:28 [8553dee82] Rebuilt from shallower images after depth failure. Verified all lanes, task readers and stable entry bundle.
