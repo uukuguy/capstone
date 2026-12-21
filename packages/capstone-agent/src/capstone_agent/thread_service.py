@@ -480,6 +480,8 @@ def _prepare_terminal_transition(
     """
     from .session_verification import verify_owner
     verify_owner(snapshot, claim)
+    from .answer_layout import checked_reader_payload
+    payload = checked_reader_payload(payload, terminal=phase == 'completed')
     result_projections = _terminal_result_projections(payload, claim=claim, phase=phase)
     existing_result_ids = {item.result_id for item in snapshot.result_projections}
     if any(item.result_id in existing_result_ids for item in result_projections):
@@ -6056,6 +6058,8 @@ class PostgresThreadService(NativeExecutionOwner):
                         append('native_artifact_published', {'artifact': artifact})
             work_payload = {}
             if status == 'recovered':
+                from .answer_layout import checked_reader_payload
+                payload = checked_reader_payload(payload, terminal=True)
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(snapshot, original, payload, artifacts)
                     payload = {**payload, **work_payload}

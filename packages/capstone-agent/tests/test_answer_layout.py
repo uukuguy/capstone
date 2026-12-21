@@ -204,3 +204,31 @@ def test_one_delivery_boundary_for_new_plain_and_legacy_formal_replies():
             assert bundle and bundle.answer == '一' and bundle.summary == ('消息' if core else None)
         view = admit_native_answer(json.dumps(dict(schema=SCHEMA, verdict='已读。', findings=['一项。'])), core=core)
         assert view and '已读。' in view.answer and SCHEMA not in view.answer
+
+
+def test_ledger_projection_rejects_invalid_cores_without_erasing_work():
+    from copy import deepcopy
+    import pytest
+    from capstone_agent.answer_layout import checked_reader_payload, verify_reader_payload
+    from capstone_agent.answer_presentation import UNCONFIRMED
+
+    payload = dict(answer='{"schema":"capstone-answer-view/1", "verdict":',
+                   answer_core_summary='exposed draft', work_application={"revision": 8},
+                   work_fulfillment={"outcome": "complete", "gap_count": 0},
+                   result_refs=["published"], task_state_report={"objective": "draft"})
+    original = deepcopy(payload)
+    projected = checked_reader_payload(payload, terminal=True)
+    assert payload == original and projected["answer"] == UNCONFIRMED
+    assert projected["work_application"] == payload["work_application"]
+    assert projected["work_fulfillment"] == {"outcome": "limited", "gap_count": 1}
+    assert projected["result_refs"] == ["published"]
+    assert not {"answer_core_summary", "task_state_report"}.intersection(projected)
+    assert checked_reader_payload(projected, terminal=True) == projected
+    for bad in (payload, dict(projected, answer_core_summary="draft"),
+                dict(projected, work_fulfillment=payload["work_fulfillment"]),
+                dict(projected, answer="safe", answer_core_summary='{"verdict":"bad"}')):
+        with pytest.raises(ValueError):
+            verify_reader_payload(bad, terminal=True)
+    for core in ('{"answer":"unconfirmed', "x" * 481, [], None):
+        assert checked_reader_payload(dict(answer="saved", answer_core_summary=core),
+                                      terminal=True) == {"answer": "saved"}

@@ -19,6 +19,13 @@ FAULTS = {
 }
 
 
+DELIVERY_FAULTS = {
+    "leak": "ValidBody", "summary": "ValidCore", "gap": "NoFalseCompletion",
+    "owner": "OriginalOwner", "early": "SavedFirst", "loss": "SavedFirst",
+    "duplicate": "AtMostOnce", "drift": "SameVersion", "stuck": "Visible",
+}
+
+
 SESSION_FAULTS = {
     "retry": "Unique", "drop": "Tracked", "ack": "Proven", "scope": "Scoped",
     "lease": "Exclusive", "old": "CurrentVersion", "reuse": "AdmittedSource",
@@ -39,7 +46,7 @@ def check(jar, directory, fault, expected, *, model="Harness"):
             raise RuntimeError(run.stdout)
         print(model, next(line for line in reversed(run.stdout.splitlines()) if "states generated," in line))
         return
-    signature = (f"Temporal property {expected} was violated." if fault == "strand"
+    signature = (f"Temporal property {expected} was violated." if fault in {"strand", "stuck"}
                  else f" {expected} is violated.")
     if run.returncode not in (12, 13) or signature not in run.stdout:
         raise RuntimeError(run.stdout)
@@ -66,6 +73,8 @@ def main():
     compare(suite(jar, "Harness", FAULTS))
     from session_replay import compare_session
     compare_session(suite(jar, "Session", SESSION_FAULTS))
+    from delivery_replay import compare_delivery
+    compare_delivery(suite(jar, "Delivery", DELIVERY_FAULTS))
 
 
 if __name__ == "__main__":

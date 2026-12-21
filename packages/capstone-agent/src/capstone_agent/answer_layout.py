@@ -537,3 +537,62 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
         view=view,
         repairs=repairs,
     )
+
+
+def reader_payload(payload, *, terminal):
+    """Admit a public body and optional brief before commit and on historical reads.
+
+    Work acceptance, saved artifacts, issued references and applied
+    instructions are separate from presentation. A broken answer cannot
+    erase those artifacts or certify a complete result.
+    """
+    from .answer_presentation import UNCONFIRMED
+
+    result = dict(payload)
+    raw = result.get("answer")
+    summary = result.get("answer_core_summary")
+    if "answer_core_summary" in result and (
+            not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary)):
+        result.pop("answer_core_summary")
+    if "answer" in result and (not isinstance(raw, str) or not reader_text(raw)):
+        bundle = admit_native_answer(raw, core=True) if isinstance(raw, str) else None
+        if bundle is None:
+            result["answer"] = UNCONFIRMED
+            result.pop("answer_core_summary", None)
+            result.pop("task_state_report", None)
+            if terminal:
+                result["admission"] = {"mode": "limited", "assurance": "limited"}
+                fulfillment = result.get("work_fulfillment")
+                if fulfillment == {"outcome": "complete", "gap_count": 0}:
+                    result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
+        else:
+            result["answer"] = bundle.answer
+            if bundle.summary:
+                result["answer_core_summary"] = bundle.summary
+    return result
+
+
+def verify_reader_payload(payload, *, terminal):
+    """Postconditions on the exact object passed to the ledger or transport."""
+    from .answer_presentation import UNCONFIRMED
+
+    if "answer" in payload:
+        body = payload["answer"]
+        if body == UNCONFIRMED:
+            if "answer_core_summary" in payload or terminal and (
+                payload.get("admission", {}).get("mode") != "limited" or
+                (payload.get("work_fulfillment") or {}).get("outcome") == "complete"
+            ):
+                raise ValueError("Unconfirmed delivery was projected as a completed answer")
+        elif not isinstance(body, str) or not reader_text(body):
+            raise ValueError("Unadmitted answer")
+    if "answer_core_summary" in payload:
+        summary = payload["answer_core_summary"]
+        if not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary):
+            raise ValueError("Unadmitted answer summary")
+
+
+def checked_reader_payload(payload, *, terminal):
+    result = reader_payload(payload, terminal=terminal)
+    verify_reader_payload(result, terminal=terminal)
+    return result

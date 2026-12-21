@@ -82,25 +82,10 @@ def reader_event(event: EventEnvelope) -> EventEnvelope:
             'attempt_completed', 'attempt_delivery_recovered', 'answer_summary_recovered',
             'attempt_interrupted', 'attempt_failed', 'attempt_cancelled'}:
         return event
-    from .answer_layout import admit_native_answer, reader_text
-    from .answer_presentation import UNCONFIRMED
+    from .answer_layout import checked_reader_payload
 
-    payload = dict(event.payload)
-    summary = payload.get('answer_core_summary')
-    if summary is not None and (not isinstance(summary, str) or not reader_text(summary)):
-        payload.pop('answer_core_summary')
-    raw = payload.get('answer')
-    if isinstance(raw, str) and raw.strip() and not reader_text(raw):
-        bundle = admit_native_answer(raw, core=True)
-        if bundle is None:
-            payload['answer'] = UNCONFIRMED
-            payload.pop('answer_core_summary', None)
-            if event.event_type in {'attempt_completed', 'attempt_delivery_recovered'}:
-                payload['admission'] = {'mode': 'limited', 'assurance': 'limited'}
-        else:
-            payload['answer'] = bundle.answer
-            if bundle.summary:
-                payload['answer_core_summary'] = bundle.summary
+    payload = checked_reader_payload(event.payload,
+        terminal=event.event_type in {'attempt_completed', 'attempt_delivery_recovered'})
     return event if payload == event.payload else replace(event, payload=payload)
 
 
