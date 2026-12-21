@@ -2932,3 +2932,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 04:53 [52f650d37] Covered acceptance modules in the isolated image and executor revision. Enforce dependency closure before testing.
 - 2026-12-22 05:07 [29c4ccbf3] Bind uploads to their exact turn and index prior text on demand. Verified SDK, native scope and PostgreSQL follow-ups.
 - 2026-12-22 05:08 [5dbc021e8] Verify ordinary read dependencies in TLC. Reject dispatch after a missing prerequisite and replay both real timeout traces.
+- 2026-12-22 05:10 [7b5825768] Record timeout delivery preconditions and isolated WAMS evidence. The original model permit must remain auditable.

@@ -120,6 +120,47 @@ def interrupted_sample(path, jar):
     print("WorkTrace checked interrupted execution and rejected a lost permit")
 
 
+def timeout_sample(path, jar):
+    """A timeout may preserve checked work. It cannot turn into success."""
+    access = Access("session", "run", "owner", "access", "source", {"measure": Grant("v1", (), lambda a: not a)})
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    work.instruct("input", "Explain measurement", expected=0, scope={"acceptance_policy": "work-acceptance/1"},
+                  read_plan=[dict(id="sample", tool="measure", arguments={}, version=0, required=True)])
+    job, = work.dispatch()
+    work.observe(job["request"], status="ok", ref="verified", summary="measured")
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    work.deliver_timeout(call["request"], "channel", lambda _: dict(
+        text="Partial answer", outcome="limited", refs=["sample"]))
+    events = open_rows(path)
+    validate(project(events), jar)
+
+    def promote(event):
+        # Also forge the derived assessment. Only the timeout rule can reject this.
+        event["patch"]["result"].update(outcome="complete")
+        event["patch"]["result"]["acceptance"].update(verdict="reported")
+
+    controls = (
+        ("Ticket", lambda e: e["details"].update(dispatch="wrong")),
+        ("Delivery", lambda e: e["patch"]["result"]["references"].update(sample="wrong")),
+        ("Interruption", lambda e: e["patch"]["result"].update(references={})),
+        ("Interruption", lambda e: e["patch"]["interruption"].update(ticket="lost")),
+        ("Interruption", lambda e: e["patch"]["interruption"].update(reason="cancelled")),
+        ("Interruption", promote),
+    )
+    for rule, change in controls:
+        bad = deepcopy(events)
+        change(bad[-1])
+        try:
+            validate(project(checked_events(reseal(bad))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == (rule, len(events)), str(exc)
+        else:
+            raise AssertionError(f"Invalid model timeout passed {rule}")
+    print(f"WorkTrace verified a limited timeout delivery and rejected {len(controls)} substitutions")
+
+
 def reseal(events):
     """Rebuild checksums for semantic negative controls. Never write to a database."""
     previous = ""
@@ -133,6 +174,7 @@ def compare_observations(jar):
     with TemporaryDirectory() as tmp:
         check_scope(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
+        timeout_sample(Path(tmp) / "timeout.sqlite3", jar)
         path = Path(tmp) / "events.sqlite3"
         events = example(path)
         saved = path.read_bytes()

@@ -2596,3 +2596,101 @@ def test_interrupt_cannot_hide_permitted_call_or_replace_a_prior_record(tmp_path
         ("interrupted", dict(claim=None, status="interrupted", interruption=dict(stamp, **change)), {})
         for change in invalid
     ] + [("interrupted", dict(claim=None, status="interrupted", interruption=stamp, wake="retry"), {})])
+
+
+def _measured_call(path, *, permit=True, status="ok", policy=True):
+    work = open_work(path)
+    scope = {"acceptance_policy": "work-acceptance/1"} if policy else {}
+    work.instruct("first", "Check the sample", expected=0, scope=scope,
+                  read_plan=[read("sample", required=True)])
+    job, = work.dispatch()
+    assert work.observe(job["request"], status=status, ref="receipt", summary="checked")
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    if permit:
+        assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    return work, call["request"]
+
+
+def _partial_result(nodes):
+    return dict(text="Saved result", outcome="limited", refs=["sample"], limits=[])
+
+
+def test_model_timeout_atomically_saves_checked_result_and_uncertainty(tmp_path):
+    from capability_agent.runtime.work_runtime import recovery_view
+    from capability_agent.runtime.work_graph import digest
+    work, ticket = _measured_call(tmp_path)
+    before = work.journal.load()
+    assert work.deliver_timeout(ticket, "channel", _partial_result) == "Saved result"
+    state = open_work(tmp_path).journal.load(replay=True)
+    assert state["seq"] == before["seq"] + 1 and state["claim"] is None and state["status"] == "done"
+    assert state["nodes"] == before["nodes"] and state["settled"] == before["settled"]
+    assert state["result"]["references"] == {"sample": "receipt"}
+    assert state["result"]["outcome"] == state["result"]["acceptance"]["verdict"] == "limited"
+    assert state["interruption"] == dict(reason="timeout", model="permitted", through=before["seq"],
+                                          owner=digest(before["binding"]), ticket=digest(before["claim"]))
+    assert recovery_view(state)["unconfirmed"] == 1
+    with pytest.raises(InvalidPlan):
+        work.decide(ticket, {"answer": {"text": "Late result"}})
+    with pytest.raises(InvalidPlan):
+        work.deliver_timeout(ticket, "channel", _partial_result)
+    assert open_work(tmp_path).journal.load(replay=True) == state
+
+
+@pytest.mark.parametrize("fault", ["ticket", "dispatch", "before_send", "revoked", "unscoped", "gap",
+                                   "complete", "empty", "no_text", "forged", "concurrent_cancel"])
+def test_model_timeout_cannot_promote_unchecked_work(tmp_path, fault):
+    work, ticket = _measured_call(tmp_path, permit=fault != "before_send", policy=fault != "unscoped",
+                                  status="gap" if fault == "gap" else "ok")
+    before = work.journal.load()
+    if fault == "revoked":
+        work = open_work(tmp_path, access=None)
+
+    def build(nodes):
+        if fault == "concurrent_cancel":
+            open_work(tmp_path).cancel()
+        if fault == "forged":
+            nodes["sample"]["receipt"]["ref"] = "forged"
+            return dict(_partial_result(nodes), refs=["absent"])
+        return dict(_partial_result(nodes), **{
+            "complete": dict(outcome="complete"), "empty": dict(refs=[]),
+            "no_text": dict(text=" "), "gap": dict(limits=["sample"])}.get(fault, {}))
+
+    exc = PermissionError if fault == "revoked" else ConcurrentUpdate if fault == "concurrent_cancel" else InvalidPlan
+    with pytest.raises(exc):
+        work.deliver_timeout("other" if fault == "ticket" else ticket,
+                             "other" if fault == "dispatch" else "channel", build)
+    after = work.journal.load(replay=True)
+    if fault == "concurrent_cancel":
+        assert after["status"] == "cancelled" and after["result"] is None
+    else:
+        assert after == before
+
+
+def test_timeout_ledger_rejects_corruption_even_with_recomputed_scope(tmp_path):
+    from copy import deepcopy
+    from capability_agent.runtime import work_acceptance
+    from capability_agent.runtime.work_graph import digest
+    work, ticket = _measured_call(tmp_path)
+    before = work.journal.load()
+    details = dict(request=ticket, dispatch="channel")
+    marker = dict(owner=digest(ACCESS.binding()), through=before["seq"], reason="timeout",
+                  ticket=digest(before["claim"]), model="permitted")
+    result = dict(text="Checked", outcome="limited", references={"sample": "receipt"}, limits=[])
+    result["acceptance"] = work_acceptance.assess(before, before["nodes"], result)
+    patch = dict(status="done", claim=None, result=result, interruption=marker)
+    mutations = []
+    for key, value in (("reason", "cancelled"), ("model", "none"), ("ticket", "lost"), ("through", 0)):
+        mutations.append(("model_timeout", dict(patch, interruption=dict(marker, **{key: value})), details))
+    for change in ({"outcome": "complete"}, {"references": {}}, {"references": {"sample": "other"}},
+                   {"text": " "}, {"outcome": "needs_input"}):
+        replaced = {**deepcopy(result), **change}
+        replaced["acceptance"] = work_acceptance.assess(before, before["nodes"], replaced)
+        mutations.append(("model_timeout", dict(patch, result=replaced), details))
+    for change in ({"dispatch": "other"}, {"request": "other"}, {"extra": True}):
+        mutations.append(("model_timeout", patch, {**details, **change}))
+    forged = deepcopy(before["nodes"])
+    forged["sample"]["receipt"]["summary"] = "rewritten"
+    mutations.extend([("model_timeout", dict(patch, wake="retry"), details),
+                      ("model_timeout", dict(patch, nodes=forged), details)])
+    _check_invalid_actions(work, mutations)

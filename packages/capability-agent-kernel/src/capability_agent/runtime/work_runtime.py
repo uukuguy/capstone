@@ -789,12 +789,12 @@ def _lifecycle(state, kind, updates, details):
             after.update(status="interrupted", claim=None)
         elif kind == "cancelled":
             after.update(status="cancelled", claim=None)
-        elif kind == "delivery" or kind == "decision" and "result" in updates:
+        elif kind in {"delivery", "model_timeout"} or kind == "decision" and "result" in updates:
             after["status"] = "done"
         elif kind not in {"dispatch", "observed", "withdrawn", "model_claim", "model_queue",
                           "model_permit", "model_superseded", "decision", "inspect", "rejected", "model_failure"}:
             raise InvalidPlan("Unknown work event")
-        if kind in {"decision", "inspect", "rejected", "model_failure"}:
+        if kind in {"decision", "inspect", "rejected", "model_failure", "model_timeout"}:
             after["claim"] = None
     return after
 
@@ -841,7 +841,7 @@ class Work:
         current = self._access()
         if after["binding"] != current.binding():
             raise PermissionError("Work grant changed")
-        if kind in {"model_claim", "model_permit", "delivery", "decision", "dispatch"}:
+        if kind in {"model_claim", "model_permit", "delivery", "decision", "dispatch", "model_timeout"}:
             require(not any(_expired(after["nodes"], current)),
                     "The rechecked observation changed. Verify the affected scope again.")
         return self.journal.append(state, after, kind, details)
@@ -1166,6 +1166,23 @@ class Work:
             require(claim.get("permitted") is True and claim.get("dispatch_owner") == digest(state["binding"]),
                     "No current send permission for this response")
         return claim
+
+    def deliver_timeout(self, request, dispatch, build_answer):
+        """Seal the live permit with a host-only result. No model response is admitted."""
+        state, _ = self._load()
+        claim = self._claimed(state, request, response=True)
+        require(claim.get("dispatch") == text(dispatch, 128) and claim.get("permitted") is True
+                and not state["recent"] and not state["unresolved"] and not direct_guards(state)
+                and state["scope"].get("acceptance_policy") == work_acceptance.POLICY,
+                "Cannot deliver from this model timeout")
+        answer = build_answer(deepcopy(state["nodes"]))
+        result = _answer(state["nodes"], answer)
+        require(result["outcome"] == "limited" and result["references"], "Missing partial delivery")
+        record = dict(owner=digest(state["binding"]), reason="timeout", through=state["seq"],
+                      ticket=digest(claim), model="permitted")
+        self._commit(state, dict(interruption=record, result=result), "model_timeout",
+                     request=request, dispatch=dispatch)
+        return result["text"]
 
     def fail_model(self, request, reason):
         state, _ = self._load()

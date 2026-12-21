@@ -61,10 +61,10 @@ def _verify_model(before, kind, patch, details):
             require(not any(classify(nodes, key, cache) == "ready" for key in nodes),
                     "A ready read must run before the model")
         return
-    if kind not in {"model_queue", "model_permit", "model_superseded", "decision", "inspect", "rejected"}:
+    if kind not in {"model_queue", "model_permit", "model_superseded", "decision", "inspect", "rejected", "model_timeout"}:
         return
     require(claim["revision"] == before["revision"] and not claim.get("withdrawn"), "Stale model ticket")
-    if kind in {"decision", "inspect", "rejected"}:
+    if kind in {"decision", "inspect", "rejected", "model_timeout"}:
         if "dispatch_owner" in claim or "dispatch" in claim:
             require(claim.get("permitted") is True and claim.get("dispatch_owner") == owner,
                     "Response belongs to a different dispatch")
@@ -168,7 +168,7 @@ def _verify_basis(before, kind, patch):
         if "host_required" in row and kind != "observed" and "receipt" in row:
             require(row.get("receipt") == old.get("receipt") and row["status"] == old.get("status")
                     and row.get("revision") == old.get("revision"), "Required receipt changed")
-    if kind not in {"delivery", "decision"} or patch.get("status") != "done":
+    if kind not in {"delivery", "decision", "model_timeout"} or patch.get("status") != "done":
         return
     result = patch["result"]
     outcome = result.get("outcome")
@@ -275,7 +275,7 @@ def _verify_actions(before, kind, patch, details):
             frozen.add(signature)
 
 
-def _verify_interruption(before, patch, details):
+def _verify_interruption(before, patch, details, *, delivery=False):
     """Check an exit record against the last durable permission, even on replay."""
     claim = before.get("claim")
     stage = "none"
@@ -289,13 +289,34 @@ def _verify_interruption(before, patch, details):
         else:
             stage = "queued" if "dispatch" in claim else "claimed"
     record = patch.get("interruption")
-    require(not details and not patch.keys() - {"interruption", "status", "claim"}
-            and isinstance(record, dict) and record.get("reason") in
+    require(isinstance(record, dict) and record.get("reason") in
             ("failed", "cancelled", "timeout", "cleanup_unconfirmed")
             and type(record.get("through")) is int
             and record == dict(owner=digest(before["binding"]), reason=record["reason"],
                                through=before["seq"], ticket=digest(claim), model=stage),
             "Invalid interruption record")
+    if not delivery:
+        require(not details and not patch.keys() - {"interruption", "status", "claim"},
+                "Unexpected interruption changes")
+        return
+    result = patch.get("result")
+    nodes = before["nodes"]
+    require(set(patch) == {"interruption", "status", "claim", "result"}
+            and stage == "permitted" and record["reason"] == "timeout"
+            and claim.get("dispatch_owner") == record["owner"] and claim.get("dispatch")
+            and details == dict(request=claim["request"], dispatch=claim["dispatch"])
+            and before["scope"].get("acceptance_policy") == work_acceptance.POLICY
+            and not before["recent"] and not before["unresolved"]
+            and not before.get("prior_direct") and not before.get("retired_direct")
+            and not any(n["status"] in {"running", "unknown"} and n.get("request") for n in nodes.values())
+            and isinstance(result, dict) and result.get("outcome") == "limited"
+            and text(result.get("text"), 262144) and isinstance(result.get("references"), dict)
+            and result["references"], "Invalid timeout delivery")
+    for key, ref in result["references"].items():
+        node = nodes.get(key, {})
+        require(node.get("kind") in {"read", "external"} and node.get("status") == "ok"
+                and node.get("revision") == before["revision"] and ref and node.get("receipt", {}).get("ref") == ref,
+                "Timeout delivery requires a current result")
 
 
 def verify_transition(before, event):
@@ -311,7 +332,7 @@ def verify_transition(before, event):
     reset = kind == "handoff" and details.get("reset") is True
     require(old in {"active", "done", "cancelled", "interrupted"} or not before and kind == "instruction",
             "Work must start with an instruction")
-    if kind != "interrupted":
+    if kind not in {"interrupted", "model_timeout"}:
         require("interruption" not in patch or kind == "instruction" and patch["interruption"] is None,
                 "Interruption record changed")
     if kind == "instruction" or reset:
@@ -338,9 +359,9 @@ def verify_transition(before, event):
         elif kind == "model_claim":
             require(claim is None and next_claim and next_claim.get("revision") == revision
                     and next_claim.get("request"), "Invalid model claim")
-        elif kind == "interrupted":
+        elif kind in {"interrupted", "model_timeout"}:
             require(next_claim is None, "Interrupted work retained a permit")
-            _verify_interruption(before, patch, details)
+            _verify_interruption(before, patch, details, delivery=kind == "model_timeout")
         elif kind == "cancelled":
             require(next_claim is None, "Cancelled work retained a claim")
         elif kind in {"dispatch", "observed", "withdrawn", "delivery"}:
@@ -348,7 +369,7 @@ def verify_transition(before, event):
         else:
             require(False, "Unknown work transition")
         allowed = {"delivery": {"done"}, "decision": {"active", "done"}, "cancelled": {"cancelled"},
-                   "interrupted": {"interrupted"}}
+                   "interrupted": {"interrupted"}, "model_timeout": {"done"}}
         require(new in allowed.get(kind, {"active"}), "Invalid work status change")
     proposed_revision = patch.get("revision", before.get("revision"))
     require(type(proposed_revision) is int and proposed_revision == revision, "Invalid work revision")

@@ -12,7 +12,7 @@ Release == Response \cup {"model_failure"}
 Queue == {"model_queue", "model_permit", "model_superseded"}
 Bookkeeping == {"handoff", "retired_confirmed"}
 Operations == {"observed", "dispatch", "withdrawn"}
-Live == Release \cup Queue \cup Operations \cup {"model_claim", "delivery", "cancelled", "interrupted"}
+Live == Release \cup Queue \cup Operations \cup {"model_claim", "delivery", "cancelled", "interrupted", "model_timeout"}
 
 Life(p, e) ==
     /\ (p.phase = "new" => e.kind = "instruction")
@@ -24,7 +24,7 @@ Life(p, e) ==
           /\ e.rev = p.rev
           /\ IF e.kind \in Bookkeeping THEN e.phase = p.phase /\ e.result = p.result
              ELSE /\ e.kind \in Live /\ p.phase = "active"
-                  /\ CASE e.kind = "delivery" -> e.phase = "done"
+                  /\ CASE e.kind \in {"delivery", "model_timeout"} -> e.phase = "done"
                        [] e.kind = "decision" -> e.phase \in {"active", "done"}
                        [] e.kind = "cancelled" -> e.phase = "cancelled"
                        [] e.kind = "interrupted" -> e.phase = "interrupted"
@@ -49,6 +49,10 @@ Budgets(p, e) ==
 
 Ticket(p, e) ==
     CASE Renew(e) \/ e.kind \in {"cancelled", "interrupted"} -> e.ticket = 0
+      [] e.kind = "model_timeout" ->
+        /\ p.permit /\ ~p.withdrawn /\ p.holder = p.owner /\ p.version = p.rev
+        /\ p.ticket # 0 /\ p.ticket = e.request /\ p.queue # 0 /\ p.queue = e.dispatch
+        /\ p.basis \subseteq p.observed /\ e.ticket = 0
       [] e.kind = "model_claim" ->
         /\ p.ticket = 0 /\ e.ticket # 0 /\ e.through = p.seq /\ e.version = p.rev
         /\ (Managed => e.holder = p.owner)
@@ -145,10 +149,14 @@ Stage(p) ==
     ELSE IF p.queue # 0 THEN "queued" ELSE "claimed"
 
 ExitRecord(p, e) ==
-    IF e.kind = "interrupted" THEN
+    IF e.kind \in {"interrupted", "model_timeout"} THEN
        /\ e.lostOwner = p.owner /\ e.lostAt = p.seq /\ e.lostTicket = p.fullTicket
        /\ e.lostStage = Stage(p) /\ e.graph = p.graph /\ e.running = p.running
        /\ e.reason \in {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
+       /\ (e.kind = "model_timeout" =>
+           /\ p.checked /\ e.reason = "timeout" /\ e.lostStage = "permitted"
+           /\ p.owed = {} /\ p.blocked = {} /\ ~p.pending /\ ~p.changed
+           /\ e.outcome = "limited" /\ e.cited # {} /\ e.cited \subseteq p.products)
     ELSE IF e.kind = "instruction" THEN e.exitMark = 0
     ELSE e.exitMark = p.exitMark
 

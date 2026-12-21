@@ -23,7 +23,7 @@ from check import JAR_SHA256
 SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
 KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
                   "model_superseded decision inspect model_failure rejected cancelled observed "
-                  "delivery dispatch withdrawn interrupted".split())
+                  "delivery dispatch withdrawn interrupted model_timeout".split())
 FLAGS = {"active", "done", "cancelled", "interrupted"}
 STAGES = {"permitted", "withdrawn", "claimed", "queued", "unknown", "none"}
 REASONS = {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
@@ -256,6 +256,10 @@ def projection(state, patch, details, kind, alias):
                 running=alias.many(n["request"] for _, n in active), executing=alias.many(k for k, _ in active),
                 owed={(alias(k), alias(n["request"]), identity(alias, n)) for k, n in nodes.items()
                       if n["status"] in ("running", "unknown") and n.get("request")},
+                pending=bool(state["unresolved"]), changed=bool(state["recent"]),
+                products={(alias(k), alias.fingerprint(n["receipt"]["ref"])) for k, n in nodes.items()
+                          if n["kind"] in {"read", "external"} and n["status"] == "ok"
+                          and n["revision"] == state["revision"] and n.get("receipt", {}).get("ref")},
                 obligations=obligations, confirmed=confirmed, result=alias.fingerprint(result) if result else 0,
                 visible=isinstance(result.get("text"), str) and bool(result["text"].strip()),
                 outcome=outcome, limits=alias.many(result.get("limits", [])), citable=citable,
