@@ -2946,3 +2946,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 06:07 [6afe72ccd] Render public fulfilment independently of warnings. Verified all five outcomes against 167 live events at two widths.
 - 2026-12-22 06:15 [d98343785] Verified tool-only and model progress in 167 real public events at two widths. Passed 101 backend and 226 App tests.
 - 2026-12-22 06:24 [41ec1253d] Proved bounded reference routing. Rejected ten faulty policies. Made formal review the first step for recurring failures.
+- 2026-12-22 06:34 [b4a817104] Bound session result references across neutral turns. Verified zero source requests on lookup and actual execution on refresh.

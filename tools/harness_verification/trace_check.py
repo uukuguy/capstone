@@ -29,6 +29,8 @@ STAGES = {"permitted", "withdrawn", "claimed", "queued", "unknown", "none"}
 REASONS = {"failed", "cancelled", "timeout", "cleanup_unconfirmed"}
 OUTCOMES = {"complete", "limited", "needs_input"}
 PENDING = {"waiting", "running", "ready", "suspended"}
+REFERENCE_VALUES = {"saved", "evaluate", "lookup", "bind", "run", "preview", "model", "recall",
+                    "calculate", "refresh", "unknown"}
 MAX_ROWS = 4096
 MAX_BYTES = 64 << 20
 
@@ -188,6 +190,61 @@ def acceptance(state, result, alias):
                 segments=set(zip(cuts, cuts[1:])), source=alias.fingerprint([text, state["instructions"]]))
 
 
+def reference_projection(state, alias):
+    """Reconstruct selector and provenance from sealed fields, without the online resolver."""
+    scope = state["scope"]
+    if scope.get("reference_policy") not in (None, "work-reference/1"):
+        raise ValueError("Unrecognized reference policy")
+    facts = set()
+    uses = "reference_policy" in scope and "parameter_edit" in scope
+    extra, measured = False, False
+
+    def tag(value):
+        return value if value in REFERENCE_VALUES else "unknown"
+
+    for key, row in state["nodes"].items():
+        if row["revision"] != state["revision"]:
+            continue
+        if row.get("tool") == "agent_resource_open" and row.get("request"):
+            extra = True
+        if row.get("tool") != "agent_series_analyze" or row["status"] != "ok":
+            continue
+        measured = True
+        receipt = row["receipt"]
+        outline = receipt.get("outline") or {}
+        proof = outline.get("calculation") or {}
+        ref = proof.get("reference")
+        if not ref:
+            if uses:
+                extra = True
+            continue
+        source, = outline["program_inputs"]
+        options = proof["options"]
+        params = {k: v for k, v in options.items() if k not in {"fresh", "input"}}
+        prior = proof.get("revalidation") or proof.get("repetition") or ref["origin"]
+        previous = ref.get("parameters", params)
+        slot = prior["slot"]
+        origin = stamp(["calculation-recheck/1", prior, source, previous])
+        selector = "result_" + stamp([prior.get("original", prior["predecessor"]), prior["node"],
+            prior["method"], source, previous, prior["result_digest"]])[:32]
+        expected = stamp(row["arguments"]) if row["kind"] == "read" else row["fingerprint"]
+        facts.add(record(node=alias(key), op=tag(ref["operation"]), route=tag(ref["route"]),
+                         effects=tuple(tag(s) for s in ref["effects"]),
+                         scoped="reference_policy" in scope and scope == row["scope"] and bool(state.get("predecessor")),
+                         host=row["kind"] == "read" and row.get("host_required", False) and not row["depends"],
+                         request=alias(expected), options=alias.fingerprint(options), named=alias(ref["result_ref"]),
+                         expected=alias(selector), ticket=alias(scope.get(slot)), origin=alias(origin),
+                         parent=alias(prior["predecessor"]), owner=alias.fingerprint(state.get("predecessor")),
+                         variable=alias(proof["variable"]), selected=alias(options.get("input")),
+                         bound=alias(scope.get("bind_" + slot)), grant=alias.fingerprint([origin, proof["variable"]]),
+                         matched=alias.fingerprint(previous) == alias.fingerprint(params),
+                         old=alias(prior["result_digest"]), receipt=alias(proof["result_digest"]),
+                         body=alias.fingerprint(json.loads(receipt["summary"], object_pairs_hook=distinct)),
+                         renewed=options.get("fresh", False), reused="revalidation" in proof,
+                         repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
+    return dict(resolutions=facts, referenceEdit=uses, redundantOpen=extra, measured=measured)
+
+
 def material_projection(state, result, alias, current):
     """Independent observation alphabet. Keep file identities and all text out of TLC."""
     nodes, scope = state["nodes"], state["scope"]
@@ -295,6 +352,7 @@ def projection(state, patch, details, kind, alias, current_materials=False):
     policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
     lost = state.get("interruption") or {}
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
+                **reference_projection(state, alias),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
@@ -339,7 +397,7 @@ def tla(value):
         return "TRUE" if value else "FALSE"
     if type(value) is int and 0 <= value < 2**31:
         return str(value)
-    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | {"new", "reported"}:
+    if type(value) is str and value in KINDS | FLAGS | OUTCOMES | STAGES | REASONS | REFERENCE_VALUES | {"new", "reported"}:
         return json.dumps(value)
     if isinstance(value, tuple):
         return "<<" + ",".join(map(tla, value)) + ">>"

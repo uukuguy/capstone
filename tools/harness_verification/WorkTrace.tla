@@ -159,6 +159,27 @@ Material(e) ==
                 ELSE IF Cardinality(gaps) = 1 THEN \A g \in gaps : e.previewSize = g[3]
                 ELSE e.previewCount = Cardinality(gaps))
 
+\* Replay actual effects, independently of the online policy table. A
+\* reference authorizes neither a preview nor an extra model round.
+Reference(e) ==
+    /\ (e.referenceEdit =>
+        /\ ~e.redundantOpen
+        /\ (e.measured /\ e.phase = "done" /\ e.outcome = "complete" =>
+            e.models = 0 /\ e.reads = 1 /\ Cardinality(e.resolutions) = 1))
+    /\ \A r \in e.resolutions :
+        /\ r.scoped /\ r.ticket = r.origin /\ r.parent = r.owner
+        /\ r.named = r.expected /\ r.bound = r.grant /\ r.variable = r.selected
+        /\ r.request = r.options /\ r.body = r.receipt
+        /\ r.op \in {"calculate","refresh","recall"}
+        /\ (r.host => r.op # "recall")
+        /\ (~r.host => r.matched /\ r.op # "calculate")
+        /\ (r.op = "recall" => r.matched)
+        /\ r.renewed = (r.op = "refresh") /\ r.amended = ~r.matched
+        /\ r.reused = (r.matched /\ ~r.renewed) /\ r.repeated = (r.matched /\ r.renewed)
+        /\ IF r.reused
+           THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
+           ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -189,6 +210,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"

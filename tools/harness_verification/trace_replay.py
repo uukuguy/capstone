@@ -198,6 +198,63 @@ def material_sample(path, jar):
     print("WorkTrace checked two preview captions and rejected six substituted answers")
 
 
+def reference_sample(path, jar):
+    """Real dispatch, observation and delivery with an opaque, synthetic saved measurement."""
+    from capstone_agent.native_materials import bind_reference, result_ref
+
+    name = "agent_series_analyze"
+    source = dict(id="private-input", version=7, sha256="a" * 64)
+    parent = dict(work_id="private-work", run="prior", revision=1, through=3, digest="c" * 64)
+    options = {"last_seconds": 60}
+    saved = dict(predecessor=stamp(parent), node="private-read", method="d" * 64,
+                 slot="recheck_0", result_digest=stamp({"synthetic": True}))
+    item = dict(source=source, options=options, proof=saved,
+                stamp=stamp(["calculation-recheck/1", saved, source, options]), body='{"synthetic":true}')
+    variable = "CAPSTONE_INPUT_1"
+    scope = dict(reference_policy="work-reference/1", recheck_0=item["stamp"],
+                 bind_recheck_0=stamp([item["stamp"], variable]), series_reference="{}")
+    access = Access("session", "run", "owner", "access", "source", {name: Grant("v1", None, lambda args: True)})
+    from types import SimpleNamespace
+    inputs = SimpleNamespace(variables={source["id"]: variable}, admits=lambda obj: obj == source)
+    for mode in ("reuse", "change", "refresh"):
+        store = path.with_name(f"reference-{mode}.sqlite3")
+        work = Work(WorkJournal(store, "ws", "work"), lambda: access)
+        args = dict(input=variable, last_seconds=30 if mode == "change" else 60)
+        if mode == "refresh":
+            args["fresh"] = True
+        operation = "refresh" if mode == "refresh" else "calculate"
+        host, binding = bind_reference(inputs, item, operation, args)
+        assert host["reference"]["result_ref"] == result_ref(item)
+        work.instruct("input", "Read", expected=0, scope=scope, predecessor=parent, read_plan=[
+            dict(id="measure", tool=name, arguments=args, version=0, required=True)])
+        call, = work.dispatch()
+        ref = host["reference"]
+        ref["effects"] = ["lookup"] if "body" in binding else ["bind", "run"]
+        calculation = dict(options=args, variable=variable, result_digest=saved["result_digest"],
+                           **{k: v for k, v in host.items() if k != "source"})
+        assert work.observe(call["request"], status="ok", ref="private-ref", summary=item["body"],
+                            outline=dict(program_inputs=[source], calculation=calculation))
+        work.deliver(dict(text="Done.", outcome="complete", refs=["measure"], limits=[]))
+        events = open_rows(store)
+        rows = project(events)
+        assert "private-" not in tla(tuple(rows))
+        validate(rows, jar)
+        mutants = [dict(effects=["preview", *ref["effects"]]), dict(effects=["model", *ref["effects"]]),
+                   dict(route="evaluate" if mode == "reuse" else "saved"), dict(result_ref="private-other")]
+        for edits in mutants:
+            changed = deepcopy(events)
+            obs = next(row for row in changed if row["kind"] == "observed")
+            proof = obs["patch"]["nodes"]["measure"]["receipt"]["outline"]["calculation"]
+            proof["reference"].update(edits)
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Reference", obs["seq"]), str(exc)
+            else:
+                raise AssertionError("An invalid reference effect was accepted")
+    print("WorkTrace checked lookup, changed scope and refresh. Rejected twelve reference substitutions.")
+
+
 def parallel_sample(path, jar):
     """Recheck an independent continuation under a live managed permit."""
     grant = Grant("v1", (), lambda args: set(args) == {"q"}, reusable=True)
@@ -269,6 +326,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        reference_sample(Path(tmp) / "reference.sqlite3", jar)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
         check_scope(Path(tmp), jar)
