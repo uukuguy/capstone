@@ -1771,7 +1771,9 @@ def test_verified_electrical_descriptor_keeps_v2_open_arguments():
 
 def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path):
     import ast
-    from capability_agent.runtime import execution_queue, work_contract, work_graph, work_journal, work_runtime
+    from types import SimpleNamespace
+    from capability_agent.runtime import (acceptance_policy, execution_queue, work_acceptance, work_contract,
+                                          work_graph, work_journal, work_runtime)
     from hashlib import sha256
     from pathlib import Path
     import capstone_agent.general_pi_server as server_module
@@ -1793,9 +1795,15 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
     # Exercise the exact production hash expression without starting services.
     compiled = compile(ast.Expression(expression), '<executor_revision>', 'eval')
     namespace = {'sha256': sha256, 'Path': Path, '__file__': str(tmp_path / 'general_pi_server.py'),
+                 'acceptance_policy': acceptance_policy, 'work_acceptance': work_acceptance,
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
                  'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
+    for module in (acceptance_policy, work_acceptance):
+        module_path = Path(module.__file__)
+        changed = tmp_path / module_path.name
+        changed.write_bytes(module_path.read_bytes() + b'\n')
+        assert eval(compiled, namespace | {module_path.stem: SimpleNamespace(__file__=str(changed))}) != before
     schema.write_bytes(schema.read_bytes() + b'\n')
     assert eval(compiled, namespace) != before
 

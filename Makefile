@@ -265,6 +265,8 @@ check-harness: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
 	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --project packages/pandapower-application python -m pytest -q tools/tests/test_native_series.py
 	uv run --project packages/capstone-agent python -m pytest -q \
+		tools/tests/test_image_layer_order.py::test_native_image_includes_executor_fingerprint_sources \
+		packages/capstone-agent/tests/test_general_pi_server.py::test_executor_revision_changes_when_the_published_v2_schema_changes \
 		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
 		packages/capstone-agent/tests/test_native_work.py \
 		packages/capstone-agent/tests/test_work_selection.py \

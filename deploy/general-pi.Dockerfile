@@ -19,6 +19,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv pip install --system --require-
 RUN apt-get update && python -c 'import json, subprocess; from pathlib import Path; packages=json.loads(Path("configs/runtime/native-analysis.json").read_text())["apt_packages"]; subprocess.run(["apt-get", "install", "--no-install-recommends", "-y", *packages], check=True)' && rm -rf /var/lib/apt/lists/* && python -c 'from pathlib import Path; import re, matplotlib; p=Path(matplotlib.get_data_path()) / "matplotlibrc"; s=re.sub(r"(?m)^#?(backend|font\.family|font\.sans-serif)\s*:.*$", "", p.read_text()); p.write_text(s + "\nbackend: Agg\nfont.family: sans-serif\nfont.sans-serif: Noto Sans CJK SC, DejaVu Sans\n")'
 
 COPY packages/capability-agent-kernel/src/capability_agent/runtime/execution_queue.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/acceptance_policy.py \
+     packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py \
      packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py \

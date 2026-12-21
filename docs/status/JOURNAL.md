@@ -2928,3 +2928,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 04:27 [bdf1409d0] Confirm the timing column against the whole file so a wrapped counter cannot replace the reference clock.
 - 2026-12-22 04:37 [8f4ae3777] Sealed abnormal exits against the original lease. Recovery preserves uncertain calls. Both WAMS calculations passed, design coverage remains open.
 - 2026-12-22 04:46 [5f7562825] Separated reported answers from verified scope. Check Lean verdicts against independently projected work traces to prevent vacuous completion.
+- 2026-12-22 04:49 [840b28a50] Added checked peak timing, monitoring and notification guidance. Keep prior reports verifiable under their original projection.
