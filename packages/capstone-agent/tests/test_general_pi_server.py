@@ -1771,7 +1771,7 @@ def test_verified_electrical_descriptor_keeps_v2_open_arguments():
 
 def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path):
     import ast
-    from capability_agent.runtime import execution_queue, work_graph, work_journal, work_runtime
+    from capability_agent.runtime import execution_queue, work_contract, work_graph, work_journal, work_runtime
     from hashlib import sha256
     from pathlib import Path
     import capstone_agent.general_pi_server as server_module
@@ -1794,7 +1794,7 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
     compiled = compile(ast.Expression(expression), '<executor_revision>', 'eval')
     namespace = {'sha256': sha256, 'Path': Path, '__file__': str(tmp_path / 'general_pi_server.py'),
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
-                 'work_journal': work_journal}
+                 'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
     schema.write_bytes(schema.read_bytes() + b'\n')
     assert eval(compiled, namespace) != before

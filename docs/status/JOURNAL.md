@@ -2897,3 +2897,4 @@ check passed. No CI, integration or remote deployment performed.
 - 21:55 [180b6ff7a] Preserved questions despite invalid references. Separated inherited revisions from local event positions. Passed 37 checks.
 - 22:01 [34d4064eb] Registered application reads before dispatch. Verified failure isolation, typed inputs and WAMS replay without model registration.
 - 23:06 [d3535b0db] Saved task contract architecture. Started independent requirement registration and verification across plan changes.
+- 23:09 [85367a965] Implemented protected commitments, versioned amendments, source coverage and read settlement. Kernel and SDK checks passed.

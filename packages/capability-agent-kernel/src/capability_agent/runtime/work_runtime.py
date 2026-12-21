@@ -16,6 +16,7 @@ from .work_graph import (
     withdraw_observations,
 )
 from .work_journal import WorkJournal
+from . import work_contract
 
 
 @dataclass(frozen=True)
@@ -246,6 +247,7 @@ def _questions(nodes):
 def _outstanding(nodes, questions):
     return [k for k, row in nodes.items() if row["kind"] in {"goal", "question", "commitment"}
             and row["status"] in {"open", "suspended", "limited"}
+            and row.get("host_requirement", {}).get("required", True)
             and questions.get(k, {}).get("status") != "answered"]
 
 
@@ -318,7 +320,9 @@ def _admit_read_plan(nodes, plan, access, scope, revision, position):
 def delivery_limits(nodes):
     """Conservative coverage for a plain-text delivery without an explicit resolution."""
     outstanding = set(_outstanding(nodes, _questions(nodes))) | set(_missing_reads(nodes))
-    resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
+    resolved = work_contract.bound_reads(nodes)
+    outstanding.difference_update(resolved)
+    resolved.update(k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"])
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
         if item.get("follow") and item["status"] == "ok" and not item.get("part_of"):
@@ -662,6 +666,7 @@ def _answer(nodes, answer):
     require(all(nodes[k]["status"] in CITABLE and "receipt" in nodes[k] for k in basis), "Unverified citation")
     outstanding = set(_outstanding(nodes, _questions(nodes))) | set(_missing_reads(nodes))
     limits = refs(answer.get("limits", []), nodes, MAX_NODES)
+    outstanding.difference_update(work_contract.bound_reads(nodes))
     require(not outstanding or outcome != "complete" and outstanding <= set(limits), "Unreported open work")
     require(not any(r["status"] == "running" for r in nodes.values()), "Pending requests")
     require(not any(classify(nodes, k) == "ready" for k in nodes) or outcome != "complete", "Pending reads")
@@ -764,6 +769,8 @@ class Work:
         return state, access
 
     def _commit(self, state, updates, kind, **details):
+        if "nodes" in updates:
+            updates = dict(updates, nodes=work_contract.reconcile(updates["nodes"]))
         # Neither request IDs nor queue, permit or retry bookkeeping open
         # a new repair cycle. Only changes to the work can do that.
         if (kind in {"decision", "inspect", "dispatch", "observed", "retired_confirmed", "withdrawn", "instruction"}
@@ -813,7 +820,7 @@ class Work:
         return self._commit(state, updates, "handoff", reset=reset)
 
     def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None,
-                 read_plan=None):
+                 read_plan=None, requirements=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
@@ -825,7 +832,8 @@ class Work:
                 for key in prior_direct), "Invalid inherited action guard")
         signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else [])
                            + ([prior_direct] if prior_direct else [])
-                           + ([{"read_plan": read_plan}] if read_plan is not None else []))
+                           + ([{"read_plan": read_plan}] if read_plan is not None else [])
+                           + ([{"requirements": requirements}] if requirements is not None else []))
         old = state.get("instructions", {}).get(identity)
         if old:
             require(old["digest"] == signature, "Instruction identity changed")
@@ -842,6 +850,9 @@ class Work:
         revision = (predecessor["revision"] if predecessor else expected) + 1
         if read_plan is not None:
             _admit_read_plan(nodes, read_plan, access, scope, revision, state.get("seq", 0) + 1)
+        if requirements is not None:
+            work_contract.amend(nodes, requirements, identity=identity, instruction=instruction,
+                                revision=revision, through=state.get("seq", 0) + 1)
         # Without an explicit replacement, carry_forward invalidates affected
         # inputs but retains their requirements. Never replay work on correction.
         previous = predecessor or state.get("predecessor")
@@ -863,6 +874,11 @@ class Work:
     def next(self, capacity=1, *, during=None):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         return _route(self._prepare()[0], capacity, during=during)
+
+    def contract_view(self):
+        state, _ = self._prepare()
+        require(state, "No instruction")
+        return work_contract.project(state)
 
     def snapshot(self):
         state, _ = self._load()
@@ -968,6 +984,11 @@ class Work:
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
         if missing := _missing_reads(nodes):
             packet["decision_need"]["required_reads"] = missing
+        confirmed = {k: {"required": rule["required"], "read": rule["read"]}
+                     for k, row in nodes.items() if (rule := row.get("host_requirement"))
+                     and row["status"] == "open"}
+        if confirmed:
+            packet["decision_need"]["confirmed_requirements"] = confirmed
         if state.get("repair"):
             packet["decision_need"]["recovery"] = {
                 key: state["repair"][key] for key in ("stage", "since", "repeated")}

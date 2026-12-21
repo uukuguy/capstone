@@ -57,7 +57,7 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None):
+            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None, requirements=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -70,7 +70,8 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan)
+    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan,
+                          requirements=requirements)
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -2367,6 +2368,19 @@ def test_correction_rechecks_exact_original_again_after_selection(tmp_path, chan
 def with_record(call, record):
     raw = record if isinstance(record, str) else json.dumps(record)
     return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_unbound_host_requirement_is_not_lost_in_sdk_delivery(tmp_path, required):
+    from capstone_agent.native_work import delivery_receipt
+    rule = dict(id="inspection", start=0, quote="Inspect", required=required, read=None, version=0)
+    requests, _, state = run_sdk(tmp_path, config(), [DONE], requirements=[rule])
+    receipt = delivery_receipt(tmp_path, REQUEST, state["result"]["text"])
+    assert receipt["outcome"] == ("limited" if required else "complete")
+    assert receipt["gaps"] == ({"commitment": 1} if required else {})
+    assert len(requests) == 1
+    assert work_view(requests[0])["decision_need"]["confirmed_requirements"] == {
+        "inspection": {"required": required, "read": None}}
 
 
 @pytest.mark.parametrize("fail", [False, True])

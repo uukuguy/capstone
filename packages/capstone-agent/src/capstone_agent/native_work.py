@@ -435,7 +435,7 @@ def _selected_work(storage, request, config, source_revision):
 class NativeWork:
     """One private stream per task. It grants no new execution or evidence privileges."""
 
-    def __init__(self, *, root: Path, request, config, gateway, cancelled, storage, read_plan=None):
+    def __init__(self, *, root: Path, request, config, gateway, cancelled, storage, read_plan=None, requirements=None):
         self.task = request.task_id
         self.task_directory = (root / "tasks").resolve() / self.task
         self.attempt = request.parent_attempt_id
@@ -487,7 +487,7 @@ class NativeWork:
         self.predecessor = prior[0] if prior else None
         revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
                                       predecessor=self.predecessor, prior_direct=prior[2] if prior else None,
-                                      read_plan=read_plan)
+                                      read_plan=read_plan, requirements=requirements)
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
 
     def access(self):
@@ -1163,10 +1163,10 @@ def eligible(config):
             and (not runtime.get("isolatedTaskExecution") or runtime.get("adaptiveAgentLoop") is True))
 
 
-def configure_work(root, request, config, gateway, cancelled, *, storage=None, read_plan=None):
+def configure_work(root, request, config, gateway, cancelled, *, storage=None, read_plan=None, requirements=None):
     """Only an explicitly selected interactive aligned instruction uses this path."""
     if not config.get("alignment") or not eligible(config):
-        require(read_plan is None, "Cannot apply a host plan outside the work runtime")
+        require(read_plan is None and requirements is None, "Cannot apply a host contract outside the work runtime")
         return None
     policy = config["applicationPolicy"]
     tools = list(policy["allowed_tools"])
@@ -1176,7 +1176,7 @@ def configure_work(root, request, config, gateway, cancelled, *, storage=None, r
         tools.append("agent_observation_read")
     config["applicationPolicy"] = {**policy, "allowed_tools": tools}
     port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled,
-                      storage=storage, read_plan=read_plan)
+                      storage=storage, read_plan=read_plan, requirements=requirements)
     config["workRuntime"] = {"schema": SCHEMA}
     config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
     config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}

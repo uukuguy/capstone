@@ -339,6 +339,7 @@ def revise(nodes, changes, *, grants, scope, revision):
     modified = set()
     for key, item in proposed.items():
         old = nodes.get(key, {})
+        require("host_requirement" not in old, "Only the host can amend a confirmed requirement")
         require("part_of" not in old, "An intermediate receipt cannot be replaced")
         if "op" in item:
             result[key] = _control(old, item)

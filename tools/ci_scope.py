@@ -1517,7 +1517,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'kernel-runner'
     work_runtime = {
         *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{part}.py'
-          for part in ('graph', 'journal', 'runtime')),
+          for part in ('contract', 'graph', 'journal', 'runtime')),
         *(f'packages/capability-agent-kernel/tests/runtime/test_work_{part}.py'
           for part in ('graph', 'runtime')),
     }

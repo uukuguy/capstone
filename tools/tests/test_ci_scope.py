@@ -50,6 +50,7 @@ def test_kernel_runner_includes_work_runtime_only_with_its_own_tests_and_control
     from tools.ci_scope import classify as classify_changes
 
     paths = ['packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py',
+             'packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py',
              'packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py',
              'packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py',
              'packages/capability-agent-kernel/tests/runtime/test_work_graph.py',

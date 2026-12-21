@@ -46,6 +46,72 @@ def observe(w, call, status="ok", summary="found"):
     return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
 
 
+def test_contract_survives_plan_replacement_restart_and_explicit_withdrawal(tmp_path):
+    w = open_work(tmp_path)
+    item = dict(id="need", version=0, start=2, quote="分析", required=True, read="a")
+    w.instruct("first", "先🧭分析再报告", scope={}, expected=0, requirements=[item],
+               read_plan=[read("a", required=True)])
+    assert w.contract_view()["uncovered"] == [[0, 2], [4, 7]]
+    observe(w, w.dispatch()[0])
+    assert w.contract_view()["requirements"]["need"]["status"] == "resolved"
+    w.instruct("second", "更换数据", scope={}, expected=1, read_plan=[])
+    w = open_work(tmp_path)
+    assert w.journal.load(replay=True) == w.journal.load()
+    assert w.contract_view()["requirements"]["need"]["status"] == "open"
+    with pytest.raises(InvalidPlan):
+        w.deliver(dict(text="Done"))
+    claim = w.claim()
+    assert claim["view"]["open"] == ["need"]
+    with pytest.raises(InvalidPlan):
+        w.decide(claim["request"], {"changes": [dict(id="need", kind="commitment", text="Replace",
+                 status="open", version=w.journal.load()["nodes"]["need"]["version"])]})
+    w.decide(claim["request"], {"answer": dict(text="Pending", outcome="limited", limits=["need"])})
+    change = dict(id="need", version=1, start=0, quote="取消分析", withdraw=True)
+    w.instruct("third", "取消分析", scope={}, expected=2, requirements=[change])
+    assert w.contract_view()["requirements"]["need"]["status"] == "withdrawn"
+    w.deliver(dict(text="Done"))
+    assert w.next()["result"]["outcome"] == "complete"
+
+
+def test_contract_span_union_and_instruction_identity(tmp_path):
+    w = open_work(tmp_path)
+    items = [dict(id=key, start=start, quote=quote, version=0, required=False, read=None)
+             for key, start, quote in [("a", 0, "ABC"), ("b", 2, "CD")]]
+    w.instruct("one", "ABCD", scope={}, expected=0, requirements=items)
+    assert w.contract_view()["uncovered"] == []
+    assert w.contract_view()["semantic_coverage"] == "unverified"
+    w.instruct("two", "ABCD", scope={}, expected=1)
+    assert w.contract_view()["uncovered"] == [[0, 4]]
+    assert set(w.contract_view()["requirements"]) == {"a", "b"}
+
+
+def test_contract_source_version_and_unbound_requirement(tmp_path):
+    w = open_work(tmp_path)
+    def submit(item):
+        return w.instruct("first", "分析分析", scope={}, expected=0, requirements=[item])
+    item = dict(id="need", version=0, start=2, quote="分析", required=True, read=None)
+    for patch in [dict(version=1), dict(start=True), dict(quote="虚构"), dict(start=-1),
+                  dict(required=1), dict(read="missing"), dict(status="resolved")]:
+        with pytest.raises(InvalidPlan):
+            submit({**item, **patch})
+        assert not w.journal.load()
+    assert submit(item) == submit(item) == 1
+    with pytest.raises(InvalidPlan):
+        submit(dict(item, required=False))
+    with pytest.raises(InvalidPlan):
+        w.instruct("changed", "分析分析", scope={}, expected=1, requirements=[item])
+    assert w.contract_view()["uncovered"] == [[0, 2]]
+    assert w.contract_view()["semantic_coverage"] == "unverified"
+    with pytest.raises(InvalidPlan):
+        w.deliver(dict(text="Done"))
+    w.instruct("update", "分析分析", scope={}, expected=1, requirements=[dict(item, version=1, read="b")],
+               read_plan=[read("b", required=True)])
+    observe(w, w.dispatch()[0], "error")
+    from capability_agent.runtime.work_runtime import delivery_limits
+    assert delivery_limits(w.journal.load()["nodes"]) == ["need"]
+    w.deliver(dict(text="Unavailable", limits=["need"], outcome="limited"))
+
+
 def test_host_plan_dispatches_before_judgment_and_preserves_required_timeout(tmp_path):
     w = open_work(tmp_path)
     plan = [read("source", required=False), read("verify", depends=["source"], required=True),
