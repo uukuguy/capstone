@@ -1,5 +1,9 @@
 # Unified Enterprise Execution Implementation Plan
 
+## 2026-12-21 · shared-agent 推理执行链重设计
+
+`research/reasoning-execution-1221` 面向 dev。主线为执行链职责、状态和调度重设计。形式化验证只承担其中的性质检查。先用真实内核重放错误交付，再确定如何登记任务要求、安排确定性动作、保留修复依据和发起判断。研究分支不改线上行为。
+
 `fix/dky3-inline-bold-1221` 从 `6fd9564c1` 修正结构化答复中的行内加粗，验证折叠、展开、表格与字面量。`docs/inline-bold-1221` 向 dev 记录三区验收。dev 尚未采用该视图，保留修复来源，不引入独立功能分支。
 
 ## 2026-12-21 · shared-agent 附件计算与答复交付
