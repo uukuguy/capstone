@@ -206,7 +206,8 @@ class GatewayConnectionRegistry:
     def publication_for(self, binding=None, *, refresh=False, cached_only=False):
         if binding is not None and binding.get('locked') and not binding.get('instance_id'):
             return {'available': False, 'reason': 'not_configured'}
-        if binding is None and self._document.get('selected_id') is None:
+        if (not (binding or {}).get('connection_id') and not (binding or {}).get('instance_id')
+                and self._document.get('selected_id') is None):
             return {'available': False, 'reason': 'not_configured'}
         identifier, access = self.access_for((binding or {}).get('connection_id'),
             (binding or {}).get('instance_id') if (binding or {}).get('locked') else None,

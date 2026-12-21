@@ -1754,7 +1754,8 @@ class NativeExecutionOwner(ThreadGatewayOwner):
         saved = self.read_thread_gateway(command['thread_id'])
         reader = getattr(getattr(self, '_native_executor', None), 'thread_gateway_publication', None)
         if callable(reader):
-            publication = reader(saved, refresh=True)
+            from .thread_gateway import execution_publication
+            publication = execution_publication(self._native_executor, saved)
             return self.submit_gateway_command(command, publication)
         if saved and saved.get('instance_id'):
             # A worker without this gateway adapter must not admit a stale or
