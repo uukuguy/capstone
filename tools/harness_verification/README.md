@@ -21,13 +21,14 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 | 定理 | 保证 | 实现映射 |
 |---|---|---|
 | `readyFirst`、`modelBudget` | 可执行读取优先。已有票据、无预算或保留最终判断时不会重复唤醒 | 普通调度 `_route` |
+| `scheduleRefines`、`oneOwner`、`parallelReads` | 任意预算在有限判定表上保持调度结果。已占用请求不会另领模型，已许可独立读可并行推进 | 由 `lean_check.py --write` 生成 `scheduling_policy.py` 中的 144 个决定 |
 | `trace`、`terminalStable` | 修订不回退，同一修订的完成状态不变 | 指令、接管、领取、更新和交付的控制投影 |
 | `staleIgnored`、`unownedIgnored` | 旧修订、错误派发者、错误请求、撤回、未授权或依据变化均不能推进交付 | 托管票据 `_claimed`、`verify_transition` |
 | `deliveredBasis`、`noOpenWork` | 完整交付无待处理操作，每个有效必做项有同标识、同规则修订的成功回执 | `reconcile`、`_answer` 与工作日志核对 |
 
 [lean_check.py](lean_check.py) 核对所有定理及依赖，只允许标准的命题外延、商类型和选择公理。
 负向检查在临时副本中各删除一处必要条件，必须导致指定证明失败。正向检查把相同的合成输入
-交给可执行规格与实际 Python 函数。首次共对照 12,160 组，其中调度 6,912 组、交付 4,224 组、
+交给可执行规格与实际 Python 函数。当前共对照 19,072 组，其中调度 13,824 组、交付 4,224 组、
 托管票据 1,024 组。票据同时通过在线入口和日志验证器。程序不把生产数据送入证明器。
 
 证明的前提是主机正确给出请求身份、当前绑定、是否有未决项、每项关联的唯一读操作及回执真伪。
@@ -37,14 +38,14 @@ packages/capstone-agent/.venv/bin/python tools/harness_verification/check.py run
 
 ## 交付判定及实现
 
-[Reader.lean](Reader.lean) 的八个定理覆盖结构化开头、协议隔离、解码失败、流式片段、合法数据、原始输入独立性、摘要与完成状态。四个单点变异须分别使对应证明失败。运行下列命令可在修改规格后重新生成判定表。
+[Reader.lean](Reader.lean) 的十二个定理覆盖结构化开头、协议隔离、解码失败、流式片段、合法数据、原始输入独立性、摘要、完成状态和附件读取不足时的交付。七个单点变异须分别使对应证明失败。运行下列命令可在修改规格后重新生成判定表。
 
 ```sh
 uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py --write
 make check-harness-lean
 ```
 
-默认模式只读。八个控制证明与八个交付证明均检查依赖。后端和 App 的两份表必须与可执行规格的全部 32 行一致。生产请求只读表，执行各自的解码和分类。前端没有从内部协议还原业务答案的权限。使用[公共样本](reader_cases.json)分别驱动后端与前端测试，另对每个保留字段的每个字母位置构造转义。交付回放对真实 Thread 另送入 28 条损坏或私有输入。分类错误、可读信息丢失和真实界面错误仍需独立测试。原始 JSON 字符串识别、源代码生成器和浏览器不在证明范围。
+默认模式只读。控制、交付和范围证明均检查依赖。后端还须匹配八项附件判定。后端和 App 的两份表必须与可执行规格的全部 32 行一致。生产请求只读表，执行各自的解码和分类。前端没有从内部协议还原业务答案的权限。使用[公共样本](reader_cases.json)分别驱动后端与前端测试，另对每个保留字段的每个字母位置构造转义。交付回放对真实 Thread 另送入 28 条损坏或私有输入。分类错误、可读信息丢失和真实界面错误仍需独立测试。原始 JSON 字符串识别、源代码生成器和浏览器不在证明范围。
 
 ## 模型边界
 
@@ -99,6 +100,10 @@ TLC 无故障检查生成 1,002 个状态，486 个不同状态，队列清空�
 
 ## 由日志反查规格
 
+在相同原始日志上可分别应用原规则和新增约束。默认按原版本读取。加 `--current-materials` 时，旧版附件回执也须满足新的预览限制。投影仅带入版本化的来源别名、有效计算引用、受限节点、说明结构及有无匹配的字节数或读取次数。TLC 独立求出未处理的预览集合。若无已验成果，不能拼入额外段落。如存在独立成果，正文必须保留相应引用及缺口说明。计算正文仍由单独的版本化校验器复核。未识别的业务断言不在此性质内。
+
+模型请求在途时，并发读取还须属于记录的可继续节点集合，派发者和当前许可须有效。撤回后必须停止。验证用一段实际写入的并发前缀，对在线日志校验和 TLC 分别撤销成员资格与请求许可。另用两条预览轨迹核对单个文件字节数、多次读取数及六个损坏正文。主模型超时另有六个反例检查原始许可、已保存计算和受限交付。
+
 [trace_check.py](trace_check.py) 只读打开一个工作流的 SQLite 文件，也接受来自可信进程私有管道的四列数组 `[stream, seq, body, checksum]`。不打印正文、工具参数、请求身份及证据。不要把原始行写进公开报告。示例使用操作者已选择的单个日志文件。
 
 ```sh
@@ -122,4 +127,4 @@ uv run --project packages/capstone-agent python tools/harness_verification/trace
 uv run --project packages/capstone-agent python tools/harness_verification/acceptance_check.py --write
 ```
 
-[验收实现](../../packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py) 使用当前指令及由宿主确认的要求、工作图、回执和交付引用。提交和重放均做检查。四个故障控制分别移除登记、连续覆盖、引用和区间连续性条件。另用 625 组双区间与在线折叠对照。WorkTrace 独立按全部端点分段，检查每个分段是否被某个有效要求覆盖，按原始读取和交付引用核对数量。它分别拒绝篡改空清单、部分覆盖、缺少引用和完整范围的结论。中断记录另检查原执行者、提交位置和最后的许可。旧日志缺少范围记录时显示 `Scope none`。
+[验收实现](../../packages/capability-agent-kernel/src/capability_agent/runtime/work_acceptance.py) 使用当前指令及由宿主确认的要求、工作图、回执和交付引用。提交和重放均做检查。覆盖、单参数修订与直接交付共 13 个定理，八个故障控制须产生预期反例。生成 48 项验收、32 项修订和八项直接答复判定。另用 625 组双区间与在线折叠对照。WorkTrace 独立按全部端点分段，检查每个分段是否被某个有效要求覆盖，按原始读取和交付引用核对数量。它分别拒绝篡改空清单、部分覆盖、缺少引用和完整范围的结论。中断记录另检查原执行者、提交位置和最后的许可。旧日志缺少范围记录时显示 `Scope none`。

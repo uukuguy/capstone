@@ -2940,3 +2940,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 05:44 [1cbbf902d] Prevent overclaims from partial material reads. Reject both real preview-only replies. Verified 395 tests and eight Lean routes.
 - 2026-12-22 05:48 [000282484] Apply proved edit guards to one authenticated read. Recompute the requested window without calling a model. Passed 490 checks.
 - 2026-12-22 05:54 [606593ca8] Ship the missing policy. Check startup imports and fingerprint every application Python module in the executor image.
+- 2026-12-22 05:54 [37518c5bc] Reject withdrawn reads and false coverage captions in TLC. Flagged three real answers at their delivery events.
