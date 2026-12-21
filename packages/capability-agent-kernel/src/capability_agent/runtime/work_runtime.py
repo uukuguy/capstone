@@ -1364,7 +1364,7 @@ class Work:
                      author="model", **note)
         return updates.get("selection")
 
-    def finish_limit(self, message, *, expected, capacity, additional_limits=()):
+    def finish_limit(self, message, *, expected, capacity, additional_limits=(), references=()):
         """Close only a verified stalled or exhausted view, without a synthetic model response."""
         state, _ = self._prepare()
         require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
@@ -1373,7 +1373,7 @@ class Work:
         require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget"}
                 and not _waiting(state), "Work can still progress")
         limits = list(dict.fromkeys([*delivery_limits(state["nodes"]), *additional_limits]))
-        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits))
+        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits, refs=list(references)))
         self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
 

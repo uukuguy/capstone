@@ -1845,6 +1845,13 @@ def test_renaming_the_same_visible_reuse_is_not_new_progress(tmp_path):
     assert w.next() == dict(action="limited", reason="no_progress")
     assert w.snapshot()["read_count"] == 1
     assert set(w.journal.load(replay=True)["nodes"]) == {"source", "again"}
+    through = w.snapshot()["seq"]
+    with pytest.raises(InvalidPlan):
+        w.finish_limit("Wrong owner", expected=through, capacity=1, references=["missing"])
+    saved = w.finish_limit("A confirmed record", expected=through, capacity=1, references=["source"])
+    final = open_work(tmp_path).journal.load(replay=True)
+    assert final["result"]["outcome"] == "limited" and final["result"]["text"] == saved
+    assert final["result"]["references"] == {"source": final["nodes"]["source"]["receipt"]["ref"]}
 
 
 @pytest.mark.parametrize("purpose", ["dependent", "mixed", "target", "new_goal", "focus", "revised"])

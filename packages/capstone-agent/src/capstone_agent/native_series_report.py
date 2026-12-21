@@ -1,0 +1,263 @@
+"""Render one admitted sampled-series result. This module has no numerical runtime."""
+
+from collections import Counter
+import json
+import re
+
+from capability_agent.runtime.work_graph import require
+
+from .answer_presentation import UNCONFIRMED
+from .native_materials import SERIES, _series_source
+
+
+POLICY = "measurement-delivery/1"
+
+
+def _fmt(value):
+    return f"{value:.6g}"
+
+
+def _channel(item, zh):
+    label = item["label"].strip()
+    ordinal = f'第 {item["column"]} 列' if zh else f'Column {item["column"]}'
+    return f"{ordinal} `{label}`" if label else ordinal
+
+
+def _peak(item, seconds):
+    if "repeated_peak_hz" in item:
+        return item["repeated_peak_hz"], item["repeated_amplitude"]
+    if item["fft_hz"] * seconds >= 6 - 1e-8:
+        return item["fft_hz"], item["amplitude"]
+    return None, None
+
+
+def _spectrum(record, zh):
+    rows = record["signals"]
+    seconds = record["coverage_seconds"]
+    rate = record["sample_rate_hz"]
+    lo, hi = record["band_hz"]
+    band = f"{_fmt(lo)}–{_fmt(hi)} Hz"
+    full = [lo, hi] == [0, rate / 2]
+    peaks = [_peak(row, seconds) for row in rows]
+    counts = Counter(hz for hz, _ in peaks if hz is not None)
+    lines = []
+    if counts:
+        best = max(counts.values())
+        common = [k for k in counts if counts[k] == best]
+        if len(common) == 1:
+            hz = common[0]
+            lines.append(
+                f"在 {len(rows)} 个测量通道中，有 {best} 个通道的最强重复分量为 **{_fmt(hz)} Hz**，"
+                f"对应周期约 {_fmt(1 / hz)} 秒。"
+                if zh else
+                f"The strongest repeating component in {best} of {len(rows)} channels is **{_fmt(hz)} Hz**. "
+                f"Its period is about {_fmt(1 / hz)} s.")
+    else:
+        lines.append("所选时窗未分辨出覆盖至少六个周期的分量。" if zh else
+                     "No resolved component spans at least six cycles in this window.")
+    lines.append(
+        f"第 {record['start_row']}–{record['source_rows']} 行，共 {record['samples']} 点，"
+        f"等间隔采样 {_fmt(rate)} Hz，覆盖 {_fmt(seconds)} 秒。分析频带为 {band}。"
+        if zh else
+        f"Data rows {record['start_row']}–{record['source_rows']} contain {record['samples']} uniform samples "
+        f"at {_fmt(rate)} Hz over {_fmt(seconds)} s. The analysis band is {band}.")
+    if record["auxiliary_time_columns"]:
+        clocks = ", ".join(map(str, record["auxiliary_time_columns"]))
+        lines.append(f"第 {clocks} 列与时间轴对应，已从测量通道中排除。" if zh else
+                     f"Columns {clocks} represent time coordinates. They are excluded from the signals.")
+    header = (["通道", "FFT 最大峰 (Hz)", "重复峰 (Hz)", "重复峰幅值", "Welch 峰 (Hz)"] if zh else
+              ["Channel", "FFT maximum (Hz)", "Repeating peak (Hz)", "Peak amplitude", "Welch peak (Hz)"])
+    if not full:
+        header.append("带内能量占比" if zh else "Band energy share")
+    table = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    for item, (hz, amplitude) in zip(rows, peaks):
+        values = [_channel(item, zh), _fmt(item["fft_hz"]), _fmt(hz) if hz else "—",
+                  _fmt(amplitude) if amplitude else "—", _fmt(item["welch_hz"]) if "welch_hz" in item else "—"]
+        if not full:
+            values.append(f'{item["band_fraction"]:.2%}' if "band_fraction" in item else "—")
+        table.append("| " + " | ".join(values) + " |")
+    lines.append("\n".join(table))
+    lines.append(
+        f"重复峰只比较覆盖至少六个周期的频点。幅值沿用各列原单位。Welch 每段 {record['welch_samples']} 点。"
+        "破折号表示当前分辨率下缺少结果。"
+        if zh else
+        f"Repeating peaks span at least six cycles. Amplitudes use each channel's units. "
+        f"Welch uses {record['welch_samples']} samples per segment. A dash means no resolved result.")
+    return lines
+
+
+def _fits(record, zh):
+    modes = record["modes"]
+    label = _channel(record["signals"][0], zh)
+    lines = [f"#### {label} 的离线估计" if zh else f"#### Offline estimates for {label}"]
+    if "narrow_hz" in modes:
+        band = "–".join(map(_fmt, modes["narrow_hz"]))
+        values = " / ".join(map(_fmt, modes["narrow_rms"]))
+        lines.append(f"围绕 {_fmt(modes['target_hz'])} Hz 做 {band} Hz 零相位带通滤波。"
+                     f"前、中、后三段的均方根值依次为 {values}。" if zh else
+                     f"Zero-phase filtering at {band} Hz around {_fmt(modes['target_hz'])} Hz gives RMS values "
+                     f"of {values} for the first, middle and last thirds.")
+    if "fit_samples" in modes:
+        start, rate, n = modes["fit_start_s"], modes["fit_rate_hz"], modes["fit_samples"]
+        lines.append(f"另用去均值信号做模态拟合。从窗口起点后 {_fmt(start)} 秒开始，"
+                     f"取 {n} 点，拟合采样率为 {_fmt(rate)} Hz。" if zh else
+                     f"The separate mode fit uses the mean-removed signal. It starts {_fmt(start)} s into the "
+                     f"window and uses {n} samples at {_fmt(rate)} Hz.")
+    fits = []
+    for method, label in (("prony", "Prony"), ("matrix_pencil", "矩阵束" if zh else "Matrix pencil")):
+        fit = modes.get(method)
+        if fit is not None:
+            hz, ratio = _fmt(fit["frequency_hz"]), _fmt(fit["damping_ratio"])
+            fits.append(f"- {label} 估计频率为 {hz} Hz，阻尼比为 {ratio}。" if zh else
+                        f"- {label} estimates {hz} Hz with damping ratio {ratio}.")
+        else:
+            fits.append(f"- {label} 未取得与目标匹配的有效估计。" if zh else
+                        f"- {label} produced no matching estimate.")
+    lines.append("\n".join(fits))
+    lines.append("阻尼比受方法和时窗影响。需用其他时窗与通道复核。单段数据无法确定振荡来源或风险等级。" if zh else
+                 "Damping estimates depend on the method and window. Check other windows and channels. "
+                 "This record alone cannot establish a source or a risk level.")
+    return lines
+
+
+def _replay(record, zh):
+    trace = record.get("replay")
+    if not trace:
+        return ["当前参数未生成滑窗告警回放。" if zh else "No sliding-window replay is available for these parameters."]
+    window, hop, count = _fmt(trace["window_s"]), _fmt(trace["hop_s"]), trace["windows"]
+    reference = _fmt(trace["reference"])
+    trigger, clear = _fmt(trace["confirm_above"]), _fmt(trace["clear_below"])
+    lines = [
+        f"#### 第 {trace['column']} 列的告警规则回放" if zh else f"#### Alert rule replay for column {trace['column']}",
+        f"每 {hop} 秒用过去 {window} 秒的样本计算带内最大幅值，共 {count} 窗。"
+        f"首窗参考值为 {reference}。超过 {trigger} 时立即标记候选，连续 {trace['confirm_windows']} 窗超过该值后确认。"
+        f"连续 {trace['clear_windows']} 窗低于 {clear} 后解除。" if zh else
+        f"Every {hop} s, the detector checks the maximum band amplitude over the preceding {window} s, "
+        f"for {count} windows. The initial reference is {reference}. Above {trigger}, flag a candidate immediately. "
+        f"Confirm after {trace['confirm_windows']} consecutive exceedances. Clear after {trace['clear_windows']} "
+        f"consecutive windows below {clear}."
+    ]
+    events = []
+    for name, label in (("first_candidate_s", "首次候选" if zh else "First candidate"),
+                        ("first_confirmed_s", "首次确认" if zh else "First confirmation"),
+                        ("first_clear_s", "首次解除" if zh else "First clearance")):
+        value = trace[name]
+        if value is not None:
+            events.append(f"{label} {_fmt(value)} s")
+    state = ({"baseline": "基线", "watch": "观察", "candidate": "候选", "confirmed": "确认"}[trace["final_state"]]
+             if zh else trace["final_state"])
+    if not events:
+        events.append("未触发候选" if zh else "No candidate")
+    events.append(f"末窗状态为{state}" if zh else f"Final state is {state}")
+    lines.append(("时间从所选窗口起点算起。" + "，".join(events) + "。" if zh else
+                  "Times are relative to the selected window. " + ". ".join(events) + "."))
+    lines.append("以上为离线示例，未接入实时流或发送通知。上线前需用正常工况和已知事件校准阈值与误报率。"
+                 if zh else "This offline example has no live feed and sends no alerts. "
+                 "Calibrate thresholds and test false alerts on normal operation and known events before deployment.")
+    return lines
+
+
+def render_series(record, zh):
+    """Project only values checked by the sampled-series contract."""
+    return "\n\n".join([*_spectrum(record, zh), *_fits(record, zh), *_replay(record, zh)])
+
+
+def _assemblies(nodes, refs, zh):
+    """Use protected reads, named evidence and the latest unlinked read per input.
+
+    Rebuild this selection during receipt recovery. Observations carried as
+    history and invalidated receipts cannot become calculation products.
+    """
+    rows = sorted(((key, row) for key, row in nodes.items()
+                   if row.get("tool") == SERIES and row["status"] == "ok"
+                   and row["kind"] in {"read", "external"}), key=lambda pair: (pair[1]["observed_at"], pair[0]))
+    latest = {}
+    selected = {}
+    for key, row in rows:
+        source = _series_source(row, nodes)
+        summary = json.loads(row["receipt"]["summary"])
+        require(summary["schema"] == "sampled-series/2", "Unbound measurements cannot be promoted")
+        if key in refs or row.get("host_required"):
+            selected[key] = summary
+        latest[source] = (key, summary)
+    if not selected:
+        selected = dict(latest.values())
+    products = []
+    for key, record in selected.items():
+        title = "### 已核对的计算结果" if zh else "### Checked measurements"
+        if len(selected) > 1:
+            title += f" · {record['sha256'][:10]} · {len(products) + 1}"
+        products.append(title + "\n\n" + render_series(record, zh))
+    return list(selected), "\n\n".join(products)
+
+
+def _commentary(text):
+    """Accept self-contained qualitative paragraphs, with no numeric assertions.
+
+    Never edit numbers out of a sentence. An invalid paragraph cannot be
+    used as evidence. Envelopes and broken multiline blocks have no salvage
+    path in this narrower field.
+    """
+    if (text == UNCONFIRMED or len(text) > 16000 or any(c in text for c in "{}<>|") or "```" in text
+            or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\u202a-\u202e\u2066-\u2069]", text)):
+        return ""
+    sections = []
+    for paragraph in re.split(r"\n[ \t]*\n+", text.strip()):
+        lines = paragraph.splitlines()
+        if not lines:
+            continue
+        # An ordered list number gives position and carries no measurement.
+        section = "\n".join(re.sub(r"^\s*\d+[.)、]\s+", "- ", line).strip() for line in lines)
+        if (not section or re.search(r"\d|[=%％]|(?:agent_|CAPSTONE_INPUT_)\w+", section)
+                or section.startswith(("#", "[", "~~~")) or section.endswith((":", "："))
+                or section.count("**") % 2 or section.count("`") % 2):
+            continue
+        sections.append(section)
+    return "\n\n".join(sections)
+
+
+def _compose(panel, notes, zh, limited):
+    items = [panel]
+    if notes:
+        items += ["### 解读与建议" if zh else "### Interpretation and next steps", notes]
+    if limited:
+        items.append("已保留上面的计算结果。还有要求或说明未能核实，可在本会话继续补充。" if zh else
+                     "The measurements above are saved. Some requirements or explanations remain unverified. "
+                     "You can continue in this conversation.")
+    return "\n\n".join(items)
+
+
+def bind_report(nodes, delivery, instruction):
+    """Add exact product references before Work commits a delivery."""
+    if delivery["outcome"] == "needs_input":
+        return delivery
+    zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
+    keys, panel = _assemblies(nodes, delivery["refs"], zh)
+    if not keys:
+        return delivery
+    notes = _commentary(delivery["text"])
+    limited = delivery["outcome"] == "limited" or not notes
+    return dict(delivery, text=_compose(panel, notes, zh, limited), outcome="limited" if limited else "complete",
+                refs=list(dict.fromkeys([*delivery["refs"], *keys])))
+
+
+def verify_report(nodes, result, instruction):
+    """Check the panel, its owner refs and its separation from prose on replay."""
+    if result["outcome"] == "needs_input":
+        return
+    zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
+    refs = result["references"]
+    keys, panel = _assemblies(nodes, refs, zh)
+    if not keys:
+        return
+    require(all(refs.get(key) == nodes[key]["receipt"]["ref"] for key in keys), "Missing measurement reference")
+    text = result["text"]
+    limited = result["outcome"] == "limited"
+    marker = "\n\n### 解读与建议\n\n" if zh else "\n\n### Interpretation and next steps\n\n"
+    notes = text.removeprefix(panel + marker)
+    if limited:
+        if text == _compose(panel, "", zh, True):
+            return
+        notes = notes.removesuffix(_compose("", "", zh, True))
+    require(bool(notes) and notes == _commentary(notes) and text == _compose(panel, notes, zh, limited),
+            "Measurement delivery differs from its sources")

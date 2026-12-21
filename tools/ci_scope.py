@@ -709,6 +709,7 @@ WORK_HARNESS_SOURCES = {
     'packages/capstone-agent/src/capstone_agent/native_work.py',
     'packages/capstone-agent/src/capstone_agent/native_materials.py',
     'packages/capstone-agent/src/capstone_agent/native_series.py',
+    'packages/capstone-agent/src/capstone_agent/native_series_report.py',
     'packages/capstone-agent/src/capstone_agent/reader_update.py',
     'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
 }
@@ -742,6 +743,9 @@ def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
     owner = reader.replace('reader_update.py', 'native_work.py')
     material = reader.replace('reader_update.py', 'native_materials.py')
     series = reader.replace('reader_update.py', 'native_series.py')
+    report = reader.replace('reader_update.py', 'native_series_report.py')
+    if old.count(series) == 1 and report not in old and new == old.replace(series, series + report):
+        return True
     if old.count(material) == 1 and series not in old and new == old.replace(material, material + series):
         return True
     if old.count(owner) == 1 and material not in old and new == old.replace(owner, owner + material):

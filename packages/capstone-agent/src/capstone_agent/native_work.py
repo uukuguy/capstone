@@ -23,6 +23,7 @@ from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
 from .native_materials import SERIES, NativeMaterials, material_limits, program_inputs, series_receipt
+from .native_series_report import POLICY as REPORT_POLICY, bind_report, verify_report
 
 SCHEMA = "capstone-native-work/2"
 MATERIAL_POLICY = "material-receipt/1"
@@ -566,6 +567,8 @@ class NativeWork:
     def _scope(self, identity):
         from .native_task_context import public_document
         scope = {"instruction": identity, "material_policy": MATERIAL_POLICY}
+        if SERIES in self.allowed:
+            scope["product_policy"] = REPORT_POLICY
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
@@ -699,8 +702,9 @@ class NativeWork:
         message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
         nodes = self.work.journal.load()["nodes"]
         limits = material_limits(nodes, delivery_limits(nodes))
-        return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity,
-                                      additional_limits=limits)
+        delivery = bind_report(nodes, dict(text=message, refs=[], outcome="limited", limits=limits), self.input)
+        return self.work.finish_limit(delivery["text"], expected=route["through"], capacity=self.capacity,
+                                      additional_limits=limits, references=delivery["refs"])
 
     def _links(self, values):
         """Resolve obvious references. A diagnosis cannot become a citation."""
@@ -1231,14 +1235,19 @@ class NativeWork:
                 records, explicit = self.terminal["records"], self.terminal["basis"]
             elif record is not None:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
+            def build_answer(nodes):
+                delivery = self._delivery(nodes, answer, alignment, explicit)
+                return bind_report(nodes, delivery, self.input)
+
             self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
-                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
+                             build_answer=build_answer)
             self.claim = None
             self.terminal = None
         elif alignment:
             self.work.deliver(self._delivery(self.work.journal.load()["nodes"], answer, alignment))
         else:
             raise RuntimeError("No decision claim for final answer")
+        return self.work.journal.load()["result"]["text"]
 
 
 def delivery_receipt(root, request, answer):
@@ -1261,6 +1270,13 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
     nodes = state["nodes"]
     limits = result["limits"]
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
+    if "product_policy" in state["scope"]:
+        require(state["scope"]["product_policy"] == REPORT_POLICY, "Unknown report policy")
+        verify_report(nodes, result, instruction)
+    else:
+        require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
+                    for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),
+                "Missing report policy")
     if "material_policy" in state["scope"]:
         require(state["scope"]["material_policy"] == MATERIAL_POLICY, "Unknown material policy")
         if result["outcome"] != "needs_input":

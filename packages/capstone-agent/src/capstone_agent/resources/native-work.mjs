@@ -134,6 +134,8 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     }
     if(tool.name!==workToolName)return tool;
     const properties={...tool.parameters.properties};
+    if(state?.measurements&&properties.deliver)properties.deliver={...properties.deliver,
+      description:'Qualitative interpretation and next steps only, in the user language. The host supplies all numerical results, channel names, methods and replay times from the referenced measurements.'};
     if(locations?.size===0)delete properties.inspect;
     if(!Object.keys(available).length)delete properties.advance;
     if(!Object.keys(executions).length)delete properties.execute;

@@ -14,7 +14,7 @@ import pytest
 from capstone_agent import general_pi_executor
 from capstone_agent.data_gateway_relay import DataGatewayAccess
 from capstone_agent.general_pi_executor import GeneralPiProcess, native_pi_launch
-from capstone_agent.native_work import configure_work
+from capstone_agent.native_work import configure_work, delivery_receipt
 
 ROOT = Path(__file__).resolve().parents[3]
 SDK = ROOT / ".grid-agent/runtime/pi/source/packages/coding-agent/dist/index.js"
@@ -3494,7 +3494,44 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         cfg.update(researchChannelPath=str(tmp_path / "channel"), researchTaskId=REQUEST.task_id)
         cfg["researchRuntime"]["graphSchema"] = "capstone-enterprise-graph/2"
     second = select(name, {"time_column": 1, "band_hz": [.3, 4]}, "measure")
-    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
+    draft = "Frequency was 31 Hz.\n\nUse an independent window to confirm the trend."
+    final = {"content": "<capstone-answer>" + draft + "</capstone-answer>"}
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, final],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    body, = answers
+    assert body == state["result"]["text"]
+    assert "31 Hz" not in body and "1.25 Hz" in body and "independent window" in body
+    assert "Prony" in body and "Matrix pencil" in body and "offline example" in body
+    assert "agent_series_analyze" not in body and str(path) not in body
+    assert delivery_receipt(tmp_path, REQUEST, body)["outcome"] == "complete"
+    from capstone_agent.native_work import _bound_receipt
+    from capstone_agent.native_series_report import bind_report, verify_report
+    from copy import deepcopy
+
+    def check(updated):
+        return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                              REQUEST.instruction, updated["result"]["text"])
+    for mutation in ("reference", "measure", "prose", "owner", "policy"):
+        changed = deepcopy(state)
+        delivery = changed["result"]
+        if mutation == "reference":
+            delivery["references"] = {}
+        elif mutation == "measure":
+            delivery["text"] = body.replace("1.25", "31")
+        elif mutation == "owner":
+            delivery["references"] = dict.fromkeys(delivery["references"], "foreign")
+        elif mutation == "policy":
+            changed["scope"].pop("product_policy")
+        else:
+            delivery["text"] += "\n\nIt was 31 Hz."
+        with pytest.raises(ValueError):
+            check(changed)
+    for raw in ('{"answer": "bad"}', '估计结果为 31 Hz。', "### 标题", "agent_series_analyze"):
+        delivery = bind_report(state["nodes"], dict(text=raw, refs=[], outcome="complete"), "分析本轮数据")
+        assert delivery["outcome"] == "limited" and "重复分量" in delivery["text"]
+        assert "离线示例" in delivery["text"] and raw not in delivery["text"]
+        verify_report(state["nodes"], dict(delivery, references=state["result"]["references"]), "分析本轮数据")
     assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
     assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
     assert name in {t["function"]["name"] for t in requests[1]["tools"]}
@@ -3799,7 +3836,12 @@ def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path,
              parameters=dict(time_column=1, columns=[2], last_seconds=30)),
     ]}
     task = SimpleNamespace(**vars(REQUEST), native_context={"work_selection": selection, "work_mode": "aligned"})
-    requests, _, state = run_sdk(tmp_path, cfg, [DONE], task=task)
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [DONE], task=task,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]]
+    assert ("1.25 Hz" in answers[0]) != corrupt
+    assert delivery_receipt(tmp_path, task, answers[0])["outcome"] == state["result"]["outcome"]
     assert len(requests) == 1 and state["model_count"] == 1
     assert state["read_count"] == 2
     actions = [row for row in state["nodes"].values() if row["kind"] == "read"]
