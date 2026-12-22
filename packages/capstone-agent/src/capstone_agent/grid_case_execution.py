@@ -711,36 +711,36 @@ def build_local_authority_solver():
                 if type(loss_val) in (int, float) and math.isfinite(loss_val):
                     metrics["total_active_loss_mw"] = float(loss_val)
                 result_ref = _clean_text(pf_resp.result.get("result_ref"))
-                if result_ref:
-                    try:
-                        from grid_simulator.results import ResultStore
-                        from grid_simulator.workspace import SimulatorWorkspace
-
-                        doc = ResultStore(SimulatorWorkspace(workspace_dir)).load(result_ref)
-                        if isinstance(doc, Mapping):
-                            line_losses = [
-                                float(row["pl_mw"])
-                                for row in (doc.get("branch_results") or [])
-                                if isinstance(row, Mapping)
-                                and row.get("element_kind") == "line"
-                                and type(row.get("pl_mw")) in (int, float)
-                                and math.isfinite(row["pl_mw"])
-                            ]
-                            if line_losses:
-                                metrics["internal_line_active_loss_mw"] = math.fsum(line_losses)
-                            slack_powers = [
-                                float(row["p_mw"])
-                                for row in (doc.get("external_grid_results") or [])
-                                if isinstance(row, Mapping)
-                                and type(row.get("p_mw")) in (int, float)
-                                and math.isfinite(row["p_mw"])
-                            ]
-                            if slack_powers:
-                                metrics["reference_slack_power_mw"] = math.fsum(slack_powers)
-                            if "measurement_deviation" in doc and doc["measurement_deviation"] is not None:
-                                metrics["measurement_deviation"] = doc["measurement_deviation"]
-                    except Exception:
-                        pass
+                if result_ref and re.fullmatch(r"result:sha256:[0-9a-f]{64}", result_ref):
+                    for dataset, field, metric_key in (
+                        ("result.res_line", "pl_mw", "internal_line_active_loss_mw"),
+                        ("result.res_ext_grid", "p_mw", "reference_slack_power_mw"),
+                    ):
+                        agg_req = GridCapabilityRequest(
+                            request_id=f"agg-{uuid4().hex[:12]}",
+                            capability="result.aggregate",
+                            arguments={
+                                "result_ref": result_ref,
+                                "dataset": dataset,
+                                "metrics": [
+                                    {"field": field, "operation": "sum", "alias": metric_key},
+                                    {"field": field, "operation": "count", "alias": "row_count"},
+                                ],
+                            },
+                        )
+                        agg_resp = gs_dispatch(agg_req, workspace_dir)
+                        if agg_resp.ok and isinstance(agg_resp.result, Mapping):
+                            rows = agg_resp.result.get("rows")
+                            if isinstance(rows, list) and rows and isinstance(rows[0], Mapping):
+                                row = rows[0]
+                                row_count = row.get("row_count")
+                                val = row.get(metric_key)
+                                if (
+                                    (row_count is None or (type(row_count) is int and row_count > 0))
+                                    and type(val) in (int, float)
+                                    and math.isfinite(val)
+                                ):
+                                    metrics[metric_key] = float(val)
                 if "measurement_deviation" in pf_resp.result and pf_resp.result["measurement_deviation"] is not None:
                     metrics["measurement_deviation"] = pf_resp.result["measurement_deviation"]
                 return {

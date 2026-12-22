@@ -495,6 +495,7 @@ def test_station_equivalent_projection_capability_degradation_and_validation():
         {**se_row, "real_power_flow_ready": True},
         {**se_row, "engines": []},
         {**se_row, "preview": {**se_row["preview"], "stations": []}},
+        {**se_row, "preview": {**se_row["preview"], "stations": ["/Users/alice/station"]}},
         {**se_row, "preview": {**se_row["preview"], "buses": 0}},
         {**se_row, "preview": {**se_row["preview"], "lines": 0}},
         {**se_row, "preview": {**se_row["preview"], "voltage_kv": -500}},

@@ -34,7 +34,7 @@ NETCDF_MAGICS = (b'CDF\x01', b'CDF\x02', b'CDF\x05', b'\x89HDF\r\n\x1a\n')
 MAX_SECTION_MEMBERS = 10000
 _FORBIDDEN_REVIEW_KEYS = frozenset({
     'authority', 'authority_ref', 'authority_refs', 'run_ref', 'result_ref',
-    'result_refs', 'evidence_ref', 'evidence_refs', 'api_key', 'credentials',
+    'result_refs', 'evidence_ref', 'evidence_refs', 'model_revision', 'api_key', 'credentials',
     'password', 'token', 'secret', 'endpoint', 'workspace_dir', 'path', 'file_path',
 })
 _LOCAL_PATH_RE = re.compile(

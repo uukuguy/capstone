@@ -818,6 +818,7 @@ def test_stage_national_case_station_equivalent_purpose_identity_and_baseline_re
         'internal_line_active_loss_mw': 19.699,
         'measurement_deviation': {'max_p_mw': 0.35},
         'authority': 'forged-authority-must-strip',
+        'model_revision': 'forged-rev-must-strip',
         'doc_path': '/Users/alice/private/report.pdf',
     }
     query = {

@@ -1547,6 +1547,9 @@ function parseGridCaseExecutionResult(value: unknown): import('./GridCaseWorkspa
     !Number.isSafeInteger(value.model_wakes) ||
     value.model_wakes < 0 ||
     !isNullableString(value.case_id) ||
+    (value.kind !== undefined &&
+      value.kind !== null &&
+      (typeof value.kind !== 'string' || !GRID_CASE_KINDS.has(value.kind))) ||
     !isNullableString(value.observation_time) ||
     !isNullableString(value.action) ||
     !isNullableString(value.engine) ||

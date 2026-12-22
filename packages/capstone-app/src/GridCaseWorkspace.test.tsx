@@ -964,12 +964,12 @@ it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and au
     metrics: {
       reference_slack_power_mw: 11.4,
       internal_line_active_loss_mw: 19.699,
-      measurement_deviation: { max_p_mw: 0.38 },
+      measurement_deviation: { station_a: { max_p_mw: 0.38, max_v_pu: 0.002 } },
     },
     baseline_review: {
       reference_slack_power_mw: 11.1,
       internal_line_active_loss_mw: 19.685,
-      measurement_deviation: { max_p_mw: 0.42 },
+      measurement_deviation: { station_a: { max_p_mw: 0.42 } },
     },
     gap: null,
     next_offers: ['inspect_results', 'open_topology'],
@@ -1029,10 +1029,14 @@ it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and au
   expect(authoritySection.textContent).toContain('模型内部线路损耗 (MW)')
   expect(authoritySection.textContent).toContain('19.699')
   expect(authoritySection.textContent).toContain('量测偏差')
+  expect(authoritySection.textContent).toContain('station_a')
   expect(authoritySection.textContent).toContain('0.38')
+  expect(authoritySection.textContent).toContain('0.002')
+  expect(authoritySection.textContent).not.toContain('[object Object]')
   expect(baselineSection.textContent).toContain('11.1')
   expect(baselineSection.textContent).toContain('19.685')
   expect(baselineSection.textContent).toContain('0.42')
+  expect(baselineSection.textContent).not.toContain('[object Object]')
   expect(screen.getByText('sel:sgai-ah4:1238')).toBeTruthy()
   expect(screen.getByText('snap:1238')).toBeTruthy()
 
@@ -1047,7 +1051,17 @@ it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and au
   const page2Picker = (await screen.findByRole('combobox', { name: /选择历史算例/ })) as HTMLSelectElement
   expect(page2Picker.value).toBe('')
 
-  // Switching back to r38 gateway clears station_equivalent mode & stale state!
+  // Apply grid filter on r39, then switch back to r38 gateway:
+  // filters reset and r38Transport must NEVER receive a transient station_equivalent or stale-filter fetch!
+  fireEvent.change(screen.getByLabelText('电网筛选'), { target: { value: 'SGAI-AH4' } })
+  await waitFor(() =>
+    expect((r39Transport.gridCasePage as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[0]).toEqual({
+      kind: 'station_equivalent',
+      page: 1,
+      grid: 'SGAI-AH4',
+    }),
+  )
+  ;(r38Transport.gridCasePage as ReturnType<typeof vi.fn>).mockClear()
   rerender(
     <GridCaseWorkspace
       transport={r38Transport}
@@ -1058,6 +1072,10 @@ it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and au
   )
   await waitFor(() => expect(screen.queryByRole('option', { name: '多站等值实验' })).toBeNull())
   expect((screen.getByRole('combobox', { name: '算例类别' }) as HTMLSelectElement).value).toBe('branch')
+  expect((screen.getByLabelText('电网筛选') as HTMLInputElement).value).toBe('')
+  const r38Calls = (r38Transport.gridCasePage as ReturnType<typeof vi.fn>).mock.calls.map(c => c[0])
+  expect(r38Calls.length).toBeGreaterThanOrEqual(1)
+  expect(r38Calls.every(q => q.kind === 'branch' && q.grid === undefined && q.page === 1)).toBe(true)
 })
 
 

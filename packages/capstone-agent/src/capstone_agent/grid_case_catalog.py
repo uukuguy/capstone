@@ -146,7 +146,9 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
         _require(pf_ready is True and real_pf_ready is False and len(engines) >= 1)
         stations = preview.get("stations")
         _require(isinstance(stations, list) and 1 <= len(stations) <= 128)
-        projected_stations = [_safe_text(station, max_len=160) for station in stations]
+        projected_stations = [
+            _safe_text(station, max_len=160, disallow_local_path=True) for station in stations
+        ]
         buses = preview.get("buses")
         lines = preview.get("lines")
         voltage_kv = preview.get("voltage_kv")

@@ -126,10 +126,12 @@ def _json_document(
             if any(not isinstance(k, str) or len(k) > 256 for k in item):
                 raise ValueError("Pi JSON keys are invalid")
             protected = set(item) & _FORBIDDEN
+            model_revision = item.get('model_revision')
             case_execution_root = (
                 allow_case_execution
                 and not path
                 and item.get('schema') == 'capstone-grid-case-execution/1'
+                and (model_revision is None or isinstance(model_revision, str))
             )
             if protected and not ((presentation or case_execution_root) and protected == {'model_revision'}):
                 raise ValueError("Pi JSON contains protected fields")

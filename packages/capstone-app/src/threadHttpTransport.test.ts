@@ -612,6 +612,7 @@ it('validates station_equivalent case pages, supported_case_kinds, identity refs
     .mockResolvedValueOnce(Response.json({ ...sePage, cases: [{ ...sePage.cases[0], preview: { stations: [] } }] }))
     .mockResolvedValueOnce(Response.json(seResult))
     .mockResolvedValueOnce(Response.json({ ...seResult, baseline_review: 'not-an-object' }))
+    .mockResolvedValueOnce(Response.json({ ...seResult, kind: 'unknown_kind' }))
 
   const bound = new HttpThreadTransport('https://api.example', 'operator', fetcher).forThread('thr_se')
   const parsedPage = await bound.gridCasePage({ kind: 'station_equivalent', page: 1 })
@@ -624,6 +625,9 @@ it('validates station_equivalent case pages, supported_case_kinds, identity refs
     engine: 'pandapower',
   })
   expect(parsedResult).toEqual(seResult)
+  await expect(
+    bound.executeGridCase({ case_item: sePage.cases[0], action: 'run_ac_powerflow', engine: 'pandapower' }),
+  ).rejects.toThrow('算例执行结果响应无效。')
   await expect(
     bound.executeGridCase({ case_item: sePage.cases[0], action: 'run_ac_powerflow', engine: 'pandapower' }),
   ).rejects.toThrow('算例执行结果响应无效。')

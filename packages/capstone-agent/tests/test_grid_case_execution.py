@@ -1296,6 +1296,7 @@ def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_
 
     modeling_dir = tmp_path / "case-se" / "domains" / "modeling"
     modeling_dir.mkdir(parents=True)
+    dispatched = []
 
     class FakeReq:
         def __init__(self, *, request_id, capability, arguments):
@@ -1304,54 +1305,46 @@ def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_
             self.arguments = arguments
 
     def fake_dispatch(req, ws):
+        dispatched.append((req.capability, dict(req.arguments)))
         if req.capability == "model.artifact.import":
             return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:se"}, error=None)
-        return SimpleNamespace(
-            ok=True,
-            request_id=req.request_id,
-            result={
-                "converged": True,
-                "result_ref": "result:sha256:" + "1" * 64,
-                "total_active_loss": {"value": 19.699, "unit": "MW"},
-                "evidence_refs": ["evidence:sha256:" + "2" * 64],
-            },
-            error=None,
-        )
-
-    class FakeWorkspace:
-        def __init__(self, path):
-            self.path = path
-
-    class FakeResultStore:
-        def __init__(self, ws):
-            self.ws = ws
-
-        def load(self, ref):
-            return {
-                "branch_results": [
-                    {"element_kind": "line", "pl_mw": 10.2},
-                    {"element_kind": "line", "pl_mw": 9.499},
-                    {"element_kind": "trafo", "pl_mw": 0.5},
-                ],
-                "external_grid_results": [
-                    {"p_mw": 12.345},
-                ],
-            }
+        if req.capability == "analysis.powerflow.ac.run":
+            return SimpleNamespace(
+                ok=True,
+                request_id=req.request_id,
+                result={
+                    "converged": True,
+                    "result_ref": "result:sha256:" + "1" * 64,
+                    "total_active_loss": {"value": 19.699, "unit": "MW"},
+                    "evidence_refs": ["evidence:sha256:" + "2" * 64],
+                },
+                error=None,
+            )
+        assert req.capability == "result.aggregate"
+        if req.arguments["dataset"] == "result.res_line":
+            return SimpleNamespace(
+                ok=True,
+                request_id=req.request_id,
+                result={"rows": [{"internal_line_active_loss_mw": 19.699, "row_count": 6}]},
+                error=None,
+            )
+        if req.arguments["dataset"] == "result.res_ext_grid":
+            return SimpleNamespace(
+                ok=True,
+                request_id=req.request_id,
+                result={"rows": [{"reference_slack_power_mw": 12.345, "row_count": 1}]},
+                error=None,
+            )
+        return SimpleNamespace(ok=False, request_id=req.request_id, result=None, error=SimpleNamespace(code="unknown_result_dataset"))
 
     fake_gs = types.ModuleType("grid_simulator")
     fake_ops = types.ModuleType("grid_simulator.operations")
     fake_ops.dispatch = fake_dispatch
     fake_proto = types.ModuleType("grid_simulator.protocol")
     fake_proto.GridCapabilityRequest = FakeReq
-    fake_ws = types.ModuleType("grid_simulator.workspace")
-    fake_ws.SimulatorWorkspace = FakeWorkspace
-    fake_res = types.ModuleType("grid_simulator.results")
-    fake_res.ResultStore = FakeResultStore
     monkeypatch.setitem(sys.modules, "grid_simulator", fake_gs)
     monkeypatch.setitem(sys.modules, "grid_simulator.operations", fake_ops)
     monkeypatch.setitem(sys.modules, "grid_simulator.protocol", fake_proto)
-    monkeypatch.setitem(sys.modules, "grid_simulator.workspace", fake_ws)
-    monkeypatch.setitem(sys.modules, "grid_simulator.results", fake_res)
 
     out = build_local_authority_solver()(
         {"input_ref": "input:sha256:" + "a" * 64, "_workspace_dir": str(modeling_dir)},
@@ -1362,3 +1355,43 @@ def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_
     assert round(out["metrics"]["internal_line_active_loss_mw"], 3) == 19.699
     assert out["metrics"]["reference_slack_power_mw"] == 12.345
     assert "measurement_deviation" not in out["metrics"]
+    agg_calls = [args for cap, args in dispatched if cap == "result.aggregate"]
+    assert agg_calls == [
+        {
+            "result_ref": "result:sha256:" + "1" * 64,
+            "dataset": "result.res_line",
+            "metrics": [
+                {"field": "pl_mw", "operation": "sum", "alias": "internal_line_active_loss_mw"},
+                {"field": "pl_mw", "operation": "count", "alias": "row_count"},
+            ],
+        },
+        {
+            "result_ref": "result:sha256:" + "1" * 64,
+            "dataset": "result.res_ext_grid",
+            "metrics": [
+                {"field": "p_mw", "operation": "sum", "alias": "reference_slack_power_mw"},
+                {"field": "p_mw", "operation": "count", "alias": "row_count"},
+            ],
+        },
+    ]
+
+    # Empty dataset (row_count=0) or unavailable dataset omits the metric cleanly without failing solve.
+    def empty_dispatch(req, ws):
+        if req.capability == "result.aggregate" and req.arguments["dataset"] == "result.res_line":
+            return SimpleNamespace(
+                ok=True,
+                request_id=req.request_id,
+                result={"rows": [{"internal_line_active_loss_mw": 0.0, "row_count": 0}]},
+                error=None,
+            )
+        if req.capability == "result.aggregate" and req.arguments["dataset"] == "result.res_ext_grid":
+            return SimpleNamespace(ok=False, request_id=req.request_id, result=None, error=SimpleNamespace(code="unknown_result_dataset"))
+        return fake_dispatch(req, ws)
+
+    fake_ops.dispatch = empty_dispatch
+    out_empty = build_local_authority_solver()(
+        {"input_ref": "input:sha256:" + "a" * 64, "_workspace_dir": str(modeling_dir)},
+        "pandapower",
+    )
+    assert out_empty["solver_status"] == "converged"
+    assert out_empty["metrics"] == {"total_active_loss_mw": 19.699}

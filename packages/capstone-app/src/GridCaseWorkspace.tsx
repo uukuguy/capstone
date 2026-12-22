@@ -119,7 +119,10 @@ export type GridCaseSectionRecalc = {
 }
 
 export type GridCaseMetricScalar = string | number | boolean | null
-export type GridCaseMetricValue = GridCaseMetricScalar | Record<string, GridCaseMetricScalar>
+export type GridCaseMetricLeafMap = Record<string, GridCaseMetricScalar>
+export type GridCaseMetricValue =
+  | GridCaseMetricScalar
+  | Record<string, GridCaseMetricScalar | GridCaseMetricLeafMap>
 
 export type GridCaseExecutionResult = {
   schema: 'capstone-grid-case-execution/1'
@@ -183,20 +186,30 @@ const METRIC_LABELS: Record<string, string> = {
   total_line_active_loss_mw: '线路总有功损耗 (MW)',
 }
 
-function formatMetricValue(value: GridCaseMetricValue): string {
+function formatMetricValue(value: GridCaseMetricValue | unknown, depth = 0): string {
+  if (value === null || value === undefined) return '—'
   if (typeof value === 'number') {
     return Number.isFinite(value) ? String(Number(value.toFixed(4))) : '—'
   }
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value).filter(([, nested]) => nested !== undefined && nested !== null)
+  if (typeof value === 'boolean' || typeof value === 'string') {
+    return String(value)
+  }
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    if (depth >= 2) return '…'
+    const entries = Object.entries(value as Record<string, unknown>).filter(
+      ([, nested]) => nested !== undefined && nested !== null,
+    )
     if (entries.length === 0) return '—'
     return entries
-      .map(([k, nested]) =>
-        `${k}: ${typeof nested === 'number' && Number.isFinite(nested) ? Number(nested.toFixed(4)) : String(nested)}`,
-      )
+      .map(([k, nested]) => {
+        const formatted = formatMetricValue(nested, depth + 1)
+        return typeof nested === 'object' && nested !== null
+          ? `${k}(${formatted})`
+          : `${k}: ${formatted}`
+      })
       .join(' · ')
   }
-  return String(value)
+  return '—'
 }
 
 function normalizeLimitations(raw?: string | string[]): string[] {
@@ -646,6 +659,7 @@ export default function GridCaseWorkspace({
   const lastAppliedGrid = useRef<string | undefined>(undefined)
   const lastAppliedHistoryAt = useRef<string | undefined>(undefined)
   const prevTransport = useRef(transport)
+  const pendingTransportReset = useRef(false)
   const mounted = useRef(false)
   const onExecutionResultRef = useRef(onExecutionResult)
   onExecutionResultRef.current = onExecutionResult
@@ -654,23 +668,32 @@ export default function GridCaseWorkspace({
 
   useEffect(() => () => execController.current?.abort(), [])
 
-  // Switching gateway / thread immediately resets capability discovery, revision cursor, and stale results.
+  // Switching gateway / thread immediately resets capability discovery, filters, revision cursor, and stale results.
   useEffect(() => {
     if (prevTransport.current === transport) return
     prevTransport.current = transport
     execController.current?.abort()
     execSeq.current += 1
     lastRevision.current = undefined
+    lastAppliedGrid.current = undefined
+    lastAppliedHistoryAt.current = undefined
+    if (kind === 'station_equivalent' || appliedGrid !== undefined || appliedHistoryAt !== undefined || page !== 1) {
+      pendingTransportReset.current = true
+    }
     setExecBusy(false)
     setExecError('')
     setLocalExecResult(null)
     onExecutionResultRef.current?.(null)
     setSupportedKinds(DEFAULT_SUPPORTED_KINDS)
+    setGridFilter('')
+    setHistoryAtFilter('')
+    setAppliedGrid(undefined)
+    setAppliedHistoryAt(undefined)
     setSelection('')
     setEngine('')
     setKind(prev => (prev === 'station_equivalent' ? 'branch' : prev))
     setPage(1)
-  }, [transport])
+  }, [transport, kind, appliedGrid, appliedHistoryAt, page])
 
   useEffect(() => {
     if (!gatewayBound) {
@@ -712,6 +735,12 @@ export default function GridCaseWorkspace({
   }, [historyAtParsed.value, historyAtParsed.invalid])
 
   useEffect(() => {
+    if (pendingTransportReset.current) {
+      if (kind === 'station_equivalent' || appliedGrid !== undefined || appliedHistoryAt !== undefined || page !== 1) {
+        return
+      }
+      pendingTransportReset.current = false
+    }
     const controller = new AbortController()
     const seq = ++requestSeq.current
     execController.current?.abort()
