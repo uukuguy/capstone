@@ -117,26 +117,31 @@ def test_session_case_route_rejects_unbound_invalid_body_and_executor_failure():
         bad_body = client.post("/api/v1/threads/t1/grid-sources/data-gateway/cases", content="not-json")
         assert bad_body.status_code == 400
 
-    failing_executor = SimpleNamespace(
-        thread_gateway_publication=lambda saved: {
-            "connection_id": saved["connection_id"],
-            "identity": {"instance_id": "bound"},
-        },
-        session_grid_source=lambda binding, op, query: (_ for _ in ()).throw(
-            PiHTTPFailure(503, {"protocol_code": "gateway_connection_input_invalid"})
-        ),
-    )
-    app_fail = FastAPI()
-    register_grid_source_routes(
-        app_fail,
-        executor_provider=lambda: failing_executor,
-        authorize=lambda req: None,
-        thread_service=service,
-    )
-    with TestClient(app_fail) as client:
-        failed = client.post("/api/v1/threads/t1/grid-sources/data-gateway/cases", json={"kind": "branch", "page": 1})
-        assert failed.status_code == 503
-        assert failed.json()["detail"] == "grid_cases_unavailable"
+    for protocol_code, expected_status, expected_detail in (
+        ("gateway_connection_input_invalid", 400, "gateway_connection_input_invalid"),
+        ("gateway_bound_instance_unavailable", 409, "gateway_bound_instance_unavailable"),
+        ("gateway_upstream_unavailable", 503, "grid_cases_unavailable"),
+    ):
+        failing_executor = SimpleNamespace(
+            thread_gateway_publication=lambda saved: {
+                "connection_id": saved["connection_id"],
+                "identity": {"instance_id": "bound"},
+            },
+            session_grid_source=lambda binding, op, query, status=expected_status, code=protocol_code: (_ for _ in ()).throw(
+                PiHTTPFailure(status, code)
+            ),
+        )
+        app_fail = FastAPI()
+        register_grid_source_routes(
+            app_fail,
+            executor_provider=lambda ex=failing_executor: ex,
+            authorize=lambda req: None,
+            thread_service=service,
+        )
+        with TestClient(app_fail) as client:
+            failed = client.post("/api/v1/threads/t1/grid-sources/data-gateway/cases", json={"kind": "branch", "page": 1})
+            assert failed.status_code == expected_status
+            assert failed.json()["detail"] == expected_detail
 
 
 @pytest.mark.parametrize(

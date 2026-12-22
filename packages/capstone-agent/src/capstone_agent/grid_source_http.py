@@ -828,7 +828,14 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
             return result
         except HTTPException:
             raise
-        except (PiHTTPFailure, httpx.HTTPError, ValueError, RuntimeError, OSError, TimeoutError):
+        except PiHTTPFailure as cause:
+            code = cause.diagnostic.get('protocol_code', '')
+            if code == 'gateway_connection_input_invalid':
+                raise HTTPException(400, 'gateway_connection_input_invalid') from None
+            if code == 'gateway_bound_instance_unavailable':
+                raise HTTPException(409, 'gateway_bound_instance_unavailable') from None
+            raise HTTPException(503, 'grid_cases_unavailable') from None
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError, TimeoutError):
             raise HTTPException(503, 'grid_cases_unavailable') from None
 
     @app.post('/api/v1/threads/{thread_id}/grid-sources/data-gateway/cases/execute')

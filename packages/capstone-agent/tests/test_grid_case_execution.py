@@ -886,6 +886,50 @@ def test_gateway_section_reader_filters_schema_and_rejects_demo_or_mismatch(tmp_
                     },
                 }
             }
+        if arguments.get("grid") == "bad_demo_nonbool":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": "6" * 64,
+                        "grid": "bad_demo_nonbool",
+                        "kind": "section",
+                        "demo_only": "false",
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                    },
+                }
+            }
+        if arguments.get("grid") == "bad_quality_demo":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": "5" * 64,
+                        "grid": "bad_quality_demo",
+                        "kind": "section",
+                        "demo_only": False,
+                        "quality": {"demo_only": 1},
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                    },
+                }
+            }
+        if arguments.get("grid") == "bad_obs_time":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": "4" * 64,
+                        "grid": "bad_obs_time",
+                        "kind": "section",
+                        "observation_time": "2026-12-20T00:00:00+08:00",
+                        "demo_only": False,
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                    },
+                }
+            }
         if arguments.get("grid") == "bad_case_id":
             return {
                 "structuredContent": {
@@ -983,6 +1027,42 @@ def test_gateway_section_reader_filters_schema_and_rejects_demo_or_mismatch(tmp_
         )
         assert mismatch_rejected["status"] == "limited"
         assert mismatch_rejected["authority_ref"] is None
+
+        for bad_cid, bad_grid in (
+            ("6" * 64, "bad_demo_nonbool"),
+            ("5" * 64, "bad_quality_demo"),
+            ("4" * 64, "bad_obs_time"),
+        ):
+            rejected = executor.session_grid_source(
+                {"connection_id": "conn-1", "instance_id": "inst-1"},
+                "national_case_execute",
+                {
+                    "case_item": {**SECTION_CASE, "case_id": bad_cid, "grid": bad_grid},
+                    "action": "run_section_recalc",
+                    "thread_id": "thr-sec",
+                },
+            )
+            assert rejected["status"] == "limited"
+            assert rejected["authority_ref"] is None
+
+        # Verify unambiguous JSON stream_key isolates ("a:b", "c") from ("a", "b:c").
+        first_colon = executor.session_grid_source(
+            {"connection_id": "a:b", "instance_id": "c"},
+            "national_case_execute",
+            {"case_item": SECTION_CASE, "action": "run_section_recalc", "thread_id": "thr-colon"},
+        )
+        assert first_colon["status"] == "delivered"
+        assert first_colon["mode"] == "refresh"
+        assert first_colon["revision"] == 1
+
+        second_colon = executor.session_grid_source(
+            {"connection_id": "a", "instance_id": "b:c"},
+            "national_case_execute",
+            {"case_item": SECTION_CASE, "action": "run_section_recalc", "thread_id": "thr-colon"},
+        )
+        assert second_colon["status"] == "delivered"
+        assert second_colon["mode"] == "refresh"
+        assert second_colon["revision"] == 1
     finally:
         server.shutdown()
         server.server_close()

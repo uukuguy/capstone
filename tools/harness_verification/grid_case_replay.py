@@ -294,6 +294,11 @@ def replay_grid_case(fault: str, states: list[dict[str, Any]], directory: Path) 
                 assert race["gap"] == "concurrent_revision_conflict"
                 assert race["overlay_allowed"] is False
                 assert race["model_wakes"] == 0
+                assert not any(
+                    item.get("action") == "run_ac_powerflow"
+                    and item.get("case_id") == pending["case_item"]["case_id"]
+                    for item in journal.list_receipts()
+                )
                 return "rejected stale delivery"
 
             # GC5 fault: non-converged solve attempts to deliver/overlay results

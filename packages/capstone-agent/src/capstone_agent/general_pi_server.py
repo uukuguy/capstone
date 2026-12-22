@@ -3424,6 +3424,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     build_local_authority_solver,
                     execute_national_case_action,
                 )
+                from .grid_source_topology import EXCHANGE_SECONDS
                 args = document['arguments']
                 allowed_exec_keys = {
                     'case_item', 'action', 'engine', 'force_refresh',
@@ -3444,7 +3445,10 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 thread_scope = args.get('thread_id')
                 if thread_scope is not None and (not isinstance(thread_scope, str) or not thread_scope.strip()):
                     raise GatewayError('gateway_connection_input_invalid')
-                stream_key = f"{binding.get('connection_id', '')}:{binding['instance_id']}:{thread_scope or 'default'}"
+                stream_key = json.dumps(
+                    [binding.get('connection_id', ''), binding['instance_id'], thread_scope or 'default'],
+                    separators=(',', ':'),
+                )
                 journal = NationalCaseReceiptJournal(
                     host.root / 'receipts' / 'national-grid-cases.sqlite3',
                     stream=stream_key,
@@ -3475,7 +3479,7 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                                 raise GatewayError('gateway_connection_input_invalid')
                             schema_props = await _tool_input_schema_properties(access, tool_name, tool, catalog)
                             filtered_query = {k: v for k, v in query.items() if not schema_props or k in schema_props}
-                            async with asyncio.timeout(10):
+                            async with asyncio.timeout(EXCHANGE_SECONDS):
                                 reply = await access.client.call(tool_name, filtered_query, catalog)
                             if not isinstance(reply, dict) or reply.get('isError'):
                                 raise GatewayError('gateway_connection_input_invalid')
@@ -3487,15 +3491,24 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                                 raise GatewayError('gateway_connection_input_invalid')
                             if 'grid' in data and data['grid'] != expected_case_item.get('grid'):
                                 raise GatewayError('gateway_connection_input_invalid')
+                            if 'observation_time' in data and data['observation_time'] != expected_case_item.get('observation_time'):
+                                raise GatewayError('gateway_connection_input_invalid')
                             if 'kind' in data and data['kind'] != 'section':
                                 raise GatewayError('gateway_connection_input_invalid')
                             if 'case_kind' in data and data['case_kind'] != 'section':
                                 raise GatewayError('gateway_connection_input_invalid')
-                            if data.get('demo_only') is True:
-                                raise GatewayError('gateway_connection_input_invalid')
+                            if 'demo_only' in data:
+                                demo_flag = data['demo_only']
+                                if type(demo_flag) is not bool or demo_flag is not False:
+                                    raise GatewayError('gateway_connection_input_invalid')
                             quality = data.get('quality')
-                            if isinstance(quality, dict) and quality.get('demo_only') is True:
-                                raise GatewayError('gateway_connection_input_invalid')
+                            if quality is not None:
+                                if not isinstance(quality, dict):
+                                    raise GatewayError('gateway_connection_input_invalid')
+                                if 'demo_only' in quality:
+                                    quality_demo_flag = quality['demo_only']
+                                    if type(quality_demo_flag) is not bool or quality_demo_flag is not False:
+                                        raise GatewayError('gateway_connection_input_invalid')
                             return data
                         return run_http(_read())
                     custom_section_reader = _gateway_section_reader

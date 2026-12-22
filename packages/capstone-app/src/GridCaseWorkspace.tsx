@@ -660,6 +660,7 @@ export default function GridCaseWorkspace({
   const lastAppliedHistoryAt = useRef<string | undefined>(undefined)
   const prevTransport = useRef(transport)
   const pendingTransportReset = useRef(false)
+  const revisionResetPendingRef = useRef(false)
   const mounted = useRef(false)
   const onExecutionResultRef = useRef(onExecutionResult)
   onExecutionResultRef.current = onExecutionResult
@@ -675,6 +676,7 @@ export default function GridCaseWorkspace({
     execController.current?.abort()
     execSeq.current += 1
     lastRevision.current = undefined
+    revisionResetPendingRef.current = true
     lastAppliedGrid.current = undefined
     lastAppliedHistoryAt.current = undefined
     if (kind === 'station_equivalent' || appliedGrid !== undefined || appliedHistoryAt !== undefined || page !== 1) {
@@ -709,10 +711,15 @@ export default function GridCaseWorkspace({
   const activeExecResult = localExecResult ?? controlledExecutionResult ?? null
 
   useEffect(() => {
-    if (controlledExecutionResult && controlledExecutionResult.revision >= 0) {
+    if (controlledExecutionResult == null) {
+      revisionResetPendingRef.current = false
+      return
+    }
+    if (revisionResetPendingRef.current) return
+    if (controlledExecutionResult.revision >= 0) {
       lastRevision.current = Math.max(lastRevision.current ?? 0, controlledExecutionResult.revision)
     }
-  }, [controlledExecutionResult])
+  }, [controlledExecutionResult, transport])
 
   const gridParsed = useMemo(() => parseGridFilter(gridFilter), [gridFilter])
   const historyAtParsed = useMemo(() => normalizeHistoryAt(historyAtFilter), [historyAtFilter])
@@ -913,6 +920,7 @@ export default function GridCaseWorkspace({
       )
       .then(result => {
         if (controller.signal.aborted || execSeq.current !== seq) return
+        revisionResetPendingRef.current = false
         // Always sync to the server's latest revision (including on stale_ignored) so retry succeeds cleanly.
         lastRevision.current = Math.max(lastRevision.current ?? 0, result.revision)
         setLocalExecResult(result)

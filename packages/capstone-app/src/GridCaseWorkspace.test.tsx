@@ -1078,4 +1078,105 @@ it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and au
   expect(r38Calls.every(q => q.kind === 'branch' && q.grid === undefined && q.page === 1)).toBe(true)
 })
 
+it('does not re-hydrate stale controlled executionResult revision on transport switch before first new-transport execute', async () => {
+  const staleResultRev7: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 7,
+    case_id: branchRow.case_id,
+    observation_time: branchRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    artifact_ref: 'a'.repeat(64),
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-old-gw-7',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: false,
+    metrics: { loss_mw: 1.5 },
+    gap: null,
+    next_offers: ['inspect_results'],
+    model_wakes: 0,
+  }
+  const newGwResultRev1: GridCaseExecutionResult = {
+    ...staleResultRev7,
+    revision: 1,
+    run_ref: 'run-new-gw-1',
+  }
+  const newGwResultRev2: GridCaseExecutionResult = {
+    ...staleResultRev7,
+    revision: 2,
+    run_ref: 'run-new-gw-2',
+  }
+
+  const transportA = {
+    gridCasePage: vi.fn().mockResolvedValue({ cases: [branchRow], more: false, server_filtered: true }),
+    executeGridCase: vi.fn().mockResolvedValue(staleResultRev7),
+  } as unknown as HttpThreadTransport
+  const transportB = {
+    gridCasePage: vi.fn().mockResolvedValue({ cases: [branchRow], more: false, server_filtered: true }),
+    executeGridCase: vi
+      .fn()
+      .mockResolvedValueOnce(newGwResultRev1)
+      .mockResolvedValueOnce(newGwResultRev2),
+  } as unknown as HttpThreadTransport
+
+  const onExecutionResult = vi.fn()
+  const { rerender } = render(
+    <GridCaseWorkspace
+      transport={transportA}
+      back={vi.fn()}
+      draft={vi.fn()}
+      executionResult={staleResultRev7}
+      onExecutionResult={onExecutionResult}
+    />,
+  )
+  await screen.findByRole('combobox', { name: /选择历史算例/ })
+
+  // Switch transport in the same commit while controlled executionResult is still non-null (revision: 7).
+  // Even before the parent clears executionResult (or if it keeps passing staleResultRev7),
+  // lastRevision must NOT be re-hydrated with revision 7.
+  onExecutionResult.mockClear()
+  rerender(
+    <GridCaseWorkspace
+      transport={transportB}
+      back={vi.fn()}
+      draft={vi.fn()}
+      executionResult={staleResultRev7}
+      onExecutionResult={onExecutionResult}
+    />,
+  )
+  expect(onExecutionResult).toHaveBeenCalledWith(null)
+
+  // Parent clears executionResult on subsequent render (normal controlled flow).
+  rerender(
+    <GridCaseWorkspace
+      transport={transportB}
+      back={vi.fn()}
+      draft={vi.fn()}
+      executionResult={null}
+      onExecutionResult={onExecutionResult}
+    />,
+  )
+
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), {
+    target: { value: branchRow.case_id },
+  })
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  await screen.findByText('run-new-gw-1')
+
+  const firstExecArgs = (transportB.executeGridCase as ReturnType<typeof vi.fn>).mock.calls[0][0]
+  expect(firstExecArgs.expected_revision).toBeUndefined()
+  expect('expected_revision' in firstExecArgs).toBe(false)
+
+  // Subsequent execution on the new transport resumes normal revision tracking (expected_revision: 1).
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  await screen.findByText('run-new-gw-2')
+  const secondExecArgs = (transportB.executeGridCase as ReturnType<typeof vi.fn>).mock.calls[1][0]
+  expect(secondExecArgs.expected_revision).toBe(1)
+})
+
+
 
