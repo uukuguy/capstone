@@ -467,3 +467,117 @@ def test_empty_selection_remains_unavailable_on_later_messages(registry):
     assert registry.publication_for(selection, cached_only=True) == empty
     assert registry.publication_for(selection, refresh=True) == empty
     assert Client.prepares == 0
+
+
+def test_health_refresh_auto_aligns_selected_and_session_access_on_version_change(tmp_path):
+    from capstone_agent.gateway_connections import GatewayConnectionRegistry
+
+    versions = {
+        'http://localhost:18001/mcp': {
+            'revision': 'r38',
+            'server_version': '1.0',
+            'source_sha256': 'a' * 64,
+            'tools': {'data_gateway_list_national_grid_cases': {'kinds': ['branch']}},
+        },
+        'http://localhost:18002/mcp': {
+            'revision': 'r38-b',
+            'server_version': '1.0',
+            'source_sha256': 'c' * 64,
+            'tools': {'data_gateway_read': {}},
+        },
+    }
+    prepares = 0
+
+    class EvolvingClient(Client):
+        def _spec(self):
+            return versions[self.config['url']]
+
+        def _instance(self):
+            spec = self._spec()
+            return {
+                'schema_version': 1,
+                'instance_id': 'inst-' + self.config['url'],
+                'instance_name': 'Live',
+                'environment': {'id': 'local', 'label': 'Local'},
+                'offline': False,
+                'data_source': {'label': 'Source'},
+                'source_sha256': spec['source_sha256'],
+            }
+
+        async def prepare(self):
+            nonlocal prepares
+            prepares += 1
+            spec = self._spec()
+            return {
+                'tools': dict(spec['tools']),
+                'revision': spec['revision'],
+                'server_info': {'name': 'actual-server', 'version': spec['server_version']},
+                'instance': self._instance(),
+            }
+
+        @asynccontextmanager
+        async def connect(self):
+            spec = self._spec()
+            yield InitializedGatewaySession(
+                object(),
+                server_info={'name': 'actual-server', 'version': spec['server_version']},
+                instance_identity=self._instance(),
+            )
+
+    reg = GatewayConnectionRegistry(tmp_path / 'private', POLICY, client_factory=EvolvingClient)
+    try:
+        first = reg.add(entry('http://localhost:18001/mcp'))['entries'][0]['id']
+        second = reg.add(entry('http://localhost:18002/mcp'))['entries'][1]['id']
+        reg.select(first)
+        original_selected = reg.current_access
+        _, original_second = reg.access_for(second)
+        assert original_selected.catalog['revision'] == 'r38'
+        assert original_second.catalog['revision'] == 'r38-b'
+
+        # Unchanged gateway refresh does not reload contracts.
+        before = prepares
+        reg.refresh()
+        deadline = time.monotonic() + 2
+        while reg.snapshot()['checking'] and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert prepares == before
+
+        # Gateway upgrades from r38 to r39 in place: periodic refresh auto-aligns both accesses.
+        versions['http://localhost:18001/mcp'].update(
+            revision='r39',
+            server_version='1.1',
+            source_sha256='b' * 64,
+            tools={'data_gateway_list_national_grid_cases': {'kinds': ['branch', 'station_equivalent']}},
+        )
+        versions['http://localhost:18002/mcp'].update(revision='r39-b', server_version='2.0')
+        reg.refresh()
+        deadline = time.monotonic() + 2
+        while reg.snapshot()['checking'] and time.monotonic() < deadline:
+            time.sleep(.01)
+
+        assert reg.current_access is original_selected
+        assert original_selected.catalog['revision'] == 'r39'
+        assert original_selected.catalog['tools']['data_gateway_list_national_grid_cases']['kinds'] == ['branch', 'station_equivalent']
+        assert original_second.catalog['revision'] == 'r39-b'
+        snap = reg.snapshot()
+        assert snap['entries'][0]['contract']['revision'] == 'r39'
+        assert snap['entries'][0]['identity']['server_version'] == '1.1'
+        assert snap['entries'][1]['identity']['server_version'] == '2.0'
+    finally:
+        reg.close()
+
+
+def test_health_refresh_auto_recovers_after_transient_contract_error(registry):
+    identifier = registry.add(entry())['entries'][0]['id']
+    registry.select(identifier)
+    Client.fail_prepare = True
+    with pytest.raises(GatewayError):
+        registry.reload_contract()
+    assert registry.snapshot()['entries'][0]['contract']['available'] is False
+
+    Client.fail_prepare = False
+    registry.refresh()
+    deadline = time.monotonic() + 2
+    while registry.snapshot()['checking'] and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert registry.snapshot()['entries'][0]['contract']['available'] is True

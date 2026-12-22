@@ -44,3 +44,29 @@ it('notifies retained consumers when another client changes the global connectio
     expect(changed).toHaveBeenCalledTimes(1)
   }finally{window.removeEventListener('capstone-gateway-changed',changed)}
 })
+
+it('notifies consumers when the selected gateway contract revision auto-aligns, without firing on routine checks',async()=>{
+  const changed=vi.fn()
+  const v1:GatewayConnections={schema:'capstone-gateway-connections/1',revision:1,selected_id:'one',checking:false,entries:[
+    {id:'one',label:'联调',url:'http://localhost:18001/mcp',status:'connected',
+      identity:{available:true,instance_id:'inst-1',server_version:'1.0'},
+      contract:{available:true,revision:'rev-r38',checked_at:'2026-12-22T15:00:00Z'}}]}
+  const checking:GatewayConnections={...v1,checking:true,entries:[{...v1.entries[0],status:'checking'}]}
+  const v2:GatewayConnections={...v1,entries:[{...v1.entries[0],
+    identity:{available:true,instance_id:'inst-1',server_version:'1.1'},
+    contract:{available:true,revision:'rev-r39',checked_at:'2026-12-22T15:01:00Z'}}]}
+  const load=vi.fn().mockResolvedValueOnce(v1).mockResolvedValueOnce(checking).mockResolvedValueOnce(v1).mockResolvedValue(v2)
+  window.addEventListener('capstone-gateway-changed',changed)
+  try{
+    render(<Probe transport={{gatewayConnections:load}} id="a"/>)
+    await waitFor(()=>expect(load).toHaveBeenCalledTimes(1))
+    fireEvent.focus(window)
+    await waitFor(()=>expect(load).toHaveBeenCalledTimes(2))
+    fireEvent.focus(window)
+    await waitFor(()=>expect(load).toHaveBeenCalledTimes(3))
+    expect(changed).not.toHaveBeenCalled()
+    fireEvent.focus(window)
+    await waitFor(()=>expect(load).toHaveBeenCalledTimes(4))
+    expect(changed).toHaveBeenCalledTimes(1)
+  }finally{window.removeEventListener('capstone-gateway-changed',changed)}
+})

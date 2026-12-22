@@ -7,6 +7,19 @@ type Transport={workspaceConnectionsScope?:object;gatewayConnections?:()=>Promis
   probeGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayProbe>;addGatewayConnection?:(input:GatewayConnectionInput)=>Promise<GatewayConnections>}
 type State={data?:GatewayConnections;loading:boolean;loaded:boolean;error?:string}
 const stores=new WeakMap<object,ReturnType<typeof createStore>>()
+const gatewayAlignmentChanged=(previous?:GatewayConnections,next?:GatewayConnections)=>{
+  if(!previous||!next)return false
+  if(previous.selected_id!==next.selected_id)return true
+  if(!next.selected_id)return false
+  const prevEntry=previous.entries.find(entry=>entry.id===previous.selected_id)
+  const nextEntry=next.entries.find(entry=>entry.id===next.selected_id)
+  if(!prevEntry||!nextEntry)return false
+  if(prevEntry.identity?.instance_id&&nextEntry.identity?.instance_id&&prevEntry.identity.instance_id!==nextEntry.identity.instance_id)return true
+  if(prevEntry.identity?.server_version&&nextEntry.identity?.server_version&&prevEntry.identity.server_version!==nextEntry.identity.server_version)return true
+  if(prevEntry.contract?.revision&&nextEntry.contract?.revision&&prevEntry.contract.revision!==nextEntry.contract.revision)return true
+  if(prevEntry.contract?.available===false&&nextEntry.contract?.available===true)return true
+  return false
+}
 function createStore(transport:Transport){
   let state:State={loading:false,loaded:false},pending:Promise<void>|undefined,mutating=false,generation=0,supported=true
   let timer:ReturnType<typeof setInterval>|undefined,lastRead=0
@@ -21,7 +34,7 @@ function createStore(transport:Transport){
     if(!state.loaded)publish({...state,loading:true,error:undefined})
     pending=transport.gatewayConnections().then(data=>{
       if(current!==generation)return
-      const changed=state.data!==undefined&&state.data.selected_id!==data.selected_id
+      const changed=gatewayAlignmentChanged(state.data,data)
       publish({data,loading:false,loaded:true})
       if(changed)notifyWorkspace('capstone-gateway-changed')
     }).catch(error=>{

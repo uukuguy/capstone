@@ -90,6 +90,7 @@ class GatewayConnectionRegistry:
         self._access = None
         self._accesses = {}
         self._health = {}
+        self._aligning = set()
         self._batch = None
         self._periodic = None
         self._paths = set()
@@ -408,25 +409,97 @@ class GatewayConnectionRegistry:
         return {'status': 'connected', 'checked_at': datetime.now(timezone.utc).isoformat(),
                 'identity': {**identity, 'available': True}}
 
+    @staticmethod
+    def _catalog_drifted(cached_catalog, cached_error, *, server_info, instance, progressive, contract_publication):
+        if cached_error is not None:
+            return True
+        if not isinstance(cached_catalog, dict):
+            return False
+        cached_instance = cached_catalog.get('instance') or {}
+        if (instance or {}).get('source_sha256') != cached_instance.get('source_sha256'):
+            return True
+        if instance is not None and instance.get('instance_id') != cached_instance.get('instance_id'):
+            return True
+        live_server = (
+            {key: server_info[key] for key in ('name', 'version') if identity_text(server_info.get(key))}
+            if isinstance(server_info, dict) else {}
+        )
+        cached_server = cached_catalog.get('server_info') or {}
+        if live_server and live_server != cached_server:
+            return True
+        if 'progressive' in cached_catalog:
+            if progressive != cached_catalog['progressive']:
+                return True
+        elif progressive is not None:
+            return True
+        if 'contract_publication' in cached_catalog and contract_publication is not None:
+            if contract_publication != cached_catalog['contract_publication']:
+                return True
+        return False
+
     def _check(self, item):
         with self._lock:
             if self._closed:
                 self._health[item['id']] = {'status': 'unknown'}
                 return
+            existing_access = (
+                self._access if self._document.get('selected_id') == item['id']
+                else self._accesses.get(item['id'])
+            )
+            cached_catalog = None
+            cached_error = None
+            if existing_access is not None:
+                with existing_access._lock:
+                    cached_catalog = deepcopy(existing_access.catalog)
+                    cached_error = existing_access.contract_error
         client = None
         try:
             client = self._client(item['connection'])
             async def initialize():
                 async with client.connect() as session:
-                    catalog = {'server_info': getattr(session, 'server_info', {}) or {}}
+                    raw_server = getattr(session, 'server_info', {}) or {}
+                    catalog = {'server_info': raw_server}
                     instance = checked_instance_identity(getattr(session, 'instance_identity', None))
                     if instance is not None:
                         catalog['instance'] = instance
-                    return DataGatewayAccess(client, catalog).publication()['identity']
-            state = self._connected(asyncio.run(asyncio.wait_for(initialize(), HEALTH_TIMEOUT_SECONDS)))
+                    progressive = None
+                    if hasattr(client, '_progressive_declaration'):
+                        try:
+                            progressive = client._progressive_declaration(session)
+                        except Exception:
+                            progressive = None
+                    publication = None
+                    if (cached_catalog is not None and 'contract_publication' in cached_catalog
+                            and hasattr(client, '_publication')):
+                        try:
+                            publication = await client._publication(session, 'check_gateway_contract')
+                        except Exception:
+                            publication = None
+                    identity = DataGatewayAccess(client, catalog).publication()['identity']
+                    return identity, raw_server, instance, progressive, publication
+            identity, raw_server, instance, progressive, publication = asyncio.run(
+                asyncio.wait_for(initialize(), HEALTH_TIMEOUT_SECONDS)
+            )
+            state = self._connected(identity)
             with self._lock:
                 recover = (not self._closed and self._document.get('selected_id') == item['id']
                            and self._access is None)
+                can_align = (
+                    not recover
+                    and not self._closed
+                    and existing_access is not None
+                    and item['id'] not in self._aligning
+                    and self._catalog_drifted(
+                        cached_catalog,
+                        cached_error,
+                        server_info=raw_server,
+                        instance=instance,
+                        progressive=progressive,
+                        contract_publication=publication,
+                    )
+                )
+                if can_align:
+                    self._aligning.add(item['id'])
             if recover:
                 recovered = self._prepare(item['connection'])
                 retained = False
@@ -439,6 +512,17 @@ class GatewayConnectionRegistry:
                 finally:
                     if not retained:
                         self._release_client(recovered.client)
+            elif can_align:
+                try:
+                    asyncio.run(asyncio.wait_for(existing_access.reload_contract(), ADMISSION_TIMEOUT_SECONDS))
+                    state = self._connected(existing_access.publication()['identity'])
+                except Exception:
+                    # Retain the live health status and recorded contract_error;
+                    # the next periodic check retries alignment automatically.
+                    pass
+                finally:
+                    with self._lock:
+                        self._aligning.discard(item['id'])
         except Exception as error:
             state = {'status': 'disconnected', 'checked_at': datetime.now(timezone.utc).isoformat(),
                      'error': public_failure(error, 'gateway_connection_failed')}
