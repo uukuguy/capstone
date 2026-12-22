@@ -282,3 +282,134 @@ def test_general_pi_server_dispatches_national_cases_through_bound_registry(tmp_
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    "bad_reply",
+    [
+        ["not", "a", "dict"],
+        "plain-string",
+        42,
+        {"structuredContent": ["not", "a", "dict"]},
+        {"structuredContent": "not-a-dict"},
+        {"structuredContent": {"status": "ok", "data": ["not", "a", "dict"]}},
+        {"structuredContent": {"status": "ok", "data": 123}},
+    ],
+)
+def test_rejects_non_dict_upstream_reply_shapes(bad_reply):
+    access = _access_for("branch", [])
+    access.client.call = AsyncMock(return_value=bad_reply)
+    with pytest.raises(GatewayError) as exc_info:
+        asyncio.run(case_page(access, {"kind": "branch", "page": 1}))
+    assert str(exc_info.value) == "gateway_connection_input_invalid"
+
+
+def test_progressive_catalog_resolves_exact_input_schema_and_filters_client_side():
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    branch_match = dict(fixture["cases"]["branch"])
+    branch_other = dict(
+        fixture["cases"]["branch"],
+        case_id="6666666666666666666666666666666666666666666666666666666666666666",
+        grid="其他省网",
+    )
+    progressive_tool = {
+        "name": "list_national_grid_cases",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False},
+        "progressive": {"tool_key": "list_national_grid_cases", "tool_contract_revision": "rev-1"},
+    }
+    exact_schema = {
+        "type": "object",
+        "properties": {
+            "case_kind": {"type": "string"},
+            "page_index": {"type": "integer"},
+            "page_size": {"type": "integer"},
+        },
+    }
+    catalog = {
+        "tools": {"data_gateway_list_national_grid_cases": progressive_tool},
+        "tool_hashes": {"data_gateway_list_national_grid_cases": "rev-1"},
+        "progressive": {"version": "1"},
+    }
+    call_mock = AsyncMock(
+        return_value={
+            "structuredContent": {
+                "status": "ok",
+                "data": {
+                    "schema": "national-grid-products/1",
+                    "case_kind": "branch",
+                    "cases": [branch_match, branch_other],
+                    "next_page": None,
+                },
+            }
+        }
+    )
+    exact_mock = AsyncMock(
+        return_value={
+            "data_gateway_list_national_grid_cases": {
+                **progressive_tool,
+                "inputSchema": exact_schema,
+            }
+        }
+    )
+    access = SimpleNamespace(
+        catalog=catalog,
+        client=SimpleNamespace(
+            cached_exact_contracts=lambda names, cat: {},
+            exact_contracts=exact_mock,
+            call=call_mock,
+        ),
+    )
+
+    page = asyncio.run(
+        case_page(
+            access,
+            {"kind": "branch", "page": 1, "grid": "测试省网", "history_at": "2026-12-20T23:59:00+08:00"},
+        )
+    )
+    exact_mock.assert_awaited_once_with(["data_gateway_list_national_grid_cases"], catalog)
+    call_mock.assert_awaited_once_with(
+        "data_gateway_list_national_grid_cases",
+        {"case_kind": "branch", "page_index": 1, "page_size": 50},
+        catalog,
+    )
+    assert page["server_filtered"] is False
+    assert [row["case_id"] for row in page["cases"]] == [branch_match["case_id"]]
+
+
+def test_duplicate_case_id_before_filter_strict_next_page_and_deep_copy():
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    branch_match = dict(fixture["cases"]["branch"])
+    dup_other_grid = dict(
+        fixture["cases"]["branch"],
+        case_id="7777777777777777777777777777777777777777777777777777777777777777",
+        grid="其他省网",
+    )
+    access_dup = _access_for(
+        "branch",
+        [branch_match, dup_other_grid, dict(dup_other_grid)],
+        schema_props={
+            "case_kind": {"type": "string"},
+            "page_index": {"type": "integer"},
+            "page_size": {"type": "integer"},
+        },
+    )
+    with pytest.raises(GatewayError):
+        asyncio.run(case_page(access_dup, {"kind": "branch", "page": 1, "grid": "测试省网"}))
+
+    with pytest.raises(GatewayError):
+        asyncio.run(
+            case_page(
+                _access_for("branch", [branch_match], next_page=2.0),
+                {"kind": "branch", "page": 1},
+            )
+        )
+
+    source_row = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]["branch"]
+    page = asyncio.run(case_page(_access_for("branch", [source_row]), {"kind": "branch", "page": 1}))
+    projected = page["cases"][0]
+    projected["ends"].append("9999")
+    projected["node_ids"].append("9999")
+    projected["measured"][0][0] = -999.0
+    assert source_row["preview"]["ends"] == ["1001", "1002"]
+    assert source_row["preview"]["node_ids"] == ["2001", "2002"]
+    assert source_row["preview"]["measured"][0][0] == 120.5

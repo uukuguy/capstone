@@ -106,10 +106,10 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
             and all(isinstance(v, list) and len(v) == 4 and all(_number(i) for i in v) for v in values)
         )
         out.update(
-            ends=preview["ends"],
-            node_ids=preview["node_ids"],
+            ends=list(preview["ends"]),
+            node_ids=list(preview["node_ids"]),
             vn_kv=preview["vn_kv"],
-            measured=values,
+            measured=[list(v) for v in values],
         )
     elif kind == "section":
         _require(_positive_int(preview.get("member_count")) and _number(preview.get("reported")))
@@ -146,6 +146,29 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
     return out
 
 
+async def _tool_input_schema_properties(access, name: str, tool: dict, catalog: dict) -> dict:
+    input_schema = tool.get("inputSchema")
+    if input_schema is None:
+        client = getattr(access, "client", None)
+        cached_fn = getattr(client, "cached_exact_contracts", None)
+        if callable(cached_fn):
+            contracts = cached_fn([name], catalog)
+            if isinstance(contracts, dict) and isinstance(contracts.get(name), dict):
+                input_schema = contracts[name].get("inputSchema")
+        if input_schema is None and "progressive" in catalog:
+            exact_fn = getattr(client, "exact_contracts", None)
+            if callable(exact_fn):
+                async with asyncio.timeout(EXCHANGE_SECONDS):
+                    contracts = await exact_fn([name], catalog)
+                if isinstance(contracts, dict) and isinstance(contracts.get(name), dict):
+                    input_schema = contracts[name].get("inputSchema")
+    if isinstance(input_schema, dict):
+        props = input_schema.get("properties")
+        if isinstance(props, dict):
+            return props
+    return {}
+
+
 async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_ENGINES) -> dict:
     _require(isinstance(args, dict))
     allowed_keys = {"kind", "page", "grid", "history_at"}
@@ -160,23 +183,28 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         call_args["history_at"] = _timestamp(args["history_at"])
 
     catalog = access.catalog
-    names = [k for k, v in catalog["tools"].items() if v.get("name") == "list_national_grid_cases"]
+    _require(isinstance(catalog, dict) and isinstance(catalog.get("tools"), dict))
+    names = [k for k, v in catalog["tools"].items() if isinstance(v, dict) and v.get("name") == "list_national_grid_cases"]
     _require(len(names) == 1)
     name = names[0]
     tool = catalog["tools"][name]
-    annotations = tool.get("annotations", {})
+    annotations = tool.get("annotations")
     _require(
-        annotations.get("readOnlyHint") is True
+        isinstance(annotations, dict)
+        and annotations.get("readOnlyHint") is True
         and annotations.get("destructiveHint") is False
         and bool(catalog.get("tool_hashes", {}).get(name))
     )
-    schema_props = (tool.get("inputSchema") or {}).get("properties") or {}
+    schema_props = await _tool_input_schema_properties(access, name, tool, catalog)
     filtered_call = {k: v for k, v in call_args.items() if not schema_props or k in schema_props}
 
     async with asyncio.timeout(EXCHANGE_SECONDS):
         reply = await access.client.call(name, filtered_call, catalog)
-    packet = reply.get("structuredContent") or {}
-    data = packet.get("data") or {}
+    _require(isinstance(reply, dict))
+    packet = reply.get("structuredContent")
+    _require(isinstance(packet, dict))
+    data = packet.get("data")
+    _require(isinstance(data, dict))
     _require(
         not reply.get("isError")
         and packet.get("status") == "ok"
@@ -186,16 +214,15 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         and len(data["cases"]) <= 50
     )
     rows = [project_case(row, args["kind"], admitted_engines=admitted_engines) for row in data["cases"]]
+    _require(len({row["case_id"] for row in rows}) == len(rows))
     if "grid" in call_args and "grid" not in filtered_call:
         rows = [row for row in rows if row["grid"] == call_args["grid"]]
     if "history_at" in call_args and "history_at" not in filtered_call:
         rows = [row for row in rows if row["observation_time"] == call_args["history_at"]]
-    _require(
-        len({row["case_id"] for row in rows}) == len(rows)
-        and data.get("next_page") in (None, args["page"] + 1)
-    )
+    next_page = data.get("next_page")
+    _require(next_page is None or (type(next_page) is int and next_page == args["page"] + 1))
     return {
         "cases": rows,
-        "more": data.get("next_page") is not None,
+        "more": next_page is not None,
         "server_filtered": set(filtered_call) == set(call_args),
     }
