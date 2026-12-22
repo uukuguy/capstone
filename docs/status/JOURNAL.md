@@ -3054,3 +3054,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 18:12 [c29c0417e] Require the visible App revision to match the deployed commit before accepting the release.
 - 2026-12-22 18:29 [5bad6ae04] Verify the displayed Git commit on both development lanes to reject inconsistent or unverified versions.
 - 2026-12-22 19:15 [d488d9021] Bring verified admin task visits back to dev. Stable retained its existing runtime and other deployments.
+- 2026-12-22 19:19 [806be2e63] Align deployed navigation and execution with dev while retaining personal workspace access controls.
+- 2026-12-22 19:24 [3b8e82d98] Run the development PR diff on Linux to remove routine macOS queues and dependency installs.

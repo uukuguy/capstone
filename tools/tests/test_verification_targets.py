@@ -176,7 +176,7 @@ def test_verify_workflow_installs_pinned_uv_and_declares_release_matrix() -> Non
     assert 'python-version: "3.12"' in workflow
     assert 'matrix.python' not in workflow
     policy = json.loads((ROOT / "configs/development/issue-automation.json").read_text())
-    expected_jobs = ("verify (macos-latest)",)
+    expected_jobs = ("verify (ubuntu-latest)",)
     defaults = json.loads(subprocess.check_output([
         "python3", "-c", "import json; from tools.issue_automation.policy import Policy; print(json.dumps(Policy().required_ci))",
     ], cwd=ROOT, text=True))
@@ -195,15 +195,20 @@ def test_verify_workflow_installs_pinned_uv_and_declares_release_matrix() -> Non
     assert 'run: make check-pr' in workflow
     assert 'run: make check-release build-capstone-app' in workflow
     assert 'branches: [dev, main]' in workflow
+    dev, scoped = workflow.split("  scoped_verify:\n", 1)
+    assert "github.base_ref == 'dev'" in dev and "runs-on: ubuntu-latest" in dev
+    assert "git diff --check HEAD^1 HEAD" in dev and "--check-docs" in dev
+    assert "macos-latest" not in dev and "make " not in dev
+    assert "github.event_name == 'workflow_dispatch' || github.base_ref == 'main'" in scoped
     assert "github.event_name == 'workflow_dispatch' && inputs.release" in workflow
 
 
 @pytest.mark.parametrize("event,base,ref,release,expected", [
-    ("pull_request", "dev", "51/merge", False, ["macos-latest"]),
+    ("pull_request", "dev", "51/merge", False, ["ubuntu-latest"]),
     ("pull_request", "main", "51/merge", False, ["ubuntu-latest", "macos-latest"]),
-    ("push", "", "dev", False, ["macos-latest"]),
+    ("push", "", "dev", False, ["ubuntu-latest"]),
     ("push", "", "main", False, ["ubuntu-latest", "macos-latest"]),
-    ("workflow_dispatch", "", "dev", False, ["macos-latest"]),
+    ("workflow_dispatch", "", "dev", False, ["ubuntu-latest"]),
     ("workflow_dispatch", "", "feature/example", True, ["ubuntu-latest", "macos-latest"]),
     ("workflow_dispatch", "", "main", False, ["ubuntu-latest", "macos-latest"]),
 ])
