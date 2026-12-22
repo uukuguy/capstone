@@ -425,7 +425,7 @@ class GatewayConnectionRegistry:
             if isinstance(server_info, dict) else {}
         )
         cached_server = cached_catalog.get('server_info') or {}
-        if live_server and live_server != cached_server:
+        if cached_server and live_server and live_server != cached_server:
             return True
         if 'progressive' in cached_catalog:
             if progressive != cached_catalog['progressive']:
@@ -515,7 +515,7 @@ class GatewayConnectionRegistry:
             elif can_align:
                 try:
                     asyncio.run(asyncio.wait_for(existing_access.reload_contract(), ADMISSION_TIMEOUT_SECONDS))
-                    state = self._connected(existing_access.publication()['identity'])
+                    state = self._connected({**identity, **existing_access.publication()['identity']})
                 except Exception:
                     # Retain the live health status and recorded contract_error;
                     # the next periodic check retries alignment automatically.
