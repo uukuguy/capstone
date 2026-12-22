@@ -201,7 +201,8 @@ def _verify_observation(before, patch, details):
                     and row["fingerprint"] == settled[request], "Unowned child receipt")
         else:
             require(owner in owed and owner not in received and all(old.get(field) == row.get(field) for field in (
-                "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection")),
+                "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection",
+                "report")),
                 "Changed action on settlement")
             if old["status"] == "unknown":
                 require(not before["claim"] and row["status"] != "unknown", "Invalid reconciliation")
@@ -263,6 +264,27 @@ def _verify_basis(before, kind, patch):
 
 
 def _verify_actions(before, kind, patch, details):
+    # The reporting choice belongs to dispatch. A result, a later model
+    # turn or a restarted executor cannot retroactively add that choice.
+    for key, row in patch.get("nodes", {}).items():
+        old = before.get("nodes", {}).get(key, {})
+        if "report" in row or "report" in old:
+            require((old and row.get("report") is old.get("report") is True)
+                    or (not old and kind == "decision" and row.get("report") is True
+                        and row["status"] == "running" and row["kind"] == "external"
+                        and row.get("tool") in before["binding"].get("reports", ())
+                        and before["scope"].get("acceptance_policy") == work_acceptance.POLICY),
+                    "Invalid result selection")
+    target = work_acceptance.report_target(before)
+    result = patch.get("result") or {}
+    if target is not None:
+        require(kind not in {"model_claim", "dispatch"}, "Selected result awaits delivery")
+    if ("reported_from" in result or details.get("reason") == "selected_report"
+            or target is not None and kind == "delivery"):
+        require(kind == "delivery" and details.get("reason") == "selected_report" and details.get("author") == "host"
+                and set(patch) == {"status", "result"} and patch["status"] == "done",
+                "Unexpected selected report")
+        work_acceptance.verify_report(before, result)
     planned, progress = plan_transition(before, kind, patch, details)
     require(patch.get("planned", before.get("planned")) is planned, "Unverified plan allowance")
     _verify_recovery(before, kind, patch, details, progress)

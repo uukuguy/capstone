@@ -42,6 +42,27 @@ theorem noImplicitChoice (p c s e : Bool) :
 def direct (closed : Bool) (v : Verdict) : Bool :=
   closed && decide (v = .complete)
 
+-- An application may publish an explicitly selected result without
+-- inferring that a natural-language instruction was fully covered.
+def canReport (requested authorized isolated current verified : Bool) : Bool :=
+  requested && authorized && isolated && current && verified
+
+theorem reportIff (r a i c v : Bool) :
+    canReport r a i c v = true ↔
+      r = true ∧ a = true ∧ i = true ∧ c = true ∧ v = true := by
+  simp [canReport, and_assoc]
+
+theorem noImplicitReport (a i c v : Bool) :
+    canReport false a i c v = false := by rfl
+
+theorem noUnverifiedReport (r a i c : Bool) :
+    canReport r a i c false = false := by simp [canReport]
+
+theorem reportedOnly (c s b : Bool) :
+    decideScope .complete false c s b = .reported ∧
+    direct true (decideScope .complete false c s b) = false := by
+  constructor <;> rfl
+
 theorem completeIff (p : Execution) (r c s b : Bool) :
     decideScope p r c s b = .complete ↔
       p = .complete ∧ r = true ∧ c = true ∧ s = true ∧ b = true := by
@@ -109,6 +130,10 @@ end Acceptance
 #print axioms Acceptance.preservePlan
 #print axioms Acceptance.noImplicitChoice
 #print axioms Acceptance.directIff
+#print axioms Acceptance.reportIff
+#print axioms Acceptance.noImplicitReport
+#print axioms Acceptance.noUnverifiedReport
+#print axioms Acceptance.reportedOnly
 #print axioms Acceptance.noVacuousSuccess
 #print axioms Acceptance.incompleteCoverage
 #print axioms Acceptance.unresolvedRequirement
@@ -136,6 +161,12 @@ def main : IO Unit := do
   for closed in [false, true] do
     for v in [Verdict.complete, .reported, .limited, .needs_input] do
       IO.println s!"{closed} {repr v} {direct closed v}"
+  for r in [false, true] do
+    for a in [false, true] do
+      for i in [false, true] do
+        for c in [false, true] do
+          for v in [false, true] do
+            IO.println s!"{r} {a} {i} {c} {v} {canReport r a i c v}"
   for a in [:5] do
     for b in [:5] do
       for c in [:5] do

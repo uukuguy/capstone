@@ -141,3 +141,74 @@ def test_direct_reply_requires_a_nonempty_contract_covering_the_entire_request(t
     with pytest.raises(InvalidPlan):
         work.deliver(dict(text="Unchecked", refs=["source"] if spans else []), expected=work.snapshot()["seq"])
     assert work.snapshot()["status"] == "active"
+
+
+def test_selected_report_policy_checks_all_conditions():
+    from capability_agent.runtime.work_acceptance import can_report
+
+    for inputs in product((False, True), repeat=5):
+        requested, authorized, isolated, current, verified = inputs
+        assert can_report(requested=requested, authorized=authorized, isolated=isolated,
+                          current=current, verified=verified) is all(inputs)
+    assert not can_report(requested=1, authorized=True, isolated=True, current=True, verified=True)
+
+
+def reporting_work(root, *, allowed=True, requested=True, status="ok", another=False, budget=2):
+    from dataclasses import replace
+    access = replace(ACCESS, direct=frozenset({"measure"}), reports=frozenset({"measure"}) if allowed else frozenset())
+    work = Work(WorkJournal(root / "report.sqlite3", "workspace", "work", checkpoint_every=2),
+                lambda: access, max_models=budget)
+    work.instruct("initial", TEXT, scope=SCOPE, expected=0)
+    actions = [dict(id="signal", tool="measure", request="a", fingerprint="input")]
+    if requested:
+        actions[0]["report"] = True
+    if another:
+        actions.append(dict(id="other", tool="measure", request="b", fingerprint="other"))
+    work.decide(work.claim()["request"], {}, external=actions)
+    assert work.next()["action"] == "wait"
+    work.observe("a", status=status, ref="evidence", summary="Checked.")
+    if another:
+        work.observe("b", status="ok", ref="different", summary="Other.")
+    return work
+
+
+def test_selected_report_does_not_consume_a_second_permit_or_assert_unregistered_success(tmp_path):
+    work = reporting_work(tmp_path, budget=1)
+    before = work.journal.load(replay=True)
+    seq = before["seq"]
+    assert work.next() == dict(action="report", target="signal", through=seq)
+    answer = dict(text="Checked.", refs=["signal"])
+    with pytest.raises(InvalidPlan):
+        work.claim()
+    with pytest.raises(InvalidPlan):
+        work.deliver(answer)
+    for payload, target, pos in [(answer, "other", seq), (answer, "signal", seq - 1),
+                                 (dict(answer, refs=[]), "signal", seq),
+                                 (dict(answer, outcome="limited"), "signal", seq)]:
+        with pytest.raises(InvalidPlan):
+            work.report(payload, target=target, expected=pos)
+        assert work.journal.load() == before
+    work.report(answer, target="signal", expected=seq)
+    final = work.journal.load(replay=True)
+    assert final["model_count"] == 1 and final["result"]["reported_from"] == "signal"
+    assert final["result"]["references"] == {"signal": "evidence"}
+    assert final["result"]["acceptance"]["verdict"] == "reported"
+    with pytest.raises(InvalidPlan):
+        work.report(answer, target="signal", expected=seq)
+
+
+@pytest.mark.parametrize("case", ["declined", "missing", "error", "multiple", "correction", "cancelled"])
+def test_report_is_not_a_fallback_for_other_work(tmp_path, case):
+    if case == "declined":
+        with pytest.raises(InvalidPlan, match="not granted"):
+            reporting_work(tmp_path, allowed=False)
+        return
+    work = reporting_work(tmp_path, requested=case != "missing", status="error" if case == "error" else "ok",
+                          another=case == "multiple")
+    if case == "correction":
+        work.instruct("update", "Explain this.", scope=SCOPE, expected=1)
+    if case == "cancelled":
+        work.cancel()
+    assert work.next()["action"] != "report"
+    with pytest.raises(InvalidPlan):
+        work.report(dict(text="Unchecked", refs=["signal"]), target="signal", expected=work.snapshot()["seq"])

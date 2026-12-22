@@ -37,8 +37,12 @@ class Access:
     direct: frozenset[str] | None = None
     # These observations may guide a choice but cannot substantiate a finding.
     guidance: frozenset[str] = frozenset()
+    # These direct operations have an application-owned result renderer.
+    reports: frozenset[str] = frozenset()
 
     def binding(self):
+        require(not self.reports or (self.direct is not None and self.reports <= self.direct
+                and self.reports.isdisjoint(self.guidance)), "Invalid report grant")
         for rule in (self.selections or {}).values():
             require(isinstance(rule, dict) and not rule.keys() - {"until", "max_retries"}
                     and type(rule.get("max_retries", 0)) is int and rule.get("max_retries", 0) in (0, 1)
@@ -54,6 +58,7 @@ class Access:
                     authorization=text(self.authorization), source=text(self.source),
                     contracts=digest(contracts),
                     **({"guidance": sorted(self.guidance)} if self.guidance else {}),
+                    **({"reports": sorted(self.reports)} if self.reports else {}),
                     **({"selections": deepcopy(dict(self.selections))} if self.selections is not None else {}),
                     **({"direct": sorted(self.direct)} if self.direct is not None else {}))
 
@@ -647,6 +652,8 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "new"}
     if state["status"] != "active":
         return {"action": state["status"], "result": state.get("result")}
+    if (target := work_acceptance.report_target(state)) is not None:
+        return {"action": "report", "target": target, "through": state["seq"]}
     mode = "parallel" if during is not None else "occupied" if state["claim"] else "ordinary"
     # An occupied slot is independent of every graph and budget input.
     pending = [] if mode == "occupied" else _waiting(state)
@@ -1355,6 +1362,10 @@ class Work:
         for call in external:
             key = identifier(call["id"])
             require(access.direct is None or call["tool"] in access.direct, "Direct action not granted")
+            if "report" in call:
+                require(call["report"] is True and call["tool"] in access.reports
+                        and state["scope"].get("acceptance_policy") == work_acceptance.POLICY,
+                        "Result reporting not granted")
             require(key not in nodes and call["request"] not in state.get("retired_direct", {})
                     and call["request"] not in state["settled"]
                     and not any(row.get("request") == call["request"] for row in nodes.values()),
@@ -1374,6 +1385,7 @@ class Work:
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
                               **({"frozen_selection": True} if frozen else {}),
+                              **({"report": True} if call.get("report") else {}),
                               author="host", text=call["tool"], targets=targets, recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
@@ -1439,6 +1451,17 @@ class Work:
         result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits, refs=list(references)))
         self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
+
+    def report(self, answer, *, target, expected):
+        """Publish one selected result. It cannot close an unregistered instruction."""
+        state, _ = self._prepare()
+        require(type(expected) is int and expected == state.get("seq") and target is not None
+                and work_acceptance.report_target(state) == target, "Selected result changed")
+        result = _answer(state["nodes"], answer)
+        require(result["outcome"] == "complete" and not result["limits"]
+                and set(result["references"]) == {target}, "Missing selected result")
+        self._commit(state, dict(result=dict(result, reported_from=target)), "delivery", author="host",
+                     reason="selected_report")
 
     def deliver(self, answer, *, expected=None):
         """Only for an application-owned, explicitly satisfied delivery contract."""

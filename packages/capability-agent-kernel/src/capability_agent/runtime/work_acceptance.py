@@ -1,5 +1,5 @@
 """A host-selected scope can be checked. An unscoped answer is only reported."""
-from .acceptance_policy import AMEND, DIRECT, VERDICTS
+from .acceptance_policy import AMEND, DIRECT, REPORT, VERDICTS
 from .work_graph import MAX_NODES, digest, require
 
 POLICY = "work-acceptance/1"
@@ -14,6 +14,42 @@ def can_amend(*, planned, current, settled, unique, edit):
 def direct_reply(*, closed, verdict):
     """A qualified host response can settle a closed contract without a model call."""
     return type(closed) is bool and DIRECT.get((closed, verdict), False)
+
+
+def can_report(*, requested, authorized, isolated, current, verified):
+    facts = requested, authorized, isolated, current, verified
+    return all(type(fact) is bool for fact in facts) and REPORT[facts]
+
+
+def report_target(state):
+    """A selected report can consume only its own immediately settled receipt."""
+    nodes = state.get("nodes", {})
+    if len(nodes) != 1 or not state.get("binding", {}).get("reports"):
+        return None
+    key, row = next(iter(nodes.items()))
+    if can_report(
+        requested=row.get("report") is True and row.get("kind") == "external" and row.get("author") == "host",
+        authorized=(row.get("tool") in state["binding"]["reports"]
+                    and row.get("tool") not in state["binding"].get("guidance", ())
+                    and state["scope"].get("acceptance_policy") == POLICY),
+        isolated=(len(state["instructions"]) == 1 and not state.get("claim") and not state.get("prior_direct")
+                  and not state.get("retired_direct") and not state.get("unresolved") and not row.get("member_of")
+                  and not row.get("targets") and not row.get("depends")),
+        current=(state["status"] == "active" and row.get("scope") == state["scope"]
+                 and row.get("revision") == state["revision"] and row.get("observed_at") == state["seq"]),
+        verified=(row.get("status") == "ok" and bool(row.get("receipt", {}).get("ref"))
+                  and row.get("request") in state["settled"]),
+    ):
+        return key
+    return None
+
+
+def verify_report(state, result):
+    key = report_target(state)
+    require(key is not None and result.get("reported_from") == key and not result["limits"]
+            and result["outcome"] == "complete" and result["acceptance"]["verdict"] == "reported"
+            and result["references"] == {key: state["nodes"][key]["receipt"]["ref"]},
+            "Unbound selected report")
 
 
 def reach(spans):
