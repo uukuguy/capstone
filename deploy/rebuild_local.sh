@@ -218,6 +218,10 @@ if build.get("environment") != sys.argv[1]:
 ' "$app_environment"; then
     fail "App environment differs from the selected local environment; restart its Vite process"
   fi
+  if [ "$app_environment" = local-dev ] && [ "$CAPSTONE_SOURCE_REVISION" != development ]; then
+    node "$repo_root/deploy/verify_app_version.cjs" "$app_environment" "$app_probe_origin/" "$CAPSTONE_SOURCE_REVISION" \
+      || fail "The App does not show the verified source revision"
+  fi
 fi
 
 printf '%s\n' "==> Local deployment is ready"

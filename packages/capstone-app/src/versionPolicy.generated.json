@@ -1,0 +1,18 @@
+{
+  "false|false|false|false": "pending",
+  "false|false|false|true": "pending",
+  "false|false|true|false": "pending",
+  "false|false|true|true": "pending",
+  "false|true|false|false": "mixed",
+  "false|true|false|true": "mixed",
+  "false|true|true|false": "mixed",
+  "false|true|true|true": "verified",
+  "true|false|false|false": "changed",
+  "true|false|false|true": "changed",
+  "true|false|true|false": "changed",
+  "true|false|true|true": "changed",
+  "true|true|false|false": "changed",
+  "true|true|false|true": "changed",
+  "true|true|true|false": "changed",
+  "true|true|true|true": "changed"
+}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { LogIn, ShieldCheck } from 'lucide-react'
-import { KeystoneMark } from './AppHeader'
+import { KeystoneMark, WorkspaceBuildStatus } from './AppHeader'
 import { AuthApiError, authBootstrap, authLogin } from './authClient'
 import type { AuthUser } from './threadAccess'
 import { rotateStorageNamespace } from './threadSessionState'
@@ -189,6 +189,7 @@ export default function AuthGate({
             <span>已启用内网统一认证代理适配；直接经内网 SSO 网关访问时将自动登录。</span>
           </p>
         )}
+        <WorkspaceBuildStatus />
       </section>
     </main>
   )

@@ -1289,7 +1289,26 @@ INTRANET_DEPLOY_FILES = {
 }
 
 
+VERSION_CHECKS = frozenset({
+    'packages/capstone-app/src/AppHeader.tsx', 'packages/capstone-app/src/AppHeader.test.tsx',
+    'packages/capstone-app/src/versionPolicy.generated.json', 'deploy/verify_app_version.cjs',
+    'tools/harness_verification/Version.lean', 'tools/harness_verification/version_check.py',
+})
+VERSION_FILES = VERSION_CHECKS | {
+    'packages/capstone-app/src/AuthGate.tsx', 'packages/capstone-app/src/AuthGate.test.tsx',
+    'deploy/rebuild_local.sh', 'tools/test_local_rebuild.sh',
+    'deploy/intranet/release.py', 'tools/tests/test_intranet_release.py',
+    'tools/harness_verification/README.md', 'Makefile', 'deploy/intranet/README.md',
+    'tools/ci_scope.py', 'tools/tests/test_ci_scope.py', '.github/workflows/verify.yml',
+}
+
+
 def intranet_deploy_paths(paths: list[str]) -> bool:
+    if (VERSION_CHECKS.issubset(paths)
+            and all(path in VERSION_FILES or path.startswith('docs/') for path in paths)
+            and ('deploy/rebuild_local.sh' not in paths or 'tools/test_local_rebuild.sh' in paths)
+            and ('deploy/intranet/release.py' not in paths or 'tools/tests/test_intranet_release.py' in paths)):
+        return True
     # An archived App and Vite must derive the same source identity.
     badge = {f'packages/capstone-app/{name}' for name in (
         'vite.config.ts', 'src/appBuild.ts', 'src/AppHeader.tsx', 'src/AppHeader.test.tsx',

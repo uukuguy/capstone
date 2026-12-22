@@ -284,6 +284,11 @@ done""", timeout=520)
                 assert_same(self.live, self.reference)
             require(self.live['common'][1:] == self.previous['common'][1:], 'Model or gateway drift')
         elif action == 'probe':
+            subprocess.run(
+                ['node', str(ROOT / 'deploy/verify_app_version.cjs'), lane,
+                 f'http://{HOST.split("@")[-1]}:{PORTS[lane]}/', self.target],
+                cwd=ROOT, check=True, timeout=75,
+            )
             submit(lane, self.live['identity'])
         else:
             raise ValueError(action)

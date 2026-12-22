@@ -1022,6 +1022,18 @@ def test_failure_delivery_gate_routes_cleanly_and_fails_closed():
     assert 'make install-pi' not in failure_section
 
 
+def test_visible_version_gate_requires_the_app_policy_and_deployment_tests():
+    from tools.ci_scope import VERSION_CHECKS, VERSION_FILES, classify as gate
+
+    paths = [*VERSION_FILES, 'docs/status/VERSION-CONTROL.md']
+    assert gate(paths) == 'intranet-deploy'
+    for required in VERSION_CHECKS | {'tools/test_local_rebuild.sh', 'tools/tests/test_intranet_release.py'}:
+        assert gate([path for path in paths if path != required]) != 'intranet-deploy'
+    for other in ('packages/capstone-app/src/App.tsx', 'compose.yaml', 'docs/../Dockerfile'):
+        assert gate([*paths, other]) != 'intranet-deploy'
+    assert gate(paths, target='main') == gate(paths, release=True) == 'release'
+
+
 def test_intranet_deploy_gate_routes_cleanly_and_fails_closed():
     from tools.ci_scope import INTRANET_DEPLOY_FILES, classify as classify_changes
 

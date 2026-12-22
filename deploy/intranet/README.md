@@ -37,9 +37,19 @@ Record the full Git commit selected for the complete lane deployment in
 `CAPSTONE_DEPLOYMENT_REVISION`. Set `CAPSTONE_EXECUTOR_REVISION` from the
 source receipt of the selected General Pi image. Set these values again when
 promoting or rolling back a component. The App reads the deployment commit
-from `/api/v1/deployment-version`. Its version details show the App build,
-backend image source, and registered executor source. Missing commits appear
-as unknown.
+from `/api/v1/deployment-version`. The login form and workspace display the
+lane and first nine Git characters only when the complete App, deployment,
+backend and executor commits agree and the tree is clean. Build fingerprints
+stay in the bundle receipt. Unverified and mixed sources show a status.
+
+For the browser check, use the repository's Playwright dependency
+(`npm ci --prefix packages/trajectory-workbench`) and Chrome or Playwright
+Chromium on the release host. After restart, the rollout checks the visible
+version against the target commit before submitting its task. A failure enters
+the existing rollback sequence. The clean local-dev rebuild checks the same
+component. To repeat the check independently, run
+`node deploy/verify_app_version.cjs dky3-dev http://192.168.72.66:5176/ "$REV"`
+with the full target commit.
 
 Keep the deployment receipt's host/stage separate from the App's development-lane
 label. Verify image identities, readiness, the default model and gateway, one real
