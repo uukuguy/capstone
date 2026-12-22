@@ -174,11 +174,23 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   // The loader only has a role after publication of inactive contracts.
   // Published catalog searches retain the external loader and its exact schema.
   const localLoader=state?.compact&&Array.isArray(state.loadable)&&!active.some(t=>t.name==='agent_tool_search');
-  if(localLoader&&!state.loadable.length)active=active.filter(t=>t.name!=='agent_tool_load');
+  const closed=new Set([...(state?.closedOpens??[]),...(state?.compact?state.opened??[]:[])]);
+  const hidden=new Set();
+  if(state?.materialCount&&closed.size===state.materialCount||state?.referenced===1&&state.materialCount===1)
+    hidden.add('agent_resource_open');
   if(state?.compact&&state.materialCount>0&&state.opened?.size===state.materialCount)
-    active=active.filter(t=>!['agent_resource_open','agent_resource_read'].includes(t.name));
-  if(state?.referenced===1&&state.materialCount===1)
-    active=active.filter(t=>t.name!=='agent_resource_open');
+    hidden.add('agent_resource_read');
+  const loadable=localLoader?state.loadable.filter(name=>!hidden.has(name)):[];
+  if(localLoader&&!loadable.length)hidden.add('agent_tool_load');
+  active=active.filter(t=>!hidden.has(t.name));
+  if(closed.size)active=active.flatMap(tool=>{
+    if(tool.name!=='agent_resource_open')return [tool];
+    const props=tool.parameters?.properties,resource=props?.resource_id;
+    if(!Array.isArray(resource?.enum))return [];
+    const remaining=resource.enum.filter(id=>!closed.has(id));
+    return remaining.length?[{...tool,parameters:{...tool.parameters,
+      properties:{...props,resource_id:{...resource,enum:remaining}}}}]:[];
+  });
   if(state?.compact&&state.draft==='advance'&&!state.published&&!state.pending&&!state.recheck&&
       !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length)
     active=active.filter(t=>t.name!==workToolName);
@@ -197,11 +209,12 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       const show=delivery&&!state?.indexed&&!state?.pending&&!state?.recheck;
       if(state?.previousScope){
         const opened=Boolean(state.opened?.size);
+        const knownClock=state.timestamped&&state.opened?.size===1&&state.opened.has(state.previousScope.resource_id);
         const scope_ref={type:'string',enum:[state.previousScope.scope_ref,...(opened?['current']:[])],
           ...(opened?{description:'Use the issued reference to keep the earlier bounds on the new file, or current to use only this request on an opened file.'}:{})};
         return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
-          parameters:{...tool.parameters,properties:{scope_ref,...(opened?{input:base.input}:{}),
-            time_column:base.time_column,...(show?{delivery}:{})},
+          parameters:{...tool.parameters,properties:{scope_ref,...(state.opened?.size>1?{input:base.input}:{}),
+            ...(!knownClock?{time_column:base.time_column}:{}),...(show?{delivery}:{})},
             required:show?['scope_ref','delivery']:['scope_ref']}};
       }
       delete base.scope_ref;
@@ -241,7 +254,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       const {names,...properties}=tool.parameters.properties;
       return {...tool,description:'Activate one or more of the named tools.',
         parameters:{...tool.parameters,properties:{...properties,
-          names:{...names,minItems:1,items:{...names.items,enum:state.loadable}}}}};
+          names:{...names,minItems:1,items:{...names.items,enum:loadable}}}}};
     }
     if(state?.catalogFailure&&tool.name==='agent_tool_search'){
       const {exact_contract,contract_pointers,...properties}=tool.parameters.properties;
@@ -706,6 +719,17 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
       &&Object.values(packet.observations).some(o=>o.ref===m.toolCallId))
       .flatMap(m=>m.content.filter(p=>p.type==='image'));
     const materials=packet.eligible_refs.map(key=>packet.index[key]?.outline?.material).filter(item=>item?.variable);
+    // Display a variable only for an eligible receipt. A refusal or an
+    // exhausted retry can close the choice without producing any file.
+    if(packet.inputs?.closed_opens){
+      if(packet.inputs.closed_opens.length===packet.inputs.total)
+        packet.inputs.methods=packet.inputs.methods.filter(name=>name!=='agent_resource_open');
+      delete packet.inputs.closed_opens;
+    }
+    for(const entry of packet.inputs?.available??[]){
+      const staged=materials.find(m=>m.id===entry.resource_id&&m.version===entry.version);
+      if(staged)entry.opened_as=staged.variable;
+    }
     const referenced=(packet.inputs?.referenced??[]).filter(r=>!materials.some(m=>m.id===r.id));
     if(packet.inputs?.referenced)delete packet.inputs.referenced;
     bindInputs?.([...materials,...referenced.map(item=>({...item,deferred:true}))]);

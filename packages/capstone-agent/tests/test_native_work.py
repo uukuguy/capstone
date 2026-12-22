@@ -4176,10 +4176,18 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         def choose_after_open():
             offer = work_view(sent[0])["inputs"]["previous_scope"]
             assert all(work_view(r)["inputs"]["previous_scope"] == offer for r in sent)
+            for step in sent[2:]:
+                options = {t["function"]["name"]: t["function"]["parameters"] for t in step["tools"]}
+                assert options["agent_resource_open"]["properties"]["resource_id"]["enum"] == ["A"]
+                entries = {item["resource_id"]: item for item in work_view(step)["inputs"]["available"]}
+                assert entries["B"]["opened_as"] == "CAPSTONE_INPUT_2" and "opened_as" not in entries["A"]
+                assert "closed_opens" not in work_view(step)["inputs"]
             assert work_view(sent[-1])["decision_need"]["recovery"]["stage"] == "correct"
             schema = next(t["function"]["parameters"] for t in sent[-1]["tools"]
                           if t["function"]["name"] == "agent_series_analyze")
             assert schema["properties"]["scope_ref"]["enum"] == [offer["scope_ref"], "current"]
+            assert ("time_column" in schema["properties"]) is not timestamped
+            assert "input" not in schema["properties"]
             assert schema["required"] == ["scope_ref"]
             params = dict(axis, scope_ref=offer["scope_ref"] if carry else "current", input="CAPSTONE_INPUT_2")
             return select("agent_series_analyze", params, "on-opened-input")

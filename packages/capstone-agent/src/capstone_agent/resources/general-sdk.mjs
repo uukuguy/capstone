@@ -2299,6 +2299,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           planned:packet.decision_need.planned===true,
           draft:packet.inputs?.draft,
           materialCount:config.resourceReferences?.length??0,
+          closedOpens:packet.inputs?.closed_opens,
           results:packet.inputs?.results,
           previousScope:packet.inputs?.previous_scope,
           referenced:packet.inputs?.referenced?.length??0,

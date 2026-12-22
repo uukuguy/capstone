@@ -444,3 +444,27 @@ test('saved display accepts exactly the current issued result without a file or 
   assert.deepEqual(details.effects,['lookup']);
   await assert.rejects(tool.execute('one',{result_ref}));
 });
+
+test('closed opens disappear from both the active and deferred choices without mutating grants',async()=>{
+  const {projectWorkTools,workToolName}=await import('../src/capstone_agent/resources/native-work.mjs');
+  const opener='agent_resource_open',reader='agent_resource_read',loader='agent_tool_load';
+  const field={type:'string',enum:['A','B']};
+  const tools=[{name:workToolName},{name:opener,parameters:{properties:{resource_id:field}}},
+    {name:reader,parameters:{properties:{resource_id:field}}},
+    {name:loader,parameters:{properties:{names:{type:'array',items:{type:'string'}}}}}];
+  const menu=(closedOpens,opened=[],loadable=[opener,reader])=>Object.fromEntries(
+    projectWorkTools({tools},()=>false,{},false,null,{},
+      {compact:true,materialCount:2,closedOpens,opened:new Set(opened),loadable})
+      .tools.map(t=>[t.name,t.parameters?.properties]));
+  // A closed action may be an unresolved request. Do not invent a binding.
+  assert.deepEqual(menu(['B'])[opener].resource_id.enum,['A']);
+  assert.deepEqual(menu(['A'])[opener].resource_id.enum,['B']);
+  const both=menu(['A','B']);
+  assert.equal(both[opener],undefined);
+  assert.deepEqual(both[loader].names.items.enum,[reader]);
+  assert.deepEqual(both[reader].resource_id.enum,['A','B']);
+  assert.equal(menu(['A','B'],[],[opener])[loader],undefined);
+  const staged=menu([],['A','B']);
+  for(const name of [opener,reader,loader])assert.equal(staged[name],undefined);
+  assert.deepEqual(menu([])[opener].resource_id.enum,['A','B']);
+});

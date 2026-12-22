@@ -15,7 +15,9 @@ from typing import Any, NamedTuple
 from capability_agent.runtime import work_acceptance, work_reference
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
 from capability_agent.runtime.work_journal import PLANNING, WorkJournal
-from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
+from capability_agent.runtime.work_runtime import (
+    Access, Work, blocked_selections, delivery_limits, direct_guards, handoff_view, recovery_view,
+)
 
 from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
@@ -957,6 +959,13 @@ class NativeWork:
             state = self.work.journal.load()
             observations = state["nodes"]
             inputs: dict[str, Any] | None = self.materials.available(products, observations)
+            if inputs and "agent_resource_open" in self.resources:
+                # The host projects the same repeat rule it will check at
+                # dispatch. A closed selection is not necessarily a success.
+                keys = {digest({"resource_id": key}): key for key in self.materials.records}
+                blocked = blocked_selections(state, "agent_resource_open", keys)
+                if blocked:
+                    inputs["closed_opens"] = sorted(keys[k] for k in blocked)
             self.showable = ()
             if inputs and not observations and SHOW in self.allowed and not self.supplements:
                 bounds = json.loads(state["scope"]["series_reference"])
