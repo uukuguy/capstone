@@ -1,15 +1,62 @@
-# Live Session Checkpoint
+# Next-Session Handoff
 
-> 2026-12-22 · dev 主线收口
+> Updated: 2026-12-22 19:41 CST
 
-## 当前任务
+## 一、当前状态
 
-主工作区已切回 dev。#816 合入开发环境源码，功能基准为 `332b52559`。管理员访问已单独部署到稳定版并经 #814 回流。见[分支与环境记录](../reviews/2026-12-22-dev-alignment.md)。暂停场站离线验收与制品设计，恢复时先统一逐轮主表、辅助文件和会话版本的关系。
+- 分支清理完成，本地仅保留 `dev`、`main`。
+- `dev` 与 `origin/dev` 已同步至 `f3cddd2ac`。
+- local-dev 已更新并验证，等待用户实际测试。
+- 当前工作包为 `shared-agent`，继续围绕新版推理执行链开展研发。
 
-## 新版推理执行链
+## 二、部署基准
 
-[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)按 #811 集成。#812 修正测试类型。详见[验证与部署记录](../reviews/2026-12-22-harness-verification.md)。
+| 环境 | 源码版本 | 状态 |
+|---|---|---|
+| local-dev | `f3cddd2ac` | 已更新验证 |
+| dky3-dev | `c29c0417e` | 未更新 |
+| dky3-canary | `8553dee82` | 保持原状 |
+| dky3-stable | `5ec09ed5a` | 仅增加管理员跨空间访问 |
 
-- local-dev 和 dky3-dev 使用 `c29c0417e`。浏览器与三项版本回执一致。前一版 `7003682a6` 已替换。两轮 WAMS 任务、读取与发布回放、内网重启及实际任务通过。
-- 运行目录 `.worktrees/harness-dev-1222` 依赖 `.worktrees/delivery-1221` 的本机运行资源。保留两个检出和数据。独立验证 Compose 项目 `capstone-reasoning-1222` 和测试中继已停。原工作区 `.observations/`、未提交文件和 stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3` 保留。
-- [原始对照](../reviews/2026-12-21-reasoning-chain.md)的先前追问超时由新链两轮回放覆盖。安徽对照与制品类型诊断保持独立，未随开发版变更试用环境。
+local-dev 前端、API、执行器版本一致。控制图尚需补记本次本地部署。
+
+## 三、本次完成
+
+- 新版推理执行链及开发环境已有功能回流 dev。
+- 管理员跨个人空间访问功能合入 dev，独立增量部署至 stable。
+- 开发 PR 精简为 Linux 轻量检查，取消常规 macOS CI。
+- 回流候选通过 544 项定向测试及前端构建。
+- 完成临时分支收口，保留八个恢复标签。
+- 历史算例工作台、多轮复核候选独立归档。早期精简上下文核心机制已经进入主线。
+
+## 四、下一阶段
+
+**先接收 local-dev 实测反馈，再恢复场站排序验收和制品管理设计。**
+
+1. 将真实的场站设备功率峰谷值提取与排名任务作为新版推理执行链的离线验收案例。
+2. 统一设计每轮指令的主要制品、辅助制品、历史版本及会话级制品。
+3. 用户明确要求数据表格时，每轮有效修正均应交付对应 CSV/XLSX，答案与制品保持一致。
+4. 继续验证多轮任务理解、证据引用、执行纠偏及确定性交付。
+
+离线材料已保存在 `.grid-agent/acceptance/station-ranking-v1/`，包含已校验的 16 个输入文件、六轮历史记录及参考计算。尚未完成新版执行链真实验收。
+
+## 五、必须延续的架构原则
+
+- 状态机负责执行主线，按需唤醒模型。
+- 形式化验证负责可判定行为的确定性保证。
+- 模型负责业务理解、分析和判断，避免依赖提示词堆叠。
+- 优先复用已有资源引用。
+- 保留已完成成果、可追溯证据及明确的后续行动，通过多轮交互达成用户目标。
+- 先交付可测试环境，再完成控制图与文档收尾。
+- 前端版本号直接表达源码提交，确保用户可以判断环境是否同版。
+
+## 六、恢复入口
+
+```bash
+git status -sb
+git log -5 --oneline
+git tag -l 'archive/20261222/*'
+curl -fsS http://localhost:5174/api/v1/deployment-version
+```
+
+保留 `.observations/`、现有运行数据及归档恢复资料。
