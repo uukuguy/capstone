@@ -21,7 +21,7 @@ def can_report(*, requested, authorized, isolated, current, verified):
     return all(type(fact) is bool for fact in facts) and REPORT[facts]
 
 
-def report_target(state):
+def report_target(state, *, delivered=False):
     """A selected report can consume only its own immediately settled receipt."""
     nodes = state.get("nodes", {})
     if len(nodes) != 1 or not state.get("binding", {}).get("reports"):
@@ -35,8 +35,8 @@ def report_target(state):
         isolated=(len(state["instructions"]) == 1 and not state.get("claim") and not state.get("prior_direct")
                   and not state.get("retired_direct") and not state.get("unresolved") and not row.get("member_of")
                   and not row.get("targets") and not row.get("depends")),
-        current=(state["status"] == "active" and row.get("scope") == state["scope"]
-                 and row.get("revision") == state["revision"] and row.get("observed_at") == state["seq"]),
+        current=(state["status"] == ("done" if delivered else "active") and row.get("scope") == state["scope"]
+                 and row.get("revision") == state["revision"] and row.get("observed_at") == state["seq"] - int(delivered)),
         verified=(row.get("status") == "ok" and bool(row.get("receipt", {}).get("ref"))
                   and row.get("request") in state["settled"]),
     ):
@@ -44,10 +44,10 @@ def report_target(state):
     return None
 
 
-def verify_report(state, result):
-    key = report_target(state)
+def verify_report(state, result, *, delivered=False):
+    key = report_target(state, delivered=delivered)
     require(key is not None and result.get("reported_from") == key and not result["limits"]
-            and result["outcome"] == "complete" and result["acceptance"]["verdict"] == "reported"
+            and result["outcome"] == "complete" and result.get("acceptance", {}).get("verdict") == "reported"
             and result["references"] == {key: state["nodes"][key]["receipt"]["ref"]},
             "Unbound selected report")
 
@@ -124,3 +124,5 @@ def verify(state, nodes, result):
                 "Scope assessment does not match the delivery")
     else:
         require("acceptance" not in result, "Unexpected scope assessment")
+    if state.get("status") == "done" and ("reported_from" in result or report_target(state, delivered=True) is not None):
+        verify_report(state, result, delivered=True)

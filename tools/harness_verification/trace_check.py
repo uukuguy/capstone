@@ -149,7 +149,7 @@ class Aliases:
 
 def identity(alias, node):
     return alias.fingerprint([node.get(k) for k in (
-        "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection", "scope"
+        "kind", "request", "tool", "contract", "arguments", "fingerprint", "member_of", "frozen_selection", "scope", "report"
     )])
 
 
@@ -410,7 +410,12 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
     citable = {(alias(k), alias.fingerprint(n["receipt"]["ref"])) for k, n in nodes.items()
                if n["status"] in {"ok", "gap", "partial", "conflict"} and "receipt" in n}
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
-    policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct", "guidance")}
+    policy = {k: binding.get(k) for k in (
+        "run", "source", "authorization", "contracts", "selections", "direct", "guidance", "reports")}
+    reports = {(alias(k), alias(n["tool"]), alias(n["request"])) for k, n in nodes.items()
+               if n.get("report") is True and n["revision"] == state["revision"]}
+    if any("report" in n and n["report"] is not True for n in nodes.values()):
+        raise TraceError(state["seq"], "Report")
     lost = state.get("interruption") or {}
     repair = state.get("repair") or {}
     plan_policy = state["scope"].get("planning_policy")
@@ -420,6 +425,15 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
                 **reference_projection(state, alias), **guidance_projection(state, result, alias, current_guidance),
+                reports=reports, reportTools=alias.many(binding.get("reports", ())),
+                reportAlone=(len(nodes) == 1 and len(state["instructions"]) == 1 and not state.get("prior_direct")
+                             and not state.get("retired_direct")
+                             and all(not n.get("targets") and not n.get("depends") and not n.get("member_of")
+                                     and n.get("author") == "host" and n.get("scope") == state["scope"]
+                                     for n in nodes.values())),
+                reportReceipt=alias(result.get("reported_from")),
+                reportDelivery=details.get("reason") == "selected_report" and details.get("author") == "host",
+                seriesTool=alias("agent_series_analyze"),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
@@ -499,7 +513,8 @@ def project(events, *, current_materials=False, current_references=False, expect
             if pos == 1:
                 parent = patch.get("predecessor") or {}
                 rows.append(dict(phase="new", rev=parent.get("revision", 0), seq=0,
-                                 models=0, reads=0, running=set(), settled=set(), result=0, planPolicy=False))
+                                 models=0, reads=0, running=set(), settled=set(), result=0, planPolicy=False,
+                                 kind="new", reports=set()))
             for key, value in patch.items():
                 if key in ("nodes", "instructions", "settled"):
                     state.setdefault(key, {}).update(value)

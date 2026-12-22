@@ -4065,10 +4065,15 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
         assert "result_ref" not in schema["parameters"]["properties"]
         assert schema["parameters"]["properties"]["scope_ref"]["enum"] == [offer["scope_ref"]]
-        return select("agent_series_analyze", dict(axis, scope_ref=offer["scope_ref"]), "new-analysis")
+        assert "delivery" in schema["parameters"]["required"]
+        params = dict(axis, scope_ref=offer["scope_ref"], delivery="report" if timestamped else "inspect")
+        return select("agent_series_analyze", params, "new-analysis")
 
-    _, _, state = run_sdk(tmp_path, cfg, [select_scope, DONE], task=second, storage=storage,
+    steps = [select_scope] if timestamped else [select_scope, DONE]
+    _, _, state = run_sdk(tmp_path, cfg, steps, task=second, storage=storage,
                           on_request=sent.append, on_checkpoint=save)
+    assert len(sent) == len(steps) and ("reported_from" in state["result"]) == timestamped
+    assert state["result"]["acceptance"]["verdict"] == "reported"
     assert replies[-1] == state["result"]["text"]
     assert len(list((root / "requests").iterdir())) == 1 and (root / "requests" / name).is_file()
     measured, = state["nodes"].values()
@@ -4126,7 +4131,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     previous = None
 
     def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
-                amendment=False, passive=None, lookup=False, program=False):
+                amendment=False, passive=None, lookup=False, program=False, report=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
@@ -4197,7 +4202,9 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
                 props = tools["agent_series_analyze"]["parameters"]["properties"]
                 assert props["result_ref"]["enum"] == [ref["result_ref"]]
-                assert set(props) == {"result_ref", "fresh"}
+                assert set(props) == {"result_ref", "fresh", "delivery"}
+                assert props["delivery"]["enum"] == ["report", "inspect"]
+                assert "delivery" in tools["agent_series_analyze"]["parameters"]["required"]
                 assert not {"agent_resource_open", "agent_resource_read"}.intersection(tools)
                 assert "agent_work" not in tools
                 assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
@@ -4205,12 +4212,14 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
                 assert "proof" not in ref and "body" not in ref
                 args = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
+                if report:
+                    args.update(delivery="report")
                 return select("agent_series_analyze", args, "lookup")
             def cite():
                 product, = work_view(sent[0])["inputs"]["results"]
                 return select("agent_work", dict(deliver="The checked measurement is available.",
                                                    basis=[product["result_ref"]]), "cite")
-            responses = [recall, cite]
+            responses = [recall] if report else [recall, cite]
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
                                             on_checkpoint=lambda answer, events: answers.append(answer))
         starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
@@ -4258,9 +4267,12 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
         if lookup:
-            assert state["model_count"] == 2 and list(state["result"]["references"].values()) == ["lookup"]
+            assert state["model_count"] == (1 if report else 2)
+            assert list(state["result"]["references"].values()) == ["lookup"]
+            assert ("reported_from" in state["result"]) == report
+            assert state["result"]["acceptance"]["verdict"] == "reported"
             assert state["result"]["text"].count("1.25 Hz") >= 1
-        if lookup == "refresh":
+        if lookup == "refresh" and not report:
             assert not work_view(sent[-1])["inputs"].get("results")
             assert "agent_series_analyze" not in [item["function"]["name"] for item in sent[-1]["tools"]]
             view, = [r["outline"]["calculation"] for r in work_view(sent[-1])["index"].values()
@@ -4398,11 +4410,36 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
         else:
             changed["instructions"]["another"] = {}
         assert not passive_revision(changed, 0, upgraded, upgraded)
-    _, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    selected, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True, report=True)
     assert retained["revalidation"]["via"] == 2 and retained["result_digest"] == saved["result_digest"]
-    execute(19, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
-    execute(20, {}, body=replacement, executor=upgraded, goal=2, program=True)
-    invalidated, _ = execute(21, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    repeated, measured = execute(19, {}, body=replacement, executor=upgraded, goal=2, lookup="refresh", report=True)
+    assert measured["repetition"]["result_digest"] == retained["result_digest"] == measured["result_digest"]
+    assert "recomputed" in repeated["result"]["text"] and "without reopening" in selected["result"]["text"]
+    for mutation in ("claim", "answer", "extra", "grant", "choice", "cited", "stripped", "stale"):
+        forged = deepcopy(selected)
+        key = forged["result"]["reported_from"]
+        if mutation == "claim":
+            forged["result"]["acceptance"]["verdict"] = "complete"
+        elif mutation == "answer":
+            forged["result"]["text"] += "\n\nIncorrect"
+        elif mutation == "extra":
+            forged["nodes"]["extra"] = deepcopy(forged["nodes"][key])
+        elif mutation == "grant":
+            forged["binding"].pop("reports")
+        elif mutation == "choice":
+            forged["nodes"][key].pop("report")
+        elif mutation == "cited":
+            forged["result"]["references"] = {}
+        elif mutation == "stripped":
+            forged["result"].pop("reported_from")
+        else:
+            forged["seq"] += 1
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-18",
+                           "Check the previous result.", forged["result"]["text"])
+    execute(20, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    execute(21, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(22, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
     assert "recheck_0" not in invalidated["scope"]
 
 

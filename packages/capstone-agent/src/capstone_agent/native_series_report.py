@@ -372,12 +372,19 @@ def bind_report(nodes, delivery, instruction):
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
-def measurement_reply(nodes, instruction, *, policy=POLICY):
-    """A closed request for one current measurement needs no free-form interpretation."""
+def measurement_reply(nodes, instruction, *, policy=POLICY, selected=None):
+    """Render a closed measurement or the precise product selected for display."""
     route, _ = _material_route(nodes)
     require(route == "measured" and not delivery_limits(nodes), "Incomplete measurement")
     keys, panel = _assemblies(nodes, (), bool(re.search(r"[\u3400-\u9fff]", instruction)), policy=policy)
-    require(len(keys) == 1 and nodes[keys[0]].get("host_required"), "Ambiguous measurement")
+    if selected is None:
+        require(len(keys) == 1 and nodes[keys[0]].get("host_required"), "Ambiguous measurement")
+    else:
+        require(keys == [selected] and len(nodes) == 1 and nodes[selected].get("report") is True,
+                "Unexpected report target")
+        proof = nodes[selected]["receipt"]["outline"]["calculation"]
+        require(proof.get("role") == "result" and proof.get("reference", {}).get("operation") in ("recall", "refresh")
+                or proof.get("role") == "replacement" and "replacement" in proof, "Unsupported result selection")
     return dict(text=panel, refs=keys, outcome="complete", limits=[])
 
 
@@ -401,8 +408,9 @@ def timeout_report(nodes, instruction, *, check_coverage=True, policy=POLICY):
 def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True, direct=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
     require(policy in POLICIES, "Unknown measurement delivery policy")
-    if direct:
-        reply = measurement_reply(nodes, instruction, policy=policy)
+    if direct or "reported_from" in result:
+        require(not direct or "reported_from" not in result, "Ambiguous delivery")
+        reply = measurement_reply(nodes, instruction, policy=policy, selected=result.get("reported_from"))
         require(not timed_out and result["text"] == reply["text"] and result["outcome"] == "complete"
                 and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in reply["refs"]},
                 "Direct delivery differs from the checked measurement")

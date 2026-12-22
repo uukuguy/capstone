@@ -712,7 +712,8 @@ class NativeWork:
                 grants[INSPECT] = Grant(INSPECT_VERSION, None, self._can_inspect, reusable=True)
         return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication,
                       selections={name: rule for name, rule in _SELECTIONS.items() if name in self.allowed},
-                      direct=self.allowed, guidance=self.allowed & DISCOVERY if self.materials.records else frozenset())
+                      direct=self.allowed, guidance=self.allowed & DISCOVERY if self.materials.records else frozenset(),
+                      reports=self.allowed & {SERIES})
 
     def _can_inspect(self, args):
         return _valid_selection(args) and any(
@@ -790,6 +791,9 @@ class NativeWork:
         requested = call.get("selection")
         require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
                 "Unmatched series proposal")
+        if "delivery" in requested:
+            requested = dict(requested)
+            require(requested.pop("delivery") in ("report", "inspect"), "Unknown result disposition")
         if "scope_ref" in requested:
             if not self.replacement:
                 raise InvalidPlan("No analysis scope has been offered")
@@ -830,6 +834,7 @@ class NativeWork:
             require(operation in reference_actions(item["proof"], state["nodes"]), "Use the verified comparison")
             host, binding = bind_reference(self.materials, item, operation, selected)
             return selected, "result", host, binding
+        require("delivery" not in call["selection"], "Select an issued result or analysis scope")
         opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
                   and row["status"] == "ok" and row["revision"] == state["revision"]
                   and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
@@ -944,6 +949,19 @@ class NativeWork:
         if route["action"] == "limited":
             return {**route, "through": self.work.snapshot()["seq"]}
         return route
+
+    def finish_report(self, route):
+        """Render a selected, verified result without issuing a synthesis permit."""
+        require(not self.claim and not self.calls and not self.terminal and not self.supplements,
+                "Result report is unavailable")
+        state = self.work.journal.load()
+        key = route["target"]
+        require(work_acceptance.report_target(state) == key and key is not None,
+                "Selected measurement is no longer current")
+        verify_predecessor(state)
+        answer = measurement_reply(state["nodes"], self.input, selected=key)
+        self.work.report(answer, target=key, expected=route["through"])
+        return answer["text"]
 
     def finish_direct(self, route):
         """A single parameter replacement needs only its verified result."""
@@ -1249,6 +1267,10 @@ class NativeWork:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
             if call["tool"] == SERIES:
                 selected, role, host, binding = self._series_selection(call)
+                if call["selection"].get("delivery") == "report":
+                    require(role in ("result", "replacement") and not self.supplements,
+                            "Only a current reference can request a result report")
+                    external[-1]["report"] = True
                 require(all(item["selection"]["input"] != selected["input"] for item in series.values()),
                         "Review the first calculation before selecting a second view of the same input")
                 series[call_id] = dict(binding, request=call_id, selection=selected, role=role)
@@ -1619,6 +1641,9 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
             require(work_acceptance.direct_reply(closed=len(nodes) == count and not limits,
                                                  verdict=result["acceptance"]["verdict"]),
                     "Unverified direct reply")
+        if "reported_from" in result:
+            require(not direct and not marker and state["scope"].get("product_policy") == REPORT_POLICY,
+                    "Conflicting delivery contracts")
         verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
                       timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
     if "material_policy" in state["scope"]:

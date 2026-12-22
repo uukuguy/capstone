@@ -76,6 +76,8 @@ export function seriesTool(config,bash){
     parameters:{type:'object',additionalProperties:false,properties:{
       result_ref:{type:'string',pattern:'^result_[a-f0-9]{32}$'},
       scope_ref:{type:'string',pattern:'^scope_[a-f0-9]{32}$'},
+      delivery:{type:'string',enum:['report','inspect'],
+        description:'report returns the checked measurements to the user. inspect keeps the result for further analysis or other work.'},
       input:{type:'string',pattern:'^CAPSTONE_INPUT_[1-9][0-9]*$',description:'Required only for multiple opened files.'},
       time_column:{...position,description:'One-based timestamp or seconds column.'},
       columns:{type:'array',items:position,uniqueItems:true,minItems:1,maxItems:8,description:'One-based signal column indices, primary first.'},
@@ -153,10 +155,14 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     if(!tool.parameters?.properties)return tool;
     if(tool.name===seriesName){
       const base={...tool.parameters.properties};
+      const {delivery}=base;
+      delete base.delivery;
+      const show=delivery&&!state?.indexed&&!state?.pending&&!state?.recheck;
       if(state?.previousScope&&!state.opened?.size){
         const scope_ref={type:'string',enum:[state.previousScope.scope_ref]};
         return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
-          parameters:{...tool.parameters,properties:{scope_ref,time_column:base.time_column},required:['scope_ref']}};
+          parameters:{...tool.parameters,properties:{scope_ref,time_column:base.time_column,...(show?{delivery}:{})},
+            required:show?['scope_ref','delivery']:['scope_ref']}};
       }
       delete base.scope_ref;
       if(state?.results?.length&&!state.opened?.size)base.result_ref={type:'string',enum:state.results.map(v=>v.result_ref)};
@@ -168,6 +174,10 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
         const required=state.referenced===1?[]:['result_ref'];
         if(refresh)properties.fresh=recall?base.fresh:{type:'boolean',enum:[true]};
         if(!recall)required.push('fresh');
+        if(show){
+          properties.delivery=delivery;
+          required.push('delivery');
+        }
         return {...tool,
           description:'Use a verified time-series analysis from inputs.results. '+
             (refresh?'Set fresh to repeat it from the source. ':'')+

@@ -255,6 +255,35 @@ ReferenceGoal(e) ==
                   /\ r.repeated = (e.expectedReference = "refresh")
           /\ \E link \in e.cited : link[1] = r.node /\ link \in e.products
 
+\* A terminal selection is frozen before starting the action. Only the
+\* current result of that action may replace another interpretation call.
+ReportDue(p) ==
+    IF p.kind # "observed" THEN FALSE
+    ELSE /\ p.phase = "active" /\ p.reportAlone /\ p.checked
+         /\ p.ticket = 0 /\ ~p.pending /\ Cardinality(p.reports) = 1
+         /\ \E r \in p.reports :
+              /\ r[3] \in p.settled /\ r[2] \in p.reportTools
+              /\ \E o \in p.received : o.node = r[1] /\ o.req = r[3]
+              /\ \E link \in p.products : link[1] = r[1]
+
+Report(p, e) ==
+    /\ (Renew(e) => e.reports = {})
+    /\ (~Renew(e) => p.reports \subseteq e.reports)
+    /\ \A r \in e.reports \ p.reports :
+          /\ e.kind = "decision" /\ e.checked /\ r[2] \in e.reportTools
+          /\ \E s \in e.starts : s.direct /\ <<s.node, s.tool, s.req>> = r
+    /\ (ReportDue(p) => e.kind \notin {"model_claim", "dispatch"})
+    /\ IF e.kind \in Bookkeeping THEN ~e.reportDelivery
+       ELSE IF e.reportDelivery \/ e.reportReceipt # 0 \/ (ReportDue(p) /\ e.kind = "delivery")
+            THEN /\ ReportDue(p) /\ e.kind = "delivery" /\ e.reportDelivery
+                 /\ e.graph = p.graph /\ e.review = <<"reported", 0, 0, 0, FALSE>>
+                 /\ e.cited = p.products /\ e.limits = {}
+                 /\ \E r \in p.reports :
+                       /\ e.reportReceipt = r[1]
+                       /\ (r[2] = e.seriesTool =>
+                            \E m \in e.resolutions \cup e.replacements : m.node = r[1])
+            ELSE TRUE
+
 Stage(p) ==
     IF p.ticket = 0 THEN "none"
     ELSE IF p.withdrawn THEN "withdrawn"
@@ -290,6 +319,7 @@ Check(i) ==
        ELSE IF ~Guidance(e) THEN "Guidance"
        ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~Reference(e) THEN "Reference"
+       ELSE IF ~Report(p, e) THEN "Report"
        ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ReferenceGoal(e) THEN "ReferenceGoal"
