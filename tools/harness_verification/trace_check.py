@@ -284,6 +284,72 @@ def reference_projection(state, alias):
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
 
+def draft_quantity(text):
+    """Classify private text locally. Only the observation bit goes to TLC."""
+    lines = [re.sub(r"^[ \t]*\d+[.)、][ \t]+", "", line) for line in text.split("\n")]
+    body = "\n".join(lines)
+    symbol = r"[A-Za-zΑ-Ωα-ω]"
+    exempt = set()
+    ends = set()
+    for m in re.finditer(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[≤<][ \t]*({symbol})[ \t]*[≤<][ \t]*"
+                         r"([0-9]{1,9})(?![\d%％]|[.]\d)", body):
+        for part in (1, 3):
+            ends.add((m[2], m[part]))
+            exempt.update(range(*m.span(part)))
+    for m in re.finditer(rf"(?<!\w)({symbol})[ \t]*[<>=≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])", body):
+        if m.groups() in ends:
+            exempt.update(range(*m.span(2)))
+    for m in re.finditer(rf"\{{[1-9](?:{symbol}{{1,16}}|\\[A-Za-z]{{1,32}}\{{{symbol}{{1,16}}\}})\}}", body):
+        exempt.add(m.start() + 1)
+    return any(c.isdecimal() and i not in exempt for i, c in enumerate(body))
+
+
+def draft_projection(state, row, current):
+    """Recover the input role, timestamp hint and actual work independently."""
+    scope = state["scope"]
+    if scope.get("draft_policy") not in (None, "file-draft/1"):
+        raise ValueError("Unknown file draft policy")
+    policy = "draft_policy" in scope or (current and "series_reference" in scope)
+    empty = stamp({"schema": "work-inputs/1", "attached": []})
+    source = bool(scope.keys() & {"recheck_0", "replacement"} or scope.get("work_inputs", empty) != empty)
+    preview = processed = opened = other = False
+    series = "agent_series_analyze"
+    hints = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
+    if policy and row["phase"] == "done":
+        guarded = {node["host_requirement"]["read"] for node in state["nodes"].values()
+                   if node.get("host_requirement") and node["status"] == "resolved"}
+        for key, node in state["nodes"].items():
+            if (node["revision"] != state["revision"] or node["scope"] != scope
+                    or node["kind"] not in {"read", "external"} or node["status"] == "invalidated"):
+                continue
+            name = node["tool"]
+            if name in hints:
+                continue
+            other |= name != "agent_resource_open"
+            receipt = node.get("receipt") or {}
+            if node["status"] != "ok" or not receipt.get("ref"):
+                continue
+            data = receipt.get("outline") or {}
+            if name == "agent_resource_open":
+                item = data.get("material")
+                if not item:
+                    continue
+                opened = True
+                requested = (key in guarded and node.get("host_required") and node.get("author") == "host"
+                             and node["kind"] == "read")
+                if item["coverage"] == "preview" and not requested:
+                    preview |= bool(item.get("clock") and item.get("variable"))
+                else:
+                    processed = True
+            elif name == "bash":
+                processed |= bool(data.get("program_inputs"))
+            else:
+                processed |= name in {series, "agent_resource_read"} or bool(data.get("observation_ref"))
+    return dict(fileDraft=policy and (source or opened), draftData=processed,
+                clockReady=preview and not other and series in state["binding"].get("direct", ()),
+                draftNumber=bool(policy and state["result"] and draft_quantity(state["result"]["text"])))
+
+
 def guidance_projection(state, result, alias, current):
     """Use the tool contract and issued roles, independent of the live reference index."""
     tools = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
@@ -500,7 +566,7 @@ def tla(value):
 
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
-            current_planning=False, current_guidance=False):
+            current_planning=False, current_guidance=False, current_drafts=False):
     if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
     state = {}
@@ -524,6 +590,7 @@ def project(events, *, current_materials=False, current_references=False, expect
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials,
                              current_guidance)
             row["expectedReference"] = expected_reference or "none"
+            row.update(draft_projection(state, row, current_drafts))
             row["retroPlan"] = current_planning
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
                 row["referencePriority"] = True
@@ -584,6 +651,8 @@ def main():
                         help="Check archived decisions for repeated plans without action.")
     parser.add_argument("--current-guidance", action="store_true",
                         help="Apply file-work evidence rules to an archived attachment task.")
+    parser.add_argument("--current-drafts", action="store_true",
+                        help="Check archived attachment responses for early unsupported model answers.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
@@ -598,7 +667,7 @@ def main():
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
                        expected_reference=args.expect_reference, current_planning=args.current_planning,
-                       current_guidance=args.current_guidance)
+                       current_guidance=args.current_guidance, current_drafts=args.current_drafts)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None

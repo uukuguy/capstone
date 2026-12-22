@@ -29,8 +29,8 @@ from .native_materials import (DISCOVERY, MATERIAL_POLICY, SERIES, NativeMateria
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
                                replacement_scope, revalidate_calculation, series_receipt,
                                verify_predecessor)
-from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, measurement_reply,
-                                   timeout_report, verify_report)
+from .native_series_report import (DRAFT_POLICY, POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
+                                   check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
 from .work_selection import parameter_edit, plan_references, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
@@ -681,6 +681,8 @@ class NativeWork:
                  "acceptance_policy": work_acceptance.POLICY, "planning_policy": PLANNING}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
+            if self.materials.records:
+                scope["draft_policy"] = DRAFT_POLICY
             scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
                                                     separators=(",", ":"), sort_keys=True)
             if identity == self.task:
@@ -920,8 +922,11 @@ class NativeWork:
             usable = selected if previous and selected and not self.supplements and not selected.guards else None
             products = self.products if usable and usable.products == self.products else []
             self.referenced = self.materials.referenced(products)
-            observations = self.work.journal.load()["nodes"] if products or self.replacement else None
-            inputs = self.materials.available(products, observations)
+            state = self.work.journal.load()
+            observations = state["nodes"]
+            inputs: dict[str, Any] | None = self.materials.available(products, observations)
+            if inputs and (check := draft_route(state)) != "review":
+                inputs["draft"] = check
             if (inputs and usable and self.replacement and usable.replacement == self.replacement
                     and not any(r.get("tool") == SERIES for r in (observations or {}).values())):
                 inputs["previous_scope"] = self.replacement["offer"]
@@ -1166,6 +1171,7 @@ class NativeWork:
                 raise InvalidPlan("Give one complete answer") from error
         require("<capstone-" not in answer and "</capstone-" not in answer,
                 "Give the answer without control tags")
+        check_draft(self.work.journal.load(), answer)
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
         findings = choice.get("findings", [])
@@ -1330,9 +1336,21 @@ class NativeWork:
                       "status": "permitted" if permitted else "superseded"}
             if not permitted:
                 self.claim = None
-        elif operation == "choose":
+        elif operation in {"choose", "review_text"}:
             try:
-                result = self._choose(payload)
+                if operation == "review_text":
+                    require(self.claim and payload.get("request") == self.claim and set(payload) == {"request", "text"}
+                            and not self.terminal, "No matching text decision")
+                    raw = text(payload["text"], 262144)
+                    try:
+                        body = public_answer(raw, answer_format=getattr(self.request, "answer_format", None),
+                                             recover_unique=True)
+                    except AnswerPresentationError:
+                        raise InvalidPlan("Invalid answer envelope") from None
+                    check_draft(self.work.journal.load(), body)
+                    result = {"accepted": True}
+                else:
+                    result = self._choose(payload)
             except InvalidPlan as error:
                 if not self.claim or payload.get("request") != self.claim:
                     raise
@@ -1569,6 +1587,11 @@ class NativeWork:
         """Save normalized delivery with explicit findings from this same decision, if any."""
         require(self.timeout_dispatch is None, "The model permit has timed out")
         if self.claim:
+            if not alignment:
+                state = self.work.journal.load()
+                # A fixed coverage notice uses no part of an unsupported
+                # draft. The ordinary prose fallback still requires review.
+                check_projected_draft(state, answer, final=False)
             records = None
             explicit = []
             if self.terminal:
@@ -1630,6 +1653,10 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                     for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),
                 "Missing report policy")
     check_coverage = state["scope"].get("material_policy") in {"material-receipt/2", MATERIAL_POLICY}
+    if result["outcome"] != "needs_input" and not marker and "draft_policy" in state["scope"]:
+        # Final limit notices do not include a model draft. The formal
+        # coverage path below checks their exact reader projection.
+        check_projected_draft(state, result["text"], final=True)
     require(all(row.get("scope", {}).get("material_policy") == state["scope"].get("material_policy")
                 for row in nodes.values() if row["kind"] in {"external", "read"}
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),

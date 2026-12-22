@@ -149,6 +149,9 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
     active=active.filter(t=>!['agent_resource_open','agent_resource_read'].includes(t.name));
   if(state?.referenced===1&&state.materialCount===1)
     active=active.filter(t=>t.name!=='agent_resource_open');
+  if(state?.compact&&state.draft==='advance'&&!state.published&&!state.pending&&!state.recheck&&
+      !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length)
+    active=active.filter(t=>t.name!==workToolName);
   // Rebuild from the registered schema for each claim. Never carry an
   // execution handle or a continuation across state transitions.
   active=active.map(tool=>{
@@ -221,7 +224,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       if(!state.recheck)delete properties.recheck;
       if(!state.pending)delete properties.wait;
       if(!state.indexed)delete properties.focus;
-      const noBasis=state.hasBasis===false||!state.indexed&&!state.pending;
+      const noBasis=state.hasBasis===false||!state.indexed&&!state.pending||state.draft==='advance';
       if(noBasis){
         delete properties.deliver;
         delete properties.basis;
@@ -474,6 +477,8 @@ export const followupGuidance =
 
 function decisionBrief(view){
   const need=view.decision_need;
+  if(view.inputs?.draft==='advance'&&!need.pending.length)return 'Only an input preview is available. Select an operation.';
+  if(view.inputs?.draft==='bind'&&view.diagnostic&&!need.pending.length)return view.diagnostic;
   if(need.recovery?.stage==='replan')return 'No proposed correction was admitted. Choose a different authorized path '+
     'or report the verified progress and what remains unavailable. Do not repeat the rejected choice. '+
     (need.pending.length?'Independent requests are still running. You can wait. Do not deliver yet.':'');
@@ -741,6 +746,10 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){
       await request('yield',{request:claim.request});
       continuation={actionId:claim.request,prompt:'Recheck outstanding observations before delivery.'};
+    }else if(!calls.length&&claim.view.inputs?.draft&&message.stopReason==='stop'){
+      const text=message.content.filter(p=>p.type==='text').map(p=>p.text).join('');
+      const checked=await request('review_text',{request:claim.request,text});
+      if(!checked.accepted)continuation={actionId:claim.request,prompt:checked.diagnostic};
     }
     return await stop?.call(agent,context,signal)??false;
   };

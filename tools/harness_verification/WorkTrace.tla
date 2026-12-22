@@ -179,6 +179,15 @@ Scope(e) ==
                         ELSE "reported"
          IN e.review = <<verdict, Cardinality(e.rules), Cardinality(done), Cardinality(linked), full>>
 
+\* A model decision cannot end before a prepared input is processed.
+\* A host limit caption is validated separately by Material and Guidance.
+Draft(e) ==
+    e.kind = "decision" /\ e.phase = "done" /\ e.outcome # "needs_input" /\
+    e.fileDraft /\ ~e.draftData =>
+        /\ ~e.clockReady
+        /\ (e.draftNumber => e.outcome = "limited" /\
+            (e.previews # {} \/ e.calcFailed \/ e.guideNotice))
+
 \* Source identities include version and content. A caption cannot claim
 \* a different byte count or carry a free-form answer with no computation.
 Guidance(e) ==
@@ -316,6 +325,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Draft(e) THEN "Draft"
        ELSE IF ~Guidance(e) THEN "Guidance"
        ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~Reference(e) THEN "Reference"

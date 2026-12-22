@@ -156,6 +156,9 @@ test('one referenced input exposes authorized alternatives without a prerequisit
   const [directory,loader,range,analysis,search]=names.map(name=>({name,parameters:{type:'object'}}));
   const view=createThinToolView(names,names.slice(2));
   const tools=[directory,loader,range,analysis,{name:'ungranted'}];
+  const hiddenSearch=createThinToolView(names,[range.name,analysis.name]);
+  assert.deepEqual(hiddenSearch.project({tools:[...tools,search]},true).tools,[analysis,loader]);
+  assert.deepEqual(hiddenSearch.availableForLoad(),[directory.name,range.name]);
   assert.deepEqual(view.project({tools},true).tools,[analysis,loader]);
   assert.deepEqual(view.availableForLoad(),[directory.name,range.name]);
   await view.loader().execute('guide',{names:[directory.name]});

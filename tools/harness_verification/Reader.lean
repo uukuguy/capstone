@@ -134,6 +134,30 @@ theorem checkedPreserved (t p g d : Bool) (h : material t p g ≠ .ordinary) :
   unfold checkedMaterial
   cases hval : material t p g <;> simp_all
 
+-- Before the host accepts a draft, keep preparation separate from
+-- usable evidence. This never selects a tool or interprets a question.
+inductive Draft where
+  | review | advance | bind
+  deriving DecidableEq, Repr
+
+def draft (active evidence prepared quantity : Bool) : Draft :=
+  if !active || evidence then .review
+  else if prepared then .advance
+  else if quantity then .bind
+  else .review
+
+theorem noPrematureReply (q : Bool) : draft true false true q = .advance := by rfl
+
+theorem noUnboundQuantity (p : Bool) : draft true false p true ≠ .review := by
+  cases p <;> decide
+
+theorem preserveIndependent : draft true false false false = .review := by rfl
+
+theorem cannotForceWork (e p q : Bool) : draft false e p q = .review := by rfl
+
+theorem reviewVerified (s p q : Bool) : draft s true p q = .review := by
+  cases s <;> rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -151,6 +175,11 @@ end Reader
 #print axioms Reader.directoryIndependent
 #print axioms Reader.directoryOnly
 #print axioms Reader.checkedPreserved
+#print axioms Reader.noPrematureReply
+#print axioms Reader.noUnboundQuantity
+#print axioms Reader.preserveIndependent
+#print axioms Reader.cannotForceWork
+#print axioms Reader.reviewVerified
 
 open Reader
 
@@ -168,3 +197,8 @@ def main : IO Unit := do
           let source := checkedMaterial expired product missing directory
           let body := resultBody source "ordinary" "measured" "coverage" "partialReport" "timeout"
           IO.println s!"{expired} {product} {missing} {directory} {repr source} {body.getD "blocked"}"
+  for s in [false, true] do
+    for e in [false, true] do
+      for p in [false, true] do
+        for q in [false, true] do
+          IO.println s!"{s} {e} {p} {q} {repr (draft s e p q)}"

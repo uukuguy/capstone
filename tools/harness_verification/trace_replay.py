@@ -161,6 +161,61 @@ def timeout_sample(path, jar):
     print(f"WorkTrace verified a limited timeout delivery and rejected {len(controls)} substitutions")
 
 
+def draft_sample(path, jar):
+    """A model may explain a concept but cannot pass off a guess or stop at a usable header."""
+    from capstone_agent.native_series_report import bind_report, check_draft
+    opener, series = "agent_resource_open", "agent_series_analyze"
+    access = Access("session", "run", "owner", "access", "source",
+                    {opener: Grant("v1", None, lambda args: "resource_id" in args)},
+                    selections={series: {}}, direct=frozenset({series}))
+    scope = dict(material_policy="material-receipt/3", draft_policy="file-draft/1",
+                 work_inputs=stamp({"schema": "work-inputs/1", "attached": ["private-input"]}))
+    for prepared in (False, True):
+        store = path.with_name(f"draft-{prepared}.sqlite3")
+        work = Work(WorkJournal(store, "ws", "work"), lambda: access)
+        plan = [dict(id="open", tool=opener, arguments={"resource_id": "private-input"}, version=0,
+                     required=False)] if prepared else []
+        work.instruct("input", "Explain", expected=0, scope=scope, read_plan=plan)
+        if prepared:
+            call, = work.dispatch()
+            material = dict(id="private-input", version=1, sha256="a"*64, coverage="preview", bytes=4096,
+                            variable="private-name", clock=dict(column=1, step_us=20000))
+            work.observe(call["request"], status="ok", ref="private-ref", summary="Opened.", outline=dict(material=material))
+        claim = work.claim(managed=True)
+        work.bind_dispatch(claim["request"], "token")
+        assert work.permit_dispatch(claim["request"], "token", claim["digest"])
+        state = work.journal.load()
+        answer = r"1. When 0 < x < 1 the boundaries are x = 0, x = 1. $$x=\frac{a}{2\sqrt{bc}}$$"
+        if prepared:
+            answer = "I can stop here."
+        else:
+            check_draft(state, answer)
+        result = bind_report(state["nodes"], dict(text=answer, outcome="complete", refs=[]), "Explain")
+        # Compose a deliberately premature final decision at the Kernel boundary,
+        # bypassing the host. The trace checker must still find it.
+        work.decide(claim["request"], {"answer": result})
+        events = open_rows(store)
+        if not prepared:
+            validate(project(events), jar)
+        for body in ([answer] if prepared else ["1.234 Hz", "1. ０.７８９", "x = 1e-3", "0 < x < 1, x = 0.789"]):
+            try:
+                check_draft(state, body)
+            except InvalidPlan:
+                pass
+            else:
+                raise AssertionError("Host admitted an unsupported answer")
+            fault = deepcopy(events)
+            if not prepared:
+                fault[-1]["patch"]["result"]["text"] = body
+            try:
+                validate(project(checked_events(reseal(fault))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Draft", len(events)), str(exc)
+            else:
+                raise AssertionError("Premature draft passed the trace check")
+    print("Host and WorkTrace rejected four unsupported quantities and one premature delivery.")
+
+
 def guidance_sample(path, jar):
     """Use a real control receipt and replay substitutions of its answer and citation."""
     from capstone_agent.native_series_report import bind_report
@@ -572,6 +627,7 @@ def compare_observations(jar):
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
         guidance_sample(Path(tmp) / "guidance.sqlite3", jar)
+        draft_sample(Path(tmp) / "draft.sqlite3", jar)
         check_scope(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         timeout_sample(Path(tmp) / "timeout.sqlite3", jar)

@@ -4,12 +4,12 @@ from collections import Counter
 import json
 import re
 
-from capability_agent.runtime.work_graph import require
+from capability_agent.runtime.work_graph import digest, require
 from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import SERIES, _series_source, guidance_only, material_limits, uncovered_previews
-from .reader_policy import MATERIAL_ROUTES
+from .native_materials import DISCOVERY, OPEN, RANGE, SERIES, _series_source, guidance_only, material_limits, uncovered_previews
+from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
 
 
 LEGACY_POLICY = "measurement-delivery/1"
@@ -17,6 +17,85 @@ PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
 POLICY = "measurement-delivery/4"
 POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
+DRAFT_POLICY = "file-draft/1"
+EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
+
+
+_SYMBOL = r"[a-zA-Zα-ωΑ-Ω]"
+_INTERVAL = re.compile(rf"(?<![\w.,+\-])([0-9]{{1,9}})[ \t]*[<≤][ \t]*({_SYMBOL})[ \t]*[<≤][ \t]*"
+                       r"([0-9]{1,9})(?![\d%％]|[.]\d)")
+_BOUNDARY = re.compile(rf"(?<!\w)({_SYMBOL})[ \t]*[=<>≤≥][ \t]*([0-9]{{1,9}})(?![\d%％]|[.]\d|[ \t]*[A-Za-z])")
+_COEFFICIENT = re.compile(rf"\{{[1-9](?:\\[A-Za-z]{{1,32}}\{{{_SYMBOL}{{1,16}}\}}|{_SYMBOL}{{1,16}})\}}")
+
+
+def unbound_number(text):
+    """Classify decimal literals, apart from numbering and bounded symbolic notation.
+
+    Allow definitions of intervals and their endpoints for the same
+    variable. Neither a lone x=1 nor a fractional value is a definition.
+    """
+    prose = re.sub(r"(?m)^[ \t]*\d+[.)、][ \t]+", "", text)
+    boundaries = {(m[2], m[index]) for m in _INTERVAL.finditer(prose) for index in (1, 3)}
+    if boundaries:
+        prose = _INTERVAL.sub(" ", prose)
+        prose = _BOUNDARY.sub(lambda m: " " if m.groups() in boundaries else m[0], prose)
+    return bool(re.search(r"\d", _COEFFICIENT.sub(" ", prose)))
+
+
+def draft_route(state, text=None):
+    """A preview can prepare a calculation but cannot supply its result.
+
+    The route for a prospective quantity also describes the current menu.
+    Prior judgments, navigation and the mere existence of a file are not
+    observations of its values. No method is selected in this check.
+    """
+    scope = state["scope"]
+    if "draft_policy" not in scope:
+        return "review"
+    require(scope["draft_policy"] == DRAFT_POLICY, "Unsupported file delivery policy")
+    current = {k: row for k, row in state["nodes"].items()
+               if row.get("revision") == state["revision"] and row.get("scope") == scope
+               and row.get("kind") in {"read", "external"} and row["status"] != "invalidated"}
+    opened = {k: row["receipt"]["outline"]["material"] for k, row in current.items()
+              if row.get("tool") == OPEN and row["status"] == "ok"
+              and row.get("receipt", {}).get("outline", {}).get("material")}
+    tracked = bool(opened or "recheck_0" in scope or "replacement" in scope
+                   or scope.get("work_inputs", EMPTY_INPUTS) != EMPTY_INPUTS)
+    if not tracked:
+        return "review"
+    previews = set(uncovered_previews(state["nodes"]))
+
+    def usable(key, row):
+        if row["status"] != "ok" or row["tool"] in DISCOVERY or not row.get("receipt", {}).get("ref"):
+            return False
+        if row["tool"] == OPEN:
+            return key in opened and key not in previews
+        if row["tool"] == "bash":
+            return bool(row["receipt"].get("outline", {}).get("program_inputs"))
+        outline = row["receipt"].get("outline") or {}
+        return row["tool"] in {SERIES, RANGE} or bool(outline.get("observation_ref"))
+
+    evidence = any(usable(k, row) for k, row in current.items())
+    prepared = (any(k in previews and item.get("clock") and item.get("variable") for k, item in opened.items())
+                and SERIES in state["binding"].get("direct", ())
+                and all(row["tool"] in DISCOVERY or row["tool"] == OPEN for row in current.values()))
+    quantity = text is None or unbound_number(text)
+    return DRAFT_ROUTES[tracked, evidence, prepared, quantity]
+
+
+def check_draft(state, text):
+    route = draft_route(state, text)
+    require(route != "advance", "The current file preview is incomplete. Choose a processing operation or request clarification.")
+    require(route != "bind", "No current data supports quantities. Select a result or give an independent qualitative answer.")
+
+
+def check_projected_draft(state, text, *, final):
+    """Only a host-owned replacement of the whole draft can bypass the number check."""
+    if "draft_policy" not in state["scope"]:
+        return
+    route, _ = _material_route(state["nodes"])
+    if route == "ordinary" or (not final and draft_route(state) == "advance"):
+        check_draft(state, text)
 
 
 def _fmt(value):

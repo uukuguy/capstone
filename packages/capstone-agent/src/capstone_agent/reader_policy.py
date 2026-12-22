@@ -54,3 +54,23 @@ MATERIAL_ROUTES = {
     (True, True, True, False): 'timeout',
     (True, True, True, True): 'timeout',
 }
+
+# Active input, usable evidence, prepared input, quantitative draft.
+DRAFT_ROUTES = {
+    (False, False, False, False): 'review',
+    (False, False, False, True): 'review',
+    (False, False, True, False): 'review',
+    (False, False, True, True): 'review',
+    (False, True, False, False): 'review',
+    (False, True, False, True): 'review',
+    (False, True, True, False): 'review',
+    (False, True, True, True): 'review',
+    (True, False, False, False): 'review',
+    (True, False, False, True): 'bind',
+    (True, False, True, False): 'advance',
+    (True, False, True, True): 'advance',
+    (True, True, False, False): 'review',
+    (True, True, False, True): 'review',
+    (True, True, True, False): 'review',
+    (True, True, True, True): 'review',
+}

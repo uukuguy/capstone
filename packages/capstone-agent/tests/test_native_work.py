@@ -4131,7 +4131,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     previous = None
 
     def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
-                amendment=False, passive=None, lookup=False, program=False, report=False):
+                amendment=False, passive=None, lookup=False, program=False, report=False, premature=False):
         nonlocal previous
         session, request = same_work_request(index, previous)
         request.instruction += "\nBand 0.1–4 Hz"
@@ -4220,6 +4220,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 return select("agent_work", dict(deliver="The checked measurement is available.",
                                                    basis=[product["result_ref"]]), "cite")
             responses = [recall] if report else [recall, cite]
+            if premature:
+                responses.insert(0, {"content": "<capstone-answer>1.234 Hz, ０.７８９</capstone-answer>"})
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
                                             on_checkpoint=lambda answer, events: answers.append(answer))
         starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
@@ -4267,7 +4269,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == ["agent_series_analyze"]
         if lookup:
-            assert state["model_count"] == (1 if report else 2)
+            assert state["model_count"] == (1 if report else 2) + int(premature)
+            if premature:
+                assert work_view(sent[1])["decision_need"]["recovery"]["stage"] == "correct"
+                assert work_view(sent[1])["inputs"]["results"] == work_view(sent[0])["inputs"]["results"]
+                assert "1.234" not in json.dumps([sent[1:], answers])
             assert list(state["result"]["references"].values()) == ["lookup"]
             assert ("reported_from" in state["result"]) == report
             assert state["result"]["acceptance"]["verdict"] == "reported"
@@ -4352,7 +4358,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     execute(10, {}, body=replacement, executor=upgraded, goal=2, passive="preview")
     concept, _ = execute(11, {}, body=replacement, executor=upgraded, goal=2, passive="concept")
     assert not concept["nodes"]
-    carried, saved = execute(12, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    carried, saved = execute(12, {}, body=replacement, executor=upgraded, goal=2, lookup=True, premature=True)
     assert saved["revalidation"]["via"] == 2 and saved["result_digest"] == actual["result_digest"]
     assert saved["reference"]["effects"] == ["lookup"]
     assert carried["predecessor"]["run"] == "attempt-11"
@@ -4518,6 +4524,77 @@ def test_sampling_clock_is_only_a_unique_regular_preview_hint(preview, expected)
     else:
         assert result == dict(source="preview", time_column=expected, intervals=3,
                               step_us=20000 if expected == 1 else 1000000)
+
+
+@pytest.mark.parametrize("proposal", ["text", "tool", "held"])
+def test_actionable_preview_goes_back_to_work_before_accepting_an_answer(tmp_path, numeric_python, proposal):
+    from math import sin, pi
+    body = "Timestamp,Signal\n" + "".join(
+        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))
+    cfg, first, _, _ = sdk_material(tmp_path, body.encode())
+    draft = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
+    step = select("agent_series_analyze", {}, "measure")
+    premature = select("agent_work", dict(deliver="It is 9.876 Hz.", basis=["t1_0"]), "premature")
+    responses = ([first, draft, draft, draft] if proposal == "held" else
+                 [first, draft if proposal == "text" else premature, step, DONE])
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, responses, on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]]
+    assert work_view(requests[1])["inputs"]["draft"] == "advance"
+    assert all("9.876" not in json.dumps(item) for item in requests[2:])
+    assert "9.876" not in state["result"]["text"]
+    assert state["model_count"] == 4
+    assert len([r for r in state["nodes"].values() if r.get("tool") == "agent_resource_open"]) == 1
+    if proposal == "held":
+        assert state["result"]["outcome"] == "limited"
+        assert "4096" in state["result"]["text"] and state["repair"]["stage"] == "held"
+    else:
+        assert "1.25 Hz" in state["result"]["text"]
+        assert work_view(requests[2])["decision_need"]["recovery"]["stage"] == "correct"
+        assert "draft" not in work_view(requests[-1])["inputs"]
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("1. A list\n2. No readings", False),
+    (r"2 ≤ t < 10, t = 2, t = 10. $$s=\frac{a}{3\sin{t}}$$", False),
+    (r"2 ≤ t < 10, t = 8", True),
+    (r"ζ = 0 时，0 < ζ < 1 时，ζ = 1 时，ζ > 1 时。$$ζ=\frac{c}{2\sqrt{mk}}$$", False),
+    ("x = 0", True), ("x = 1 Hz", True), ("0 < x < 1, y = 0", True),
+    ("0 < x < 1, x = 1 Hz", True), ("0 < x < 1, x = 0.789", True),
+    ("0 < x < 1, x = 1e-3", True), ("0 < x < 1, x = 100%", True),
+    ("1. ０.７８９", True), ("1.234 Hz", True), (r"$$x=\frac{c}{2.5\sqrt{mk}}$$", True),
+])
+def test_file_draft_numeric_literal(body, expected):
+    from capstone_agent.native_series_report import unbound_number
+    assert unbound_number(body) is expected
+
+
+def test_attached_input_does_not_support_values_without_a_read(tmp_path):
+    from copy import deepcopy
+    from capstone_agent.native_work import _bound_receipt
+    session, task = same_work_request(1)
+    cfg, _, resource, _ = sdk_material(tmp_path, b"one,another\n" * 200)
+    task.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": [resource["resource_id"]]}
+    cfg.update(taskId=task.task_id, context=session["context"])
+    cfg["alignment"]["attemptId"] = task.parent_attempt_id
+    draft = {"content": "<capstone-answer>主频 1.234 Hz，阻尼比 ０.７８９。</capstone-answer>"}
+    explanation = "1. 阻尼描述振荡衰减的快慢。\n2. 需要实测信号才能估计阻尼。"
+    accepted = {"content": "<capstone-answer>" + explanation + "</capstone-answer>"}
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [draft, accepted], task=task,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [explanation]
+    assert len(requests) == 2 and work_view(requests[0])["inputs"]["draft"] == "bind"
+    assert not state["nodes"] and state["result"]["text"] == explanation
+    assert "1.234" not in json.dumps(requests[1])
+    assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+    assert delivery_receipt(tmp_path, task, explanation)
+    for unsupported in ("1.234 Hz", "０.７８９", "1. 1.234 Hz", "x = 1e-3"):
+        forged = deepcopy(state)
+        forged["result"]["text"] = unsupported
+        with pytest.raises(ValueError, match="No current data"):
+            _bound_receipt(forged, task.task_id, task.managed_workspace, task.parent_attempt_id,
+                           task.instruction, unsupported)
 
 
 def test_open_timestamp_bound_to_reference_and_checked_again_after_series_completion(tmp_path, numeric_python):

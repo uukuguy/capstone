@@ -430,7 +430,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
       if(deferRanges&&current.has('agent_runtime_tools')&&current.has('agent_tool_load')){
         stable=new Set(defaults);
         stable.delete('agent_resource_read');
-        if(!current.has('agent_tool_search')){
+        if(!current.has('agent_tool_search')||!stable.has('agent_tool_search')){
           stable.delete('agent_runtime_tools');
           stable.delete('agent_tool_load');
           stable.add('agent_tool_load');
@@ -2102,7 +2102,8 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin||config.workRuntime?(context=>{
       const projected=guideProjection?.project(context)??context;
-      const deferRanges=config.workMenu?.compact&&config.workMenu.referenced===1&&config.workMenu.materialCount===1;
+      const deferRanges=config.workMenu?.compact&&(
+        config.workMenu.referenced===1&&config.workMenu.materialCount===1||config.workMenu.draft==='advance');
       const active=config.thinToolView?config.thinToolView.project(projected,deferRanges):projected;
       if(!config.workRuntime)return active;
       return projectWorkTools(active,tool=>{
@@ -2292,6 +2293,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         config.workExecutions=executions;
         config.workMenu={compact:compactWork,history:config.context?.messages?.length,
           planned:packet.decision_need.planned===true,
+          draft:packet.inputs?.draft,
           materialCount:config.resourceReferences?.length??0,
           results:packet.inputs?.results,
           previousScope:packet.inputs?.previous_scope,
