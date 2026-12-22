@@ -831,6 +831,32 @@ def register_grid_source_routes(app, *, executor_provider, authorize, thread_ser
         except (PiHTTPFailure, httpx.HTTPError, ValueError, RuntimeError, OSError, TimeoutError):
             raise HTTPException(503, 'grid_cases_unavailable') from None
 
+    @app.post('/api/v1/threads/{thread_id}/grid-sources/data-gateway/cases/execute')
+    async def national_case_execute(request: Request):
+        authorize(request)
+        payload = await body(request)
+        try:
+            binding = await run_in_threadpool(session_binding, request)
+            if not binding or not binding.get('connection_id') or not binding.get('instance_id'):
+                raise HTTPException(409, 'gateway_bound_instance_unavailable')
+            thread_id = request.path_params.get('thread_id')
+            exec_args = {**payload, 'thread_id': thread_id}
+            result = await run_in_threadpool(
+                executor_provider().session_grid_source, binding, 'national_case_execute', exec_args
+            )
+            if not isinstance(result, dict) or len(json.dumps(result, allow_nan=False).encode()) > PAGE_BYTES:
+                raise ValueError()
+            return result
+        except HTTPException:
+            raise
+        except PiHTTPFailure as cause:
+            code = cause.diagnostic.get('protocol_code', '')
+            if code == 'gateway_connection_input_invalid':
+                raise HTTPException(400, 'grid_case_execute_invalid') from None
+            raise HTTPException(503, 'grid_case_execute_unavailable') from None
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError, TimeoutError):
+            raise HTTPException(503, 'grid_case_execute_unavailable') from None
+
     if thread_service is not None:
         for route in list(app.routes):
             if getattr(route, 'path', '').startswith('/api/v1/grid-sources'):

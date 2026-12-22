@@ -249,3 +249,111 @@
 .gc-empty {
   color: var(--wb-muted, #55665e);
 }
+
+.gc-result-card {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--wb-line, #d5ded8);
+  border-radius: 10px;
+  background: var(--wb-paper, #f3f5f1);
+  overflow-wrap: anywhere;
+}
+
+.gc-result-card.is-delivered {
+  border-color: var(--wb-emerald, #1f6b54);
+}
+
+.gc-result-card.is-limited {
+  border-color: var(--wb-brass, #94560a);
+}
+
+.gc-result-card.is-blocked {
+  border-color: var(--wb-danger, #b0312b);
+}
+
+.gc-result-card.is-compact {
+  margin: 8px 0;
+  padding: 10px 12px;
+}
+
+.gc-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gc-result-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.gc-result-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--wb-surface, #ffffff);
+  border: 1px solid var(--wb-line, #d5ded8);
+  color: var(--wb-muted, #55665e);
+}
+
+.gc-result-meta dd {
+  font-size: 13px;
+}
+
+.gc-result-metrics {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--wb-line-soft, #e4ebe6);
+}
+
+.gc-result-scope {
+  display: block;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--wb-muted, #55665e);
+}
+
+.gc-result-gap {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--wb-danger-soft, #fdeceb);
+  color: var(--wb-danger, #b0312b);
+  font-size: 12.5px;
+}
+
+.gc-result-gap p {
+  margin: 0;
+}
+
+.gc-result-refs {
+  margin-top: 6px;
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.gc-offers {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--wb-muted, #55665e);
+}
+
+.gc-offer-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--wb-surface, #ffffff);
+  border: 1px solid var(--wb-line, #d5ded8);
+  color: var(--wb-ink, #1f332b);
+}

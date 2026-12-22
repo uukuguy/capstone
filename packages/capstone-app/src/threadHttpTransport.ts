@@ -1211,6 +1211,28 @@ export class HttpThreadTransport implements ThreadTransport {
     return parseGridCasePage(raw)
   }
 
+  async executeGridCase(
+    request: import('./GridCaseWorkspace').GridCaseExecuteRequest,
+    signal?: AbortSignal,
+  ): Promise<import('./GridCaseWorkspace').GridCaseExecutionResult> {
+    if (!this.gridThreadId) throw new Error('需要会话绑定的数据网关')
+    const body: Record<string, unknown> = {
+      case_item: request.case_item,
+      action: request.action,
+      ...(request.engine ? { engine: request.engine } : {}),
+      ...(request.force_refresh ? { force_refresh: true } : {}),
+      ...(request.expected_revision !== undefined ? { expected_revision: request.expected_revision } : {}),
+    }
+    const raw = await this.request(
+      this.gridSourcePath + '/data-gateway/cases/execute',
+      { method: 'POST', signal, body: JSON.stringify(body) },
+      4 * 1024 * 1024,
+      'event_page_bytes',
+      false,
+    )
+    return parseGridCaseExecutionResult(raw)
+  }
+
   gridSourceScopes(signal?:AbortSignal) {
     return this.request(this.gridSourcePath+'/data-gateway/scopes',{signal},4*1024*1024,'event_page_bytes',false)
       .then(parseGridSourceScopes).catch(cause=>{
@@ -1456,4 +1478,63 @@ function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCa
     }
   }
   return value as unknown as import('./GridCaseWorkspace').GridCasePage
+}
+
+const GRID_CASE_EXEC_STATUSES = new Set(['delivered', 'limited', 'blocked', 'stale_ignored'])
+const GRID_CASE_EXEC_MODES = new Set(['refresh', 'recall', 'blocked', 'stale_ignored'])
+
+function isNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+function parseGridCaseExecutionResult(value: unknown): import('./GridCaseWorkspace').GridCaseExecutionResult {
+  if (
+    !isPlainRecord(value) ||
+    value.schema !== 'capstone-grid-case-execution/1' ||
+    typeof value.status !== 'string' ||
+    !GRID_CASE_EXEC_STATUSES.has(value.status) ||
+    typeof value.mode !== 'string' ||
+    !GRID_CASE_EXEC_MODES.has(value.mode) ||
+    typeof value.revision !== 'number' ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 0 ||
+    typeof value.model_wakes !== 'number' ||
+    !Number.isSafeInteger(value.model_wakes) ||
+    value.model_wakes < 0 ||
+    !isNullableString(value.case_id) ||
+    !isNullableString(value.observation_time) ||
+    !isNullableString(value.action) ||
+    !isNullableString(value.engine) ||
+    !isNullableString(value.artifact_ref) ||
+    !isNullableString(value.input_ref) ||
+    !isNullableString(value.authority_ref) ||
+    !isNullableString(value.run_ref) ||
+    !isNullableString(value.solver_status) ||
+    !isNullableString(value.diagnostic_ref) ||
+    !isNullableString(value.evidence_ref) ||
+    !isNullableString(value.gap) ||
+    typeof value.overlay_allowed !== 'boolean' ||
+    typeof value.claim_full_operating_case !== 'boolean' ||
+    !Array.isArray(value.next_offers) ||
+    !value.next_offers.every(offer => typeof offer === 'string')
+  ) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (value.metrics !== undefined && !isPlainRecord(value.metrics)) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (value.section_recalc !== undefined && value.section_recalc !== null) {
+    if (
+      !isPlainRecord(value.section_recalc) ||
+      !isFiniteNumber(value.section_recalc.reported_mw) ||
+      !isFiniteNumber(value.section_recalc.computed_sum_mw) ||
+      !isFiniteNumber(value.section_recalc.delta_mw) ||
+      typeof value.section_recalc.member_count !== 'number' ||
+      !Number.isSafeInteger(value.section_recalc.member_count) ||
+      value.section_recalc.member_count < 1
+    ) {
+      throw new Error('算例执行结果响应无效。')
+    }
+  }
+  return value as unknown as import('./GridCaseWorkspace').GridCaseExecutionResult
 }

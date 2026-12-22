@@ -1,4 +1,5 @@
 import { NetworkView } from './NetworkView'
+import { GridCaseResultCard, type GridCaseExecutionResult } from './GridCaseWorkspace'
 import type { ResultProjection, ThreadSnapshot } from './threadProtocol'
 import type { ThreadCatalogModel } from './threadCatalog'
 import type { DiagramNetworkView, NetworkDiagram } from './types'
@@ -41,6 +42,7 @@ export type ThreadModelPaneProps = {
   onOpenHistoricalModel?: (modelId: string, revision: string) => void
   modelBusy?: boolean
   resultProjection?: ResultProjection
+  gridCaseResult?: GridCaseExecutionResult | null
   focusedElementId?: string
   feedback?: string | null
 }
@@ -86,7 +88,7 @@ export function projectActiveNetworkView(view: DiagramNetworkView, projection: R
 /** Thread's copied center-column model surface. Legacy RunPanel remains untouched. */
 export default function ThreadModelPane({ snapshot, viewedPage, activePage, gridPages, workingPages, cameraStorageKey, isHistorical,
   projectionEventSeq, previewDiagram,
-  networkView, networkTaskId, networkFailureCode, instructionLabel, viewingInstruction, onLatestInstruction, onLocateInstruction, returnCurrentTaskLabel, returnTaskRequest, elementReference, modelOptions, onSelectPage, onOpenHistoricalModel, modelBusy, resultProjection, focusedElementId, feedback,paneRef }: ThreadModelPaneProps) {
+  networkView, networkTaskId, networkFailureCode, instructionLabel, viewingInstruction, onLatestInstruction, onLocateInstruction, returnCurrentTaskLabel, returnTaskRequest, elementReference, modelOptions, onSelectPage, onOpenHistoricalModel, modelBusy, resultProjection, gridCaseResult, focusedElementId, feedback,paneRef }: ThreadModelPaneProps) {
   const pages = Array.from(new Set([...gridPages.map((page) => page.pageId), activePage, viewedPage]))
   const historicalPage = isHistorical ? gridPages.find((page) => page.pageId === viewedPage) : undefined
   const viewedContext = isHistorical ? historicalPage?.context : snapshot.activeModelContext
@@ -126,6 +128,7 @@ export default function ThreadModelPane({ snapshot, viewedPage, activePage, grid
           unavailable={!modelDiagram} previewUnavailable={!modelDiagram} historyFocusIds={[]} />}
     </div>
     {feedback && <div className="thread-model-feedback" role="status">{feedback}</div>}
+    {gridCaseResult && !isHistorical && <GridCaseResultCard result={gridCaseResult} compact />}
     <details className="thread-view-details"><summary>电网视图详情{isHistorical ? ' · 历史只读' : ''}</summary>
       <div className="thread-grid-meta"><div><span>MODEL CONTEXT</span><strong>{viewedContext?.id || '不可用'}</strong></div><div><span>SELECTION</span><strong>{viewedContext?.selectionRevision || '不可用'}</strong></div><div><span>EVENT CURSOR</span><strong>#{projectionEventSeq}</strong></div></div>
       <p>{viewedContext?.implementationFamily} · revision {viewedContext?.modelRevision}</p>

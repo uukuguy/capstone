@@ -1,4 +1,4 @@
-import GridCaseWorkspace, { type GridCaseItem, type GridCaseSolveRequest } from './GridCaseWorkspace'
+import GridCaseWorkspace, { GridCaseResultCard, type GridCaseExecutionResult, type GridCaseItem, type GridCaseSolveRequest } from './GridCaseWorkspace'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {Layers} from 'lucide-react'
 import type {HttpThreadTransport} from './threadHttpTransport'
@@ -130,6 +130,7 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
   transport:HttpThreadTransport;requestedView?:ThreadElectricalViewRequest;requestNonce?:number;onManualNavigate?:()=>void;storageKey?:string;draftCase?:(text:string)=>void;onSolveCase?:(request:GridCaseSolveRequest)=>void
 }) {
   const [casesOpen,setCasesOpen]=useState(false)
+  const [activeCaseResult,setActiveCaseResult]=useState<GridCaseExecutionResult|null>(null)
   const requestIdentity=JSON.stringify([requestedView,requestNonce])
   const [catalog,setCatalog]=useState<Model[]>([]),[path,setPath]=useState<Target[]>(()=>restoredTarget(storageKey,requestedView?requestIdentity:undefined)),[refresh,setRefresh]=useState(0)
   const appliedRequest=useRef(path.length?requestIdentity:null)
@@ -369,7 +370,8 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
   }
   const gapCount = (view?.records.issues.length ?? 0) + (view?.records.boundaries.length ?? 0)
   if(casesOpen&&draftCase&&!requestedView){
-    return <GridCaseWorkspace key={storageKey} transport={transport} back={()=>setCasesOpen(false)} onOpenTopology={openTopologyFromCase} onSolve={onSolveCase??(request=>draftCase(request.prompt))} draft={draftCase}/>
+    const solveHandler=onSolveCase??(typeof transport.executeGridCase==='function'?undefined:(request:GridCaseSolveRequest)=>draftCase(request.prompt))
+    return <GridCaseWorkspace key={storageKey} transport={transport} back={()=>setCasesOpen(false)} onOpenTopology={openTopologyFromCase} onSolve={solveHandler} draft={draftCase} executionResult={activeCaseResult} onExecutionResult={setActiveCaseResult}/>
   }
   return <WorkbenchShell
     className="grid-source-workspace"
@@ -443,6 +445,7 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
     ) : undefined}
   >
     <div className="grid-wb-stage-wrap">
+      {activeCaseResult&&<GridCaseResultCard result={activeCaseResult} compact onDismiss={()=>setActiveCaseResult(null)}/>}
       {error&&<><p role="alert">{error}</p>{target&&<button type="button" className="wb-btn" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>重新读取此视图</button>}</>}{progress&&<p role="status">{progress}</p>}
       {timing&&manifest?.schema==='gateway-electrical-view/2'&&manifest.representation==='source_node_breaker'&&<details aria-label="电气视图加载耗时" data-model-open-start-ms={timing.started}
         data-overview-ready-ms={timing.overviewMs} data-detail-complete-ms={timing.detailMs}>

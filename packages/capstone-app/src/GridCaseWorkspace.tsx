@@ -76,6 +76,49 @@ export type GridCaseSolveRequest = {
   prompt: string
 }
 
+export type GridCaseExecuteRequest = {
+  case_item: GridCaseItem
+  action: 'open_topology' | 'run_ac_powerflow' | 'run_section_recalc'
+  engine?: string
+  force_refresh?: boolean
+  expected_revision?: number
+}
+
+export type GridCaseSectionRecalc = {
+  reported_mw: number
+  computed_sum_mw: number
+  delta_mw: number
+  member_count: number
+  members?: Array<{ id: string; p_mw: number }>
+}
+
+export type GridCaseExecutionResult = {
+  schema: 'capstone-grid-case-execution/1'
+  status: 'delivered' | 'limited' | 'blocked' | 'stale_ignored'
+  mode: 'refresh' | 'recall' | 'blocked' | 'stale_ignored'
+  revision: number
+  case_id: string | null
+  observation_time: string | null
+  action: string | null
+  engine?: string | null
+  input_ref?: string | null
+  artifact_ref?: string | null
+  authority_ref?: string | null
+  run_ref?: string | null
+  solver_status?: string | null
+  converged?: boolean
+  overlay_allowed: boolean
+  claim_full_operating_case: boolean
+  metrics?: Record<string, string | number | boolean | null>
+  section_recalc?: GridCaseSectionRecalc | null
+  diagnostic_ref?: string | null
+  evidence_ref?: string | null
+  gap: string | null
+  next_offers: string[]
+  model_wakes: number
+  recalled_from_revision?: number
+}
+
 export type GridCaseWorkspaceProps = {
   transport: HttpThreadTransport
   back: () => void
@@ -84,6 +127,8 @@ export type GridCaseWorkspaceProps = {
   draft: (prompt: string) => void
   gatewayBound?: boolean
   admittedEngines?: readonly string[]
+  executionResult?: GridCaseExecutionResult | null
+  onExecutionResult?: (result: GridCaseExecutionResult) => void
 }
 
 const TIER_LABELS: Record<CapabilityTier, string> = {
@@ -228,6 +273,203 @@ function BranchDiagram({ item }: { item: BranchCaseItem }) {
   )
 }
 
+function formatExecutionStatus(result: GridCaseExecutionResult): string {
+  if (result.status === 'delivered') {
+    if (result.solver_status === 'converged') return '潮流已收敛'
+    if (result.solver_status === 'recalculated') return '断面复算完成'
+    if (result.solver_status === 'opened') return '拓扑已打开'
+    return '权威已交付'
+  }
+  if (result.status === 'limited') return '受限交付'
+  if (result.status === 'stale_ignored') return '过期结果已忽略'
+  return '策略阻断'
+}
+
+function formatExecutionMode(mode: GridCaseExecutionResult['mode']): string {
+  if (mode === 'recall') return '回执复用 (recall)'
+  if (mode === 'refresh') return '实时求解 (refresh)'
+  if (mode === 'stale_ignored') return '版本过期 (stale_ignored)'
+  return '门禁阻断 (blocked)'
+}
+
+export function GridCaseResultCard({
+  result,
+  compact = false,
+  busy = false,
+  onForceRefresh,
+  onDismiss,
+}: {
+  result: GridCaseExecutionResult
+  compact?: boolean
+  busy?: boolean
+  onForceRefresh?: () => void
+  onDismiss?: () => void
+}) {
+  const metricEntries =
+    result.status === 'delivered' && result.metrics
+      ? Object.entries(result.metrics).filter(([, value]) => value !== undefined && value !== null)
+      : []
+
+  return (
+    <section
+      className={`gc-result-card is-${result.status}${compact ? ' is-compact' : ''}`}
+      aria-label="权威算例执行结果"
+      data-status={result.status}
+      data-mode={result.mode}
+    >
+      <div className="gc-result-head">
+        <strong>{formatExecutionStatus(result)}</strong>
+        <div className="gc-result-badges">
+          <span className="gc-result-badge">{formatExecutionMode(result.mode)}</span>
+          <span className="gc-result-badge">
+            {result.model_wakes === 0 ? '零模型唤醒 (0)' : `模型唤醒 ${result.model_wakes}`}
+          </span>
+          <span className="gc-result-badge">rev {result.revision}</span>
+          {onDismiss && (
+            <button type="button" className="gc-btn" onClick={onDismiss}>
+              关闭
+            </button>
+          )}
+        </div>
+      </div>
+
+      <dl className="gc-kv gc-result-meta">
+        {result.case_id && (
+          <div>
+            <dt>算例 ID</dt>
+            <dd>
+              <code>{result.case_id.slice(0, 16)}</code>
+            </dd>
+          </div>
+        )}
+        {result.observation_time && (
+          <div>
+            <dt>观测时间</dt>
+            <dd>{result.observation_time}</dd>
+          </div>
+        )}
+        {result.engine && (
+          <div>
+            <dt>计算引擎</dt>
+            <dd>{result.engine}</dd>
+          </div>
+        )}
+        {result.authority_ref && (
+          <div>
+            <dt>权威来源</dt>
+            <dd>
+              <code>{result.authority_ref}</code>
+            </dd>
+          </div>
+        )}
+        {result.run_ref && (
+          <div>
+            <dt>运行回执</dt>
+            <dd>
+              <code>{result.run_ref}</code>
+            </dd>
+          </div>
+        )}
+        {result.artifact_ref && (
+          <div>
+            <dt>工件引用</dt>
+            <dd>
+              <code>{result.artifact_ref.slice(0, 16)}</code>
+            </dd>
+          </div>
+        )}
+        {result.solver_status && (
+          <div>
+            <dt>求解状态</dt>
+            <dd>{result.solver_status}</dd>
+          </div>
+        )}
+      </dl>
+
+      {result.status === 'delivered' && result.section_recalc && (
+        <dl className="gc-kv gc-result-metrics" aria-label="断面复算指标">
+          <div>
+            <dt>断面上报有功 (MW)</dt>
+            <dd>{result.section_recalc.reported_mw}</dd>
+          </div>
+          <div>
+            <dt>成员累加有功 (MW)</dt>
+            <dd>{result.section_recalc.computed_sum_mw}</dd>
+          </div>
+          <div>
+            <dt>复算差值 (MW)</dt>
+            <dd>{Number(result.section_recalc.delta_mw.toFixed(4))}</dd>
+          </div>
+          <div>
+            <dt>成员数量</dt>
+            <dd>{result.section_recalc.member_count}</dd>
+          </div>
+        </dl>
+      )}
+
+      {result.status === 'delivered' && !result.section_recalc && metricEntries.length > 0 && (
+        <dl className="gc-kv gc-result-metrics" aria-label="潮流计算指标">
+          {metricEntries.map(([key, value]) => (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>{String(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+
+      {result.status === 'delivered' && result.action === 'run_ac_powerflow' && !result.claim_full_operating_case && (
+        <small className="gc-result-scope">
+          局部计算实验结果，不代表全网运行工况。
+        </small>
+      )}
+
+      {result.status !== 'delivered' && (
+        <div className="gc-result-gap" role="alert">
+          <p>
+            <strong>缺口说明：</strong>
+            <code>{result.gap ?? 'execution_limited'}</code>
+            {!result.overlay_allowed && ' · 未允许潮流叠加，不作收敛结论。'}
+          </p>
+          {(result.diagnostic_ref || result.evidence_ref) && (
+            <p className="gc-result-refs">
+              {result.diagnostic_ref && (
+                <span>
+                  诊断引用 <code>{result.diagnostic_ref}</code>
+                </span>
+              )}
+              {result.evidence_ref && (
+                <span>
+                  证据引用 <code>{result.evidence_ref}</code>
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+      )}
+
+      {result.next_offers.length > 0 && (
+        <div className="gc-offers" aria-label="允许后续操作">
+          <span>允许后续：</span>
+          {result.next_offers.map(offer => (
+            <span key={offer} className="gc-offer-chip">
+              {offer}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {onForceRefresh && (
+        <div className="gc-actions">
+          <button type="button" className="gc-btn" disabled={busy} onClick={onForceRefresh}>
+            强制刷新重算
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export default function GridCaseWorkspace({
   transport,
   back,
@@ -236,6 +478,8 @@ export default function GridCaseWorkspace({
   draft,
   gatewayBound = true,
   admittedEngines = ADMITTED_CASE_ENGINES,
+  executionResult: controlledExecutionResult,
+  onExecutionResult,
 }: GridCaseWorkspaceProps) {
   const [kind, setKind] = useState<CaseKind>('branch')
   const [page, setPage] = useState(1)
@@ -249,9 +493,24 @@ export default function GridCaseWorkspace({
   const [retry, setRetry] = useState(0)
   const [selection, setSelection] = useState('')
   const [engine, setEngine] = useState('')
+  const [localExecResult, setLocalExecResult] = useState<GridCaseExecutionResult | null>(null)
+  const [execBusy, setExecBusy] = useState(false)
+  const [execError, setExecError] = useState('')
   const requestSeq = useRef(0)
+  const execSeq = useRef(0)
+  const execController = useRef<AbortController | null>(null)
+  const lastRevision = useRef<number | undefined>(controlledExecutionResult?.revision)
   const lastAppliedGrid = useRef<string | undefined>(undefined)
   const lastAppliedHistoryAt = useRef<string | undefined>(undefined)
+
+  useEffect(() => () => execController.current?.abort(), [])
+
+  const activeExecResult = localExecResult ?? controlledExecutionResult ?? null
+  if (activeExecResult && activeExecResult.status !== 'stale_ignored') {
+    if (lastRevision.current === undefined || activeExecResult.revision > lastRevision.current) {
+      lastRevision.current = activeExecResult.revision
+    }
+  }
 
   const gridParsed = useMemo(() => parseGridFilter(gridFilter), [gridFilter])
   const historyAtParsed = useMemo(() => normalizeHistoryAt(historyAtFilter), [historyAtFilter])
@@ -276,6 +535,9 @@ export default function GridCaseWorkspace({
   useEffect(() => {
     const controller = new AbortController()
     const seq = ++requestSeq.current
+    execController.current?.abort()
+    setExecBusy(false)
+    setExecError('')
     setFailed(false)
     setErrorMessage('')
     setData(undefined)
@@ -304,6 +566,9 @@ export default function GridCaseWorkspace({
   const item = data?.cases.find(c => c.case_id === selection && c.kind === kind)
 
   function chooseCase(nextId: string) {
+    execController.current?.abort()
+    setExecBusy(false)
+    setExecError('')
     setSelection(nextId)
     const found = data?.cases.find(c => c.case_id === nextId && c.kind === kind)
     if (!found) {
@@ -367,6 +632,49 @@ export default function GridCaseWorkspace({
     }
   }, [item, engine, gatewayBound, admittedEngines])
 
+  function runZeroWakeExecute(
+    targetItem: GridCaseItem,
+    action: 'run_ac_powerflow' | 'run_section_recalc',
+    options?: { forceRefresh?: boolean; engineOverride?: string },
+  ) {
+    if (typeof transport.executeGridCase !== 'function') return
+    execController.current?.abort()
+    const controller = new AbortController()
+    execController.current = controller
+    const seq = ++execSeq.current
+    setExecBusy(true)
+    setExecError('')
+    const selectedEngine = action === 'run_ac_powerflow' ? (options?.engineOverride ?? engine) : undefined
+    transport
+      .executeGridCase(
+        {
+          case_item: targetItem,
+          action,
+          ...(selectedEngine ? { engine: selectedEngine } : {}),
+          ...(options?.forceRefresh ? { force_refresh: true } : {}),
+          ...(lastRevision.current !== undefined ? { expected_revision: lastRevision.current } : {}),
+        },
+        controller.signal,
+      )
+      .then(result => {
+        if (controller.signal.aborted || execSeq.current !== seq) return
+        if (result.status !== 'stale_ignored') {
+          lastRevision.current = Math.max(lastRevision.current ?? 0, result.revision)
+        }
+        setLocalExecResult(result)
+        onExecutionResult?.(result)
+      })
+      .catch(cause => {
+        if (controller.signal.aborted || execSeq.current !== seq) return
+        setExecError(cause instanceof Error && cause.message ? cause.message : '权威算例执行失败。')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && execSeq.current === seq) {
+          setExecBusy(false)
+        }
+      })
+  }
+
   function triggerSolve(action: 'run_ac_powerflow' | 'run_section_recalc') {
     if (!item || !policy) return
     const prompt = buildCasePrompt(item, action, {
@@ -380,6 +688,8 @@ export default function GridCaseWorkspace({
         ...(action === 'run_ac_powerflow' ? { engine } : {}),
         prompt,
       })
+    } else if (typeof transport.executeGridCase === 'function') {
+      runZeroWakeExecute(item, action)
     } else {
       draft(prompt)
     }
@@ -718,6 +1028,7 @@ export default function GridCaseWorkspace({
                       <button
                         type="button"
                         className="gc-btn gc-draft"
+                        disabled={execBusy}
                         onClick={() => triggerSolve('run_ac_powerflow')}
                       >
                         导入并执行交流潮流
@@ -727,6 +1038,7 @@ export default function GridCaseWorkspace({
                       <button
                         type="button"
                         className="gc-btn gc-draft"
+                        disabled={execBusy}
                         onClick={() => triggerSolve('run_section_recalc')}
                       >
                         复算断面成员有功
@@ -736,6 +1048,40 @@ export default function GridCaseWorkspace({
                       生成分析指令草稿
                     </button>
                   </div>
+                )}
+
+                {execBusy && (
+                  <p role="status" className="gc-status">
+                    正在执行权威算例计算（零模型唤醒）…
+                  </p>
+                )}
+
+                {execError && (
+                  <p role="alert" className="gc-alert">
+                    {execError}
+                  </p>
+                )}
+
+                {activeExecResult && activeExecResult.case_id === item.case_id && (
+                  <GridCaseResultCard
+                    result={activeExecResult}
+                    busy={execBusy}
+                    onForceRefresh={
+                      typeof transport.executeGridCase === 'function' &&
+                      (activeExecResult.action === 'run_ac_powerflow' ||
+                        activeExecResult.action === 'run_section_recalc')
+                        ? () =>
+                            runZeroWakeExecute(
+                              item,
+                              activeExecResult.action as 'run_ac_powerflow' | 'run_section_recalc',
+                              {
+                                forceRefresh: true,
+                                engineOverride: activeExecResult.engine ?? undefined,
+                              },
+                            )
+                        : undefined
+                    }
+                  />
                 )}
               </article>
             )}

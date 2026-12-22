@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HttpThreadTransport } from './threadHttpTransport'
 import { admitCaseAction } from './gridCasePolicy'
-import GridCaseWorkspace from './GridCaseWorkspace'
+import GridCaseWorkspace, { type GridCaseExecutionResult } from './GridCaseWorkspace'
 import ElectricalModelWorkspace from './ElectricalModelWorkspace'
+import ThreadModelPane from './ThreadModelPane'
 import { ELECTRICAL_STREAMS } from './electricalModelView'
 
 afterEach(() => {
@@ -571,6 +572,190 @@ it('shows an error without clearing state when opening topology from a case with
   fireEvent.click(screen.getByRole('button', { name: '打开电网拓扑' }))
 
   await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/未知省网/))
+})
+
+it('executes zero-wake AC powerflow via transport.executeGridCase and displays Authority result card + recall/force-refresh', async () => {
+  const gridCasePage = vi.fn().mockResolvedValue({ cases: [branchRow], more: false, server_filtered: true })
+  const deliveredRefresh: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 1,
+    case_id: branchRow.case_id,
+    observation_time: branchRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    artifact_ref: 'a'.repeat(64),
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-ac-1',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: false,
+    metrics: { loss_mw: 1.6, max_loading_pct: 62.5 },
+    gap: null,
+    next_offers: ['inspect_results', 'open_topology'],
+    model_wakes: 0,
+  }
+  const deliveredRecall: GridCaseExecutionResult = {
+    ...deliveredRefresh,
+    mode: 'recall',
+  }
+  const executeGridCase = vi
+    .fn()
+    .mockResolvedValueOnce(deliveredRefresh)
+    .mockResolvedValueOnce(deliveredRecall)
+  const transport = { gridCasePage, executeGridCase } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: branchRow.case_id } })
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+
+  await screen.findByText('registered:grid-simulator')
+  expect(screen.getByText('run-ac-1')).toBeTruthy()
+  expect(screen.getByText('converged')).toBeTruthy()
+  expect(screen.getByText('1.6')).toBeTruthy()
+  expect(screen.getByText(/零模型唤醒/)).toBeTruthy()
+  expect(screen.getByText(/局部计算实验结果/)).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '强制刷新重算' }))
+  await waitFor(() => expect(executeGridCase).toHaveBeenCalledTimes(2))
+  expect(executeGridCase.mock.calls[1][0]).toMatchObject({ force_refresh: true })
+  expect(screen.getByText(/回执复用/)).toBeTruthy()
+})
+
+it('shows explicit limited-delivery gap notice on non-converged solve and renders section recalc delta', async () => {
+  const gridCasePage = vi.fn().mockImplementation((query: { kind: string }) =>
+    Promise.resolve({ cases: query.kind === 'section' ? [sectionRow] : [branchRow], more: false, server_filtered: true })
+  )
+  const nonConverged: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'limited',
+    mode: 'refresh',
+    revision: 1,
+    case_id: branchRow.case_id,
+    observation_time: branchRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    artifact_ref: 'b'.repeat(64),
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-fail-1',
+    solver_status: 'not_converged',
+    converged: false,
+    overlay_allowed: false,
+    claim_full_operating_case: false,
+    diagnostic_ref: 'diag:sha256:9999',
+    evidence_ref: 'ev:sha256:8888',
+    gap: 'ac_powerflow_diverged',
+    next_offers: ['inspect_topology', 'review_diagnostics'],
+    model_wakes: 0,
+  }
+  const sectionResult: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 2,
+    case_id: sectionRow.case_id,
+    observation_time: sectionRow.observation_time,
+    action: 'run_section_recalc',
+    authority_ref: 'deterministic:section-recalc',
+    run_ref: 'section-recalc:333333333333:r2',
+    solver_status: 'recalculated',
+    overlay_allowed: false,
+    claim_full_operating_case: false,
+    section_recalc: {
+      reported_mw: 1280.5,
+      computed_sum_mw: 1281.4,
+      delta_mw: 0.9,
+      member_count: 4,
+    },
+    gap: null,
+    next_offers: ['review_section_members'],
+    model_wakes: 0,
+  }
+  const executeGridCase = vi
+    .fn()
+    .mockResolvedValueOnce(nonConverged)
+    .mockResolvedValueOnce(sectionResult)
+  const transport = { gridCasePage, executeGridCase } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: branchRow.case_id } })
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+
+  await screen.findByText('ac_powerflow_diverged')
+  expect(screen.getByText('受限交付')).toBeTruthy()
+  expect(screen.getByText('diag:sha256:9999')).toBeTruthy()
+  expect(screen.getByText(/未允许潮流叠加/)).toBeTruthy()
+  expect(screen.queryByText('潮流已收敛')).toBeNull()
+
+  fireEvent.change(screen.getByRole('combobox', { name: '算例类别' }), { target: { value: 'section' } })
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: sectionRow.case_id } })
+  fireEvent.click(screen.getByRole('button', { name: '复算断面成员有功' }))
+
+  await screen.findByText('1281.4')
+  expect(screen.getByText('0.9')).toBeTruthy()
+  expect(screen.getByText('deterministic:section-recalc')).toBeTruthy()
+})
+
+it('renders active gateway case result summary inside ThreadModelPane', () => {
+  const snapshot = {
+    schema: 'capstone-thread-snapshot/1',
+    threadId: 'thr_1',
+    runId: 'run_1',
+    status: 'idle',
+    activeModelContext: {
+      id: 'ctx_1',
+      modelId: 'ieee39',
+      modelRevision: 'rev1',
+      implementationFamily: 'pandapower',
+      selectionRevision: 1,
+    },
+    latestEventSeq: 1,
+    messages: [],
+    pendingCommands: [],
+  } as unknown as Parameters<typeof ThreadModelPane>[0]['snapshot']
+
+  const caseResult: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'recall',
+    revision: 3,
+    case_id: fullRow.case_id,
+    observation_time: fullRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-full-3',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: true,
+    metrics: { loss_mw: 4.2 },
+    gap: null,
+    next_offers: ['inspect_results'],
+    model_wakes: 0,
+  }
+
+  render(
+    <ThreadModelPane
+      snapshot={snapshot}
+      viewedPage="page_1"
+      activePage="page_1"
+      gridPages={[]}
+      isHistorical={false}
+      projectionEventSeq={1}
+      previewDiagram={null}
+      modelOptions={[]}
+      onSelectPage={vi.fn()}
+      gridCaseResult={caseResult}
+    />
+  )
+
+  expect(screen.getByLabelText('权威算例执行结果')).toBeTruthy()
+  expect(screen.getByText('registered:grid-simulator')).toBeTruthy()
+  expect(screen.getByText('run-full-3')).toBeTruthy()
+  expect(screen.getByText('4.2')).toBeTruthy()
 })
 
 

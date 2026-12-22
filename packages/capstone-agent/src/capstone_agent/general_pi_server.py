@@ -3416,6 +3416,77 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
             if document['operation'] == 'national_cases':
                 from .grid_case_catalog import case_page
                 return run_http(case_page(access, document['arguments']))
+            if document['operation'] == 'national_case_execute':
+                from .grid_case_execution import NationalCaseReceiptJournal, execute_national_case_action
+                args = document['arguments']
+                allowed_exec_keys = {
+                    'case_item', 'action', 'engine', 'force_refresh',
+                    'expected_revision', 'section_packet', 'thread_id',
+                }
+                if (not isinstance(args, dict)
+                        or not {'case_item', 'action'} <= set(args) <= allowed_exec_keys
+                        or not isinstance(args['case_item'], dict)
+                        or not isinstance(args['action'], str)):
+                    raise GatewayError('gateway_connection_input_invalid')
+                if 'engine' in args and args['engine'] is not None and not isinstance(args['engine'], str):
+                    raise GatewayError('gateway_connection_input_invalid')
+                if 'force_refresh' in args and type(args['force_refresh']) is not bool:
+                    raise GatewayError('gateway_connection_input_invalid')
+                if ('expected_revision' in args and args['expected_revision'] is not None
+                        and (type(args['expected_revision']) is not int or args['expected_revision'] < 0)):
+                    raise GatewayError('gateway_connection_input_invalid')
+                if 'section_packet' in args and args['section_packet'] is not None and not isinstance(args['section_packet'], dict):
+                    raise GatewayError('gateway_connection_input_invalid')
+                thread_scope = args.get('thread_id')
+                if thread_scope is not None and (not isinstance(thread_scope, str) or not thread_scope.strip()):
+                    raise GatewayError('gateway_connection_input_invalid')
+                stream_key = f"{binding.get('connection_id', '')}:{binding['instance_id']}:{thread_scope or 'default'}"
+                journal = NationalCaseReceiptJournal(
+                    host.root / 'receipts' / 'national-grid-cases.sqlite3',
+                    stream=stream_key,
+                )
+                custom_broker = getattr(target, 'national_case_broker', None)
+                custom_solver = getattr(target, 'national_case_solver', None)
+                custom_section_reader = getattr(target, 'national_case_section_reader', None)
+                if custom_section_reader is None and isinstance(args.get('section_packet'), dict):
+                    section_packet = args['section_packet']
+                    custom_section_reader = lambda _q, _pkt=section_packet: _pkt
+                elif custom_section_reader is None and args['action'] == 'run_section_recalc':
+                    def _gateway_section_reader(query):
+                        async def _read():
+                            catalog = getattr(access, 'catalog', None) or {}
+                            tools = catalog.get('tools', {}) if isinstance(catalog, dict) else {}
+                            names = [k for k, v in tools.items() if isinstance(v, dict) and v.get('name') == 'get_national_grid_case']
+                            if len(names) != 1:
+                                raise GatewayError('gateway_connection_input_invalid')
+                            tool_name = names[0]
+                            annotations = tools[tool_name].get('annotations')
+                            if (not isinstance(annotations, dict)
+                                    or annotations.get('readOnlyHint') is not True
+                                    or annotations.get('destructiveHint') is not False
+                                    or not catalog.get('tool_hashes', {}).get(tool_name)):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            async with asyncio.timeout(10):
+                                reply = await access.client.call(tool_name, query, catalog)
+                            packet = reply.get('structuredContent') if isinstance(reply, dict) else None
+                            data = packet.get('data') if isinstance(packet, dict) and packet.get('status') == 'ok' else None
+                            if not isinstance(data, dict):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            return data
+                        return run_http(_read())
+                    custom_section_reader = _gateway_section_reader
+                return execute_national_case_action(
+                    journal,
+                    binding,
+                    args['case_item'],
+                    action=args['action'],
+                    engine=args.get('engine'),
+                    broker=custom_broker,
+                    solver=custom_solver,
+                    section_reader=custom_section_reader,
+                    force_refresh=args.get('force_refresh', False),
+                    expected_revision=args.get('expected_revision'),
+                )
             if document['operation'] == 'discovery_map':
                 from .gateway_discovery_map import GatewayMapStore
                 args = document['arguments']
@@ -4578,7 +4649,7 @@ def main():
                                  '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
                                  'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
                                  'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',
-                                 'gateway_investigation.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_policy_generated.py',
+                                 'gateway_investigation.py', 'gateway_model_artifact.py', 'gateway_retrieval_plan.py', 'goal_mode.py', 'grid_case_catalog.py', 'grid_case_execution.py', 'grid_case_policy_generated.py',
                                  'managed_resource_http.py', 'model_context_diagnostics.py', 'model_context_policy.py',
                                  'native_document_types.py', 'native_execution_authority.py', 'native_execution_renewal.py',
                                  'query_delivery.py', 'session_goal_plan.py', 'skill_activity.py', 'task_planning_policy.py',

@@ -463,3 +463,76 @@ it('enforces thread binding, serializes optional filters, and validates payloads
 
   await expect(bound.gridCasePage({ kind: 'topology', page: 1 })).rejects.toThrow('算例目录响应无效。')
 })
+
+it('enforces thread binding, serializes payload, and validates responses in executeGridCase', async () => {
+  const validResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 1,
+    case_id: '2'.repeat(64),
+    observation_time: '2026-12-20T23:59:00+08:00',
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-1',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: false,
+    metrics: { loss_mw: 1.6 },
+    gap: null,
+    next_offers: ['inspect_results'],
+    model_wakes: 0,
+  }
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(validResult))
+    .mockResolvedValueOnce(Response.json({ schema: 'wrong/1' }))
+
+  const caseItem = {
+    case_id: '2'.repeat(64),
+    grid: '测试省网',
+    kind: 'branch' as const,
+    name: '线路甲',
+    observation_time: '2026-12-20T23:59:00+08:00',
+    demo_only: false,
+    power_flow_ready: true,
+    real_power_flow_ready: false,
+    engines: ['pandapower'],
+    capability_tier: 'local_experiment' as const,
+    allowed_actions: ['open_topology' as const, 'run_ac_powerflow' as const],
+    vn_kv: 220,
+    ends: ['11', '12'],
+    node_ids: ['21', '22'],
+    measured: [[10, 2, 3, 4], [-9, 5, 6, 7]],
+  }
+
+  const unbound = new HttpThreadTransport('https://api.example', 'operator', fetcher)
+  await expect(
+    unbound.executeGridCase({ case_item: caseItem, action: 'run_ac_powerflow', engine: 'pandapower' }),
+  ).rejects.toThrow('需要会话绑定的数据网关')
+  expect(fetcher).not.toHaveBeenCalled()
+
+  const bound = unbound.forThread('thr_case_2')
+  const first = await bound.executeGridCase({
+    case_item: caseItem,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    expected_revision: 0,
+  })
+  expect(first).toEqual(validResult)
+  expect(fetcher.mock.calls[0][0]).toBe(
+    'https://api.example/api/v1/threads/thr_case_2/grid-sources/data-gateway/cases/execute',
+  )
+  expect(fetcher.mock.calls[0][1]?.method).toBe('POST')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    case_item: caseItem,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    expected_revision: 0,
+  })
+
+  await expect(
+    bound.executeGridCase({ case_item: caseItem, action: 'run_ac_powerflow', engine: 'pandapower' }),
+  ).rejects.toThrow('算例执行结果响应无效。')
+})
