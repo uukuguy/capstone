@@ -677,7 +677,9 @@ def output_projection(state, result, details, alias):
         problem = ((row.get("receipt") or {}).get("outline") or {}).get("rejected")
         if any(nodes[k]["status"] != "ok" for k in row["depends"]):
             problem = "input"
-        captions = OUTPUT_NOTICES.get(problem, OUTPUT_NOTICES["unverified"])
+        if problem is not None and not isinstance(problem, str):
+            raise TraceError(state["seq"], "Output")
+        captions = OUTPUT_NOTICES.get(problem or "unverified", OUTPUT_NOTICES["unverified"])
         notice = result["text"] == captions[int(not re.search(r"[\u3400-\u9fff]", state["instruction"]))]
     return dict(facts, outputSource=valid, outputNotice=notice)
 
@@ -700,6 +702,44 @@ OUTPUT_NOTICES = {
                    "The selected calculation did not produce a verified result. The record is saved. "
                    "Check the time column, sample range and selected parameters."),
 }
+
+
+def question_projection(state, alias):
+    """Keep identities and ordering for TLC. Do not use the online coverage decision."""
+    sets = dict(qOpen=set(), qFindings=set(), qEvidence=set(), qActions=set())
+    if state["status"] != "done":
+        return sets
+    nodes = state["nodes"]
+    for key, node in nodes.items():
+        if (node["kind"] in {"goal", "question", "commitment"}
+                and node["status"] in {"open", "limited", "suspended"}
+                and node.get("host_requirement", {}).get("required", True)):
+            sets["qOpen"].add(record(node=alias(key), at=node.get("recorded_at", 0),
+                                     canAnswer=node["kind"] == "question" and node["status"] == "open"))
+    if not sets["qOpen"]:
+        return sets
+    for key, node in nodes.items():
+        if not node.get("targets") or node["status"] in {"invalidated", "withdrawn", "abandoned"}:
+            continue
+        at = node.get("recorded_at", 0)
+        if node["kind"] == "finding":
+            for target in node["targets"]:
+                sets["qFindings"].add(record(node=alias(key), target=alias(target), at=at,
+                                             supported=node["status"] == "supported"))
+            for ref in node["refs"]:
+                source = nodes[ref]
+                origin = nodes[source.get("source_node", ref)]
+                sets["qEvidence"].add(record(finding=alias(key), node=alias(ref), req=alias(source.get("request")),
+                                             ok=all(n["status"] == "ok" and bool(n.get("receipt", {}).get("ref"))
+                                                    for n in (source, origin))))
+        elif node["kind"] in {"read", "external"}:
+            for target in node["targets"]:
+                sets["qActions"].add(record(target=alias(target), at=at,
+                                            pending=node["status"] in {"planned", "running"},
+                                            noticed="receipt" in node or node["status"] == "blocked",
+                                            seen=node.get("observed_at", at), same=alias(node.get("same_view_as")),
+                                            reused=alias(node.get("reused_from"))))
+    return sets
 
 
 def projection(state, patch, details, kind, alias, current_materials=False, current_guidance=False):
@@ -756,7 +796,8 @@ def projection(state, patch, details, kind, alias, current_materials=False, curr
             plan_policy and type(state.get("planned")) is not bool):
         raise TraceError(state["seq"], "Planning")
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
-    return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
+    return dict(**acceptance(state, result, alias), **question_projection(state, alias),
+                **material_projection(state, result, alias, current_materials),
                 **output_projection(state, result, details, alias),
                 **recovery_projection(state, result, details),
                 **reference_projection(state, alias), **guidance_projection(state, result, alias, current_guidance),

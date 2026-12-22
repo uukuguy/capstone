@@ -554,6 +554,8 @@ class WorkJournal:
                 state, previous = saved["state"], saved["last"]
                 require(db.execute("SELECT checksum FROM work_events WHERE stream=? AND seq=?",
                                    (self.stream, seq)).fetchone() == (previous,), "Detached checkpoint")
+                if state.get("status") == "done" and "action_contract" in state:
+                    work_acceptance.verify(state, state["nodes"], state["result"])
             for body, checksum in db.execute(
                     "SELECT body,checksum FROM work_events WHERE stream=? AND seq>? AND (? IS NULL OR seq<=?) ORDER BY seq",
                     (self.stream, state.get("seq", 0), at, at)):

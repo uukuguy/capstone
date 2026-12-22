@@ -147,3 +147,31 @@ OUTPUT = {
     (True, True, True, True, True, True, 'limited'): 'limited',
     (True, True, True, True, True, True, 'needs_input'): 'limited',
 }
+
+# Current finding, pending review, supported, verified sources.
+QUESTIONS = {
+    (False, False, False, False): 'open',
+    (False, False, False, True): 'open',
+    (False, False, True, False): 'open',
+    (False, False, True, True): 'open',
+    (False, True, False, False): 'open',
+    (False, True, False, True): 'open',
+    (False, True, True, False): 'open',
+    (False, True, True, True): 'open',
+    (True, False, False, False): 'limited',
+    (True, False, False, True): 'limited',
+    (True, False, True, False): 'limited',
+    (True, False, True, True): 'answered',
+    (True, True, False, False): 'review',
+    (True, True, False, True): 'review',
+    (True, True, True, False): 'review',
+    (True, True, True, True): 'review',
+}
+
+# Complete delivery, this gap listed.
+ALLOWS_GAP = {
+    (False, False): False,
+    (False, True): True,
+    (True, False): False,
+    (True, True): False,
+}

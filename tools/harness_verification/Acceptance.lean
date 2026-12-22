@@ -130,6 +130,42 @@ theorem preserveQuestion (r c s b : Bool) :
 theorem preserveLimit (r c s b : Bool) :
     decideScope .limited r c s b = .limited := by rfl
 
+-- Links are explicit and scoped to the current version of each question.
+-- The producer checks receipt identity. No count can stand in for a link.
+inductive Review where
+  | unanswered | review | limited | answered
+  deriving DecidableEq, Repr
+
+def question (linked pending supported verified : Bool) : Review :=
+  if !linked then .unanswered
+  else if pending then .review
+  else if supported && verified then .answered else .limited
+
+theorem answeredIff (l p s v : Bool) :
+    question l p s v = .answered ↔ l = true ∧ p = false ∧ s = true ∧ v = true := by
+  cases l <;> cases p <;> cases s <;> cases v <;> decide
+
+theorem unlinkedRemainsOpen (p s v : Bool) : question false p s v = .unanswered := by
+  simp [question]
+
+theorem pendingNeedsReview (s v : Bool) : question true true s v = .review := by
+  simp [question]
+
+def allowsGap (complete listed : Bool) : Bool := !complete && listed
+
+def preservesGaps (complete : Bool) (unresolved : List Nat) (listed : Nat → Bool) : Bool :=
+  unresolved.all fun key => allowsGap complete (listed key)
+
+theorem everyGapNamed {key : Nat} {complete : Bool} {unresolved : List Nat} {listed : Nat → Bool}
+    (member : key ∈ unresolved) (ok : preservesGaps complete unresolved listed = true) :
+    complete = false ∧ listed key = true := by
+  simp only [preservesGaps, List.all_eq_true] at ok
+  simpa [allowsGap] using ok key member
+
+theorem noGapsAllowedOnSuccess (keys : List Nat) (listed : Nat → Bool) :
+    preservesGaps true keys listed = true ↔ keys = [] := by
+  cases keys <;> simp [preservesGaps, allowsGap]
+
 abbrev Span := Nat × Nat
 
 -- Use half-open ranges. No sorting assumption is necessary for soundness.
@@ -182,6 +218,11 @@ end Acceptance
 #print axioms Acceptance.waitForReceipt
 #print axioms Acceptance.reviewStillOpen
 #print axioms Acceptance.selectedReadComplete
+#print axioms Acceptance.answeredIff
+#print axioms Acceptance.unlinkedRemainsOpen
+#print axioms Acceptance.pendingNeedsReview
+#print axioms Acceptance.everyGapNamed
+#print axioms Acceptance.noGapsAllowedOnSuccess
 
 open Acceptance
 
@@ -215,6 +256,14 @@ def main : IO Unit := do
             for z in [false, true] do
               for v in [Verdict.complete, .reported, .limited, .needs_input] do
                 IO.println s!"{r} {b} {i} {c} {s} {z} {repr v} {repr (finishRead r b i c s z v)}"
+  for l in [false, true] do
+    for p in [false, true] do
+      for s in [false, true] do
+        for v in [false, true] do
+          IO.println s!"{l} {p} {s} {v} {repr (question l p s v)}"
+  for c in [false, true] do
+    for b in [false, true] do
+      IO.println s!"{c} {b} {allowsGap c b}"
   for a in [:5] do
     for b in [:5] do
       for c in [:5] do

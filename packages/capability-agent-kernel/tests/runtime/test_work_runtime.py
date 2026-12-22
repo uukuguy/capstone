@@ -344,6 +344,63 @@ def test_questions_bind_selected_reads_reviews_and_current_delivery_without_a_su
     assert state["model_count"] == 3 and state["result"]["limits"] == ["coverage", "span"]
 
 
+@pytest.mark.parametrize("fault", ["missing", "promoted", "unlinked", "duplicate", "empty", "stale"])
+def test_replay_checks_individual_questions_even_with_equal_finding_counts(tmp_path, fault):
+    from capability_agent.runtime.work_journal import _verify_basis, changes
+
+    work = start(tmp_path)
+    keys = ["scope", "method", "tracking", "response"]
+    select(work, *(question(k) for k in keys), read("source"))
+    observe(work, work.dispatch()[0])
+    claim = work.claim()
+    before = work.journal.load()
+    linked = fault not in {"missing", "promoted"}
+    findings = [dict(id="f_" + k, version=0, kind="finding", status="supported",
+                     text="Observed " + k, refs=["source"], targets=[k] if linked else []) for k in keys]
+    answer = dict(text="Observed results", refs=["source"], outcome="complete" if linked else "limited",
+                  limits=[] if linked else keys)
+    work.decide(claim["request"], {}, records=findings, build_answer=lambda _: answer, require_assessments=True)
+    after = work.journal.load(replay=True)
+    patch = changes(before, after)
+    _verify_basis(before, "decision", patch)
+    last = patch["nodes"]["f_response"]
+    if fault == "missing":
+        patch["result"]["limits"].pop()
+    elif fault == "promoted":
+        patch["result"].update(limits=[], outcome="complete")
+    elif fault == "unlinked":
+        last["targets"] = []
+    elif fault == "duplicate":
+        last["targets"] = ["method"]
+    elif fault == "empty":
+        last["refs"] = []
+    else:
+        last["recorded_at"] = before["nodes"]["response"]["recorded_at"] - 1
+    with pytest.raises(InvalidPlan, match="Unreported open work"):
+        _verify_basis(before, "decision", patch)
+
+
+def test_saved_checkpoint_cannot_omit_an_open_question_with_a_fresh_checksum(tmp_path):
+    import json
+    from capability_agent.runtime.work_graph import digest, encode
+
+    journal = WorkJournal(tmp_path / "state.db", "ws", "work", checkpoint_every=1)
+    work = Work(journal, lambda: ACCESS)
+    work.instruct("first", "Verify", scope={}, expected=0)
+    select(work, question("unresolved"), read("source"))
+    observe(work, work.dispatch()[0])
+    work.decide(work.claim()["request"], {"answer": dict(text="Needs review", outcome="limited",
+                                                       refs=["source"], limits=["unresolved"])})
+    assert journal.load()["result"]["limits"] == ["unresolved"]
+    with sqlite3.connect(tmp_path / "state.db") as db:
+        saved = json.loads(db.execute("SELECT body FROM work_snapshots").fetchone()[0])
+        saved["state"]["result"]["limits"] = []
+        db.execute("UPDATE work_snapshots SET body=?, checksum=?", (encode(saved), digest(saved)))
+    with pytest.raises(InvalidPlan, match="Unreported open work"):
+        journal.load()
+    assert journal.load(replay=True)["result"]["limits"] == ["unresolved"]
+
+
 def test_decision_scope_is_the_current_event_not_every_previous_unresolved_read(tmp_path):
     w = start(tmp_path, max_models=3)
     start_claim = select(w, question("a"), question("b"), read("one", targets=["a"]),

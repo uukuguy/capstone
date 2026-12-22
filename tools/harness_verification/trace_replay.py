@@ -143,6 +143,7 @@ def output_sample(root, jar):
             work.finish_limit(output_notice(state), capacity=1, expected=state["seq"], additional_limits=extra)
         events = open_rows(path)
         rows = project(events)
+        assert isinstance(scope["output_selection"], str)
         assert not any(v in tla(tuple(rows)) for v in (text, "private-", scope["output_selection"]))
         validate(rows, jar)
         for mutation in ("author", "outcome", "source" if mode == "success" else "caption"):
@@ -486,6 +487,7 @@ def observation_sample(path, jar):
     ok = dict(path=["recorded"], value=True)
     goal = dict(base, mode="measurement", source_sha256=source["sha256"], facts=[count, peak, ok])
     rows = project(events, expected_observation=goal, history=page)
+    assert isinstance(source["sha256"], str)
     assert all(secret not in tla(tuple(rows)) for secret in ("private-", "peak", owner, source["sha256"]))
     validate(rows, jar)
     try:
@@ -719,11 +721,13 @@ def replacement_sample(path, jar, *, resumed=False):
     call = work.claim(managed=True)
     work.bind_dispatch(call["request"], "channel")
     assert work.permit_dispatch(call["request"], "channel", call["digest"])
-    options = dict(origin["parameters"], input=origin["variable"])
+    parameters, current_source = origin["parameters"], origin["source"]
+    assert isinstance(parameters, dict) and isinstance(current_source, dict)
+    options = dict(parameters, input=origin["variable"])
     choice = dict(ticket=scope["replacement"], route="carried")
     work.decide(call["request"], {}, external=[
         dict(tool=tool, request="private-request", id="new", fingerprint=series_fingerprint(options, choice), report=True)])
-    result = dict(sha256=origin["source"]["sha256"], synthetic=True)
+    result = dict(sha256=current_source["sha256"], synthetic=True)
     transfer = dict(origin=origin, scope_ref=chosen, route=accepted["route"], effects=["bind", "run"], axis={})
     proof = dict(options=options, variable=origin["variable"], result_digest=stamp(result),
                  role="replacement", replacement=transfer, scope_choice=choice)
@@ -922,6 +926,74 @@ def rejection_sample(path, jar):
         raise AssertionError("A bounded failure cannot satisfy an unfulfilled request")
 
 
+def question_sample(root, jar):
+    """One observation and four findings do not establish four question links."""
+    from capability_agent.runtime.work_journal import reduce_event
+
+    access = Access("session", "run", "owner", "access", "source",
+                    {"read": Grant("v1", (), lambda args: not args)})
+    keys = ["scope", "method", "tracking", "response"]
+
+    def claim(work, channel):
+        ticket = work.claim(managed=True)
+        work.bind_dispatch(ticket["request"], channel)
+        assert work.permit_dispatch(ticket["request"], channel, ticket["digest"])
+        return ticket["request"]
+
+    for linked in (False, True):
+        path = root / f"questions-{linked}.sqlite3"
+        work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+        work.instruct("input", "Review the material", expected=0, scope={"acceptance_policy": "work-acceptance/1"})
+        steps: list[dict] = [dict(id=k, kind="question", text="Check " + k, version=0, status="open")
+                             for k in keys]
+        steps.append(dict(id="sample", version=0, tool="read", arguments={}, targets=keys))
+        work.decide(claim(work, "start"), {"changes": steps})
+        job, = work.dispatch()
+        work.observe(job["request"], status="ok", ref="private", summary="Checked")
+        findings = [dict(id="f_" + k, kind="finding", text="Observed " + k, version=0, status="supported",
+                         refs=["sample"], targets=[k] if linked else []) for k in keys]
+        answer = dict(text="Current observations", outcome="complete" if linked else "limited",
+                      refs=["sample"], limits=[] if linked else keys)
+        work.decide(claim(work, "assess"), {}, records=findings, require_assessments=True, build_answer=lambda _: answer)
+        events = open_rows(path)
+        validate(project(events), jar)
+        for fault in (("unlinked", "duplicate", "empty", "stale", "weak") if linked else ("missing", "promoted")):
+            changed = deepcopy(events)
+            patch = changed[-1]["patch"]
+            row = patch["nodes"]["f_response"]
+            if fault == "missing":
+                patch["result"]["limits"].pop()
+            elif fault == "promoted":
+                patch["result"].update(limits=[], outcome="complete")
+                patch["result"]["acceptance"]["verdict"] = "reported"
+            elif fault == "unlinked":
+                row["targets"] = []
+            elif fault == "duplicate":
+                row["targets"] = ["method"]
+            elif fault == "empty":
+                row["refs"] = []
+            elif fault == "stale":
+                row["recorded_at"] = 1
+            else:
+                row["status"] = "limited"
+            updated = checked_events(reseal(changed))
+            state = {}
+            try:
+                for event in updated:
+                    reduce_event(state, event)
+            except InvalidPlan as exc:
+                assert str(exc) == "Unreported open work" and state["seq"] == len(events) - 1
+            else:
+                raise AssertionError(f"Journal accepted an invalid question link: {fault}")
+            try:
+                validate(project(updated), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Questions", len(events)), str(exc)
+            else:
+                raise AssertionError(f"TLC accepted an invalid question link: {fault}")
+    print("WorkTrace checked linked and open questions and rejected seven substitutions.")
+
+
 def parallel_sample(path, jar):
     """Recheck an independent continuation under a live managed permit."""
     grant = Grant("v1", (), lambda args: set(args) == {"q"}, reusable=True)
@@ -998,6 +1070,7 @@ def reseal(events):
 
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
+        question_sample(Path(tmp), jar)
         planning_sample(Path(tmp), jar)
         observation_sample(Path(tmp) / "observations.sqlite3", jar)
         range_sample(Path(tmp) / "ranges.sqlite3", jar)

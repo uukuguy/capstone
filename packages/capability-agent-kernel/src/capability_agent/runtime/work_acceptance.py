@@ -1,8 +1,61 @@
 """A host-selected scope can be checked. An unscoped answer is only reported."""
-from .acceptance_policy import AMEND, DIRECT, OUTPUT, REPORT, VERDICTS
+from .acceptance_policy import ALLOWS_GAP, AMEND, DIRECT, OUTPUT, QUESTIONS, REPORT, VERDICTS
 from .work_graph import MAX_NODES, OBSERVED, RETIRED, classify, closure, digest, require
 
 POLICY = "work-acceptance/1"
+
+
+def question_reviews(nodes):
+    """Derive coverage from explicit model links, without guessing the meaning of a read."""
+    questions = {k: row for k, row in nodes.items() if row["kind"] == "question" and row["status"] == "open"}
+    if not questions:
+        return {}
+    linked = {key: [] for key in questions}
+    for key, row in nodes.items():
+        if row["status"] in {"invalidated", "abandoned", "withdrawn"}:
+            continue
+        for target in row.get("targets", ()):
+            # Reads keep their own evidence when the question is replaced.
+            # Their original purpose must not transfer to the new version.
+            if (target in linked and row.get("recorded_at", 0) >= questions[target].get("recorded_at", 0)):
+                linked[target].append(key)
+    result = {}
+    for key, related in linked.items():
+        findings = [k for k in related if nodes[k]["kind"] == "finding"]
+        last = max((nodes[k].get("recorded_at", 0) for k in findings), default=0)
+        current = sorted(k for k in findings if nodes[k].get("recorded_at", 0) == last)
+        basis = {ref for k in current for ref in nodes[k]["refs"]}
+        require(basis <= nodes.keys(), "Unknown assessment basis")
+        reviewed = {nodes[k].get("request") for k in basis}
+        unreviewed = sorted(k for k in related if ("receipt" in nodes[k] or nodes[k]["status"] == "blocked")
+                            and nodes[k].get("observed_at", nodes[k].get("recorded_at", 0)) > last
+                            and nodes[k].get("same_view_as") not in basis
+                            and not (nodes[k].get("reused_from") and nodes[k]["reused_from"] in reviewed))
+        pending = sorted(k for k in related if nodes[k]["status"] in {"running", "planned"})
+        # A successful inspection establishes what the field contains.
+        # It cannot change the admission status of the underlying result.
+        sources = {nodes[k].get("source_node", k) for k in basis}
+        limits = sorted(k for k in sources | {nodes[n].get("source_node", n) for n in related}
+                        if nodes[k].get("receipt", {}).get("outline", {}).get("source_limits"))
+        supported = all(nodes[k]["status"] == "supported" and nodes[k]["refs"] for k in current)
+        verified = all(nodes[k]["status"] == "ok" and nodes[k].get("receipt", {}).get("ref")
+                       for k in basis | sources)
+        status = QUESTIONS[bool(current), bool(unreviewed or pending), supported, verified]
+        result[key] = dict(status=status, findings=current, unreviewed=unreviewed, pending=pending,
+                           **({"source_limits": limits} if limits else {}))
+    return result
+
+
+def outstanding(nodes, questions):
+    return [k for k, row in nodes.items() if row["kind"] in {"goal", "question", "commitment"}
+            and row["status"] in {"open", "suspended", "limited"}
+            and row.get("host_requirement", {}).get("required", True)
+            and questions.get(k, {}).get("status") != "answered"]
+
+
+def require_gaps(keys, outcome, limits):
+    listed = set(limits)
+    require(all(ALLOWS_GAP[outcome == "complete", key in listed] for key in keys), "Unreported open work")
 
 
 def can_amend(*, planned, current, settled, unique, edit):
@@ -166,6 +219,7 @@ def assess(state, nodes, result):
 
 
 def verify(state, nodes, result):
+    require_gaps(outstanding(nodes, question_reviews(nodes)), result["outcome"], result["limits"])
     if "acceptance_policy" in state.get("scope", {}):
         require(digest(result.get("acceptance")) == digest(assess(state, nodes, result)),
                 "Scope assessment does not match the delivery")

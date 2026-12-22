@@ -178,6 +178,25 @@ Delivery(p, e) ==
         /\ Missing(e) \subseteq e.limits
         /\ (e.outcome = "complete" => Missing(e) = {} /\ e.ready = {}))
 
+\* Resolve each question by identity. New evidence needs a new assessment,
+\* unless it is a reused request or the same observation in another view.
+QuestionAnswered(e, q) ==
+    LET linked == {f \in e.qFindings : f.target = q.node /\ f.at >= q.at}
+        latest == {f \in linked : \A g \in linked : g.at <= f.at}
+        refs == {r \in e.qEvidence : \E f \in latest : r.finding = f.node}
+        actions == {a \in e.qActions : a.target = q.node /\ a.at >= q.at}
+    IN /\ q.canAnswer /\ latest # {}
+       /\ \A f \in latest : f.supported /\ (\E r \in refs : r.finding = f.node)
+       /\ \A r \in refs : r.ok
+       /\ \A a \in actions :
+           /\ ~a.pending
+           /\ (~a.noticed \/ (\A f \in latest : a.seen <= f.at)
+               \/ (\E r \in refs : a.same = r.node \/ (a.reused # 0 /\ a.reused = r.req)))
+
+Questions(e) ==
+    e.phase = "done" => \A q \in e.qOpen :
+        QuestionAnswered(e, q) \/ (e.outcome # "complete" /\ q.node \in e.limits)
+
 Scope(e) ==
     IF ~e.checked \/ e.phase # "done" THEN e.review = <<"none", 0, 0, 0, FALSE>>
     ELSE LET done == {r \in e.rules : <<r[2], r[3]>> \in e.confirmed}
@@ -441,6 +460,7 @@ Check(i) ==
        ELSE IF ~RangeRead(p, e) THEN "RangeRead"
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
+       ELSE IF ~Questions(e) THEN "Questions"
        ELSE IF ~Scope(e) THEN "Scope"
        ELSE IF ~Output(p, e) THEN "Output"
        ELSE IF ~Draft(e) THEN "Draft"
