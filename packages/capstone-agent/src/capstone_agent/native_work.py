@@ -23,11 +23,11 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (DISCOVERY, MATERIAL_POLICY, SERIES, NativeMaterials, ScopeCandidate,
+from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, SERIES, NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
                                material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
-                               replacement_scope, revalidate_calculation, series_receipt,
+                               replacement_scope, revalidate_calculation, series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
 from .native_series_report import (DRAFT_POLICY, POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
                                    check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
@@ -688,6 +688,7 @@ class NativeWork:
             if identity == self.task:
                 if self.replacement:
                     scope["replacement"] = self.replacement["stamp"]
+                    scope["scope_choice"] = CHOICE_POLICY
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
                 if self.products:
                     scope["reference_policy"] = work_reference.POLICY
@@ -796,12 +797,20 @@ class NativeWork:
         if "delivery" in requested:
             requested = dict(requested)
             require(requested.pop("delivery") in ("report", "inspect"), "Unknown result disposition")
-        if "scope_ref" in requested:
+        opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
+                  and row["status"] == "ok" and row["revision"] == state["revision"] and row["scope"] == state["scope"]
+                  and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
+        offered = unresolved_scope(state["scope"], state["nodes"])
+        independent = requested.get("scope_ref") == "current"
+        route = work_reference.select_scope(offered=offered, selected="scope_ref" in requested and not independent,
+                                            independent=independent, opened=bool(opened))
+        require(route != "blocked", "Choose the issued scope or explicitly use the current request on an opened input")
+        choice = {"scope_choice": dict(ticket=state["scope"]["replacement"], route=route)} if offered else {}
+        if route == "carried":
             if not self.replacement:
                 raise InvalidPlan("No analysis scope has been offered")
-            require(not set(requested) - {"scope_ref", "time_column"} and not self.supplements
-                    and requested["scope_ref"] == self.replacement["offer"]["scope_ref"] and not self.cancelled()
-                    and not any(row.get("tool") == SERIES for row in state["nodes"].values()),
+            require(not set(requested) - {"scope_ref", "time_column", "input"} and not self.supplements
+                    and requested["scope_ref"] == self.replacement["offer"]["scope_ref"] and not self.cancelled(),
                     "Select one active analysis scope before calculating")
             prior = _selected_work(self.storage, self.request, self.config, self.source,
                                    selected_scope=requested["scope_ref"])
@@ -811,13 +820,20 @@ class NativeWork:
                     "Previous analysis scope is no longer current")
             origin = self.replacement["origin"]
             variable, target = origin["variable"], origin["source"]
-            require(self.materials.admits(target) and self.materials.variables.get(target["id"]) == variable,
+            require(self.materials.admits(target) and self.materials.variables.get(target["id"]) == variable
+                    and requested.get("input", variable) == variable,
                     "New source is unavailable")
             axis = {"time_column": requested["time_column"]} if "time_column" in requested else {}
+            if clock := opened.get(variable, {}).get("clock"):
+                require(axis.get("time_column", clock["time_column"]) == clock["time_column"],
+                        "Selected time column differs from the new file")
+                axis["time_column"] = clock["time_column"]
             selection = series_action(dict(axis, input=variable), origin["parameters"], comparison=False)
             transfer = dict(origin=origin, scope_ref=requested["scope_ref"], route="evaluate", axis=axis)
-            return (selection, "replacement", dict(replacement=transfer, source=target),
+            return (selection, "replacement", dict(choice, replacement=transfer, source=target),
                     dict(material=dict(target, variable=variable), route="evaluate"))
+        if route == "independent":
+            requested = {k: v for k, v in requested.items() if k != "scope_ref"}
         if (not requested.keys() - {"fresh"} and self.referenced and len(self.products) == 1
                 and not any(row.get("tool") == "agent_resource_open" and row["status"] == "ok"
                             and row["revision"] == state["revision"] for row in state["nodes"].values())):
@@ -837,9 +853,6 @@ class NativeWork:
             host, binding = bind_reference(self.materials, item, operation, selected)
             return selected, "result", host, binding
         require("delivery" not in call["selection"], "Select an issued result or analysis scope")
-        opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
-                  and row["status"] == "ok" and row["revision"] == state["revision"]
-                  and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
         variable = requested.get("input", next(iter(opened)) if len(opened) == 1 else None)
         require(isinstance(variable, str) and variable in opened, "Select one current opened input")
         prior = [row for row in state["nodes"].values() if row["status"] == "ok"
@@ -850,7 +863,7 @@ class NativeWork:
                                  clock=opened[variable].get("clock"))
         if selected.get("fresh") is False:
             selected.pop("fresh")
-        return selected, "comparison" if prior else "reference", {}, {}
+        return selected, "comparison" if prior else "reference", choice, {}
 
     def _rechecks(self, calls):
         """Resolve only admitted actions and recheck the previous owner on use."""
@@ -928,7 +941,7 @@ class NativeWork:
             if inputs and (check := draft_route(state)) != "review":
                 inputs["draft"] = check
             if (inputs and usable and self.replacement and usable.replacement == self.replacement
-                    and not any(r.get("tool") == SERIES for r in (observations or {}).values())):
+                    and unresolved_scope(state["scope"], observations)):
                 inputs["previous_scope"] = self.replacement["offer"]
             claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
                                     inputs=inputs, managed=True)
@@ -1282,7 +1295,8 @@ class NativeWork:
                 series[call_id] = dict(binding, request=call_id, selection=selected, role=role)
                 if host:
                     references[call_id] = host
-                external[-1].update(fingerprint=digest(selected), original_fingerprint=call["fingerprint"])
+                external[-1].update(fingerprint=series_fingerprint(selected, host.get("scope_choice")),
+                                    original_fingerprint=call["fingerprint"])
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
         selection = self.work.decide(self.claim, proposal, external=external, records=records,

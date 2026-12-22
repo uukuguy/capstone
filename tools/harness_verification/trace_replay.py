@@ -389,7 +389,8 @@ def reference_sample(path, jar):
 
 def replacement_sample(path, jar):
     """A second input can copy a window, never a value or an old axis."""
-    from capstone_agent.native_materials import NativeMaterials, replacement_scope, verify_predecessor
+    from capstone_agent.native_materials import (CHOICE_POLICY, NativeMaterials, replacement_scope, series_fingerprint,
+                                                verify_predecessor)
     tool = "agent_series_analyze"
     access = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({tool}),
                     reports=frozenset({tool}))
@@ -407,18 +408,19 @@ def replacement_sample(path, jar):
     origin = accepted["origin"]
     work = Work(WorkJournal(path, "ws", "work"), lambda: access)
     scope = dict(work_inputs=stamp(inputs), replacement=accepted["stamp"], series_reference="{}",
-                 planning_policy=PLANNING, acceptance_policy="work-acceptance/1")
+                 scope_choice=CHOICE_POLICY, planning_policy=PLANNING, acceptance_policy="work-acceptance/1")
     work.instruct("input", "Change input", expected=0, scope=scope, predecessor=parent)
     call = work.claim(managed=True)
     work.bind_dispatch(call["request"], "channel")
     assert work.permit_dispatch(call["request"], "channel", call["digest"])
     options = dict(origin["parameters"], input=origin["variable"])
+    choice = dict(ticket=accepted["stamp"], route="carried")
     work.decide(call["request"], {}, external=[
-        dict(tool=tool, request="private-request", id="new", fingerprint=stamp(options), report=True)])
+        dict(tool=tool, request="private-request", id="new", fingerprint=series_fingerprint(options, choice), report=True)])
     result = dict(sha256=origin["source"]["sha256"], synthetic=True)
     transfer = dict(origin=origin, scope_ref=chosen, route=accepted["route"], effects=["bind", "run"], axis={})
     proof = dict(options=options, variable=origin["variable"], result_digest=stamp(result),
-                 role="replacement", replacement=transfer)
+                 role="replacement", replacement=transfer, scope_choice=choice)
     assert work.observe("private-request", status="ok", ref="private-receipt", summary=encode(result).decode(),
                         outline=dict(program_inputs=[origin["source"]], calculation=proof))
     selected = work.next()
@@ -428,6 +430,21 @@ def replacement_sample(path, jar):
     verify_predecessor(work.journal.load(replay=True))
     events = open_rows(path)
     validate(project(events, expected_reference="replacement"), jar)
+    for change in ("missing", "different", "ticket"):
+        changed = deepcopy(events)
+        calculation = changed[-2]["patch"]["nodes"]["new"]["receipt"]["outline"]["calculation"]
+        if change == "missing":
+            calculation.pop("scope_choice")
+        elif change == "different":
+            calculation["scope_choice"]["route"] = "independent"
+        else:
+            calculation["scope_choice"]["ticket"] = "c"*64
+        try:
+            validate(project(checked_events(reseal(changed))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("ScopeChoice", len(events) - 1), str(exc)
+        else:
+            raise AssertionError("Replacement accepted an unbound scope")
     for change in (dict(effects=["lookup"]), dict(scope_ref="wrong"), dict(axis={"time_column": 2}),
                    dict(origin=dict(origin, parent="f" * 64))):
         changed = deepcopy(events)
@@ -450,7 +467,7 @@ def replacement_sample(path, jar):
             assert (exc.rule, exc.position) == ("Report", expected), str(exc)
         else:
             raise AssertionError("Selected report bypassed a delivery guard")
-    print("WorkTrace checked the new input and rejected four scope and five report substitutions.")
+    print("WorkTrace rejected three choice, four scope and five report substitutions.")
 
 
 def planning_sample(root, jar):

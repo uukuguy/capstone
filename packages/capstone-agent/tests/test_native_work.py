@@ -4062,6 +4062,9 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         assert offer["resource_id"] == "B" and offer["variable"] == "CAPSTONE_INPUT_2"
         assert offer["parameters"] == {"last_seconds": 60}
         assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
+        tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
+        assert not {"agent_work", "agent_resource_open", "agent_runtime_tools"} & tools.keys()
+        assert "agent_resource_open" in tools["agent_tool_load"]["parameters"]["properties"]["names"]["items"]["enum"]
         schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
         assert "result_ref" not in schema["parameters"]["properties"]
         assert schema["parameters"]["properties"]["scope_ref"]["enum"] == [offer["scope_ref"]]
@@ -4083,11 +4086,12 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
     proof = outline["calculation"]
     assert "revalidation" not in proof and "repetition" not in proof and "reference" not in proof
     assert proof["replacement"]["effects"] == ["bind", "run"]
+    assert proof["scope_choice"] == dict(route="carried", ticket=state["scope"]["replacement"])
     assert proof["options"] == dict(axis, last_seconds=60, input="CAPSTONE_INPUT_2")
     assert "沿用前次选定的分析范围" in state["result"]["text"]
     assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
     assert delivery_receipt(tmp_path, second, state["result"]["text"])["revision"] == 2
-    for tamper in ("source", "scope", "effects", "parent", "grant"):
+    for tamper in ("source", "scope", "effects", "parent", "grant", "choice", "removed"):
         copied = deepcopy(state)
         row, = copied["nodes"].values()
         receipt = row["receipt"]["outline"]
@@ -4099,6 +4103,10 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
             receipt["calculation"]["replacement"]["effects"] = ["lookup"]
         elif tamper == "parent":
             copied["predecessor"]["revision"] += 1
+        elif tamper == "choice":
+            receipt["calculation"]["scope_choice"]["route"] = "independent"
+        elif tamper == "removed":
+            receipt["calculation"].pop("scope_choice")
         else:
             copied["scope"]["work_inputs"] = "a"*64
         with pytest.raises(InvalidPlan):
@@ -4115,6 +4123,43 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         requests, _, passive = run_sdk(tmp_path, cfg, [DONE], task=request, storage=storage)
         assert ("previous_scope" in work_view(requests[0])["inputs"]) == (case == "declined")
         assert not passive["nodes"] and not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+
+    # Replay the same failed route as the local service. The B preview did
+    # not settle the pending choice, even if the request names B exactly.
+    for number, carry in ((8, True), (9, False)):
+        cfg, request, open_b, b, _ = setup(number, a)
+        sent = []
+        menu = select("agent_tool_load", dict(names=["agent_resource_open"]), "load")
+        unselected = select("agent_series_analyze", dict(input="CAPSTONE_INPUT_2", **axis), "unselected")
+
+        def choose_after_open():
+            offer = work_view(sent[0])["inputs"]["previous_scope"]
+            assert all(work_view(r)["inputs"]["previous_scope"] == offer for r in sent)
+            assert work_view(sent[-1])["decision_need"]["recovery"]["stage"] == "correct"
+            schema = next(t["function"]["parameters"] for t in sent[-1]["tools"]
+                          if t["function"]["name"] == "agent_series_analyze")
+            assert schema["properties"]["scope_ref"]["enum"] == [offer["scope_ref"], "current"]
+            assert schema["required"] == ["scope_ref"]
+            params = dict(axis, scope_ref=offer["scope_ref"] if carry else "current", input="CAPSTONE_INPUT_2")
+            return select("agent_series_analyze", params, "on-opened-input")
+
+        _, _, current = run_sdk(tmp_path, cfg, [menu, open_b, unselected, choose_after_open, DONE],
+                                task=request, storage=storage, on_request=sent.append, on_checkpoint=save)
+        assert len(sent) == 5 and len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
+        assert "previous_scope" not in work_view(sent[-1])["inputs"]
+        measurement, = [r for r in current["nodes"].values() if r.get("tool") == "agent_series_analyze"]
+        assert measurement["status"] == "ok"
+        record = measurement["receipt"]["outline"]["calculation"]
+        assert record["scope_choice"]["route"] == ("carried" if carry else "independent")
+        assert record["options"].get("last_seconds") == (60 if carry else None)
+        assert record["options"]["time_column"] == 1
+        assert ("3000" if carry else "4500") in current["result"]["text"]
+        assert ("replacement" in record) == carry
+        assert "1.25 Hz" in current["result"]["text"] and "0.75 Hz" not in current["result"]["text"]
+        assert delivery_receipt(tmp_path, request, current["result"]["text"])["revision"] == 2
+        record.pop("scope_choice")
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(current)
 
 
 def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):

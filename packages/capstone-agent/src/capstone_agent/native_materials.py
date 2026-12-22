@@ -21,6 +21,7 @@ SERIES = "agent_series_analyze"
 RANGE = "agent_resource_read"
 DISCOVERY = frozenset({"agent_tool_load", "agent_tool_search", "agent_runtime_tools"})
 MATERIAL_POLICY = "material-receipt/3"
+CHOICE_POLICY = "series-scope-choice/1"
 
 
 def _identity(resource):
@@ -397,6 +398,47 @@ def replacement_scope(materials, inputs, choices, selected, *, settled, bounds) 
     return ScopeCandidate(offer=offer, origin=origin, stamp=stamp, route=route)
 
 
+def unresolved_scope(scope, nodes, *, before=None):
+    """Opening or inspecting any file leaves the new source's offer intact."""
+    if "scope_choice" not in scope:
+        return False
+    require(scope["scope_choice"] == CHOICE_POLICY and scope.get("replacement")
+            and scope.get("work_inputs"), "Invalid source selection policy")
+    for row in nodes.values():
+        if (row.get("scope") != scope or row.get("tool") != SERIES or row["status"] != "ok"
+                or before is not None and row["observed_at"] >= before):
+            continue
+        source, = row["receipt"]["outline"]["program_inputs"]
+        if digest({"schema": "work-inputs/1", "attached": [source["id"]]}) == scope["work_inputs"]:
+            return False
+    return True
+
+
+def series_fingerprint(options, choice=None):
+    """Freeze the admitted disposition separately from numerical parameters."""
+    return digest([CHOICE_POLICY, choice, options]) if choice is not None else digest(options)
+
+
+def _verify_scope_choice(row, proof, nodes):
+    scope = row["scope"]
+    choice = proof.get("scope_choice")
+    offered = "scope_choice" in scope and unresolved_scope(scope, nodes, before=row["recorded_at"])
+    if not offered:
+        require("scope_choice" not in proof and not ("scope_choice" in scope and "replacement" in proof),
+                "Unexpected source selection")
+        return
+    opened = any(r.get("tool") == OPEN and r["status"] == "ok" and r.get("scope") == scope
+                 and r["observed_at"] < row["recorded_at"]
+                 and r["receipt"]["outline"]["material"].get("variable") == proof["variable"]
+                 for r in nodes.values())
+    route = work_reference.select_scope(offered=True, selected="replacement" in proof,
+                                        independent="replacement" not in proof, opened=opened)
+    require(row["kind"] == "external" and route in {"independent", "carried"}
+            and choice == {"ticket": scope["replacement"], "route": route}
+            and row["fingerprint"] == series_fingerprint(proof["options"], choice),
+            "Missing or changed selection of the analysis scope")
+
+
 def _verify_replacement(row, source, proof):
     from .work_selection import series_action
     ref, scope = proof.get("replacement"), row["scope"]
@@ -418,7 +460,8 @@ def _verify_replacement(row, source, proof):
             and set(ref["axis"]) <= {"time_column"}
             and proof["options"] == series_action(dict(ref["axis"], input=proof["variable"]), params, comparison=False)
             and all(params.get(k) == v for k, v in json.loads(scope["series_reference"]).items())
-            and row["fingerprint"] == digest(proof["options"]), "Invalid transferred parameters")
+            and row["fingerprint"] == series_fingerprint(proof["options"], proof.get("scope_choice")),
+            "Invalid transferred parameters")
     work_reference.verify_effects("evaluate", ref["effects"])
     return origin
 
@@ -431,7 +474,8 @@ def series_receipt(nodes, call, result, *, task, call_id):
     content = result.get("content") or []
     expected = digest(call["arguments"]) if "arguments" in call else call.get("fingerprint")
     require(details.get("capability") == SERIES and details.get("ok") is True
-            and isinstance(args, dict) and digest(args) == expected, "Unmatched calculation")
+            and isinstance(args, dict) and series_fingerprint(args, call.get("scope_choice")) == expected,
+            "Unmatched calculation")
     opened = {item["variable"]: item for row in nodes.values() if row["status"] == "ok"
               and (item := row.get("receipt", {}).get("outline", {}).get("material")) and "variable" in item}
     binding = "replacement" if "replacement" in call else "reference"
@@ -449,6 +493,8 @@ def series_receipt(nodes, call, result, *, task, call_id):
     parsed = json.loads(text)
     _verify_series(parsed, source, args)
     proof = dict(options=args, variable=variable, result_digest=digest(parsed))
+    if "scope_choice" in call:
+        proof["scope_choice"] = call["scope_choice"]
     if binding in call:
         proof[binding] = dict(call[binding], effects=details["effects"])
     if "series_role" in call:
@@ -480,13 +526,16 @@ def _series_source(row, nodes):
                  and node["observed_at"] < row["observed_at"]
                  and (item := node.get("receipt", {}).get("outline", {}).get("material"))
                  and item.get("variable") == proof["variable"] and _source(item) == _source(source)]
-    require(digest(options) == expected and proof["result_digest"] == digest(summary)
+    _verify_scope_choice(row, proof, nodes)
+    require(series_fingerprint(options, proof.get("scope_choice")) == expected and proof["result_digest"] == digest(summary)
             and options.get("input", proof["variable"]) == proof["variable"]
             and (materials or "reference" in proof or "replacement" in proof),
             "Invalid calculation history")
     _verify_series(summary, source, options, history=True)
     if "replacement" in proof:
         _verify_replacement(row, source, proof)
+        if "scope_choice" in proof and materials and (clock := materials[-1].get("clock")):
+            _confirm_clock(clock, summary)
     elif "reference" in proof:
         _verify_reference(row, source, proof)
     elif row["kind"] == "external" and "series_reference" in row["scope"]:
@@ -844,6 +893,7 @@ def verify_predecessor(state):
         if row.get("tool") != SERIES or row["status"] != "ok":
             continue
         proof = row["receipt"]["outline"]["calculation"]
+        _verify_scope_choice(row, proof, state["nodes"])
         if "replacement" in proof or proof.get("role") == "replacement":
             source, = row["receipt"]["outline"]["program_inputs"]
             origin = _verify_replacement(row, source, proof)

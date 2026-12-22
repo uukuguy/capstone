@@ -238,6 +238,16 @@ Reference(e) ==
            THEN r.route = "saved" /\ r.effects = <<"lookup">> /\ r.old = r.receipt
            ELSE r.route = "evaluate" /\ r.effects = <<"bind", "run">>
 
+\* Only a completed calculation on the offered source discharges its choice.
+\* The operation's original fingerprint commits to both selection and bounds.
+ScopeChoice(e) ==
+    \A r \in e.scopeUses :
+        LET pending == e.scopeChoice /\ ~(\E q \in e.scopeUses : q.active /\ q.at < r.start)
+            carried == \E c \in e.replacements : c.node = r.node
+        IN IF pending
+           THEN r.scoped /\ r.chosen /\ r.explicit /\ r.sealed /\ (carried \/ r.opened)
+           ELSE ~r.chosen /\ (e.scopeChoice => ~carried)
+
 \* A new attachment can inherit bounds. The calculation must consume
 \* the new attachment and obtain its own measurement and receipt.
 Replacement(e) ==
@@ -247,7 +257,7 @@ Replacement(e) ==
         /\ r.ticket = r.expected /\ r.selected = r.offered /\ r.grant = r.attached
         /\ r.owner = r.parent /\ r.source # r.prior /\ r.source = r.target
         /\ r.variable = r.bound /\ r.measured = r.content
-        /\ r.requested = r.effective /\ r.effective = r.proposed
+        /\ r.requested = r.effective /\ r.values = r.proposed
         /\ r.route = "evaluate" /\ r.effects = <<"bind", "run">> /\ r.receipt = r.body
 
 \* Test or application intent is supplied separately. A locally legal refusal
@@ -327,6 +337,7 @@ Check(i) ==
        ELSE IF ~Scope(e) THEN "Scope"
        ELSE IF ~Draft(e) THEN "Draft"
        ELSE IF ~Guidance(e) THEN "Guidance"
+       ELSE IF ~ScopeChoice(e) THEN "ScopeChoice"
        ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Report(p, e) THEN "Report"

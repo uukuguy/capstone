@@ -421,7 +421,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
   let listed=new Map();
   const text=value=>({type:'text',text:JSON.stringify(value)});
   return {
-    project(context,deferRanges=false){
+    project(context,deferRanges=false,deferOpen=false){
       // An unambiguous input can expose its alternate paths by name in
       // the loader itself. Keep a full directory for external discovery.
       stable=defaults;
@@ -431,6 +431,7 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
         stable=new Set(defaults);
         stable.delete('agent_resource_read');
         if(!current.has('agent_tool_search')||!stable.has('agent_tool_search')){
+          if(deferOpen)stable.delete('agent_resource_open');
           stable.delete('agent_runtime_tools');
           stable.delete('agent_tool_load');
           stable.add('agent_tool_load');
@@ -454,7 +455,9 @@ export function createThinToolView(admitted, residents, loadRuntimeGuide=()=>{},
       const published=new Set([...listed].filter(([name,signature])=>contracts.has(name)&&
         signature===JSON.stringify(canonical(contracts.get(name).parameters))).map(([name])=>name));
       if(!stable.has('agent_runtime_tools')){
-        for(const name of ['agent_runtime_tools','agent_resource_read'])if(contracts.has(name))published.add(name);
+        for(const name of ['agent_runtime_tools','agent_resource_read','agent_resource_open']){
+          if(contracts.has(name)&&(name!=='agent_resource_open'||defaults.has(name)))published.add(name);
+        }
       }
       return [...published].filter(name=>!stable.has(name)&&!loaded.has(name));
     },
@@ -2102,9 +2105,10 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
         revision:'sdk',delivery:'text'}}];
     }),guideProjection||thin||config.workRuntime?(context=>{
       const projected=guideProjection?.project(context)??context;
-      const deferRanges=config.workMenu?.compact&&(
+      const deferOpen=Boolean(config.workMenu?.compact&&config.workMenu.previousScope);
+      const deferRanges=deferOpen||config.workMenu?.compact&&(
         config.workMenu.referenced===1&&config.workMenu.materialCount===1||config.workMenu.draft==='advance');
-      const active=config.thinToolView?config.thinToolView.project(projected,deferRanges):projected;
+      const active=config.thinToolView?config.thinToolView.project(projected,deferRanges,deferOpen):projected;
       if(!config.workRuntime)return active;
       return projectWorkTools(active,tool=>{
         const schema=config.dataGateway?.catalog.tools[tool.name];

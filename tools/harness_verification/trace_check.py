@@ -198,6 +198,9 @@ def reference_projection(state, alias):
         raise ValueError("Unrecognized reference policy")
     facts = set()
     replacements = set()
+    selections = set()
+    if scope.get("scope_choice") not in (None, "series-scope-choice/1"):
+        raise ValueError("Unknown scope selection policy")
     uses = "reference_policy" in scope and "parameter_edit" in scope
     extra, measured = False, False
     raw_reads, selected = set(), set()
@@ -221,6 +224,26 @@ def reference_projection(state, alias):
         outline = receipt.get("outline") or {}
         proof = outline.get("calculation") or {}
         ref = proof.get("reference")
+        disposition = proof.get("scope_choice")
+        if "replacement" in scope or "scope_choice" in scope or "scope_choice" in proof:
+            input_file, = outline["program_inputs"]
+            grant = stamp({"schema": "work-inputs/1", "attached": [input_file["id"]]})
+            prior_open = False
+            for old in state["nodes"].values():
+                if (old.get("tool") != "agent_resource_open" or old["status"] != "ok"
+                        or old["observed_at"] >= row["recorded_at"] or old["scope"] != scope):
+                    continue
+                item = old["receipt"]["outline"]["material"]
+                prior_open |= (item.get("variable") == proof["variable"]
+                               and all(item[k] == input_file[k] for k in ("id", "version", "sha256")))
+            kind = "carried" if "replacement" in proof else "independent"
+            choice = dict(route=kind, ticket=scope.get("replacement"))
+            selected_fingerprint = stamp(["series-scope-choice/1", choice, proof["options"]])
+            selections.add(record(node=alias(key), start=row["recorded_at"], at=row["observed_at"],
+                                  active=scope.get("work_inputs") == grant, chosen="scope_choice" in proof,
+                                  scoped=bool(scope.get("replacement")) and row["scope"] == scope,
+                                  explicit=disposition == choice, opened=prior_open,
+                                  sealed=row.get("fingerprint") == selected_fingerprint))
         if "replacement" in proof or proof.get("role") == "replacement":
             transfer = proof["replacement"]
             origin = transfer["origin"]
@@ -244,7 +267,10 @@ def reference_projection(state, alias):
                 portable=bool(params) and set(params) <= {"last_seconds", "band_hz"}
                     and (not axis or set(axis) == {"time_column"} and type(axis["time_column"]) is int
                          and 1 <= axis["time_column"] <= 64),
-                requested=alias(row.get("fingerprint")), effective=alias.fingerprint(options),
+                requested=alias(row.get("fingerprint")),
+                effective=alias.fingerprint(["series-scope-choice/1", disposition, options]
+                                            if disposition is not None else options),
+                values=alias.fingerprint(options),
                 proposed=alias.fingerprint(dict(params, **axis, input=origin["variable"])),
                 reused=bool(set(proof) & {"reference", "revalidation", "repetition"}),
                 route=tag(transfer["route"]), effects=tuple(tag(s) for s in transfer["effects"]),
@@ -280,6 +306,7 @@ def reference_projection(state, alias):
                          renewed=options.get("fresh", False), reused="revalidation" in proof,
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
     return dict(resolutions=facts, replacements=replacements, referenceEdit=uses, redundantOpen=extra, measured=measured,
+                scopeUses=selections, scopeChoice="scope_choice" in scope,
                 rawReads=raw_reads, selectedCalculations=selected,
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
@@ -566,7 +593,7 @@ def tla(value):
 
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
-            current_planning=False, current_guidance=False, current_drafts=False):
+            current_planning=False, current_guidance=False, current_drafts=False, current_scopes=False):
     if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
     state = {}
@@ -591,6 +618,8 @@ def project(events, *, current_materials=False, current_references=False, expect
                              current_guidance)
             row["expectedReference"] = expected_reference or "none"
             row.update(draft_projection(state, row, current_drafts))
+            if current_scopes and "replacement" in state["scope"]:
+                row["scopeChoice"] = True
             row["retroPlan"] = current_planning
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
                 row["referencePriority"] = True
@@ -653,6 +682,8 @@ def main():
                         help="Apply file-work evidence rules to an archived attachment task.")
     parser.add_argument("--current-drafts", action="store_true",
                         help="Check archived attachment responses for early unsupported model answers.")
+    parser.add_argument("--current-scopes", action="store_true",
+                        help="Check archived scope changes for a missing or implicit choice after opening a file.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
@@ -667,7 +698,8 @@ def main():
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
                        expected_reference=args.expect_reference, current_planning=args.current_planning,
-                       current_guidance=args.current_guidance, current_drafts=args.current_drafts)
+                       current_guidance=args.current_guidance, current_drafts=args.current_drafts,
+                       current_scopes=args.current_scopes)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None

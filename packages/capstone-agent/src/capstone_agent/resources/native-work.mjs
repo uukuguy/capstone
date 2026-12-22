@@ -75,7 +75,7 @@ export function seriesTool(config,bash){
     description:'Analyze an opened time-series table. Compute FFT and Welch peaks, band energy, narrow-band RMS, Prony and matrix pencil estimates, and an illustrative causal alert replay for the first signal. Default: timestamp first, up to 8 varying signals, full record. No live notification.',
     parameters:{type:'object',additionalProperties:false,properties:{
       result_ref:{type:'string',pattern:'^result_[a-f0-9]{32}$'},
-      scope_ref:{type:'string',pattern:'^scope_[a-f0-9]{32}$'},
+      scope_ref:{type:'string',pattern:'^(scope_[a-f0-9]{32}|current)$'},
       delivery:{type:'string',enum:['report','inspect'],
         description:'report returns the checked measurements to the user. inspect keeps the result for further analysis or other work.'},
       input:{type:'string',pattern:'^CAPSTONE_INPUT_[1-9][0-9]*$',description:'Required only for multiple opened files.'},
@@ -161,10 +161,13 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       const {delivery}=base;
       delete base.delivery;
       const show=delivery&&!state?.indexed&&!state?.pending&&!state?.recheck;
-      if(state?.previousScope&&!state.opened?.size){
-        const scope_ref={type:'string',enum:[state.previousScope.scope_ref]};
+      if(state?.previousScope){
+        const opened=Boolean(state.opened?.size);
+        const scope_ref={type:'string',enum:[state.previousScope.scope_ref,...(opened?['current']:[])],
+          ...(opened?{description:'Use the issued reference to keep the earlier bounds on the new file, or current to use only this request on an opened file.'}:{})};
         return {...tool,description:'Calculate new measurements on the newly attached file using the previous time or frequency bounds.',
-          parameters:{...tool.parameters,properties:{scope_ref,time_column:base.time_column,...(show?{delivery}:{})},
+          parameters:{...tool.parameters,properties:{scope_ref,...(opened?{input:base.input}:{}),
+            time_column:base.time_column,...(show?{delivery}:{})},
             required:show?['scope_ref','delivery']:['scope_ref']}};
       }
       delete base.scope_ref;
@@ -245,7 +248,7 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
   // can bind evidence, review a pending action or select a published read.
   if(state?.compact&&!state.hasBasis&&!state.published&&!state.pending&&!state.recheck&&
       !locations?.size&&!Object.keys(available).length&&!Object.keys(executions).length&&
-      (state.planned||state.referenced===1&&state.materialCount===1))
+      (state.planned||state.previousScope||state.referenced===1&&state.materialCount===1))
     active=active.filter(t=>t.name!==workToolName);
   context={...context,tools:active};
   if(reconsider&&active.some(t=>t.name===workToolName&&t.parameters?.properties?.inspect)){
@@ -640,7 +643,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     // aliases must not become model-suggested paths.
     for(const row of Object.values(packet.index)){
       if(row.outline?.calculation){
-        const {result_digest,repetition,revalidation,reference,...visible}=row.outline.calculation;
+        const {result_digest,repetition,revalidation,reference,replacement,scope_choice,...visible}=row.outline.calculation;
         if(repetition)visible.comparison=repetition.result_digest===result_digest?'equal':'different';
         if(revalidation)visible.reused=true;
         row.outline={...row.outline,calculation:visible};
