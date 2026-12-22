@@ -92,6 +92,15 @@ const TIER_LABELS: Record<CapabilityTier, string> = {
   full_operating_case: '完整运行算例',
 }
 
+const GRID_FILTER_PATTERN = /^[\p{L}\p{N}_·（）().-]{1,160}$/u
+
+function parseGridFilter(raw: string): { value?: string; invalid: boolean } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { invalid: false }
+  if (!GRID_FILTER_PATTERN.test(trimmed)) return { invalid: true }
+  return { value: trimmed, invalid: false }
+}
+
 function normalizeHistoryAt(raw: string): { value?: string; invalid: boolean } {
   const trimmed = raw.trim()
   if (!trimmed) return { invalid: false }
@@ -122,8 +131,9 @@ function formatBeijingMinute(iso: string): string {
 function buildCasePrompt(
   item: GridCaseItem,
   action: CaseAction,
-  engine?: string,
+  options?: { engine?: string; canClaimFull?: boolean },
 ): string {
+  const engine = action === 'run_ac_powerflow' ? options?.engine : undefined
   const args: Record<string, string> = {
     grid: item.grid,
     case_kind: item.kind,
@@ -131,14 +141,18 @@ function buildCasePrompt(
     expected_case_id: item.case_id,
     ...((item.kind === 'branch' || item.kind === 'full') && engine ? { engine } : {}),
   }
-  if (action === 'run_section_recalc' || item.kind === 'section') {
+  if (action === 'run_section_recalc') {
     return `通过本会话数据网关调用 get_national_grid_case(${JSON.stringify(args)})。逐项复算成员有功之和并报告与断面上报值的差异。保留算例 ID、来源与时间。仅作断面成员复算，不执行交流潮流，不推断全网状态。`
   }
-  if (action === 'open_topology' && item.kind === 'topology') {
-    return `通过本会话数据网关调用 get_national_grid_case(${JSON.stringify(args)})。查看并核对拓扑模型 ${item.model_ref} 的结构、来源版本与时间。仅作拓扑审查，不得执行交流潮流或推断全网运行方式。`
+  if (action === 'open_topology') {
+    const targetDesc =
+      'model_ref' in item && typeof item.model_ref === 'string' && item.model_ref
+        ? `拓扑模型 ${item.model_ref}`
+        : `${item.grid} · ${item.name} 的拓扑对象`
+    return `通过本会话数据网关调用 get_national_grid_case(${JSON.stringify(args)})。查看并核对${targetDesc}的拓扑结构、来源版本与时间。仅作拓扑审查，不得执行交流潮流或推断全网运行方式。`
   }
   const scopeNote =
-    item.kind === 'full' && item.real_power_flow_ready
+    options?.canClaimFull === true
       ? '保留算例 ID、来源与时间，核对完整运行算例的潮流收敛与越限情况。'
       : '保留算例 ID、来源与时间。仅作局部实验，不推断全网状态。'
   const engineInstruction =
@@ -150,8 +164,36 @@ function buildCasePrompt(
 
 function BranchDiagram({ item }: { item: BranchCaseItem }) {
   const [port, select] = useState(0)
-  const measured = item.measured[port] ?? item.measured[0] ?? [0, 0, 0, 0]
-  const [p, q, i, v] = measured
+  const rawMeasured = Array.isArray(item.measured) ? item.measured[port] : undefined
+  const validMeasured =
+    Array.isArray(rawMeasured) &&
+    rawMeasured.length === 4 &&
+    rawMeasured.every(value => typeof value === 'number' && Number.isFinite(value))
+  const nodeId =
+    Array.isArray(item.node_ids) &&
+    typeof item.node_ids[port] === 'string' &&
+    item.node_ids[port].trim()
+      ? item.node_ids[port]
+      : undefined
+  const endId =
+    Array.isArray(item.ends) &&
+    typeof item.ends[port] === 'string' &&
+    item.ends[port].trim()
+      ? item.ends[port]
+      : undefined
+  const rows: ReadonlyArray<readonly [string, string | number]> = validMeasured
+    ? [
+        ['有功 P', rawMeasured[0]],
+        ['无功 Q', rawMeasured[1]],
+        ['电流 I', rawMeasured[2]],
+        ['推算线电压', Number(rawMeasured[3].toFixed(3))],
+      ]
+    : [
+        ['有功 P', '—'],
+        ['无功 Q', '—'],
+        ['电流 I', '—'],
+        ['推算线电压', '—'],
+      ]
   return (
     <section className="gc-branch" aria-label="实验线路拓扑">
       <div className="gc-diagram">
@@ -164,17 +206,15 @@ function BranchDiagram({ item }: { item: BranchCaseItem }) {
         </button>
       </div>
       <p>
-        节点 {item.node_ids[port]} · 端点 {item.ends[port]}
+        节点 {nodeId ?? '—'} · 端点 {endId ?? '—'}
       </p>
+      {!validMeasured && (
+        <p className="gc-hint" role="status">
+          端点量测缺失，不补全默认值。
+        </p>
+      )}
       <dl>
-        {(
-          [
-            ['有功 P', p],
-            ['无功 Q', q],
-            ['电流 I', i],
-            ['推算线电压', Number(v.toFixed(3))],
-          ] as const
-        ).map(([k, value]) => (
+        {rows.map(([k, value]) => (
           <div key={k}>
             <dt>{k}</dt>
             <dd>{value}</dd>
@@ -201,6 +241,8 @@ export default function GridCaseWorkspace({
   const [page, setPage] = useState(1)
   const [gridFilter, setGridFilter] = useState('')
   const [historyAtFilter, setHistoryAtFilter] = useState('')
+  const [appliedGrid, setAppliedGrid] = useState<string | undefined>(undefined)
+  const [appliedHistoryAt, setAppliedHistoryAt] = useState<string | undefined>(undefined)
   const [data, setData] = useState<GridCasePage>()
   const [failed, setFailed] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -208,9 +250,28 @@ export default function GridCaseWorkspace({
   const [selection, setSelection] = useState('')
   const [engine, setEngine] = useState('')
   const requestSeq = useRef(0)
+  const lastAppliedGrid = useRef<string | undefined>(undefined)
+  const lastAppliedHistoryAt = useRef<string | undefined>(undefined)
 
-  const trimmedGrid = gridFilter.trim()
+  const gridParsed = useMemo(() => parseGridFilter(gridFilter), [gridFilter])
   const historyAtParsed = useMemo(() => normalizeHistoryAt(historyAtFilter), [historyAtFilter])
+
+  useEffect(() => {
+    if (gridParsed.invalid || gridParsed.value === lastAppliedGrid.current) return
+    const timer = setTimeout(() => {
+      lastAppliedGrid.current = gridParsed.value
+      setPage(1)
+      setAppliedGrid(gridParsed.value)
+    }, 150)
+    return () => clearTimeout(timer)
+  }, [gridParsed.value, gridParsed.invalid])
+
+  useEffect(() => {
+    if (historyAtParsed.invalid || historyAtParsed.value === lastAppliedHistoryAt.current) return
+    lastAppliedHistoryAt.current = historyAtParsed.value
+    setPage(1)
+    setAppliedHistoryAt(historyAtParsed.value)
+  }, [historyAtParsed.value, historyAtParsed.invalid])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -223,8 +284,8 @@ export default function GridCaseWorkspace({
     const query: GridCaseQuery = {
       kind,
       page,
-      ...(trimmedGrid ? { grid: trimmedGrid } : {}),
-      ...(historyAtParsed.value ? { history_at: historyAtParsed.value } : {}),
+      ...(appliedGrid ? { grid: appliedGrid } : {}),
+      ...(appliedHistoryAt ? { history_at: appliedHistoryAt } : {}),
     }
     transport
       .gridCasePage(query, controller.signal)
@@ -238,7 +299,7 @@ export default function GridCaseWorkspace({
         setErrorMessage(cause instanceof Error && cause.message ? cause.message : '')
       })
     return () => controller.abort()
-  }, [transport, kind, page, trimmedGrid, historyAtParsed.value, retry])
+  }, [transport, kind, page, appliedGrid, appliedHistoryAt, retry])
 
   const item = data?.cases.find(c => c.case_id === selection && c.kind === kind)
 
@@ -307,8 +368,11 @@ export default function GridCaseWorkspace({
   }, [item, engine, gatewayBound, admittedEngines])
 
   function triggerSolve(action: 'run_ac_powerflow' | 'run_section_recalc') {
-    if (!item) return
-    const prompt = buildCasePrompt(item, action, action === 'run_ac_powerflow' ? engine : undefined)
+    if (!item || !policy) return
+    const prompt = buildCasePrompt(item, action, {
+      engine: action === 'run_ac_powerflow' ? engine : undefined,
+      canClaimFull: policy.canClaimFull,
+    })
     if (onSolve) {
       onSolve({
         caseItem: item,
@@ -328,10 +392,15 @@ export default function GridCaseWorkspace({
       : policy.canRunSectionRecalc
         ? 'run_section_recalc'
         : 'open_topology'
-    draft(buildCasePrompt(item, action, action === 'run_ac_powerflow' ? engine : undefined))
+    draft(
+      buildCasePrompt(item, action, {
+        engine: action === 'run_ac_powerflow' ? engine : undefined,
+        canClaimFull: policy.canClaimFull,
+      }),
+    )
   }
 
-  const hasActiveFilter = Boolean(trimmedGrid || historyAtParsed.value)
+  const hasActiveFilter = Boolean(appliedGrid || appliedHistoryAt)
 
   return (
     <WorkbenchShell
@@ -379,10 +448,7 @@ export default function GridCaseWorkspace({
               aria-label="电网筛选"
               value={gridFilter}
               placeholder="按电网名称筛选"
-              onChange={e => {
-                setPage(1)
-                setGridFilter(e.target.value)
-              }}
+              onChange={e => setGridFilter(e.target.value)}
             />
           </label>
           <label className="gc-filter-field">
@@ -392,10 +458,7 @@ export default function GridCaseWorkspace({
               aria-label="北京时间筛选"
               value={historyAtFilter}
               placeholder="YYYY-MM-DD HH:MM"
-              onChange={e => {
-                setPage(1)
-                setHistoryAtFilter(e.target.value)
-              }}
+              onChange={e => setHistoryAtFilter(e.target.value)}
             />
           </label>
           {(gridFilter || historyAtFilter) && (
@@ -403,15 +466,25 @@ export default function GridCaseWorkspace({
               type="button"
               className="wb-btn gc-clear-btn"
               onClick={() => {
-                setPage(1)
+                lastAppliedGrid.current = undefined
+                lastAppliedHistoryAt.current = undefined
                 setGridFilter('')
                 setHistoryAtFilter('')
+                setAppliedGrid(undefined)
+                setAppliedHistoryAt(undefined)
+                setPage(1)
               }}
             >
               清除筛选
             </button>
           )}
         </div>
+
+        {gridParsed.invalid && (
+          <p className="gc-hint" role="status">
+            电网名称仅支持中英文、数字及 ·（）().-_，不含空格。
+          </p>
+        )}
 
         {historyAtParsed.invalid && (
           <p className="gc-hint" role="status">
@@ -430,8 +503,6 @@ export default function GridCaseWorkspace({
           <p role="status" className="gc-status">
             正在读取会话绑定的网关…
           </p>
-        ) : data.cases.length === 0 ? (
-          <p className="gc-empty">当前筛选条件下暂无算例。</p>
         ) : (
           <>
             {hasActiveFilter && data.server_filtered === false && (
@@ -439,21 +510,25 @@ export default function GridCaseWorkspace({
                 当前网关未声明服务端筛选，已对当前页结果应用本地筛选。
               </p>
             )}
-            <label className="gc-picker">
-              选择历史算例
-              <select
-                aria-label="选择历史算例"
-                value={selection}
-                onChange={e => chooseCase(e.target.value)}
-              >
-                <option value="">请选择算例</option>
-                {data.cases.map(c => (
-                  <option key={c.case_id} value={c.case_id}>
-                    {c.grid} · {c.name} · {formatBeijingMinute(c.observation_time)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {data.cases.length === 0 ? (
+              <p className="gc-empty">当前筛选条件下暂无算例。</p>
+            ) : (
+              <label className="gc-picker">
+                选择历史算例
+                <select
+                  aria-label="选择历史算例"
+                  value={selection}
+                  onChange={e => chooseCase(e.target.value)}
+                >
+                  <option value="">请选择算例</option>
+                  {data.cases.map(c => (
+                    <option key={c.case_id} value={c.case_id}>
+                      {c.grid} · {c.name} · {formatBeijingMinute(c.observation_time)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             {(page > 1 || data.more) && (
               <nav className="gc-pagination" aria-label="算例分页">
@@ -485,12 +560,18 @@ export default function GridCaseWorkspace({
               <article className="gc-detail">
                 <div className="gc-detail-head">
                   <h4>{item.name}</h4>
-                  <span
-                    className={`gc-tier is-${policy.resolvedTier}`}
-                    data-tier={policy.resolvedTier}
-                  >
-                    {TIER_LABELS[policy.resolvedTier]}
-                  </span>
+                  {policy.anyAdmitted ? (
+                    <span
+                      className={`gc-tier is-${policy.resolvedTier}`}
+                      data-tier={policy.resolvedTier}
+                    >
+                      {TIER_LABELS[policy.resolvedTier]}
+                    </span>
+                  ) : (
+                    <span className="gc-tier is-blocked" data-tier="blocked">
+                      策略阻断
+                    </span>
+                  )}
                 </div>
                 <p className="gc-meta">
                   {item.grid} · 北京时间 {formatBeijingMinute(item.observation_time)} · 算例{' '}

@@ -427,9 +427,150 @@ it('blocks all UI actions when a row is demo_only or gatewayBound is false', asy
   render(<GridCaseWorkspace transport={transport} back={vi.fn()} onOpenTopology={vi.fn()} onSolve={vi.fn()} draft={vi.fn()} />)
   fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: demoBranch.case_id } })
 
+  expect(screen.getByText('策略阻断')).toBeTruthy()
+  expect(screen.queryByText('局部计算实验')).toBeNull()
   expect(screen.getByRole('alert').textContent).toMatch(/策略阻断/)
   expect(screen.queryByRole('button', { name: '导入并执行交流潮流' })).toBeNull()
   expect(screen.queryByRole('button', { name: '打开电网拓扑' })).toBeNull()
   expect(screen.queryByRole('button', { name: '生成分析指令草稿' })).toBeNull()
 })
+
+it('does not draft AC powerflow or overclaim full operating case when Lean policy withholds them', async () => {
+  const unreadyBranch = {
+    ...branchRow,
+    case_id: '7'.repeat(64),
+    name: '未授权引擎线路',
+    power_flow_ready: false,
+    engines: [],
+    capability_tier: 'topology_only' as const,
+    allowed_actions: ['open_topology' as const],
+  }
+  const restrictedFull = {
+    ...fullRow,
+    case_id: '8'.repeat(64),
+    name: '未获全网声明算例',
+    allowed_actions: ['open_topology' as const, 'run_ac_powerflow' as const],
+  }
+  const gridCasePage = vi.fn().mockImplementation((query: { kind: string }) =>
+    Promise.resolve({
+      cases: query.kind === 'full' ? [restrictedFull] : [unreadyBranch],
+      more: false,
+      server_filtered: true,
+    })
+  )
+  const draft = vi.fn()
+  const onSolve = vi.fn()
+  const transport = { gridCasePage } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} onOpenTopology={vi.fn()} onSolve={onSolve} draft={draft} />)
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: unreadyBranch.case_id } })
+  expect(screen.queryByRole('button', { name: '导入并执行交流潮流' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: '生成分析指令草稿' }))
+  expect(draft).toHaveBeenCalledTimes(1)
+  const branchDraft = draft.mock.calls[0][0] as string
+  expect(branchDraft).toContain('不得执行交流潮流')
+  expect(branchDraft).not.toContain('导入 pandapower')
+
+  fireEvent.change(screen.getByRole('combobox', { name: '算例类别' }), { target: { value: 'full' } })
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: restrictedFull.case_id } })
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  expect(onSolve).toHaveBeenCalledTimes(1)
+  expect(onSolve.mock.calls[0][0].prompt).toContain('仅作局部实验')
+  expect(onSolve.mock.calls[0][0].prompt).not.toContain('核对完整运行算例')
+})
+
+it('keeps local-filter notice and pagination visible on empty filtered pages', async () => {
+  const gridCasePage = vi.fn().mockImplementation((query: { page: number }) =>
+    Promise.resolve({ cases: [], more: query.page === 1, server_filtered: false })
+  )
+  const transport = { gridCasePage } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  await screen.findByText('当前筛选条件下暂无算例。')
+
+  fireEvent.change(screen.getByLabelText('电网筛选'), { target: { value: '测试省网' } })
+  await waitFor(() => expect(gridCasePage.mock.calls.at(-1)?.[0]).toEqual({ kind: 'branch', page: 1, grid: '测试省网' }))
+  expect(screen.getByText(/本地筛选/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '下一页' })).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(gridCasePage.mock.calls.at(-1)?.[0]).toEqual({ kind: 'branch', page: 2, grid: '测试省网' }))
+  expect((screen.getByRole('button', { name: '上一页' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('never fabricates zeros or substitutes terminal 0 when receiving terminal telemetry is missing', async () => {
+  const missingRecvBranch = {
+    ...branchRow,
+    case_id: '9'.repeat(64),
+    ends: ['11'],
+    node_ids: ['21'],
+    measured: [[10, 2, 3, 4]],
+  }
+  const gridCasePage = vi.fn().mockResolvedValue({ cases: [missingRecvBranch], more: false, server_filtered: true })
+  const transport = { gridCasePage } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: missingRecvBranch.case_id } })
+
+  fireEvent.click(screen.getByRole('button', { name: '受端' }))
+  expect(screen.getByText('节点 — · 端点 —')).toBeTruthy()
+  expect(screen.getByText('端点量测缺失，不补全默认值。')).toBeTruthy()
+  expect(screen.queryByText('10')).toBeNull()
+  expect(screen.queryByText('0')).toBeNull()
+})
+
+it('skips fetches when grid or history_at filter input is invalid', async () => {
+  const gridCasePage = vi.fn().mockResolvedValue({ cases: [branchRow], more: false, server_filtered: true })
+  const transport = { gridCasePage } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
+  await screen.findByRole('combobox', { name: /选择历史算例/ })
+  const initialCalls = gridCasePage.mock.calls.length
+
+  fireEvent.change(screen.getByLabelText('电网筛选'), { target: { value: '非法 空格' } })
+  expect(screen.getByText(/不含空格/)).toBeTruthy()
+
+  fireEvent.change(screen.getByLabelText('北京时间筛选'), { target: { value: '2026-12-20 23:59' } })
+  await waitFor(() =>
+    expect(gridCasePage.mock.calls.at(-1)?.[0]).toEqual({
+      kind: 'branch',
+      page: 1,
+      history_at: '2026-12-20T23:59:00+08:00',
+    })
+  )
+  const callsAfterValidTime = gridCasePage.mock.calls.length
+  expect(callsAfterValidTime).toBe(initialCalls + 1)
+
+  fireEvent.change(screen.getByLabelText('北京时间筛选'), { target: { value: '2026-12-20 23:5' } })
+  expect(screen.getByText(/精确到分钟/)).toBeTruthy()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  expect(gridCasePage).toHaveBeenCalledTimes(callsAfterValidTime)
+})
+
+it('shows an error without clearing state when opening topology from a case with no matching model', async () => {
+  const unmatchedBranch = {
+    ...branchRow,
+    case_id: 'a'.repeat(64),
+    grid: '未知省网',
+  }
+  const gridCasePage = vi.fn().mockResolvedValue({ cases: [unmatchedBranch], more: false, server_filtered: true })
+  const transport = {
+    electricalModels: vi.fn().mockResolvedValue({
+      scopes: [{ model_ref: 'grid:other', name: '其他省网' }],
+    }),
+    electricalOpen: vi.fn(),
+    electricalRead: vi.fn(),
+    gridCasePage,
+  } as unknown as HttpThreadTransport
+
+  render(<ElectricalModelWorkspace transport={transport} draftCase={vi.fn()} />)
+  await screen.findByRole('option', { name: '其他省网' })
+  fireEvent.click(screen.getByRole('button', { name: '真实电网算例' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: unmatchedBranch.case_id } })
+  fireEvent.click(screen.getByRole('button', { name: '打开电网拓扑' }))
+
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/未知省网/))
+})
+
 

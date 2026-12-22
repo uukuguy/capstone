@@ -349,17 +349,23 @@ export default function ElectricalModelWorkspace({transport,requestedView,reques
     }catch(cause){if(!stop.signal.aborted)setError(failure(cause))}finally{if(!stop.signal.aborted)setBusy(false)}
   }
   function openTopologyFromCase(item:GridCaseItem){
-    const modelRef='model_ref' in item&&typeof item.model_ref==='string'?item.model_ref:undefined
+    const modelRef='model_ref' in item&&typeof item.model_ref==='string'&&item.model_ref.trim()?item.model_ref.trim():undefined
     const matched=(modelRef?catalog.find(entry=>entry.model_ref===modelRef):undefined)
-      ??catalog.find(entry=>entry.name===item.grid||entry.name.includes(item.grid))
-    onManualNavigate?.();clearBackground();resetTiming()
+      ??catalog.find(entry=>entry.name===item.grid)
+      ??catalog.find(entry=>entry.name.includes(item.grid))
+    setCasesOpen(false)
     if(matched){
+      onManualNavigate?.();clearBackground();resetTiming()
       setPath([{label:matched.name,query:matched.query}])
-    }else if(modelRef){
+      return
+    }
+    if(modelRef){
+      onManualNavigate?.();clearBackground();resetTiming()
       const usesV2=catalog.some(entry=>entry.query.view_schema==='gateway-electrical-view/2')
       setPath([{label:item.name||item.grid||modelRef,query:{model_ref:modelRef,representation:'source_node_breaker',...(usesV2?{view_schema:'gateway-electrical-view/2'}:{})}}])
+      return
     }
-    setCasesOpen(false)
+    setError(`未在当前电网模型目录中找到与「${item.grid}」匹配的拓扑模型，请从上方目录手动选择。`)
   }
   const gapCount = (view?.records.issues.length ?? 0) + (view?.records.boundaries.length ?? 0)
   if(casesOpen&&draftCase&&!requestedView){

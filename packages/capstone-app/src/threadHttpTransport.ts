@@ -1201,13 +1201,14 @@ export class HttpThreadTransport implements ThreadTransport {
     const body: Record<string, unknown> = { kind: query.kind, page: query.page }
     if (query.grid !== undefined && query.grid.trim() !== '') body.grid = query.grid.trim()
     if (query.history_at !== undefined && query.history_at.trim() !== '') body.history_at = query.history_at.trim()
-    return await this.request(
+    const raw = await this.request(
       this.gridSourcePath + '/data-gateway/cases',
       { method: 'POST', signal, body: JSON.stringify(body) },
       4 * 1024 * 1024,
       'event_page_bytes',
       false,
-    ) as import('./GridCaseWorkspace').GridCasePage
+    )
+    return parseGridCasePage(raw)
   }
 
   gridSourceScopes(signal?:AbortSignal) {
@@ -1365,4 +1366,94 @@ function debugProgressReport(result: Record<string, unknown>): DebugProgressRepo
     }
   }
   return report
+}
+
+const GRID_CASE_KINDS = new Set(['topology', 'branch', 'section', 'full'])
+const GRID_CASE_TIERS = new Set(['topology_only', 'local_experiment', 'full_operating_case'])
+const GRID_CASE_ACTIONS = new Set([
+  'open_topology',
+  'run_ac_powerflow',
+  'run_section_recalc',
+  'claim_full_operating_case',
+])
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCasePage {
+  if (
+    !isPlainRecord(value) ||
+    !Array.isArray(value.cases) ||
+    typeof value.more !== 'boolean' ||
+    typeof value.server_filtered !== 'boolean'
+  ) {
+    throw new Error('算例目录响应无效。')
+  }
+  for (const row of value.cases) {
+    if (
+      !isPlainRecord(row) ||
+      typeof row.case_id !== 'string' ||
+      !row.case_id ||
+      typeof row.grid !== 'string' ||
+      !row.grid ||
+      typeof row.name !== 'string' ||
+      !row.name ||
+      typeof row.observation_time !== 'string' ||
+      !row.observation_time ||
+      typeof row.kind !== 'string' ||
+      !GRID_CASE_KINDS.has(row.kind) ||
+      typeof row.demo_only !== 'boolean' ||
+      typeof row.power_flow_ready !== 'boolean' ||
+      typeof row.real_power_flow_ready !== 'boolean' ||
+      !Array.isArray(row.engines) ||
+      !row.engines.every(engine => typeof engine === 'string') ||
+      typeof row.capability_tier !== 'string' ||
+      !GRID_CASE_TIERS.has(row.capability_tier) ||
+      !Array.isArray(row.allowed_actions) ||
+      !row.allowed_actions.every(action => typeof action === 'string' && GRID_CASE_ACTIONS.has(action))
+    ) {
+      throw new Error('算例目录响应无效。')
+    }
+    if (row.kind === 'topology') {
+      if (typeof row.model_ref !== 'string' || !row.model_ref) {
+        throw new Error('算例目录响应无效。')
+      }
+    } else if (row.kind === 'branch') {
+      if (
+        !isFiniteNumber(row.vn_kv) ||
+        row.vn_kv <= 0 ||
+        !Array.isArray(row.ends) ||
+        row.ends.length !== 2 ||
+        !row.ends.every(end => typeof end === 'string' && end.length > 0) ||
+        !Array.isArray(row.node_ids) ||
+        row.node_ids.length !== 2 ||
+        !row.node_ids.every(node => typeof node === 'string' && node.length > 0) ||
+        !Array.isArray(row.measured) ||
+        row.measured.length !== 2 ||
+        !row.measured.every(
+          terminal =>
+            Array.isArray(terminal) &&
+            terminal.length === 4 &&
+            terminal.every(isFiniteNumber),
+        )
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+    } else if (row.kind === 'section') {
+      if (
+        typeof row.member_count !== 'number' ||
+        !Number.isSafeInteger(row.member_count) ||
+        row.member_count < 1 ||
+        !isFiniteNumber(row.reported)
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+    }
+  }
+  return value as unknown as import('./GridCaseWorkspace').GridCasePage
 }

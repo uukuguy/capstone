@@ -405,3 +405,61 @@ it('reads workspace registry without failing on legacy backends that omit Capsto
  expect(fetcher.mock.calls[0][0]).toBe('/api/v1/workspaces')
  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Capstone-Thread-Version')).toBeNull()
 })
+
+it('enforces thread binding, serializes optional filters, and validates payloads in gridCasePage', async () => {
+  const validPage = {
+    cases: [
+      {
+        case_id: '1'.repeat(64),
+        grid: '测试省网',
+        kind: 'topology',
+        name: '测试省网 220kV 拓扑模型',
+        observation_time: '2026-12-20T23:59:00+08:00',
+        demo_only: false,
+        power_flow_ready: false,
+        real_power_flow_ready: false,
+        engines: [],
+        capability_tier: 'topology_only',
+        allowed_actions: ['open_topology'],
+        model_ref: 'grid:test-province',
+      },
+    ],
+    more: false,
+    server_filtered: true,
+  }
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(validPage))
+    .mockResolvedValueOnce(Response.json(validPage))
+    .mockResolvedValueOnce(Response.json({ cases: [{ kind: 'topology' }], more: false, server_filtered: true }))
+
+  const unbound = new HttpThreadTransport('https://api.example', 'operator', fetcher)
+  await expect(unbound.gridCasePage({ kind: 'topology', page: 1 })).rejects.toThrow('需要会话绑定的数据网关')
+  expect(fetcher).not.toHaveBeenCalled()
+
+  const bound = unbound.forThread('thr_case_1')
+  const first = await bound.gridCasePage({
+    kind: 'topology',
+    page: 1,
+    grid: ' 测试省网 ',
+    history_at: '2026-12-20T23:59:00+08:00',
+  })
+  expect(first).toEqual(validPage)
+  expect(fetcher.mock.calls[0][0]).toBe(
+    'https://api.example/api/v1/threads/thr_case_1/grid-sources/data-gateway/cases',
+  )
+  expect(fetcher.mock.calls[0][1]?.method).toBe('POST')
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    kind: 'topology',
+    page: 1,
+    grid: '测试省网',
+    history_at: '2026-12-20T23:59:00+08:00',
+  })
+
+  await bound.gridCasePage({ kind: 'topology', page: 2, grid: '   ', history_at: '' })
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({
+    kind: 'topology',
+    page: 2,
+  })
+
+  await expect(bound.gridCasePage({ kind: 'topology', page: 1 })).rejects.toThrow('算例目录响应无效。')
+})

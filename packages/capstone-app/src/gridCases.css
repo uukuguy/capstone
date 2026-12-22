@@ -151,6 +151,11 @@
   color: var(--wb-emerald, #1f6b54);
 }
 
+.gc-tier.is-blocked {
+  background: var(--wb-danger-soft, #fdeceb);
+  color: var(--wb-danger, #b0312b);
+}
+
 .gc-card,
 .gc-branch {
   padding: 14px;
