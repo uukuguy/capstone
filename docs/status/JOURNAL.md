@@ -2969,3 +2969,14 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 08:53 [abb063e45] Gate file drafts before delivery. Replay rejected three archived failures. A corrected SDK recall reused its reference without reading bytes.
 - 2026-12-22 08:56 [d85a8de9b] Prove explicit source-scope choices survive previews. Verify 16 cases, 21 mutations and 53 Kernel checks.
 - 2026-12-22 09:02 [dd80988d2] Keep replacement ranges explicit after previews. Check the recorded choice against the dispatched calculation on recovery.
+- 2026-12-22 09:04 [fb56cab68] Record the failed nine-turn trial, scope fix, publication controls and isolated verification boundary.
+- 2026-12-22 09:17 [aacb793d6] Reject drafts grounded only in staged fragments. Catch the archived B failure without rewriting the historical verdict.
+- 2026-12-22 09:29 [9691bde68] Separate saved display from recomputation. SDK recovered from an invalid ref with no source request. TLC blocked three substitutions.
+- 2026-12-22 09:41 [70160b70b] Bind replay acceptance to the original question, one cited observation and its public answer. Reject mixed measurements and foreign attempts.
+- 2026-12-22 09:45 [303d08071] Freeze successful range selections across tool loads. SDK dispatched once. TLC found the former second read at event 15.
+- 2026-12-22 09:52 [1701f1b6a] Present the current request after historical records. Require an explicit result action and verify it on replay.
+- 2026-12-22 10:03 [05b9d4638] Preserve a matching saved result after fragment-only rejection. Lean verified 24 theorems, TLC refused four false notices.
+- 2026-12-22 10:10 [037b0afcd] Require completed concept replies so a stopped run cannot satisfy a no-read acceptance goal.
+- 2026-12-22 10:14 [66d3de44d] Recognize Greek interval definitions across host and replay while retaining independent checks for unsupported measurements.
+- 2026-12-22 10:19 [51b235aec] Share proved retry eligibility between dispatch and menu projection to exclude settled or uncertain work.
+- 2026-12-22 10:21 [d2289f7fb] Project closed opens into SDK choices so inspecting B preserves A and advances the pending scope decision.

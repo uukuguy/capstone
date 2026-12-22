@@ -1,10 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-22 09:03 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-22 10:25 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
 
-新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。统一校验普通文本与显式交付。打开文件后保留范围选择。独立重放定位了旧版三次错误交付和一次范围丢失。 下一步在隔离的 dd80988d2 上复跑 WAMS 原题、追问、换文件及恢复。 保留本机和远端服务。
+新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)持续本地实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。本地 d2289f7fb 已使菜单与执行器共用重试判定。引用 27 项定理通过，25 处故障均被检出。三轮九步原题对照分别达到 7、5、7 项。 下一步用修复后的服务验证切换、重算、概念解释和重启接续。 保留本机和远端服务。
 
 优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 
