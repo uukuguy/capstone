@@ -1390,8 +1390,13 @@ function debugProgressReport(result: Record<string, unknown>): DebugProgressRepo
   return report
 }
 
-const GRID_CASE_KINDS = new Set(['topology', 'branch', 'section', 'full'])
-const GRID_CASE_TIERS = new Set(['topology_only', 'local_experiment', 'full_operating_case'])
+const GRID_CASE_KINDS = new Set(['topology', 'branch', 'section', 'station_equivalent', 'full'])
+const GRID_CASE_TIERS = new Set([
+  'topology_only',
+  'local_experiment',
+  'station_equivalent_experiment',
+  'full_operating_case',
+])
 const GRID_CASE_ACTIONS = new Set([
   'open_topology',
   'run_ac_powerflow',
@@ -1413,6 +1418,13 @@ function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCa
     !Array.isArray(value.cases) ||
     typeof value.more !== 'boolean' ||
     typeof value.server_filtered !== 'boolean'
+  ) {
+    throw new Error('算例目录响应无效。')
+  }
+  if (
+    value.supported_case_kinds !== undefined &&
+    (!Array.isArray(value.supported_case_kinds) ||
+      !value.supported_case_kinds.every(k => typeof k === 'string' && GRID_CASE_KINDS.has(k)))
   ) {
     throw new Error('算例目录响应无效。')
   }
@@ -1475,6 +1487,39 @@ function parseGridCasePage(value: unknown): import('./GridCaseWorkspace').GridCa
       ) {
         throw new Error('算例目录响应无效。')
       }
+    } else if (row.kind === 'station_equivalent') {
+      const preview = row.preview
+      if (
+        !isPlainRecord(preview) ||
+        !Array.isArray(preview.stations) ||
+        preview.stations.length < 1 ||
+        !preview.stations.every(s => typeof s === 'string' && s.trim().length > 0) ||
+        typeof preview.buses !== 'number' ||
+        !Number.isSafeInteger(preview.buses) ||
+        preview.buses < 1 ||
+        typeof preview.lines !== 'number' ||
+        !Number.isSafeInteger(preview.lines) ||
+        preview.lines < 1 ||
+        !isFiniteNumber(preview.voltage_kv) ||
+        preview.voltage_kv <= 0 ||
+        typeof preview.boundaries !== 'number' ||
+        !Number.isSafeInteger(preview.boundaries) ||
+        preview.boundaries < 0
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
+      if (
+        (row.series_code !== undefined && typeof row.series_code !== 'string') ||
+        (row.series_version !== undefined && typeof row.series_version !== 'string') ||
+        (row.reference_case !== undefined && typeof row.reference_case !== 'boolean') ||
+        (row.analysis !== undefined && typeof row.analysis !== 'string') ||
+        (row.model_ref !== undefined && typeof row.model_ref !== 'string') ||
+        (row.limitations !== undefined &&
+          typeof row.limitations !== 'string' &&
+          (!Array.isArray(row.limitations) || !row.limitations.every(item => typeof item === 'string')))
+      ) {
+        throw new Error('算例目录响应无效。')
+      }
     }
   }
   return value as unknown as import('./GridCaseWorkspace').GridCasePage
@@ -1507,6 +1552,10 @@ function parseGridCaseExecutionResult(value: unknown): import('./GridCaseWorkspa
     !isNullableString(value.engine) ||
     !isNullableString(value.artifact_ref) ||
     !isNullableString(value.input_ref) ||
+    !isNullableString(value.model_revision) ||
+    !isNullableString(value.selection_ref) ||
+    !isNullableString(value.source_snapshot_ref) ||
+    !isNullableString(value.scenario_revision) ||
     !isNullableString(value.authority_ref) ||
     !isNullableString(value.run_ref) ||
     !isNullableString(value.solver_status) ||
@@ -1521,6 +1570,13 @@ function parseGridCaseExecutionResult(value: unknown): import('./GridCaseWorkspa
     throw new Error('算例执行结果响应无效。')
   }
   if (value.metrics !== undefined && !isPlainRecord(value.metrics)) {
+    throw new Error('算例执行结果响应无效。')
+  }
+  if (
+    value.baseline_review !== undefined &&
+    value.baseline_review !== null &&
+    !isPlainRecord(value.baseline_review)
+  ) {
     throw new Error('算例执行结果响应无效。')
   }
   if (value.section_recalc !== undefined && value.section_recalc !== null) {

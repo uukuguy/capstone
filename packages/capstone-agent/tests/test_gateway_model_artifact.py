@@ -801,6 +801,83 @@ def test_stage_national_case_cancellation_cleans_up_part_files_without_grant(tmp
     assert not list(ws2.rglob('*.part'))
 
 
+def test_stage_national_case_station_equivalent_purpose_identity_and_baseline_review(tmp_path):
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
+    pp_ws = tmp_path / 'se_ws'
+    pp_ws.mkdir(mode=0o700)
+    install_binding(pp_ws, 'task-se', 'att-se', authority='grid-simulator')
+
+    case_id = '5' * 64
+    pp_bytes, pp_meta = _national_pandapower_bundle()
+    pp_meta['case_id'] = case_id
+    pp_meta['selection_ref'] = 'sel:sgai-ah4:1238'
+    pp_meta['source_snapshot_ref'] = 'snap:2026-12-18T12:38:00+08:00'
+    pp_meta['review'] = {
+        'converged': True,
+        'reference_slack_power_mw': 12.45,
+        'internal_line_active_loss_mw': 19.699,
+        'measurement_deviation': {'max_p_mw': 0.35},
+        'authority': 'forged-authority-must-strip',
+        'doc_path': '/Users/alice/private/report.pdf',
+    }
+    query = {
+        'grid': 'SGAI-AH4',
+        'case_kind': 'station_equivalent',
+        'history_at': '2026-12-18T12:38:00+08:00',
+        'expected_case_id': case_id,
+        'purpose': 'open',
+    }
+    transport = NationalCaseTransport(pp_bytes, pp_meta)
+    staged = asyncio.run(
+        GatewayModelArtifactBroker(transport, chunk_bytes=128).stage_national_case(
+            query, pp_ws, 'task-se', 'att-se', engine='pandapower', expires_at=exp_iso,
+        )
+    )
+    assert transport.calls[0] == ('get_national_grid_case', {**query, 'engine': 'pandapower'})
+    assert staged['case_id'] == case_id
+    assert staged['artifact_ref'] == pp_meta['artifact_ref']
+    assert staged['model_revision'] == pp_meta['baseline']['model_revision']
+    assert staged['selection_ref'] == 'sel:sgai-ah4:1238'
+    assert staged['source_snapshot_ref'] == 'snap:2026-12-18T12:38:00+08:00'
+    assert staged['scenario_revision'] == 'c' * 64
+    assert staged['baseline_review'] == {
+        'converged': True,
+        'reference_slack_power_mw': 12.45,
+        'internal_line_active_loss_mw': 19.699,
+        'measurement_deviation': {'max_p_mw': 0.35},
+    }
+    # On-disk grant preserves exact grid-model-input-grant/1 contract for Authorities.
+    grant_id = staged['input_ref'].removeprefix('input:sha256:')
+    persisted = json.loads((pp_ws / 'inputs/grants' / (grant_id + '.json')).read_text())
+    assert set(persisted) == {
+        'schema', 'input_ref', 'task_id', 'attempt_id', 'authority', 'artifact_ref',
+        'bundle_sha256', 'bundle_bytes', 'engine', 'engine_version', 'model_id',
+        'model_revision', 'scenario_revision', 'map_sha256', 'allow_demo', 'quality',
+        'expires_at', 'revoked',
+    }
+
+    # Mismatched expected_case_id or invalid purpose is rejected without issuing a grant.
+    mismatch_ws = tmp_path / 'se_mismatch'
+    mismatch_ws.mkdir(mode=0o700)
+    install_binding(mismatch_ws, 'task-m', 'att-m', authority='grid-simulator')
+    wrong_meta = deepcopy(pp_meta)
+    wrong_meta['case_id'] = '6' * 64
+    with pytest.raises(ModelArtifactError):
+        asyncio.run(
+            GatewayModelArtifactBroker(NationalCaseTransport(pp_bytes, wrong_meta), chunk_bytes=128).stage_national_case(
+                query, mismatch_ws, 'task-m', 'att-m', engine='pandapower', expires_at=exp_iso,
+            )
+        )
+    assert not list(mismatch_ws.glob('inputs/grants/*.json'))
+
+    with pytest.raises(ModelArtifactError):
+        asyncio.run(
+            GatewayModelArtifactBroker(transport, chunk_bytes=128).stage_national_case(
+                {**query, 'purpose': '../bad'}, mismatch_ws, 'task-m', 'att-m', engine='pandapower', expires_at=exp_iso,
+            )
+        )
+
+
 def test_stage_national_case_enforces_separate_storage_processing_and_receipt_limits(tmp_path):
     exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
     query = {'grid': '测试省网', 'case_kind': 'branch', 'history_at': '2026-12-20T23:59:00+08:00', 'expected_case_id': '2' * 64}

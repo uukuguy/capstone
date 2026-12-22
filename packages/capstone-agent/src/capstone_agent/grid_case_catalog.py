@@ -10,9 +10,13 @@ from .data_gateway_mcp import GatewayError
 from .grid_case_policy_generated import admit_case_action
 from .grid_source_topology import EXCHANGE_SECONDS
 
-CASE_KINDS = ("topology", "branch", "section", "full")
+CASE_KINDS = ("topology", "branch", "section", "station_equivalent", "full")
+DEFAULT_SUPPORTED_CASE_KINDS = ("topology", "branch", "section", "full")
 KNOWN_ENGINES = ("pandapower", "pypsa")
 ALL_ACTIONS = ("open_topology", "run_ac_powerflow", "run_section_recalc", "claim_full_operating_case")
+_LOCAL_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(])(?:file://|~/|/(?:Users|home|var|tmp|etc|opt|srv|private|Volumes)/|[A-Za-z]:\\|\.\./)"
+)
 
 
 def _require(condition: bool) -> None:
@@ -26,6 +30,19 @@ def _number(value: object) -> bool:
 
 def _positive_int(value: object) -> bool:
     return type(value) is int and value > 0
+
+
+def _non_negative_int(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _safe_text(value: object, max_len: int = 256, *, disallow_local_path: bool = False) -> str:
+    _require(isinstance(value, str))
+    text = value.strip()
+    _require(0 < len(text) <= max_len and not any(ord(c) < 32 or ord(c) == 127 for c in text))
+    if disallow_local_path:
+        _require(_LOCAL_PATH_RE.search(text) is None)
+    return text
 
 
 def _timestamp(raw: object) -> str:
@@ -43,6 +60,8 @@ def _timestamp(raw: object) -> str:
 
 
 def _capability_tier(kind: str, pf_ready: bool, real_pf_ready: bool) -> str:
+    if kind == "station_equivalent":
+        return "station_equivalent_experiment"
     if kind == "full" and real_pf_ready:
         return "full_operating_case"
     if kind == "topology" or (kind != "section" and not pf_ready):
@@ -123,6 +142,52 @@ def project_case(row: object, kind: str, *, admitted_engines: tuple[str, ...] = 
             if stat_key in preview:
                 _require(_positive_int(preview[stat_key]))
                 out[stat_key] = preview[stat_key]
+    elif kind == "station_equivalent":
+        _require(pf_ready is True and real_pf_ready is False and len(engines) >= 1)
+        stations = preview.get("stations")
+        _require(isinstance(stations, list) and 1 <= len(stations) <= 128)
+        projected_stations = [_safe_text(station, max_len=160) for station in stations]
+        buses = preview.get("buses")
+        lines = preview.get("lines")
+        voltage_kv = preview.get("voltage_kv")
+        boundaries = preview.get("boundaries")
+        _require(
+            _positive_int(buses)
+            and _positive_int(lines)
+            and _number(voltage_kv)
+            and voltage_kv > 0
+            and _non_negative_int(boundaries)
+        )
+        projected_preview: dict = {
+            "stations": projected_stations,
+            "buses": buses,
+            "lines": lines,
+            "voltage_kv": voltage_kv,
+            "boundaries": boundaries,
+        }
+        model_ref_raw = preview.get("model_ref") if "model_ref" in preview else row.get("model_ref")
+        if model_ref_raw is not None:
+            model_ref = _safe_text(model_ref_raw, max_len=256, disallow_local_path=True)
+            out["model_ref"] = model_ref
+            projected_preview["model_ref"] = model_ref
+        out["preview"] = projected_preview
+        for meta_key in ("series_code", "series_version", "analysis"):
+            raw_val = row.get(meta_key)
+            if raw_val is not None:
+                out[meta_key] = _safe_text(raw_val, max_len=160, disallow_local_path=True)
+        if "reference_case" in row and row["reference_case"] is not None:
+            _require(type(row["reference_case"]) is bool)
+            out["reference_case"] = row["reference_case"]
+        if "limitations" in row and row["limitations"] is not None:
+            raw_limits = row["limitations"]
+            if isinstance(raw_limits, str):
+                out["limitations"] = _safe_text(raw_limits, max_len=1000, disallow_local_path=True)
+            else:
+                _require(isinstance(raw_limits, list) and len(raw_limits) <= 32)
+                out["limitations"] = [
+                    _safe_text(item, max_len=500, disallow_local_path=True)
+                    for item in raw_limits
+                ]
     else:
         _require(kind == "full" and pf_ready is True and real_pf_ready is True and len(engines) >= 1)
         if "model_ref" in preview:
@@ -169,6 +234,33 @@ async def _tool_input_schema_properties(access, name: str, tool: dict, catalog: 
     return {}
 
 
+def _declared_case_kinds(schema_props: dict) -> list[str] | None:
+    case_kind_schema = schema_props.get("case_kind")
+    if not isinstance(case_kind_schema, dict):
+        return None
+    raw_enum = case_kind_schema.get("enum")
+    if not isinstance(raw_enum, list):
+        return None
+    declared: list[str] = []
+    for item in raw_enum:
+        if isinstance(item, str) and item in CASE_KINDS and item not in declared:
+            declared.append(item)
+    return declared if declared else None
+
+
+def _supported_case_kinds(schema_props: dict, requested_kind: str) -> list[str]:
+    declared = _declared_case_kinds(schema_props)
+    if declared is not None:
+        supported = list(declared)
+        if requested_kind not in supported:
+            supported.append(requested_kind)
+        return supported
+    supported = list(DEFAULT_SUPPORTED_CASE_KINDS)
+    if requested_kind == "station_equivalent" and "station_equivalent" not in supported:
+        supported.insert(supported.index("full"), "station_equivalent")
+    return supported
+
+
 async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_ENGINES) -> dict:
     _require(isinstance(args, dict))
     allowed_keys = {"kind", "page", "grid", "history_at"}
@@ -196,6 +288,9 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         and bool(catalog.get("tool_hashes", {}).get(name))
     )
     schema_props = await _tool_input_schema_properties(access, name, tool, catalog)
+    declared_kinds = _declared_case_kinds(schema_props)
+    if declared_kinds is not None:
+        _require(args["kind"] in declared_kinds)
     filtered_call = {k: v for k, v in call_args.items() if not schema_props or k in schema_props}
 
     async with asyncio.timeout(EXCHANGE_SECONDS):
@@ -225,4 +320,5 @@ async def case_page(access, args, *, admitted_engines: tuple[str, ...] = KNOWN_E
         "cases": rows,
         "more": next_page is not None,
         "server_filtered": set(filtered_call) == set(call_args),
+        "supported_case_kinds": _supported_case_kinds(schema_props, args["kind"]),
     }

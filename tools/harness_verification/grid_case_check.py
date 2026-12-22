@@ -10,7 +10,7 @@ from lean_check import checked_source, lean_binary, reject_mutations, verify_pro
 SPEC = Path(__file__).with_name("GridCasePolicy.lean").resolve()
 PY_TABLE = SPEC.parents[2] / "packages/capstone-agent/src/capstone_agent/grid_case_policy_generated.py"
 APP_TABLE = SPEC.parents[2] / "packages/capstone-app/src/gridCasePolicy.generated.json"
-KINDS = ("topology", "branch", "section", "full")
+KINDS = ("topology", "branch", "section", "station_equivalent", "full")
 ACTIONS = ("open_topology", "run_ac_powerflow", "run_section_recalc", "claim_full_operating_case")
 THEOREMS = {
     "unboundDenied",
@@ -21,6 +21,7 @@ THEOREMS = {
     "sectionOnlyRecalc",
     "localExperimentNoOverclaim",
     "engineMustMatchBothSides",
+    "stationEquivalentBounded",
 }
 
 
@@ -104,6 +105,7 @@ def main() -> None:
         ("sectionOnlyRecalc", "kind == .section", "true"),
         ("localExperimentNoOverclaim", "kind == .full && realPfReady && !demoOnly", "kind == .full && !demoOnly"),
         ("engineMustMatchBothSides", "pfReady && engineDeclared && engineAdmitted", "pfReady && engineDeclared"),
+        ("stationEquivalentBounded", "kind == .full && realPfReady && !demoOnly", "(kind == .full || kind == .station_equivalent) && !demoOnly"),
     ], "GridCasePolicy")
 
     py_text = render_python(table)
@@ -115,7 +117,7 @@ def main() -> None:
         raise AssertionError("Python grid_case_policy_generated.py differs from Lean")
     if not APP_TABLE.exists() or APP_TABLE.read_text(encoding="utf-8") != app_text:
         raise AssertionError("App gridCasePolicy.generated.json differs from Lean")
-    print(f"Verified 8 GridCasePolicy theorems, 8 fault mutations, and {len(table)} decisions.")
+    print(f"Verified {len(THEOREMS)} GridCasePolicy theorems, 9 fault mutations, and {len(table)} decisions.")
 
 
 if __name__ == "__main__":

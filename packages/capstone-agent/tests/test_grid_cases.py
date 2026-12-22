@@ -145,6 +145,7 @@ def test_session_case_route_rejects_unbound_invalid_body_and_executor_failure():
         ("topology", "topology_only", ["open_topology"]),
         ("branch", "local_experiment", ["open_topology", "run_ac_powerflow"]),
         ("section", "local_experiment", ["run_section_recalc"]),
+        ("station_equivalent", "station_equivalent_experiment", ["open_topology", "run_ac_powerflow"]),
         ("full", "full_operating_case", ["open_topology", "run_ac_powerflow", "claim_full_operating_case"]),
     ],
 )
@@ -152,7 +153,7 @@ def test_projects_all_four_case_kinds_with_lean_actions(kind, expected_tier, exp
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     row = dict(fixture["cases"][kind], extra_unprojected="drop-me")
     access = _access_for(kind, [row])
-    page = asyncio.run(case_page(access, {"kind": kind, "page": 1, "grid": "测试省网"}))
+    page = asyncio.run(case_page(access, {"kind": kind, "page": 1, "grid": row["grid"]}))
     assert len(page["cases"]) == 1
     item = page["cases"][0]
     assert "extra_unprojected" not in item
@@ -413,3 +414,98 @@ def test_duplicate_case_id_before_filter_strict_next_page_and_deep_copy():
     assert source_row["preview"]["ends"] == ["1001", "1002"]
     assert source_row["preview"]["node_ids"] == ["2001", "2002"]
     assert source_row["preview"]["measured"][0][0] == 120.5
+
+
+def test_station_equivalent_projection_capability_degradation_and_validation():
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    se_row = dict(fixture["cases"]["station_equivalent"])
+
+    # r38 gateway schema (without station_equivalent in enum) degrades gracefully:
+    # omits station_equivalent from supported_case_kinds and rejects station_equivalent requests.
+    r38_schema = {
+        "case_kind": {"type": "string", "enum": ["topology", "branch", "section"]},
+        "page_index": {"type": "integer"},
+        "page_size": {"type": "integer"},
+        "grid": {"type": "string"},
+        "history_at": {"type": "string"},
+    }
+    r38_page = asyncio.run(
+        case_page(
+            _access_for("branch", [fixture["cases"]["branch"]], schema_props=r38_schema),
+            {"kind": "branch", "page": 1},
+        )
+    )
+    assert r38_page["supported_case_kinds"] == ["topology", "branch", "section"]
+    assert "station_equivalent" not in r38_page["supported_case_kinds"]
+
+    with pytest.raises(GatewayError):
+        asyncio.run(
+            case_page(
+                _access_for("station_equivalent", [se_row], schema_props=r38_schema),
+                {"kind": "station_equivalent", "page": 1},
+            )
+        )
+
+    # Absent enum never advertises station_equivalent for ordinary kinds.
+    no_enum_page = asyncio.run(
+        case_page(_access_for("branch", [fixture["cases"]["branch"]]), {"kind": "branch", "page": 1})
+    )
+    assert no_enum_page["supported_case_kinds"] == ["topology", "branch", "section", "full"]
+
+    # r39 gateway schema publishing station_equivalent in case_kind.enum advertises and projects it cleanly.
+    r39_schema = {
+        "case_kind": {"type": "string", "enum": ["topology", "branch", "section", "station_equivalent"]},
+        "page_index": {"type": "integer"},
+        "page_size": {"type": "integer"},
+        "grid": {"type": "string"},
+        "history_at": {"type": "string"},
+    }
+    r39_page = asyncio.run(
+        case_page(
+            _access_for("station_equivalent", [se_row], schema_props=r39_schema, next_page=2),
+            {"kind": "station_equivalent", "page": 1},
+        )
+    )
+    assert "station_equivalent" in r39_page["supported_case_kinds"]
+    assert r39_page["more"] is True
+    projected = r39_page["cases"][0]
+    assert projected["capability_tier"] == "station_equivalent_experiment"
+    assert projected["allowed_actions"] == ["open_topology", "run_ac_powerflow"]
+    assert "run_section_recalc" not in projected["allowed_actions"]
+    assert "claim_full_operating_case" not in projected["allowed_actions"]
+    assert projected["series_code"] == "SGAI-AH4"
+    assert projected["series_version"] == "r39-v1"
+    assert projected["reference_case"] is True
+    assert projected["analysis"] == "station_equivalent_ac_replay"
+    assert projected["model_ref"] == "grid:sgai-ah4"
+    assert projected["preview"] == {
+        "stations": ["站甲", "站乙", "站丙", "站丁"],
+        "buses": 4,
+        "lines": 6,
+        "voltage_kv": 500,
+        "boundaries": 27,
+        "model_ref": "grid:sgai-ah4",
+    }
+    assert "ends" not in projected and "node_ids" not in projected
+
+    # Validation rejects demo_only, real_power_flow_ready=True, empty stations, bad counts, and local paths.
+    for bad in (
+        {**se_row, "demo_only": True},
+        {**se_row, "power_flow_ready": False},
+        {**se_row, "real_power_flow_ready": True},
+        {**se_row, "engines": []},
+        {**se_row, "preview": {**se_row["preview"], "stations": []}},
+        {**se_row, "preview": {**se_row["preview"], "buses": 0}},
+        {**se_row, "preview": {**se_row["preview"], "lines": 0}},
+        {**se_row, "preview": {**se_row["preview"], "voltage_kv": -500}},
+        {**se_row, "preview": {**se_row["preview"], "boundaries": -1}},
+        {**se_row, "limitations": ["参考 /Users/alice/secret.md"]},
+        {**se_row, "limitations": ["见 ../design/doc.md"]},
+    ):
+        with pytest.raises(GatewayError):
+            asyncio.run(
+                case_page(
+                    _access_for("station_equivalent", [bad], schema_props=r39_schema),
+                    {"kind": "station_equivalent", "page": 1},
+                )
+            )

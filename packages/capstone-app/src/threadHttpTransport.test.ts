@@ -536,3 +536,95 @@ it('enforces thread binding, serializes payload, and validates responses in exec
     bound.executeGridCase({ case_item: caseItem, action: 'run_ac_powerflow', engine: 'pandapower' }),
   ).rejects.toThrow('算例执行结果响应无效。')
 })
+
+it('validates station_equivalent case pages, supported_case_kinds, identity refs, and baseline_review', async () => {
+  const sePage = {
+    cases: [
+      {
+        case_id: '5'.repeat(64),
+        grid: 'SGAI-AH4',
+        kind: 'station_equivalent' as const,
+        name: 'SGAI-AH4 四站500kV等值网架 12:38',
+        observation_time: '2026-12-18T12:38:00+08:00',
+        demo_only: false,
+        power_flow_ready: true,
+        real_power_flow_ready: false,
+        engines: ['pandapower'],
+        capability_tier: 'station_equivalent_experiment' as const,
+        allowed_actions: ['open_topology' as const, 'run_ac_powerflow' as const],
+        series_code: 'SGAI-AH4',
+        series_version: 'r39-v1',
+        reference_case: true,
+        analysis: 'station_equivalent_ac_replay',
+        limitations: ['多站等值实验，禁止宣称完整省网历史运行方式'],
+        model_ref: 'grid:sgai-ah4',
+        preview: {
+          stations: ['站甲', '站乙', '站丙', '站丁'],
+          buses: 4,
+          lines: 6,
+          voltage_kv: 500,
+          boundaries: 27,
+          model_ref: 'grid:sgai-ah4',
+        },
+      },
+    ],
+    more: true,
+    server_filtered: true,
+    supported_case_kinds: ['topology', 'branch', 'section', 'station_equivalent'],
+  }
+  const seResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 1,
+    case_id: '5'.repeat(64),
+    kind: 'station_equivalent',
+    observation_time: '2026-12-18T12:38:00+08:00',
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    artifact_ref: 'a'.repeat(64),
+    model_revision: 'b'.repeat(64),
+    selection_ref: 'sel:sgai-ah4:1238',
+    source_snapshot_ref: 'snap:1238',
+    scenario_revision: 'c'.repeat(64),
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-se-1',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: false,
+    metrics: {
+      reference_slack_power_mw: 10.5,
+      internal_line_active_loss_mw: 19.699,
+      measurement_deviation: { max_p_mw: 0.39 },
+    },
+    baseline_review: {
+      reference_slack_power_mw: 10.2,
+      internal_line_active_loss_mw: 19.699,
+      measurement_deviation: { max_p_mw: 0.41 },
+    },
+    gap: null,
+    next_offers: ['inspect_results', 'open_topology'],
+    model_wakes: 0,
+  }
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(sePage))
+    .mockResolvedValueOnce(Response.json({ ...sePage, cases: [{ ...sePage.cases[0], preview: { stations: [] } }] }))
+    .mockResolvedValueOnce(Response.json(seResult))
+    .mockResolvedValueOnce(Response.json({ ...seResult, baseline_review: 'not-an-object' }))
+
+  const bound = new HttpThreadTransport('https://api.example', 'operator', fetcher).forThread('thr_se')
+  const parsedPage = await bound.gridCasePage({ kind: 'station_equivalent', page: 1 })
+  expect(parsedPage).toEqual(sePage)
+  await expect(bound.gridCasePage({ kind: 'station_equivalent', page: 1 })).rejects.toThrow('算例目录响应无效。')
+
+  const parsedResult = await bound.executeGridCase({
+    case_item: sePage.cases[0],
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+  })
+  expect(parsedResult).toEqual(seResult)
+  await expect(
+    bound.executeGridCase({ case_item: sePage.cases[0], action: 'run_ac_powerflow', engine: 'pandapower' }),
+  ).rejects.toThrow('算例执行结果响应无效。')
+})

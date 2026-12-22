@@ -816,3 +816,22 @@ def test_synchronize_workspace_preserves_source_case_and_keeps_legacy_entries_un
         {"models": [none_sc_entry], "current_entry_id": none_sc_entry["entry_id"]}
     )
     assert validated_none["models"][0]["source_case"] is None
+
+
+def test_validate_source_case_accepts_station_equivalent_experiment():
+    from capstone_agent.thread_model_workspace import validate_source_case
+
+    entry = _gateway_entry(
+        source_case_overrides={
+            "grid": "SGAI-AH4",
+            "case_kind": "station_equivalent",
+            "capability_tier": "station_equivalent_experiment",
+            "engines": ["pandapower"],
+            "power_flow_ready": True,
+            "real_power_flow_ready": False,
+        }
+    )
+    validated = validate_source_case(entry["source_case"])
+    assert validated["case_kind"] == "station_equivalent"
+    assert validated["capability_tier"] == "station_equivalent_experiment"
+    assert validated["engines"] == ["pandapower"]

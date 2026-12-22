@@ -4,7 +4,7 @@ set_option autoImplicit false
 namespace GridCasePolicy
 
 inductive CaseKind where
-  | topology | branch | section | full
+  | topology | branch | section | station_equivalent | full
   deriving Repr, DecidableEq
 
 inductive CaseAction where
@@ -29,11 +29,11 @@ def admitCaseAction
     match action with
     | .open_topology =>
         match kind with
-        | .topology | .branch | .full => true
+        | .topology | .branch | .station_equivalent | .full => true
         | .section => false
     | .run_ac_powerflow =>
         match kind with
-        | .branch | .full => pfReady && engineDeclared && engineAdmitted
+        | .branch | .station_equivalent | .full => pfReady && engineDeclared && engineAdmitted
         | .topology | .section => false
     | .run_section_recalc =>
         kind == .section
@@ -53,8 +53,8 @@ theorem contradictoryQualityBlocked
     (h : p = false ∨ d = true) :
     admitCaseAction b k d p true a ed ea act = false := by
   rcases h with rfl | rfl
-  · cases b <;> cases k <;> cases d <;> cases a <;> cases ed <;> cases ea <;> cases act <;> decide
-  · cases b <;> cases k <;> cases p <;> cases a <;> cases ed <;> cases ea <;> cases act <;> decide
+  · cases b <;> cases d <;> cases a <;> simp [admitCaseAction, demoPermitted, qualityConsistent]
+  · cases b <;> cases p <;> cases a <;> simp [admitCaseAction, demoPermitted, qualityConsistent]
 
 theorem topologyCannotSolve (b d p r a ed ea : Bool) :
     admitCaseAction b .topology d p r a ed ea .run_ac_powerflow = false ∧
@@ -93,6 +93,14 @@ theorem engineMustMatchBothSides (b : Bool) (k : CaseKind) (d p r a ed ea : Bool
   cases b <;> cases k <;> cases d <;> cases p <;> cases r <;> cases a <;> cases ed <;> cases ea <;>
     simp_all [admitCaseAction, demoPermitted, qualityConsistent]
 
+theorem stationEquivalentBounded (b d p r a ed ea : Bool) :
+    admitCaseAction b .station_equivalent d p r a ed ea .run_section_recalc = false ∧
+    admitCaseAction b .station_equivalent d p r a ed ea .claim_full_operating_case = false ∧
+    admitCaseAction true .station_equivalent false true false false true true .open_topology = true ∧
+    admitCaseAction true .station_equivalent false true false false true true .run_ac_powerflow = true := by
+  refine ⟨?_, ?_, rfl, rfl⟩ <;>
+    cases b <;> cases d <;> cases p <;> cases r <;> cases a <;> cases ed <;> cases ea <;> decide
+
 end GridCasePolicy
 
 #print axioms GridCasePolicy.unboundDenied
@@ -103,11 +111,13 @@ end GridCasePolicy
 #print axioms GridCasePolicy.sectionOnlyRecalc
 #print axioms GridCasePolicy.localExperimentNoOverclaim
 #print axioms GridCasePolicy.engineMustMatchBothSides
+#print axioms GridCasePolicy.stationEquivalentBounded
 
 def kindName : GridCasePolicy.CaseKind → String
   | .topology => "topology"
   | .branch => "branch"
   | .section => "section"
+  | .station_equivalent => "station_equivalent"
   | .full => "full"
 
 def actionName : GridCasePolicy.CaseAction → String
@@ -117,7 +127,7 @@ def actionName : GridCasePolicy.CaseAction → String
   | .claim_full_operating_case => "claim_full_operating_case"
 
 def main : IO Unit := do
-  let kinds : List GridCasePolicy.CaseKind := [.topology, .branch, .section, .full]
+  let kinds : List GridCasePolicy.CaseKind := [.topology, .branch, .section, .station_equivalent, .full]
   let actions : List GridCasePolicy.CaseAction :=
     [.open_topology, .run_ac_powerflow, .run_section_recalc, .claim_full_operating_case]
   for b in [false, true] do

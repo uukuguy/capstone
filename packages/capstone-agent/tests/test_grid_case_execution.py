@@ -1144,3 +1144,221 @@ def test_build_local_authority_solver_pandapower_and_pypsa_branches(tmp_path, mo
     )
     assert failed_pypsa["solver_status"] == "failed"
     assert failed_pypsa["gap"] == "model_import_rejected"
+
+
+def test_station_equivalent_execution_enforces_lean_policy_identity_and_metric_separation(tmp_path):
+    import json
+    from capstone_agent.grid_case_execution import (
+        NationalCaseReceiptJournal,
+        execute_national_case_action,
+    )
+
+    se_case = {
+        "case_id": "5" * 64,
+        "grid": "SGAI-AH4",
+        "kind": "station_equivalent",
+        "name": "SGAI-AH4 四站500kV等值网架 12:38",
+        "observation_time": "2026-12-18T12:38:00+08:00",
+        "demo_only": False,
+        "power_flow_ready": True,
+        "real_power_flow_ready": False,
+        "engines": ["pandapower"],
+        "model_ref": "grid:sgai-ah4",
+    }
+    journal = NationalCaseReceiptJournal(tmp_path / "se.sqlite3", "thr-se")
+    binding = {"connection_id": "c1", "instance_id": "inst-r39"}
+    seen_queries = []
+
+    def broker(query, engine):
+        seen_queries.append((dict(query), engine))
+        return {
+            "case_id": se_case["case_id"],
+            "input_ref": "input:sha256:" + "e" * 64,
+            "artifact_ref": "a" * 64,
+            "model_revision": "b" * 64,
+            "selection_ref": "sel:sgai-ah4:1238",
+            "source_snapshot_ref": "snap:1238",
+            "scenario_revision": "c" * 64,
+            "baseline_review": {
+                "reference_slack_power_mw": 10.2,
+                "internal_line_active_loss_mw": 19.699,
+                "measurement_deviation": {"max_p_mw": 0.41},
+                "local_doc": "/Users/alice/docs/guide.md",
+            },
+        }
+
+    def solver(grant, engine):
+        return {
+            "authority_ref": "registered:grid-simulator",
+            "run_ref": "res:sha256:" + "d" * 64,
+            "solver_status": "converged",
+            "metrics": {
+                "reference_slack_power_mw": 10.5,
+                "internal_line_active_loss_mw": 19.712,
+                "measurement_deviation": {"max_p_mw": 0.39},
+                "local_path": "/Users/alice/tmp/file.json",
+            },
+            "evidence_ref": "ev:sha256:" + "f" * 64,
+        }
+
+    # PyPSA is not declared on station_equivalent -> blocked with engine_not_declared.
+    pypsa_blocked = execute_national_case_action(
+        journal, binding, se_case, action="run_ac_powerflow", engine="pypsa", broker=broker, solver=solver
+    )
+    assert pypsa_blocked["status"] == "blocked"
+    assert pypsa_blocked["gap"] == "engine_not_declared"
+    assert pypsa_blocked["claim_full_operating_case"] is False
+
+    # Section recalc is forbidden for station_equivalent.
+    sec_blocked = execute_national_case_action(
+        journal, binding, se_case, action="run_section_recalc"
+    )
+    assert sec_blocked["status"] == "blocked"
+    assert sec_blocked["gap"] == "action_not_admitted_for_case_kind"
+
+    # Pandapower AC powerflow succeeds, passes purpose="open" + expected_case_id,
+    # preserves full identity tuple, separates baseline_review from metrics, and strips local paths.
+    delivered = execute_national_case_action(
+        journal, binding, se_case, action="run_ac_powerflow", engine="pandapower", broker=broker, solver=solver
+    )
+    assert seen_queries == [
+        (
+            {
+                "grid": "SGAI-AH4",
+                "case_kind": "station_equivalent",
+                "history_at": "2026-12-18T12:38:00+08:00",
+                "expected_case_id": "5" * 64,
+                "purpose": "open",
+            },
+            "pandapower",
+        )
+    ]
+    assert delivered["status"] == "delivered"
+    assert delivered["mode"] == "refresh"
+    assert delivered["claim_full_operating_case"] is False
+    assert delivered["artifact_ref"] == "a" * 64
+    assert delivered["model_revision"] == "b" * 64
+    assert delivered["selection_ref"] == "sel:sgai-ah4:1238"
+    assert delivered["source_snapshot_ref"] == "snap:1238"
+    assert delivered["scenario_revision"] == "c" * 64
+    assert delivered["authority_ref"] == "registered:grid-simulator"
+    assert delivered["run_ref"] == "res:sha256:" + "d" * 64
+    assert delivered["metrics"] == {
+        "reference_slack_power_mw": 10.5,
+        "internal_line_active_loss_mw": 19.712,
+        "measurement_deviation": {"max_p_mw": 0.39},
+    }
+    assert delivered["baseline_review"] == {
+        "reference_slack_power_mw": 10.2,
+        "internal_line_active_loss_mw": 19.699,
+        "measurement_deviation": {"max_p_mw": 0.41},
+    }
+    assert "/Users/" not in json.dumps(delivered, ensure_ascii=False)
+
+    # Recall preserves the full identity tuple and separate baseline_review.
+    recalled = execute_national_case_action(
+        journal, binding, se_case, action="run_ac_powerflow", engine="pandapower", broker=broker, solver=solver
+    )
+    assert recalled["mode"] == "recall"
+    assert recalled["model_revision"] == "b" * 64
+    assert recalled["selection_ref"] == "sel:sgai-ah4:1238"
+    assert recalled["source_snapshot_ref"] == "snap:1238"
+    assert recalled["scenario_revision"] == "c" * 64
+    assert recalled["baseline_review"] == delivered["baseline_review"]
+    assert recalled["metrics"] == delivered["metrics"]
+
+    # Broker returning mismatched case_id fails closed with case_id_mismatch.
+    mismatch_res = execute_national_case_action(
+        journal,
+        binding,
+        se_case,
+        action="run_ac_powerflow",
+        engine="pandapower",
+        broker=lambda q, e: {"case_id": "9" * 64, "input_ref": "input:sha256:" + "e" * 64, "artifact_ref": "a" * 64},
+        solver=solver,
+        force_refresh=True,
+    )
+    assert mismatch_res["status"] == "limited"
+    assert mismatch_res["gap"] == "case_id_mismatch"
+    assert mismatch_res["overlay_allowed"] is False
+
+    # Open topology is permitted for station_equivalent.
+    opened = execute_national_case_action(journal, binding, se_case, action="open_topology")
+    assert opened["status"] == "delivered"
+    assert opened["solver_status"] == "opened"
+    assert opened["claim_full_operating_case"] is False
+
+
+def test_local_authority_solver_extracts_distinct_line_loss_and_reference_slack_power(tmp_path, monkeypatch):
+    import sys
+    import types
+    from capstone_agent.grid_case_execution import build_local_authority_solver
+
+    modeling_dir = tmp_path / "case-se" / "domains" / "modeling"
+    modeling_dir.mkdir(parents=True)
+
+    class FakeReq:
+        def __init__(self, *, request_id, capability, arguments):
+            self.request_id = request_id
+            self.capability = capability
+            self.arguments = arguments
+
+    def fake_dispatch(req, ws):
+        if req.capability == "model.artifact.import":
+            return SimpleNamespace(ok=True, request_id=req.request_id, result={"context_ref": "ctx:se"}, error=None)
+        return SimpleNamespace(
+            ok=True,
+            request_id=req.request_id,
+            result={
+                "converged": True,
+                "result_ref": "result:sha256:" + "1" * 64,
+                "total_active_loss": {"value": 19.699, "unit": "MW"},
+                "evidence_refs": ["evidence:sha256:" + "2" * 64],
+            },
+            error=None,
+        )
+
+    class FakeWorkspace:
+        def __init__(self, path):
+            self.path = path
+
+    class FakeResultStore:
+        def __init__(self, ws):
+            self.ws = ws
+
+        def load(self, ref):
+            return {
+                "branch_results": [
+                    {"element_kind": "line", "pl_mw": 10.2},
+                    {"element_kind": "line", "pl_mw": 9.499},
+                    {"element_kind": "trafo", "pl_mw": 0.5},
+                ],
+                "external_grid_results": [
+                    {"p_mw": 12.345},
+                ],
+            }
+
+    fake_gs = types.ModuleType("grid_simulator")
+    fake_ops = types.ModuleType("grid_simulator.operations")
+    fake_ops.dispatch = fake_dispatch
+    fake_proto = types.ModuleType("grid_simulator.protocol")
+    fake_proto.GridCapabilityRequest = FakeReq
+    fake_ws = types.ModuleType("grid_simulator.workspace")
+    fake_ws.SimulatorWorkspace = FakeWorkspace
+    fake_res = types.ModuleType("grid_simulator.results")
+    fake_res.ResultStore = FakeResultStore
+    monkeypatch.setitem(sys.modules, "grid_simulator", fake_gs)
+    monkeypatch.setitem(sys.modules, "grid_simulator.operations", fake_ops)
+    monkeypatch.setitem(sys.modules, "grid_simulator.protocol", fake_proto)
+    monkeypatch.setitem(sys.modules, "grid_simulator.workspace", fake_ws)
+    monkeypatch.setitem(sys.modules, "grid_simulator.results", fake_res)
+
+    out = build_local_authority_solver()(
+        {"input_ref": "input:sha256:" + "a" * 64, "_workspace_dir": str(modeling_dir)},
+        "pandapower",
+    )
+    assert out["solver_status"] == "converged"
+    assert out["metrics"]["total_active_loss_mw"] == 19.699
+    assert round(out["metrics"]["internal_line_active_loss_mw"], 3) == 19.699
+    assert out["metrics"]["reference_slack_power_mw"] == 12.345
+    assert "measurement_deviation" not in out["metrics"]

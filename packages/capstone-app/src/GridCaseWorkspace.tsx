@@ -54,6 +54,26 @@ export type SectionCaseItem = GridCaseBase & {
   reported: number
 }
 
+export type StationEquivalentPreview = {
+  stations: string[]
+  buses: number
+  lines: number
+  voltage_kv: number
+  boundaries: number
+  model_ref?: string
+}
+
+export type StationEquivalentCaseItem = GridCaseBase & {
+  kind: 'station_equivalent'
+  preview: StationEquivalentPreview
+  model_ref?: string
+  series_code?: string
+  series_version?: string
+  reference_case?: boolean
+  analysis?: string
+  limitations?: string | string[]
+}
+
 export type FullCaseItem = GridCaseBase & {
   kind: 'full'
   model_ref?: string
@@ -61,12 +81,18 @@ export type FullCaseItem = GridCaseBase & {
   branch_count?: number
 }
 
-export type GridCaseItem = TopologyCaseItem | BranchCaseItem | SectionCaseItem | FullCaseItem
+export type GridCaseItem =
+  | TopologyCaseItem
+  | BranchCaseItem
+  | SectionCaseItem
+  | StationEquivalentCaseItem
+  | FullCaseItem
 
 export type GridCasePage = {
   cases: GridCaseItem[]
   more: boolean
   server_filtered: boolean
+  supported_case_kinds?: CaseKind[]
 }
 
 export type GridCaseSolveRequest = {
@@ -92,24 +118,33 @@ export type GridCaseSectionRecalc = {
   members?: Array<{ id: string; p_mw: number }>
 }
 
+export type GridCaseMetricScalar = string | number | boolean | null
+export type GridCaseMetricValue = GridCaseMetricScalar | Record<string, GridCaseMetricScalar>
+
 export type GridCaseExecutionResult = {
   schema: 'capstone-grid-case-execution/1'
   status: 'delivered' | 'limited' | 'blocked' | 'stale_ignored'
   mode: 'refresh' | 'recall' | 'blocked' | 'stale_ignored'
   revision: number
   case_id: string | null
+  kind?: CaseKind | null
   observation_time: string | null
   action: string | null
   engine?: string | null
   input_ref?: string | null
   artifact_ref?: string | null
+  model_revision?: string | null
+  selection_ref?: string | null
+  source_snapshot_ref?: string | null
+  scenario_revision?: string | null
   authority_ref?: string | null
   run_ref?: string | null
   solver_status?: string | null
   converged?: boolean
   overlay_allowed: boolean
   claim_full_operating_case: boolean
-  metrics?: Record<string, string | number | boolean | null>
+  metrics?: Record<string, GridCaseMetricValue>
+  baseline_review?: Record<string, GridCaseMetricValue> | null
   section_recalc?: GridCaseSectionRecalc | null
   diagnostic_ref?: string | null
   evidence_ref?: string | null
@@ -128,13 +163,51 @@ export type GridCaseWorkspaceProps = {
   gatewayBound?: boolean
   admittedEngines?: readonly string[]
   executionResult?: GridCaseExecutionResult | null
-  onExecutionResult?: (result: GridCaseExecutionResult) => void
+  onExecutionResult?: (result: GridCaseExecutionResult | null) => void
 }
+
+const DEFAULT_SUPPORTED_KINDS: CaseKind[] = ['topology', 'branch', 'section', 'full']
 
 const TIER_LABELS: Record<CapabilityTier, string> = {
   topology_only: '仅拓扑模型',
   local_experiment: '局部计算实验',
+  station_equivalent_experiment: '多站等值实验',
   full_operating_case: '完整运行算例',
+}
+
+const METRIC_LABELS: Record<string, string> = {
+  reference_slack_power_mw: '参考站额外平衡功率 (MW)',
+  internal_line_active_loss_mw: '模型内部线路损耗 (MW)',
+  measurement_deviation: '量测偏差',
+  total_active_loss_mw: '总有功网损 (MW)',
+  total_line_active_loss_mw: '线路总有功损耗 (MW)',
+}
+
+function formatMetricValue(value: GridCaseMetricValue): string {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(Number(value.toFixed(4))) : '—'
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).filter(([, nested]) => nested !== undefined && nested !== null)
+    if (entries.length === 0) return '—'
+    return entries
+      .map(([k, nested]) =>
+        `${k}: ${typeof nested === 'number' && Number.isFinite(nested) ? Number(nested.toFixed(4)) : String(nested)}`,
+      )
+      .join(' · ')
+  }
+  return String(value)
+}
+
+function normalizeLimitations(raw?: string | string[]): string[] {
+  if (!raw) return []
+  if (Array.isArray(raw)) return raw.filter(item => typeof item === 'string' && item.trim().length > 0)
+  return raw.trim() ? [raw.trim()] : []
+}
+
+function stationGroupLabel(item: StationEquivalentCaseItem): string {
+  const series = item.series_code?.trim() || item.grid
+  return item.series_version?.trim() ? `${series} · ${item.series_version.trim()}` : series
 }
 
 const GRID_FILTER_PATTERN = /^[\p{L}\p{N}_·（）().-]{1,160}$/u
@@ -184,7 +257,10 @@ function buildCasePrompt(
     case_kind: item.kind,
     history_at: item.observation_time,
     expected_case_id: item.case_id,
-    ...((item.kind === 'branch' || item.kind === 'full') && engine ? { engine } : {}),
+    ...((item.kind === 'branch' || item.kind === 'station_equivalent' || item.kind === 'full') && engine
+      ? { engine }
+      : {}),
+    ...(item.kind === 'station_equivalent' ? { purpose: 'open' } : {}),
   }
   if (action === 'run_section_recalc') {
     return `通过本会话数据网关调用 get_national_grid_case(${JSON.stringify(args)})。逐项复算成员有功之和并报告与断面上报值的差异。保留算例 ID、来源与时间。仅作断面成员复算，不执行交流潮流，不推断全网状态。`
@@ -199,7 +275,9 @@ function buildCasePrompt(
   const scopeNote =
     options?.canClaimFull === true
       ? '保留算例 ID、来源与时间，核对完整运行算例的潮流收敛与越限情况。'
-      : '保留算例 ID、来源与时间。仅作局部实验，不推断全网状态。'
+      : item.kind === 'station_equivalent'
+        ? '保留算例 ID、来源与时间。仅作多站等值实验，禁止宣称完整省网历史运行方式或生产安全结论。'
+        : '保留算例 ID、来源与时间。仅作局部实验，不推断全网状态。'
   const engineInstruction =
     engine === 'pypsa'
       ? '使用已授权的 PyPSA 工具读取 native 的 NetCDF，执行交流潮流。若当前环境不支持导入，说明缺口并停止。'
@@ -311,6 +389,10 @@ export function GridCaseResultCard({
     result.status === 'delivered' && result.metrics
       ? Object.entries(result.metrics).filter(([, value]) => value !== undefined && value !== null)
       : []
+  const baselineReviewEntries =
+    result.baseline_review
+      ? Object.entries(result.baseline_review).filter(([, value]) => value !== undefined && value !== null)
+      : []
 
   return (
     <section
@@ -380,6 +462,38 @@ export function GridCaseResultCard({
             </dd>
           </div>
         )}
+        {result.model_revision && (
+          <div>
+            <dt>模型版本</dt>
+            <dd>
+              <code>{result.model_revision.slice(0, 16)}</code>
+            </dd>
+          </div>
+        )}
+        {result.selection_ref && (
+          <div>
+            <dt>选择引用</dt>
+            <dd>
+              <code>{result.selection_ref}</code>
+            </dd>
+          </div>
+        )}
+        {result.source_snapshot_ref && (
+          <div>
+            <dt>快照引用</dt>
+            <dd>
+              <code>{result.source_snapshot_ref}</code>
+            </dd>
+          </div>
+        )}
+        {result.scenario_revision && (
+          <div>
+            <dt>场景版本</dt>
+            <dd>
+              <code>{result.scenario_revision.slice(0, 16)}</code>
+            </dd>
+          </div>
+        )}
         {result.solver_status && (
           <div>
             <dt>求解状态</dt>
@@ -410,19 +524,38 @@ export function GridCaseResultCard({
       )}
 
       {result.status === 'delivered' && !result.section_recalc && metricEntries.length > 0 && (
-        <dl className="gc-kv gc-result-metrics" aria-label="潮流计算指标">
-          {metricEntries.map(([key, value]) => (
-            <div key={key}>
-              <dt>{key}</dt>
-              <dd>{String(value)}</dd>
-            </div>
-          ))}
-        </dl>
+        <section className="gc-result-section" aria-label="本次权威计算结果">
+          <p className="gc-result-section-title">本次权威计算结果</p>
+          <dl className="gc-kv gc-result-metrics" aria-label="潮流计算指标">
+            {metricEntries.map(([key, value]) => (
+              <div key={key}>
+                <dt>{METRIC_LABELS[key] ?? key}</dt>
+                <dd>{formatMetricValue(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
+      {baselineReviewEntries.length > 0 && (
+        <section className="gc-result-section gc-baseline-review" aria-label="网关基准复算">
+          <p className="gc-result-section-title">网关基准复算（参考基线，与本次权威求解分离）</p>
+          <dl className="gc-kv">
+            {baselineReviewEntries.map(([key, value]) => (
+              <div key={key}>
+                <dt>{METRIC_LABELS[key] ?? key}</dt>
+                <dd>{formatMetricValue(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       )}
 
       {result.status === 'delivered' && result.action === 'run_ac_powerflow' && !result.claim_full_operating_case && (
         <small className="gc-result-scope">
-          局部计算实验结果，不代表全网运行工况。
+          {result.kind === 'station_equivalent'
+            ? '多站等值实验结果，禁止宣称完整省网历史运行方式或生产安全结论。'
+            : '局部计算实验结果，不代表全网运行工况。'}
         </small>
       )}
 
@@ -491,6 +624,7 @@ export default function GridCaseWorkspace({
   onExecutionResult,
 }: GridCaseWorkspaceProps) {
   const [kind, setKind] = useState<CaseKind>('branch')
+  const [supportedKinds, setSupportedKinds] = useState<CaseKind[]>(DEFAULT_SUPPORTED_KINDS)
   const [page, setPage] = useState(1)
   const [gridFilter, setGridFilter] = useState('')
   const [historyAtFilter, setHistoryAtFilter] = useState('')
@@ -511,8 +645,43 @@ export default function GridCaseWorkspace({
   const lastRevision = useRef<number | undefined>(controlledExecutionResult?.revision)
   const lastAppliedGrid = useRef<string | undefined>(undefined)
   const lastAppliedHistoryAt = useRef<string | undefined>(undefined)
+  const prevTransport = useRef(transport)
+  const mounted = useRef(false)
+  const onExecutionResultRef = useRef(onExecutionResult)
+  onExecutionResultRef.current = onExecutionResult
+  const admittedEnginesRef = useRef(admittedEngines)
+  admittedEnginesRef.current = admittedEngines
 
   useEffect(() => () => execController.current?.abort(), [])
+
+  // Switching gateway / thread immediately resets capability discovery, revision cursor, and stale results.
+  useEffect(() => {
+    if (prevTransport.current === transport) return
+    prevTransport.current = transport
+    execController.current?.abort()
+    execSeq.current += 1
+    lastRevision.current = undefined
+    setExecBusy(false)
+    setExecError('')
+    setLocalExecResult(null)
+    onExecutionResultRef.current?.(null)
+    setSupportedKinds(DEFAULT_SUPPORTED_KINDS)
+    setSelection('')
+    setEngine('')
+    setKind(prev => (prev === 'station_equivalent' ? 'branch' : prev))
+    setPage(1)
+  }, [transport])
+
+  useEffect(() => {
+    if (!gatewayBound) {
+      execController.current?.abort()
+      execSeq.current += 1
+      setExecBusy(false)
+      setExecError('')
+      setLocalExecResult(null)
+      onExecutionResultRef.current?.(null)
+    }
+  }, [gatewayBound])
 
   const activeExecResult = localExecResult ?? controlledExecutionResult ?? null
 
@@ -546,8 +715,14 @@ export default function GridCaseWorkspace({
     const controller = new AbortController()
     const seq = ++requestSeq.current
     execController.current?.abort()
+    execSeq.current += 1
     setExecBusy(false)
     setExecError('')
+    if (mounted.current) {
+      setLocalExecResult(null)
+      onExecutionResultRef.current?.(null)
+    }
+    mounted.current = true
     setFailed(false)
     setErrorMessage('')
     setData(undefined)
@@ -563,7 +738,28 @@ export default function GridCaseWorkspace({
       .gridCasePage(query, controller.signal)
       .then(result => {
         if (controller.signal.aborted || requestSeq.current !== seq) return
+        if (Array.isArray(result.supported_case_kinds) && result.supported_case_kinds.length > 0) {
+          setSupportedKinds(result.supported_case_kinds)
+          if (kind === 'station_equivalent' && !result.supported_case_kinds.includes('station_equivalent')) {
+            setKind('branch')
+            setPage(1)
+            return
+          }
+        } else if (kind === 'station_equivalent') {
+          setSupportedKinds(prev => (prev.includes('station_equivalent') ? prev : [...prev, 'station_equivalent']))
+        }
         setData(result)
+        if (kind === 'station_equivalent') {
+          const refCase = result.cases.find(
+            (c): c is StationEquivalentCaseItem => c.kind === 'station_equivalent' && c.reference_case === true,
+          )
+          if (refCase) {
+            setSelection(refCase.case_id)
+            const allowed = admittedEnginesRef.current
+            const preferred = refCase.engines.find(e => allowed.includes(e)) ?? refCase.engines[0] ?? ''
+            setEngine(preferred)
+          }
+        }
       })
       .catch(cause => {
         if (controller.signal.aborted || requestSeq.current !== seq) return
@@ -577,8 +773,13 @@ export default function GridCaseWorkspace({
 
   function chooseCase(nextId: string) {
     execController.current?.abort()
+    execSeq.current += 1
     setExecBusy(false)
     setExecError('')
+    if (nextId !== selection) {
+      setLocalExecResult(null)
+      onExecutionResult?.(null)
+    }
     setSelection(nextId)
     const found = data?.cases.find(c => c.case_id === nextId && c.kind === kind)
     if (!found) {
@@ -588,6 +789,19 @@ export default function GridCaseWorkspace({
     const preferred = found.engines.find(e => admittedEngines.includes(e)) ?? found.engines[0] ?? ''
     setEngine(preferred)
   }
+
+  const stationGroups = useMemo(() => {
+    if (kind !== 'station_equivalent' || !data) return []
+    const map = new Map<string, StationEquivalentCaseItem[]>()
+    for (const c of data.cases) {
+      if (c.kind !== 'station_equivalent') continue
+      const label = stationGroupLabel(c)
+      const list = map.get(label)
+      if (list) list.push(c)
+      else map.set(label, [c])
+    }
+    return Array.from(map.entries())
+  }, [kind, data])
 
   const policy = useMemo(() => {
     if (!item) return undefined
@@ -616,7 +830,9 @@ export default function GridCaseWorkspace({
     const canClaimFull = check('claim_full_operating_case')
 
     let resolvedTier: CapabilityTier
-    if (canClaimFull && item.capability_tier === 'full_operating_case') {
+    if (item.kind === 'station_equivalent') {
+      resolvedTier = 'station_equivalent_experiment'
+    } else if (canClaimFull && item.capability_tier === 'full_operating_case') {
       resolvedTier = 'full_operating_case'
     } else if (
       item.kind === 'topology' ||
@@ -634,7 +850,7 @@ export default function GridCaseWorkspace({
       canClaimFull,
       resolvedTier,
       engineUnauthorized:
-        (item.kind === 'branch' || item.kind === 'full') &&
+        (item.kind === 'branch' || item.kind === 'station_equivalent' || item.kind === 'full') &&
         item.power_flow_ready &&
         selectedEngineDeclared &&
         !selectedEngineAdmitted,
@@ -745,6 +961,9 @@ export default function GridCaseWorkspace({
               <option value="topology">电网拓扑</option>
               <option value="branch">单线潮流实验</option>
               <option value="section">输电断面复算</option>
+              {supportedKinds.includes('station_equivalent') && (
+                <option value="station_equivalent">多站等值实验</option>
+              )}
               <option value="full">完整运行工况</option>
             </select>
           </div>
@@ -840,11 +1059,22 @@ export default function GridCaseWorkspace({
                   onChange={e => chooseCase(e.target.value)}
                 >
                   <option value="">请选择算例</option>
-                  {data.cases.map(c => (
-                    <option key={c.case_id} value={c.case_id}>
-                      {c.grid} · {c.name} · {formatBeijingMinute(c.observation_time)}
-                    </option>
-                  ))}
+                  {kind === 'station_equivalent'
+                    ? stationGroups.map(([groupLabel, groupRows]) => (
+                        <optgroup key={groupLabel} label={groupLabel}>
+                          {groupRows.map(c => (
+                            <option key={c.case_id} value={c.case_id}>
+                              {formatBeijingMinute(c.observation_time)} · {c.name}
+                              {c.reference_case ? '（参考分钟）' : ''}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))
+                    : data.cases.map(c => (
+                        <option key={c.case_id} value={c.case_id}>
+                          {c.grid} · {c.name} · {formatBeijingMinute(c.observation_time)}
+                        </option>
+                      ))}
                 </select>
               </label>
             )}
@@ -961,6 +1191,93 @@ export default function GridCaseWorkspace({
                       仅复算成员有功之和并对照断面上报值，不执行交流潮流，不打开单线拓扑。
                     </small>
                   </section>
+                )}
+
+                {item.kind === 'station_equivalent' && (
+                  <>
+                    <section className="gc-card gc-station-equiv" aria-label="多站等值网架摘要">
+                      <dl className="gc-kv">
+                        {item.series_code && (
+                          <div>
+                            <dt>算例系列</dt>
+                            <dd>
+                              {item.series_code}
+                              {item.series_version ? ` · ${item.series_version}` : ''}
+                            </dd>
+                          </div>
+                        )}
+                        {item.analysis && (
+                          <div>
+                            <dt>分析类型</dt>
+                            <dd>
+                              <code>{item.analysis}</code>
+                            </dd>
+                          </div>
+                        )}
+                        {item.reference_case !== undefined && (
+                          <div>
+                            <dt>参考分钟</dt>
+                            <dd>{item.reference_case ? '是（默认参考时刻）' : '否'}</dd>
+                          </div>
+                        )}
+                        {item.model_ref && (
+                          <div>
+                            <dt>模型标识</dt>
+                            <dd>{item.model_ref}</dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt>等值节点</dt>
+                          <dd>{item.preview.buses}</dd>
+                        </div>
+                        <div>
+                          <dt>内部线路</dt>
+                          <dd>{item.preview.lines}</dd>
+                        </div>
+                        <div>
+                          <dt>电压等级</dt>
+                          <dd>{item.preview.voltage_kv} kV</dd>
+                        </div>
+                        <div>
+                          <dt>等值边界</dt>
+                          <dd>{item.preview.boundaries}</dd>
+                        </div>
+                      </dl>
+                      <div className="gc-station-chips" aria-label="等值厂站列表">
+                        {item.preview.stations.map(station => (
+                          <span key={station} className="gc-station-chip">
+                            {station}
+                          </span>
+                        ))}
+                      </div>
+                      {normalizeLimitations(item.limitations).length > 0 && (
+                        <ul className="gc-limitations" aria-label="算例限制说明">
+                          {normalizeLimitations(item.limitations).map((limitation, idx) => (
+                            <li key={idx}>{limitation}</li>
+                          ))}
+                        </ul>
+                      )}
+                      <small className="gc-scope-warning">
+                        多站等值实验仅用于历史分钟等值网架潮流复现，禁止宣称完整省网历史运行方式、输电断面成员复算或生产安全结论。
+                      </small>
+                    </section>
+                    {item.engines.length > 0 && (
+                      <label className="gc-engine-picker">
+                        计算引擎
+                        <select
+                          aria-label="计算引擎"
+                          value={engine}
+                          onChange={e => setEngine(e.target.value)}
+                        >
+                          {item.engines.map(e => (
+                            <option key={e} value={e}>
+                              {e}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
                 )}
 
                 {item.kind === 'full' && (

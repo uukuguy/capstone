@@ -32,7 +32,7 @@ from .gateway_model_artifact import (
     install_binding,
     recalculate_section_case,
 )
-from .grid_case_catalog import ALL_ACTIONS, CASE_KINDS, KNOWN_ENGINES
+from .grid_case_catalog import ALL_ACTIONS, CASE_KINDS, KNOWN_ENGINES, _tool_input_schema_properties
 from .grid_case_policy_generated import admit_case_action
 from .grid_source_topology import EXCHANGE_SECONDS
 
@@ -43,10 +43,17 @@ RECEIPT_SCHEMA = "capstone-grid-case-receipt/1"
 EXECUTABLE_ACTIONS = ("open_topology", "run_ac_powerflow", "run_section_recalc")
 
 _CASE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+_LOCAL_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(])(?:file://|~/|/(?:Users|home|var|tmp|etc|opt|srv|private|Volumes)/|[A-Za-z]:\\|\.\./)"
+)
 _FORBIDDEN_METRIC_KEYS = frozenset({
     "authority",
+    "authority_ref",
     "authority_refs",
+    "run_ref",
+    "result_ref",
     "result_refs",
+    "evidence_ref",
     "evidence_refs",
     "model_revision",
     "api_key",
@@ -55,6 +62,9 @@ _FORBIDDEN_METRIC_KEYS = frozenset({
     "token",
     "secret",
     "endpoint",
+    "workspace_dir",
+    "path",
+    "file_path",
 })
 
 
@@ -129,11 +139,13 @@ def _authority_matches_engine(authority_ref: str | None, engine: str | None) -> 
     return authority_ref in {expected, f"registered:{expected}"}
 
 
-def _sanitize_metrics(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, Mapping):
+def _sanitize_metrics(raw: Any, *, depth: int = 0) -> dict[str, Any]:
+    if not isinstance(raw, Mapping) or depth > 2:
         return {}
     cleaned: dict[str, Any] = {}
     for key, value in raw.items():
+        if len(cleaned) >= 64:
+            break
         if not isinstance(key, str) or not key or len(key) > 128:
             continue
         if key in _FORBIDDEN_METRIC_KEYS or key.startswith("_"):
@@ -141,9 +153,24 @@ def _sanitize_metrics(raw: Any) -> dict[str, Any]:
         if type(value) in (int, float):
             if math.isfinite(value):
                 cleaned[key] = value
-        elif isinstance(value, (str, bool)) or value is None:
+        elif type(value) is bool or value is None:
             cleaned[key] = value
+        elif isinstance(value, str):
+            text = _clean_text(value, max_len=256)
+            if text is not None and _LOCAL_PATH_RE.search(text) is None:
+                cleaned[key] = text
+        elif isinstance(value, Mapping) and depth < 2:
+            nested = _sanitize_metrics(value, depth=depth + 1)
+            if nested:
+                cleaned[key] = nested
     return cleaned
+
+
+def _safe_identity_ref(value: Any) -> str | None:
+    text = _clean_text(value)
+    if text is None or _LOCAL_PATH_RE.search(text) is not None:
+        return None
+    return text
 
 
 def _binding_revision(receipts: list[dict[str, Any]], binding_key: tuple[str, str] | None = None) -> int:
@@ -390,7 +417,7 @@ def _diagnose_policy_gap(
     if real_power_flow_ready and (not power_flow_ready or demo_only):
         return "contradictory_quality_flags"
     if action == "run_ac_powerflow":
-        if kind not in ("branch", "full"):
+        if kind not in ("branch", "station_equivalent", "full"):
             return "action_not_admitted_for_case_kind"
         if not power_flow_ready:
             return "case_not_power_flow_ready"
@@ -502,6 +529,10 @@ def _projection_from_receipt(
         "engine": receipt.get("engine"),
         "input_ref": receipt.get("input_ref"),
         "artifact_ref": receipt.get("artifact_ref"),
+        "model_revision": receipt.get("model_revision"),
+        "selection_ref": receipt.get("selection_ref"),
+        "source_snapshot_ref": receipt.get("source_snapshot_ref"),
+        "scenario_revision": receipt.get("scenario_revision"),
         "authority_ref": receipt.get("authority_ref"),
         "run_ref": receipt.get("run_ref"),
         "solver_status": receipt.get("solver_status"),
@@ -516,6 +547,10 @@ def _projection_from_receipt(
         "read_plan": read_plan,
         "model_wakes": 0,
     }
+    if receipt.get("baseline_review"):
+        sanitized_review = _sanitize_metrics(receipt.get("baseline_review"))
+        if sanitized_review:
+            out["baseline_review"] = sanitized_review
     if "section_recalc" in receipt and receipt["section_recalc"] is not None:
         out["section_recalc"] = deepcopy(receipt["section_recalc"])
     if "model_ref" in receipt and receipt["model_ref"] is not None:
@@ -583,8 +618,15 @@ def build_gateway_case_broker(access, workspace_root: Path):
         async def _invoke(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             if tool_name not in tool_map:
                 raise ModelArtifactError("gateway_case_tool_unavailable")
+            call_args = dict(arguments)
+            if tool_name == "get_national_grid_case" and "purpose" in call_args:
+                tool_key = tool_map[tool_name]
+                tool_spec = catalog["tools"][tool_key]
+                schema_props = await _tool_input_schema_properties(access, tool_key, tool_spec, catalog)
+                if schema_props and "purpose" not in schema_props:
+                    call_args.pop("purpose", None)
             async with asyncio.timeout(max(EXCHANGE_SECONDS, 30)):
-                reply = await client.call(tool_map[tool_name], arguments, catalog)
+                reply = await client.call(tool_map[tool_name], call_args, catalog)
             if not isinstance(reply, Mapping) or reply.get("isError"):
                 raise ModelArtifactError("model_artifact_transfer_failed")
             packet = reply.get("structuredContent")
@@ -668,6 +710,39 @@ def build_local_authority_solver():
                 loss_val = raw_loss.get("value") if isinstance(raw_loss, Mapping) else raw_loss
                 if type(loss_val) in (int, float) and math.isfinite(loss_val):
                     metrics["total_active_loss_mw"] = float(loss_val)
+                result_ref = _clean_text(pf_resp.result.get("result_ref"))
+                if result_ref:
+                    try:
+                        from grid_simulator.results import ResultStore
+                        from grid_simulator.workspace import SimulatorWorkspace
+
+                        doc = ResultStore(SimulatorWorkspace(workspace_dir)).load(result_ref)
+                        if isinstance(doc, Mapping):
+                            line_losses = [
+                                float(row["pl_mw"])
+                                for row in (doc.get("branch_results") or [])
+                                if isinstance(row, Mapping)
+                                and row.get("element_kind") == "line"
+                                and type(row.get("pl_mw")) in (int, float)
+                                and math.isfinite(row["pl_mw"])
+                            ]
+                            if line_losses:
+                                metrics["internal_line_active_loss_mw"] = math.fsum(line_losses)
+                            slack_powers = [
+                                float(row["p_mw"])
+                                for row in (doc.get("external_grid_results") or [])
+                                if isinstance(row, Mapping)
+                                and type(row.get("p_mw")) in (int, float)
+                                and math.isfinite(row["p_mw"])
+                            ]
+                            if slack_powers:
+                                metrics["reference_slack_power_mw"] = math.fsum(slack_powers)
+                            if "measurement_deviation" in doc and doc["measurement_deviation"] is not None:
+                                metrics["measurement_deviation"] = doc["measurement_deviation"]
+                    except Exception:
+                        pass
+                if "measurement_deviation" in pf_resp.result and pf_resp.result["measurement_deviation"] is not None:
+                    metrics["measurement_deviation"] = pf_resp.result["measurement_deviation"]
                 return {
                     "authority_ref": "registered:grid-simulator",
                     "run_ref": pf_resp.result.get("result_ref"),
@@ -1016,12 +1091,14 @@ def execute_national_case_action(
     base_rev = current_rev
     next_rev = base_rev + 1
     bound_record = {"connection_id": connection_id, "instance_id": instance_id}
-    case_query = {
+    case_query: dict[str, Any] = {
         "grid": grid,
         "case_kind": kind,
         "history_at": observation_time,
         "expected_case_id": case_id,
     }
+    if kind == "station_equivalent":
+        case_query["purpose"] = "open"
 
     def _commit_and_project(receipt: dict[str, Any], *, read_plan: dict[str, Any], claim_full: bool) -> dict[str, Any]:
         try:
@@ -1143,6 +1220,55 @@ def execute_national_case_action(
 
         input_ref = _clean_text(grant.get("input_ref"))
         artifact_ref = _clean_text(grant.get("artifact_ref"))
+        grant_case_id = grant.get("case_id")
+        model_revision = _safe_identity_ref(grant.get("model_revision"))
+        selection_ref = _safe_identity_ref(grant.get("selection_ref")) or _safe_identity_ref(
+            case_item.get("selection_ref")
+        )
+        source_snapshot_ref = _safe_identity_ref(grant.get("source_snapshot_ref")) or _safe_identity_ref(
+            case_item.get("source_snapshot_ref")
+        )
+        scenario_revision = _safe_identity_ref(grant.get("scenario_revision"))
+        raw_baseline_review = (
+            grant.get("baseline_review")
+            if isinstance(grant.get("baseline_review"), Mapping)
+            else grant.get("review")
+        )
+        baseline_review = _sanitize_metrics(raw_baseline_review) or None
+
+        if grant_case_id is not None and grant_case_id != case_id:
+            receipt = {
+                "schema": RECEIPT_SCHEMA,
+                "status": "limited",
+                "revision": next_rev,
+                "binding": bound_record,
+                "case_id": case_id,
+                "grid": grid,
+                "kind": kind,
+                "observation_time": observation_time,
+                "action": action,
+                "engine": effective_engine,
+                "input_ref": None,
+                "artifact_ref": None,
+                "model_revision": None,
+                "selection_ref": selection_ref,
+                "source_snapshot_ref": source_snapshot_ref,
+                "scenario_revision": None,
+                "authority_ref": None,
+                "run_ref": None,
+                "solver_status": "failed",
+                "converged": False,
+                "overlay_allowed": False,
+                "claim_full_operating_case": False,
+                "metrics": {},
+                "diagnostic_ref": None,
+                "evidence_ref": None,
+                "gap": "case_id_mismatch",
+                "next_offers": failure_offers,
+                "model_wakes": 0,
+                "verified": False,
+            }
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
         try:
             solve_out = solver(dict(grant), effective_engine)
@@ -1162,6 +1288,11 @@ def execute_national_case_action(
                 "engine": effective_engine,
                 "input_ref": input_ref,
                 "artifact_ref": artifact_ref,
+                "model_revision": model_revision,
+                "selection_ref": selection_ref,
+                "source_snapshot_ref": source_snapshot_ref,
+                "scenario_revision": scenario_revision,
+                "baseline_review": baseline_review,
                 "authority_ref": None,
                 "run_ref": None,
                 "solver_status": "failed",
@@ -1200,6 +1331,11 @@ def execute_national_case_action(
                 "engine": effective_engine,
                 "input_ref": input_ref,
                 "artifact_ref": artifact_ref,
+                "model_revision": model_revision,
+                "selection_ref": selection_ref,
+                "source_snapshot_ref": source_snapshot_ref,
+                "scenario_revision": scenario_revision,
+                "baseline_review": baseline_review,
                 "authority_ref": authority_ref,
                 "run_ref": run_ref,
                 "solver_status": "converged",
@@ -1241,6 +1377,11 @@ def execute_national_case_action(
             "engine": effective_engine,
             "input_ref": input_ref,
             "artifact_ref": artifact_ref,
+            "model_revision": model_revision,
+            "selection_ref": selection_ref,
+            "source_snapshot_ref": source_snapshot_ref,
+            "scenario_revision": scenario_revision,
+            "baseline_review": baseline_review,
             "authority_ref": authority_ref if authority_ok else None,
             "run_ref": run_ref,
             "solver_status": normalized_status,
@@ -1395,6 +1536,10 @@ def execute_national_case_action(
         "engine": None,
         "input_ref": None,
         "artifact_ref": None,
+        "model_revision": _safe_identity_ref(case_item.get("model_revision")),
+        "selection_ref": _safe_identity_ref(case_item.get("selection_ref")),
+        "source_snapshot_ref": _safe_identity_ref(case_item.get("source_snapshot_ref")),
+        "scenario_revision": _safe_identity_ref(case_item.get("scenario_revision")),
         "authority_ref": "gateway:topology-view",
         "run_ref": f"topology-open:{case_id[:12]}:r{next_rev}",
         "solver_status": "opened",

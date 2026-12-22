@@ -26,7 +26,12 @@ _SOURCE_CASE_FIELDS = {
     "grid", "case_kind", "observation_time", "engines", "capability_tier",
     "demo_only", "power_flow_ready", "real_power_flow_ready", "artifact_ref",
 }
-_SOURCE_CASE_TIERS = {"topology_only", "local_experiment", "full_operating_case"}
+_SOURCE_CASE_TIERS = {
+    "topology_only",
+    "local_experiment",
+    "station_equivalent_experiment",
+    "full_operating_case",
+}
 
 
 def _has_control_chars(text: str) -> bool:

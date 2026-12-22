@@ -28,10 +28,18 @@ PUBLIC_QUALITY_KEYS = frozenset({
 })
 VALID_AUTHORITIES = frozenset({'grid-simulator', 'pypsa-model-authority'})
 ENGINE_AUTHORITIES = {'pandapower': 'grid-simulator', 'pypsa': 'pypsa-model-authority'}
-NATIONAL_CASE_KINDS = frozenset({'topology', 'branch', 'section', 'full'})
-NATIONAL_QUERY_KEYS = frozenset({'grid', 'case_kind', 'history_at', 'expected_case_id'})
+NATIONAL_CASE_KINDS = frozenset({'topology', 'branch', 'section', 'station_equivalent', 'full'})
+NATIONAL_QUERY_KEYS = frozenset({'grid', 'case_kind', 'history_at', 'expected_case_id', 'purpose'})
 NETCDF_MAGICS = (b'CDF\x01', b'CDF\x02', b'CDF\x05', b'\x89HDF\r\n\x1a\n')
 MAX_SECTION_MEMBERS = 10000
+_FORBIDDEN_REVIEW_KEYS = frozenset({
+    'authority', 'authority_ref', 'authority_refs', 'run_ref', 'result_ref',
+    'result_refs', 'evidence_ref', 'evidence_refs', 'api_key', 'credentials',
+    'password', 'token', 'secret', 'endpoint', 'workspace_dir', 'path', 'file_path',
+})
+_LOCAL_PATH_RE = re.compile(
+    r"(?:^|[\s'\"(])(?:file://|~/|/(?:Users|home|var|tmp|etc|opt|srv|private|Volumes)/|[A-Za-z]:\\|\.\./)"
+)
 
 
 class ModelArtifactError(ValueError):
@@ -158,7 +166,51 @@ def _validate_case_query(case_query):
         validated['history_at'] = raw
     if 'expected_case_id' in case_query:
         validated['expected_case_id'] = _digest(case_query['expected_case_id'])
+    if 'purpose' in case_query:
+        purpose = _text(case_query['purpose'])
+        _require(re.fullmatch(r'[a-z][a-z0-9_-]{0,63}', purpose) is not None)
+        validated['purpose'] = purpose
     return validated
+
+
+def _sanitize_baseline_review(raw, *, depth=0):
+    if not isinstance(raw, dict) or depth > 2:
+        return {}
+    cleaned = {}
+    for key, value in raw.items():
+        if len(cleaned) >= 64:
+            break
+        if not isinstance(key, str) or not key or len(key) > 128:
+            continue
+        if key in _FORBIDDEN_REVIEW_KEYS or key.startswith('_'):
+            continue
+        if type(value) in (int, float):
+            if math.isfinite(value):
+                cleaned[key] = value
+        elif type(value) is bool or value is None:
+            cleaned[key] = value
+        elif isinstance(value, str):
+            text = value.strip()
+            if (
+                0 < len(text) <= 256
+                and not any(ord(c) < 32 or ord(c) == 127 for c in text)
+                and _LOCAL_PATH_RE.search(text) is None
+            ):
+                cleaned[key] = text
+        elif isinstance(value, dict) and depth < 2:
+            nested = _sanitize_baseline_review(value, depth=depth + 1)
+            if nested:
+                cleaned[key] = nested
+    return cleaned
+
+
+def _optional_ref(*candidates):
+    for raw in candidates:
+        if raw is not None:
+            text = _text(raw)
+            _require(text.strip() != '' and _LOCAL_PATH_RE.search(text) is None)
+            return text.strip()
+    return None
 
 
 def recalculate_section_case(packet: dict) -> dict:
@@ -377,32 +429,89 @@ class GatewayModelArtifactBroker:
                       and (quality['demo_only'] or not quality['power_flow_ready'])))
         _require(allow_demo or not quality['demo_only'], 'model_artifact_demo_not_authorized')
         _require(isinstance(data.get('source_gaps', []), list))
+        for ref_key in ('selection_ref', 'source_snapshot_ref'):
+            if data.get(ref_key) is not None:
+                _optional_ref(data.get(ref_key))
+            if baseline.get(ref_key) is not None:
+                _optional_ref(baseline.get(ref_key))
+        if 'review' in data and data['review'] is not None:
+            _require(isinstance(data['review'], dict))
         return min(self.chunk_bytes, limit)
 
     def _validate_national_payload(self, temporary, metadata, engine):
         if engine == 'pandapower':
             mapping = self._map(temporary, metadata, engine='pandapower', engine_version='3.4.0')
-            return (mapping['model_ref'], mapping['model_revision'],
-                    mapping['scenario_revision'], metadata['element_map']['sha256'], '.zip')
+            selection_ref = _optional_ref(
+                metadata.get('selection_ref'),
+                metadata['baseline'].get('selection_ref'),
+                mapping.get('selection_ref'),
+            )
+            source_snapshot_ref = _optional_ref(
+                metadata.get('source_snapshot_ref'),
+                metadata['baseline'].get('source_snapshot_ref'),
+                mapping.get('source_snapshot_ref'),
+            )
+            return (
+                mapping['model_ref'],
+                mapping['model_revision'],
+                mapping['scenario_revision'],
+                metadata['element_map']['sha256'],
+                '.zip',
+                selection_ref,
+                source_snapshot_ref,
+            )
         if metadata['package_format'] == 'zip':
             if metadata.get('element_map') is not None:
                 mapping = self._map(temporary, metadata, engine='pypsa',
                                     engine_version=metadata['engine_version'])
-                return (mapping['model_ref'], mapping['model_revision'],
-                        mapping['scenario_revision'], metadata['element_map']['sha256'], '.zip')
+                selection_ref = _optional_ref(
+                    metadata.get('selection_ref'),
+                    metadata['baseline'].get('selection_ref'),
+                    mapping.get('selection_ref'),
+                )
+                source_snapshot_ref = _optional_ref(
+                    metadata.get('source_snapshot_ref'),
+                    metadata['baseline'].get('source_snapshot_ref'),
+                    mapping.get('source_snapshot_ref'),
+                )
+                return (
+                    mapping['model_ref'],
+                    mapping['model_revision'],
+                    mapping['scenario_revision'],
+                    metadata['element_map']['sha256'],
+                    '.zip',
+                    selection_ref,
+                    source_snapshot_ref,
+                )
             with zipfile.ZipFile(temporary) as archive:
                 names = self._validate_zip_members(archive)
                 if 'model_file' in metadata:
                     _require(metadata['model_file'] in names
                              and not archive.getinfo(metadata['model_file']).is_dir())
             model_id, model_revision, scenario_revision, map_sha256 = _pypsa_fallback_identity(metadata)
-            return model_id, model_revision, scenario_revision, map_sha256, '.zip'
+            selection_ref = _optional_ref(
+                metadata.get('selection_ref'),
+                metadata['baseline'].get('selection_ref'),
+            )
+            source_snapshot_ref = _optional_ref(
+                metadata.get('source_snapshot_ref'),
+                metadata['baseline'].get('source_snapshot_ref'),
+            )
+            return model_id, model_revision, scenario_revision, map_sha256, '.zip', selection_ref, source_snapshot_ref
         _require(metadata['bytes'] <= self.max_uncompressed_bytes, 'model_artifact_processing_limit')
         with temporary.open('rb') as handle:
             head = handle.read(8)
         _require(any(head.startswith(magic) for magic in NETCDF_MAGICS))
         model_id, model_revision, scenario_revision, map_sha256 = _pypsa_fallback_identity(metadata)
-        return model_id, model_revision, scenario_revision, map_sha256, '.nc'
+        selection_ref = _optional_ref(
+            metadata.get('selection_ref'),
+            metadata['baseline'].get('selection_ref'),
+        )
+        source_snapshot_ref = _optional_ref(
+            metadata.get('source_snapshot_ref'),
+            metadata['baseline'].get('source_snapshot_ref'),
+        )
+        return model_id, model_revision, scenario_revision, map_sha256, '.nc', selection_ref, source_snapshot_ref
 
     async def _stream_chunks_to_part(self, workspace, response, metadata, artifact_ref, length, *,
                                      read_tool, allow_content_base64=False, require_next_offset=True):
@@ -560,7 +669,7 @@ class GatewayModelArtifactBroker:
                 allow_content_base64=True,
                 require_next_offset=False,
             )
-            model_id, model_revision, scenario_revision, map_sha256, suffix = (
+            model_id, model_revision, scenario_revision, map_sha256, suffix, selection_ref, source_snapshot_ref = (
                 self._validate_national_payload(temporary, metadata, engine)
             )
             grant = {
@@ -576,7 +685,12 @@ class GatewayModelArtifactBroker:
             identifier, receipt = await self._commit_artifact_and_grant(
                 workspace, binding, expiry, temporary, response, metadata, partial, observations, grant, suffix,
             )
-            return {
+            baseline_review = (
+                _sanitize_baseline_review(metadata['review'])
+                if isinstance(metadata.get('review'), dict)
+                else {}
+            )
+            out = {
                 key: grant[key]
                 for key in (
                     'input_ref', 'authority', 'artifact_ref', 'bundle_sha256', 'bundle_bytes',
@@ -584,6 +698,7 @@ class GatewayModelArtifactBroker:
                     'scenario_revision', 'map_sha256', 'expires_at',
                 )
             } | {
+                'case_id': metadata['case_id'],
                 'status': receipt['status'],
                 'quality': {
                     key: value for key, value in metadata['quality'].items()
@@ -592,6 +707,13 @@ class GatewayModelArtifactBroker:
                 'gap_count': len(metadata.get('source_gaps', [])),
                 'receipt_ref': 'input-transfer:sha256:' + identifier,
             }
+            if selection_ref is not None:
+                out['selection_ref'] = selection_ref
+            if source_snapshot_ref is not None:
+                out['source_snapshot_ref'] = source_snapshot_ref
+            if baseline_review:
+                out['baseline_review'] = baseline_review
+            return out
         except ModelArtifactError:
             raise
         except asyncio.CancelledError:

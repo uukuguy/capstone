@@ -42,6 +42,33 @@
       "engines": [],
       "preview": {"member_count": 3, "reported": 412.6}
     },
+    "station_equivalent": {
+      "case_id": "5555555555555555555555555555555555555555555555555555555555555555",
+      "name": "SGAI-AH4 四站500kV等值网架 12:38",
+      "grid": "SGAI-AH4",
+      "kind": "station_equivalent",
+      "observation_time": "2026-12-18T12:38:00+08:00",
+      "demo_only": false,
+      "power_flow_ready": true,
+      "real_power_flow_ready": false,
+      "engines": ["pandapower"],
+      "series_code": "SGAI-AH4",
+      "series_version": "r39-v1",
+      "reference_case": true,
+      "analysis": "station_equivalent_ac_replay",
+      "limitations": [
+        "多站等值实验，不代表完整省网历史运行方式",
+        "当前不支持 PyPSA、输电断面成员复算或生产安全结论"
+      ],
+      "preview": {
+        "stations": ["站甲", "站乙", "站丙", "站丁"],
+        "buses": 4,
+        "lines": 6,
+        "voltage_kv": 500,
+        "boundaries": 27,
+        "model_ref": "grid:sgai-ah4"
+      }
+    },
     "full": {
       "case_id": "4444444444444444444444444444444444444444444444444444444444444444",
       "name": "测试省网 完整历史断面",

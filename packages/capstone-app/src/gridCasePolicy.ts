@@ -1,12 +1,16 @@
 import policyTable from './gridCasePolicy.generated.json'
 
-export type CaseKind = 'topology' | 'branch' | 'section' | 'full'
+export type CaseKind = 'topology' | 'branch' | 'section' | 'station_equivalent' | 'full'
 export type CaseAction =
   | 'open_topology'
   | 'run_ac_powerflow'
   | 'run_section_recalc'
   | 'claim_full_operating_case'
-export type CapabilityTier = 'topology_only' | 'local_experiment' | 'full_operating_case'
+export type CapabilityTier =
+  | 'topology_only'
+  | 'local_experiment'
+  | 'station_equivalent_experiment'
+  | 'full_operating_case'
 
 export const ADMITTED_CASE_ENGINES = ['pandapower', 'pypsa'] as const
 

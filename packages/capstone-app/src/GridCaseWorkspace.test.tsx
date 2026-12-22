@@ -831,4 +831,233 @@ it('renders active gateway case result summary inside ThreadModelPane', () => {
   expect(screen.getByText('4.2')).toBeTruthy()
 })
 
+it('enforces Lean station_equivalent policy, hides entry on r38 gateways, and auto-selects reference minute with grouping on r39', async () => {
+  // Lean policy table invariants for station_equivalent
+  expect(
+    admitCaseAction({
+      gatewayBound: true,
+      caseKind: 'station_equivalent',
+      demoOnly: false,
+      powerFlowReady: true,
+      realPowerFlowReady: false,
+      engineDeclared: true,
+      engineAdmitted: true,
+      action: 'open_topology',
+    }),
+  ).toBe(true)
+  expect(
+    admitCaseAction({
+      gatewayBound: true,
+      caseKind: 'station_equivalent',
+      demoOnly: false,
+      powerFlowReady: true,
+      realPowerFlowReady: false,
+      engineDeclared: true,
+      engineAdmitted: true,
+      action: 'run_ac_powerflow',
+    }),
+  ).toBe(true)
+  expect(
+    admitCaseAction({
+      gatewayBound: true,
+      caseKind: 'station_equivalent',
+      demoOnly: false,
+      powerFlowReady: true,
+      realPowerFlowReady: false,
+      engineDeclared: true,
+      engineAdmitted: true,
+      action: 'run_section_recalc',
+    }),
+  ).toBe(false)
+  expect(
+    admitCaseAction({
+      gatewayBound: true,
+      caseKind: 'station_equivalent',
+      demoOnly: false,
+      powerFlowReady: true,
+      realPowerFlowReady: false,
+      engineDeclared: true,
+      engineAdmitted: true,
+      action: 'claim_full_operating_case',
+    }),
+  ).toBe(false)
+
+  // r38 gateway: does NOT publish station_equivalent -> option MUST be hidden
+  const r38Transport = {
+    gridCasePage: vi.fn().mockResolvedValue({
+      cases: [branchRow],
+      more: false,
+      server_filtered: true,
+      supported_case_kinds: ['topology', 'branch', 'section'],
+    }),
+  } as unknown as HttpThreadTransport
+
+  const { rerender } = render(<GridCaseWorkspace transport={r38Transport} back={vi.fn()} draft={vi.fn()} />)
+  await screen.findByRole('combobox', { name: /选择历史算例/ })
+  expect(screen.queryByRole('option', { name: '多站等值实验' })).toBeNull()
+
+  // r39 gateway: publishes station_equivalent -> option visible, groups by series_code/series_version,
+  // and auto-selects reference_case=true (12:38 at index 1), NOT index 0 (12:00)!
+  const se1200 = {
+    case_id: '5'.repeat(63) + '0',
+    grid: 'SGAI-AH4',
+    kind: 'station_equivalent' as const,
+    name: 'SGAI-AH4 四站500kV等值网架 12:00',
+    observation_time: '2026-12-18T12:00:00+08:00',
+    demo_only: false,
+    power_flow_ready: true,
+    real_power_flow_ready: false,
+    engines: ['pandapower'],
+    capability_tier: 'station_equivalent_experiment' as const,
+    allowed_actions: ['open_topology' as const, 'run_ac_powerflow' as const],
+    series_code: 'SGAI-AH4',
+    series_version: 'r39-v1',
+    reference_case: false,
+    analysis: 'station_equivalent_ac_replay',
+    limitations: ['当前不支持 PyPSA 或输电断面成员复算'],
+    model_ref: 'grid:sgai-ah4',
+    preview: {
+      stations: ['站甲', '站乙', '站丙', '站丁'],
+      buses: 4,
+      lines: 6,
+      voltage_kv: 500,
+      boundaries: 27,
+      model_ref: 'grid:sgai-ah4',
+    },
+  }
+  const se1238 = {
+    ...se1200,
+    case_id: '5'.repeat(63) + '8',
+    name: 'SGAI-AH4 四站500kV等值网架 12:38',
+    observation_time: '2026-12-18T12:38:00+08:00',
+    reference_case: true,
+  }
+  const se1259 = {
+    ...se1200,
+    case_id: '5'.repeat(63) + '9',
+    name: 'SGAI-AH4 四站500kV等值网架 12:59',
+    observation_time: '2026-12-18T12:59:00+08:00',
+    reference_case: false,
+  }
+
+  const seResult1238: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'delivered',
+    mode: 'refresh',
+    revision: 1,
+    case_id: se1238.case_id,
+    kind: 'station_equivalent',
+    observation_time: se1238.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    artifact_ref: 'a'.repeat(64),
+    model_revision: 'b'.repeat(64),
+    selection_ref: 'sel:sgai-ah4:1238',
+    source_snapshot_ref: 'snap:1238',
+    scenario_revision: 'c'.repeat(64),
+    authority_ref: 'registered:grid-simulator',
+    run_ref: 'run-se-1238',
+    solver_status: 'converged',
+    converged: true,
+    overlay_allowed: true,
+    claim_full_operating_case: false,
+    metrics: {
+      reference_slack_power_mw: 11.4,
+      internal_line_active_loss_mw: 19.699,
+      measurement_deviation: { max_p_mw: 0.38 },
+    },
+    baseline_review: {
+      reference_slack_power_mw: 11.1,
+      internal_line_active_loss_mw: 19.685,
+      measurement_deviation: { max_p_mw: 0.42 },
+    },
+    gap: null,
+    next_offers: ['inspect_results', 'open_topology'],
+    model_wakes: 0,
+  }
+
+  const onExecutionResult = vi.fn()
+  const r39Transport = {
+    gridCasePage: vi.fn().mockImplementation((query: { kind: string; page: number }) =>
+      Promise.resolve({
+        cases:
+          query.kind === 'station_equivalent'
+            ? query.page === 1
+              ? [se1200, se1238]
+              : [se1259]
+            : [branchRow],
+        more: query.kind === 'station_equivalent' && query.page === 1,
+        server_filtered: true,
+        supported_case_kinds: ['topology', 'branch', 'section', 'station_equivalent'],
+      }),
+    ),
+    executeGridCase: vi.fn().mockResolvedValue(seResult1238),
+  } as unknown as HttpThreadTransport
+
+  rerender(
+    <GridCaseWorkspace
+      transport={r39Transport}
+      back={vi.fn()}
+      draft={vi.fn()}
+      onExecutionResult={onExecutionResult}
+    />,
+  )
+
+  await screen.findByRole('option', { name: '多站等值实验' })
+  fireEvent.change(screen.getByRole('combobox', { name: '算例类别' }), {
+    target: { value: 'station_equivalent' },
+  })
+
+  // Auto-selects reference_case=true (12:38), NOT index 0 (12:00)!
+  const picker = (await screen.findByRole('combobox', { name: /选择历史算例/ })) as HTMLSelectElement
+  await waitFor(() => expect(picker.value).toBe(se1238.case_id))
+  expect(picker.querySelector('optgroup')?.getAttribute('label')).toBe('SGAI-AH4 · r39-v1')
+  expect(screen.getByText('站甲')).toBeTruthy()
+  expect(screen.getByText('站丁')).toBeTruthy()
+  expect(screen.getByText('500 kV')).toBeTruthy()
+  expect(screen.getByText('27')).toBeTruthy()
+  expect(screen.getByText('station_equivalent_ac_replay')).toBeTruthy()
+  expect(screen.getByText(/禁止宣称完整省网历史运行方式/)).toBeTruthy()
+
+  // Execute pandapower AC powerflow -> displays separate Authority metrics & gateway baseline review
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  await screen.findByLabelText('本次权威计算结果')
+  const authoritySection = screen.getByLabelText('本次权威计算结果')
+  const baselineSection = screen.getByLabelText('网关基准复算')
+  expect(authoritySection.textContent).toContain('参考站额外平衡功率 (MW)')
+  expect(authoritySection.textContent).toContain('11.4')
+  expect(authoritySection.textContent).toContain('模型内部线路损耗 (MW)')
+  expect(authoritySection.textContent).toContain('19.699')
+  expect(authoritySection.textContent).toContain('量测偏差')
+  expect(authoritySection.textContent).toContain('0.38')
+  expect(baselineSection.textContent).toContain('11.1')
+  expect(baselineSection.textContent).toContain('19.685')
+  expect(baselineSection.textContent).toContain('0.42')
+  expect(screen.getByText('sel:sgai-ah4:1238')).toBeTruthy()
+  expect(screen.getByText('snap:1238')).toBeTruthy()
+
+  // Switching minute immediately clears stale result card and notifies parent with null!
+  onExecutionResult.mockClear()
+  fireEvent.change(picker, { target: { value: se1200.case_id } })
+  expect(screen.queryByLabelText('权威算例执行结果')).toBeNull()
+  expect(onExecutionResult).toHaveBeenCalledWith(null)
+
+  // Page 2 without reference_case=true does NOT blindly select index 0!
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  const page2Picker = (await screen.findByRole('combobox', { name: /选择历史算例/ })) as HTMLSelectElement
+  expect(page2Picker.value).toBe('')
+
+  // Switching back to r38 gateway clears station_equivalent mode & stale state!
+  rerender(
+    <GridCaseWorkspace
+      transport={r38Transport}
+      back={vi.fn()}
+      draft={vi.fn()}
+      onExecutionResult={onExecutionResult}
+    />,
+  )
+  await waitFor(() => expect(screen.queryByRole('option', { name: '多站等值实验' })).toBeNull())
+  expect((screen.getByRole('combobox', { name: '算例类别' }) as HTMLSelectElement).value).toBe('branch')
+})
+
 
