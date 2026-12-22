@@ -702,7 +702,7 @@ jobs:
           uv run --project packages/pypsa-power-operations-domain-pack pytest -q packages/pypsa-power-operations-domain-pack/tests
       - name: Verify autonomous work decisions with the pinned Pi SDK
         if: steps.scope.outputs.gate == 'work-harness'
-        timeout-minutes: 6
+        timeout-minutes: 8
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -726,6 +726,32 @@ jobs:
             tools/tests/test_{ci_scope,image_layer_order,host_runtime_contract}.py
           node --test "$tests"/general-sdk-{capacity,steering}.test.mjs "$tests"/application-tool-dispatch.test.mjs \
             "$tests"/fixtures/{model-request-pool,alignment-checkpoint,tool-call-scheduler,tool-result-context,tool-discovery,tool-composition}.test.mjs
+      - name: Verify instruction, session and reader integration
+        if: steps.scope.outputs.gate == 'work-harness' && hashFiles('tools/harness_verification/WorkTrace.tla') != ''
+        timeout-minutes: 5
+        env:
+          PYTHONPATH: .
+          NO_PROXY: 127.0.0.1,localhost,::1
+        run: |
+          set -e
+          tests=packages/capstone-agent/tests
+          kernel=packages/capability-agent-kernel
+          uv run --project packages/capstone-agent python -m pytest -q \
+            "$kernel"/tests/application/test_answer_format.py \
+            "$tests"/test_{work_selection,work_progress,reader_handoff,thread_work_execution,thread_management,main_chain_context}.py \
+            "$tests"/test_{instruction_queue,native_instruction_transport,terminal_transition,attempt_failure_delivery}.py \
+            "$tests"/test_{gateway_connections,thread_gateway,thread_gateway_http,alignment_memory,enterprise_normal_chat}.py \
+            "$tests"/test_answer_*.py tools/reasoning_chain/test_*.py tools/tests/test_intranet_incremental_build.py
+          node --test "$tests"/fixtures/resource-reference-tools.test.mjs "$tests"/resource-range-sdk.test.mjs
+          npm ci --prefix packages/capstone-app
+          npm run check --prefix packages/capstone-app
+          npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx \
+            src/csvMarkdown.test.tsx src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx \
+            src/readerAdmission.test.ts src/InstructionMarkers.test.ts src/processModelRequests.test.ts
+          mkdir -p runs/verification
+          curl --fail --location --silent --show-error --retry 2 --max-time 45 \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar -o runs/verification/tla2tools.jar
+          uv run --project packages/capstone-agent python tools/harness_verification/check.py runs/verification/tla2tools.jar
       - name: Verify collaborative alignment mode
         if: steps.scope.outputs.gate == 'aligned-work-mode'
         timeout-minutes: 8

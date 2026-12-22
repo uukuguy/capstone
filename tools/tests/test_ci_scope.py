@@ -1110,6 +1110,34 @@ def test_archived_source_badge_gate_requires_the_exporter_and_rejects_unrelated_
     assert classify([*paths, 'packages/capstone-app/src/App.tsx']) != 'intranet-deploy'
 
 
+def test_execution_chain_scope_requires_proofs_reader_session_and_runtime_tests():
+    from tools.ci_scope import CHAIN_FILES, classify as gate, harness_makefile_addition
+
+    paths = sorted(CHAIN_FILES)
+    def route(entries, **options):
+        return gate(entries, execution_chain_inputs=True, **options)
+
+    assert route(paths) == "work-harness"
+    assert route(paths + ["docs/reviews/receipts.md"]) == "work-harness"
+    assert route(paths, target="main") == route(paths, release=True) == "release"
+    assert gate(paths) != "work-harness"
+    for extra in ("Dockerfile", "compose.yaml", "packages/capstone-agent/uv.lock",
+                  "packages/capstone-app/src/App.tsx", "tools/harness_verification/../extra.py",
+                  "packages/capstone-agent/src/capstone_agent/domain_tool_grant.py"):
+        assert route([*paths, extra]) != "work-harness"
+    for required in ("WorkTrace.tla", "Reader.lean", "test_work_reference.py",
+                     "test_thread_work_execution.py", "test_native_work.py",
+                     "readerAdmission.test.ts", "test_intranet_incremental_build.py"):
+        assert any(p.endswith("/" + required) for p in paths)
+        assert route([p for p in paths if not p.endswith("/" + required)]) != "work-harness"
+    new = (ROOT / "Makefile").read_text()
+    old = new[:new.index(".PHONY: check-harness ")] + new[new.index("# Local edits require explicit"):]
+    assert harness_makefile_addition(old, new)
+    assert not harness_makefile_addition(old, new.replace("check-fast:", "extra:"))
+    assert not harness_makefile_addition(old, new.replace("check-harness-lean:\n", "check-harness-lean:\nother:\n"))
+    assert not harness_makefile_addition(old, new.replace("check-harness-lean:\n", "check-harness-lean:\n\tmake check-release\n"))
+
+
 def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope():
     from tools.ci_scope import WORK_HARNESS_FILES, classify as gate, work_harness_deployment_document
 
