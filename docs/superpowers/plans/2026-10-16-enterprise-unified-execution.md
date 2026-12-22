@@ -5,6 +5,7 @@
 将基于数据网关（r38 及后续版本）国调总线与 Atlas 的真实历史电网算例确立为 Capstone 的长期专业分析能力。双方边界：数据网关负责真实数据、模型构建、历史断面、算例版本与质量声明；Capstone 负责算例工作区、宿主制品桥、计算引擎（`grid-simulator`、`pypsa-model-authority`）、专业智能体分析与拓扑结果可视化，确保后续新增算例自动发现和使用、无需逐个适配。所有可判定准入、状态切换与交付绑定均接入状态机驱动与 Lean 4 / TLA+ 形式化验证执行链，严禁自行填充演示参数。
 
 - **设计基线**：[数据网关电网算例接入与状态机可验证执行设计（P0）](../specs/2026-12-22-national-grid-cases-design.md)
+- **P0 实施计划**：[数据网关电网算例 P0 实施计划](2026-12-22-national-grid-cases-p0.md)
 - **前置归档参考**：`archive/20261222/case-workbench`（`618340180`）
 - **负责范围与目的地**：`capstone-agent` / `capstone-app` / `grid-simulator` / `pandapower-domain-pack` / `pypsa-model-authority` / `pypsa-*-domain-pack` / `tools/harness_verification`；目标分支 `dev`；当前处于 **P0 设计评审**（工作分支 `docs/national-grid-cases-design-1222`），尚未合入代码或部署。
 

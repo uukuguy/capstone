@@ -98,7 +98,7 @@ flowchart TD
 7. `engineMustMatchBothSides`：`run_ac_powerflow` 允许当且仅当 `engine_declared = true` 且 `engine_admitted = true` 且质量与类型条件全部成立。
 
 生成产物（由 `tools/harness_verification/grid_case_check.py --write` 生成并由 `make check-harness-lean` 校对）：
-- 后端表：`packages/capstone-agent/src/capstone_agent/grid_case_policy.generated.py`
+- 后端表：`packages/capstone-agent/src/capstone_agent/grid_case_policy_generated.py`
 - 前端表：`packages/capstone-app/src/gridCasePolicy.generated.json`（与 `versionPolicy.generated.json` 保持同一生成校验模式）
 
 此设计保证 **Kernel 保持零电网语义**，同时前端按钮可用态、API 路由校验、宿主派发守卫与 Domain Pack 准入共用同一份经 Lean 证明的判定表。
@@ -126,7 +126,7 @@ flowchart TD
 2. **只读发现与筛选（`packages/capstone-agent/src/capstone_agent/grid_case_catalog.py` & [grid_source_http.py](../../../packages/capstone-agent/src/capstone_agent/grid_source_http.py)）**：
    - 仅开放会话绑定路由 `POST /api/v1/threads/{thread_id}/grid-sources/data-gateway/cases`（拒绝无会话全局路由）。
    - 验证工具目录中 `list_national_grid_cases` 的 `readOnlyHint=true`、`destructiveHint=false` 与 `tool_hashes` 后调用。
-   - 支持按 `grid`、`case_kind`（`topology` / `branch` / `section` / `full`）、`history_at`（或时间范围）和 `page` 筛选查询，原样投影 `case_id`、`name`、`grid`、`kind`、`observation_time`、`engines`、`demo_only`、`power_flow_ready`、`real_power_flow_ready`、`source_gaps` 及类型化预览字段，并附带由 `grid_case_policy.generated.py` 计算出的 `allowed_actions`。
+   - 支持按 `grid`、`case_kind`（`topology` / `branch` / `section` / `full`）、`history_at`（或时间范围）和 `page` 筛选查询，原样投影 `case_id`、`name`、`grid`、`kind`、`observation_time`、`engines`、`demo_only`、`power_flow_ready`、`real_power_flow_ready`、`source_gaps` 及类型化预览字段，并附带由 `grid_case_policy_generated.py` 计算出的 `allowed_actions`。
    - 对无法通过协议校验或质量标记自相矛盾的条目确定性拒收，绝不填充默认或演示参数。
 3. **动态算例工作区条目（[thread_model_workspace.py](../../../packages/capstone-agent/src/capstone_agent/thread_model_workspace.py) & [ThreadModelDirectory.tsx](../../../packages/capstone-app/src/ThreadModelDirectory.tsx)）**：
    - 在 `ModelWorkspace` 条目中新增可选字段 `source_case`（schema `capstone-gateway-case-entry/1`），记录 `gateway_connection_id`、`gateway_instance_id`、`case_id`、`grid`、`case_kind`、`observation_time`、`engines`、`quality`、`artifact_ref`（打开后绑定）与 `capability_tier`（`topology_only` / `local_experiment` / `full_operating_case`）。
