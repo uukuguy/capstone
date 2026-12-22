@@ -515,3 +515,94 @@ def test_station_equivalent_projection_capability_degradation_and_validation():
                     {"kind": "station_equivalent", "page": 1},
                 )
             )
+
+
+def test_live_r39_integer_series_version_model_scope_and_library_topology():
+    fixture = json.loads(FIXTURE.read_text())
+    r39_schema = {
+        "case_kind": {"type": "string", "enum": ["topology", "branch", "section", "station_equivalent"]},
+        "page_index": {"type": "integer"},
+        "page_size": {"type": "integer"},
+        "grid": {"type": "string"},
+        "history_at": {"type": "string"},
+    }
+    se_live_row = {
+        **fixture["cases"]["station_equivalent"],
+        "series_version": 1,
+        "model_scope": "四站500 kV单母线等值实验。未核实开关初态、高抗口径和外网响应，仅供交流潮流复核。",
+    }
+    se_live_row.pop("limitations", None)
+    se_live_row["preview"] = {k: v for k, v in se_live_row["preview"].items() if k != "model_ref"}
+
+    page = asyncio.run(
+        case_page(
+            _access_for("station_equivalent", [se_live_row], schema_props=r39_schema),
+            {"kind": "station_equivalent", "page": 1},
+        )
+    )
+    projected = page["cases"][0]
+    assert projected["series_version"] == "1"
+    assert projected["limitations"] == se_live_row["model_scope"]
+    assert projected["allowed_actions"] == ["open_topology", "run_ac_powerflow"]
+
+    # Live r38/r39 topology returns national-grid-library/1 with mounted_provinces and rejects grid/history_at args.
+    calls = []
+
+    class LibraryClient:
+        async def call(self, name, args, catalog):
+            calls.append(dict(args))
+            if "grid" in args or "history_at" in args:
+                return {"isError": True, "structuredContent": {"status": "error", "message": "按名称和历史分钟筛选需要 branch 或 section"}}
+            return {
+                "isError": False,
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "schema": "national-grid-library/1",
+                        "mounted_provinces": [
+                            {
+                                "grid_id": "340000",
+                                "name": "安徽电网",
+                                "case_id": "a" * 64,
+                                "level": "省级",
+                                "observation_time": "2026-12-20T23:59:00+08:00",
+                                "real_power_flow_ready": False,
+                            },
+                            {
+                                "grid_id": "320000",
+                                "name": "江苏电网",
+                                "case_id": "b" * 64,
+                                "level": "省级",
+                                "observation_time": "2026-12-20T23:59:00+08:00",
+                                "real_power_flow_ready": False,
+                            },
+                        ],
+                        "grids": [],
+                        "next_page": 2,
+                        "total": 100,
+                    },
+                },
+            }
+
+    catalog = {
+        "tools": {
+            "data_gateway_list_national_grid_cases": {
+                "name": "list_national_grid_cases",
+                "annotations": {"readOnlyHint": True, "destructiveHint": False},
+                "inputSchema": {"type": "object", "properties": r39_schema},
+            }
+        },
+        "tool_hashes": {"data_gateway_list_national_grid_cases": "hash-1"},
+    }
+    access = SimpleNamespace(client=LibraryClient(), catalog=catalog)
+    topo_page = asyncio.run(case_page(access, {"kind": "topology", "page": 1, "grid": "安徽电网"}))
+    assert calls == [
+        {"case_kind": "topology", "page_index": 1, "page_size": 50, "grid": "安徽电网"},
+        {"case_kind": "topology", "page_index": 1, "page_size": 50},
+    ]
+    assert topo_page["server_filtered"] is False
+    assert topo_page["more"] is False
+    assert len(topo_page["cases"]) == 1
+    assert topo_page["cases"][0]["model_ref"] == "grid:340000"
+    assert topo_page["cases"][0]["grid"] == "安徽电网"
+    assert topo_page["cases"][0]["allowed_actions"] == ["open_topology"]
