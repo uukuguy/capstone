@@ -122,6 +122,40 @@ def test_private_workspace_isolation_and_shared_rbac_matrix() -> None:
     assert "team-grid" in bob_ws and bob_ws["team-grid"]["my_role"] == "viewer"
     assert "personal-alice" not in bob_ws
 
+    # Alice is an authenticated administrator. Visiting Bob's space must not add a membership.
+    admin_id = admin_client.get("/api/v1/auth/me").json()["user"]["user_id"]
+    workspace_store.create_workspace(name="bob-lab", visibility="private", owner_user_id=bob_id)
+    before_members = workspace_store.list_members("personal-bob")
+    listed = admin_client.get("/api/v1/workspaces").json()
+    roles = {item["name"]: item["my_role"] for item in listed["workspaces"]}
+    assert roles["personal-alice"] == "owner"
+    assert roles["personal-bob"] == "editor"
+    assert "bob-lab" not in roles
+    assert listed["default_workspace"] == "personal-alice"
+    assert workspace_store.resolve_user_role("personal-bob", admin_id) is None
+    assert workspace_store.resolve_user_role("personal-bob", admin_id, is_admin=True) == "editor"
+    headers = {"Capstone-Workspace": "personal-bob", "Capstone-Thread-Version": "2"}
+    thread_service.create_thread(_snapshot("thr_bob_private"), workspace_name="personal-bob")
+    assert admin_client.get("/api/v1/threads/thr_bob_private", headers=headers).status_code == 200
+    assert admin_client.get("/api/v1/threads/thr_alice_priv", headers=headers).status_code == 404
+    created = admin_client.post("/api/v1/threads", headers=headers, json={})
+    assert created.status_code == 201
+    assert admin_client.post(
+        "/api/v1/threads/thr_bob_private/archive", headers=headers, json={"archived": True},
+    ).status_code == 403
+    assert admin_client.delete("/api/v1/threads/thr_bob_private", headers=headers).status_code == 403
+    assert admin_client.get("/api/v1/threads/thr_bob_private", headers=headers).status_code == 200
+    assert admin_client.patch("/api/v1/workspaces/personal-bob", json={"display_name": "Renamed"}).status_code == 403
+    assert admin_client.put(
+        f"/api/v1/workspaces/personal-bob/members/{admin_id}", json={"role": "owner"},
+    ).status_code == 403
+    assert workspace_store.list_members("personal-bob") == before_members
+    assert workspace_store.get_workspace("personal-bob")["owner_user_id"] == bob_id
+    assert admin_client.get("/api/v1/auth/me").json()["user"]["user_id"] == admin_id
+    assert bob_client.get("/api/v1/threads/thr_bob_private", headers=headers).status_code == 200
+    assert admin_client.get("/api/v1/threads/thr_bob_private").status_code == 404
+    assert admin_client.post("/api/v1/threads", headers={"Capstone-Workspace": "personal-bob"}).status_code == 403
+
     # Bob cannot read Alice's private workspace or probe threads inside it (both valid and missing thread IDs return 403).
     for tid in ("thr_alice_priv", "thr_does_not_exist"):
         forbidden = bob_client.get(

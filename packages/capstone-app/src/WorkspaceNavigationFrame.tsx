@@ -21,7 +21,7 @@ import './enterpriseWorkspace.css'
 import {WorkspaceGatewaySync} from './WorkspaceConnectionStatus'
 import WorkspaceQuickPalette from './WorkspaceQuickPalette'
 import {CopilotSceneContext,CopilotScenes} from './copilot/scenes'
-import WorkspaceSwitcher from './WorkspaceSwitcher'
+import WorkspaceSwitcher, {isAdminWorkspaceVisit} from './WorkspaceSwitcher'
 import type {GatewayConnectionStatus} from './threadInput'
 
 const WorkspaceCopilot = lazy(() => import('./WorkspaceCopilot'))
@@ -302,7 +302,7 @@ export default function WorkspaceNavigationFrame({namespace,currentId,children,e
             items={sessions?.threads??[]}
             currentId={dossierEntry?undefined:currentId}
             storageKey={namespace}
-            actions={actions}
+            actions={isAdminWorkspaceVisit(auth.user, activeWorkspace) ? undefined : actions}
             onOpenQuickPalette={()=>setPaletteOpen(true)}
             filterConnectionId={multiGateway?filterConnectionId:null}
             showGatewayBadges={multiGateway}

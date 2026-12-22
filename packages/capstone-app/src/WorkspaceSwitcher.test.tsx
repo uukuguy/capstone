@@ -224,6 +224,40 @@ it('shows read-only indicator and hides rename/archive when user is viewer',asyn
   expect(screen.queryByRole('button',{name:'归档此空间'})).toBeNull()
 })
 
+it('opens a separate section for admin visits without changing the account or its default',async()=>{
+  const admin={user_id:'usr_alice',username:'alice',display_name:'Alice',role:'admin' as const,
+    auth_provider:'local',personal_workspace:'personal-alice',default_workspace:'personal-alice'}
+  const workspaces=[
+    makeRecord('personal-alice','Alice 的空间',{is_personal:true,my_role:'owner',owner_user_id:'usr_alice'}),
+    makeRecord('personal-bob','Bob 的空间',{is_personal:true,my_role:'editor',owner_user_id:'usr_bob'}),
+  ]
+  const transport={
+    listWorkspaces:vi.fn(async()=>({schema:'capstone-workspaces/1' as const, default_workspace:'personal-alice',workspaces})),
+    updateWorkspace:vi.fn(),setDefaultWorkspace:vi.fn(),
+  }
+  const fetcher=vi.fn()
+  vi.stubGlobal('fetch',fetcher)
+  try {
+    window.history.replaceState({},'','/?workspace=personal-alice&thread=thr_old')
+    const {rerender}=render(<WorkspaceSwitcher transport={transport} currentWorkspace="personal-alice" authUser={admin}/>)
+    fireEvent.click(await screen.findByRole('button',{name:'切换工作空间：Alice 的空间'}))
+    expect(screen.getByText('其他用户的个人空间')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:/Bob 的空间/}))
+    const params=new URLSearchParams(window.location.search)
+    expect(params.get('workspace')).toBe('personal-bob')
+    expect(params.has('thread')).toBe(false)
+    expect(fetcher).not.toHaveBeenCalled()
+    rerender(<WorkspaceSwitcher transport={transport} currentWorkspace="personal-bob" authUser={admin}/>)
+    const current=await screen.findByRole('button',{name:'切换工作空间：Bob 的空间'})
+    expect(current).toHaveTextContent('管理员访问')
+    fireEvent.click(current)
+    expect(screen.queryByRole('button',{name:'管理当前空间'})).toBeNull()
+    expect(screen.getByRole('button',{name:/Alice 的空间/})).toBeEnabled()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('persists default_workspace to server preferences when switching workspaces in account mode',async()=>{
   const admin={
     user_id:'usr_admin',
