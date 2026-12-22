@@ -8,8 +8,10 @@ import hashlib
 import json
 import secrets
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping
 
+from .grid_case_catalog import CASE_KINDS, KNOWN_ENGINES
 from .model_identity import validate_model_id
 from .network_diagram import normalize_network_diagram
 from .thread_protocol import ModelContextSnapshot, ThreadProtocolError, ThreadSnapshot
@@ -19,6 +21,74 @@ MAX_OPEN_MODELS = limits.open_models
 MAX_WORKSPACE_BYTES = limits.ui_model_workspace_bytes
 _ENTRY_FIELDS = {"entry_id", "model_id", "model_revision", "implementation_family",
                  "authority_model_ref", "display_name", "diagram_provider_id", "last_active_seq"}
+_SOURCE_CASE_FIELDS = {
+    "schema", "gateway_connection_id", "gateway_instance_id", "case_id",
+    "grid", "case_kind", "observation_time", "engines", "capability_tier",
+    "demo_only", "power_flow_ready", "real_power_flow_ready", "artifact_ref",
+}
+_SOURCE_CASE_TIERS = {"topology_only", "local_experiment", "full_operating_case"}
+
+
+def _has_control_chars(text: str) -> bool:
+    return any(ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def validate_source_case(value: Any) -> dict[str, Any]:
+    """Validate a gateway source-case attachment on a workspace model entry."""
+    if not isinstance(value, dict) or set(value) != _SOURCE_CASE_FIELDS:
+        raise ThreadProtocolError("source case entry is invalid")
+    if value["schema"] != "capstone-gateway-case-entry/1":
+        raise ThreadProtocolError("source case schema is invalid")
+    if not isinstance(value["case_kind"], str) or value["case_kind"] not in CASE_KINDS:
+        raise ThreadProtocolError("source case kind is invalid")
+    if not isinstance(value["capability_tier"], str) or value["capability_tier"] not in _SOURCE_CASE_TIERS:
+        raise ThreadProtocolError("source case tier is invalid")
+    for field in ("gateway_connection_id", "gateway_instance_id", "grid"):
+        raw = value[field]
+        if not isinstance(raw, str) or not raw.strip() or len(raw) > 256 or _has_control_chars(raw):
+            raise ThreadProtocolError("source case field is invalid")
+    raw_time = value["observation_time"]
+    if (
+        not isinstance(raw_time, str)
+        or not raw_time
+        or raw_time != raw_time.strip()
+        or len(raw_time) > 64
+        or _has_control_chars(raw_time)
+    ):
+        raise ThreadProtocolError("source case observation_time is invalid")
+    try:
+        stamp = datetime.fromisoformat(raw_time)
+    except ValueError:
+        raise ThreadProtocolError("source case observation_time is invalid") from None
+    if stamp.utcoffset() != timedelta(hours=8) or stamp.second != 0 or stamp.microsecond != 0:
+        raise ThreadProtocolError("source case observation_time is invalid")
+    case_id = value["case_id"]
+    if not isinstance(case_id, str) or len(case_id) != 64 or any(c not in "0123456789abcdef" for c in case_id):
+        raise ThreadProtocolError("source case id is invalid")
+    engines = value["engines"]
+    if (
+        not isinstance(engines, list)
+        or any(not isinstance(e, str) or e not in KNOWN_ENGINES for e in engines)
+        or len(set(engines)) != len(engines)
+    ):
+        raise ThreadProtocolError("source case engines are invalid")
+    if (
+        value["demo_only"] is not False
+        or type(value["power_flow_ready"]) is not bool
+        or type(value["real_power_flow_ready"]) is not bool
+    ):
+        raise ThreadProtocolError("source case quality flags are invalid")
+    if value["real_power_flow_ready"] and not value["power_flow_ready"]:
+        raise ThreadProtocolError("source case quality flags contradict")
+    artifact_ref = value["artifact_ref"]
+    if artifact_ref is not None and (
+        not isinstance(artifact_ref, str)
+        or not artifact_ref.strip()
+        or len(artifact_ref) > 128
+        or _has_control_chars(artifact_ref)
+    ):
+        raise ThreadProtocolError("source case artifact_ref is invalid")
+    return {**value, "observation_time": stamp.isoformat(), "engines": list(engines)}
 
 
 def parse_workspace_command(command: Mapping[str, Any]) -> dict[str, Any]:
@@ -41,7 +111,7 @@ def parse_workspace_command(command: Mapping[str, Any]) -> dict[str, Any]:
 
 def model_entry(context: Any, seq: int, metadata: Any = None) -> dict[str, Any]:
     identity = f"{context.implementation_family}\0{context.model_id}\0{context.model_revision}"
-    return {
+    entry = {
         "entry_id": "mdl_" + hashlib.sha256(identity.encode()).hexdigest()[:24],
         "model_id": context.model_id, "model_revision": context.model_revision,
         "implementation_family": context.implementation_family,
@@ -51,6 +121,10 @@ def model_entry(context: Any, seq: int, metadata: Any = None) -> dict[str, Any]:
         "last_active_seq": seq,
         "work_context": context.to_document() if isinstance(context, ModelContextSnapshot) else None,
     }
+    source_case = getattr(metadata, "source_case", None)
+    if source_case is not None:
+        entry["source_case"] = validate_source_case(source_case)
+    return entry
 
 
 def validate_workspace(value: Any) -> dict[str, Any]:
@@ -65,7 +139,10 @@ def validate_workspace(value: Any) -> dict[str, Any]:
     identities = set()
     context_bindings = {}
     for entry in models:
-        if not isinstance(entry, dict) or set(entry) not in (_ENTRY_FIELDS, _ENTRY_FIELDS | {"work_context"}):
+        if not isinstance(entry, dict):
+            raise ThreadProtocolError("opened model is invalid")
+        entry_keys = set(entry)
+        if not (_ENTRY_FIELDS <= entry_keys <= (_ENTRY_FIELDS | {"work_context", "source_case"})):
             raise ThreadProtocolError("opened model is invalid")
         try:
             validate_model_id(entry["model_id"])
@@ -92,6 +169,8 @@ def validate_workspace(value: Any) -> dict[str, Any]:
             if context.id in context_bindings and context_bindings[context.id] != identity:
                 raise ThreadProtocolError("model work context identity is reused")
             context_bindings[context.id] = identity
+        if entry.get("source_case") is not None:
+            entry["source_case"] = validate_source_case(entry["source_case"])
     if (models and value['current_entry_id'] not in identifiers
             or not models and value['current_entry_id'] is not None):
         raise ThreadProtocolError("current model is not open")
