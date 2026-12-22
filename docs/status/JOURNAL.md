@@ -2995,3 +2995,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 12:17 [c030e7b71] Recorded output authorization, first two complete WAMS observation sets and the remaining semantic limits.
 - 2026-12-22 12:25 [0d4adf4ea] Bound stopped-turn notices to unused choices or verified results. Logged recovery cannot grant another read.
 - 2026-12-22 12:36 [73745b83e] Use the same scope verdict on answers and navigation. Distinguish recorded tool failures from successful calls.
+- 2026-12-22 12:46 [c504c7860] Recorded stopped-turn behavior, final local build, two original WAMS requests and unlinked judgments for follow-up.
+- 2026-12-22 12:58 [bebf2c82f] Check explicit question links and preserve every unresolved item across delivery, checkpoints and independent replay.

@@ -2941,7 +2941,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 | docs/attachment-replay-1221 | 已关闭 | #809 合入 e52d0a9c3，原附件复跑和独立复算。 | 保留未通过项。 | shared-agent |
 | fix/dky3-inline-bold-1221 | 三区修复 | `8553dee82` 修复结构化答复加粗。 | 保留本地 Vite 检出，随结构化视图回流。 | shared-agent |
 | docs/inline-bold-1221 | 已关闭 | #810 合入 30072656c。 | 三区指向 8553dee82。 | shared-agent |
-| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | 73745b83e 本地重建，原题与原文追问 107、8 秒，核对观察值和公开答复。原题四个问题未与判断关联，仍受限。此前两组九轮均通过预列目标。拒绝后重启可续算。 下一步约束首轮条件，核对判断与问题及证据间的关联。 未部署。 | shared-agent |
+| research/reasoning-execution-1221 | 本地研发，目标 dev | [指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)、[会话级架构](../superpowers/specs/2026-12-21-harness-session-architecture.md)及[本地验证](../reviews/2026-12-22-harness-verification.md)。 | 本地 bebf2c82f 按问题核对交付与恢复。统一验证通过，24 份历史重放通过，新镜像读回六份原记录。原题计算已核对，开放解读仍受限。 下一步核查首轮无效条件和判断依据，保持不充分的判断为受限。 未部署。 | shared-agent |
 | fix/dky3-autonomous-work-1220 | 部署检查 | 内网配置与防回归检查 `43950ba27`。 | 已通过 #802 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-executor-generation-1220 | 部署检查 | 启动顺序与运行开关检查 `f167ee636`。 | 已通过 #803 合入 dev 并关闭。 | shared-agent |
 | fix/dky3-release-gate-1220 | 部署检查 | 统一发布入口 `0ae3dc20c`。三端只读检查与开发版真实任务通过。 | 已通过 #804 合入并关闭。下一次获准部署验证真实切换与回退。 | shared-agent |
