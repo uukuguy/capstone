@@ -20,7 +20,6 @@ import {NetworkView} from './NetworkView'
 import {parseNetworkView} from './networkValidation'
 import {goalCommand,goalControlFromInput,goalObjectiveFromInput} from './goalMode'
 import ProductReferenceChips from './ProductReferenceChips'
-import ManagedResourcesPanel from './ManagedResourcesPanel'
 import {instructionProductScopesFromEvents,type InstructionProductScope} from './instructionProducts'
 import {isWorkspaceActive} from './workspaceName'
 import { applicationCapacity,rethrowDebugCapacity } from './applicationCapacity'
@@ -73,10 +72,11 @@ import ThreadMaterialUpload from './ThreadMaterialUpload'
 import type {StoredResource} from './resourceUploads'
 import ThreadSettingsMenu from './ThreadSettingsMenu'
 import {useSessionViewState,useSessionViewRef} from './workspaceSessionCache'
-import ThreadModelDirectory from './ThreadModelDirectory'
+import ThreadModelDirectory, { modelUnavailableCopy } from './ThreadModelDirectory'
 import ThreadModelPane from './ThreadModelPane'
 import type { GridCaseExecutionResult } from './GridCaseWorkspace'
-import type {ModelWorkspace} from './threadModelWorkspace'
+import { parseModelControl, type ModelWorkspace } from './threadModelWorkspace'
+import { resolveThreadModelReference } from './threadCatalog'
 import {buildModelWorkspaceCommand} from './threadWorkProtocol'
 import GridSourceWorkspace from './GridSourceWorkspace'
 import ElectricalModelWorkspace from './ElectricalModelWorkspace'
@@ -736,8 +736,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       throw cause
     } finally { writing.current = false; if (mounted.current) setBusy(false) }
   }
-  async function changeModel(kind:'open_model'|'activate_model'|'close_model',payload:Record<string,string>) {
-    if(!snapshot||!modelWorkspace)throw new Error('请先同步模型目录。')
+  async function changeModel(kind:'open_model'|'activate_model'|'close_model',payload:Record<string,string>): Promise<boolean> {
+    if(!snapshot||!modelWorkspace)throw new Error('请先同步算例目录。')
     try{
       await dispatch(buildModelWorkspaceCommand(currentId,snapshot.runId,`cmd_${commandKey()}`,`idem_${commandKey()}`,modelWorkspace.eventSeq,kind,payload))
       markManualView()
@@ -745,8 +745,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         artifactOpened.current=true;setResourceView('model');setProductsOpen(true)
         if(store.state.snapshot)store.viewGridPage(store.state.snapshot.activeGridPageId)
       }
+      return true
     }
-    catch{/* dispatch retains the error and exact request for recovery. */}
+    catch{/* dispatch retains the error and exact request for recovery. */ return false}
   }
   async function submitMission(text:string,submission?:InputSubmission){
     if(!liveConversation||((active||currentAttempt)&&!missionPending?.command)||recovery)throw new MessageNotSentError('请在当前执行结束后，使用 /mission 创建 Mission。草稿保留。')
@@ -930,15 +931,57 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       return
     }
     const sendInstruction=nativeChat||!!selectedWork?.goalMode||!!handoff
+    if(!pendingMessage&&!concurrentSend&&!handoff&&!submission?.resource_profile&&!submission?.alignment_response&&modelWorkspace&&projection.catalog){
+      const parsedControl=parseModelControl(text)
+      const control=parsedControl&&(
+        parsedControl.openedOnly||parsedControl.kind==='close_model'||
+        resolveThreadModelReference(projection.catalog,parsedControl.reference).kind!=='unknown'
+      )?parsedControl:null
+      if(control){
+        const openedCatalog={...projection.catalog,models:modelWorkspace.models.map(model=>({...model,
+          authorityModelRef:model.authorityModelRef||model.modelId,diagramProviderId:model.diagramProviderId||model.implementationFamily}))}
+        const openedResolution=resolveThreadModelReference(openedCatalog,control.reference)
+        const opened=openedResolution.kind==='resolved'?modelWorkspace.models.filter(entry=>entry.modelId===openedResolution.model.modelId):[]
+        let kind:'open_model'|'activate_model'|'close_model'=control.kind
+        let payload:Record<string,string>
+        if(openedResolution.kind==='ambiguous'||opened.length>1){
+          throw new MessageNotSentError('已打开算例名称不唯一，请从电网算例目录选择。')
+        }
+        if(control.openedOnly||kind==='close_model'||opened.length){
+          if(!opened.length){
+            throw new MessageNotSentError('这个算例尚未在当前会话中打开，请从电网算例目录选择或先打开它。')
+          }
+          kind=kind==='close_model'?kind:'activate_model'
+          payload={entry_id:opened[0].entryId}
+        }else{
+          const resolution=resolveThreadModelReference(projection.catalog,control.reference)
+          if(resolution.kind!=='resolved'){
+            throw new MessageNotSentError(resolution.kind==='ambiguous'?'算例名称不唯一，请从电网算例目录选择。':'未找到这个注册算例，请从电网算例目录选择。')
+          }
+          if(resolution.model.available===false){
+            throw new MessageNotSentError(`${resolution.model.displayName}：${modelUnavailableCopy(resolution.model.unavailableReason)}。`)
+          }
+          kind='open_model'
+          payload={model_id:resolution.model.modelId}
+        }
+        const changed=await changeModel(kind,payload)
+        if(!changed)throw new MessageNotSentError('算例操作未完成，请重试。')
+        if(!control.task)return
+        text=control.task
+        if(submission)submission={...submission,input:{...submission.input,text}}
+      }
+    }
     if(sendInstruction&&!pendingMessage){
       if(attachmentsLoading)throw new MessageNotSentError('正在确认待发送附件，请稍后发送。')
       submission={...(submission||{input:{kind:'text',text},context_selection:{include_refs:[],exclude_refs:[]}}),attachment_refs:attachments.map(file=>file.resource_id)}
     }
-    const runId = snapshot?.runId ?? professional?.run.runId
+    const freshSnapshot=store.state.workSnapshot??snapshot
+    const freshWork=freshSnapshot?.works.find(work=>work.workId===selected)??selectedWork
+    const runId = freshSnapshot?.runId ?? professional?.run.runId
     if (!runId) throw new MessageNotSentError('请先连接会话。')
     const resolvedSourceAttemptId=sourceAttemptIdOverride??(submission?.alignment_response&&activeAlignmentCheckpoint?.checkpoint_id===submission.alignment_response.checkpoint_id?activeAlignmentCheckpoint.source_attempt_id:processReference?.threadId===currentId?processReference.attemptId:undefined)
     try {
-      await dispatch(pendingMessage || (sendInstruction?buildSendMessageCommand(currentId,runId,`cmd_${commandKey()}`,`idem_${commandKey()}`,selected,selectedWork?.revision||0,text,submission,resolvedSourceAttemptId,handoff?.source):buildWorkCommand(currentId, runId, `cmd_${commandKey()}`, `idem_${commandKey()}`, selected, selectedWork?.revision || 0, text,'work_message',submission?.context_product_refs)))
+      await dispatch(pendingMessage || (sendInstruction?buildSendMessageCommand(currentId,runId,`cmd_${commandKey()}`,`idem_${commandKey()}`,selected,freshWork?.revision||0,text,submission,resolvedSourceAttemptId,handoff?.source):buildWorkCommand(currentId, runId, `cmd_${commandKey()}`, `idem_${commandKey()}`, selected, freshWork?.revision || 0, text,'work_message',submission?.context_product_refs)))
     } catch (cause) { throw new MessageNotSentError(cause instanceof Error ? cause.message : '保存结果待确认。') }
   }
   const handoffAvailable = selectedWork?.taskStateRevision && !['queued','running'].includes(selectedWork.status)
@@ -1450,7 +1493,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       modelBusy={busy||active||!!currentAttempt||projection.connection!=='live'}
       onOpenHistoricalModel={(modelId,revision)=>void changeModel('open_model',{model_id:modelId,model_revision:revision})}/>
   </>:null
-  const hasGatewayTopology = resourceView==='source-topology' || (Boolean(selectedGateway?.available) && currentId!=='new')
+  const hasGatewayTopology = Boolean(requestedSourceView) || resourceView==='source-topology'
   const taskDiagramViews=resourceView!=='source-topology'&&(shownDiagram||taskDiagramLoad||resourceView==='task-diagram')?[{id:'task-diagram',label:hasGatewayTopology?'指令电网图':'电网图',content:shownDiagram?<NetworkView compact
     view={shownDiagram} modelName={(shownDiagram.schema==='capstone-network-view/2.0'?shownDiagram.diagram:shownDiagram).model.id} focusKey={shownTaskDiagram!} returnTaskRequest={taskViewRequest}
     instructionLabel={shownDiagram.schema==='capstone-network-view/2.0'
@@ -1721,7 +1764,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       composerControls={(historyActions)=><><ThreadModelDirectory models={projection.catalog?.models||[]} currentModelId={snapshot?.modelContext?.modelId||''} target={modelTarget} onTargetChange={setModelTarget} disabled={!modelWorkspace||viewingLegacy||busy||active||!!currentAttempt||!!missionPending||projection.connection!=='live'} pending={!!pending} workspace={modelWorkspace} allowEmpty={snapshot?.sessionType==='enterprise-research'||snapshot?.sessionType==='general-chat'} onSwitch={modelId=>void changeModel('open_model',{model_id:modelId})} onActivate={entryId=>void changeModel('activate_model',{entry_id:entryId})} onClose={entryId=>void changeModel('close_model',{entry_id:entryId})}/>{processReference&&<span className="process-reference" title={processReference.instruction}>引用：{processReference.instruction.slice(0,36)}<button type="button" aria-label="移除指令引用" onClick={()=>setProcessReference(undefined)}>×</button></span>}<ThreadSettingsMenu>{historyActions}
           {activeTakeoverSource&&<button type="button" className="thread-settings-item" onClick={()=>void copyTakeover()}>复制接管引用</button>}
           {handoffAvailable&&<button type="button" className="thread-settings-item" onClick={()=>void copyHandoff()}>复制续作引用</button>}
-          <ManagedResourcesPanel transport={transport} enabled={nativeChat&&!viewingLegacy&&Boolean(inputCatalog)&&inputCatalog?.resource_management?.enabled!==false}/></ThreadSettingsMenu></>}
+          </ThreadSettingsMenu></>}
       onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined}
       inputCatalog={inputCatalog} inputCatalogLoading={catalogLoading} onRefreshInputCatalog={()=>setCatalogReload(value=>value+1)} inputControlsDisabled={readOnlyViewer||viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} onInputDraftObserved={setObservedInputDraft} externalDraftPatch={externalDraftPatch} onManageContext={()=>selectResourceView('instruction-context')}
       welcomeGateway={sharedNavigation?sharedNavigation.gateway:welcomeGateway}

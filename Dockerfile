@@ -62,7 +62,9 @@ COPY packages/pypsa-model-authority/src/pypsa_model_authority/__init__.py packag
 COPY packages/pypsa-model-authority/src/pypsa_model_authority/model_library.py packages/pypsa-model-authority/src/pypsa_model_authority/model_library.py
 COPY packages/pypsa-model-authority/src/pypsa_model_authority/resources/model-library.json packages/pypsa-model-authority/src/pypsa_model_authority/resources/model-library.json
 COPY deploy/local-model-assets/ /opt/capstone-models/
-ENV CAPSTONE_PYPSA_MODEL_LIBRARY_DIR=/opt/capstone-models
+COPY deploy/local-sgai-models/ /opt/capstone-sgai-models/
+ENV CAPSTONE_PYPSA_MODEL_LIBRARY_DIR=/opt/capstone-models \
+    CAPSTONE_GRID_MODEL_LIBRARY_DIR=/opt/capstone-sgai-models
 RUN export PYTHONPATH=/app/packages/pypsa-model-authority/src \
     && python -m pypsa_model_authority.model_library install --all \
     && python -c 'from pypsa_model_authority.model_library import list_official_examples, verified_asset_path; [verified_asset_path(item.catalog_id) for item in list_official_examples()]'
@@ -99,7 +101,7 @@ RUN --mount=type=cache,id=capstone-python-downloads,target=/root/.cache/uv \
     && useradd --system --gid capstone --home-dir /app --no-create-home capstone \
     && mkdir -p /app/runs /app/.capstone-agent /app/.grid-agent /tmp/uv-cache \
     && rm -rf /root/.npm /root/.cache/pip \
-    && chown -R capstone:capstone /app /opt/capstone-models /tmp/uv-cache \
+    && chown -R capstone:capstone /app /opt/capstone-models /opt/capstone-sgai-models /tmp/uv-cache \
     && python -c 'import hashlib; from pathlib import Path; skip={"node_modules","__pycache__",".venv"}; root=Path("packages"); digest=hashlib.sha256();\
 [digest.update(path.relative_to(root).as_posix().encode()+b"\0"+path.read_bytes()) for path in sorted(p for p in root.rglob("*") if p.is_file() and skip.isdisjoint(p.parts))]; Path("deploy/source-identity.txt").write_text(digest.hexdigest()+"\n")'
 

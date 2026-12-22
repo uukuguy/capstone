@@ -76,4 +76,25 @@ describe('thread catalog protocol', () => {
     const other = { ...catalog.models[0], modelId: 'ieee39', displayName: 'IEEE-39' }
     expect(resolveThreadModelCommandReference({ ...catalog, models: [...catalog.models, other] }, 'case24_ieee_rts 电网模型并打开 IEEE-39')).toMatchObject({ kind: 'ambiguous' })
   })
+
+  it('parses optional catalog_group and resolves SGAI case suffixes', () => {
+    const parsed = parseThreadCatalog({
+      schema: 'capstone-thread-catalog/1',
+      models: [
+        {
+          model_id: 'SGAI-AH4',
+          authority_model_ref: 'gridctl:SGAI-AH4',
+          display_name: 'SGAI-AH4 · 安徽四站 500 kV',
+          diagram_provider_id: 'gridctl',
+          implementation_family: 'pandapower',
+          catalog_group: 'SGAI',
+        },
+      ],
+      profiles: [],
+    })
+    expect(parsed.models[0].catalogGroup).toBe('SGAI')
+    for (const ref of ['SGAI-AH4', 'sgai-ah4', 'SGAI-AH4 算例', 'SGAI-AH4 电网算例', 'SGAI-AH4 电网模型']) {
+      expect(resolveThreadModelReference(parsed, ref)).toMatchObject({ kind: 'resolved', model: { modelId: 'SGAI-AH4' } })
+    }
+  })
 })

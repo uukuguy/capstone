@@ -133,10 +133,13 @@ def build_registered_pypsa_thread_application() -> ThreadApplicationAssembly:
         ),
     )
     from .thread_model_diagram import model_diagram
+    from .domain_tools import PypsaDomainToolService
     set_diagram_provider = getattr(assembly.catalog, "set_diagram_provider", None)
     if not callable(set_diagram_provider):
         raise TypeError("Thread catalog has no diagram provider registration")
     set_diagram_provider(model_diagram)
+    tool_workspace = Path(os.environ.get("CAPSTONE_DOMAIN_TOOL_WORKSPACE") or workspace_root.parent / "domain-tools-pypsa")
+    assembly = replace(assembly, domain_tool_service=PypsaDomainToolService(workspace_root=tool_workspace))
     if validation_builder is not None:
         return replace(assembly, ordinary_conversation_enabled=False, turn_router=None)
     if os.environ.get("CAPSTONE_AUTONOMOUS_RESEARCH") == "1":

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from grid_simulator.evidence import canonical_json, fingerprint, write_json, write_network
-from grid_simulator.model_catalog import load_model_catalog
+from grid_simulator.model_catalog import load_external_model_catalog, load_model_catalog
 from grid_simulator.operator_diagram import OperatorDiagramError, operator_geometry
 from grid_simulator.workspace import SimulatorWorkspace
 
@@ -42,7 +44,12 @@ class RegisteredModel(BaseModel):
     title: str
     aliases: tuple[str, ...]
     source: str
-    factory: str
+    factory: str | None = None
+    catalog_group: str | None = None
+    asset_path: str | None = None
+    asset_sha256: str | None = None
+    scope_note: str | None = None
+    observation_time: str | None = None
     engine: Literal["pandapower"] = "pandapower"
     engine_version: Literal["3.4.0"] = "3.4.0"
 
@@ -61,7 +68,7 @@ class OpenedContext(BaseModel):
 
 
 def _registered_models() -> tuple[RegisteredModel, ...]:
-    return tuple(
+    builtin = [
         RegisteredModel(
             model_id=str(row["model_id"]),
             title=str(row["title"]),
@@ -70,7 +77,23 @@ def _registered_models() -> tuple[RegisteredModel, ...]:
             factory=str(row["factory"]),
         )
         for row in load_model_catalog()
-    )
+    ]
+    external = [
+        RegisteredModel(
+            model_id=str(row["model_id"]),
+            title=str(row["title"]),
+            aliases=tuple(str(alias) for alias in row["aliases"]),
+            source=str(row["source"]),
+            factory=None,
+            catalog_group=row.get("catalog_group"),
+            asset_path=row.get("asset_path"),
+            asset_sha256=row.get("asset_sha256"),
+            scope_note=row.get("scope_note"),
+            observation_time=row.get("observation_time"),
+        )
+        for row in load_external_model_catalog()
+    ]
+    return tuple([*builtin, *external])
 
 
 class ModelRegistry:
@@ -84,9 +107,22 @@ class ModelRegistry:
     def list(self) -> tuple[RegisteredModel, ...]:
         return self._models
 
+    def _load_registered_network(self, model: RegisteredModel) -> Any:
+        if model.factory is not None:
+            return self._engine.open_registered(model.factory)
+        if not model.asset_path or not model.asset_sha256:
+            raise ModelNotFoundError(model.model_id)
+        asset = Path(model.asset_path)
+        if not asset.is_file() or asset.is_symlink():
+            raise ContextIntegrityError("external registered model asset is unavailable")
+        raw = asset.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != model.asset_sha256:
+            raise ContextIntegrityError("external registered model asset digest mismatch")
+        return self._engine.deserialize(raw.decode("utf-8"))
+
     def open(self, model_id: str) -> tuple[RegisteredModel, Any]:
         model = self.get(model_id)
-        return model, self._engine.open_registered(model.factory)
+        return model, self._load_registered_network(model)
 
     def get(self, model_id: str) -> RegisteredModel:
         model = self._by_id.get(model_id)
@@ -100,7 +136,7 @@ class ModelRegistry:
             raise ModelNotFoundError(model_id)
         revision_ref = self._trusted_revisions.get(model.model_id)
         if revision_ref is None:
-            net = self._engine.open_registered(model.factory)
+            net = self._load_registered_network(model)
             revision_ref = f"revision:sha256:{fingerprint(self._engine.serialize(net))}"
             try:
                 operator_geometry(net)

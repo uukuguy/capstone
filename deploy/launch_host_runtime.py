@@ -150,7 +150,7 @@ def wait_for_workers(contract, environment, *, probe=None, clock=time.monotonic,
             sleep(settings["retry_seconds"])
 
 
-def artifact_identity(root: Path, model_dir: Path, *, include_catalog: bool = True):
+def artifact_identity(root: Path, model_dir: Path, *, include_catalog: bool = True, grid_model_dir: Path | None = None):
     """Hash installed logical sources, locks, package versions and model assets."""
     entries = {}
 
@@ -188,6 +188,15 @@ def artifact_identity(root: Path, model_dir: Path, *, include_catalog: bool = Tr
         raise RuntimeContractError("pinned PyPSA model assets")
     for path in assets:
         entries["model-assets/" + path.name] = digest(path)
+    resolved_grid_dir = grid_model_dir
+    if resolved_grid_dir is None:
+        configured_grid = os.environ.get("CAPSTONE_GRID_MODEL_LIBRARY_DIR")
+        if configured_grid:
+            resolved_grid_dir = Path(configured_grid)
+    if resolved_grid_dir is not None and resolved_grid_dir.is_dir():
+        for path in sorted(resolved_grid_dir.glob("*.json")):
+            if path.is_file() and not path.is_symlink():
+                entries["sgai-model-assets/" + path.name] = digest(path)
     snapshot_path = root / '.capstone-agent/federated-catalog.json'
     if include_catalog and snapshot_path.exists():
         snapshot = json.loads(snapshot_path.read_bytes())
@@ -208,11 +217,12 @@ def main() -> int:
         contract, role, spec, environment = select_runtime(root, dict(os.environ), sys.argv[1])
         if role == "api":
             wait_for_workers(contract, environment)
+        grid_model_dir = Path(environment["CAPSTONE_GRID_MODEL_LIBRARY_DIR"]) if environment.get("CAPSTONE_GRID_MODEL_LIBRARY_DIR") else None
         receipt = {
             "schema": "capstone-host-runtime-receipt/1", "profile": contract["profile"],
             "contract_sha256": hashlib.sha256(runtime_contract_path(root, contract["profile"]).read_bytes()).hexdigest(),
-            "artifact_sha256": artifact_identity(root, Path(environment["CAPSTONE_PYPSA_MODEL_LIBRARY_DIR"])),
-            "source_artifact_sha256": artifact_identity(root, Path(environment["CAPSTONE_PYPSA_MODEL_LIBRARY_DIR"]), include_catalog=False),
+            "artifact_sha256": artifact_identity(root, Path(environment["CAPSTONE_PYPSA_MODEL_LIBRARY_DIR"]), grid_model_dir=grid_model_dir),
+            "source_artifact_sha256": artifact_identity(root, Path(environment["CAPSTONE_PYPSA_MODEL_LIBRARY_DIR"]), include_catalog=False, grid_model_dir=grid_model_dir),
             "architecture": platform.machine(),
             "role": role, "application": spec["application"],
             "stage": environment["CAPSTONE_DEPLOYMENT_STAGE"], "dependencies_ready": True,

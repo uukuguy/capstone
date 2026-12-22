@@ -36,8 +36,15 @@ def checked_domain_tool_grant(value):
     return {'schema': 'capstone-domain-tool-grant/1', 'profiles': checked}
 
 
-def domain_tool_grant(catalog, model_context=None) -> dict | None:
-    """Return the packs the current configuration makes available, or None."""
+def domain_tool_grant(catalog, model_context=None, *, require_open_model_for_model_packs: bool = False) -> dict | None:
+    """Return the packs the current configuration makes available, or None.
+
+    When ``require_open_model_for_model_packs`` is True and no grid case is open
+    (``model_context is None``), model-backed packs (``requires_model=True``)
+    are omitted so their tool schemas and descriptions do not enter LLM context.
+    Once a grid case is open, default core packs (``default=True``) remain
+    globally granted alongside the opened case's enabled profiles.
+    """
 
     if not isinstance(catalog, Mapping):
         return None
@@ -74,10 +81,13 @@ def domain_tool_grant(catalog, model_context=None) -> dict | None:
         profile_id, version = profile.get('profile_id'), profile.get('profile_version')
         published = profile.get('implementation_families')
         requires_model = profile.get('requires_model', True)
+        is_global_default = profile.get('default') is True and requires_model is True
         if (not isinstance(profile_id, str) or not isinstance(version, str)
                 or not isinstance(published, list) or not isinstance(requires_model, bool)):
             continue
-        if enabled is not None and (profile_id, version) not in enabled:
+        if require_open_model_for_model_packs and model_context is None and requires_model:
+            continue
+        if enabled is not None and not is_global_default and (profile_id, version) not in enabled:
             continue
         for family in published:
             if not isinstance(family, str) or not family.strip():

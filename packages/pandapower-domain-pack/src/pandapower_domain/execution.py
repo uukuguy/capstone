@@ -54,6 +54,7 @@ _RUNTIME_ENVIRONMENT_NAMES = frozenset(
         "COMSPEC",
         # Trusted operator installation identity. These exact names cannot be
         # supplied by semantic tool input. No prefix family is admitted.
+        "CAPSTONE_GRID_MODEL_LIBRARY_DIR",
         "CAPSTONE_POWERMCP_MANAGED_ROOT",
         "CAPSTONE_POWERMCP_INSTALL_ID",
         "CAPSTONE_POWERMCP_DESCRIPTOR_SHA256",

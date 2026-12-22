@@ -79,3 +79,48 @@ def test_model_free_profile_grants_without_models_and_honors_available_families(
             'implementation_families': ['external_pack'],
         }],
     }) is None
+
+
+def test_two_state_grant_omits_model_packs_when_closed_and_grants_both_default_core_packs_when_open():
+    federated = {
+        'models': [
+            {'model_id': 'SGAI-AH4', 'implementation_family': 'pandapower', 'available': True},
+            {'model_id': 'regional-six-bus', 'implementation_family': 'pypsa', 'available': True},
+        ],
+        'profiles': [
+            {
+                'profile_id': 'pandapower-static-analysis',
+                'profile_version': '1.0.1',
+                'implementation_families': ['pandapower'],
+                'default': True,
+            },
+            {
+                'profile_id': 'pypsa-business-cases',
+                'profile_version': '1.0.0',
+                'implementation_families': ['pypsa'],
+                'default': True,
+            },
+            {
+                'profile_id': 'optional-pack',
+                'profile_version': '1.0.0',
+                'implementation_families': ['pandapower'],
+                'default': False,
+            },
+        ],
+    }
+    # No grid case open -> model-backed packs must NOT enter LLM context.
+    assert domain_tool_grant(federated, None, require_open_model_for_model_packs=True) is None
+
+    # Once a pandapower case is opened -> BOTH default core engines (pandapower & pypsa) are globally granted,
+    # while non-default optional packs still respect enabled_profiles.
+    class OpenedPandapowerContext:
+        enabled_profiles = (('pandapower-static-analysis', '1.0.1'),)
+
+    grant = domain_tool_grant(
+        federated, OpenedPandapowerContext(), require_open_model_for_model_packs=True
+    )
+    assert grant is not None
+    assert [item['profile_id'] for item in grant['profiles']] == [
+        'pandapower-static-analysis',
+        'pypsa-business-cases',
+    ]

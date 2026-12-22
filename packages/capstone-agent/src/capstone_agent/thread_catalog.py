@@ -20,6 +20,7 @@ from .thread_service import ThreadModelDescriptor
 
 _FAMILY_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_CATALOG_GROUP = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _REVISION = re.compile(r"^revision:[a-z0-9_-]+:[a-f0-9]{64}$")
 _VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][a-z0-9.-]+)?$")
 
@@ -41,6 +42,7 @@ class ThreadModelCatalogEntry:
     implementation_family: str
     available: bool = True
     unavailable_reason: str | None = None
+    catalog_group: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,8 +82,8 @@ class ThreadCatalogProjection:
 
 def _catalog_model_from_document(value: Any, *, index: int) -> ThreadModelCatalogEntry:
     document = _document(value, name=f"catalog.models[{index}]")
-    fields = frozenset({"model_id", "authority_model_ref", "display_name", "diagram_provider_id", "implementation_family", "available", "unavailable_reason"})
-    required_fields = fields - {"available", "unavailable_reason"}
+    fields = frozenset({"model_id", "authority_model_ref", "display_name", "diagram_provider_id", "implementation_family", "available", "unavailable_reason", "catalog_group"})
+    required_fields = fields - {"available", "unavailable_reason", "catalog_group"}
     _fields(document, fields, name=f"catalog.models[{index}]")
     _required(document, required_fields, name=f"catalog.models[{index}]")
     try:
@@ -94,6 +96,9 @@ def _catalog_model_from_document(value: Any, *, index: int) -> ThreadModelCatalo
     unavailable_reason = document.get("unavailable_reason")
     if unavailable_reason is not None:
         unavailable_reason = _identifier(unavailable_reason, name=f"catalog.models[{index}].unavailable_reason")
+    catalog_group = document.get("catalog_group")
+    if catalog_group is not None and (not isinstance(catalog_group, str) or not _CATALOG_GROUP.fullmatch(catalog_group)):
+        raise ThreadProtocolError(f"catalog.models[{index}].catalog_group is invalid")
     return ThreadModelCatalogEntry(
         model_id=model_id,
         authority_model_ref=_text(document["authority_model_ref"], name=f"catalog.models[{index}].authority_model_ref"),
@@ -102,6 +107,7 @@ def _catalog_model_from_document(value: Any, *, index: int) -> ThreadModelCatalo
         implementation_family=_identifier(document["implementation_family"], name=f"catalog.models[{index}].implementation_family"),
         available=available,
         unavailable_reason=unavailable_reason,
+        catalog_group=catalog_group,
     )
 
 
@@ -238,6 +244,7 @@ class AuthorityThreadModelCatalog:
             diagram_provider_id=metadata["diagram_provider_id"],
             available=record.get("available", True),
             unavailable_reason=record.get("unavailable_reason"),
+            catalog_group=record.get("catalog_group"),
         )
 
 
@@ -250,6 +257,7 @@ def _catalog_entry(model: ThreadModelDescriptor) -> ThreadModelCatalogEntry:
         implementation_family=model.implementation_family,
         available=model.available,
         unavailable_reason=model.unavailable_reason,
+        catalog_group=model.catalog_group,
     )
 
 

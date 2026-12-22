@@ -22,7 +22,8 @@ def main() -> None:
     directory.mkdir(exist_ok=True)
     path = directory / 'federated-catalog.json'
     path.write_bytes(raw)
-    snapshot['artifact_sha256'] = artifact_identity(root, Path(os.environ['CAPSTONE_PYPSA_MODEL_LIBRARY_DIR']))
+    grid_dir = Path(os.environ['CAPSTONE_GRID_MODEL_LIBRARY_DIR']) if os.environ.get('CAPSTONE_GRID_MODEL_LIBRARY_DIR') else None
+    snapshot['artifact_sha256'] = artifact_identity(root, Path(os.environ['CAPSTONE_PYPSA_MODEL_LIBRARY_DIR']), grid_model_dir=grid_dir)
     path.write_bytes(json.dumps(snapshot, sort_keys=True).encode())
     path.chmod(0o444)
     print('Installed Authority catalog snapshot verified')

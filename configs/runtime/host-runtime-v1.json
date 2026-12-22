@@ -11,7 +11,8 @@
     "CAPSTONE_THREAD_CONTEXT_LIMIT": "1024",
     "CAPSTONE_THREAD_CONTEXT_IDLE_SECONDS": "0",
     "CAPSTONE_THREAD_ATTEMPT_TIMEOUT_SECONDS": "1800",
-    "CAPSTONE_PYPSA_MODEL_LIBRARY_DIR": "/opt/capstone-models"
+    "CAPSTONE_PYPSA_MODEL_LIBRARY_DIR": "/opt/capstone-models",
+    "CAPSTONE_GRID_MODEL_LIBRARY_DIR": "/opt/capstone-sgai-models"
   },
   "roles": {
     "api": {
@@ -42,8 +43,8 @@
     }
   },
   "startup": {
-    "required_families": ["native"],
-    "optional_families": ["pandapower", "pypsa"],
+    "required_families": ["native", "pandapower", "pypsa"],
+    "optional_families": [],
     "timeout_seconds": 180,
     "probe_timeout_seconds": 2,
     "retry_seconds": 1
