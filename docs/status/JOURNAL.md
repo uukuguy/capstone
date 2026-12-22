@@ -3067,3 +3067,5 @@ check passed. No CI, integration or remote deployment performed.
 - 20:03 完成 P0 分步实施计划（8 个独立可验任务，含 Lean 4 / TLA+ 门禁与双引擎闭环）
 - 22:42 feat/national-grid-cases-p0-1222 完成 P0 与 r39 station_equivalent 全部 9 项任务及终审通过（Lean 9 定理/2560 判定、GridCase.tla GC1–GC6 6/6、pytest 299+34+27、Vitest 115、Kernel 零改动），待 PR 与本机 r39 实测 [2d0c38bed]
 - 23:21 PR #819 合入 dev（18d074f45），local-dev 规范重建并核验浏览器/API/执行器同版 local-dev · 18d074f45，内网未变更 [18d074f45]
+- 23:45 PR #821 合入 dev（cd90d972c），rebuild_local.sh 为干净 local-dev 启用分离锁定工作树 .capstone-agent/local-dev-app 并自动替换旧 Vite 进程 [cd90d972c]
+- 23:54 PR #822 合入 dev（cab18ca81），GatewayConnectionRegistry 周期检查检测版本/契约漂移自动重载并通知前端；local-dev 重建通过（镜像 064156e4c845），Vite 运行于锁定工作树并核验 local-dev · cab18ca81 [cab18ca81]
