@@ -308,3 +308,14 @@ it('follows the confirmed gateway across history pages without moving the open t
   await screen.findByText('切换失败')
   expect(screen.getByRole('link',{name:'会话b'})).toBeTruthy()
 })
+
+it('keeps the newly created unbound current session visible under the active gateway filter',()=>{
+  const filter={id:'local-integration',label:'本机联调',url:'http://127.0.0.1:18001/mcp',status:'connected' as const,identity:{available:true,instance_id:'inst-1'}}
+  const bound={...items[0],gatewaySummary:{connectionId:'local-integration',instanceId:'inst-1',locked:true}}
+  const newlyCreated={...items[1],threadId:'thr_brand_new',sessionTitle:{text:'工作会话',source:'default' as const,revision:1,source_ref:null}}
+  const otherUnbound={...items[2]}
+  render(<SessionNavigation items={[newlyCreated,bound,otherUnbound]} currentId="thr_brand_new" gatewayFilter={filter} gatewayEntries={[filter]}/>)
+  expect(screen.getByRole('link',{name:'工作会话'})).toBeTruthy()
+  expect(screen.getByRole('link',{name:'会话a'})).toBeTruthy()
+  expect(screen.queryByRole('link',{name:'会话c'})).toBeNull()
+})

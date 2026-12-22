@@ -1206,7 +1206,7 @@ export class HttpThreadTransport implements ThreadTransport {
       { method: 'POST', signal, body: JSON.stringify(body) },
       4 * 1024 * 1024,
       'event_page_bytes',
-      false,
+      Boolean(this.gridThreadId),
     )
     return parseGridCasePage(raw)
   }
@@ -1228,13 +1228,13 @@ export class HttpThreadTransport implements ThreadTransport {
       { method: 'POST', signal, body: JSON.stringify(body) },
       4 * 1024 * 1024,
       'event_page_bytes',
-      false,
+      Boolean(this.gridThreadId),
     )
     return parseGridCaseExecutionResult(raw)
   }
 
   gridSourceScopes(signal?:AbortSignal) {
-    return this.request(this.gridSourcePath+'/data-gateway/scopes',{signal},4*1024*1024,'event_page_bytes',false)
+    return this.request(this.gridSourcePath+'/data-gateway/scopes',{signal},4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId))
       .then(parseGridSourceScopes).catch(cause=>{
         if(cause instanceof ThreadTransportError)throw new Error('电网范围目录暂时无法读取。')
         throw cause
@@ -1242,22 +1242,22 @@ export class HttpThreadTransport implements ThreadTransport {
   }
 
   electricalModels(signal?:AbortSignal):Promise<unknown> {
-    return this.request(this.gridSourcePath+'/data-gateway/electrical/models',{signal},4*1024*1024,'event_page_bytes',false)
+    return this.request(this.gridSourcePath+'/data-gateway/electrical/models',{signal},4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId))
   }
   electricalOpen(query:Record<string,unknown>,signal?:AbortSignal):Promise<unknown> {
-    return this.request(this.gridSourcePath+'/data-gateway/electrical/open',{method:'POST',signal,body:JSON.stringify(query)},4*1024*1024,'event_page_bytes',false)
+    return this.request(this.gridSourcePath+'/data-gateway/electrical/open',{method:'POST',signal,body:JSON.stringify(query)},4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId))
   }
   electricalRead(query:{view_ref:string;stream:string;cursor?:string;limit?:number},signal?:AbortSignal):Promise<unknown> {
-    return this.request(this.gridSourcePath+'/data-gateway/electrical/read',{method:'POST',signal,body:JSON.stringify(query)},4*1024*1024,'event_page_bytes',false)
+    return this.request(this.gridSourcePath+'/data-gateway/electrical/read',{method:'POST',signal,body:JSON.stringify(query)},4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId))
   }
   electricalJob(job_ref:string,signal?:AbortSignal):Promise<unknown> {
-    return this.request(this.gridSourcePath+'/data-gateway/electrical/job',{method:'POST',signal,body:JSON.stringify({job_ref})},4*1024*1024,'event_page_bytes',false)
+    return this.request(this.gridSourcePath+'/data-gateway/electrical/job',{method:'POST',signal,body:JSON.stringify({job_ref})},4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId))
   }
 
   gridSourceTopology(query: GridSourceQuery, signal?: AbortSignal) {
     return this.request(this.gridSourcePath+'/data-gateway/topology', {
       method:'POST', signal, body:JSON.stringify(query),
-    },4*1024*1024,'event_page_bytes',false).then(parseGridSourcePage).catch(cause=>{
+    },4*1024*1024,'event_page_bytes',Boolean(this.gridThreadId)).then(parseGridSourcePage).catch(cause=>{
       if(cause instanceof ThreadTransportError)throw new Error(cause.status===409
         ?'源拓扑版本已变化，请重新加载。':cause.status===400?'源拓扑读取范围无效，请重新选择对象。':'源拓扑暂时无法读取，请稍后重新加载。')
       throw cause

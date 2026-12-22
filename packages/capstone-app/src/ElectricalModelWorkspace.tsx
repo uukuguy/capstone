@@ -48,7 +48,13 @@ function models(value:unknown):Model[]{
 }
 function failure(cause:unknown):string {
   const body=record(cause)&&'body'in cause?cause.body:undefined
-  if(body){const f=parseElectricalViewFailure(body);if(f)return `电气视图暂不可用：${f.code}。${f.recovery_action||''}`}
+  if(body){
+    const f=parseElectricalViewFailure(body)
+    if(f){
+      if(f.code==='grid_electrical_unavailable')return '当前网关未发布电气视图目录，可点击上方「真实电网算例」浏览和运行历史算例。'
+      return `电气视图暂不可用：${f.code}。${f.recovery_action||''}`
+    }
+  }
   return cause instanceof Error?cause.message:'电气视图暂时无法读取。'
 }
 function requestTarget(request:ThreadElectricalViewRequest,name=request.target?'局部电气接线':request.name||'电网模型',mode?:Target['mode']):Target {

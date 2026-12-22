@@ -632,3 +632,15 @@ it('validates station_equivalent case pages, supported_case_kinds, identity refs
     bound.executeGridCase({ case_item: sePage.cases[0], action: 'run_ac_powerflow', engine: 'pandapower' }),
   ).rejects.toThrow('算例执行结果响应无效。')
 })
+
+it('sends Capstone-Thread-Version: 2 on v2 thread-scoped grid-source requests', async () => {
+  const page = { cases: [], more: false, server_filtered: true }
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () =>
+    Response.json(page, { headers: { 'Capstone-Thread-Version': '2' } }),
+  )
+  const v2 = new HttpThreadTransport('https://api.example', '', fetcher, '/api/v1/threads', '2').forThread('thr_v2')
+  await v2.electricalModels()
+  await v2.gridCasePage({ kind: 'station_equivalent', page: 1 })
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Capstone-Thread-Version')).toBe('2')
+  expect(new Headers(fetcher.mock.calls[1][1]?.headers).get('Capstone-Thread-Version')).toBe('2')
+})

@@ -339,12 +339,16 @@ it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspac
     preview:{stations:['站甲','站乙'],buses:4,lines:6,voltage_kv:500,boundaries:27,model_ref:'grid:sgai-ah4'},
   }
 
+  const v2Headers={headers:{'Capstone-Thread-Version':'2'}}
   const gwFetcher=vi.fn(async(url:RequestInfo|URL,init?:RequestInit)=>{
     const href=String(url)
+    if(href.includes('/grid-sources/data-gateway/')){
+      expect(new Headers(init?.headers).get('Capstone-Thread-Version')).toBe('2')
+    }
     if(href.includes('/grid-sources/data-gateway/electrical/models')){
       return Response.json({
         scopes:[activeGateway==='r39'?{model_ref:'grid:sgai-ah4',name:'SGAI-AH4'}:{model_ref:'grid:r38',name:'R38省网'}],
-      })
+      },v2Headers)
     }
     if(href.includes('/grid-sources/data-gateway/cases/execute')){
       const parsed=JSON.parse(String(init?.body||'{}')) as Record<string,unknown>
@@ -371,7 +375,7 @@ it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspac
         gap:null,
         next_offers:['inspect_results'],
         model_wakes:0,
-      })
+      },v2Headers)
     }
     if(href.includes('/grid-sources/data-gateway/cases')){
       const parsed=JSON.parse(String(init?.body||'{}')) as Record<string,unknown>
@@ -382,14 +386,14 @@ it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspac
           more:false,
           server_filtered:true,
           supported_case_kinds:['topology','branch','section','station_equivalent'],
-        })
+        },v2Headers)
       }
       return Response.json({
         cases:[branchRow],
         more:false,
         server_filtered:true,
         supported_case_kinds:['topology','branch','section'],
-      })
+      },v2Headers)
     }
     return new Response('{}',{status:404})
   })

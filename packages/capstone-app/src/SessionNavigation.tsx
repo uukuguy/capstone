@@ -12,9 +12,10 @@ import {currentWorkspaceName,isWorkspaceActive} from './workspaceName'
 import {rememberResolvedSessionHistory,useResolvedSessionHistory} from './sessionCatalog'
 export {navigateSession,sessionName,type SessionNavItem} from './sessionNavigationState'
 
-function matchesGateway(item:SessionNavItem,filter?:GatewayConnectionEntry){
+function matchesGateway(item:SessionNavItem,filter?:GatewayConnectionEntry,currentId?:string){
   if(!filter)return true
   const binding=item.gatewaySummary
+  if(!binding&&currentId&&item.threadId===currentId)return true
   if(binding?.connectionId)return binding.connectionId===filter.id
   return Boolean(binding?.instanceId&&binding.instanceId===filter.identity?.instance_id)
 }
@@ -89,7 +90,7 @@ function SessionNavigation({items,currentId,storageKey='workspace',actions,persi
       return `${sessionName(item)} ${item.threadId} ${item.modelId??''}`.toLowerCase().includes(normalizedQuery)
     })
     .filter(item=>{
-      if(!matchesGateway(item,gatewayFilter))return false
+      if(!matchesGateway(item,gatewayFilter,currentId))return false
       if(navFilter==='active')return Boolean(activeThreadIds?.has(item.threadId))
       return true
     })

@@ -5,7 +5,8 @@ import {HttpThreadTransport} from './threadHttpTransport'
 import {sessionManagement} from './sessionManagement'
 afterEach(()=>{localStorage.removeItem(LAST_WORKSPACE_KEY);window.history.replaceState({},'','/')})
 it('binds model display transport to a session without changing the parent transport',async()=>{
-  const fetcher=vi.fn<typeof fetch>().mockImplementation(async()=>Response.json({}))
+  const fetcher=vi.fn<typeof fetch>().mockImplementation(async(url)=>Response.json({},
+    String(url).startsWith('/api/v1/threads/')?{headers:{'Capstone-Thread-Version':'2'}}:undefined))
   const base=new HttpThreadTransport('','',fetcher,'/api/v1/threads','2','enterprise')
   await base.forThread('thr_a').electricalModels()
   await base.forThread('thr_b').electricalModels()
@@ -14,6 +15,9 @@ it('binds model display transport to a session without changing the parent trans
     '/api/v1/threads/thr_a/grid-sources/data-gateway/electrical/models',
     '/api/v1/threads/thr_b/grid-sources/data-gateway/electrical/models',
     '/api/v1/grid-sources/data-gateway/electrical/models'])
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Capstone-Thread-Version')).toBe('2')
+  expect(new Headers(fetcher.mock.calls[1][1]?.headers).get('Capstone-Thread-Version')).toBe('2')
+  expect(new Headers(fetcher.mock.calls[2][1]?.headers).get('Capstone-Thread-Version')).toBeNull()
 })
 it('resolves deterministic default or remembered workspace instead of random UUIDs',()=>{
   window.history.replaceState({},'','/')
