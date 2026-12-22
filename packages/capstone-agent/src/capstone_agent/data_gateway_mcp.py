@@ -953,7 +953,7 @@ class DataGatewayMcp:
                             cached_server = catalog.get('server_info') or {}
                             if ((live or {}).get('source_sha256') != cached_instance.get('source_sha256')
                                     or (live and live['instance_id'] != cached_instance.get('instance_id'))
-                                    or (live_server and live_server != cached_server)):
+                                    or (cached_server and live_server and live_server != cached_server)):
                                 return await self._prepare_connected(session)
                             if 'progressive' in catalog:
                                 declaration = self._progressive_declaration(session)

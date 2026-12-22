@@ -581,3 +581,81 @@ def test_health_refresh_auto_recovers_after_transient_contract_error(registry):
     while registry.snapshot()['checking'] and time.monotonic() < deadline:
         time.sleep(.01)
     assert registry.snapshot()['entries'][0]['contract']['available'] is True
+
+
+def test_progressive_gateway_without_catalog_server_info_reloads_only_on_real_drift(tmp_path):
+    from capstone_agent.gateway_connections import GatewayConnectionRegistry
+
+    state = {'pub_rev': 'pub-r38', 'source_sha256': 'a' * 64, 'revision': 'rev-r38'}
+    prepares = 0
+
+    class ProgressiveClient(Client):
+        def _instance(self):
+            return {
+                'schema_version': 1,
+                'instance_id': 'inst-progressive',
+                'instance_name': '本机联调',
+                'environment': {'id': 'local', 'label': '本机联调'},
+                'offline': False,
+                'data_source': {'label': '国调总线'},
+                'source_sha256': state['source_sha256'],
+            }
+
+        def _progressive_declaration(self, session):
+            return {'version': '1', 'publication_revision': state['pub_rev'], 'access_view_id': 'v1'}
+
+        async def prepare(self):
+            nonlocal prepares
+            prepares += 1
+            # Mirrors DataGatewayMcp._prepare_progressive, which omits server_info.
+            return {
+                'tools': {'data_gateway_list_national_grid_cases': {}},
+                'revision': state['revision'],
+                'instance': self._instance(),
+                'progressive': self._progressive_declaration(None),
+            }
+
+        @asynccontextmanager
+        async def connect(self):
+            yield InitializedGatewaySession(
+                object(),
+                server_info={'name': 'sgai-grid-data-gateway', 'version': '1.1.0'},
+                instance_identity=self._instance(),
+            )
+
+    reg = GatewayConnectionRegistry(tmp_path / 'private', POLICY, client_factory=ProgressiveClient)
+    try:
+        identifier = reg.add(entry('http://localhost:18001/mcp'))['entries'][0]['id']
+        reg.select(identifier)
+        before = prepares
+
+        # Unchanged progressive gateway: zero reloads, server_info preserved.
+        reg.refresh()
+        deadline = time.monotonic() + 2
+        while reg.snapshot()['checking'] and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert prepares == before
+        snap = reg.snapshot()
+        assert snap['entries'][0]['identity']['server_name'] == 'sgai-grid-data-gateway'
+        assert snap['entries'][0]['identity']['server_version'] == '1.1.0'
+
+        # Publication revision upgrades: reloads exactly once and keeps server_info.
+        state.update(pub_rev='pub-r39', source_sha256='b' * 64, revision='rev-r39')
+        reg.refresh()
+        deadline = time.monotonic() + 2
+        while reg.snapshot()['checking'] and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert prepares == before + 1
+        snap = reg.snapshot()
+        assert snap['entries'][0]['contract']['revision'] == 'rev-r39'
+        assert snap['entries'][0]['identity']['server_name'] == 'sgai-grid-data-gateway'
+        assert snap['entries'][0]['identity']['server_version'] == '1.1.0'
+
+        # Subsequent unchanged tick: zero reloads again.
+        reg.refresh()
+        deadline = time.monotonic() + 2
+        while reg.snapshot()['checking'] and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert prepares == before + 1
+    finally:
+        reg.close()
