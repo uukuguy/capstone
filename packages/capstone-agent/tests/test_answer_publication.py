@@ -85,3 +85,45 @@ def test_every_escaped_position_of_reserved_fields_at_multiple_nested_depths():
                 assert not reader_text("说明\n" + fragment)
                 assert not reader_text('{"payload":' + fragment + '}}')
                 fragment = json.dumps(fragment)
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_only_the_readable_view_of_this_body_can_replace_the_visible_answer(terminal):
+    from capstone_agent.answer_layout import resolve_answer_layout, verify_reader_payload
+
+    source = dict(schema="capstone-answer-view/1", verdict="已核对。", items={"entries": ["** 【接入层】 ** 说明。"]})
+    raw = json.dumps(source, ensure_ascii=False)
+    layout = resolve_answer_layout(raw)
+    assert layout
+    saved = dict(answer=layout.formal_markdown, answer_view=layout.view, result_refs=["saved"])
+    assert checked_reader_payload(saved, terminal=terminal) == saved
+    for unrelated in (dict(layout.view, verdict="另一轮。"), {"verdict": "其他内容"}, None,
+                      dict(layout.view, metrics=[dict(label="值", value='{"answer":"UNPUBLISHED"}')])):
+        changed = dict(saved, answer_view=unrelated)
+        assert checked_reader_payload(changed, terminal=terminal) == dict(answer=saved["answer"], result_refs=["saved"])
+        with pytest.raises(ValueError):
+            verify_reader_payload(changed, terminal=terminal)
+    for invalid in (UNCONFIRMED, '{"answer":"unterminated', None):
+        result = checked_reader_payload(dict(saved, answer=invalid), terminal=terminal)
+        assert result["answer"] == UNCONFIRMED and "answer_view" not in result
+        assert result["result_refs"] == ["saved"]
+    assert checked_reader_payload({"answer_view": layout.view}, terminal=terminal) == {}
+    # Only a server projection can reconstitute a legacy answer. An independent view never wins.
+    restored = checked_reader_payload(dict(answer=raw, answer_view=dict(layout.view, verdict="stale")), terminal=terminal)
+    assert restored["answer"] == saved["answer"] and restored["answer_view"] == layout.view
+    assert checked_reader_payload(restored, terminal=terminal) == restored
+
+
+def test_recovered_tables_keep_their_basis_and_never_display_embedded_protocol_fields():
+    source = dict(schema="capstone-answer-view/1", verdict="已核对。",
+                  table={"columns": ["项目"], "rows": [["站点"]]}, items={"entries": ["继续复核"]})
+    raw = json.dumps(source, ensure_ascii=False)
+    for delivered in [raw + "\n\n依据：evidence:sha256:" + "a" * 64, raw.replace(']]}, "items"', ']], "items"')]:
+        read = checked_reader_payload(dict(answer=delivered), terminal=True)
+        assert read["answer_view"]["items"]["entries"] == ["继续复核"]
+        assert read["answer_view"]["table"]["rows"] == [["站点"]]
+        assert "schema" not in read["answer"]
+        assert checked_reader_payload(read, terminal=True) == read
+    for field in ('{"answer":"UNPUBLISHED"}', '["UNPUBLISHED"]', '{"k":', '<capstone-work>UNPUBLISHED'):
+        invalid = dict(source, items={"entries": [field]})
+        rejected = checked_reader_payload({"answer": json.dumps(invalid)}, terminal=True)
+        assert "answer_view" not in rejected and "UNPUBLISHED" not in str(rejected)

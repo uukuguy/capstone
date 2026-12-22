@@ -85,6 +85,24 @@ export function progressLine(value: unknown): string {
   return shape(text, text, false) === 'prose' ? text : ''
 }
 
+// A field cannot embed a second reply, a JSON document or a control card.
+export function readableField(value: string): boolean {
+  return shape(value, value.trim(), false) === 'prose' && !value.includes('```')
+}
+
+// Both structured fields and unconsumed Markdown text use the same label
+// boundaries. Preserve code, math, escaped asterisks and arithmetic verbatim.
+export function* readerLabels(value: string, mode: 'markdown' | 'field') {
+  const tokens = /\x60+[^\x60\n]*\x60+|\$[^$\r\n]*\$|(?<![\\*])\*\*(?!\*)([^*\r\n\x60]+?)(?<!\\)\*\*(?!\*)/gu
+  for (const match of value.matchAll(tokens)) {
+    if (!match[1]) continue
+    const label = match[1].trim()
+    if (!label || (mode === 'markdown' && !/[\p{Script=Han}【】（）]/u.test(label))) continue
+    if (label !== match[1] && !/^【[^【】]+】$/u.test(label)) continue
+    yield {index: match.index, end: match.index + match[0].length, label}
+  }
+}
+
 export function readerMessage(value: string, pending = false): string {
   if (value.includes('```capstone-alignment-checkpoint')) {
     const card = parseCheckpointFence(value)

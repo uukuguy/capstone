@@ -20,8 +20,9 @@ PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
 REFERENCE_POLICY = "measurement-delivery/4"
 RESUME_POLICY = "measurement-delivery/5"
-POLICY = "measurement-delivery/8"
-ASSESSMENT_POLICIES = (POLICY, "measurement-delivery/7")
+POLICY = "measurement-delivery/9"
+FIELD_POLICIES = (POLICY, "measurement-delivery/8")
+ASSESSMENT_POLICIES = (*FIELD_POLICIES, "measurement-delivery/7")
 HANDOFF_POLICIES = (*ASSESSMENT_POLICIES, "measurement-delivery/6")
 REPORT_POLICIES = (*HANDOFF_POLICIES, RESUME_POLICY, REFERENCE_POLICY)
 TIMEOUT_POLICIES = (*REPORT_POLICIES, TIMEOUT_POLICY)
@@ -55,7 +56,7 @@ def measurement_assessment(item, sources, instruction, fields=None):
 
 def assessment_view(nodes, instruction, *, policy=POLICY):
     """Apply current visibility to legacy material without mutating its journal."""
-    fields = measurement_fields(nodes, instruction) if policy == POLICY else {}
+    fields = measurement_fields(nodes, instruction) if policy in FIELD_POLICIES else {}
     return {k: measurement_assessment(row, nodes, instruction, fields) for k, row in nodes.items()}
 
 
@@ -483,7 +484,7 @@ def _assemblies(nodes, refs, zh, *, policy=POLICY, published=None):
     return list(selected), "\n\n".join(products)
 
 
-def _commentary(text):
+def _commentary(text, *, policy=POLICY):
     """Accept self-contained qualitative paragraphs, with no numeric assertions.
 
     Never edit numbers out of a sentence. An invalid paragraph cannot be
@@ -504,6 +505,12 @@ def _commentary(text):
                 or section.startswith(("#", "[", "~~~")) or section.endswith((":", "："))
                 or section.count("**") % 2 or section.count("`") % 2):
             continue
+        if policy == POLICY:
+            # Removing unsupported paragraphs can strand headings and rules.
+            # A divider is never a separate interpretation of a result.
+            section = "\n".join(line for line in section.splitlines() if any(c.isalpha() for c in line))
+            if not section:
+                continue
         sections.append(section)
     return "\n\n".join(sections)
 
@@ -733,5 +740,6 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
             return
         if policy not in HANDOFF_POLICIES:
             notes = notes.removesuffix(_compose("", "", zh, True, policy=policy))
-    require(bool(notes) and notes == _commentary(notes) and text == _compose(panel, notes, zh, limited, policy=policy),
+    require(bool(notes) and notes == _commentary(notes, policy=policy)
+            and text == _compose(panel, notes, zh, limited, policy=policy),
             "Measurement delivery differs from its sources")

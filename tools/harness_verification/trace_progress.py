@@ -95,9 +95,10 @@ def field_offers(source, zh, stamp):
 
 def progress_projection(state, result, alias, tools):
     policy = state["scope"].get("product_policy")
-    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 9)}:
+    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 10)}:
         raise ValueError("Unknown product policy")
-    if (policy not in {"measurement-delivery/6", "measurement-delivery/7", "measurement-delivery/8"} or state["status"] != "done"
+    if (policy not in {"measurement-delivery/6", "measurement-delivery/7", "measurement-delivery/8",
+                       "measurement-delivery/9"} or state["status"] != "done"
             or not result or result["outcome"] == "needs_input"):
         return dict(enabled=False)
     refs = result["references"]
@@ -133,5 +134,12 @@ def progress_projection(state, result, alias, tools):
                 actions.add((i, code))
     if len(starts) > len(selected) or lines.count(heading) != len(actions):
         actions.add((0, 4))
-    return dict(enabled=True, selected=tuple(chosen), shown=tuple(shown),
+    prose = True
+    if policy == "measurement-delivery/9":
+        title = "### 解读与建议" if zh else "### Interpretation and next steps"
+        if title in lines:
+            notes = lines[lines.index(title) + 1:]
+            prose = bool(notes) and lines.count(title) == 1 and all(
+                part and all(any(c.isalpha() for c in line) for line in part.split("\n")) for part in notes)
+    return dict(enabled=True, prose=prose, selected=tuple(chosen), shown=tuple(shown),
                 pending=result["outcome"] == "limited", next=actions, offers=offers)

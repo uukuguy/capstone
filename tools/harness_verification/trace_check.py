@@ -708,7 +708,8 @@ OUTPUT_NOTICES = {
 def assessment_projection(state, alias, current):
     """Derive observation lineage independently. Keep all prose outside the trace."""
     policy = state["scope"].get("product_policy")
-    checked = {"measurement-delivery/7", "measurement-delivery/8"}
+    fields = {"measurement-delivery/8", "measurement-delivery/9"}
+    checked = {"measurement-delivery/7", *fields}
     for source in state["nodes"].values():
         scope = source.get("scope", {})
         if (source.get("tool") in MEASUREMENT_TOOLS and scope.get("instruction") == state["scope"].get("instruction")
@@ -728,7 +729,7 @@ def assessment_projection(state, alias, current):
             offers = set()
             source = nodes[node["refs"][0]]
             numeric = bool(re.search(r"\d", node["text"]))
-            if (numeric and policy == "measurement-delivery/8" and len(node["refs"]) == 1
+            if (numeric and policy in fields and len(node["refs"]) == 1
                     and not node.get("diagnostics") and source.get("tool") in MEASUREMENT_TOOLS
                     and source["kind"] in {"read", "external"} and source["status"] == "ok"):
                 zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))

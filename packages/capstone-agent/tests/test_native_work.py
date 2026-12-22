@@ -3769,7 +3769,7 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
                               REQUEST.instruction, updated["result"]["text"])
     assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
-    assert state["scope"]["product_policy"] == "measurement-delivery/8"
+    assert state["scope"]["product_policy"] == "measurement-delivery/9"
     assert f"File version {resource['version']}." in body
     assert f"Content fingerprint `{str(resource['sha256'])[:12]}`" in body and len(body.split("#### Next step")) == 2
     assert "maximum window amplitude" in body and "different frequencies" in body
@@ -5612,3 +5612,12 @@ def test_measurement_fit_comparison_discloses_method_spread_without_claiming_a_c
     assert "百分点" not in "\n".join(_fits(record, True, policy=TIMEOUT_POLICY))
     record["modes"]["prony"] = None
     assert "百分点" not in "\n".join(_fits(record, True))
+
+def test_measurement_interpretation_cannot_be_formed_from_formatting_debris():
+    from capstone_agent.native_series_report import _commentary
+
+    for text in ("---", "——", " * * * ", "…", "_ _ _", "### 标题\n\n---", "1. ---\n2. ***"):
+        assert _commentary(text) == ""
+    assert _commentary("建议复核趋势。\n\n---\n\n---\n\n98 Hz") == "建议复核趋势。"
+    assert _commentary("Recheck the trend.\n---\n保留有效说明。") == "Recheck the trend.\n保留有效说明。"
+    assert _commentary("---", policy="measurement-delivery/8") == "---"

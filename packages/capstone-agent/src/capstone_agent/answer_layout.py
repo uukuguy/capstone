@@ -7,7 +7,8 @@ import re
 from typing import Any
 
 from .json_repair import detect_and_repair_json_object
-from .reader_admission import allows_projection, candidate as _candidate, reader_text as reader_text
+from .reader_admission import allows_projection, candidate as _candidate, reader_text as reader_text, shape
+from .reader_policy import ADMIT_VIEW
 from .ste_vocabulary import apply_replacements
 
 SCHEMA = "capstone-answer-view/1"
@@ -468,6 +469,26 @@ def admit_native_answer(raw: str, *, core: bool):
         return None
 
 
+def _visible_fields(value: Any) -> bool:
+    """Only inspect a normalized view. Its schema bounds both width and depth."""
+    if isinstance(value, dict):
+        return all(_visible_fields(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_visible_fields(item) for item in value)
+    return not isinstance(value, str) or shape(value) == "prose"
+
+
+def _bound_view(body: Any, source: Any) -> dict[str, Any] | None:
+    """A missing or stale display object cannot replace an admitted answer."""
+    if not isinstance(source, dict) or not isinstance(body, str):
+        return None
+    view = _parse_view_dict(source)
+    if view is None:
+        return None
+    valid = ADMIT_VIEW[reader_text(body), render_formal_markdown(view) == body, _visible_fields(view)]
+    return view if valid else None
+
+
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
     """Parse capstone-answer-view/1 and produce deterministic formal + summary Markdown + view dict."""
     decoded, appendix, repairs = _decode_json_with_appendix(raw)
@@ -480,7 +501,7 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     if appendix and not view.get("table"):
         formal = f"{formal}\n\n{appendix}"
     summary = render_summary_markdown(view, max_chars=summary_max_chars)
-    if not reader_text(formal) or not reader_text(summary):
+    if _bound_view(formal, view) is None or not reader_text(summary):
         return None
     return RenderedAnswerLayout(
         formal_markdown=formal,
@@ -501,6 +522,7 @@ def reader_payload(payload, *, terminal):
 
     result = dict(payload)
     raw = result.get("answer")
+    view = result.pop("answer_view", None)
     summary = result.get("answer_core_summary")
     if "answer_core_summary" in result and (
             not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary)):
@@ -520,6 +542,13 @@ def reader_payload(payload, *, terminal):
             result["answer"] = bundle.answer
             if bundle.summary:
                 result["answer_core_summary"] = bundle.summary
+            # For legacy envelopes, reconstruct on the server only. The
+            # original bytes never become a client-side recovery source.
+            layout = resolve_answer_layout(raw) if isinstance(raw, str) else None
+            view = layout.view if layout is not None else None
+    attached = _bound_view(result.get("answer"), view)
+    if attached is not None:
+        result["answer_view"] = attached
     return result
 
 
@@ -537,6 +566,10 @@ def verify_reader_payload(payload, *, terminal):
                 raise ValueError("Unconfirmed delivery was projected as a completed answer")
         elif not isinstance(body, str) or not reader_text(body):
             raise ValueError("Unadmitted answer")
+    if "answer_view" in payload:
+        view = _bound_view(payload.get("answer"), payload["answer_view"])
+        if view is None or view != payload["answer_view"]:
+            raise ValueError("Display view does not match the admitted answer")
     if "answer_core_summary" in payload:
         summary = payload["answer_core_summary"]
         if not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary):
