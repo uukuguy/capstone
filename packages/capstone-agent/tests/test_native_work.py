@@ -4040,14 +4040,10 @@ def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work
     assert any(row.get("tool") == "write" and row["status"] == "ok" for row in state["nodes"].values())
 
 
-@pytest.mark.parametrize("timestamped", [True, False])
-def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_path, numeric_python, timestamped):
-    from copy import deepcopy
+def _source_transition(tmp_path, timestamped):
     from datetime import datetime, timedelta
     from math import sin, pi
-    from capability_agent.runtime.work_graph import InvalidPlan, digest
     from capstone_agent.general_pi_storage import GeneralPiStorage
-    from capstone_agent.native_materials import verify_predecessor
 
     storage = GeneralPiStorage(tmp_path / "receipts")
     executor = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
@@ -4059,9 +4055,11 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
             return i/rate
         return ("time,channel\n" + "".join(f"{coordinate(i)},{sin(2*pi*hz*i/rate)}\n" for i in range(rate*90))).encode()
 
-    def setup(index, old=None, *, goal=1):
-        session, request = same_work_request(index, "attempt-1" if old else None)
+    def setup(index, old=None, *, goal=1, previous="attempt-1"):
+        session, request = same_work_request(index, previous if old else None)
         request.instruction = "换成文件 B，告警设计先保留。" if old else "只看最后 60 秒。"
+        if previous != "attempt-1":
+            request.instruction = "继续。"
         request.executor_identity = executor
         request.native_context["session_work"]["goal_revision"] = goal
         data = series(50, 1.25) if old else series(40, .75)
@@ -4073,6 +4071,8 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
             cfg["resourceReferences"].insert(0, old)
         request.native_context.update(resource_manifests=cfg["resourceReferences"],
                                       work_inputs={"schema": "work-inputs/1", "attached": [resource["resource_id"]]})
+        if previous != "attempt-1":
+            request.native_context["work_inputs"]["attached"] = []
         return cfg, request, first, resource, path
 
     cfg, original, first, a, _ = setup(1)
@@ -4086,6 +4086,19 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
     assert replies == [text] and "2400" in text and "0.75 Hz" in text
     storage.save(vars(original), dict(task_id=original.task_id, parent_attempt_id=original.parent_attempt_id,
                  status="completed", answer=text, work_receipt=delivery_receipt(tmp_path, original, text)))
+    return storage, setup, a, executor
+
+
+@pytest.mark.parametrize("timestamped", [True, False])
+def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_path, numeric_python, timestamped):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan, digest
+    from capstone_agent.native_materials import verify_predecessor
+
+    storage, setup, a, executor = _source_transition(tmp_path, timestamped)
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
 
     cfg, second, _, b, path = setup(2, a)
     root = Path(cfg["resourceReferencePath"])
@@ -4216,6 +4229,95 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
         record.pop("scope_choice")
         with pytest.raises(InvalidPlan):
             verify_predecessor(current)
+
+
+def test_resume_an_unresolved_replacement_requires_a_new_choice(tmp_path, numeric_python):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan, digest
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.native_materials import verify_predecessor
+    from capstone_agent.native_work import _selected_work, _source_revision
+
+    storage, setup, a, executor = _source_transition(tmp_path, True)
+    previous = "attempt-1"
+    tickets = []
+    previous_ticket = None
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
+
+    for index in (2, 3):
+        cfg, request, _, _, _ = setup(index, a, previous=previous)
+        sent, _, stopped = run_sdk(tmp_path, cfg, [rejected_call(i) for i in range(3)],
+                                   task=request, storage=storage, on_checkpoint=save)
+        view = work_view(sent[0])["inputs"]
+        assert "results" not in view and view["previous_scope"]["resource_id"] == "B"
+        assert stopped["repair"]["stage"] == "held" and stopped["result"]["outcome"] == "limited"
+        assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+        tickets.append(view["previous_scope"]["scope_ref"])
+        previous_ticket = stopped["scope"]["replacement"]
+        reply = stopped["result"]["text"]
+        previous = request.parent_attempt_id
+        storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=previous,
+                     status="completed", answer=reply, work_receipt=delivery_receipt(tmp_path, request, reply)))
+        storage = GeneralPiStorage(tmp_path / "receipts")
+
+    cfg, request, _, b, path = setup(4, a, previous=previous)
+    for change in ("method", "goal", "attached", "revised", "bounds", "revoked"):
+        other, clone = deepcopy(cfg), deepcopy(request)
+        if change == "method":
+            clone.executor_identity = dict(executor, executor_revision="c"*64)
+        elif change == "goal":
+            clone.native_context["session_work"]["goal_revision"] += 1
+        elif change == "attached":
+            clone.native_context["work_inputs"]["attached"] = ["A"]
+        elif change == "revised":
+            other["resourceReferences"][-1]["version"] += 1
+        elif change == "bounds":
+            other["input"]["text"] = clone.instruction = "只看最后 30 秒。"
+        else:
+            clone.native_context["policy"]["allowed_tools"] = ["read"]
+        decision = _selected_work(storage, clone, other, _source_revision(other, other["resourceReferences"]))
+        assert not decision or not decision.products and not decision.replacement
+    root = Path(cfg["resourceReferencePath"])
+    name = digest(["new-analysis", "B"]) + ".json"
+    (root / "responses" / name).write_text(json.dumps(dict(ok=True, path=str(path), resource=b)))
+    sent = []
+
+    def choose_again():
+        view = work_view(sent[-1])["inputs"]
+        assert "results" not in view and all(not f["attached_here"] for f in view["available"])
+        offer = view["previous_scope"]
+        assert offer["resource_id"] == "B" and offer["parameters"] == {"last_seconds": 60}
+        assert len(set([*tickets, offer["scope_ref"]])) == 3
+        assert not list((root / "requests").iterdir())
+        return select("agent_series_analyze", dict(scope_ref=offer["scope_ref"], delivery="report"), "new-analysis")
+
+    stale = select("agent_series_analyze", dict(scope_ref=tickets[-1], delivery="report"), "stale")
+    _, _, state = run_sdk(tmp_path, cfg, [stale, choose_again], task=request, storage=storage,
+                          on_request=sent.append, on_checkpoint=save)
+    assert len(replies) == 3 and replies[-1] == state["result"]["text"]
+    assert len(sent) == 2 and [p.name for p in (root / "requests").iterdir()] == [name]
+    assert state["scope"]["resume_scope"] == previous_ticket
+    assert state["scope"]["work_inputs"] == digest({"schema": "work-inputs/1", "attached": []})
+    assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
+    assert "0.75 Hz" not in state["result"]["text"]
+    verify_predecessor(state)
+    for field in ("resume_scope", "resume_target", "via", "binding", "missing"):
+        clone = deepcopy(state)
+        item, = clone["nodes"].values()
+        origin = item["receipt"]["outline"]["calculation"]["replacement"]["origin"]
+        assert len(origin["via"]) == 2
+        if field == "via":
+            origin["via"].reverse()
+        elif field == "missing":
+            clone["nodes"].clear()
+            clone["scope"].pop("resume_target")
+        else:
+            key = "work_inputs" if field == "binding" else field
+            clone["scope"][key] = item["scope"][key] = "a"*64
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(clone)
 
 
 def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):

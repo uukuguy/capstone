@@ -404,8 +404,92 @@ def replacement_scope(materials, inputs, choices, selected, *, settled, bounds) 
     return ScopeCandidate(offer=offer, origin=origin, stamp=stamp, route=route)
 
 
+def _prior_ticket(origin):
+    """Recover exactly one link without accepting an old ticket as the current one."""
+    earlier = dict(origin)
+    links = earlier.pop("via", None)
+    require(isinstance(links, list) and 1 <= len(links) <= 8
+            and all(isinstance(link, str) and re.fullmatch("[0-9a-f]{64}", link)
+                    for link in [*links, origin["parent"]])
+            and len(set([*links, origin["parent"]])) == len(links) + 1, "Invalid scope history")
+    earlier["parent"] = links[-1]
+    if len(links) > 1:
+        earlier["via"] = links[:-1]
+    inputs = dict(schema="work-inputs/1", attached=[] if len(links) > 1 else [origin["source"]["id"]])
+    return digest(["series-scope/1", earlier, digest(inputs)])
+
+
+def resume_binding(origin):
+    if "via" not in origin:
+        return {}
+    return dict(resume_scope=_prior_ticket(origin), resume_target=digest(origin["source"]))
+
+
+def _check_resume_scope(scope):
+    if "resume_target" in scope or "resume_scope" in scope:
+        require(scope.get("scope_choice") == CHOICE_POLICY
+                and scope.get("work_inputs") == digest(dict(schema="work-inputs/1", attached=[]))
+                and all(isinstance(scope.get(k), str) and re.fullmatch("[0-9a-f]{64}", scope[k])
+                        for k in ("resume_target", "resume_scope", "replacement"))
+                and scope["resume_scope"] != scope["replacement"], "Incomplete resume scope")
+
+
+def pending_scope(state, depth, old_executor, executor, prior_inputs):
+    """Only a held, settled turn with no result may keep its pending parameter choice."""
+    scope = state["scope"]
+    if "scope_choice" not in scope or not state.get("predecessor"):
+        return False
+    nodes = state["nodes"]
+    result = state["result"]
+    settled = (state["status"] == "done" and not state.get("interruption")
+               and not state["prior_direct"] and not state["unresolved"] and result["outcome"] == "limited"
+               and not result["references"] and (state.get("repair") or {}).get("stage") == "held")
+    unchanged = bool(old_executor and executor and old_executor == dict(executor)
+                     and scope.get("work_inputs") == digest(prior_inputs) and "parameter_edit" not in scope
+                     and scope.get("material_policy") == MATERIAL_POLICY and len(state["instructions"]) == 1)
+    # No command, partial payload or evidence moves forward. A known failure
+    # cannot authorize repeating a command. Only the original choice survives.
+    passive = all(
+        r["kind"] == "decision" and r["status"] == "selected" and not r.get("targets") and not r.get("refs")
+        or r["kind"] == "external" and r["scope"] == scope and r["revision"] == state["revision"]
+        and (r["status"] == "ok" and r.get("tool") in DISCOVERY | {OPEN, RANGE}
+             or r["status"] == "error" and r.get("tool") in DISCOVERY | {OPEN, RANGE, "bash"})
+        for r in nodes.values())
+    return (work_reference.retain(depth, settled=settled, unchanged=unchanged, passive=passive)
+            and unresolved_scope(scope, nodes))
+
+
+def resume_scope(state, earlier, predecessor, materials, inputs, selected, bounds) -> ScopeCandidate | None:
+    """Reissue an inert option after checking the immediate sealed predecessor."""
+    if (not earlier or earlier.predecessor != state["predecessor"] or earlier.guards or earlier.products
+            or not earlier.replacement or earlier.replacement["route"] != "offer"):
+        return None
+    last = earlier.replacement
+    origin = last["origin"]
+    source = origin["source"]
+    scope = state["scope"]
+    links = origin.get("via", [])
+    updated = dict(origin, parent=digest(predecessor), via=[*links, origin["parent"]])
+    stamp = digest(["series-scope/1", updated, digest(inputs)])
+    name = "scope_" + stamp[:32]
+    if selected is not None and selected != name:
+        return None
+    route = work_reference.resume_source(len(links),
+        authorized=materials.admits(source), settled=state["status"] == "done" and not state["unresolved"],
+        unchanged=last["stamp"] == scope["replacement"] and materials.variables.get(source["id"]) == origin["variable"],
+        passive=unresolved_scope(scope, state["nodes"]) and not state["result"]["references"],
+        compatible=all(origin["parameters"].get(k) == v for k, v in bounds.items()),
+        unique=materials.attached == () and not earlier.products, selected=selected == name)
+    if route == "blocked" or _prior_ticket(updated) != last["stamp"]:
+        return None
+    if resume_binding(origin) != {k: scope[k] for k in ("resume_scope", "resume_target") if k in scope}:
+        return None
+    return ScopeCandidate(offer=dict(last["offer"], scope_ref=name), origin=updated, stamp=stamp, route=route)
+
+
 def unresolved_scope(scope, nodes, *, before=None):
     """Opening or inspecting any file leaves the new source's offer intact."""
+    _check_resume_scope(scope)
     if "scope_choice" not in scope:
         return False
     require(scope["scope_choice"] == CHOICE_POLICY and scope.get("replacement")
@@ -415,7 +499,8 @@ def unresolved_scope(scope, nodes, *, before=None):
                 or before is not None and row["observed_at"] >= before):
             continue
         source, = row["receipt"]["outline"]["program_inputs"]
-        if digest({"schema": "work-inputs/1", "attached": [source["id"]]}) == scope["work_inputs"]:
+        if (scope["resume_target"] == digest(source) if "resume_target" in scope else
+                digest({"schema": "work-inputs/1", "attached": [source["id"]]}) == scope["work_inputs"]):
             return False
     return True
 
@@ -450,11 +535,14 @@ def _verify_replacement(row, source, proof):
     ref, scope = proof.get("replacement"), row["scope"]
     require(isinstance(ref, dict) and set(ref) == {"origin", "axis", "scope_ref", "route", "effects"}
             and isinstance(ref["axis"], dict) and isinstance(ref["origin"], dict)
-            and set(ref["origin"]) == {"parent", "prior_source", "source", "method", "variable", "parameters"},
+            and set(ref["origin"]) - {"via"} == {"parent", "prior_source", "source", "method", "variable", "parameters"},
             "Missing replacement binding")
     origin = ref["origin"]
     params = origin["parameters"]
-    attached = digest({"schema": "work-inputs/1", "attached": [source["id"]]})
+    binding = resume_binding(origin)
+    require(binding == {k: scope[k] for k in ("resume_scope", "resume_target") if k in scope},
+            "Invalid resume binding")
+    attached = digest({"schema": "work-inputs/1", "attached": [] if binding else [source["id"]]})
     ticket = digest(["series-scope/1", origin, attached])
     require(row["kind"] == "external" and proof.get("role") == "replacement"
             and not {"revalidation", "repetition", "reference"} & proof.keys()
@@ -932,6 +1020,7 @@ def verify_parameter_edit(state):
 
 
 def verify_predecessor(state):
+    _check_resume_scope(state["scope"])
     verify_parameter_edit(state)
     replaced = False
     for row in state["nodes"].values():

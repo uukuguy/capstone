@@ -194,6 +194,22 @@ def acceptance(state, result, alias):
                 segments=set(zip(cuts, cuts[1:])), source=alias.fingerprint([text, state["instructions"]]))
 
 
+def prior_scope_ticket(origin, initial, empty):
+    """Rebuild the previous ticket from its parent, never from the online resolver."""
+    if "via" not in origin:
+        return None
+    links = origin["via"]
+    if not isinstance(links, list) or not links or not all(
+            isinstance(link, str) and re.fullmatch("[0-9a-f]{64}", link) for link in links):
+        raise ValueError("Invalid scope history")
+    earlier = dict(origin, parent=links[-1])
+    if len(links) == 1:
+        earlier.pop("via")
+    else:
+        earlier["via"] = links[:-1]
+    return stamp(["series-scope/1", earlier, empty if len(links) > 1 else initial])
+
+
 def reference_projection(state, alias):
     """Reconstruct selector and provenance from sealed fields, without the online resolver."""
     scope = state["scope"]
@@ -204,6 +220,12 @@ def reference_projection(state, alias):
     selections = set()
     if scope.get("scope_choice") not in (None, "series-scope-choice/1"):
         raise ValueError("Unknown scope selection policy")
+    if "resume_target" in scope or "resume_scope" in scope:
+        if ("scope_choice" not in scope or scope.get("resume_scope") == scope.get("replacement")
+                or scope.get("work_inputs") != stamp({"schema": "work-inputs/1", "attached": []})
+                or any(not isinstance(scope.get(k), str) or not re.fullmatch("[a-f0-9]{64}", scope[k])
+                       for k in ("resume_target", "resume_scope", "replacement"))):
+            raise ValueError("Incomplete resumed choice")
     uses = "reference_policy" in scope and "parameter_edit" in scope
     extra, measured = False, False
     raw_reads, selected, shows = set(), set(), set()
@@ -245,7 +267,8 @@ def reference_projection(state, alias):
             choice = dict(route=kind, ticket=scope.get("replacement"))
             selected_fingerprint = stamp(["series-scope-choice/1", choice, proof["options"]])
             selections.add(record(node=alias(key), start=row["recorded_at"], at=row["observed_at"],
-                                  active=scope.get("work_inputs") == grant, chosen="scope_choice" in proof,
+                                  active=(scope["resume_target"] == stamp(input_file) if "resume_target" in scope
+                                          else scope.get("work_inputs") == grant), chosen="scope_choice" in proof,
                                   scoped=bool(scope.get("replacement")) and row["scope"] == scope,
                                   explicit=disposition == choice, opened=prior_open,
                                   sealed=row.get("fingerprint") == selected_fingerprint))
@@ -253,7 +276,10 @@ def reference_projection(state, alias):
             transfer = proof["replacement"]
             origin = transfer["origin"]
             source, = outline["program_inputs"]
-            grant = stamp({"schema": "work-inputs/1", "attached": [source["id"]]})
+            initial = stamp({"schema": "work-inputs/1", "attached": [source["id"]]})
+            empty = stamp({"schema": "work-inputs/1", "attached": []})
+            prior = prior_scope_ticket(origin, initial, empty)
+            grant = empty if prior else initial
             ticket = stamp(["series-scope/1", origin, grant])
             params = origin["parameters"]
             axis = transfer["axis"]
@@ -265,6 +291,9 @@ def reference_projection(state, alias):
                 ticket=alias(scope.get("replacement")), expected=alias(ticket),
                 selected=alias(transfer["scope_ref"]), offered=alias("scope_" + ticket[:32]),
                 grant=alias(scope.get("work_inputs")), attached=alias(grant),
+                history=tuple(alias(s) for s in origin.get("via", ())), previousTicket=alias(prior),
+                resumeTicket=alias(scope.get("resume_scope")), resumeTarget=alias(scope.get("resume_target")),
+                hasResume="resume_scope" in scope or "resume_target" in scope,
                 parent=alias(origin["parent"]), owner=alias.fingerprint(state.get("predecessor")),
                 source=alias.fingerprint(source), prior=alias(origin["prior_source"]),
                 target=alias.fingerprint(origin["source"]), measured=alias(body.get("sha256")),

@@ -284,10 +284,20 @@ ScopeChoice(e) ==
 
 \* A new attachment can inherit bounds. The calculation must consume
 \* the new attachment and obtain its own measurement and receipt.
+ResumeScope(r) ==
+    LET n == Len(r.history)
+    IN IF n = 0
+       THEN ~r.hasResume
+       ELSE /\ n <= 8 /\ r.hasResume
+            /\ Cardinality({r.history[i] : i \in 1..n} \cup {r.parent}) = n + 1
+            /\ r.resumeTicket = r.previousTicket /\ r.resumeTicket # 0 /\ r.resumeTicket # r.ticket
+            /\ r.resumeTarget = r.source
+
 Replacement(e) ==
     /\ Cardinality(e.replacements) <= 1
     /\ \A r \in e.replacements :
         /\ r.scoped /\ r.portable /\ ~r.reused
+        /\ ResumeScope(r)
         /\ r.ticket = r.expected /\ r.selected = r.offered /\ r.grant = r.attached
         /\ r.owner = r.parent /\ r.source # r.prior /\ r.source = r.target
         /\ r.variable = r.bound /\ r.measured = r.content

@@ -613,7 +613,7 @@ def reference_sample(path, jar):
     print("WorkTrace kept the unequal comparison. Rejected a redundant lookup and an omitted choice.")
 
 
-def replacement_sample(path, jar):
+def replacement_sample(path, jar, *, resumed=False):
     """A second input can copy a window, never a value or an old axis."""
     from capstone_agent.native_materials import (CHOICE_POLICY, NativeMaterials, replacement_scope, series_fingerprint,
                                                 verify_predecessor)
@@ -635,12 +635,22 @@ def replacement_sample(path, jar):
     work = Work(WorkJournal(path, "ws", "work"), lambda: access)
     scope = dict(work_inputs=stamp(inputs), replacement=accepted["stamp"], series_reference="{}",
                  scope_choice=CHOICE_POLICY, planning_policy=PLANNING, acceptance_policy="work-acceptance/1")
+    if resumed:
+        # Reconstruct two failed turns. Neither was a selection in the current turn.
+        empty = stamp(dict(schema="work-inputs/1", attached=[]))
+        for run in ("closed-1", "closed-2"):
+            parent = dict(parent, run=run)
+            origin = dict(origin, via=[*origin.get("via", []), origin["parent"]], parent=stamp(parent))
+            ticket = stamp(["series-scope/1", origin, empty])
+            scope.update(resume_scope=scope["replacement"], resume_target=stamp(origin["source"]),
+                         replacement=ticket, work_inputs=empty)
+        chosen = "scope_" + scope["replacement"][:32]
     work.instruct("input", "Change input", expected=0, scope=scope, predecessor=parent)
     call = work.claim(managed=True)
     work.bind_dispatch(call["request"], "channel")
     assert work.permit_dispatch(call["request"], "channel", call["digest"])
     options = dict(origin["parameters"], input=origin["variable"])
-    choice = dict(ticket=accepted["stamp"], route="carried")
+    choice = dict(ticket=scope["replacement"], route="carried")
     work.decide(call["request"], {}, external=[
         dict(tool=tool, request="private-request", id="new", fingerprint=series_fingerprint(options, choice), report=True)])
     result = dict(sha256=origin["source"]["sha256"], synthetic=True)
@@ -656,6 +666,20 @@ def replacement_sample(path, jar):
     verify_predecessor(work.journal.load(replay=True))
     events = open_rows(path)
     validate(project(events, expected_reference="replacement"), jar)
+    if resumed:
+        for change in (dict(resumeTicket=0), dict(resumeTarget=0), dict(history=tuple(range(1, 10))),
+                       dict(history=(1, 1)), dict(selected=0), dict(grant=0)):
+            rows = project(events)
+            replacement, = rows[-2]["replacements"]
+            rows[-2] = dict(rows[-2], replacements={frozenset(dict(dict(replacement), **change).items())})
+            try:
+                validate(rows, jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Replacement", len(events) - 1), str(exc)
+            else:
+                raise AssertionError("Accepted an invalid resume")
+        print("WorkTrace checked two resumed choices and rejected six invalid bindings.")
+        return
     for change in ("missing", "different", "ticket"):
         changed = deepcopy(events)
         calculation = changed[-2]["patch"]["nodes"]["new"]["receipt"]["outline"]["calculation"]
@@ -869,6 +893,7 @@ def compare_observations(jar):
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         replacement_sample(Path(tmp) / "replacement.sqlite3", jar)
+        replacement_sample(Path(tmp) / "resumed.sqlite3", jar, resumed=True)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
         guidance_sample(Path(tmp) / "guidance.sqlite3", jar)

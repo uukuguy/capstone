@@ -28,9 +28,10 @@ from .reader_update import ReaderUpdates
 from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, RANGE, SERIES, SHOW,
                                DRAFT_POLICY, STAGED_POLICIES, NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
-                               material_limits, passive_revision,
+                               material_limits, passive_revision, pending_scope,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
-                               replacement_scope, revalidate_calculation, series_fingerprint, series_receipt, unresolved_scope,
+                               replacement_scope, resume_binding, resume_scope, revalidate_calculation,
+                               series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind_report, check_draft,
                                    check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
@@ -430,7 +431,7 @@ def _source_revision(config, resources):
                    config.get("domainTools", {}).get("catalog", {}).get("revision")])
 
 
-def _selected_work(storage, request, config, source_revision, *, depth=0, selected_scope=None):
+def _selected_work(storage, request, config, source_revision, *, depth=0, selected_scope=None, recover_offer=False):
     """Reopen only the historical version authorized by this instruction.
 
     Each receiving attempt gets its own journal and lease. The link retains
@@ -549,17 +550,27 @@ def _selected_work(storage, request, config, source_revision, *, depth=0, select
         executor = getattr(request, "executor_identity", None)
         if settled and compatible:
             products = prior_calculations(state, predecessor, old_executor, executor)
-            if (not products and not direct_guards(state) and not prior.get("work_selection")
-                    and prior.get("work_inputs") == {"schema": "work-inputs/1", "attached": []}
-                    and passive_revision(state, depth, old_executor, executor)):
+            empty = {"schema": "work-inputs/1", "attached": []}
+            available = not products and not direct_guards(state) and not prior.get("work_selection")
+            pending = (available and "work_selection" not in native and native.get("work_inputs") == empty
+                       and pending_scope(state, depth, old_executor, executor, prior.get("work_inputs")))
+            if pending or (available and prior.get("work_inputs") == empty
+                           and passive_revision(state, depth, old_executor, executor)):
                 # Check every sealed link. Do not scan adjacent tasks or trust a model-supplied id.
                 from types import SimpleNamespace
                 previous_config = dict(config, context=dict(context,
-                    selected_task_source=prior.get("selected_task_source")))
+                    selected_task_source=prior.get("selected_task_source")),
+                    input=dict(config["input"], text=original["instruction"]))
                 earlier = _selected_work(storage, SimpleNamespace(**original), previous_config,
-                                         source_revision, depth=depth + 1)
-                products = relink_calculation(state, earlier, predecessor)
-        elif settled and authorized and not depth and "work_selection" not in native:
+                                         source_revision, depth=depth + 1, recover_offer=pending)
+                if pending:
+                    allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
+                    materials = NativeMaterials(config, _resource_grants(config, allowed), empty)
+                    replacement = resume_scope(state, earlier, predecessor, materials, empty, selected_scope,
+                                               series_reference(config["input"]["text"]))
+                else:
+                    products = relink_calculation(state, earlier, predecessor)
+        elif settled and authorized and (not depth or recover_offer) and "work_selection" not in native:
             # A new attachment invalidates all values. Only consider a
             # parameter offer if removing just that input restores the
             # exact prior catalog, including both service revisions.
@@ -697,6 +708,7 @@ class NativeWork:
                 if self.replacement:
                     scope["replacement"] = self.replacement["stamp"]
                     scope["scope_choice"] = CHOICE_POLICY
+                    scope.update(resume_binding(self.replacement["origin"]))
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
                 if self.products:
                     scope["reference_policy"] = work_reference.POLICY
