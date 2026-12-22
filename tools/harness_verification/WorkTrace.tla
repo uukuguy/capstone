@@ -237,6 +237,7 @@ Reference(e) ==
         /\ (r.host => r.op # "recall")
         /\ (~r.host => r.matched /\ r.op # "calculate")
         /\ (r.op = "recall" => r.matched)
+        /\ (e.referenceAction /\ ~r.host => r.namedAction = (r.node \notin e.shows))
         /\ r.renewed = (r.op = "refresh") /\ r.amended = ~r.matched
         /\ r.reused = (r.matched /\ ~r.renewed) /\ r.repeated = (r.matched /\ r.renewed)
         /\ (e.referencePriority /\ ~r.host =>

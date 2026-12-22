@@ -716,7 +716,8 @@ def _verify_reference(row, source, proof):
     options = proof["options"]
     saved = proof.get("revalidation")
     origin = saved or proof.get("repetition") or ref.get("origin")
-    require(isinstance(origin, dict) and scope.get("reference_policy") in (work_reference.POLICY, work_reference.LEGACY)
+    policy = scope.get("reference_policy")
+    require(isinstance(origin, dict) and policy in (work_reference.POLICY, work_reference.PRIORITY, work_reference.LEGACY)
             and origin.get("slot") in scope, "Missing reference owner")
     previous = ref.get("parameters", _parameters(options))
     stamp = _stamp(origin, source, previous)
@@ -733,6 +734,9 @@ def _verify_reference(row, source, proof):
     work_reference.verify_effects(route, ref["effects"])
     if row["kind"] == "external":
         bounds = json.loads(scope["series_reference"])
+        if policy == work_reference.POLICY:
+            require(("fresh" not in options if row["tool"] == SHOW else type(options.get("fresh")) is bool),
+                    "Reference selection must name its operation")
         require(matched and operation in {"recall", "refresh"} and proof.get("role") == "result"
                 and all(previous.get(k) == v for k, v in bounds.items()), "Conflicting result reference")
     else:
@@ -917,7 +921,8 @@ def verify_predecessor(state):
         if "reference" in proof:
             source, = row["receipt"]["outline"]["program_inputs"]
             origin = _verify_reference(row, source, proof)
-            if row["kind"] == "external" and row["scope"].get("reference_policy") == work_reference.POLICY:
+            if (row["kind"] == "external"
+                    and row["scope"].get("reference_policy") in (work_reference.PRIORITY, work_reference.POLICY)):
                 require(proof["reference"]["operation"] in reference_actions(
                     origin, state["nodes"], before=row["recorded_at"]), "The reference was already resolved")
             require(state.get("predecessor") and origin["predecessor"] == digest(state["predecessor"])

@@ -4,7 +4,8 @@ from .reference_policy import CHOICES, EFFECTS, REPLACEMENT, RETAIN, ROUTES, SEL
 from .work_graph import require
 
 LEGACY = "work-reference/1"
-POLICY = "work-reference/2"
+PRIORITY = "work-reference/2"
+POLICY = "work-reference/3"
 
 
 def resolve(operation, *, allowed, current, unique, matched):

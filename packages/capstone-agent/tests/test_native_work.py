@@ -1375,6 +1375,15 @@ def work_view(body):
     raise AssertionError("Missing decision view")
 
 
+def assert_current_request_last(request, instruction):
+    messages = request["messages"]
+    assert messages[-1]["role"] == "user"
+    last = messages[-1]["content"]
+    text = last if isinstance(last, str) else last[-1]["text"]
+    assert text == instruction
+    assert any('"work_view":' in str(m["content"]) for m in messages[:-1])
+
+
 def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(tmp_path):
     calls = []
 
@@ -4087,6 +4096,7 @@ def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_p
     axis = {} if timestamped else {"time_column": 1}
 
     def select_scope():
+        assert_current_request_last(sent[0], second.instruction)
         inputs = work_view(sent[0])["inputs"]
         assert "results" not in inputs
         offer = inputs["previous_scope"]
@@ -4220,6 +4230,10 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         if passive or lookup or program:
             request.instruction = "What is damping?" if passive == "concept" else "Check the previous result."
+            if lookup == "refresh":
+                request.instruction = "Repeat the original measurement and compare."
+            elif show:
+                request.instruction = "Show the prior result without recalculating."
             request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
         request.executor_identity = executor
         cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
@@ -4275,6 +4289,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 # A result lookup has no staged bytes and no materialization response for its call.
                 path.unlink()
             def recall():
+                assert_current_request_last(sent[-1], request.instruction)
                 ref, = work_view(sent[0])["inputs"]["results"]
                 tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
                 props = tools["agent_series_analyze"]["parameters"]["properties"]
@@ -4287,13 +4302,14 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert set(props) == {"result_ref", "fresh", "delivery"}
                 assert props["delivery"]["enum"] == ["report", "inspect"]
                 assert "delivery" in tools["agent_series_analyze"]["parameters"]["required"]
+                assert "fresh" in tools["agent_series_analyze"]["parameters"]["required"]
                 assert not {"agent_resource_open", "agent_resource_read"}.intersection(tools)
                 assert "agent_work" not in tools
                 assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
                 assert "bind_recheck_0" not in work_view(sent[0])["scope"]
                 assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
                 assert "proof" not in ref and "body" not in ref
-                args: dict[str, Any] = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"])
+                args: dict[str, Any] = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"], fresh=False)
                 if report:
                     args.update(delivery="report")
                 if show:
@@ -4306,6 +4322,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             responses = [recall] if report else [recall, cite]
             if show:
                 responses.insert(0, select("agent_show_saved_result", {"result_ref": "result_" + "b" * 32}, "forged"))
+            if report and not show:
+                responses.insert(0, select("agent_series_analyze", dict(delivery="report"), "missing-intent"))
             if premature:
                 responses.insert(0, {"content": "<capstone-answer>1.234 Hz, ０.７８９</capstone-answer>"})
         _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
@@ -4356,8 +4374,8 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == [
                 "agent_show_saved_result" if show else "agent_series_analyze"]
         if lookup:
-            assert state["model_count"] == (1 if report else 2) + int(premature) + int(show)
-            if premature or show:
+            assert state["model_count"] == (1 if report else 2) + int(premature) + int(report)
+            if premature or report:
                 assert work_view(sent[1])["decision_need"]["recovery"]["stage"] == "correct"
                 assert work_view(sent[1])["inputs"]["results"] == work_view(sent[0])["inputs"]["results"]
                 assert "1.234" not in json.dumps([sent[1:], answers])
@@ -4483,6 +4501,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     execute(14, {}, body=replacement, executor=upgraded, goal=2, passive="declined")
     _, carried_again = execute(15, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
     assert carried_again["revalidation"]["via"] == 1
+    assert carried_again["options"]["fresh"] is False
     execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
     directory, _ = execute(17, {}, body=replacement, executor=upgraded, goal=2, passive="directory")
     from capstone_agent.native_materials import passive_revision
@@ -4532,7 +4551,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             forged["seq"] += 1
         with pytest.raises(ValueError):
             _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-18",
-                           "Check the previous result.", forged["result"]["text"])
+                           "Show the prior result without recalculating.", forged["result"]["text"])
     execute(20, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
     execute(21, {}, body=replacement, executor=upgraded, goal=2, program=True)
     invalidated, _ = execute(22, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)

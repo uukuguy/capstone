@@ -462,7 +462,8 @@ def reference_sample(path, jar):
     display = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({show}),
                      reports=frozenset({show}))
     work = Work(WorkJournal(path, "ws", "work"), lambda: display)
-    work.instruct("input", "Display", expected=0, scope=dict(scope, acceptance_policy="work-acceptance/1"),
+    work.instruct("input", "Display", expected=0, scope=dict(scope, acceptance_policy="work-acceptance/1",
+                                                             reference_policy="work-reference/3"),
                   predecessor=parent)
     call = work.claim(managed=True)
     work.bind_dispatch(call["request"], "channel")
@@ -505,18 +506,19 @@ def reference_sample(path, jar):
     # Keep both outcomes of the real failure. The second lookup is useful only
     # if the newly computed digest differs. The live adapter would stop the
     # redundant call, so submit the two selections directly to the Kernel.
-    for equal in (False, True):
-        store = path.with_name(f"comparison-{equal}.sqlite3")
+    for equal, omitted in ((False, False), (True, False), (False, True)):
+        store = path.with_name(f"comparison-{equal}-{omitted}.sqlite3")
         work = Work(WorkJournal(store, "ws", "work"), lambda: access)
-        work.instruct("input", "Compare", expected=0, scope=scope, predecessor=parent)
+        work.instruct("input", "Compare", expected=0, scope=dict(scope, reference_policy="work-reference/3"),
+                      predecessor=parent)
         for index, operation in enumerate(("refresh", "recall")):
             request = work.claim(managed=True)
             token = f"private-ticket-{index}"
             work.bind_dispatch(request["request"], token)
             assert work.permit_dispatch(request["request"], token, request["digest"])
             args = dict(input=variable, last_seconds=60)
-            if not index:
-                args["fresh"] = True
+            if not index or not omitted:
+                args["fresh"] = not index
             host, _ = bind_reference(inputs, item, operation, args)
             comparison: dict = host["reference"]
             comparison["effects"] = ["lookup"] if index else ["bind", "run"]
@@ -532,10 +534,10 @@ def reference_sample(path, jar):
         try:
             validate(project(events), jar)
         except TraceError as exc:
-            assert equal and (exc.rule, exc.position) == ("Reference", len(events) - 1), str(exc)
+            assert (equal or omitted) and (exc.rule, exc.position) == ("Reference", len(events) - 1), str(exc)
         else:
-            assert not equal, "A matching refresh must close the comparison"
-    print("WorkTrace kept the unequal comparison and rejected the redundant lookup.")
+            assert not equal and not omitted, "A comparison needs a distinct, explicit selection"
+    print("WorkTrace kept the unequal comparison. Rejected a redundant lookup and an omitted choice.")
 
 
 def replacement_sample(path, jar):

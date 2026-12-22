@@ -197,7 +197,7 @@ def acceptance(state, result, alias):
 def reference_projection(state, alias):
     """Reconstruct selector and provenance from sealed fields, without the online resolver."""
     scope = state["scope"]
-    if scope.get("reference_policy") not in (None, "work-reference/1", "work-reference/2"):
+    if scope.get("reference_policy") not in (None, "work-reference/1", "work-reference/2", "work-reference/3"):
         raise ValueError("Unrecognized reference policy")
     facts = set()
     replacements = set()
@@ -308,13 +308,14 @@ def reference_projection(state, alias):
                          matched=alias.fingerprint(previous) == alias.fingerprint(params),
                          old=alias(prior["result_digest"]), receipt=alias(proof["result_digest"]),
                          body=alias.fingerprint(json.loads(receipt["summary"], object_pairs_hook=distinct)),
-                         renewed=options.get("fresh", False), reused="revalidation" in proof,
+                         namedAction="fresh" in options, renewed=options.get("fresh", False), reused="revalidation" in proof,
                          repeated="repetition" in proof, amended="origin" in ref and "parameters" in ref))
     return dict(resolutions=facts, replacements=replacements, referenceEdit=uses, redundantOpen=extra, measured=measured,
                 scopeUses=selections, scopeChoice="scope_choice" in scope,
                 rawReads=raw_reads, selectedCalculations=selected, shows=shows,
                 showTool=alias(SHOW_TOOL), measurementTools=alias.many(MEASUREMENT_TOOLS),
-                referencePriority=scope.get("reference_policy") == "work-reference/2")
+                referenceAction=scope.get("reference_policy") == "work-reference/3",
+                referencePriority=scope.get("reference_policy") in ("work-reference/2", "work-reference/3"))
 
 
 def draft_quantity(text):
@@ -642,6 +643,8 @@ def project(events, *, current_materials=False, current_references=False, expect
             row["retroPlan"] = current_planning
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
                 row["referencePriority"] = True
+            if current_references:
+                row["referenceAction"] = True
             total += len(tla(row))
             if total > MAX_BYTES:
                 raise TraceError(pos, "ProjectionBudget")

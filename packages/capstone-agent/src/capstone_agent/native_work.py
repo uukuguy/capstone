@@ -602,8 +602,6 @@ class NativeWork:
         self.predecessor = prior.predecessor if prior else None
         self.products = prior.products if prior and SERIES in self.allowed else []
         self.showable: tuple[str, ...] = ()
-        if self.products and not read_plan and not requirements:
-            self.allowed |= {SHOW}
         self.replacement = (prior.replacement if prior and SERIES in self.allowed
                             and read_plan is None and requirements is None else None)
         if any(not self.materials.admits(item["source"]) for item in self.products):
@@ -617,6 +615,8 @@ class NativeWork:
                 settled=bool(prior and not prior.guards and not config["alignment"].get("response")))
             if amendment:
                 read_plan, requirements, self.parameter_edit = amendment
+        if self.products and read_plan is None and requirements is None:
+            self.allowed |= {SHOW}
         self.bound_reads = {}
         self.referenced = []
         if (prior and self.products and not prior.guards and read_plan and requirements
@@ -852,15 +852,16 @@ class NativeWork:
                             and row["revision"] == state["revision"] for row in state["nodes"].values())):
             requested = dict(requested, result_ref=result_ref(self.products[0]))
         if "result_ref" in requested:
-            require(not requested.keys() - {"result_ref", "fresh"} and type(requested.get("fresh", False)) is bool,
-                    "Select just one result reference and an optional refresh")
+            require(not requested.keys() - {"result_ref", "fresh"}
+                    and (call["tool"] == SHOW or type(requested.get("fresh")) is bool),
+                    "Choose whether to recompute or inspect the issued result")
             item = self._checked_product(requested["result_ref"])
             bounds = json.loads(state["scope"]["series_reference"])
             require(all(item["options"].get(k) == v for k, v in bounds.items()),
                     "The saved result does not cover the requested parameters")
             selected: dict[str, Any] = dict(item["options"], input=self.materials.variables[item["source"]["id"]])
-            if requested.get("fresh"):
-                selected["fresh"] = True
+            if "fresh" in requested:
+                selected["fresh"] = requested["fresh"]
             operation = "refresh" if requested.get("fresh") else "recall"
             require(operation in reference_actions(item["proof"], state["nodes"]), "Use the verified comparison")
             host, binding = bind_reference(self.materials, item, operation, selected)
