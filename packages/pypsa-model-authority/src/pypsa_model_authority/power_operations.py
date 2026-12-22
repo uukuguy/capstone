@@ -8,7 +8,11 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from pypsa_model_authority.store import ModelStore, ModelStoreError
+from pypsa_model_authority.store import ModelStore, ModelStoreError, network_from_revision
+
+_AC_PF_MAX_BUSES = 128
+_AC_PF_MAX_LINES = 128
+_AC_PF_MAX_SNAPSHOTS = 96
 
 
 PUBLISHED_OPERATIONS = (
@@ -65,7 +69,7 @@ def execute_operation(
     target = ModelStore(target_root, run_id=run_id)
     try:
         revision = source.load_model(model_ref)
-        network = source.load_network(model_ref)
+        network = network_from_revision(revision, root=source.root)
     except (ModelStoreError, ValueError, KeyError, TypeError) as exc:
         raise OperationError("invalid_model_ref", "model reference is unavailable in the current run") from exc
 
@@ -239,7 +243,7 @@ def _validate_ac(
             raise OperationError("invalid_dispatch_ref", "dispatch schedule is invalid")
         network.generators_t.p_set[name] = [_finite(value) for value in values]
     report = network.pf(use_seed=True)
-    if not bool(report["converged"].to_numpy().all()):
+    if not _all_converged(report):
         raise OperationError("ac_not_converged", "AC validation did not converge")
     details: dict[str, object] = {
         "status": "ok", "condition": "converged",
@@ -280,18 +284,64 @@ def _run_ac_powerflow(
         report = network.pf(use_seed=True)
     except Exception as exc:
         raise OperationError("ac_not_converged", "standalone AC power flow did not converge") from exc
-    converged = report["converged"] if "converged" in report else None
-    if converged is None or converged.empty or not bool(converged.to_numpy().all()):
+    if not _all_converged(report):
         raise OperationError("ac_not_converged", "standalone AC power flow did not converge")
+
+    v_mag_pu = network.buses_t.v_mag_pu
+    lines_p0 = network.lines_t.p0
+    lines_q0 = network.lines_t.q0
+    bus_count = len(v_mag_pu.columns)
+    line_count = len(lines_p0.columns)
+    snapshot_count = len(network.snapshots)
+    if not bus_count or not snapshot_count:
+        raise OperationError("invalid_solver_result", "standalone AC power flow returned empty bus voltages")
+
+    v_values = v_mag_pu.to_numpy(dtype=float)
+    min_voltage_pu = _finite(float(v_values.min()))
+    max_voltage_pu = _finite(float(v_values.max()))
+
+    max_line_loading_mw: float | None = None
+    total_line_active_loss_mw: float | None = None
+    if line_count and len(lines_p0.index):
+        p0_values = lines_p0.to_numpy(dtype=float)
+        max_abs = float(abs(p0_values).max())
+        if math.isfinite(max_abs):
+            max_line_loading_mw = max_abs
+        lines_p1 = network.lines_t.p1
+        if list(lines_p1.columns) == list(lines_p0.columns) and len(lines_p1.index) == len(lines_p0.index):
+            loss_sum = float((p0_values + lines_p1.to_numpy(dtype=float)).sum())
+            if math.isfinite(loss_sum):
+                total_line_active_loss_mw = loss_sum
+
+    bus_voltage_pu, omitted_bus_count, omitted_snapshot_count = _bounded_series_by_component(
+        v_mag_pu, max_components=_AC_PF_MAX_BUSES, max_snapshots=_AC_PF_MAX_SNAPSHOTS,
+    )
+    line_active_power_mw, omitted_line_count, _ = _bounded_series_by_component(
+        lines_p0, max_components=_AC_PF_MAX_LINES, max_snapshots=_AC_PF_MAX_SNAPSHOTS,
+    )
+    line_reactive_power_mvar, _, _ = _bounded_series_by_component(
+        lines_q0, max_components=_AC_PF_MAX_LINES, max_snapshots=_AC_PF_MAX_SNAPSHOTS,
+    )
+
     details: dict[str, object] = {
         "status": "ok",
         "condition": "converged",
         "objective_kind": "not_applicable",
         "objective": None,
         "converged": True,
-        "bus_voltage_pu": _series_by_component(network.buses_t.v_mag_pu),
-        "line_active_power_mw": _series_by_component(network.lines_t.p0),
-        "line_reactive_power_mvar": _series_by_component(network.lines_t.q0),
+        "bus_count": bus_count,
+        "line_count": line_count,
+        "snapshot_count": snapshot_count,
+        "omitted_bus_count": omitted_bus_count,
+        "omitted_line_count": omitted_line_count,
+        "omitted_snapshot_count": omitted_snapshot_count,
+        "min_voltage_pu": min_voltage_pu,
+        "max_voltage_pu": max_voltage_pu,
+        "max_line_loading_mw": max_line_loading_mw,
+        "total_line_active_loss_mw": total_line_active_loss_mw,
+        "bus_voltage_pu": bus_voltage_pu,
+        "line_active_power_mw": line_active_power_mw,
+        "line_reactive_power_mvar": line_reactive_power_mvar,
     }
     return _publish(
         target,
@@ -301,6 +351,35 @@ def _run_ac_powerflow(
         "standalone-ac-power-flow/1.0",
         details,
     )
+
+
+def _all_converged(report: Any) -> bool:
+    if not isinstance(report, Mapping) and not hasattr(report, "__contains__"):
+        return False
+    if "converged" not in report:
+        return False
+    converged = report["converged"]
+    if converged is None or getattr(converged, "empty", True):
+        return False
+    values = converged.to_numpy().ravel().tolist()
+    return bool(values) and all(value is True for value in values)
+
+
+def _bounded_series_by_component(
+    frame: Any, *, max_components: int, max_snapshots: int,
+) -> tuple[dict[str, list[float]], int, int]:
+    ordered_columns = sorted(frame.columns, key=str)
+    selected_columns = ordered_columns[:max_components]
+    omitted_components = max(0, len(ordered_columns) - len(selected_columns))
+    total_snapshots = len(frame.index)
+    selected_rows = min(total_snapshots, max_snapshots)
+    omitted_snapshots = max(0, total_snapshots - selected_rows)
+    sliced = frame.iloc[:selected_rows]
+    series = {
+        str(name): [_finite(value) for value in sliced[name].tolist()]
+        for name in selected_columns
+    }
+    return series, omitted_components, omitted_snapshots
 
 
 def _series_by_component(frame: Any) -> dict[str, list[float]]:

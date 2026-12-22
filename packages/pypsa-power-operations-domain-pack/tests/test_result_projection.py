@@ -125,6 +125,16 @@ def test_project_standalone_ac_powerflow_result() -> None:
             "objective_kind": "not_applicable",
             "objective": None,
             "converged": True,
+            "bus_count": 140,
+            "line_count": 139,
+            "snapshot_count": 1,
+            "omitted_bus_count": 12,
+            "omitted_line_count": 11,
+            "omitted_snapshot_count": 0,
+            "min_voltage_pu": 0.998,
+            "max_voltage_pu": 1.0,
+            "max_line_loading_mw": 10.02,
+            "total_line_active_loss_mw": 0.04,
             "bus_voltage_pu": {"b0": [1.0], "b1": [0.998]},
             "line_active_power_mw": {"l0": [10.02]},
             "line_reactive_power_mvar": {"l0": [2.05]},
@@ -132,6 +142,11 @@ def test_project_standalone_ac_powerflow_result() -> None:
     }
     projection = _project(document)
     assert projection["status"] == "completed"
+    summary_ids = {item["metric_id"] for item in projection["summary"]}
+    assert {
+        "condition", "omitted_lines", "omitted_buses", "omitted_snapshots",
+        "min_voltage_pu", "max_voltage_pu", "max_line_loading_mw", "total_line_active_loss_mw",
+    } <= summary_ids
     tables = {item["table_id"]: item for item in projection["tables"]}
     assert set(tables) == {"bus_voltage", "line_active_power", "line_reactive_power"}
     assert tables["line_reactive_power"]["rows"][0]["cells"]["line"] == "l0"

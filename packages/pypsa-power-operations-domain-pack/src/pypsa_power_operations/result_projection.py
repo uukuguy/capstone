@@ -193,6 +193,21 @@ class PypsaOperationsResultProjector:
         omitted = details.get("omitted_line_count")
         if omitted is not None:
             summary.append(_summary("omitted_lines", "未展示线路", _finite(omitted, "omitted_line_count"), "条"))
+        omitted_buses = details.get("omitted_bus_count")
+        if omitted_buses is not None:
+            summary.append(_summary("omitted_buses", "未展示母线", _finite(omitted_buses, "omitted_bus_count"), "个"))
+        omitted_snapshots = details.get("omitted_snapshot_count")
+        if omitted_snapshots is not None:
+            summary.append(_summary("omitted_snapshots", "未展示时段", _finite(omitted_snapshots, "omitted_snapshot_count"), "个"))
+        for key, metric_id, label, unit in (
+            ("min_voltage_pu", "min_voltage_pu", "最低母线电压", "pu"),
+            ("max_voltage_pu", "max_voltage_pu", "最高母线电压", "pu"),
+            ("max_line_loading_mw", "max_line_loading_mw", "最大线路有功潮流", "MW"),
+            ("total_line_active_loss_mw", "total_line_active_loss_mw", "线路总有功损耗", "MW"),
+        ):
+            metric_value = details.get(key)
+            if metric_value is not None:
+                summary.append(_summary(metric_id, label, _finite(metric_value, key), unit))
         if "outage_set_id" in details and isinstance(details["outage_set_id"], str):
             summary.append(_summary("outage_set", "故障集合", details["outage_set_id"]))
         tables: list[dict[str, object]] = []

@@ -31,7 +31,12 @@
     }
   },
   "requires": ["application-granted model handoff"],
-  "produces": ["result_ref", "evidence_refs", "bounded AC power flow voltages and branch flows"],
+  "produces": [
+    "result_ref",
+    "evidence_refs",
+    "bounded AC power flow voltages and branch flows (up to 128 buses, 128 lines, 96 snapshots)",
+    "component/snapshot counts, omitted counts, and voltage/loss summary statistics"
+  ],
   "common_next": [],
   "recovery": {
     "ac_not_converged": ["Report that standalone AC power flow did not converge."],

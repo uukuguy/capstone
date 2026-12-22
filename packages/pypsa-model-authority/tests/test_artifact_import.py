@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import stat
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -329,20 +328,67 @@ def test_ac_powerflow_rejects_non_convergence(tmp_path: Path, monkeypatch: pytes
     input_ref, _ = _stage_pypsa_grant(source)
     imported = execute("model.artifact.import", {"input_ref": input_ref}, source, run_id="run-nc")
 
-    def non_converged_pf(self, *args, **kwargs):
-        return {"converged": pd.DataFrame([[False]], index=self.snapshots, columns=["0"])}
+    for bad_value in (False, float("nan")):
+        def bad_pf(self, *args, _val=bad_value, **kwargs):
+            return {"converged": pd.DataFrame([[_val]], index=self.snapshots, columns=["0"])}
 
-    monkeypatch.setattr(pypsa.Network, "pf", non_converged_pf)
-    with pytest.raises(OperationError) as exc:
-        execute_operation(
-            "operations.ac_powerflow",
-            {"model_ref": imported["model_ref"]},
-            target,
-            source,
-            run_id="run-nc",
-        )
-    assert exc.value.code == "ac_not_converged"
-    assert not (target / "results").exists()
+        monkeypatch.setattr(pypsa.Network, "pf", bad_pf)
+        with pytest.raises(OperationError) as exc:
+            execute_operation(
+                "operations.ac_powerflow",
+                {"model_ref": imported["model_ref"]},
+                target,
+                source,
+                run_id="run-nc",
+            )
+        assert exc.value.code == "ac_not_converged"
+        assert not (target / "results").exists()
+
+
+def test_ac_powerflow_bounds_large_network_payload(tmp_path: Path) -> None:
+    net = pypsa.Network()
+    bus_count = 140
+    net.add("Bus", "b000", v_nom=220.0)
+    net.add("Generator", "g000", bus="b000", control="Slack", p_set=10.0)
+    for index in range(1, bus_count):
+        bus_id = f"b{index:03d}"
+        net.add("Bus", bus_id, v_nom=220.0)
+        net.add("Load", f"d{index:03d}", bus=bus_id, p_set=0.1, q_set=0.02)
+        net.add("Line", f"l{index:03d}", bus0="b000", bus1=bus_id, r=0.5, x=2.5, s_nom=100.0)
+
+    source = tmp_path / "runs" / "run-large" / "domains" / "model"
+    target = source.parent / "operations"
+    source.mkdir(parents=True, mode=0o700)
+    target.mkdir(parents=True, mode=0o700)
+    input_ref, _ = _stage_pypsa_grant(source, net=net)
+    imported = execute("model.artifact.import", {"input_ref": input_ref}, source, run_id="run-large")
+
+    result = execute_operation(
+        "operations.ac_powerflow",
+        {"model_ref": imported["model_ref"]},
+        target,
+        source,
+        run_id="run-large",
+    )
+    assert result["converged"] is True
+    assert result["bus_count"] == 140
+    assert result["line_count"] == 139
+    assert result["snapshot_count"] == 1
+    assert result["omitted_bus_count"] == 12
+    assert result["omitted_line_count"] == 11
+    assert result["omitted_snapshot_count"] == 0
+    assert len(result["bus_voltage_pu"]) == 128
+    assert len(result["line_active_power_mw"]) == 128
+    assert len(result["line_reactive_power_mvar"]) == 128
+    assert result["min_voltage_pu"] <= result["max_voltage_pu"]
+    assert result["max_line_loading_mw"] >= 0.0
+    assert result["total_line_active_loss_mw"] >= 0.0
+
+    loaded = ModelStore(target, run_id="run-large").load(result["result_ref"], "result")
+    assert loaded["details"]["omitted_bus_count"] == 12
+    assert loaded["details"]["omitted_line_count"] == 11
+    verify_operation_result(target, source, "run-large", result["result_ref"])
+    verify_operation_evidence(target, source, "run-large", result["evidence_refs"][0])
 
 
 def test_ac_powerflow_rejects_not_power_flow_ready_and_demo_only(
