@@ -338,13 +338,11 @@ def checked_native_context(value):
     for resource in resources:
         if checked_resource(resource) != resource:
             raise ValueError('resource manifest is not canonical')
-    if 'work_selection' in value:
-        from .work_selection import checked_selection
-        checked_selection(value['work_selection'], resources=resources)
     from .continuation_resources import checked_origin
     origins = value.get('resource_origins', [])
     # Each entry has already passed checked_resource and canonical equality.
     by_id = {item['resource_id']: item for item in cast(list[dict], resources)}
+    attached = None
     if 'work_inputs' in value:
         inputs = value['work_inputs']
         session = value.get('session_work')
@@ -357,6 +355,11 @@ def checked_native_context(value):
                        or by_id[key]['thread_id'] != session['thread_id'] for key in attached)
                 or len(set(attached)) != len(attached)):
             raise ValueError('Invalid instruction file selection')
+    if 'work_selection' in value:
+        from .work_selection import checked_selection, REPORT_SCHEMA
+        selected = checked_selection(value['work_selection'], resources=resources, attached=attached)
+        if selected['schema'] == REPORT_SCHEMA and 'work_inputs' not in value:
+            raise ValueError('Missing report input selection')
     if (not isinstance(origins, list) or len(by_id) != len(resources)
             or len({item['resource_id'] for item in origins
                     if isinstance(item, dict) and isinstance(item.get('resource_id'), str)}) != len(origins)):

@@ -154,7 +154,11 @@ export function seriesTool(config,bash){
         signal?.throwIfAborted();
         throw Error('The isolated series calculation did not return a usable result.');
       }
-      if(result?.error)throw Error(result.error);
+      if(result?.error){
+        if(!['source_version','window_too_long','window_too_short'].includes(result.reason))throw Error(result.error);
+        return {isError:true,content:[{type:'text',text:result.error}],
+          details:{capability:seriesName,ok:false,reason:result.reason}};
+      }
       if(result?.schema!=='sampled-series/2'||result.sha256!==sha256)throw Error('Invalid series receipt.');
       return {content:[{type:'text',text:JSON.stringify(result)}],
         details:{capability:seriesName,ok:true,variable,selection:args,...(previous?{revalidated:true}:{}),
@@ -671,7 +675,8 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     const packet={observations,findings,objects,limits,index,...other,diagnostic,decision_need};
     if(packet.scope)packet.scope=Object.fromEntries(Object.entries(packet.scope)
       .filter(([name])=>!name.startsWith('recheck_')&&!name.startsWith('bind_recheck_')&&
-        !['parameter_edit','replacement','scope_choice','resume_scope','resume_target','staged_source'].includes(name)));
+        !['parameter_edit','replacement','scope_choice','resume_scope','resume_target','staged_source',
+          'output_read','output_selection'].includes(name)));
     // A checked response continues one specific request. Keep that request
     // with the current selection, separate from historical model judgments.
     const prior=packet.historical_work;

@@ -34,10 +34,14 @@ MAX_SIGNALS = 8
 class SeriesError(ValueError):
     """A public, path-free description of a scoped analysis limitation."""
 
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
-def check(condition, message):
+
+def check(condition, message, *, reason=None):
     if not condition:
-        raise SeriesError(message)
+        raise SeriesError(message, reason)
 
 
 def positive(value):
@@ -52,7 +56,8 @@ def _read(path, expected):
     # Storage can hold larger inputs. This action has a separate work budget.
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as source:
         data = source.read(MAX_BYTES + 1)
-    check(len(data) <= MAX_BYTES and sha256(data).hexdigest() == expected, "The input version changed.")
+    check(len(data) <= MAX_BYTES and sha256(data).hexdigest() == expected, "The input version changed.",
+          reason="source_version")
     start = data[:65536]
     try:
         start.rpartition(b"\n")[0].decode("utf-8-sig")
@@ -331,7 +336,8 @@ def analyze(path, expected, options):
     n = len(rows)
     if "last_seconds" in options:
         n = math.floor(options["last_seconds"] * rate + 1e-8)
-        check(32 <= n <= len(rows), "The selected window must contain 32 or more available samples.")
+        check(n <= len(rows), "The selected window exceeds the available samples.", reason="window_too_long")
+        check(32 <= n, "The selected window must contain 32 or more samples.", reason="window_too_short")
     signals = []
     values, auxiliary = _columns(rows, col - 1, times, selection, n)
     for i, x in values:
@@ -369,7 +375,7 @@ if __name__ == "__main__":
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             output = run()
     except SeriesError as err:
-        output = {"error": str(err)}
+        output = {"error": str(err), **({"reason": err.reason} if err.reason else {})}
     except (ValueError, TypeError, KeyError, OSError, OverflowError, ArithmeticError, csv.Error):
         output = {"error": "The selected input could not be verified as a finite numeric series."}
     print(json.dumps(output, ensure_ascii=False, allow_nan=False, separators=(",", ":")))

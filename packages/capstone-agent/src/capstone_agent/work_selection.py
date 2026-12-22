@@ -9,6 +9,7 @@ from capability_agent.runtime import work_acceptance
 from capability_agent.runtime.work_graph import InvalidPlan, digest, identifier, require, text
 
 SCHEMA = "work-selection/1"
+REPORT_SCHEMA = "work-selection/2"
 _FIELDS = {"id", "start", "quote", "resource_id", "version", "sha256", "operation", "parameters"}
 
 
@@ -18,6 +19,8 @@ def supported(binding, selection):
     capability = (binding or {}).get("capability") or {}
     return (capability.get("work_runtime", {}).get("schema") == WORK_SCHEMA
             and capability.get("work_selection_schema") == SCHEMA
+            and (selection.get("schema") == SCHEMA or
+                 selection.get("schema") == REPORT_SCHEMA and capability.get("work_report_schema") == REPORT_SCHEMA)
             and ("bash" in capability.get("native_builtin_tools", ())
                  or not any(item["operation"] == "series" for item in selection["requirements"])))
 
@@ -46,9 +49,12 @@ def _series_parameters(args):
                 and band[1] <= args.get("sample_rate_hz", 1e6) / 2, "Invalid frequency range")
 
 
-def checked_selection(value, *, instruction=None, resources=None):
+def checked_selection(value, *, instruction=None, resources=None, attached=None):
     """Check at message admission, resource freeze, and before creating a Work."""
-    require(isinstance(value, dict) and value.keys() == {"schema", "requirements"} and value["schema"] == SCHEMA
+    report = isinstance(value, dict) and value.get("schema") == REPORT_SCHEMA
+    require(isinstance(value, dict) and (
+            value.keys() == {"schema", "requirements"} and value["schema"] == SCHEMA or
+            report and value.keys() == {"schema", "requirements", "delivery"} and value["delivery"] == "report")
             and isinstance(value["requirements"], list) and 1 <= len(value["requirements"]) <= 16,
             "Invalid work selection")
     by_id = {}
@@ -74,7 +80,28 @@ def checked_selection(value, *, instruction=None, resources=None):
             _series_parameters(row["parameters"])
         else:
             require(row["operation"] == "preview" and row["parameters"] == {}, "Unsupported selected read")
+        if report:
+            require(len(value["requirements"]) == 1 and row["operation"] == "series" and start == 0
+                    and (instruction is None or quote == instruction)
+                    and (attached is None or attached == [] or attached == [identity])
+                    and all(row["parameters"].get(k) == v for k, v in series_reference(quote).items()),
+                    "Report requires one full selected calculation")
     return deepcopy(value)
+
+
+def report_stamp(requirement, instruction, source, parameters):
+    """Bind the application choice without storing another copy of the instruction."""
+    return digest([REPORT_SCHEMA, "report", requirement, digest(instruction), source, parameters])
+
+
+def selected_report(selection, instruction, inputs):
+    if not selection or selection.get("schema") != REPORT_SCHEMA:
+        return None
+    require(isinstance(inputs, dict) and inputs.get("schema") == "work-inputs/1"
+            and isinstance(inputs.get("attached"), list), "Missing report input selection")
+    item, = checked_selection(selection, instruction=instruction, attached=inputs["attached"])["requirements"]
+    source = dict(id=item["resource_id"], version=item["version"], sha256=item["sha256"])
+    return report_stamp("require_" + digest(item["id"])[:32], instruction, source, item["parameters"])
 
 
 def compile_selection(value, instruction, resources):

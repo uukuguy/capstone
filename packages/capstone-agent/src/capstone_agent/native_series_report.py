@@ -464,6 +464,33 @@ def bind_report(nodes, delivery, instruction):
                 refs=list(dict.fromkeys([*delivery["refs"], *keys])))
 
 
+def output_notice(state):
+    """Report the failed stage. Do not copy a tool error, preview or draft into a reply."""
+    nodes = state["nodes"]
+    row = nodes[state["scope"]["output_read"]]
+    require(row["status"] != "ok" and row["tool"] == SERIES, "Unexpected measurement failure")
+    zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))
+    if any(nodes[key]["status"] != "ok" for key in row["depends"]):
+        return ("未能取得指定版本的文件，计算尚未开始。已保存执行记录。请检查该文件是否仍可用。" if zh else
+                "The selected file version was unavailable. The calculation did not start. "
+                "The record is saved. Check that the file is still available.")
+    reason = (row.get("receipt") or {}).get("outline", {}).get("rejected")
+    if reason == "source_version":
+        return ("文件内容与所选版本不一致，已停止计算并保存记录。请重新选择文件版本。" if zh else
+                "The file contents differ from the selected version. The calculation stopped. "
+                "The record is saved. Select the file version again.")
+    if reason == "window_too_long":
+        return ("文件中的采样数据不足以覆盖指定时窗，未缩短时窗计算。已保存记录。请指定更短的时窗或补充数据。" if zh else
+                "The samples do not cover the requested interval. No shorter interval was substituted. "
+                "The record is saved. Select a shorter interval or provide more data.")
+    if reason == "window_too_short":
+        return ("所选时窗内的采样点太少，无法完成计算。已保存记录。请指定更长的时窗。" if zh else
+                "The selected interval has too few samples. The record is saved. Select a longer interval.")
+    return ("未能核实指定范围的时序计算结果。已保存执行记录。请检查文件的时间列、采样范围和所选参数。" if zh else
+            "The selected calculation did not produce a verified result. The record is saved. "
+            "Check the time column, sample range and selected parameters.")
+
+
 def measurement_reply(nodes, instruction, *, policy=POLICY, selected=None):
     """Render a closed measurement or the precise product selected for display."""
     route, _ = _material_route(nodes)

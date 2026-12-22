@@ -286,6 +286,7 @@ check-harness: check-harness-lean
 		packages/capstone-agent/tests/test_answer_*.py
 	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
 		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
+		packages/capstone-agent/tests/general-sdk-capacity.test.mjs \
 		packages/capstone-agent/tests/resource-range-sdk.test.mjs
 	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx \
 		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx src/readerAdmission.test.ts

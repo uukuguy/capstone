@@ -1019,8 +1019,46 @@ def verify_parameter_edit(state):
             "Parameter instruction is not bound to the read")
 
 
+def _verify_output(state):
+    """Only a closed host computation can use the no-model delivery route."""
+    from capability_agent.runtime.work_acceptance import check_output_plan
+    from .work_selection import report_stamp
+
+    scope, nodes = state["scope"], state["nodes"]
+    if "output_read" not in scope:
+        require("output_selection" not in scope, "Missing output target")
+        return
+    reads = check_output_plan(state)
+    key = scope["output_read"]
+    row = nodes[key]
+    require(not state["model_count"] and row["tool"] == SERIES and row["scope"] == scope
+            and ("output_selection" in scope) != ("parameter_edit" in scope)
+            and len(reads) == 1 + len(row["depends"]) <= 2, "Invalid output operation")
+    if "parameter_edit" in scope:
+        return
+    if row["depends"]:
+        prep = nodes[row["depends"][0]]
+        # OPEN is granted for the current resource catalog. Its inputs do
+        # not depend on the calculation's time or frequency selection.
+        require(prep["tool"] == OPEN and prep["scope"] == {} and set(prep["arguments"]) == {"resource_id"},
+                "Invalid report dependency")
+    else:
+        require("reference_policy" in scope, "Missing report source")
+    if row["status"] == "ok":
+        identifier, version, sha = _series_source(row, nodes)
+        source = dict(id=identifier, version=version, sha256=sha)
+        params = {k: v for k, v in row["arguments"].items() if k != "input"}
+        rule, = nodes.keys() - reads
+        require((not row["depends"] or nodes[row["depends"][0]]["arguments"]["resource_id"] == identifier)
+                and scope["output_selection"] == report_stamp(rule, state["instruction"], source, params)
+                and scope.get("work_inputs") in {digest(dict(schema="work-inputs/1", attached=attached))
+                                                 for attached in ([], [identifier])},
+                "Report does not match the selected source and parameters")
+
+
 def verify_predecessor(state):
     _check_resume_scope(state["scope"])
+    _verify_output(state)
     verify_parameter_edit(state)
     replaced = False
     for row in state["nodes"].values():

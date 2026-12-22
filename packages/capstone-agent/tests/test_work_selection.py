@@ -14,6 +14,8 @@ SOURCE = dict(resource_id="resource_001", version=7, sha256="1"*64, size_bytes=1
 ITEM = dict(id="measurement", start=6, quote="核对这段", resource_id=SOURCE["resource_id"],
             version=7, sha256=SOURCE["sha256"], operation="series", parameters={"columns": [2], "band_hz": [.1, 1]})
 SELECTION = {"schema": "work-selection/1", "requirements": [ITEM]}
+REPORT_ITEM = dict(ITEM, start=0, quote=TEXT)
+REPORT = {"schema": "work-selection/2", "delivery": "report", "requirements": [REPORT_ITEM]}
 
 
 def validate(value, **fields):
@@ -89,7 +91,29 @@ def test_transport_ownership_and_single_value_are_verified_separately():
             _program_body([text, trailer], details, task, call)
 
 
-def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store):
+def test_report_requires_exact_scope_a_single_result_and_an_explicit_contract():
+    assert validate(REPORT)["work_selection"] == REPORT
+    for invalid in (dict(REPORT, schema=SELECTION["schema"]), dict(REPORT, delivery="auto"),
+                    dict(REPORT, fallback=True), dict(REPORT, requirements=[ITEM]),
+                    dict(REPORT, requirements=[dict(REPORT_ITEM, quote=TEXT[:-1])]),
+                    dict(REPORT, requirements=[REPORT_ITEM, dict(REPORT_ITEM, id="second")]),
+                    dict(REPORT, requirements=[dict(REPORT_ITEM, operation="preview", parameters={})])):
+        with pytest.raises(InputRejected):
+            validate(invalid)
+    line = "只看最后 60 秒。"
+    chosen = dict(REPORT_ITEM, quote=line, parameters={"last_seconds": 60})
+    exact = dict(REPORT, requirements=[chosen])
+    assert validate(exact, text=line)["work_selection"] == exact
+    for args in ({}, {"last_seconds": 90}):
+        with pytest.raises(InputRejected):
+            validate(dict(REPORT, requirements=[dict(chosen, parameters=args)]), text=line)
+    for attached in (["other"], ["other", ITEM["resource_id"]]):
+        with pytest.raises(ValueError):
+            checked_selection(REPORT, resources=[SOURCE], attached=attached)
+
+
+@pytest.mark.parametrize("selection", [SELECTION, REPORT])
+def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store, selection):
     from capstone_agent.artifacts import MemoryObjectStore
     from capstone_agent.native_task_context import native_context_for
     from capstone_agent.native_work import SCHEMA as WORK_SCHEMA
@@ -103,11 +127,11 @@ def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store)
     uid = uploads.begin(thread, 'data.csv', 4, 'scope', True)['upload_id']
     uploads.part(thread, uid, 0, b'abcd')
     resource = uploads.complete(thread, uid)
-    item = {**ITEM, **{k: resource[k] for k in ("resource_id", "version", "sha256")}}
+    item = {**selection["requirements"][0], **{k: resource[k] for k in ("resource_id", "version", "sha256")}}
 
     def send(identity, selected):
         payload = dict(work_mode="aligned", attachment_refs=[resource["resource_id"]],
-                       text=TEXT, work_selection=dict(SELECTION, requirements=[selected]))
+                       text=TEXT, work_selection=dict(selection, requirements=[selected]))
         return service.submit_command(command(service, thread, 'send_message', identity, payload=payload))
 
     executor = native_executor()
@@ -116,6 +140,10 @@ def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store)
     executor.capability = {**executor.capability, 'work_runtime': {'schema': WORK_SCHEMA},
                            'work_selection_schema': SELECTION['schema']}
     service.set_native_executor(executor)
+    if selection == REPORT:
+        assert send("legacy", item).status == "rejected"
+        executor.capability = {**executor.capability, "work_report_schema": REPORT["schema"]}
+        service.set_native_executor(executor)
     assert send("mismatch", dict(item, version=item["version"] + 1)).status == "rejected"
     assert uploads.resources(thread) == []
     receipt = send("selected", item)
@@ -124,6 +152,7 @@ def test_selected_read_is_frozen_for_the_same_attempt_in_both_stores(chat_store)
     assert claim.task_context.binding.work_id == receipt.target["id"]
     binding = service._native_binding
     context = native_context_for(claim, binding)
+    assert context["work_selection"]["schema"] == selection["schema"]
     assert context["work_selection"]["requirements"] == [item]
     assert context["work_inputs"] == {"schema": "work-inputs/1", "attached": [item["resource_id"]]}
     from capstone_agent.native_task_context import checked_native_context
@@ -187,7 +216,9 @@ def test_parameter_edit_rebinds_one_verified_operation_without_selecting_a_new_s
     def compile(text=instruction, **edits):
         return parameter_edit(text, **{**args, **edits})
 
-    plan, rules, origin = compile()
+    compiled = compile()
+    assert compiled is not None
+    plan, rules, origin = compiled
     assert len(plan) == 2 and len(rules) == 1 and origin
     assert rules[0]["quote"] == instruction and rules[0]["read"] == plan[1]["id"]
     assert plan[1]["arguments"] == {**product["options"], **series_reference(instruction), "input": "CAPSTONE_INPUT_1"}

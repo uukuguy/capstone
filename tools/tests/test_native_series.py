@@ -120,6 +120,10 @@ def test_subprocess_accepts_only_the_bound_input_and_returns_no_private_path(tmp
     assert output["samples"] == 3200
     assert "error" in run(dict(request, variable="HOME"))
     assert "error" in run(dict(request, options={"command":"pwd"}))
+    assert run(dict(request, sha256="0"*64))["reason"] == "source_version"
+    for window, reason in ((81, "window_too_long"), (.5, "window_too_short")):
+        refused = run(dict(request, options={"last_seconds": window}))
+        assert set(refused) == {"error", "reason"} and refused["reason"] == reason
 
 
 def test_once_per_record_drift_is_distinct_from_a_repeatable_component(tmp_path):

@@ -644,9 +644,10 @@ class GeneralPiHost:
             self.capability['llm_call_pool'] = dict(LLM_CALL_POOL_POLICY)
         if getattr(run_task, 'autonomous_work', False) is True:
             from .native_work import SCHEMA as WORK_SCHEMA
-            from .work_selection import SCHEMA as WORK_SELECTION_SCHEMA
+            from .work_selection import SCHEMA as WORK_SELECTION_SCHEMA, REPORT_SCHEMA
             self.capability['work_runtime'] = {'schema': WORK_SCHEMA}
             self.capability['work_selection_schema'] = WORK_SELECTION_SCHEMA
+            self.capability['work_report_schema'] = REPORT_SCHEMA
         if getattr(run_task, 'experimental_llm_pool', False) is True or 'work_runtime' in self.capability:
             from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
             self.capability['model_request_pool'] = dict(MODEL_REQUEST_POOL_POLICY)

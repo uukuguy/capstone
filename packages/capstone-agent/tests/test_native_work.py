@@ -3982,8 +3982,7 @@ def test_transient_failure_does_not_consume_the_open_file_selection(tmp_path):
     assert port.work.journal.load(replay=True)["nodes"]["t6_0"]["status"] == "ok"
 
 
-@pytest.mark.parametrize("corrupt", [False, True])
-def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path, numeric_python, monkeypatch, corrupt):
+def _selected_material(tmp_path, monkeypatch, *, unavailable=False):
     from math import sin, pi
     from uuid import UUID
     from itertools import count
@@ -3997,7 +3996,15 @@ def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path,
     for num in range(1, 5):
         key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
         record = dict(ok=True, path=str(path), resource=resource)
+        if unavailable:
+            record = dict(ok=False, error="File unavailable")
         (tmp_path / "rpc" / "responses" / key).write_text(json.dumps(record))
+    return cfg, resource, path, data
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path, numeric_python, monkeypatch, corrupt):
+    cfg, resource, path, data = _selected_material(tmp_path, monkeypatch)
     if corrupt:
         path.write_bytes(data.replace(b"0.0,", b"0.9,", 1))
     item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
@@ -4027,6 +4034,54 @@ def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path,
         assert report["samples"] == 1200 and report["source_rows"] == 3200
         assert "1.25" in json.dumps(work_view(requests[0]))
         assert str(path) not in json.dumps(requests, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("outcome", ["measured", "short", "tiny", "unavailable", "corrupt"])
+def test_selected_report_never_starts_a_model_or_substitutes_a_preview(tmp_path, numeric_python, monkeypatch, outcome):
+    from copy import deepcopy
+    from capstone_agent.native_materials import verify_predecessor
+    cfg, resource, path, data = _selected_material(tmp_path, monkeypatch, unavailable=outcome == "unavailable")
+    session, task = same_work_request(1)
+    cfg.update(context=session["context"], taskId=task.task_id)
+    seconds = {"short": 90, "tiny": 0.5}.get(outcome, 30)
+    task.instruction = cfg["input"]["text"] = f"取最后 {seconds} 秒。"
+    item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+    chosen: dict[str, Any] = dict(item, id="calculation", start=0, quote=task.instruction, operation="series",
+                  parameters=dict(time_column=1, columns=[2], last_seconds=seconds))
+    selection = dict(schema="work-selection/2", delivery="report", requirements=[chosen])
+    task.native_context.update(work_selection=selection,
+                               work_inputs={"schema": "work-inputs/1", "attached": [resource["resource_id"]]})
+    if outcome == "corrupt":
+        path.write_bytes(data.replace(b"0.0,", b"0.9,", 1))
+    answers = []
+    requests, events, state = run_sdk(tmp_path, cfg, [], task=task,
+                                      on_checkpoint=lambda answer, events: answers.append(answer))
+    assert not requests and not any(event["type"] == "turn_start" for event in events)
+    assert state["read_count"] == (1 if outcome == "unavailable" else 2)
+    key = state["scope"]["output_read"]
+    measured = state["nodes"][key]
+    assert measured["tool"] == "agent_series_analyze" and measured["arguments"]["last_seconds"] == seconds
+    assert answers == [state["result"]["text"]] and str(path) not in answers[0]
+    receipt = delivery_receipt(tmp_path, task, answers[0])
+    expected = "complete" if outcome == "measured" else "limited"
+    assert receipt["acceptance"]["verdict"] == receipt["outcome"] == expected
+    assert ("1.25 Hz" in answers[0]) == (outcome == "measured")
+    if outcome == "measured":
+        assert "1200" in answers[0] and state["result"]["references"] == {key: measured["receipt"]["ref"]}
+        copy = deepcopy(state)
+        copy["scope"]["output_selection"] = "0" * 64
+        for row in copy["nodes"].values():
+            if "scope" in row:
+                row["scope"]["output_selection"] = "0" * 64
+        with pytest.raises(ValueError):
+            verify_predecessor(copy)
+    else:
+        assert not state["result"]["references"] and state["result"]["limits"]
+        expected = {"short": "未缩短", "unavailable": "尚未开始", "corrupt": "所选版本", "tiny": "更长的时窗"}
+        assert "模型" not in answers[0] and "已" in answers[0] and expected[outcome] in answers[0]
+    chosen["parameters"]["columns"] = [3]
+    with pytest.raises(ValueError):
+        delivery_receipt(tmp_path, task, answers[0])
 
 
 def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work(tmp_path):
@@ -4393,7 +4448,11 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
             request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
                 dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
-        responses: list[Any] = [] if amendment else [DONE] if protected else [first, choice, DONE]
+            if report:
+                request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
+                request.native_context["work_selection"].update(schema="work-selection/2", delivery="report")
+                request.native_context["work_selection"]["requirements"][0].update(quote=request.instruction)
+        responses: list[Any] = [] if amendment or protected and report else [DONE] if protected else [first, choice, DONE]
         sent = []
         if passive:
             responses = [DONE] if passive == "concept" else [first, DONE]
@@ -4511,7 +4570,7 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             return state, {}
         if lookup or amendment or protected:
             requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
-            assert len(requests) == (1 if lookup == "refresh" or amendment else 0)
+            assert len(requests) == (1 if lookup == "refresh" or amendment or protected and args.get("fresh") else 0)
             assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == [
                 "agent_show_saved_result" if show else "agent_series_analyze"]
         if lookup:
@@ -4709,8 +4768,13 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
             _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-18",
                            "Show the prior result without recalculating.", forged["result"]["text"])
     execute(20, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
-    execute(21, {}, body=replacement, executor=upgraded, goal=2, program=True)
-    invalidated, _ = execute(22, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    for index, options, effects in ((21, dict(opts, last_seconds=40), ["lookup"]), (22, forced, ["bind", "run"])):
+        state, checked = execute(index, options, body=replacement, executor=upgraded, goal=2, protected=True, report=True)
+        assert state["model_count"] == 0 and state["read_count"] == 1 and len(state["nodes"]) == 2
+        assert state["result"]["acceptance"]["verdict"] == "complete"
+        assert checked["reference"]["effects"] == effects
+    execute(23, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(24, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
     assert "recheck_0" not in invalidated["scope"]
 
 

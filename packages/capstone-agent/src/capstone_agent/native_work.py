@@ -34,8 +34,9 @@ from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUR
                                series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
-                                   check_projected_draft, draft_route, measurement_reply, timeout_report, verify_report)
-from .work_selection import parameter_edit, plan_references, series_action, series_reference
+                                   check_projected_draft, draft_route, measurement_reply, output_notice, timeout_report,
+                                   verify_report)
+from .work_selection import parameter_edit, plan_references, selected_report, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
 _SELECTIONS = {
@@ -414,7 +415,7 @@ def _matches_session(link, prior, previous, record, state):
     if result.get("status") != "completed" or not isinstance(result.get("answer"), str):
         return False
     expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
-                              request["instruction"], result["answer"])
+                              request["instruction"], result["answer"], native=prior)
     return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
 
 
@@ -620,8 +621,10 @@ class NativeWork:
         if any(not self.materials.admits(item["source"]) for item in self.products):
             self.products = []
         self.parameter_edit = None
+        from .native_task_context import public_document
+        self.output_selection = selected_report(public_document(native.get("work_selection")), self.input,
+                                                public_document(native.get("work_inputs")))
         if self.products:
-            from .native_task_context import public_document
             amendment = parameter_edit(self.input, products=self.products,
                 inputs=public_document(native.get("work_inputs")), resources=config.get("resourceReferences", ()),
                 planned=read_plan is not None or requirements is not None,
@@ -635,6 +638,12 @@ class NativeWork:
         if (prior and self.products and not prior.guards and read_plan and requirements
                 and (self.parameter_edit or "work_selection" in native)):
             read_plan, self.bound_reads = plan_references(read_plan, requirements, self.products, self.materials)
+        self.output_read = None
+        if self.parameter_edit or self.output_selection:
+            if not (requirements and len(requirements) == 1 and read_plan) or (
+                    prior and prior.guards or config["alignment"].get("response")):
+                raise InvalidPlan("Ambiguous output selection")
+            self.output_read = requirements[0]["read"]
         self.programs = {}
         selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
         if selected:
@@ -722,6 +731,10 @@ class NativeWork:
                         scope["bind_" + item["proof"]["slot"]] = digest([item["stamp"], variable])
                 if self.parameter_edit:
                     scope["parameter_edit"] = self.parameter_edit
+                if self.output_read:
+                    scope["output_read"] = self.output_read
+                if self.output_selection:
+                    scope["output_selection"] = self.output_selection
         native = getattr(self.request, "native_context", None)
         if native and "session_work" in native:
             scope["session_work"] = digest(public_document(native["session_work"]))
@@ -953,12 +966,6 @@ class NativeWork:
         if route["action"] == "execute":
             return {"action": "execute", "calls": self._dispatch()}
         if route["action"] == "model":
-            if self.parameter_edit and not self.supplements:
-                state = self.work.journal.load()
-                if (not state["model_count"] and len(state["nodes"]) == (2 if self.bound_reads else 3)
-                        and not delivery_limits(state["nodes"])
-                        and all(r["status"] in {"ok", "resolved"} for r in state["nodes"].values())):
-                    return {"action": "direct", "through": state["seq"]}
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
             previous = selected.historical if selected and selected.predecessor == self.predecessor else None
             options = None
@@ -1033,11 +1040,13 @@ class NativeWork:
         return answer["text"]
 
     def finish_direct(self, route):
-        """A single parameter replacement needs only its verified result."""
+        """The host binds a single requested product to its checked result."""
         require(not self.claim and not self.calls and not self.terminal and not self.supplements,
                 "Direct delivery is unavailable")
         state = self.work.journal.load()
-        require(self.parameter_edit and state["scope"].get("parameter_edit") == self.parameter_edit
+        require(self.output_read and state["scope"].get("output_read") == self.output_read
+                and state["scope"].get("output_selection") == self.output_selection
+                and state["scope"].get("parameter_edit") == self.parameter_edit
                 and not state["model_count"] and len(state["nodes"]) == (2 if self.bound_reads else 3),
                 "Open delivery contract")
         verify_predecessor(state)
@@ -1049,13 +1058,18 @@ class NativeWork:
         """The host owns this receipt. Never publish a rejected model draft."""
         require(not self.claim and not self.calls and not self.terminal, "Work is still running")
         reason = route["reason"]
-        require(reason in {"no_progress", "model_budget"}, "Unknown work limit")
+        require(reason in {"no_progress", "model_budget", "output_incomplete"}, "Unknown work limit")
         message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
                    "本次任务已达到模型调用上限，尚未完成全部要求。")
         message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
-        nodes = self.work.journal.load()["nodes"]
+        state = self.work.journal.load()
+        nodes = state["nodes"]
         limits = material_limits(nodes, delivery_limits(nodes))
-        delivery = bind_report(nodes, dict(text=message, refs=[], outcome="limited", limits=limits), self.input)
+        if reason == "output_incomplete":
+            verify_predecessor(state)
+            delivery = dict(text=output_notice(state), refs=[], limits=limits)
+        else:
+            delivery = bind_report(nodes, dict(text=message, refs=[], outcome="limited", limits=limits), self.input)
         return self.work.finish_limit(delivery["text"], expected=route["through"], capacity=self.capacity,
                                       additional_limits=delivery["limits"], references=delivery["refs"])
 
@@ -1564,6 +1578,11 @@ class NativeWork:
         else:
             if name in self.resources and not failed:
                 preview, outline = self.materials.receipt(name, call, result)
+            if name == SERIES and failed:
+                failure = result.get("details") or {}
+                if (isinstance(failure, dict) and failure.get("capability") == SERIES and failure.get("ok") is False
+                        and failure.get("reason") in ("source_version", "window_too_long", "window_too_short")):
+                    outline = {"rejected": failure["reason"]}
             if name in MEASUREMENTS and not failed:
                 current = self.work.journal.load()["nodes"]
                 try:
@@ -1696,16 +1715,26 @@ def delivery_receipt(root, request, answer):
         state = WorkJournal(path, workspace, attempt, read_only=True).load()
     except sqlite3.Error as error:
         raise ValueError("Cannot verify work delivery") from error
-    return _bound_receipt(state, task, workspace, attempt, request.instruction, answer)
+    return _bound_receipt(state, task, workspace, attempt, request.instruction, answer,
+                          native=getattr(request, "native_context", None))
 
 
-def _bound_receipt(state, task, workspace, attempt, instruction, answer):
+def _bound_receipt(state, task, workspace, attempt, instruction, answer, *, native=None):
+    from .native_task_context import public_document
+
     result = state.get("result") or {}
     require(state.get("status") == "done" and task in state["instructions"]
             and result.get("text") == answer and bool(answer.strip()), "Unmatched work delivery")
     nodes = state["nodes"]
     limits = result["limits"]
     work_acceptance.verify(state, nodes, result)
+    if state["scope"].get("instruction") == task:
+        expected = selected_report(public_document((native or {}).get("work_selection")), instruction,
+                                   public_document((native or {}).get("work_inputs")))
+        require(state["scope"].get("output_selection") == expected, "Report differs from the admitted selection")
+        if expected:
+            require(state["scope"].get("work_inputs") == digest(public_document((native or {}).get("work_inputs"))),
+                    "Report inputs changed")
     require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
     marker = state.get("interruption")
     if marker is not None:
@@ -1723,7 +1752,8 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                     for row in nodes.values() if row.get("tool") in MEASUREMENTS and row["status"] == "ok"),
                 "Missing report policy")
     check_coverage = state["scope"].get("material_policy") in {"material-receipt/2", MATERIAL_POLICY}
-    if result["outcome"] != "needs_input" and not marker and "draft_policy" in state["scope"]:
+    if (result["outcome"] != "needs_input" and not marker and "draft_policy" in state["scope"]
+            and "output_read" not in state["scope"]):
         # Final limit notices do not include a model draft. The formal
         # coverage path below checks their exact reader projection.
         check_projected_draft(state, result["text"], final=True)
@@ -1736,17 +1766,24 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
             require(all(row.get("scope") == state["scope"] and row["revision"] == state["revision"]
                         for row in nodes.values() if row.get("tool") == RANGE and row["status"] == "ok"),
                     "Staged input belongs to a different revision")
-        direct = "parameter_edit" in state["scope"] and state["model_count"] == 0 and result["outcome"] == "complete"
+        output_key = state["scope"].get("output_read")
+        direct = (bool(output_key or "parameter_edit" in state["scope"])
+                  and state["model_count"] == 0 and result["outcome"] == "complete")
         if direct:
-            count = 2 if "reference_policy" in state["scope"] else 3
+            count = (2 + len(nodes[output_key]["depends"]) if output_key else
+                     2 if "reference_policy" in state["scope"] else 3)
             require(work_acceptance.direct_reply(closed=len(nodes) == count and not limits,
                                                  verdict=result["acceptance"]["verdict"]),
                     "Unverified direct reply")
         if "reported_from" in result:
             require(not direct and not marker and state["scope"].get("product_policy") in REPORT_POLICIES,
                     "Conflicting delivery contracts")
-        verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
-                      timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
+        if output_key and not direct:
+            require(not marker and not result["references"] and result["outcome"] == "limited"
+                    and result["text"] == output_notice(state), "Unverified output notice")
+        else:
+            verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
+                          timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
     if "material_policy" in state["scope"]:
         require(check_coverage or state["scope"]["material_policy"] == "material-receipt/1", "Unknown material policy")
         if result["outcome"] != "needs_input":

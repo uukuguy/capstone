@@ -344,7 +344,7 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
     if selection is not None:
         from .work_selection import checked_selection
         try:
-            checked_selection(selection, instruction=payload['text'], resources=resources)
+            checked_selection(selection, instruction=payload['text'], resources=resources, attached=attachments)
         except ValueError:
             return submission, 'attachment_unavailable'
     return {**(submission or {}), 'material_refs': [item['material_id'] for item in frozen],

@@ -2987,3 +2987,6 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 11:01 [18bcba2b6] Prove bounded reissue without implicit execution. Lean checked 31 theorems, 29 mutations and 1152 routes. Kernel passed 55 tests.
 - 2026-12-22 11:17 [0f65d2dd3] Restore unresolved scope after a verified stop. SDK rejected stale tickets. TLC rejected six resume substitutions. 286 tests passed.
 - 2026-12-22 11:19 [e69c1bcff] Give current file choices a verified source label. Keep history by index. SDK passed 22 menu and seven integration tests.
+- 2026-12-22 11:22 [48a88852c] Record three real trials and the scope recovery contract to separate task completion from safe refusal.
+- 2026-12-22 11:32 [66ad3f5bb] Identify resumed inputs correctly while replaying older reports under their original contract. Ten focused tests passed.
+- 2026-12-22 11:46 [3c45a7f6a] Prove explicit read settlement and block model wakeups during commit and replay. Lean checked 256 routes. Kernel passed 468 tests.
