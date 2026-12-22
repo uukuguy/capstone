@@ -284,14 +284,35 @@ def reference_projection(state, alias):
                 referencePriority=scope.get("reference_policy") == "work-reference/2")
 
 
+def guidance_projection(state, result, alias, current):
+    """Use the tool contract and issued roles, independent of the live reference index."""
+    tools = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
+    scoped = state["scope"].get("material_policy") == "material-receipt/3" or current
+    guides = set(state["binding"].get("guidance", ()))
+    if scoped:
+        guides.update(tools)
+    nodes = state["nodes"]
+    navigation = {k for k, row in nodes.items() if row.get("tool") in guides and row.get("receipt")
+                  and row["status"] != "invalidated"}
+    decisions = {ref for row in nodes.values() if row["kind"] == "finding" and row["status"] != "invalidated"
+                 for ref in row.get("refs", ())}
+    data = {k for k, row in nodes.items() if k not in navigation and row.get("receipt")
+            and row["status"] in {"ok", "partial", "gap", "conflict"}}
+    return dict(guidance=alias.many(navigation), support=alias.many(decisions),
+                requireData=scoped, dataReceipts=alias.many(data), guideNotice=result.get("text") in (
+                    "本轮只查到了可用工具或会话记录，尚未取得可核对的数据结果。已保存执行记录，可在本会话继续核对数据。",
+                    "Only tool or conversation information was available. No data result was verified. "
+                    "The execution record is saved. You can continue here."))
+
+
 def material_projection(state, result, alias, current):
     """Independent observation alphabet. Keep file identities and all text out of TLC."""
     nodes, scope = state["nodes"], state["scope"]
     policy = scope.get("material_policy")
-    if policy not in (None, "material-receipt/1", "material-receipt/2"):
+    if policy not in (None, "material-receipt/1", "material-receipt/2", "material-receipt/3"):
         raise ValueError("Unknown material policy")
     measures, previews, processed = set(), set(), set()
-    facts = dict(bound=policy == "material-receipt/2" or current and policy is not None,
+    facts = dict(bound=policy in {"material-receipt/2", "material-receipt/3"} or current and policy is not None,
                  edited="parameter_edit" in scope, calcFailed=False, measures=measures, previews=previews, processed=processed,
                  captionOnly=False, previewSize=0, previewCount=0, noCalculation=False)
     if not result or not (facts["bound"] or facts["edited"]):
@@ -348,7 +369,7 @@ CAPTIONS = [
 ]
 
 
-def projection(state, patch, details, kind, alias, current_materials=False):
+def projection(state, patch, details, kind, alias, current_materials=False, current_guidance=False):
     binding, nodes = state["binding"], state["nodes"]
     rules = binding.get("selections") or {}
     phase = state["status"]
@@ -389,7 +410,7 @@ def projection(state, patch, details, kind, alias, current_materials=False):
     citable = {(alias(k), alias.fingerprint(n["receipt"]["ref"])) for k, n in nodes.items()
                if n["status"] in {"ok", "gap", "partial", "conflict"} and "receipt" in n}
     core = {k: v for k, v in claim.items() if k not in ("dispatch", "permitted", "withdrawn")}
-    policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct")}
+    policy = {k: binding.get(k) for k in ("run", "source", "authorization", "contracts", "selections", "direct", "guidance")}
     lost = state.get("interruption") or {}
     repair = state.get("repair") or {}
     plan_policy = state["scope"].get("planning_policy")
@@ -398,7 +419,7 @@ def projection(state, patch, details, kind, alias, current_materials=False):
         raise TraceError(state["seq"], "Planning")
     admitted = [r for r in patch.get("nodes", {}).values() if r.get("recorded_at") == state["seq"]]
     return dict(**acceptance(state, result, alias), **material_projection(state, result, alias, current_materials),
-                **reference_projection(state, alias),
+                **reference_projection(state, alias), **guidance_projection(state, result, alias, current_guidance),
                 kind=kind, seq=state["seq"], rev=state["revision"], phase=phase, owner=alias.fingerprint(binding),
                 policy=alias.fingerprint(policy), scope=alias.fingerprint(state["scope"]), reset=details.get("reset", False),
                 models=state["model_count"], reads=state["read_count"],
@@ -465,7 +486,7 @@ def tla(value):
 
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
-            current_planning=False):
+            current_planning=False, current_guidance=False):
     if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
     state = {}
@@ -485,7 +506,8 @@ def project(events, *, current_materials=False, current_references=False, expect
                 else:
                     state[key] = value
             state["seq"] = event["seq"]
-            row = projection(state, patch, event["details"], event["kind"], alias, current_materials)
+            row = projection(state, patch, event["details"], event["kind"], alias, current_materials,
+                             current_guidance)
             row["expectedReference"] = expected_reference or "none"
             row["retroPlan"] = current_planning
             if current_references and state["scope"].get("reference_policy") == "work-reference/1":
@@ -545,6 +567,8 @@ def main():
                         help="Check archived reference operations for redundant selections.")
     parser.add_argument("--current-planning", action="store_true",
                         help="Check archived decisions for repeated plans without action.")
+    parser.add_argument("--current-guidance", action="store_true",
+                        help="Apply file-work evidence rules to an archived attachment task.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
@@ -558,7 +582,8 @@ def main():
                 raise TraceError(0, "InputBudget")
             events = checked_events(json.loads(body, object_pairs_hook=distinct))
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
-                       expected_reference=args.expect_reference, current_planning=args.current_planning)
+                       expected_reference=args.expect_reference, current_planning=args.current_planning,
+                       current_guidance=args.current_guidance)
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None

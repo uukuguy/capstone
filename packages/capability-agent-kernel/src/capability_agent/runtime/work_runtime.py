@@ -35,6 +35,8 @@ class Access:
     # visible to an otherwise identical request.
     selections: Mapping[str, dict] | None = None
     direct: frozenset[str] | None = None
+    # These observations may guide a choice but cannot substantiate a finding.
+    guidance: frozenset[str] = frozenset()
 
     def binding(self):
         for rule in (self.selections or {}).values():
@@ -51,6 +53,7 @@ class Access:
         return dict(session=text(self.session), lease=text(self.lease), run=text(self.run),
                     authorization=text(self.authorization), source=text(self.source),
                     contracts=digest(contracts),
+                    **({"guidance": sorted(self.guidance)} if self.guidance else {}),
                     **({"selections": deepcopy(dict(self.selections))} if self.selections is not None else {}),
                     **({"direct": sorted(self.direct)} if self.direct is not None else {}))
 
@@ -1057,6 +1060,10 @@ class Work:
         attention = list(dict.fromkeys([*state["recent"], *window.ready]))
         packet = view(nodes, focus=state["focus"], recent=attention,
                       working=state.get("working", ()), deferred=state.get("deferred", ()))
+        guides = [k for k in packet["eligible_refs"] if nodes[k].get("tool") in access.guidance]
+        if guides:
+            packet["guidance_refs"] = guides
+            packet["eligible_refs"] = [k for k in packet["eligible_refs"] if k not in guides]
         questions = _questions(nodes)
         for key, coverage in questions.items():
             packet["objects"][key]["coverage"] = coverage["status"]

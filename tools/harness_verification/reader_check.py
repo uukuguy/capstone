@@ -13,7 +13,8 @@ SERVER = PACKAGES / "capstone-agent/src/capstone_agent/reader_policy.py"
 CLIENT = PACKAGES / "capstone-app/src/readerPolicy.generated.json"
 PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHidden",
           "checkedDataOnly", "rawIndependent", "rejectedHasNoBriefOrSuccess", "noCompletionUpgrade",
-          "partialIndependent", "preserveVerified", "timeoutNeedsProduct", "ordinaryIff"}
+          "partialIndependent", "preserveVerified", "timeoutNeedsProduct", "ordinaryIff",
+          "directoryIndependent", "directoryOnly", "checkedPreserved"}
 FAULTS = [
     ("failureHidden", "| _, _ => .reject", "| _, _ => .text"),
     ("fragmentHidden", "if pending then .reject else .data", ".data"),
@@ -22,6 +23,9 @@ FAULTS = [
     ("partialIndependent", "| .coverage => some notice", "| .coverage => some draft"),
     ("preserveVerified", "if product then .partialReport else .coverage", ".coverage"),
     ("timeoutNeedsProduct", "if product then .timeout else .blocked", ".timeout"),
+    ("directoryIndependent", "| .directory => some notice", "| .directory => some draft"),
+    ("directoryOnly", "if guidanceOnly then .directory else .ordinary", ".ordinary"),
+    ("checkedPreserved", "| m => m", "| _ => .ordinary"),
 ]
 
 
@@ -44,10 +48,11 @@ def routes(lean):
         stage = "pending" if pending == "true" else "final"
         table[f"{stage}|{shape}|{decoded}"] = channel
     materials = {}
-    for flags, line in zip(product(("false", "true"), repeat=3), values[32:], strict=True):
-        tag = line.split()[-1]
-        if tag not in {"ordinary", "measured", "coverage", "partialReport", "timeout", "blocked"} or line != (
-                f"{' '.join(flags)} Reader.Material.{tag} {tag}"):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[32:], strict=True):
+        tag = line.split()[-2].split(".")[-1]
+        body = "coverage" if tag == "directory" else tag
+        if tag not in {"ordinary", "measured", "coverage", "partialReport", "timeout", "blocked", "directory"} or line != (
+                f"{' '.join(flags)} Reader.Material.{tag} {body}"):
             raise AssertionError(f"Unexpected material route {line}")
         materials[tuple(value == "true" for value in flags)] = tag
     return table, materials
@@ -63,7 +68,7 @@ def main():
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
-    py += "\n# Main request timeout, checked product, missing material coverage.\nMATERIAL_ROUTES = {\n"
+    py += "\n# Main request timeout, checked product, missing coverage, guidance only.\nMATERIAL_ROUTES = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in materials.items()) + "}\n"
     for path, body in ((CLIENT, data), (SERVER, py)):
         if args.write:

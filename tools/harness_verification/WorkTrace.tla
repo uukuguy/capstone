@@ -181,6 +181,14 @@ Scope(e) ==
 
 \* Source identities include version and content. A caption cannot claim
 \* a different byte count or carry a free-form answer with no computation.
+Guidance(e) ==
+    /\ e.guidance \cap e.support = {}
+    /\ \A link \in e.cited : link[1] \notin e.guidance
+    /\ (e.phase = "done" /\ e.requireData /\ e.outcome # "needs_input" /\
+        e.guidance # {} /\ e.dataReceipts = {} =>
+          /\ e.outcome = "limited" /\ e.cited = {} /\ e.guidance \subseteq e.limits
+          /\ (e.calcFailed \/ e.guideNotice))
+
 Material(e) ==
     LET gaps == {v \in e.previews : v[2] \notin e.processed}
     IN /\ (e.edited /\ e.phase = "done" /\ e.models = 0 /\ e.outcome = "complete" =>
@@ -279,6 +287,7 @@ Check(i) ==
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"
+       ELSE IF ~Guidance(e) THEN "Guidance"
        ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~Reference(e) THEN "Reference"
        ELSE IF ~Material(e) THEN "Material"

@@ -20,6 +20,7 @@ OPEN = "agent_resource_open"
 SERIES = "agent_series_analyze"
 RANGE = "agent_resource_read"
 DISCOVERY = frozenset({"agent_tool_load", "agent_tool_search", "agent_runtime_tools"})
+MATERIAL_POLICY = "material-receipt/3"
 
 
 def _identity(resource):
@@ -539,8 +540,19 @@ def uncovered_previews(nodes):
     return sorted(key for key, source in selected.items() if source not in programs)
 
 
+def guidance_only(nodes):
+    """A directory, a tool schema or a history page is not a file result."""
+    observed = [r for r in nodes.values() if r.get("receipt") and r["status"] != "invalidated"]
+    return (any(r.get("tool") in DISCOVERY and r.get("scope", {}).get("material_policy") == MATERIAL_POLICY
+                for r in observed)
+            and not any(r.get("tool") not in DISCOVERY and r["status"] in {"ok", "partial", "gap", "conflict"}
+                        for r in observed))
+
+
 def material_limits(nodes, basis):
     gaps = uncovered_previews(nodes)
+    if guidance_only(nodes):
+        gaps.extend(k for k, row in nodes.items() if row.get("tool") in DISCOVERY and row["status"] != "invalidated")
     if not basis and not gaps:
         observed = [(row["observed_at"], key) for key, row in nodes.items()
                     if row.get("observed_at") is not None and row["status"] != "invalidated"]

@@ -2746,6 +2746,27 @@ def test_timeout_ledger_rejects_corruption_even_with_recomputed_scope(tmp_path):
     _check_invalid_actions(work, mutations)
 
 
+def test_navigation_can_inform_actions_but_cannot_support_findings_or_delivery(tmp_path):
+    access = replace(ACCESS, guidance=frozenset({"lookup"}))
+    w = open_work(tmp_path, access)
+    w.instruct("work", "Check", expected=0, scope={"day": "D1"})
+    select(w, read("directory"))
+    observe(w, w.dispatch()[0])
+    claim = w.claim()
+    assert not claim["view"]["eligible_refs"] and claim["view"]["guidance_refs"] == ["directory"]
+    with pytest.raises(InvalidPlan, match="guidance"):
+        w.decide(claim["request"], dict(changes=[dict(id="claim", version=0, kind="finding",
+                 status="supported", text="Unsupported.", refs=["directory"])]))
+    with pytest.raises(InvalidPlan, match="guidance"):
+        w.decide(claim["request"], {"answer": dict(text="Unsupported.", refs=["directory"])})
+    w.decide(claim["request"], {"changes": [read("measure", tool="count")]})
+    observe(w, w.dispatch()[0])
+    current = w.claim()
+    assert current["view"]["eligible_refs"] == ["measure"]
+    w.decide(current["request"], {"answer": dict(text="Checked.", refs=["measure"])})
+    assert set(w.journal.load(replay=True)["result"]["references"]) == {"measure"}
+
+
 def test_repeated_plans_and_focus_changes_cannot_restart_repair(tmp_path):
     w = open_work(tmp_path)
     w.instruct("first", "Use the previous result", expected=0, scope={"planning_policy": "work-planning/1"})

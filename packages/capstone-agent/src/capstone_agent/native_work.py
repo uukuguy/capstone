@@ -23,7 +23,8 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (SERIES, NativeMaterials, ScopeCandidate, bind_reference, current_citation,
+from .native_materials import (DISCOVERY, MATERIAL_POLICY, SERIES, NativeMaterials, ScopeCandidate,
+                               bind_reference, current_citation,
                                material_limits, passive_revision,
                                prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
                                replacement_scope, revalidate_calculation, series_receipt,
@@ -33,7 +34,6 @@ from .native_series_report import (POLICY as REPORT_POLICY, TIMEOUT_POLICY, bind
 from .work_selection import parameter_edit, plan_references, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
-MATERIAL_POLICY = "material-receipt/2"
 _SELECTIONS = {
     "agent_tool_search": {},
     "agent_resource_open": {"max_retries": 1},
@@ -676,7 +676,8 @@ class NativeWork:
 
     def _scope(self, identity, instruction=None):
         from .native_task_context import public_document
-        scope = {"instruction": identity, "material_policy": MATERIAL_POLICY,
+        scope = {"instruction": identity,
+                 "material_policy": MATERIAL_POLICY if self.materials.records else "material-receipt/2",
                  "acceptance_policy": work_acceptance.POLICY, "planning_policy": PLANNING}
         if SERIES in self.allowed:
             scope["product_policy"] = REPORT_POLICY
@@ -711,7 +712,7 @@ class NativeWork:
                 grants[INSPECT] = Grant(INSPECT_VERSION, None, self._can_inspect, reusable=True)
         return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication,
                       selections={name: rule for name, rule in _SELECTIONS.items() if name in self.allowed},
-                      direct=self.allowed)
+                      direct=self.allowed, guidance=self.allowed & DISCOVERY if self.materials.records else frozenset())
 
     def _can_inspect(self, args):
         return _valid_selection(args) and any(
@@ -1606,7 +1607,7 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
         require(all(json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
                     for row in nodes.values() if row.get("tool") == SERIES and row["status"] == "ok"),
                 "Missing report policy")
-    check_coverage = state["scope"].get("material_policy") == MATERIAL_POLICY
+    check_coverage = state["scope"].get("material_policy") in {"material-receipt/2", MATERIAL_POLICY}
     require(all(row.get("scope", {}).get("material_policy") == state["scope"].get("material_policy")
                 for row in nodes.values() if row["kind"] in {"external", "read"}
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),

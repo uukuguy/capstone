@@ -217,8 +217,12 @@ def _verify_basis(before, kind, patch):
     """Check protection of host rules and their evidence independently of model decisions."""
     prior = before["nodes"]
     delta = patch.get("nodes", {})
+    guidance = before.get("binding", {}).get("guidance", ())
     for key, row in delta.items():
         old = prior.get(key, {})
+        if guidance and row.get("kind") == "finding":
+            require(not any(delta.get(ref, prior.get(ref, {})).get("tool") in guidance for ref in row.get("refs", ())),
+                    "A finding cannot cite routing guidance")
         require(row.get("host_requirement") == old.get("host_requirement")
                 and row.get("host_required") is old.get("host_required"), "Host obligation changed")
         if "host_required" in row and kind != "observed" and "receipt" in row:
@@ -252,6 +256,7 @@ def _verify_basis(before, kind, patch):
     require(not missing or not complete and missing <= limits, "Missing required delivery basis")
     for key, ref in result["references"].items():
         row = nodes.get(key, {})
+        require(row.get("tool") not in guidance, "A result cannot cite routing guidance")
         require(row.get("status") in CITABLE and row.get("receipt", {}).get("ref") == ref,
                 "Unbound delivery reference")
     work_acceptance.verify(before, nodes, result)

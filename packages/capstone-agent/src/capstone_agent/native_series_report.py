@@ -8,7 +8,7 @@ from capability_agent.runtime.work_graph import require
 from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import SERIES, _series_source, material_limits, uncovered_previews
+from .native_materials import SERIES, _series_source, guidance_only, material_limits, uncovered_previews
 from .reader_policy import MATERIAL_ROUTES
 
 
@@ -316,13 +316,18 @@ def _material_route(nodes, *, timed_out=False):
     computed = any(r.get("tool") == SERIES and r["status"] == "ok" for r in nodes.values())
     failed = any(r.get("tool") == SERIES and r["status"] in {"error", "gap", "unknown", "partial", "conflict"}
                  for r in nodes.values())
-    return MATERIAL_ROUTES[timed_out, computed, bool(missing) or (failed and not computed)], missing
+    return MATERIAL_ROUTES[timed_out, computed, bool(missing) or (failed and not computed), guidance_only(nodes)], missing
 
 
 def _coverage_report(nodes, instruction, route, missing, *, policy=POLICY):
     """No draft text enters a material coverage notice, even after a limited verdict."""
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     keys, panel = [], ""
+    if route == "directory":
+        return [], ("本轮只查到了可用工具或会话记录，尚未取得可核对的数据结果。"
+                    "已保存执行记录，可在本会话继续核对数据。" if zh else
+                    "Only tool or conversation information was available. No data result was verified. "
+                    "The execution record is saved. You can continue here.")
     if route == "partialReport":
         keys, panel = _assemblies(nodes, (), zh, policy=policy)
         require(keys, "Missing checked products")
@@ -350,7 +355,7 @@ def bind_report(nodes, delivery, instruction):
     if delivery["outcome"] == "needs_input":
         return delivery
     route, missing = _material_route(nodes)
-    if route in {"coverage", "partialReport"}:
+    if route in {"coverage", "partialReport", "directory"}:
         keys, body = _coverage_report(nodes, instruction, route, missing)
         gaps = material_limits(nodes, keys or delivery_limits(nodes))
         return dict(delivery, text=body, outcome="limited", refs=keys,
@@ -412,7 +417,7 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
         return
     if check_coverage:
         route, missing = _material_route(nodes)
-        if route in {"coverage", "partialReport"}:
+        if route in {"coverage", "partialReport", "directory"}:
             keys, expected = _coverage_report(nodes, instruction, route, missing, policy=policy)
             require(result["outcome"] == "limited" and result["text"] == expected
                     and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},

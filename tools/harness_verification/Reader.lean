@@ -79,7 +79,7 @@ theorem noCompletionUpgrade {α : Type} (channel : Channel) (raw data answer not
 /- Apply this second decision only to a final answer, after protocol admission.
    A verified question uses the separate input-request contract. -/
 inductive Material where
-  | ordinary | measured | coverage | partialReport | timeout | blocked
+  | ordinary | measured | coverage | partialReport | timeout | blocked | directory
   deriving DecidableEq, Repr
 
 def material (expired product missing : Bool) : Material :=
@@ -87,11 +87,19 @@ def material (expired product missing : Bool) : Material :=
   else if missing then (if product then .partialReport else .coverage)
   else if product then .measured else .ordinary
 
+-- A directory is useful for routing, never for substantiating a result.
+-- Keep stronger product, coverage and timeout decisions unchanged.
+def checkedMaterial (expired product missing guidanceOnly : Bool) : Material :=
+  match material expired product missing with
+  | .ordinary => if guidanceOnly then .directory else .ordinary
+  | m => m
+
 def resultBody {α : Type} (m : Material) (draft verified notice partialBody timedOut : α) : Option α :=
   match m with
   | .ordinary => some draft
   | .measured => some verified
   | .coverage => some notice
+  | .directory => some notice
   | .partialReport => some partialBody
   | .timeout => some timedOut
   | .blocked => none
@@ -113,6 +121,19 @@ theorem ordinaryIff (t p g : Bool) :
     material t p g = .ordinary ↔ t = false ∧ p = false ∧ g = false := by
   cases t <;> cases p <;> cases g <;> decide
 
+theorem directoryIndependent {α : Type} (x y verified notice part delay : α) :
+    resultBody (checkedMaterial false false false true) x verified notice part delay =
+    resultBody (checkedMaterial false false false true) y verified notice part delay := by rfl
+
+theorem directoryOnly (t p g d : Bool) :
+    checkedMaterial t p g d = .directory ↔ t = false ∧ p = false ∧ g = false ∧ d = true := by
+  cases t <;> cases p <;> cases g <;> cases d <;> decide
+
+theorem checkedPreserved (t p g d : Bool) (h : material t p g ≠ .ordinary) :
+    checkedMaterial t p g d = material t p g := by
+  unfold checkedMaterial
+  cases hval : material t p g <;> simp_all
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -127,6 +148,9 @@ end Reader
 #print axioms Reader.preserveVerified
 #print axioms Reader.timeoutNeedsProduct
 #print axioms Reader.ordinaryIff
+#print axioms Reader.directoryIndependent
+#print axioms Reader.directoryOnly
+#print axioms Reader.checkedPreserved
 
 open Reader
 
@@ -140,6 +164,7 @@ def main : IO Unit := do
   for expired in [false, true] do
     for product in [false, true] do
       for missing in [false, true] do
-        let source := material expired product missing
-        let body := resultBody source "ordinary" "measured" "coverage" "partialReport" "timeout"
-        IO.println s!"{expired} {product} {missing} {repr source} {body.getD "blocked"}"
+        for directory in [false, true] do
+          let source := checkedMaterial expired product missing directory
+          let body := resultBody source "ordinary" "measured" "coverage" "partialReport" "timeout"
+          IO.println s!"{expired} {product} {missing} {directory} {repr source} {body.getD "blocked"}"

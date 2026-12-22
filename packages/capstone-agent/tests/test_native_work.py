@@ -3398,6 +3398,34 @@ def work_step(port, step, name=None, args=None, details=None, *, failed=False):
     return claim["view"]
 
 
+@pytest.mark.parametrize("tool", ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"])
+def test_directory_receipt_cannot_be_measurement_evidence_or_release_a_draft(tmp_path, tool):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_series_report import verify_report
+
+    port = material_port(tmp_path)
+    work_step(port, 0, tool, {})
+    packet = work_step(port, 1)
+    assert "t1_0" in packet["index"] and packet["guidance_refs"] == ["t1_0"]
+    assert not packet["eligible_refs"]
+    proposed = dict(deliver="无依据 10.2 Hz", findings=[dict(text="无依据", refs=["t1_0"])])
+    reply = port.exchange(dict(type="work_request", seq=6, operation="choose", payload=dict(
+        request=port.claim, calls=[], delivery_call="cite", proposal=proposed)))
+    assert reply["result"]["accepted"] is False
+    work_step(port, 2)
+    saved = port.finish("无依据 10.2 Hz，阻尼比 0.72")
+    state = port.work.journal.load(replay=True)
+    assert "10.2" not in saved and "0.72" not in saved and "No data result was verified" in saved
+    assert state["result"]["outcome"] == "limited" and not state["result"]["references"]
+    assert list(state["nodes"]) == ["t1_0"] and state["result"]["limits"] == ["t1_0"]
+    assert delivery_receipt(tmp_path, REQUEST, saved)
+    tampered = deepcopy(state["result"])
+    tampered["text"] = "无依据 10.2 Hz"
+    with pytest.raises(InvalidPlan):
+        verify_report(state["nodes"], tampered, port.input)
+
+
 def input_observation(port, **changes):
     result = dict(resource=INPUT_RECORD, ok=True, path=str(Path(port.config["resourceInputRoot"]) /
                   "resources" / "source-1" / "测量.csv"),

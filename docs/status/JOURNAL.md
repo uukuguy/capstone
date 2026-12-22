@@ -2959,3 +2959,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 07:28 [74ef1fc42] Deferred the replacement SDK case in `packages/capstone-agent/tests/test_native_work.py` during the observed planning loop fix. Recover `runs/verification/attachment-selection-74ef1fc42.patch` from Git blob `d1c2c2b017858c301a2b97a60b7402c37efb980d`.
 - 2026-12-22 07:40 [7f66bdd27] Bound repeated plans in live control and replay. Lean verified 18 theorems. Reject archived loops at events 9 and 17.
 - 2026-12-22 07:54 [172268397] Verify new-source selection and operation effects. Test two different sample rates, declined offers and changed grants.
+- 2026-12-22 07:55 [8f4f4467a] Refresh recovery and local scope checks. Preserve the unsupported directory citation as a blocking counterexample.

@@ -161,6 +161,33 @@ def timeout_sample(path, jar):
     print(f"WorkTrace verified a limited timeout delivery and rejected {len(controls)} substitutions")
 
 
+def guidance_sample(path, jar):
+    """Use a real control receipt and replay substitutions of its answer and citation."""
+    from capstone_agent.native_series_report import bind_report
+    name = "agent_runtime_tools"
+    access = Access("session", "run", "owner", "access", "source", {name: Grant("v1", None, lambda args: True)},
+                    guidance=frozenset({name}))
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    work.instruct("input", "Check", expected=0, scope={"material_policy": "material-receipt/3"},
+                  read_plan=[dict(id="guide", tool=name, arguments={}, version=0, required=False)])
+    call, = work.dispatch()
+    work.observe(call["request"], status="ok", ref="private-record", summary="Private")
+    delivery = bind_report(work.journal.load()["nodes"], dict(text="Invalid", outcome="complete", refs=[]), "Check")
+    work.deliver(delivery)
+    events = open_rows(path)
+    validate(project(events), jar)
+    for patch in (dict(text="Invalid"), dict(references={"guide": "private-record"}), dict(limits=[])):
+        changed = deepcopy(events)
+        changed[-1]["patch"]["result"].update(patch)
+        try:
+            validate(project(checked_events(reseal(changed))), jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == ("Guidance", len(events)), str(exc)
+        else:
+            raise AssertionError("A directory was allowed to stand in for evidence")
+    print("WorkTrace rejected three directory-only delivery substitutions.")
+
+
 def material_sample(path, jar):
     """Drive the real coverage renderer. TLC uses its own versioned caption grammar."""
     from capstone_agent.native_series_report import bind_report
@@ -528,6 +555,7 @@ def compare_observations(jar):
         replacement_sample(Path(tmp) / "replacement.sqlite3", jar)
         parallel_sample(Path(tmp) / "parallel.sqlite3", jar)
         material_sample(Path(tmp) / "materials.sqlite3", jar)
+        guidance_sample(Path(tmp) / "guidance.sqlite3", jar)
         check_scope(Path(tmp), jar)
         interrupted_sample(Path(tmp) / "interrupted.sqlite3", jar)
         timeout_sample(Path(tmp) / "timeout.sqlite3", jar)
