@@ -3013,3 +3013,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:21 [fb9f49082] Replayed WAMS. A false 58 Hz finding linked four questions. Lean, TLC and seventeen focused checks confirm review.
 - 2026-12-22 15:22 [1106dc0c6] Require review of numeric model findings to preserve verified measurements and open questions across turns.
 - 2026-12-22 15:47 [1106dc0c6] Matched per-section decisions against the full TLA+ report in 516 cases. Removing coverage fails case 50.
+- 2026-12-22 15:47 [ca18d4147] Published local runnable examples and added a check to catch disagreement between section and report validation.
+- 2026-12-22 15:48 [ca18d4147] Verified local WAMS delivery, 120 theorems and 1811 tests. Recorded interrupted work and the numeric binding limit.
