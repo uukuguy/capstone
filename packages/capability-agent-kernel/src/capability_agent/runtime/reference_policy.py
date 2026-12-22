@@ -62,6 +62,14 @@ REPLACEMENT = {
     (True, True, True, True, True): 'evaluate',
 }
 
+CHOICES = {
+    (False, False, False, False): 'ordinary',
+    (False, False, False, True): 'ordinary',
+    (True, False, True, True): 'independent',
+    (True, True, False, False): 'carried',
+    (True, True, False, True): 'carried',
+}
+
 RETAIN = frozenset({
     (0, True, True, True),
     (1, True, True, True),

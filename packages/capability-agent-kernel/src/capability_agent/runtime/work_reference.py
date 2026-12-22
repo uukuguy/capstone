@@ -1,6 +1,6 @@
 """Select one verified reference effect trace. The application supplies authenticated facts."""
 
-from .reference_policy import EFFECTS, REPLACEMENT, RETAIN, ROUTES, SELECT
+from .reference_policy import CHOICES, EFFECTS, REPLACEMENT, RETAIN, ROUTES, SELECT
 from .work_graph import require
 
 LEGACY = "work-reference/1"
@@ -29,6 +29,11 @@ def can_select(*, seen, repeated, equal, fresh):
 def replace_source(*, authorized, settled, compatible, unique, selected):
     facts = authorized, settled, compatible, unique, selected
     return REPLACEMENT.get(facts, "blocked") if all(type(v) is bool for v in facts) else "blocked"
+
+
+def select_scope(*, offered, selected, independent, opened):
+    facts = offered, selected, independent, opened
+    return CHOICES.get(facts, "blocked") if all(type(v) is bool for v in facts) else "blocked"
 
 
 def verify_effects(route, actual):

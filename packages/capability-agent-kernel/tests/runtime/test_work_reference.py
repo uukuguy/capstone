@@ -5,7 +5,17 @@ from itertools import product
 import pytest
 
 from capability_agent.runtime.work_graph import InvalidPlan
-from capability_agent.runtime.work_reference import can_select, replace_source, resolve, retain, verify_effects
+from capability_agent.runtime.work_reference import can_select, replace_source, resolve, retain, select_scope, verify_effects
+
+
+def test_preview_cannot_resolve_a_scope_choice():
+    for offered, selected, independent, opened in product((False, True), repeat=4):
+        route = select_scope(offered=offered, selected=selected, independent=independent, opened=opened)
+        assert (route == "ordinary") == (not offered and not selected and not independent)
+        assert (route == "carried") == (offered and selected and not independent)
+        assert (route == "independent") == (offered and independent and opened and not selected)
+        assert route in {"ordinary", "carried", "independent", "blocked"}
+    assert select_scope(offered=1, selected=True, independent=False, opened=True) == "blocked"
 
 
 @pytest.mark.parametrize("operation,allowed,current,unique,matched",

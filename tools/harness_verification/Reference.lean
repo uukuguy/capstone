@@ -113,6 +113,33 @@ theorem changedInputRequiresRun (a c u : Bool) :
     Effect.lookup ∉ effects (resolve .calculate a c u false) := by
   cases a <;> cases c <;> cases u <;> decide
 
+-- Opening an input gives access to its bytes. It does not resolve an
+-- outstanding choice between previous bounds and the current instruction.
+inductive ScopeUse where
+  | blocked | ordinary | carried | independent
+  deriving DecidableEq, Repr
+
+def selectScope (offered selected independent opened : Bool) : ScopeUse :=
+  if !offered then (if selected || independent then .blocked else .ordinary)
+  else if selected && !independent then .carried
+  else if independent && opened && !selected then .independent
+  else .blocked
+
+theorem needsChoice (o : Bool) : selectScope true false false o = .blocked := by
+  cases o <;> rfl
+
+theorem carryIff (a s i o : Bool) :
+    selectScope a s i o = .carried ↔ a = true ∧ s = true ∧ i = false := by
+  cases a <;> cases s <;> cases i <;> cases o <;> decide
+
+theorem independentIff (a s i o : Bool) :
+    selectScope a s i o = .independent ↔ a = true ∧ s = false ∧ i = true ∧ o = true := by
+  cases a <;> cases s <;> cases i <;> cases o <;> decide
+
+theorem ordinaryIff (a s i o : Bool) :
+    selectScope a s i o = .ordinary ↔ a = false ∧ s = false ∧ i = false := by
+  cases a <;> cases s <;> cases i <;> cases o <;> decide
+
 -- Between selections, only passive, unchanged and settled revisions
 -- can carry a reference. Their count is bounded even for a long session.
 def retain (depth : Nat) (settled unchanged passive : Bool) : Bool :=
@@ -158,6 +185,10 @@ end Reference
 #print axioms Reference.replacementSelected
 #print axioms Reference.replacementOffered
 #print axioms Reference.changedInputRequiresRun
+#print axioms Reference.needsChoice
+#print axioms Reference.carryIff
+#print axioms Reference.independentIff
+#print axioms Reference.ordinaryIff
 #print axioms Reference.retainIff
 #print axioms Reference.boundedChain
 
@@ -188,3 +219,8 @@ def main : IO Unit := do
         for u in [false, true] do
           for x in [false, true] do
             IO.println s!"{a} {s} {c} {u} {x} {repr (replaceSource a s c u x)}"
+  for a in [false, true] do
+    for s in [false, true] do
+      for i in [false, true] do
+        for o in [false, true] do
+          IO.println s!"{a} {s} {i} {o} {repr (selectScope a s i o)}"
