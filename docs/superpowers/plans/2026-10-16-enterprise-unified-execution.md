@@ -1777,3 +1777,7 @@ Match in-memory and PostgreSQL candidate selection for archived Threads.
 - [x] Pass the focused Goal gate and integrate into dev. Merge `8fd70e15`
   passed the macOS Goal gate. A command rejected during archive is eligible
   after restoring the Thread.
+
+## 2026-12-22 主线收口
+
+[开发基准及恢复点](../../reviews/2026-12-22-dev-alignment.md)已记录。按用户要求暂停场站验收和制品设计。恢复时一并定义逐轮主制品、辅助制品、会话选用版本与历史追溯。

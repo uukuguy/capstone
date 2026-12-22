@@ -164,7 +164,7 @@ function draw(){
  el('graph-canvas').style.width=width+'px';
  const place=(node,x,y,w)=>{node.style.width=w+'px';node.style.left=x+'px';node.style.top=y+'px';};
  const mains=graphNodes.filter(n=>n.lane==='main'&&!n.release_point).sort((a,b)=>levels[b.id]-levels[a.id]);
- const branches=graphNodes.filter(n=>n.lane!=='main'||n.release_point).sort((a,b)=>levels[b.id]-levels[a.id]||Number(a.release_point)-Number(b.release_point));
+ const branches=graphNodes.filter(n=>n.lane!=='main'||n.release_point).sort((a,b)=>levels[b.id]-levels[a.id]||Number(b.id==="deployed-version-1222")-Number(a.id==="deployed-version-1222")||Number(a.release_point)-Number(b.release_point));
  // Release/history and independent undeployed leaves stay left of dev.
  // Continuing foundation/application sources sit right, next to deployments.
  const mainWidth=hasRight?360:branches.length?400:520,stageWidth=190;
@@ -208,7 +208,14 @@ function draw(){
   const x1=same?a.x+a.w/2:a.x+(right?a.w+4:-4),y1=same?a.y-4:a.y+a.h*.4;
   const x2=same?b.x+b.w/2:b.x+(right?-4:b.w+4),y2=same?b.y+b.h+4:b.y+b.h*.65,mid=(x1+x2)/2;
   const kind=n.lane==='main'&&data.nodes.find(node=>node.id===id).lane==='main'?'main':'branch',style=edgeStyles[kind];
-  const d=same?'M '+x1+' '+y1+' L '+x2+' '+y2:'M '+x1+' '+y1+' C '+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2;
+  const blocked=same&&graphNodes.some(other=>{
+   if(other.id===n.id||other.id===id)return false;
+   const card=rect(el('commit-'+other.id));
+   return Math.abs(card.x-a.x)<1&&card.y>Math.min(a.y,b.y)&&card.y<Math.max(a.y,b.y);
+  });
+  const d=blocked
+   ? 'M '+(a.x-4)+' '+(a.y+a.h*.24)+' H '+(a.x-14)+' V '+(b.y+b.h*.76)+' H '+(b.x-4)
+   : same?'M '+x1+' '+y1+' L '+x2+' '+y2:'M '+x1+' '+y1+' C '+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2;
   svg.insertAdjacentHTML('beforeend','<path data-kind="'+kind+'" data-from="commit-'+n.id+'" data-to="commit-'+id+'" d="'+d+'" fill="none" stroke="'+style.color+'" stroke-width="'+style.width+'" marker-end="url(#arrow-'+kind+')"/>');
  }));
  const rightLaneCards=graphNodes.filter(rightNode).map(node=>rect(el('commit-'+node.id)));
