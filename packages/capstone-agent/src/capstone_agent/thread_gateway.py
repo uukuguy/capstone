@@ -1,6 +1,7 @@
 """Application-owned, durable conversation gateway identity."""
 from contextvars import ContextVar
 from copy import deepcopy
+import logging
 from typing import Any, Callable
 
 admission_gateway = ContextVar('thread_gateway_publication', default=None)
@@ -20,6 +21,26 @@ def historical_binding(submission):
     return publication_binding(publication, locked=True)
 
 
+def execution_publication(executor, saved, registry_store=None):
+    """Freeze an existing publication only. Loss of one capability cannot block an instruction."""
+    from .gateway_connections_http import sync_executor_gateway_registry
+    try:
+        if registry_store is not None:
+            sync_executor_gateway_registry(executor, registry_store)
+        current = executor.thread_gateway_publication(saved, cached_only=True)
+        if isinstance(current, dict) and current.get("available") is True:
+            return current
+        reason = "not_configured" if isinstance(current, dict) and current.get("reason") == "not_configured" else "gateway_unavailable"
+    except Exception as error:
+        # A failing connector may include private connection details. Record its
+        # class, keep the selected source, and grant no catalog or tools.
+        logging.getLogger(__name__).warning("Gateway publication unavailable. Failure type %s", type(error).__name__)
+        reason = "gateway_unavailable"
+    selected = saved or {}
+    return {"available": False, "reason": reason, "connection_id": selected.get("connection_id"),
+            "identity": {"instance_id": selected["instance_id"]} if selected.get("instance_id") else {}}
+
+
 def prepare_admission(binding, saved, publication):
     """Keep a locked identity or an already selected unlocked binding; update tool publication."""
     publication = deepcopy(publication or {})
@@ -32,8 +53,10 @@ def prepare_admission(binding, saved, publication):
         if saved.get('connection_id') and saved['connection_id'] != selected['connection_id']:
             return None, saved, 'gateway_instance_changed'
         selected = {**saved, 'connection_id': saved.get('connection_id') or selected['connection_id'], 'locked': True}
-    elif saved and saved.get('connection_id') != selected['connection_id']:
+    elif saved and saved.get('connection_id') and saved['connection_id'] != selected['connection_id']:
         return None, saved, 'gateway_instance_changed'
+    elif saved and not publication.get("available") and selected["instance_id"] == saved.get("instance_id"):
+        selected = deepcopy(saved)
     value = deepcopy(binding)
     if value is not None:
         publication['session_binding'] = {key: selected[key] for key in ('connection_id', 'instance_id', 'locked')}

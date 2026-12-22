@@ -9,7 +9,11 @@ from pathlib import Path, PurePosixPath
 import re
 from urllib.parse import unquote
 import subprocess
+import sys
 import tomllib
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 DOC_FILES = {"README.md", "README.zh-CN.md", "AGENTS.md", "CLAUDE.md",
@@ -707,10 +711,14 @@ def gateway_slice_discovery_diff(paths: list[str], base: str, head: str) -> bool
 
 WORK_HARNESS_SOURCES = {
     'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'packages/capstone-agent/src/capstone_agent/native_materials.py',
+    'packages/capstone-agent/src/capstone_agent/native_series.py',
+    'packages/capstone-agent/src/capstone_agent/native_series_report.py',
     'packages/capstone-agent/src/capstone_agent/reader_update.py',
     'packages/capstone-agent/src/capstone_agent/resources/native-work.mjs',
 }
 WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
+    'tools/tests/test_native_series.py',
     *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{name}.py'
       for name in ('graph', 'runtime', 'journal')),
     *(f'packages/capstone-agent/src/capstone_agent/{name}' for name in (
@@ -727,6 +735,112 @@ WORK_HARNESS_FILES = WORK_HARNESS_SOURCES | {
 }
 
 
+# A coordinated change across the instruction, session and publication boundaries.
+# Other Kernel, product, application or dependency paths keep the product gate.
+CHAIN_FILES = {
+    '.github/workflows/verify.yml', 'AGENTS.md', 'Makefile', 'deploy/general-pi.Dockerfile',
+    'deploy/intranet/README.md', 'deploy/intranet/incremental_build.py', 'tools/ci_scope.py',
+    'tools/tests/test_ci_scope.py', 'tools/tests/test_image_layer_order.py',
+    'tools/tests/test_intranet_incremental_build.py', 'tools/tests/test_native_series.py',
+    *('packages/capability-agent-kernel/src/capability_agent/' + name for name in (
+        'application/answer_format.py', 'runtime/acceptance_policy.py', 'runtime/reference_policy.py',
+        'runtime/scheduling_policy.py', 'runtime/work_acceptance.py', 'runtime/work_contract.py',
+        'runtime/work_graph.py', 'runtime/work_journal.py', 'runtime/work_reference.py',
+        'runtime/work_runtime.py',
+    )),
+    *('packages/capability-agent-kernel/tests/' + name for name in (
+        'application/test_answer_format.py', 'runtime/test_work_acceptance.py', 'runtime/test_work_lifecycle.py',
+        'runtime/test_work_reference.py', 'runtime/test_work_runtime.py',
+    )),
+    *('packages/capstone-agent/src/capstone_agent/' + name for name in (
+        'alignment_memory.py', 'answer_core_summary.py', 'answer_layout.py', 'answer_presentation.py',
+        'delegated_runtime.py', 'failure_delivery.py', 'gateway_connections.py', 'general_pi_executor.py',
+        'general_pi_server.py', 'harness.py', 'host_api.py', 'instruction_queue.py', 'native_materials.py',
+        'native_owner_recovery.py', 'native_series.py', 'native_series_report.py', 'native_task_context.py',
+        'native_work.py', 'pi_delegation.py', 'reader_admission.py', 'reader_handoff.py', 'reader_notation.py',
+        'reader_policy.py', 'resources/general-context.mjs', 'resources/general-sdk.mjs',
+        'resources/native-work.mjs', 'resources/resource-reference-tools.mjs', 'session_control.py',
+        'session_verification.py', 'thread_gateway.py', 'thread_input.py', 'thread_management.py',
+        'thread_materials.py', 'thread_service.py', 'thread_work.py', 'work_selection.py',
+    )),
+    *('packages/capstone-agent/tests/' + name for name in (
+        'fixtures/tool-discovery.test.mjs', 'general-sdk-capacity.test.mjs', 'test_answer_layout.py',
+        'test_answer_publication.py', 'test_attempt_failure_delivery.py', 'test_gateway_connections.py',
+        'test_general_pi_server.py', 'test_instruction_queue.py', 'test_main_chain_context.py',
+        'test_native_work.py', 'test_reader_handoff.py', 'test_thread_gateway.py', 'test_thread_gateway_http.py',
+        'test_thread_management.py', 'test_thread_postgres.py', 'test_thread_work_execution.py',
+        'test_work_progress.py', 'test_work_selection.py',
+    )),
+    *('packages/capstone-app/src/' + name for name in (
+        'CapstoneAssistantThread.test.tsx', 'CapstoneAssistantThread.tsx', 'InstructionMarkers.test.ts',
+        'InstructionMarkers.tsx', 'MarkdownContent.test.tsx', 'MarkdownContent.tsx', 'ThreadCommandMenu.tsx',
+        'ThreadWorkAdapter.tsx', 'ThreadWorkExecution.test.tsx', 'processModelRequests.test.ts',
+        'processModelRequests.ts', 'progressPolicy.generated.json', 'readerAdmission.test.ts',
+        'readerAdmission.ts', 'readerPolicy.generated.json', 'styles-light.css', 'threadWorkProtocol.test.ts',
+        'threadWorkProtocol.ts',
+    )),
+    *('tools/harness_verification/' + name for name in (
+        'Acceptance.lean', 'Control.lean', 'Delivery.cfg', 'Delivery.tla', 'HANDOFF.md', 'Harness.cfg',
+        'Harness.tla', 'README.md', 'Reader.lean', 'Reference.lean', 'Session.cfg', 'Session.tla',
+        'WorkTrace.tla', 'acceptance_check.py', 'check.py', 'delivery_replay.py', 'handoff_agreement.py',
+        'lean_check.py', 'reader_cases.json', 'reader_check.py', 'reference_check.py', 'replay.py',
+        'session_replay.py', 'trace_check.py', 'trace_goal.py', 'trace_progress.py', 'trace_replay.py',
+    )),
+    *('tools/reasoning_chain/' + name for name in (
+        'README.md', 'audit.py', 'experiment.py', 'session.py', 'test_audit.py', 'test_experiment.py',
+        'test_session.py',
+    )),
+}
+CHAIN_REQUIRED = {
+    'tools/harness_verification/WorkTrace.tla', 'tools/harness_verification/Reader.lean',
+    'tools/harness_verification/trace_check.py',
+    'packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py',
+    'packages/capability-agent-kernel/tests/runtime/test_work_reference.py',
+    'packages/capstone-agent/src/capstone_agent/native_work.py',
+    'packages/capstone-agent/tests/test_native_work.py',
+    'packages/capstone-agent/tests/test_reader_handoff.py',
+    'packages/capstone-agent/tests/test_thread_work_execution.py',
+    'packages/capstone-app/src/readerAdmission.test.ts',
+    'packages/capstone-app/src/MarkdownContent.test.tsx',
+    'tools/tests/test_intranet_incremental_build.py', 'tools/tests/test_ci_scope.py',
+}
+
+
+def harness_makefile_addition(old: str, new: str) -> bool:
+    """Limit the Makefile change to the local harness checks. Keep all other targets intact."""
+    start = '.PHONY: check-harness check-harness-lean check-harness-handoff\n'
+    end = '# Local edits require explicit'
+    prefix, marker, rest = new.partition(start)
+    block, last, suffix = rest.partition(end)
+    if not marker or not last or old != prefix + last + suffix:
+        return False
+    rules = [line for line in block.splitlines() if line and not line.startswith('\t')]
+    if rules != ['TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar', 'check-harness-lean:',
+                 'check-harness-handoff:', 'check-harness: check-harness-lean']:
+        return False
+    return all(line.lstrip().startswith(('uv run --project packages/', 'OPENBLAS_NUM_THREADS=1 ',
+                                          'node --test packages/', 'npm test --prefix packages/',
+                                          'packages/cap', 'tools/tests/', 'src/'))
+               for line in block.splitlines() if line.startswith('\t'))
+
+
+def execution_chain_diff(paths: list[str], base: str, head: str) -> bool:
+    if not CHAIN_REQUIRED.issubset(paths):
+        return False
+    from deploy.intranet.incremental_build import native_source_copy_update
+    for path, validator in [('Makefile', harness_makefile_addition),
+                            ('deploy/general-pi.Dockerfile', native_source_copy_update)]:
+        if path in paths:
+            try:
+                old, new = [subprocess.check_output(['git', 'show', f'{rev}:{path}'], text=True)
+                            for rev in (base, head)]
+            except (subprocess.CalledProcessError, OSError):
+                return False
+            if not validator(old, new):
+                return False
+    return True
+
+
 def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
     """Only the opt-in variable and grouped native runtime copies belong here."""
     if path == 'compose.yaml':
@@ -737,6 +851,15 @@ def work_harness_deployment_document(path: str, old: str, new: str) -> bool:
         return False
     reader = '     packages/capstone-agent/src/capstone_agent/reader_update.py \\\n'
     owner = reader.replace('reader_update.py', 'native_work.py')
+    material = reader.replace('reader_update.py', 'native_materials.py')
+    series = reader.replace('reader_update.py', 'native_series.py')
+    report = reader.replace('reader_update.py', 'native_series_report.py')
+    if old.count(series) == 1 and report not in old and new == old.replace(series, series + report):
+        return True
+    if old.count(material) == 1 and series not in old and new == old.replace(material, material + series):
+        return True
+    if old.count(owner) == 1 and material not in old and new == old.replace(owner, owner + material):
+        return True
     if old.count(owner) == 1 and reader not in old and new == old.replace(owner, owner + reader):
         return True
     base = 'packages/capability-agent-kernel/src/capability_agent/runtime/'
@@ -1328,7 +1451,7 @@ def capstone_artifacts_paths(paths: list[str]) -> bool:
 
 
 def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
-             work_harness_deployment: bool = False,
+             work_harness_deployment: bool = False, execution_chain_inputs: bool = False,
              runtime_dependencies: bool = False, source_topology: bool = False,
              gateway_deployment: bool = False, gateway_bindings_deployment: bool = False,
              gateway_bindings_startup: bool = False, gateway_slice_discovery: bool = False,
@@ -1339,8 +1462,12 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'release'
     if not paths or any('..' in PurePosixPath(path).parts for path in paths):
         return 'product'
+    if (target == 'dev' and execution_chain_inputs and CHAIN_REQUIRED.issubset(paths)
+            and all(path in CHAIN_FILES or path.startswith('docs/') for path in paths)):
+        return 'work-harness'
     if (target == 'dev' and WORK_HARNESS_SOURCES.intersection(paths)
             and 'packages/capstone-agent/tests/test_native_work.py' in paths
+            and (not any(p.endswith('/native_series.py') for p in paths) or 'tools/tests/test_native_series.py' in paths)
             and ('packages/capstone-agent/src/capstone_agent/resources/model-request-pool.mjs' not in paths
                  or 'packages/capstone-agent/tests/fixtures/model-request-pool.test.mjs' in paths)
             and (not any(p.endswith(('/delegated_runtime.py', '/reader_update.py')) for p in paths)
@@ -1517,7 +1644,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         return 'kernel-runner'
     work_runtime = {
         *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{part}.py'
-          for part in ('graph', 'journal', 'runtime')),
+          for part in ('contract', 'graph', 'journal', 'runtime')),
         *(f'packages/capability-agent-kernel/tests/runtime/test_work_{part}.py'
           for part in ('graph', 'runtime')),
     }
@@ -2191,6 +2318,7 @@ def main() -> None:
             print('application-metadata')
             return
         print(classify(paths, target=args.target, release=args.release,
+                       execution_chain_inputs=execution_chain_diff(paths, args.base, args.head),
                        work_harness_deployment=work_harness_deployment_diff(paths, args.base, args.head),
                        code_mode_deployment=code_mode_deployment_diff(paths, args.base, args.head),
                        debug_deployment=debug_deployment_diff(paths, args.base, args.head),

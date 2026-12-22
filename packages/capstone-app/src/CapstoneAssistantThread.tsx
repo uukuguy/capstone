@@ -59,6 +59,8 @@ import {
 } from '@assistant-ui/react'
 import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
+import {progressLine, readerMessage} from './readerAdmission'
+import generatedProgressPolicy from './progressPolicy.generated.json'
 import { AlignmentInteractionContext } from './AlignmentCheckpointCard'
 import { alignmentChoices, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
@@ -402,8 +404,12 @@ function durationBetween(startedAt: string | undefined, finishedAt: string | und
 function terminalDetail(event: EventEnvelope): string | undefined {
   const candidates = [event.payload.message, event.payload.error, event.payload.reason]
   const detail = candidates.find((value): value is string => typeof value === 'string' && value.trim().length > 0)
-  return detail?.trim()
+  return detail && readerMessage(detail.trim())
 }
+
+
+
+const missingReaderMessage = '答复格式异常，无法确认正式正文。已保存的制品仍可查看。'
 
 function terminalContent(event: EventEnvelope): string {
   if (event.eventType === 'attempt_failed') {
@@ -419,21 +425,70 @@ function terminalContent(event: EventEnvelope): string {
   const answer = event.payload.answer
   if (event.eventType === 'attempt_interrupted' && typeof code === 'string' && typeof answer === 'string') {
     const title = code === 'terminal_write_failed' ? '执行结果结算失败' : '执行已中断'
-    return `**${title}**\n\n${answer}\n\n诊断代码：${code}`
+    return `**${title}**\n\n${readerMessage(answer) || missingReaderMessage}\n\n诊断代码：${code}`
   }
   return '**本次 Attempt 已中断**\n\n可以查看执行过程，并在确认模型上下文后重新运行。'
 }
 
-function reportedTaskIssues(work: unknown, attemptId?: string) {
+type TaskIssue = {label: string; text: string}
+type TaskOutcome = 'complete' | 'reported' | 'limited' | 'needs_input'
+const progressPolicy: Readonly<Record<string, boolean | string>> = generatedProgressPolicy
+const displayOutcomes = {completed:'complete', answered:'reported', resume:'limited', confirm:'needs_input'} as const
+const taskLabels: Record<TaskOutcome, string> = {
+  complete: '已完成', reported: '已答复', limited: '可继续', needs_input: '待确认',
+}
+
+function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOutcome; taskIssues?: TaskIssue[]} {
   const state = (work as {task_state?: {schema?: unknown; revision_ref?: unknown;
+    fulfillment?: {outcome?: unknown; gap_count?: unknown};
     business_report_source?: unknown; business_report?: Record<string, unknown>}} | undefined)?.task_state
-  if (!attemptId || state?.schema !== 'capstone-task-state/1'
-      || state.revision_ref !== attemptId || state.business_report_source !== attemptId) return []
-  return ([['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const).flatMap(([field, label]) => {
-    const items = state.business_report?.[field]
-    return Array.isArray(items) ? items.slice(0, 8).flatMap(text =>
-      typeof text === 'string' && text.trim() && Array.from(text.trim()).length <= 160 ? [{label, text: text.trim()}] : []) : []
-  })
+  if (!attemptId || state?.schema !== 'capstone-task-state/1' || state.revision_ref !== attemptId) return {}
+  const issues: TaskIssue[] = []
+  let taskOutcome: TaskOutcome | undefined
+  if ('fulfillment' in state) {
+    const count = state.fulfillment?.gap_count
+    const verdict = state.fulfillment?.outcome
+    // Unknown or malformed receipts cannot promote a report to a verified result.
+    taskOutcome = 'reported'
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && typeof verdict === 'string') {
+      const display = progressPolicy[`${count === 0}|${verdict}`]
+      if (display === 'completed' || display === 'answered' || display === 'resume' || display === 'confirm') {
+        taskOutcome = displayOutcomes[display]
+      }
+    }
+  }
+  // A gap can describe a dependency. Only this attempt's public entries describe work for the reader.
+  const current = state.business_report_source === attemptId
+  if (state.business_report) {
+    for (const [field, label] of [['completed', '已完成'], ['open', '下一步'], ['defects', '需复核'], ['blockers', '所需条件']] as const) {
+      const items = state.business_report?.[field]
+      if (Array.isArray(items)) for (const value of items.slice(0, 8)) {
+        const text = current ? progressLine(value) : ''
+        if (progressPolicy[`entry|${current}|${Boolean(text)}`] === true) issues.push({label, text})
+      }
+    }
+  }
+  if (taskOutcome === 'needs_input' && !issues.some(item => item.label === '下一步' || item.label === '所需条件')) {
+    issues.push({label: '待确认', text: '请补充本轮所需的信息后继续。'})
+  }
+  return {taskOutcome, taskIssues: issues.length ? issues : undefined}
+}
+
+type ProgressFollowup = {id: string; description: string}
+
+function progressFollowup(query: EventEnvelope, terminal?: EventEnvelope): ProgressFollowup | undefined {
+  if (!terminal || terminal.visibility !== 'public' || terminal.eventSeq <= query.eventSeq
+      || terminal.threadId !== query.threadId || terminal.runId !== query.runId
+      || !terminal.attemptId || terminal.attemptId !== query.payload.source_attempt_id
+      || typeof query.payload.work_id !== 'string' || !query.payload.work_id
+      || terminal.payload.work_id !== query.payload.work_id) return
+  const outcome = taskDelivery(terminal.payload.work, terminal.attemptId).taskOutcome
+  const description = terminal.eventType === 'attempt_failed' ? '原任务随后执行失败。'
+    : terminal.eventType === 'attempt_cancelled' ? '原任务随后已停止。'
+    : terminal.eventType === 'attempt_interrupted' ? '原任务随后中断。'
+    : outcome === 'limited' ? '原任务已有进展记录，可接着处理。'
+    : outcome === 'needs_input' ? '原任务还有待确认的内容。' : '原任务随后已有答复。'
+  return {id: `assistant-${terminal.attemptId}`, description}
 }
 
 export function projectAssistantMessages(events: readonly EventEnvelope[], instructionModels: readonly { contextId: string; modelId: string }[] = [], previews:readonly ThinkingPreview[]=[], details:readonly EventEnvelope[] = []): ThreadMessageLike[] {
@@ -446,7 +501,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
   const recoveredSummaries = new Map(events.flatMap(event =>
     event.visibility === 'public' && event.eventType === 'answer_summary_recovered'
       && event.attemptId && typeof event.payload.answer_core_summary === 'string'
-      ? [[event.attemptId, event.payload.answer_core_summary.trim()] as const] : []))
+      ? [[event.attemptId, readerMessage(event.payload.answer_core_summary.trim())] as const] : []))
   const runtimeModes = new Map<string, RuntimeMode>()
   const eventsByAttempt = new Map<string | undefined, EventEnvelope[]>()
   const toolCounts = new Map<string | undefined, number>()
@@ -469,6 +524,11 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     }
   }
   const messages: ThreadMessageLike[] = []
+  // Only a terminal in the displayed history can be a navigation target.
+  const terminals = new Map(events.flatMap(event =>
+    event.attemptId && event.visibility === 'public' &&
+    ['attempt_completed','attempt_delivery_recovered','attempt_failed','attempt_cancelled','attempt_interrupted'].includes(event.eventType)
+      ? [[event.attemptId,event] as const] : []))
   const assistantByAttempt = new Map<string, ThreadMessageLike & { content: string }>()
   const instructionByAttempt = new Map<string, { text: string; mode: SendMode; messageId: string }>()
   const instructionByTurn = new Map<string, { text: string; mode: SendMode; messageId: string }>()
@@ -490,6 +550,21 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     return message
   }
   for (const event of events) {
+    if (event.eventType === 'work_progress_reported') {
+      const {schema, text, answer, through} = event.payload
+      if (event.visibility !== 'public' || event.attemptId || event.turnId || schema !== 'work-progress/1'
+          || through !== event.eventSeq - 1 || typeof text !== 'string' || typeof answer !== 'string'
+          || !text.trim() || !answer.trim() || readerMessage(answer) !== answer) continue
+      messages.push({ id: `user-${event.eventId}`, role: 'user', content: text,
+        metadata: {custom: {eventId: event.eventId, sentAt: event.occurredAt}} })
+      const source = event.payload.source_attempt_id
+      const followup = typeof source === 'string' ? progressFollowup(event, terminals.get(source)) : undefined
+      messages.push({ id: `progress-${event.eventId}`, role: 'assistant', content: answer,
+        status: {type:'complete', reason:'stop'},
+        metadata: {custom: {eventId: event.eventId, instruction: text, progressAt: event.occurredAt,
+          ...(followup ? {progressFollowup: followup} : {})}} })
+      continue
+    }
     const eventKey = event.attemptId || event.turnId
     if (eventKey && (event.modelContextId || event.selectionRevision)) {
       const previous = contextByAttempt.get(eventKey)
@@ -530,6 +605,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       continue
     }
     if (event.eventType === 'assistant_text_delta') {
+      if (event.visibility !== 'public') continue
       const key = event.attemptId || event.turnId || `event-${event.eventId}`
       ensureAssistant(key).content += payloadText(event)
       continue
@@ -546,11 +622,12 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
       const delivered = completed ||
         (event.eventType === 'attempt_failed' && typeof event.payload.outcome === 'object' && event.payload.outcome !== null)
       const answer = delivered && typeof event.payload.answer === 'string'
-        ? event.payload.answer
+        ? readerMessage(event.payload.answer) || missingReaderMessage
         : ''
       const terminalAnswer = delivered ? answer : terminalContent(event)
       const capacityNotice=event.eventType==='attempt_failed'?capacityFailureNotice(event.payload):undefined
       if (!message && key) message = ensureAssistant(key, key ? startedAtByAttempt.get(key) : undefined)
+      if (message && !completed && typeof message.content === 'string') message.content = readerMessage(message.content, true)
       const partialText = !completed ? message?.content : undefined
       if (message && terminalAnswer && (delivered || !message.content)) {
         message.content = terminalAnswer
@@ -565,16 +642,16 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
         ;(message as unknown as { status?: ThreadMessageLike['status'] }).status = status
         const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
         const relatedTools = toolCounts.get(key) ?? 0
-        const taskIssues = event.visibility === 'public' ? reportedTaskIssues(event.payload.work, event.attemptId) : []
+        const task = event.visibility === 'public' ? taskDelivery(event.payload.work, event.attemptId) : {}
         ;(message as unknown as { metadata?: unknown }).metadata = {
           custom: {
             ...custom,
-            ...(taskIssues.length ? {taskIssues} : {}),
+            ...task,
             resultRefs: stringRefs(event.payload.result_refs),
             evidenceRefs: stringRefs(event.payload.evidence_refs),
             admission: event.payload.admission,
-            coreReply: event.visibility === 'public' && completed
-              ? (typeof event.payload.answer_core_summary === 'string' ? event.payload.answer_core_summary.trim() : '')
+            coreReply: event.visibility === 'public' && completed && answer !== missingReaderMessage
+              ? (typeof event.payload.answer_core_summary === 'string' ? readerMessage(event.payload.answer_core_summary.trim()) : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
@@ -614,7 +691,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     assistantByAttempt.set(key, message)
   }
   return messages.map((message) => {
-    if (message.role !== 'assistant') return message
+    if (message.role !== 'assistant' || message.id?.startsWith('progress-')) return message
     const custom = ((message.metadata as { custom?: Record<string, unknown> } | undefined)?.custom || {})
     const attemptId = typeof custom.attemptId === 'string' ? custom.attemptId : undefined
     const attemptEvents = eventsByAttempt.get(attemptId) ?? []
@@ -684,7 +761,7 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
     const initialThinking=nativeAttempts.has(attemptId)&&initialProjection?.handedOff&&modelRequests.some(call=>call.thinking)?undefined:initialProjection
     const withMetadata = { ...message, metadata: { custom: { ...custom, readerUpdates: updates, activities, modelRequests, compactions, initialThinking, nativeGraphFocus: nativeGraphFocus(executionGraph) ?? (nativeAttempts.has(attemptId) ? 'tools' : undefined), runtimeMode, acceptedContext, failureResults, researchGoal, retainedResearchGoal, researchSnapshot, toolExecutions, taskProgress, taskSteps, stepDiagnostics, researchBranches, executionGraph, stepStorageKey: `${events[0]?.threadId ?? ''}:${attemptId ?? ''}` } } }
     return typeof message.content === 'string'
-      ? { ...withMetadata, content: [{ type: 'text' as const, text: message.content }] }
+      ? { ...withMetadata, content: [{ type: 'text' as const, text: readerMessage(message.content, !custom.terminalPhase) }] }
       : withMetadata
   })
 }
@@ -987,7 +1064,9 @@ function AttemptActivity({ readerActive = false, onOpenDetails, modelContextActi
   const actualRequests=uniqueModelRequests(modelRequests.flatMap(call=>call.requestPool??[])),requestSummary=summarizeModelRequestPool(actualRequests,now)
   const modelSummary = actualRequests.length > 0 ? <span title="统计主链及分析请求的实际执行区间，不含排队和依赖等待。并发只依据模型请求区间，不含工具并行；运行包含等待取消释放的请求。"> · LLM {requestSummary.started} 次 · 累计 {formatDuration(requestSummary.executionMs)}{requestSummary.maxConcurrency>1?` · 峰值并发 ${requestSummary.maxConcurrency}`:''}{requestSummary.reserved>0?` · 运行 ${requestSummary.reserved}`:''}{requestSummary.queued>0?` · 排队 ${requestSummary.queued}`:''}</span> : modelRequests.length > 0 ? <>{parentModels.length>0&&<span title="累计父模型响应区间，包含请求等待与生成；不含子调用，不等于整轮总耗时。"> · LLM {parentModels.length} 次 · 累计 {incompleteModelTime?'≥ ':''}{formatDuration(modelMs)}</span>}{pooled.length>0&&<span title="只累计子调用实际报告的模型响应；不含排队和依赖等待，不计入父模型耗时。"> · {poolSummary.maxConcurrency>1?'并行分析 · ':''}子 LLM {poolSummary.responses??'—'} 次{poolSummary.maxConcurrency>1?` · 峰值并发 ${poolSummary.maxConcurrency}`:''} · 响应累计 {poolSummary.responseMs===undefined?'未完整记录':formatDuration(poolSummary.responseMs)}</span>}</> : null
   if (!hasProcess && !hasAuxiliary) return null
-  const terminalLabel = phase === 'awaiting_choice' ? '等待确认 ·' : phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : '已完成'
+  const incompleteCalls = toolActivities.some(tool => tool.status !== 'completed') ||
+    executionGraph?.executions.some(execution => execution.tools.some(tool => tool.status !== 'completed'))
+  const terminalLabel = phase === 'awaiting_choice' ? '等待确认 ·' : phase === 'failed' ? '执行失败 ·' : phase === 'cancelled' ? '已取消 ·' : phase === 'interrupted' ? '已中断 ·' : incompleteCalls ? '已记录' : '已完成'
   const terminalClass = phase === 'failed' || phase === 'interrupted' ? ` is-${phase}` : phase === 'cancelled' ? ' is-cancelled' : ''
   const lastWork = !running && !open && ['failed', 'interrupted', 'cancelled'].includes(phase ?? '')
     ? progress.filter(item => item.kind !== 'goal').at(-1) : undefined
@@ -1176,7 +1255,7 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   useLayoutEffect(() => restoreAnchor(id), [id, restoreAnchor])
   const status = useAuiState((state) => state.message.status)
   const custom = useAuiState((state) => state.message.metadata?.custom) as Record<string, unknown> | undefined
-  const taskIssues = custom?.taskIssues as ReturnType<typeof reportedTaskIssues> | undefined
+  const taskIssues = custom?.taskIssues as TaskIssue[] | undefined
   const updates = Array.isArray(custom?.readerUpdates) ? custom.readerUpdates as ReaderUpdate[] : []
   const author = custom?.runtimeMode === 'pi_reference' ? 'Pi' : 'CAPSTONE'
   const rawText=messageText({content})
@@ -1268,12 +1347,33 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const messageState = status?.type === 'running' ? 'running' : typeof custom?.terminalPhase === 'string' ? custom.terminalPhase : status?.type
   const alignment = useContext(AlignmentInteractionContext)
   const pendingChoice = role === 'assistant' && Boolean(attemptId && alignment.sourceAttemptId === attemptId && alignment.activeCheckpointId)
-  const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:'已完成',failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
+  const outcome = custom?.taskOutcome as TaskOutcome | undefined
+  const completedLabel = outcome ? taskLabels[outcome] : '已完成'
+  const statusLabel = pendingChoice ? '待确认' : {running:'执行中',completed:completedLabel,failed:'执行失败',cancelled:'已停止',interrupted:'执行中断'}[String(messageState) as 'running'|'completed'|'failed'|'cancelled'|'interrupted']
   const retryable = ['failed', 'cancelled', 'interrupted'].includes(String(custom?.terminalPhase)) ||
     (!pendingChoice && custom?.terminalPhase === 'completed' && canRerunCompleted && instruction?.trim() &&
       (!modelSummary || contextId === modelSummary.contextId))
   const notice = custom?.systemNotice as SystemNotice | undefined
   const onSystemAction = useContext(SystemActionContext)
+  if (role === 'assistant' && typeof custom?.progressAt === 'string') {
+    const link = custom.progressFollowup as ProgressFollowup | undefined
+    const jump = () => {
+      const viewport = footerRef.current?.closest('.capstone-chat-viewport')
+      const target = Array.from(viewport?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])
+        .find(node => node.dataset.messageId === link?.id)
+      target?.scrollIntoView?.({block:'start'})
+      target?.querySelector<HTMLElement>('button')?.focus({preventScroll:true})
+    }
+    return <MessagePrimitive.Root data-message-id={id} aria-label="进度查询记录" className="capstone-chat-message is-system">
+      <div ref={footerRef}>
+        <ThreadSystemNotice action={link ? '查看原任务答复' : undefined} onAction={jump}>
+          查询时的进度 <InstructionTime value={custom.progressAt} completion/>
+          <MarkdownMessage>{text}</MarkdownMessage>
+          {link && <strong>{link.description}</strong>}
+        </ThreadSystemNotice>
+      </div>
+    </MessagePrimitive.Root>
+  }
   if (notice) return <MessagePrimitive.Root data-message-id={id} tabIndex={-1} aria-label="系统提示" className="capstone-chat-message is-system">
     <ThreadSystemNotice tone={notice.tone} instruction={notice.instruction} action={notice.action === 'resync' ? '重新同步' : notice.action === 'reconnect' ? '重新连接' : undefined} onAction={notice.action ? () => onSystemAction?.(notice.action!) : undefined}>{notice.text}</ThreadSystemNotice>
   </MessagePrimitive.Root>
@@ -1303,7 +1403,8 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
     </div>) : null
   const linkedContext=Boolean(attemptId&&attemptId===linkedContextAttempt
     ||role==='user'&&linkedContextOrigin&&linkedContextOrigin===attemptId)
-  return <MessagePrimitive.Root data-context-linked={linkedContext||undefined} data-message-id={id} data-execution-id={role==='assistant'?attemptId:undefined} data-attempt-id={attemptId} data-run-phase={role==='assistant'?(status?.type==='running'?'running':typeof custom?.terminalPhase==='string'?custom.terminalPhase:undefined):undefined} data-run-duration-ms={role==='assistant'?durationMs:undefined} data-run-started-at={role==='assistant'?startedAt:undefined} tabIndex={-1} aria-label={role === 'user' ? '用户指令' : '智能体回答'} className={`capstone-chat-message is-${role}${messageState ? ` is-${messageState}` : ''}`}>
+  return <MessagePrimitive.Root data-context-linked={linkedContext||undefined} data-message-id={id} data-execution-id={role==='assistant'?attemptId:undefined} data-attempt-id={attemptId} data-run-phase={role==='assistant'?(status?.type==='running'?'running':typeof custom?.terminalPhase==='string'?custom.terminalPhase:undefined):undefined}
+    data-run-label={role==='assistant' && messageState==='completed' ? statusLabel : undefined} data-run-duration-ms={role==='assistant'?durationMs:undefined} data-run-started-at={role==='assistant'?startedAt:undefined} tabIndex={-1} aria-label={role === 'user' ? '用户指令' : '智能体回答'} className={`capstone-chat-message is-${role}${messageState ? ` is-${messageState}` : ''}`}>
     <AlignmentInteractionContext.Provider value={pendingChoice ? alignment : {
       receipts: role === 'assistant' && attemptId ? alignment.receipts : undefined,
     }}>
@@ -1328,9 +1429,9 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
         ? role==='assistant'?<MarkdownMessage>{text}</MarkdownMessage>:debugTurn?<><p>/debug {debugTurn[2]}</p><details><summary>查看本轮调查输入</summary><pre>{text}</pre></details></>:<MessagePrimitive.Parts components={{Text:()=> <MessagePartPrimitive.Text smooth={false} component="p" />}}/>
         : role === 'assistant' && (!updates.length || terminalWithoutText) && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
     </div>
-    {role === 'assistant' && !!taskIssues?.length && <aside className="capstone-task-issues" aria-label="本轮仍需处理">
-      <strong>本轮仍需处理</strong>
-      <ul>{taskIssues.map(({label, text}, index) => <li key={index}><strong>{label}：</strong>{text}</li>)}</ul>
+    {role === 'assistant' && !!taskIssues?.length && <aside className="capstone-task-issues" aria-label="本轮进展">
+      <strong>本轮进展</strong>
+      <ul>{taskIssues.map(({label, text}, index) => <li key={index}><strong>{label}</strong><MarkdownContent>{text}</MarkdownContent></li>)}</ul>
     </aside>}
     {processContent}
     {completedAnswer && onOpenTaskResults && <div className="capstone-result-products">{taskResultCollections(attemptResultProjections, attemptId).map(collection => <button key={collection.id} type="button" className="capstone-result-product" onClick={() => onOpenTaskResults(collection)} aria-label={`打开${collection.title}`}><Activity aria-hidden="true" /><span><strong>{collection.title}</strong><small>本次指令 · {collection.results.length} 项分析结果</small></span><span aria-hidden="true">↗</span></button>)}</div>}

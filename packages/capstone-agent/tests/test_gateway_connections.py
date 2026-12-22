@@ -456,3 +456,14 @@ def test_health_and_admission_timeouts_are_bounded_and_sanitized(registry, monke
 def test_rejects_unsafe_addresses(registry, url):
     with pytest.raises(GatewayError, match='gateway_connection_input_invalid'):
         registry.probe(entry(url))
+
+
+def test_empty_selection_remains_unavailable_on_later_messages(registry):
+    from capstone_agent.thread_gateway import publication_binding
+
+    empty = registry.publication_for()
+    assert empty == {"available": False, "reason": "not_configured"}
+    selection = publication_binding(empty)
+    assert registry.publication_for(selection, cached_only=True) == empty
+    assert registry.publication_for(selection, refresh=True) == empty
+    assert Client.prepares == 0

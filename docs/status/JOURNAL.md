@@ -2887,3 +2887,137 @@ check passed. No CI, integration or remote deployment performed.
 - 18:08 [32869328e] Recorded failed follow-up and stable timing to separate execution quality from format acceptance. Merged via #809.
 - 18:12 [8553dee82] Fixed structured field emphasis after screenshot identified a separate renderer. Verified six labels against saved input.
 - 18:28 [8553dee82] Rebuilt from shallower images after depth failure. Verified all lanes, task readers and stable entry bundle.
+- 20:25 [010b1b0e7] Reviewed rollout record after #810. Reproduced missing obligations across both source revisions before redesign.
+- 20:47 [45e831338] Checked six injected faults. Missing requirement registration permits false completion. Prioritized execution-chain redesign over verification alone.
+- 20:50 [716023089] Defined end-to-end ownership. User requested local development while intranet is offline.
+- 20:55 Replayed both local journals. Three open questions disappeared downstream. Six predefined actions required two planned decisions versus seven direct.
+- 21:00 [894e73940] Isolated lost fulfillment and measured host dispatch. Verified local receipt recovery without rewriting history.
+- 21:18 [b0868ff2c] Integrated journal-bound native results locally. Replayed both WAMS records and tested restart without execution.
+- 21:29 [8c21d2112] Preserved fulfillment through conversation and recovery. Checked PostgreSQL isolation and two browser widths.
+- 21:55 [180b6ff7a] Preserved questions despite invalid references. Separated inherited revisions from local event positions. Passed 37 checks.
+- 22:01 [34d4064eb] Registered application reads before dispatch. Verified failure isolation, typed inputs and WAMS replay without model registration.
+- 23:06 [d3535b0db] Saved task contract architecture. Started independent requirement registration and verification across plan changes.
+- 23:09 [85367a965] Implemented protected commitments, versioned amendments, source coverage and read settlement. Kernel and SDK checks passed.
+- 23:12 [e41f53fb1] Linked proposed questions separately from confirmed requirements. Replayed WAMS timeouts and unbound commitments.
+- 23:30 [6060cd718] Defined host lifecycle and independent transition verification for review. Local only. 503 Work and adapter tests, 18 lifecycle tests and six TLC fault replays passed. Graph checked at three widths. Separate experiment saved in 05a69773a.
+- 23:45 [f62604325] Separated instruction execution from session coordination to review multi-turn ownership, recovery and verification.
+- 2026-12-22 00:07 [2c7229bee] Separated session and instruction responsibilities to define multi-turn acceptance.
+- 2026-12-22 00:16 [c481d6fff] Audited two original attachment rounds and distinguished selected history from committed continuation.
+- 2026-12-22 00:23 [093efc47a] Bind primary and supplemental instruction application proofs to conversation settlement even after lost transport acknowledgements.
+- 2026-12-22 00:36 [22b61f3de] Check session ownership, revision effects and terminal transfer before both ledger writes. Recover late input exactly once.
+- 2026-12-22 00:39 [937d60696] Preserve gateway identity and withhold unavailable tools so disconnected sessions still accept ordinary instructions.
+- 2026-12-22 00:51 [21d391b5f] Check fifteen injected faults against both specifications and real interfaces. Cover two-read permutations and recovery.
+- 2026-12-22 01:07 [505f2a234] Bind current file versions to decisions and commands so a preview alone cannot certify processing.
+- 2026-12-22 01:16 [efd241e98] Link ordinary turns to verified predecessor receipts without inheriting evidence or replaying unknown actions.
+- 2026-12-22 01:27 [7e2700b27] Check model and action admission independently on commit and replay. Bound empty catalog loops and expose optional guides.
+- 2026-12-22 01:41 [437c4f06c] Use one reader admission path for live and restored work. Preserve verified products on malformed delivery.
+- 2026-12-22 01:54 [261f4ec10] Isolate gateway guidance and check repeated selections, direct grants and receipt ownership on commit and replay.
+- 2026-12-22 02:02 [7eae48b05] Validate both event directions, hide incomplete protocol frames and recover CJK strong labels outside literal text.
+- 2026-12-22 02:17 [334437496] Bind optional series analysis to verified opened versions so a preview cannot substantiate numerical results.
+- 2026-12-22 02:22 [ecaf7d992] Hide unavailable activations and report resident tools correctly to stop redundant discovery in the original task.
+- 2026-12-22 02:33 [b93c0cf7c] Admit explicit selection contracts and validate graph provenance without losing independent progress on one rejected calculation.
+- 2026-12-22 02:41 [3f94f6c33] Model delivery failures and check the stored reply so online and historical projections agree.
+- 2026-12-22 02:49 [911840a0a] Exclude redundant clocks, bind all reported estimates to measurement columns, and check both Fourier peaks independently.
+- 2026-12-22 03:00 [35deb67a4] Project verified measurements into final answers so estimates and recovered reports keep the same sources.
+- 2026-12-22 03:10 [02c31e67f] Add a replayable progress query so status checks leave attempts, revisions and queued updates untouched.
+- 2026-12-22 03:24 [bd08389b3] Recheck identical admitted calculations across turns to avoid duplicate execution without carrying prior grants.
+- 2026-12-22 03:37 [f8af78be1] Prove control invariants and compare Kernel gates to block stale dispatches and unsupported completion.
+- 2026-12-22 03:46 [5b6b6d0eb] Preserve reference measurement coverage to prevent speculative windows from replacing confirmed results.
+- 2026-12-22 04:07 [2f0b54427] Derive shared publication rules from Lean to isolate malformed replies across live and recovered readers.
+- 2026-12-22 04:21 [79278aa60] Check real journal events against TLA+ to detect illegal dispatches and cap retries across recovery.
+- 2026-12-22 04:27 [bdf1409d0] Confirm the timing column against the whole file so a wrapped counter cannot replace the reference clock.
+- 2026-12-22 04:37 [8f4ae3777] Sealed abnormal exits against the original lease. Recovery preserves uncertain calls. Both WAMS calculations passed, design coverage remains open.
+- 2026-12-22 04:46 [5f7562825] Separated reported answers from verified scope. Check Lean verdicts against independently projected work traces to prevent vacuous completion.
+- 2026-12-22 04:49 [840b28a50] Added checked peak timing, monitoring and notification guidance. Keep prior reports verifiable under their original projection.
+- 2026-12-22 04:53 [52f650d37] Covered acceptance modules in the isolated image and executor revision. Enforce dependency closure before testing.
+- 2026-12-22 05:07 [29c4ccbf3] Bind uploads to their exact turn and index prior text on demand. Verified SDK, native scope and PostgreSQL follow-ups.
+- 2026-12-22 05:08 [5dbc021e8] Verify ordinary read dependencies in TLC. Reject dispatch after a missing prerequisite and replay both real timeout traces.
+- 2026-12-22 05:10 [7b5825768] Record timeout delivery preconditions and isolated WAMS evidence. The original model permit must remain auditable.
+- 2026-12-22 05:13 [777a50a60] Commit limited delivery and timeout atomically. Check original permits, current receipts and six independent WorkTrace corruption cases.
+- 2026-12-22 05:17 [63bd831b7] Use pool timeouts and checked reports to return saved work. Block late answers and tool calls. Tested 148 cases.
+- 2026-12-22 05:23 [cf5c3e9fb] Generate 144 scheduling decisions from Control.lean. Match unbounded budgets, single-owner waits and permitted parallel reads before release.
+- 2026-12-22 05:33 [2f7e3a299] Label historical progress and link only later replies from the matching work. Confirmed session readback and responsive rendering.
+- 2026-12-22 05:44 [1cbbf902d] Prevent overclaims from partial material reads. Reject both real preview-only replies. Verified 395 tests and eight Lean routes.
+- 2026-12-22 05:48 [000282484] Apply proved edit guards to one authenticated read. Recompute the requested window without calling a model. Passed 490 checks.
+- 2026-12-22 05:54 [606593ca8] Ship the missing policy. Check startup imports and fingerprint every application Python module in the executor image.
+- 2026-12-22 05:54 [37518c5bc] Reject withdrawn reads and false coverage captions in TLC. Flagged three real answers at their delivery events.
+- 2026-12-22 06:00 [2a89637a6] Record verified and open boundaries. Compare the isolated container inputs and separate legal traces from task success.
+- 2026-12-22 06:06 [f62c77e4c] Compare fresh results without supplying saved output to the executor. Explain estimate differences and replay earlier report versions.
+- 2026-12-22 06:07 [6afe72ccd] Render public fulfilment independently of warnings. Verified all five outcomes against 167 live events at two widths.
+- 2026-12-22 06:15 [d98343785] Verified tool-only and model progress in 167 real public events at two widths. Passed 101 backend and 226 App tests.
+- 2026-12-22 06:24 [41ec1253d] Proved bounded reference routing. Rejected ten faulty policies. Made formal review the first step for recurring failures.
+- 2026-12-22 06:34 [b4a817104] Bound session result references across neutral turns. Verified zero source requests on lookup and actual execution on refresh.
+- 2026-12-22 06:37 [c7ee3a9a6] Added independent TLC checks for reference effects. Rejected 12 mutations. Retained legacy replay for two WAMS journals.
+- 2026-12-22 06:41 [4c055a5e3] Verified local control links and layout at three widths. Documented the difference between reference resolution and semantic selection.
+- 2026-12-22 06:49 [c8ce05bec] Validated lazy source binding, raw program input and distinct selection menus. Passed 241 targeted checks and type checking.
+- 2026-12-22 06:56 [879f1c267] Verified 17 reference theorems and 242 tests. Replay rejects the duplicate lookup at event 12 and preserves divergent comparisons.
+- 2026-12-22 07:05 [9c9fa0571] Bound correction stages in Lean, journal and TLC. Reject budget resets and work changes during failed proposals.
+- 2026-12-22 07:08 [bb9c871eb] Test the requested lookup separately from legal transitions. Detect real missed deliveries at events 26 and 11.
+- 2026-12-22 07:13 [68fd05860] Recover uncommitted reference choices across held turns. A matching current observation resolves an issued selector without another read.
+- 2026-12-22 07:15 [467e4c5b9] Record recovery limits and independently tested WAMS goals. Check overview at three widths, doctor, links and symlink.
+- 2026-12-22 07:22 [74ef1fc42] Verify 32 source-replacement decisions in Lean. Keep offers inert until selected and forbid reuse across inputs.
+- 2026-12-22 07:28 [74ef1fc42] Deferred the replacement SDK case in `packages/capstone-agent/tests/test_native_work.py` during the observed planning loop fix. Recover `runs/verification/attachment-selection-74ef1fc42.patch` from Git blob `d1c2c2b017858c301a2b97a60b7402c37efb980d`.
+- 2026-12-22 07:40 [7f66bdd27] Bound repeated plans in live control and replay. Lean verified 18 theorems. Reject archived loops at events 9 and 17.
+- 2026-12-22 07:54 [172268397] Verify new-source selection and operation effects. Test two different sample rates, declined offers and changed grants.
+- 2026-12-22 07:55 [8f4f4467a] Refresh recovery and local scope checks. Preserve the unsupported directory citation as a blocking counterexample.
+- 2026-12-22 08:03 [e1ec72ba6] Reject directory-only measurements on admission and recovery. TLC identifies the unsupported WAMS delivery at event 27.
+- 2026-12-22 08:09 [231080b73] Preserve prior references across sealed navigation. Check 21 SDK turns, six invalid links and 19 JavaScript checks.
+- 2026-12-22 08:15 [4f1536a42] Separate selected reports from complete contracts. Verify dispatch, settlement, replay and 414 Kernel cases.
+- 2026-12-22 08:21 [a418ebb04] Verify selected recall, recomputation and replacement through the SDK, immutable answers and independent trace faults.
+- 2026-12-22 08:22 [0ce78adb6] Record fixed private stop causes to distinguish host cancellation, authority loss, capacity, deadline and interruption.
+- 2026-12-22 08:26 [5d7aed381] Record unverified WAMS values, amended report ownership and new checks. Keep the release unaccepted.
+- 2026-12-22 08:53 [abb063e45] Gate file drafts before delivery. Replay rejected three archived failures. A corrected SDK recall reused its reference without reading bytes.
+- 2026-12-22 08:56 [d85a8de9b] Prove explicit source-scope choices survive previews. Verify 16 cases, 21 mutations and 53 Kernel checks.
+- 2026-12-22 09:02 [dd80988d2] Keep replacement ranges explicit after previews. Check the recorded choice against the dispatched calculation on recovery.
+- 2026-12-22 09:04 [fb56cab68] Record the failed nine-turn trial, scope fix, publication controls and isolated verification boundary.
+- 2026-12-22 09:17 [aacb793d6] Reject drafts grounded only in staged fragments. Catch the archived B failure without rewriting the historical verdict.
+- 2026-12-22 09:29 [9691bde68] Separate saved display from recomputation. SDK recovered from an invalid ref with no source request. TLC blocked three substitutions.
+- 2026-12-22 09:41 [70160b70b] Bind replay acceptance to the original question, one cited observation and its public answer. Reject mixed measurements and foreign attempts.
+- 2026-12-22 09:45 [303d08071] Freeze successful range selections across tool loads. SDK dispatched once. TLC found the former second read at event 15.
+- 2026-12-22 09:52 [1701f1b6a] Present the current request after historical records. Require an explicit result action and verify it on replay.
+- 2026-12-22 10:03 [05b9d4638] Preserve a matching saved result after fragment-only rejection. Lean verified 24 theorems, TLC refused four false notices.
+- 2026-12-22 10:10 [037b0afcd] Require completed concept replies so a stopped run cannot satisfy a no-read acceptance goal.
+- 2026-12-22 10:14 [66d3de44d] Recognize Greek interval definitions across host and replay while retaining independent checks for unsupported measurements.
+- 2026-12-22 10:19 [51b235aec] Share proved retry eligibility between dispatch and menu projection to exclude settled or uncertain work.
+- 2026-12-22 10:21 [d2289f7fb] Project closed opens into SDK choices so inspecting B preserves A and advances the pending scope decision.
+- 2026-12-22 10:26 [5135ab038] Record three nine-turn runs and the distinction between a safe stop and an answered question.
+- 2026-12-22 10:40 [a3f60bf42] Keep alternative reads discoverable without advertising them before issued inputs and require explicit multi-file choices.
+- 2026-12-22 10:54 [6f1551636] Prove that independent definitions cannot conceal other unbound values and check both parser projections on mixed replies.
+- 2026-12-22 10:59 [b61bc9f40] Defer file commands while a replacement is unbound. The directory still grants explicit loading. SDK 21 and 3 tests passed.
+- 2026-12-22 11:01 [18bcba2b6] Prove bounded reissue without implicit execution. Lean checked 31 theorems, 29 mutations and 1152 routes. Kernel passed 55 tests.
+- 2026-12-22 11:17 [0f65d2dd3] Restore unresolved scope after a verified stop. SDK rejected stale tickets. TLC rejected six resume substitutions. 286 tests passed.
+- 2026-12-22 11:19 [e69c1bcff] Give current file choices a verified source label. Keep history by index. SDK passed 22 menu and seven integration tests.
+- 2026-12-22 11:22 [48a88852c] Record three real trials and the scope recovery contract to separate task completion from safe refusal.
+- 2026-12-22 11:32 [66ad3f5bb] Identify resumed inputs correctly while replaying older reports under their original contract. Ten focused tests passed.
+- 2026-12-22 11:46 [3c45a7f6a] Prove explicit read settlement and block model wakeups during commit and replay. Lean checked 256 routes. Kernel passed 468 tests.
+- 2026-12-22 12:03 [a494aa271] Bound report-only selections and parameter updates to the kernel. Verified 302 scoped tests, 75 SDK checks and 28 numerical cases.
+- 2026-12-22 12:11 [908d48d84] Checked selected output after restart. Offline TLC rejected nine altered deliveries and accepted five real SDK traces.
+- 2026-12-22 12:17 [c030e7b71] Recorded output authorization, first two complete WAMS observation sets and the remaining semantic limits.
+- 2026-12-22 12:25 [0d4adf4ea] Bound stopped-turn notices to unused choices or verified results. Logged recovery cannot grant another read.
+- 2026-12-22 12:36 [73745b83e] Use the same scope verdict on answers and navigation. Distinguish recorded tool failures from successful calls.
+- 2026-12-22 12:46 [c504c7860] Recorded stopped-turn behavior, final local build, two original WAMS requests and unlinked judgments for follow-up.
+- 2026-12-22 12:58 [bebf2c82f] Check explicit question links and preserve every unresolved item across delivery, checkpoints and independent replay.
+- 2026-12-22 13:05 [6fe37a2e6] Recorded per-question recovery rules, independent checks, measured cost and the remaining semantic limits.
+- 2026-12-22 14:34 [6fe37a2e6] Verified 39 Reader proofs, 36 mutations, 316 App tests and progress rendering at 390 and 1280 pixels.
+- 2026-12-22 14:34 [cee074f8f] Bound progress labels and entry visibility to Lean decisions. Keep internal counts separate from unfinished business work.
+- 2026-12-22 14:45 [cee074f8f] Checked two handoffs, sixteen substitutions, 24 historical traces, packaging, types and thirteen result cases before isolated service verification.
+- 2026-12-22 14:45 [8eec621a3] Applied proof-derived handoff decisions to versioned results and kept old records reproducible.
+- 2026-12-22 14:51 [8eec621a3] Four embedded Lean examples matched their expected outputs. The isolated handoff gate passed in 42.97 seconds.
+- 2026-12-22 14:51 [8eec621a3] One obsolete wording assertion failed. Four stop and recovery checks passed after requiring saved progress and actionable guidance.
+- 2026-12-22 14:51 [b76f7a201] Published executable examples and a focused gate for maintainers to reproduce delivery failures.
+- 2026-12-22 14:59 [b76f7a201] Replayed the original WAMS pair in 170 and 19 seconds. Eight corrupted copies failed. Five findings omitted question links.
+- 2026-12-22 15:00 [b76f7a201] Scoped gate passed in 573.70 seconds with temporary PostgreSQL. Verified documentation, links, working tree and graph layout.
+- 2026-12-22 15:00 [fca6d7fea] Recorded the delivery contract, offline proofs, actual runtime costs and the unresolved assessment links.
+- 2026-12-22 15:03 [fca6d7fea] Four missing-schema cases reproduced. Fifty SDK checks passed with explicit, empty, partial and omitted question links.
+- 2026-12-22 15:03 [fb9f49082] Make question links explicit in the current tool schema without granting implicit coverage or triggering another model call.
+- 2026-12-22 15:21 [fb9f49082] Replayed WAMS. A false 58 Hz finding linked four questions. Lean, TLC and seventeen focused checks confirm review.
+- 2026-12-22 15:22 [1106dc0c6] Require review of numeric model findings to preserve verified measurements and open questions across turns.
+- 2026-12-22 15:47 [1106dc0c6] Matched per-section decisions against the full TLA+ report in 516 cases. Removing coverage fails case 50.
+- 2026-12-22 15:47 [ca18d4147] Published local runnable examples and added a check to catch disagreement between section and report validation.
+- 2026-12-22 15:48 [ca18d4147] Verified local WAMS delivery, 120 theorems and 1811 tests. Recorded interrupted work and the numeric binding limit.
+- 2026-12-22 15:48 [0973e331a] Aligned local architecture and verification records so the next review can distinguish assessment from delivery and recovery.
+- 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
+- 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
+- 2026-12-22 16:57 [ce01fdbdd] Constrain the decision menu to legal reads. Keep distinct guidance and history choices after catalog access.
+- 2026-12-22 17:17 [cc464104c] Replay kernel modules in incremental builds to keep the executor and API on the same verified revision.
+- 2026-12-22 17:27 [39c83f702] Scope development checks to chain and reader changes while retaining product and release gates for other paths.

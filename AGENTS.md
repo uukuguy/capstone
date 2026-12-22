@@ -132,6 +132,10 @@ before changing deployment, release, or environment behavior.
 
 ## Replies and Failure Recovery
 
+- Lead with the work the user can use. Keep a traceable source for each
+  definite result. If more work remains, give a concrete next action that
+  fits the available evidence. Keep internal review counts out of the list
+  of user tasks. A suggested action gives no permission to run it.
 - Every submitted instruction and task must receive a visible reply. Record
   what finished, what remains open, and where the user can find saved products.
   Provide a reply even when the task cannot deliver its full result.
@@ -232,6 +236,14 @@ counts, prices, limits, versions, or deployment state here.
   and analysis with the model; do not encode business tool or provider names.
   Agreed gateway entry names and their protocol adaptation belong only in the
   data-gateway MCP adapter. Test deterministic guarantees at that boundary.
+- When an execution failure recurs, first assess which part can be covered
+  by [formal verification](tools/harness_verification/README.md). Preserve a
+  sanitized counterexample. State the invariant or progress condition, its
+  owner and assumptions. Use a proved rule or a checked state transition
+  where practical. Enforce it before the affected action and check actual
+  execution traces against the specification. Record unresolved semantic
+  judgments separately. A prompt change alone cannot close a recurring
+  control failure.
 - Capability availability must not impose a fixed first action. The model selects
   relevant tools and skills from the current instruction, accepted context,
   descriptions and grants. Apply a service's initialization sequence only after

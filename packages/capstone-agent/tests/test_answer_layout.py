@@ -166,3 +166,73 @@ def test_formal_delivery_repair_and_public_boundary():
     assert reader_bundle('{"x": 12}').answer == '{"x": 12}'
     assert reader_bundle('{"answer":"完成","summary":"结果"}').answer == "完成"
     assert reader_bundle("普通正文").answer == "普通正文"
+
+
+def test_one_delivery_boundary_for_new_plain_and_legacy_formal_replies():
+    from capstone_agent.answer_layout import admit_native_answer
+    from capstone_agent.answer_presentation import UNCONFIRMED
+
+    bad = [
+        UNCONFIRMED, ' ', '["x", {"schema":"capstone-answer-view/2","unknown":3}]',
+        '{"summary": "ok", "answer":', '{"a": 1, "metrics": [{"amount": 3}',
+        '\ufeff  {"a":1, "summary":"x"', '```JSON\n{"metrics":[{"id"',
+        '```json\n{"summary":"结果"}\n```', '{"summary":"x", "decision":"start"}',
+        '{"answer": "一", "answer": "二", "summary": "消息"}',
+        '{"answer":"一","summary":"消息"}\n{"answer":"二","summary":"消息"}',
+        '{"answer": "一", "extra": "two", "summary":"消息"}',
+        '{"other":1,"task_state_report":{"status":"ok"}}',
+        '{"answer":"{\\"metrics\\":[", "summary":"ok"}',
+        '{"answer":"ok","summary":"{\\"metrics\\":["}',
+        '{"answer": "ok", "summary": "ok", "task_state_report": []}',
+        '{"result":{"answer":"不要提取嵌套正文","summary":"no"}}',
+        '{"result":{"\\u0076erdict":"bad","summary_points":[]}}',
+        '未完成\n{"schema": "capstone-answer-view/1", "verdict":"…"',
+        '```json\n{"answer":"一"}\n```\n```json\n{"answer":"二"}\n```',
+        '<capstone-work>{}</capstone-work>', '</capstone-answer>',
+        '{"schema":"capstone-answer-view/1","verdict":"一","summary_points":["二"],"verdict":"三"}',
+        '[' * 2000 + '{"answer":"too deep"}' + ']' * 2000,
+    ]
+    for core in (False, True):
+        for raw in bad:
+            assert admit_native_answer(raw, core=core) is None, raw[:100]
+        for data in ('{"x":12}', '[{"n":0}]', '两组数据。\n\n示例\n\n```json\n{"x": 1}\n```',
+                     '示例\n\n```python\nx = {"label": "ok"}\n```', '测试 {x, y}。', '["a", "b"]'):
+            result = admit_native_answer(data, core=core)
+            assert result is not None and result.answer == data
+        for raw in ('{"answer":"一","summary":"消息"}', '```json\n{"answer":"一","summary":"消息"}\n```'):
+            bundle = admit_native_answer(raw, core=core)
+            assert bundle and bundle.answer == '一' and bundle.summary == ('消息' if core else None)
+        view = admit_native_answer(json.dumps(dict(schema=SCHEMA, verdict='已读。', findings=['一项。'])), core=core)
+        assert view and '已读。' in view.answer and SCHEMA not in view.answer
+
+
+def test_ledger_projection_rejects_invalid_cores_without_erasing_work():
+    from copy import deepcopy
+    import pytest
+    from capstone_agent.answer_layout import checked_reader_payload, verify_reader_payload
+    from capstone_agent.answer_presentation import UNCONFIRMED
+
+    payload = dict(answer='{"schema":"capstone-answer-view/1", "verdict":',
+                   answer_core_summary='exposed draft', work_application={"revision": 8},
+                   work_fulfillment={"outcome": "complete", "gap_count": 0},
+                   result_refs=["published"], task_state_report={"objective": "draft"})
+    original = deepcopy(payload)
+    projected = checked_reader_payload(payload, terminal=True)
+    assert payload == original and projected["answer"] == UNCONFIRMED
+    assert projected["work_application"] == payload["work_application"]
+    assert projected["work_fulfillment"] == {"outcome": "limited", "gap_count": 1}
+    reported = {"outcome": "reported", "gap_count": 0}
+    assert checked_reader_payload(dict(payload, work_fulfillment=reported), terminal=True) == projected
+    with pytest.raises(ValueError):
+        verify_reader_payload(dict(projected, work_fulfillment=reported), terminal=True)
+    assert projected["result_refs"] == ["published"]
+    assert not {"answer_core_summary", "task_state_report"}.intersection(projected)
+    assert checked_reader_payload(projected, terminal=True) == projected
+    for bad in (payload, dict(projected, answer_core_summary="draft"),
+                dict(projected, work_fulfillment=payload["work_fulfillment"]),
+                dict(projected, answer="safe", answer_core_summary='{"verdict":"bad"}')):
+        with pytest.raises(ValueError):
+            verify_reader_payload(bad, terminal=True)
+    for core in ('{"answer":"unconfirmed', "x" * 481, [], None):
+        assert checked_reader_payload(dict(answer="saved", answer_core_summary=core),
+                                      terminal=True) == {"answer": "saved"}

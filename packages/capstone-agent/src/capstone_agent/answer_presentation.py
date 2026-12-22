@@ -18,6 +18,14 @@ class AnswerPresentationError(ValueError):
     """The public answer cannot be isolated from its presentation envelope."""
 
 
+def unique_fields(items):
+    """Do not let a decoder silently choose between conflicting deliveries."""
+    result = dict(items)
+    if len(items) != len(result):
+        raise AnswerPresentationError('duplicate_answer_field')
+    return result
+
+
 def _unfence(text: str) -> str:
     stripped = text.strip()
     fenced = _CODE_FENCE.fullmatch(stripped)
@@ -26,9 +34,13 @@ def _unfence(text: str) -> str:
 
 def _json_object(text: str, *, strict: bool = True) -> dict[str, Any] | None:
     try:
-        value = json.loads(_unfence(text), strict=strict)
+        value = json.loads(_unfence(text), strict=strict, object_pairs_hook=unique_fields)
         if isinstance(value, dict):
             return value
+    except AnswerPresentationError:
+        raise
+    except RecursionError as error:
+        raise AnswerPresentationError('answer_nesting_invalid') from error
     except ValueError:
         pass
     if strict or 'capstone-answer-view/1' not in text:

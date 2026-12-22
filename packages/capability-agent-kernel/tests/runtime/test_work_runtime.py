@@ -46,6 +46,212 @@ def observe(w, call, status="ok", summary="found"):
     return w.observe(call["request"], status=status, summary=summary, ref="ref-" + call["request"])
 
 
+def test_contract_survives_plan_replacement_restart_and_explicit_withdrawal(tmp_path):
+    w = open_work(tmp_path)
+    item = dict(id="need", version=0, start=2, quote="分析", required=True, read="a")
+    w.instruct("first", "先🧭分析再报告", scope={}, expected=0, requirements=[item],
+               read_plan=[read("a", required=True)])
+    assert w.contract_view()["uncovered"] == [[0, 2], [4, 7]]
+    observe(w, w.dispatch()[0])
+    assert w.contract_view()["requirements"]["need"]["status"] == "resolved"
+    w.instruct("second", "更换数据", scope={}, expected=1, read_plan=[])
+    w = open_work(tmp_path)
+    assert w.journal.load(replay=True) == w.journal.load()
+    assert w.contract_view()["requirements"]["need"]["status"] == "open"
+    with pytest.raises(InvalidPlan):
+        w.deliver(dict(text="Done"))
+    claim = w.claim()
+    assert claim["view"]["open"] == ["need"]
+    with pytest.raises(InvalidPlan):
+        w.decide(claim["request"], {"changes": [dict(id="need", kind="commitment", text="Replace",
+                 status="open", version=w.journal.load()["nodes"]["need"]["version"])]})
+    w.decide(claim["request"], {"answer": dict(text="Pending", outcome="limited", limits=["need"])})
+    change = dict(id="need", version=1, start=0, quote="取消分析", withdraw=True)
+    w.instruct("third", "取消分析", scope={}, expected=2, requirements=[change])
+    assert w.contract_view()["requirements"]["need"]["status"] == "withdrawn"
+    w.deliver(dict(text="Done"))
+    assert w.next()["result"]["outcome"] == "complete"
+
+
+def test_proposal_coverage_cannot_confirm_a_requirement_or_survive_a_correction(tmp_path):
+    w = open_work(tmp_path)
+    w.instruct("first", "ABABA🧭CD", scope={}, expected=0)
+    select(w, question("one", quote="🧭CD"), question("two", quote="ABA"),
+           question("three", quote="unseen"), question("four"))
+    view = open_work(tmp_path).contract_view()
+    assert view["proposals"] == {"one": {"status": "matched", "start": 5, "end": 8},
+                                 "two": {"status": "ambiguous"}, "three": {"status": "unmatched"},
+                                 "four": {"status": "unspecified"}}
+    assert view["requirements"] == {} and view["uncovered"] == [[0, 8]]
+    assert view["unlinked"] == [[0, 5]]
+    assert view["semantic_coverage"] == "unverified"
+    w.instruct("second", "🧭CD", scope={}, expected=1)
+    assert w.contract_view()["proposals"] == {}
+
+
+def test_contract_span_union_and_instruction_identity(tmp_path):
+    w = open_work(tmp_path)
+    items = [dict(id=key, start=start, quote=quote, version=0, required=False, read=None)
+             for key, start, quote in [("a", 0, "ABC"), ("b", 2, "CD")]]
+    w.instruct("one", "ABCD", scope={}, expected=0, requirements=items)
+    assert w.contract_view()["uncovered"] == []
+    assert w.contract_view()["semantic_coverage"] == "unverified"
+    w.instruct("two", "ABCD", scope={}, expected=1)
+    assert w.contract_view()["uncovered"] == [[0, 4]]
+    assert set(w.contract_view()["requirements"]) == {"a", "b"}
+
+
+def test_contract_source_version_and_unbound_requirement(tmp_path):
+    w = open_work(tmp_path)
+    def submit(item):
+        return w.instruct("first", "分析分析", scope={}, expected=0, requirements=[item])
+    item = dict(id="need", version=0, start=2, quote="分析", required=True, read=None)
+    for patch in [dict(version=1), dict(start=True), dict(quote="虚构"), dict(start=-1),
+                  dict(required=1), dict(read="missing"), dict(status="resolved")]:
+        with pytest.raises(InvalidPlan):
+            submit({**item, **patch})
+        assert not w.journal.load()
+    assert submit(item) == submit(item) == 1
+    with pytest.raises(InvalidPlan):
+        submit(dict(item, required=False))
+    with pytest.raises(InvalidPlan):
+        w.instruct("changed", "分析分析", scope={}, expected=1, requirements=[item])
+    assert w.contract_view()["uncovered"] == [[0, 2]]
+    assert w.contract_view()["semantic_coverage"] == "unverified"
+    with pytest.raises(InvalidPlan):
+        w.deliver(dict(text="Done"))
+    w.instruct("update", "分析分析", scope={}, expected=1, requirements=[dict(item, version=1, read="b")],
+               read_plan=[read("b", required=True)])
+    observe(w, w.dispatch()[0], "error")
+    from capability_agent.runtime.work_runtime import delivery_limits
+    assert delivery_limits(w.journal.load()["nodes"]) == ["need"]
+    w.deliver(dict(text="Unavailable", limits=["need"], outcome="limited"))
+
+
+@pytest.mark.parametrize("required", [(), ("a",), ("b",), ("a", "b")])
+@pytest.mark.parametrize("failed", [(), ("a",), ("b",), ("a", "b")])
+@pytest.mark.parametrize("order", ["ab", "ba"])
+@pytest.mark.parametrize("restart", [None, 0, 1, 2])
+def test_two_read_refinement(tmp_path, required, failed, order, restart):
+    """Enumerate the two-read contract independently of the scheduler and its limit calculation."""
+    work = open_work(tmp_path)
+    plan = [read(key, required=key in required) for key in "ab"]
+    work.instruct("first", "Check records", scope={}, expected=0, read_plan=plan)
+    assert work.next(2)["action"] == "execute"
+    calls = {call["id"]: call for call in work.dispatch(2)}
+    assert set(calls) == {"a", "b"}
+    for step in range(3):
+        if restart == step:
+            before = work.journal.load()
+            work = open_work(tmp_path)
+            assert before == work.journal.load(replay=True) == work.journal.load()
+        if step == 2:
+            break
+        # An independent failure can open review before the other read returns.
+        review = step == 1 and order[0] in failed
+        assert work.next()["action"] == ("model" if review else "wait")
+        with pytest.raises(InvalidPlan):
+            work.deliver({"text": "Premature", "outcome": "complete"})
+        assert not work.dispatch(2)
+        key = order[step]
+        status = "error" if key in failed else "ok"
+        assert observe(work, calls[key], status)
+        saved = work.journal.load()
+        assert not observe(work, calls[key], status)
+        assert work.journal.load() == saved
+    assert work.snapshot()["model_count"] == 0
+    missing = sorted(set(required) & set(failed))
+    if missing:
+        with pytest.raises(InvalidPlan):
+            work.deliver({"text": "Done", "outcome": "complete"})
+        work.deliver({"text": "Partial", "outcome": "limited", "limits": missing})
+    else:
+        work.deliver({"text": "Done", "outcome": "complete"})
+    result = open_work(tmp_path).next()["result"]
+    assert result["outcome"] == ("limited" if missing else "complete")
+    assert sorted(result.get("limits", [])) == missing
+
+
+def test_host_plan_dispatches_before_judgment_and_preserves_required_timeout(tmp_path):
+    w = open_work(tmp_path)
+    plan = [read("source", required=False), read("verify", depends=["source"], required=True),
+            read("independent", required=True)]
+    def submit():
+        return w.instruct("first", "Check result", scope={}, expected=0, read_plan=plan)
+    assert submit() == submit() == 1
+    assert w.next(2)["action"] == "execute"
+    with pytest.raises(InvalidPlan):
+        w.claim()
+    calls = {c["id"]: c for c in w.dispatch(2)}
+    assert set(calls) == {"source", "independent"}
+    observe(w, calls["source"], "error")
+    observe(w, calls["independent"])
+    w = open_work(tmp_path)
+    assert w.snapshot()["model_count"] == 0
+    assert w.journal.load() == w.journal.load(replay=True)
+    with pytest.raises(InvalidPlan):
+        w.deliver({"text": "Done"})
+    claim = w.claim()
+    assert claim["view"]["decision_need"]["required_reads"] == ["verify"]
+    for edit in [read("verify", version=1), dict(id="verify", version=1, op="abandon", reason="skip")]:
+        with pytest.raises(InvalidPlan):
+            w.decide(claim["request"], {"changes": [edit]})
+    with pytest.raises(InvalidPlan):
+        w.decide(claim["request"], {"answer": {"text": "Done"}})
+    w.decide(claim["request"], {"answer": dict(text="Partial", outcome="limited", limits=["verify"])})
+    assert w.next()["result"]["limits"] == ["verify"]
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_host_plan_requires_typed_inputs_and_can_finish_without_a_model(tmp_path, present):
+    source = replace(GRANTS["lookup"], outputs={"name": "str"})
+    check = replace(GRANTS["lookup"], inputs={"q": "str"})
+    w = open_work(tmp_path, replace(ACCESS, grants={"source": source, "check": check}))
+    plan = [read("a", "source", required=False),
+            read("b", "check", required=True, arguments={}, bind={"q": ["a", "name"]})]
+    w.instruct("first", "Check", scope={}, expected=0, read_plan=plan)
+    call, = w.dispatch()
+    w.observe(call["request"], status="ok", summary="name=not-a-binding", ref="ref-a",
+              fields={"name": "chosen"} if present else {})
+    if present:
+        bound, = w.dispatch()
+        assert bound["arguments"] == {"q": "chosen"}
+        observe(w, bound)
+        w.deliver({"text": "Checked"})
+    else:
+        assert not w.dispatch()
+        with pytest.raises(InvalidPlan):
+            w.deliver({"text": "Checked"})
+        w.deliver(dict(text="Field unavailable", outcome="limited", limits=["b"]))
+    assert w.next()["result"]["outcome"] == ("complete" if present else "limited")
+    assert w.snapshot()["model_count"] == 0
+
+
+def test_host_plan_is_atomic_and_requires_explicit_revision(tmp_path):
+    w = open_work(tmp_path)
+    def submit(plan):
+        return w.instruct("first", "Check result", scope={}, expected=0, read_plan=plan)
+    for invalid in [[read("a")], [read("a", required=1)], [read("a", tool="unknown", required=True)],
+                    [read("a", required=True, depends=["b"]), read("b", required=True, depends=["a"])]]:
+        with pytest.raises(InvalidPlan):
+            submit(invalid)
+        assert not w.journal.load()
+    submit([read("a", required=True)])
+    with pytest.raises(InvalidPlan):
+        submit([read("a", required=False)])
+    old, = w.dispatch()
+    w.instruct("update", "New scope", scope={}, expected=1)
+    assert not observe(w, old)
+    assert not w.dispatch()
+    with pytest.raises(InvalidPlan):
+        w.deliver({"text": "Done"})
+    w.instruct("replacement", "Revised contract", scope={}, expected=2, read_plan=[read("b", required=True)])
+    current, = w.dispatch()
+    observe(w, current)
+    w.deliver({"text": "Done"})
+    assert w.next()["result"]["outcome"] == "complete"
+
+
 def test_delivery_precheck_is_not_a_commit_and_explicit_assessments_cannot_be_omitted(tmp_path):
     w = start(tmp_path)
     select(w, read("a"))
@@ -136,6 +342,63 @@ def test_questions_bind_selected_reads_reviews_and_current_delivery_without_a_su
              "limits": ["coverage", "span"], "refs": ["item"]}})
     state = w.journal.load(replay=True)
     assert state["model_count"] == 3 and state["result"]["limits"] == ["coverage", "span"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "promoted", "unlinked", "duplicate", "empty", "stale"])
+def test_replay_checks_individual_questions_even_with_equal_finding_counts(tmp_path, fault):
+    from capability_agent.runtime.work_journal import _verify_basis, changes
+
+    work = start(tmp_path)
+    keys = ["scope", "method", "tracking", "response"]
+    select(work, *(question(k) for k in keys), read("source"))
+    observe(work, work.dispatch()[0])
+    claim = work.claim()
+    before = work.journal.load()
+    linked = fault not in {"missing", "promoted"}
+    findings = [dict(id="f_" + k, version=0, kind="finding", status="supported",
+                     text="Observed " + k, refs=["source"], targets=[k] if linked else []) for k in keys]
+    answer = dict(text="Observed results", refs=["source"], outcome="complete" if linked else "limited",
+                  limits=[] if linked else keys)
+    work.decide(claim["request"], {}, records=findings, build_answer=lambda _: answer, require_assessments=True)
+    after = work.journal.load(replay=True)
+    patch = changes(before, after)
+    _verify_basis(before, "decision", patch)
+    last = patch["nodes"]["f_response"]
+    if fault == "missing":
+        patch["result"]["limits"].pop()
+    elif fault == "promoted":
+        patch["result"].update(limits=[], outcome="complete")
+    elif fault == "unlinked":
+        last["targets"] = []
+    elif fault == "duplicate":
+        last["targets"] = ["method"]
+    elif fault == "empty":
+        last["refs"] = []
+    else:
+        last["recorded_at"] = before["nodes"]["response"]["recorded_at"] - 1
+    with pytest.raises(InvalidPlan, match="Unreported open work"):
+        _verify_basis(before, "decision", patch)
+
+
+def test_saved_checkpoint_cannot_omit_an_open_question_with_a_fresh_checksum(tmp_path):
+    import json
+    from capability_agent.runtime.work_graph import digest, encode
+
+    journal = WorkJournal(tmp_path / "state.db", "ws", "work", checkpoint_every=1)
+    work = Work(journal, lambda: ACCESS)
+    work.instruct("first", "Verify", scope={}, expected=0)
+    select(work, question("unresolved"), read("source"))
+    observe(work, work.dispatch()[0])
+    work.decide(work.claim()["request"], {"answer": dict(text="Needs review", outcome="limited",
+                                                       refs=["source"], limits=["unresolved"])})
+    assert journal.load()["result"]["limits"] == ["unresolved"]
+    with sqlite3.connect(tmp_path / "state.db") as db:
+        saved = json.loads(db.execute("SELECT body FROM work_snapshots").fetchone()[0])
+        saved["state"]["result"]["limits"] = []
+        db.execute("UPDATE work_snapshots SET body=?, checksum=?", (encode(saved), digest(saved)))
+    with pytest.raises(InvalidPlan, match="Unreported open work"):
+        journal.load()
+    assert journal.load(replay=True)["result"]["limits"] == ["unresolved"]
 
 
 def test_decision_scope_is_the_current_event_not_every_previous_unresolved_read(tmp_path):
@@ -1526,6 +1789,57 @@ def rejected_round(w, message="Constraint unsatisfied"):
     return claimed["view"]
 
 
+@pytest.mark.parametrize("fault", ["skip", "reset", "lost", "changed", "rewrite", "lie", "extra", "wakeup"])
+def test_rejection_cannot_change_work_or_grant_a_fresh_repair_cycle(tmp_path, fault):
+    from capability_agent.runtime.work_graph import digest
+
+    w = start(tmp_path)
+    select(w, question("open"), read("input"))
+    observe(w, w.dispatch()[0])
+    rejected_round(w, "constraint")
+    request = w.claim()["request"]
+    before = w.journal.load()
+    assert before["claim"]["recent"] == ["input"]
+    repair = dict(before["repair"], stage="replan", repeated=True)
+    details = dict(request=request, recovery="replan")
+    after = before.copy()
+    after.update(claim=None, diagnostic="constraint", repair=repair, wake="replan", recent=["input"])
+    if fault == "skip":
+        repair["stage"] = details["recovery"] = "held"
+    elif fault == "reset":
+        repair["stage"] = details["recovery"] = "correct"
+        after["wake"] = "repair"
+    elif fault == "lost":
+        after["recent"] = []
+    elif fault == "changed":
+        after.update(repair=None, wake="repair")
+        details["recovery"] = "changed"
+    elif fault == "rewrite":
+        after["nodes"] = dict(before["nodes"], open=dict(before["nodes"]["open"], text="Replacement"))
+    elif fault == "lie":
+        repair["constraint"] = digest("not the diagnosis")
+    elif fault == "extra":
+        after["max_models"] += 1
+    else:
+        after["wake"] = "inspect"
+    with pytest.raises(InvalidPlan, match="rejection"):
+        w.journal.append(before, after, "rejected", details)
+    assert w.journal.load(replay=True) == before
+    w.reject(request, "constraint")
+    assert w.journal.load(replay=True)["repair"]["stage"] == "replan"
+
+
+def test_queue_bookkeeping_cannot_clear_a_rejection(tmp_path):
+    w = start(tmp_path)
+    rejected_round(w)
+    request = w.claim(managed=True)["request"]
+    before = w.journal.load()
+    after = dict(before, repair=None, claim=dict(before["claim"], dispatch="queue"))
+    with pytest.raises(InvalidPlan, match="rejection"):
+        w.journal.append(before, after, "model_queue", dict(request=request, dispatch="queue"))
+    assert w.journal.load(replay=True) == before
+
+
 @pytest.mark.parametrize("diagnostics", [
     ["same"] * 3,
     ["invalid selection", "different field name", "new id"],
@@ -1639,6 +1953,13 @@ def test_renaming_the_same_visible_reuse_is_not_new_progress(tmp_path):
     assert w.next() == dict(action="limited", reason="no_progress")
     assert w.snapshot()["read_count"] == 1
     assert set(w.journal.load(replay=True)["nodes"]) == {"source", "again"}
+    through = w.snapshot()["seq"]
+    with pytest.raises(InvalidPlan):
+        w.finish_limit("Wrong owner", expected=through, capacity=1, references=["missing"])
+    saved = w.finish_limit("A confirmed record", expected=through, capacity=1, references=["source"])
+    final = open_work(tmp_path).journal.load(replay=True)
+    assert final["result"]["outcome"] == "limited" and final["result"]["text"] == saved
+    assert final["result"]["references"] == {"source": final["nodes"]["source"]["receipt"]["ref"]}
 
 
 @pytest.mark.parametrize("purpose", ["dependent", "mixed", "target", "new_goal", "focus", "revised"])
@@ -2106,3 +2427,450 @@ def test_fresh_receipt_can_retire_an_old_lead_only_by_its_verified_origin(tmp_pa
     assert "prior value" not in str(review["view"])
     cold.decide(review["request"], {"recheck": ["other"]})
     assert cold.journal.load(replay=True)["nodes"]["other"]["targets"] == []
+
+
+def _check_invalid_actions(work, changes):
+    from copy import deepcopy
+    from capability_agent.runtime.work_journal import CONTROL, SCHEMA, reduce_event
+    before = work.journal.load()
+    for kind, patch, details in changes:
+        state = deepcopy(before)
+        event = dict(schema=SCHEMA, control=CONTROL, seq=before["seq"] + 1, kind=kind, patch=patch, details=details)
+        with pytest.raises(InvalidPlan):
+            reduce_event(state, event)
+        assert state == before
+        with pytest.raises(InvalidPlan):
+            work.journal.append(before, {**before, **patch}, kind, details)
+        assert work.journal.load(replay=True) == before
+
+
+def test_action_verification_rejects_early_wake_and_forged_starts(tmp_path):
+    work = start(tmp_path)
+    select(work, read("x"))
+    before = work.journal.load()
+    claim = dict(request="spurious", through=before["seq"], revision=1)
+    new = dict(before["nodes"]["x"], status="running", request="read-other", fingerprint="bound")
+    def dispatch(**fields):
+        return ("dispatch", dict(nodes={"x": dict(new, **fields)}, read_count=1, unresolved={"bound": "read-other"}),
+                dict(capacity=1, requests=["read-other"]))
+    _check_invalid_actions(work, [
+        ("model_claim", dict(claim=claim, model_count=2), dict(capacity=1)),
+        ("model_claim", dict(claim=claim, model_count=1), dict(capacity=1)),
+        dispatch(revision=2), dispatch(scope={"day": "D2"}), dispatch(contract="unpublished"),
+        dispatch(arguments={"q": "other"}), dispatch(tool="count"), dispatch(request="read-uncommitted"),
+        ("dispatch", dict(read_count=1), dict(capacity=1, requests=["not-issued"])),
+        ("dispatch", dict(action_contract="unknown"), dict(capacity=1, requests=[])),
+    ])
+    observe(work, work.dispatch()[0])
+    assert open_work(tmp_path).journal.load(replay=True)["read_count"] == 1
+
+
+def test_action_verification_rechecks_model_permit_and_view_on_replay(tmp_path):
+    work = start(tmp_path)
+    claim = work.claim(managed=True)
+    work.bind_dispatch(claim["request"], "dispatch")
+    before = work.journal.load()
+    held = before["claim"]
+    details = dict(request=claim["request"], dispatch="dispatch", revision=1, digest=claim["digest"], through=held["through"])
+    permit = dict(claim=dict(held, permitted=True))
+    _check_invalid_actions(work, [
+        ("model_permit", permit, dict(details, digest="substituted")),
+        ("model_permit", permit, dict(details, dispatch="other")),
+        ("model_permit", dict(claim=dict(held, permitted=True, dispatch_owner="new")), details),
+        ("decision", {"claim": None}, dict(request=claim["request"])),
+    ])
+    assert work.permit_dispatch(claim["request"], "dispatch", claim["digest"])
+    _check_invalid_actions(work, [("model_permit", permit, details)])
+    work.decide(claim["request"], {"answer": {"text": "Ready."}})
+    assert open_work(tmp_path).journal.load(replay=True)["status"] == "done"
+
+
+def test_replay_checks_selection_ownership_and_cannot_erase_repetition_policy(tmp_path):
+    access = replace(ACCESS, selections={"catalog": {"until": "activate"}}, direct=frozenset({"catalog", "activate"}))
+    work = start(tmp_path, access=access)
+    work.decide(work.claim()["request"], {}, external=[direct_call("first", "original", "catalog")])
+    work.observe("original", status="ok", summary="empty", ref="record")
+    claim = work.claim()
+    before = work.journal.load()
+    row = dict(before["nodes"]["first"], request="other", status="running", recorded_at=before["seq"] + 1)
+    row.pop("receipt")
+    row.pop("observed_at")
+    assert row.pop("frozen_selection")
+    request = dict(request=claim["request"])
+    def start_request(**changes):
+        proposal = dict(**before["nodes"], another=dict(row, **changes))
+        return "decision", dict(claim=None, nodes=proposal), request
+
+    _check_invalid_actions(work, [
+        start_request(), start_request(frozen_selection=True), start_request(tool="ungranted"),
+        ("decision", dict(claim=None, binding=dict(before["binding"], selections={})), request),
+        ("decision", dict(claim=None, prior_direct=["changed"]), request),
+        ("decision", dict(claim=None, retired_direct={"new": "unknown"}), request),
+    ])
+    with pytest.raises(InvalidPlan, match="not granted"):
+        work.decide(claim["request"], {}, external=[direct_call("rejected", "other", "ungranted")])
+    work.decide(claim["request"], {}, external=[direct_call("next", "activate-id", "activate")])
+    work.observe("activate-id", status="ok", summary="new menu", ref="new")
+    work.decide(work.claim()["request"], {}, external=[direct_call("refresh", "other", "catalog")])
+    assert work.journal.load(replay=True)["nodes"]["refresh"]["frozen_selection"]
+
+
+def test_replay_checks_receipt_scope_owner_and_no_extra_dispatch(tmp_path):
+    work = start(tmp_path)
+    select(work, read("site"))
+    call, = work.dispatch()
+    before = work.journal.load()
+    issued = before["nodes"]["site"]
+    received = dict(issued, status="ok", observed_at=before["seq"] + 1,
+                    receipt={"ref": "item", "summary": "admitted", "fields": {}})
+    def settle(**changes):
+        return "observed", dict(nodes={"site": dict(received, **changes)}, settled={call["request"]: "hash"}), {
+            "request": call["request"]}
+    _check_invalid_actions(work, [
+        settle(tool="other"), settle(request="foreign"), settle(scope={"day": "D2"}), settle(revision=4),
+        settle(status="running"), settle(arguments={"q": "other"}), settle(observed_at=1),
+        ("observed", dict(nodes={"site": received}, settled={"foreign": "hash"}), dict(request=call["request"])),
+        ("observed", dict(nodes={"site": received, "extra": dict(issued, request="other")},
+                          settled={call["request"]: "hash"}), dict(request=call["request"])),
+        ("observed", dict(nodes={"site": issued, "extra": dict(received, member_of="site", request="other")},
+                          settled={"other": "hash"}), dict(request="other")),
+    ])
+    observe(work, call)
+    assert work.journal.load(replay=True)["nodes"]["site"]["status"] == "ok"
+
+
+def test_managed_response_cannot_cross_dispatch_lease(tmp_path):
+    work = start(tmp_path)
+    claim = work.claim(managed=True)
+    request = claim["request"]
+    work.bind_dispatch(request, "provider")
+    assert work.permit_dispatch(request, "provider", claim["digest"])
+    successor = open_work(tmp_path, replace(ACCESS, lease="new"))
+    successor.attach(expected=work.snapshot()["seq"])
+    with pytest.raises(PermissionError):
+        work.decide(request, {"answer": {"text": "Old lease"}})
+    with pytest.raises(InvalidPlan):
+        successor.decide(request, {"answer": {"text": "Other dispatch"}})
+    _check_invalid_actions(successor, [
+        ("decision", {"claim": None}, {"request": request}),
+        ("inspect", {"claim": None}, {"request": request}),
+        ("rejected", {"claim": None}, {"request": request}),
+    ])
+    assert successor.next() == {"action": "wait", "requests": [request]}
+    successor.instruct("correction", "Use the revised instruction", expected=1, scope={})
+    fresh = successor.claim(managed=True)
+    assert fresh["request"] != request and successor.journal.load(replay=True)["revision"] == 2
+
+
+def test_journal_rejects_forged_fulfillment_and_loss_of_required_basis(tmp_path):
+    work = open_work(tmp_path)
+    requirement = dict(id="requirement", version=0, start=0, quote="Verify", required=True, read="selected")
+    work.instruct("input", "Verify", scope={}, expected=0, requirements=[requirement],
+                  read_plan=[dict(read("selected"), required=True)])
+    before = work.journal.load()
+    row = before["nodes"]["requirement"]
+    result = dict(text="All done", outcome="complete", references={}, limits=[])
+    _check_invalid_actions(work, [
+        ("delivery", dict(status="done", result=result), {}),
+        ("delivery", dict(status="done", result=result, nodes={"requirement": dict(row, status="resolved")}), {}),
+        ("delivery", dict(status="done", result=result, nodes={"requirement": dict(row, host_requirement=None)}), {}),
+    ])
+    observe(work, work.dispatch()[0])
+    full = work.journal.load()
+    selected = full["nodes"]["selected"]
+    _check_invalid_actions(work, [
+        ("delivery", dict(status="done", result=result, nodes={"selected": dict(selected, revision=2)}), {}),
+        ("delivery", dict(status="done", result=result,
+                          nodes={"selected": {k: v for k, v in selected.items() if k != "receipt"}}), {}),
+        ("delivery", dict(status="done", result=result,
+                          nodes={"selected": dict(selected, receipt={"ref": "replaced"})}), {}),
+    ])
+    work.deliver({"text": "All done", "refs": ["selected"]})
+    assert work.journal.load(replay=True)["result"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("limit", [0, 1])
+def test_selection_retry_budget_survives_checkpoint_and_distinct_call_ids(tmp_path, limit):
+    from capability_agent.runtime.work_runtime import blocked_selections
+
+    access = replace(ACCESS, selections={"probe": {"max_retries": limit}}, direct=frozenset({"probe"}))
+    work = start(tmp_path, access=access)
+    candidates = ("same-input", "corrected-input")
+    for i in range(limit + 1):
+        assert not blocked_selections(work.journal.load(), "probe", candidates)
+        work.decide(work.claim()["request"], {}, external=[direct_call(f"probe{i}", f"try-{i}", "probe")])
+        assert blocked_selections(work.journal.load(), "probe", candidates) == {"same-input"}
+        work.observe(f"try-{i}", status="error", summary="fixed input rejected", ref=f"issue-{i}")
+        work = open_work(tmp_path, access)
+    claim = work.claim()
+    before = work.journal.load(replay=True)
+    assert blocked_selections(before, "probe", candidates) == {"same-input"}
+    with pytest.raises(InvalidPlan, match="already made"):
+        work.decide(claim["request"], {}, external=[direct_call("replacement", "new-request", "probe")])
+    assert before == work.journal.load()
+    forged = dict(before["nodes"]["probe0"], request="new-request", status="running", recorded_at=before["seq"] + 1)
+    forged.pop("receipt")
+    forged.pop("observed_at")
+    _check_invalid_actions(work, [
+        ("decision", dict(claim=None, nodes=dict(before["nodes"], replacement=forged)),
+         dict(request=claim["request"])),
+    ])
+    # A genuinely different operation stays available.
+    work.decide(claim["request"], {}, external=[direct_call("other", "other", "probe", "corrected-input")])
+    assert work.journal.load(replay=True)["nodes"]["other"]["status"] == "running"
+
+
+@pytest.mark.parametrize("rule", [
+    {"retry_error": True}, {"max_retries": -1}, {"max_retries": True},
+    {"max_retries": 2}, {"until": ""}, {"unbounded": True},
+])
+def test_new_bindings_reject_unbounded_or_ambiguous_retries(rule):
+    with pytest.raises(InvalidPlan, match="selection policy"):
+        replace(ACCESS, selections={"probe": rule}).binding()
+
+
+@pytest.mark.parametrize("step,model,unknown", [
+    ("none", "none", 0), ("claimed", "claimed", 0), ("queued", "queued", 0),
+    ("permitted", "permitted", 1), ("withdrawn", "withdrawn", 0), ("legacy", "unknown", 1),
+    ("direct", "none", 1), ("read", "none", 1),
+])
+def test_interrupt_seals_execution_without_certifying_or_forgetting_unconfirmed_operations(tmp_path, step, model, unknown):
+    from capability_agent.runtime.work_graph import digest
+    from capability_agent.runtime.work_runtime import direct_guards, recovery_view
+
+    work = start(tmp_path)
+    if step == "read":
+        select(work, read("site"))
+        work.dispatch()
+    elif step == "direct":
+        work.decide(work.claim()["request"], {}, external=[direct_call("send", "issued")])
+    elif step != "none":
+        ticket = work.claim(managed=step != "legacy")
+        if step in ("queued", "withdrawn", "permitted"):
+            work.bind_dispatch(ticket["request"], "channel")
+            if step == "permitted":
+                work.permit_dispatch(ticket["request"], "channel", ticket["digest"])
+            if step == "withdrawn":
+                work.withdraw_dispatch(ticket["request"], "channel", ticket["digest"])
+    previous = work.journal.load()
+    # Losing execution authority must not prevent a host from recording the exit.
+    revoked = open_work(tmp_path, access=None)
+    owner = digest(ACCESS.binding())
+    assert revoked.interrupt(owner=owner, reason="timeout")
+    assert not revoked.interrupt(owner=owner, reason="failed")
+    after = open_work(tmp_path).journal.load(replay=True)
+    assert after["status"] == "interrupted" and after["seq"] == previous["seq"] + 1
+    assert after["claim"] is None and after["result"] is None
+    assert after["nodes"] == previous["nodes"] and after["settled"] == previous["settled"]
+    assert after["interruption"]["reason"] == "timeout"
+    assert after["interruption"]["through"] == previous["seq"]
+    assert recovery_view(after)["model"] == model and recovery_view(after)["unconfirmed"] == unknown
+    assert direct_guards(after) == direct_guards(previous)
+    assert work.next()["action"] == "interrupted"
+    with pytest.raises(InvalidPlan):
+        work.claim()
+    with pytest.raises(InvalidPlan):
+        work.deliver(dict(text="late"))
+    work.instruct("next", "Independent follow-up", scope={"day": "D2"}, expected=1)
+    current = work.journal.load(replay=True)
+    assert current["status"] == "active" and current["revision"] == 2 and not current.get("interruption")
+    if step == "direct":
+        with pytest.raises(InvalidPlan):
+            work.decide(work.claim()["request"], {}, external=[direct_call("again", "changed-id")])
+
+
+def test_interrupt_fences_previous_owner_and_protects_completed_reply(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    work = start(tmp_path)
+    old = digest(ACCESS.binding())
+    owner = replace(ACCESS, lease="next")
+    next_work = open_work(tmp_path, owner)
+    next_work.attach(expected=1)
+    with pytest.raises(InvalidPlan):
+        work.interrupt(owner=old, reason="failed")
+    with pytest.raises(InvalidPlan):
+        next_work.interrupt(owner=digest(owner.binding()), reason="raw provider text")
+    next_work.deliver(dict(text="saved"))
+    sealed = work.journal.load()
+    assert not next_work.interrupt(owner=digest(owner.binding()), reason="cleanup_unconfirmed")
+    assert work.journal.load(replay=True) == sealed
+
+
+def test_interrupt_cannot_hide_permitted_call_or_replace_a_prior_record(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    work = start(tmp_path)
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "reserved")
+    work.permit_dispatch(call["request"], "reserved", call["digest"])
+    state = work.journal.load()
+    stamp = dict(owner=digest(ACCESS.binding()), reason="failed", through=state["seq"],
+                 ticket=digest(state["claim"]), model="permitted")
+    invalid = [dict(model="none"), dict(owner="bad"), dict(through=0), dict(ticket="bad"), dict(reason="invented")]
+    _check_invalid_actions(work, [
+        ("interrupted", dict(claim=None, status="interrupted", interruption=dict(stamp, **change)), {})
+        for change in invalid
+    ] + [("interrupted", dict(claim=None, status="interrupted", interruption=stamp, wake="retry"), {})])
+
+
+def _measured_call(path, *, permit=True, status="ok", policy=True):
+    work = open_work(path)
+    scope = {"acceptance_policy": "work-acceptance/1"} if policy else {}
+    work.instruct("first", "Check the sample", expected=0, scope=scope,
+                  read_plan=[read("sample", required=True)])
+    job, = work.dispatch()
+    assert work.observe(job["request"], status=status, ref="receipt", summary="checked")
+    call = work.claim(managed=True)
+    work.bind_dispatch(call["request"], "channel")
+    if permit:
+        assert work.permit_dispatch(call["request"], "channel", call["digest"])
+    return work, call["request"]
+
+
+def _partial_result(nodes):
+    return dict(text="Saved result", outcome="limited", refs=["sample"], limits=[])
+
+
+def test_model_timeout_atomically_saves_checked_result_and_uncertainty(tmp_path):
+    from capability_agent.runtime.work_runtime import recovery_view
+    from capability_agent.runtime.work_graph import digest
+    work, ticket = _measured_call(tmp_path)
+    before = work.journal.load()
+    assert work.deliver_timeout(ticket, "channel", _partial_result) == "Saved result"
+    state = open_work(tmp_path).journal.load(replay=True)
+    assert state["seq"] == before["seq"] + 1 and state["claim"] is None and state["status"] == "done"
+    assert state["nodes"] == before["nodes"] and state["settled"] == before["settled"]
+    assert state["result"]["references"] == {"sample": "receipt"}
+    assert state["result"]["outcome"] == state["result"]["acceptance"]["verdict"] == "limited"
+    assert state["interruption"] == dict(reason="timeout", model="permitted", through=before["seq"],
+                                          owner=digest(before["binding"]), ticket=digest(before["claim"]))
+    assert recovery_view(state)["unconfirmed"] == 1
+    with pytest.raises(InvalidPlan):
+        work.decide(ticket, {"answer": {"text": "Late result"}})
+    with pytest.raises(InvalidPlan):
+        work.deliver_timeout(ticket, "channel", _partial_result)
+    assert open_work(tmp_path).journal.load(replay=True) == state
+
+
+@pytest.mark.parametrize("fault", ["ticket", "dispatch", "before_send", "revoked", "unscoped", "gap",
+                                   "complete", "empty", "no_text", "forged", "concurrent_cancel"])
+def test_model_timeout_cannot_promote_unchecked_work(tmp_path, fault):
+    work, ticket = _measured_call(tmp_path, permit=fault != "before_send", policy=fault != "unscoped",
+                                  status="gap" if fault == "gap" else "ok")
+    before = work.journal.load()
+    if fault == "revoked":
+        work = open_work(tmp_path, access=None)
+
+    def build(nodes):
+        if fault == "concurrent_cancel":
+            open_work(tmp_path).cancel()
+        if fault == "forged":
+            nodes["sample"]["receipt"]["ref"] = "forged"
+            return dict(_partial_result(nodes), refs=["absent"])
+        return dict(_partial_result(nodes), **{
+            "complete": dict(outcome="complete"), "empty": dict(refs=[]),
+            "no_text": dict(text=" "), "gap": dict(limits=["sample"])}.get(fault, {}))
+
+    exc = PermissionError if fault == "revoked" else ConcurrentUpdate if fault == "concurrent_cancel" else InvalidPlan
+    with pytest.raises(exc):
+        work.deliver_timeout("other" if fault == "ticket" else ticket,
+                             "other" if fault == "dispatch" else "channel", build)
+    after = work.journal.load(replay=True)
+    if fault == "concurrent_cancel":
+        assert after["status"] == "cancelled" and after["result"] is None
+    else:
+        assert after == before
+
+
+def test_timeout_ledger_rejects_corruption_even_with_recomputed_scope(tmp_path):
+    from copy import deepcopy
+    from capability_agent.runtime import work_acceptance
+    from capability_agent.runtime.work_graph import digest
+    work, ticket = _measured_call(tmp_path)
+    before = work.journal.load()
+    details = dict(request=ticket, dispatch="channel")
+    marker = dict(owner=digest(ACCESS.binding()), through=before["seq"], reason="timeout",
+                  ticket=digest(before["claim"]), model="permitted")
+    result: dict = dict(text="Checked", outcome="limited", references={"sample": "receipt"}, limits=[])
+    result["acceptance"] = work_acceptance.assess(before, before["nodes"], result)
+    patch = dict(status="done", claim=None, result=result, interruption=marker)
+    mutations = []
+    for key, value in (("reason", "cancelled"), ("model", "none"), ("ticket", "lost"), ("through", 0)):
+        mutations.append(("model_timeout", dict(patch, interruption=dict(marker, **{key: value})), details))
+    for change in ({"outcome": "complete"}, {"references": {}}, {"references": {"sample": "other"}},
+                   {"text": " "}, {"outcome": "needs_input"}):
+        replaced = {**deepcopy(result), **change}
+        replaced["acceptance"] = work_acceptance.assess(before, before["nodes"], replaced)
+        mutations.append(("model_timeout", dict(patch, result=replaced), details))
+    for change in ({"dispatch": "other"}, {"request": "other"}, {"extra": True}):
+        mutations.append(("model_timeout", patch, {**details, **change}))
+    forged = deepcopy(before["nodes"])
+    forged["sample"]["receipt"]["summary"] = "rewritten"
+    mutations.extend([("model_timeout", dict(patch, wake="retry"), details),
+                      ("model_timeout", dict(patch, nodes=forged), details)])
+    _check_invalid_actions(work, mutations)
+
+
+def test_navigation_can_inform_actions_but_cannot_support_findings_or_delivery(tmp_path):
+    access = replace(ACCESS, guidance=frozenset({"lookup"}))
+    w = open_work(tmp_path, access)
+    w.instruct("work", "Check", expected=0, scope={"day": "D1"})
+    select(w, read("directory"))
+    observe(w, w.dispatch()[0])
+    claim = w.claim()
+    assert not claim["view"]["eligible_refs"] and claim["view"]["guidance_refs"] == ["directory"]
+    with pytest.raises(InvalidPlan, match="guidance"):
+        w.decide(claim["request"], dict(changes=[dict(id="claim", version=0, kind="finding",
+                 status="supported", text="Unsupported.", refs=["directory"])]))
+    with pytest.raises(InvalidPlan, match="guidance"):
+        w.decide(claim["request"], {"answer": dict(text="Unsupported.", refs=["directory"])})
+    w.decide(claim["request"], {"changes": [read("measure", tool="count")]})
+    observe(w, w.dispatch()[0])
+    current = w.claim()
+    assert current["view"]["eligible_refs"] == ["measure"]
+    w.decide(current["request"], {"answer": dict(text="Checked.", refs=["measure"])})
+    assert set(w.journal.load(replay=True)["result"]["references"]) == {"measure"}
+
+
+def test_repeated_plans_and_focus_changes_cannot_restart_repair(tmp_path):
+    w = open_work(tmp_path)
+    w.instruct("first", "Use the previous result", expected=0, scope={"planning_policy": "work-planning/1"})
+    select(w, question("topic"))
+    initial = w.journal.load()
+    assert initial["planned"] is True
+    for i, stage in enumerate(["correct", "replan", "held"]):
+        w = open_work(tmp_path)
+        call = w.claim()
+        assert call["view"]["decision_need"]["planned"] is True
+        proposal = {"changes": [question(f"another{i}")], "focus": ["topic"] if i else []}
+        with pytest.raises(InvalidPlan, match="plan") as failure:
+            w.decide(call["request"], proposal)
+        w.reject(call["request"], str(failure.value))
+        state = w.journal.load(replay=True)
+        assert state["nodes"] == initial["nodes"] and state["planned"]
+        assert state["repair"]["stage"] == stage
+    assert open_work(tmp_path).next() == {"action": "limited", "reason": "no_progress"}
+
+
+def test_only_real_progress_resets_the_plan_and_repair_budget(tmp_path):
+    w = open_work(tmp_path)
+    scope = {"planning_policy": "work-planning/1"}
+    w.instruct("first", "Find one result", expected=0, scope=scope)
+    rejected_round(w)
+    select(w, question("initial"))
+    before = w.journal.load()
+    assert before["planned"] and before["repair"]["stage"] == "correct"
+    request = w.claim(managed=True)["request"]
+    before = w.journal.load()
+    after = dict(before, planned=False, claim=dict(before["claim"], dispatch="queued"))
+    with pytest.raises(InvalidPlan, match="plan"):
+        w.journal.append(before, after, "model_queue", dict(request=request, dispatch="queued"))
+    w.bind_dispatch(request, "queued")
+    assert w.permit_dispatch(request, "queued", before["claim"]["digest"])
+    w.decide(request, {"changes": [read("lookup")]})
+    observe(w, w.dispatch()[0])
+    state = w.journal.load(replay=True)
+    assert state["planned"] is False and state["repair"] is None
+    select(w, question("next"))
+    w.instruct("second", "Change the scope", expected=1, scope=scope)
+    assert open_work(tmp_path).journal.load(replay=True)["planned"] is False
+    select(w, question("later"))

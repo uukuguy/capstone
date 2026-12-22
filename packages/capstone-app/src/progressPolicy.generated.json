@@ -1,0 +1,14 @@
+{
+    "entry|false|false": false,
+    "entry|false|true": false,
+    "entry|true|false": false,
+    "entry|true|true": true,
+    "false|complete": "answered",
+    "false|reported": "answered",
+    "false|limited": "resume",
+    "false|needs_input": "confirm",
+    "true|complete": "completed",
+    "true|reported": "answered",
+    "true|limited": "resume",
+    "true|needs_input": "confirm"
+}

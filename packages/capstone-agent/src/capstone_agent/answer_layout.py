@@ -7,6 +7,8 @@ import re
 from typing import Any
 
 from .json_repair import detect_and_repair_json_object
+from .reader_admission import allows_projection, candidate as _candidate, reader_text as reader_text, shape
+from .reader_policy import ADMIT_VIEW
 from .ste_vocabulary import apply_replacements
 
 SCHEMA = "capstone-answer-view/1"
@@ -29,7 +31,6 @@ STRUCTURED_ANSWER_VIEW_INSTRUCTION = (
     '(6) 所有数值、时间与限制必须严格来自本轮已核验结果，不得编造或越权给合规判断。'
 )
 
-_CODE_FENCE = re.compile(r"^```(?:json)?\s*([\s\S]*?)\s*```$", re.IGNORECASE)
 _ALLOWED_TOP_KEYS = frozenset({"schema", "verdict", "summary_points", "metrics", "table", "items", "findings", "limits", "basis", "report"})
 _UNSAFE_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]")
 _VALUE_UNIT_CLUTTER = re.compile(
@@ -411,22 +412,81 @@ def render_summary_markdown(view: dict[str, Any], *, max_chars: int = 480) -> st
     return rendered
 
 
-_INTERNAL = re.compile(
-    r'</?capstone-(?:work|answer(?:-summary)?)>|"schema"\s*:\s*"capstone-answer-view/'
-    r'|"(?:verdict|summary_points|task_state_report)"\s*:'
-    r'|\{\s*"(?:decision|findings|answer)"\s*:'
-)
-
-
 def reader_bundle(raw: str):
-    """Admit legacy prose or an explicit answer, never a failed internal envelope."""
-    from capability_agent.application.answer_format import parse_answer_bundle
-    from .answer_presentation import UNCONFIRMED
-    bundle = parse_answer_bundle(raw, runtime_limits={"answer_summary_chars": 480})
-    if (bundle.answer == UNCONFIRMED or _INTERNAL.search(bundle.answer)
-            or (bundle.summary and _INTERNAL.search(bundle.summary))):
+    """Decode a single closed legacy envelope. Never pick a nested or adjacent answer."""
+    from capability_agent.application.answer_format import AnswerBundle, parse_answer_bundle
+    from .answer_presentation import unique_fields
+
+    candidate = _candidate(raw)
+    if reader_text(raw):
+        return AnswerBundle(raw.strip(), None)
+    if not candidate.startswith("{"):
+        return None
+    try:
+        decoded = json.loads(candidate, strict=False, object_pairs_hook=unique_fields)
+    except json.JSONDecodeError:
+        # Preserve the bounded repair for literal quotes in a complete old envelope.
+        if not re.match(r'^\{\s*"answer"\s*:\s*"', candidate) or not candidate.endswith("}"):
+            return None
+    except (ValueError, RecursionError):
+        return None
+    else:
+        if (not isinstance(decoded, dict) or "answer" not in decoded
+                or decoded.keys() - {"answer", "summary", "task_state_report"}
+                or not isinstance(decoded.get("task_state_report", {}), dict)):
+            return None
+        candidate = json.dumps(decoded, ensure_ascii=False)
+    bundle = parse_answer_bundle(candidate, runtime_limits={"answer_summary_chars": 480}, allow_preamble=False)
+    if (not allows_projection(raw) or not reader_text(bundle.answer)
+            or (bundle.summary and not reader_text(bundle.summary))):
         return None
     return bundle
+
+
+def admit_native_answer(raw: str, *, core: bool):
+    """One reader projection for a live completion and a restored owner receipt."""
+    from capability_agent.application.answer_format import AnswerBundle
+    from .answer_presentation import unique_fields
+
+    try:
+        candidate = _candidate(raw)
+        if candidate.startswith("{"):
+            try:
+                fields, end = json.JSONDecoder(strict=False, object_pairs_hook=unique_fields).raw_decode(candidate)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if candidate[end:].strip() and ("answer" in fields or candidate[end:].lstrip().startswith(("{", "["))):
+                    return None
+            layout = resolve_answer_layout(candidate)
+            if layout is not None and allows_projection(raw):
+                return AnswerBundle(layout.formal_markdown, layout.summary_markdown if core else None)
+        bundle = reader_bundle(raw)
+        if bundle is not None and not core:
+            return AnswerBundle(bundle.answer, None, bundle.diagnostic_codes)
+        return bundle
+    except (ValueError, RecursionError):
+        return None
+
+
+def _visible_fields(value: Any) -> bool:
+    """Only inspect a normalized view. Its schema bounds both width and depth."""
+    if isinstance(value, dict):
+        return all(_visible_fields(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_visible_fields(item) for item in value)
+    return not isinstance(value, str) or shape(value) == "prose"
+
+
+def _bound_view(body: Any, source: Any) -> dict[str, Any] | None:
+    """A missing or stale display object cannot replace an admitted answer."""
+    if not isinstance(source, dict) or not isinstance(body, str):
+        return None
+    view = _parse_view_dict(source)
+    if view is None:
+        return None
+    valid = ADMIT_VIEW[reader_text(body), render_formal_markdown(view) == body, _visible_fields(view)]
+    return view if valid else None
 
 
 def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> RenderedAnswerLayout | None:
@@ -441,7 +501,7 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
     if appendix and not view.get("table"):
         formal = f"{formal}\n\n{appendix}"
     summary = render_summary_markdown(view, max_chars=summary_max_chars)
-    if _INTERNAL.search(formal) or _INTERNAL.search(summary):
+    if _bound_view(formal, view) is None or not reader_text(summary):
         return None
     return RenderedAnswerLayout(
         formal_markdown=formal,
@@ -449,3 +509,74 @@ def resolve_answer_layout(raw: str, *, summary_max_chars: int = 480) -> Rendered
         view=view,
         repairs=repairs,
     )
+
+
+def reader_payload(payload, *, terminal):
+    """Admit a public body and optional brief before commit and on historical reads.
+
+    Work acceptance, saved artifacts, issued references and applied
+    instructions are separate from presentation. A broken answer cannot
+    erase those artifacts or certify a complete result.
+    """
+    from .answer_presentation import UNCONFIRMED
+
+    result = dict(payload)
+    raw = result.get("answer")
+    view = result.pop("answer_view", None)
+    summary = result.get("answer_core_summary")
+    if "answer_core_summary" in result and (
+            not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary)):
+        result.pop("answer_core_summary")
+    if "answer" in result and (not isinstance(raw, str) or not reader_text(raw)):
+        bundle = admit_native_answer(raw, core=True) if isinstance(raw, str) else None
+        if bundle is None:
+            result["answer"] = UNCONFIRMED
+            result.pop("answer_core_summary", None)
+            result.pop("task_state_report", None)
+            if terminal:
+                result["admission"] = {"mode": "limited", "assurance": "limited"}
+                fulfillment = result.get("work_fulfillment")
+                if fulfillment in ({"outcome": "complete", "gap_count": 0}, {"outcome": "reported", "gap_count": 0}):
+                    result["work_fulfillment"] = {"outcome": "limited", "gap_count": 1}
+        else:
+            result["answer"] = bundle.answer
+            if bundle.summary:
+                result["answer_core_summary"] = bundle.summary
+            # For legacy envelopes, reconstruct on the server only. The
+            # original bytes never become a client-side recovery source.
+            layout = resolve_answer_layout(raw) if isinstance(raw, str) else None
+            view = layout.view if layout is not None else None
+    attached = _bound_view(result.get("answer"), view)
+    if attached is not None:
+        result["answer_view"] = attached
+    return result
+
+
+def verify_reader_payload(payload, *, terminal):
+    """Postconditions on the exact object passed to the ledger or transport."""
+    from .answer_presentation import UNCONFIRMED
+
+    if "answer" in payload:
+        body = payload["answer"]
+        if body == UNCONFIRMED:
+            if "answer_core_summary" in payload or terminal and (
+                payload.get("admission", {}).get("mode") != "limited" or
+                (payload.get("work_fulfillment") or {}).get("outcome") in ("complete", "reported")
+            ):
+                raise ValueError("Unconfirmed delivery was projected as a completed answer")
+        elif not isinstance(body, str) or not reader_text(body):
+            raise ValueError("Unadmitted answer")
+    if "answer_view" in payload:
+        view = _bound_view(payload.get("answer"), payload["answer_view"])
+        if view is None or view != payload["answer_view"]:
+            raise ValueError("Display view does not match the admitted answer")
+    if "answer_core_summary" in payload:
+        summary = payload["answer_core_summary"]
+        if not isinstance(summary, str) or len(summary) > 480 or not reader_text(summary):
+            raise ValueError("Unadmitted answer summary")
+
+
+def checked_reader_payload(payload, *, terminal):
+    result = reader_payload(payload, terminal=terminal)
+    verify_reader_payload(result, terminal=terminal)
+    return result

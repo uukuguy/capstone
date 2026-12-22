@@ -72,10 +72,13 @@ def recover_saved_summary(service, thread_id: str, attempt_id: str) -> str | Non
         return None
     answer = row['payload'].get('answer')
     selection = (row['submission_snapshot'] or {}).get('llm_selection')
-    if not isinstance(answer, str) or not isinstance(selection, dict):
+    from .answer_layout import reader_text
+    task_state = (row['payload'].get('work') or {}).get('task_state') or {}
+    if (not isinstance(answer, str) or not isinstance(selection, dict) or not reader_text(answer)
+            or task_state.get('fulfillment') is not None):
         return None
     summary = summarize_answer(answer, selection)
-    if not summary:
+    if not summary or len(summary) > SUMMARY_CHARS or not reader_text(summary):
         return None
 
     from .thread_protocol import AttemptSnapshot

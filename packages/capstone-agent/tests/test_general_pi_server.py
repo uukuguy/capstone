@@ -607,6 +607,56 @@ def test_host_assess_review_requires_reviewed_profile(tmp_path, version, variant
         assert result['result']['failure']['code'] == 'native_research_branch_invalid'
 
 
+@pytest.mark.parametrize("outcome,open_question", [("complete", False), ("limited", True), ("limited", False)])
+def test_committed_work_recovery_and_binding(tmp_path, outcome, open_question):
+    from capability_agent.runtime.work_journal import WorkJournal
+    from capability_agent.runtime.work_runtime import Access, Work
+    from capstone_agent.general_pi_server import GeneralPiHost, WorkReply
+    from capstone_agent.pi_delegation import PiTaskResult
+
+    def run(req, cancelled, emit):
+        path = tmp_path / "receipts" / "work" / req.task_id / "events.sqlite3"
+        path.parent.mkdir(parents=True)
+        journal = WorkJournal(path, req.task_id, req.parent_attempt_id)
+        work = Work(journal, lambda: Access("s", "r", "l", "scope", "catalog", {}))
+        work.instruct(req.task_id, req.instruction, scope={}, expected=0,
+                      predecessor=dict(work_id="parent", run="prior", revision=40, through=500, digest="base"))
+        if open_question:
+            work.decide(work.claim()["request"], {"changes": [
+                dict(kind="question", id="need", version=0, text="private need", status="open")]})
+        work.deliver(dict(text="Saved", outcome=outcome, limits=["need"] if open_question else []))
+        return WorkReply("Saved", {})
+
+    host = GeneralPiHost(root=tmp_path, identity={"engine": "pi"}, run_task=run)
+    request = PiTaskRequest("task", "attempt", "direct", "Explain", (), (), host.identity, 3)
+    host.submit(request)
+    deadline = time.monotonic() + 3
+    while host.read("task")["status"] in {"running", "queued"} and time.monotonic() < deadline:
+        time.sleep(.005)
+    result = host.read("task")["result"]
+    assert result["schema"] == "capstone-pi-task-result/3"
+    receipt = result["work_receipt"]
+    assert receipt["revision"] == 41 and receipt["through"] < 41
+    assert receipt["outcome"] == outcome
+    assert receipt["gaps"] == ({"question": 1} if open_question else {})
+    assert "private need" not in str(receipt)
+    restarted = GeneralPiHost(root=tmp_path, identity=host.identity,
+                              run_task=lambda *_: pytest.fail("must not replay"))
+    assert restarted.recover(request) == result
+    restarted.submit(request)
+    assert restarted.read("task")["result"] == result
+    for patch in [dict(owner="0"*64), dict(through=True), dict(gaps={"question": False}),
+                  dict(schema="other"), dict(outcome="other"), dict(extra="private")]:
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document(dict(result, work_receipt={**receipt, **patch}), request)
+    for patch in [dict(answer="changed"), dict(status="failed"), dict(schema="capstone-pi-task-result/1")]:
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document({**result, **patch}, request)
+    stale = dict(result, work_receipt=dict(receipt, through=receipt["through"] + 1))
+    with pytest.raises(ValueError, match="no longer matches"):
+        restarted._receipt_result(request, {"result": stale})
+
+
 def test_no_progress_rpc_failure_retains_actual_files_and_safe_public_reason(tmp_path, native_single_child_cleanup):
     import json
     import sys
@@ -666,6 +716,54 @@ def test_actual_usage_receipt_survives_host_failure_cancellation_and_restart(tmp
     restarted = GeneralPiHost(root=tmp_path, identity=host.identity, run_task=lambda *_: pytest.fail('must not replay'))
     restarted.submit(request)
     assert restarted.read(request.task_id)['result']['usage'] == usage
+
+
+@pytest.mark.parametrize('origin', ['authority_inactive', 'host_cancel', 'capacity', 'runner_interrupted', 'task_deadline'])
+def test_private_stop_origin_is_stable_and_never_authenticates_an_answer(tmp_path, origin, caplog):
+    import json
+    from capstone_agent.application_capacity import CapacityExceeded
+    from capstone_agent.general_pi_server import GeneralPiHost
+    from capstone_agent.native_execution_authority import SCHEMA
+    entered, release = threading.Event(), threading.Event()
+    def run(request, cancelled, emit):
+        entered.set()
+        assert release.wait(2)
+        if origin == 'runner_interrupted':
+            raise InterruptedError('private input')
+        if origin == 'task_deadline':
+            while not cancelled():
+                time.sleep(.005)
+        assert cancelled()
+        return 'Late result', {}
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=run)
+    request = PiTaskRequest('interrupted-task', 'attempt', 'direct', 'private input', (), (), host.identity,
+                            1 if origin == 'task_deadline' else 5)
+    grant = dict(schema=SCHEMA, generation='a'*64, capability='b'*64)
+    host.submit(request, execution_authority=grant)
+    assert entered.wait(1)
+    try:
+        if origin == 'host_cancel':
+            host.cancel(request.task_id)
+        if origin == 'capacity':
+            host.interrupt_capacity(request.task_id, CapacityExceeded('native_storage_bytes', 2049, 2048, 'persistence'))
+        if origin not in {'runner_interrupted', 'task_deadline'}:
+            host._tasks[request.task_id]['execution_authority'].revoke()
+    finally:
+        release.set()
+    deadline = time.monotonic() + 2
+    while host.read(request.task_id)['status'] == 'running' and time.monotonic() < deadline:
+        time.sleep(.005)
+    result = host.read(request.task_id)['result']
+    assert result['status'] == ('cancelled' if origin == 'host_cancel' else 'failed')
+    if origin == 'authority_inactive':
+        assert result['failure'] == dict(code='native_execution_interrupted', phase='execution')
+    if origin == 'host_cancel':
+        assert 'failure' not in result
+    assert 'Late result' not in str(result) and 'stop_origin' not in str(result)
+    diagnostic = json.loads((tmp_path / 'receipts/failures/interrupted-task.json').read_text())
+    assert diagnostic == dict(schema='capstone-pi-private-failure/1', task_id=request.task_id,
+                              phase='task_runner', reason_code=origin)
+    assert 'private input' not in caplog.text and grant['capability'] not in caplog.text
 
 
 def test_isolated_runtime_projection_needs_only_python_standard_library():
@@ -1721,7 +1819,10 @@ def test_verified_electrical_descriptor_keeps_v2_open_arguments():
 
 def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path):
     import ast
-    from capability_agent.runtime import execution_queue, work_graph, work_journal, work_runtime
+    from types import SimpleNamespace
+    from capability_agent.runtime import (acceptance_policy, execution_queue, reference_policy, scheduling_policy,
+                                          work_acceptance, work_contract, work_graph, work_journal, work_reference,
+                                          work_runtime)
     from hashlib import sha256
     from pathlib import Path
     import capstone_agent.general_pi_server as server_module
@@ -1743,9 +1844,23 @@ def test_executor_revision_changes_when_the_published_v2_schema_changes(tmp_path
     # Exercise the exact production hash expression without starting services.
     compiled = compile(ast.Expression(expression), '<executor_revision>', 'eval')
     namespace = {'sha256': sha256, 'Path': Path, '__file__': str(tmp_path / 'general_pi_server.py'),
+                 'acceptance_policy': acceptance_policy, 'work_acceptance': work_acceptance,
+                 'reference_policy': reference_policy, 'work_reference': work_reference,
+                 'scheduling_policy': scheduling_policy,
                  'execution_queue': execution_queue, 'work_graph': work_graph, 'work_runtime': work_runtime,
-                 'work_journal': work_journal}
+                 'work_journal': work_journal, 'work_contract': work_contract}
     before = eval(compiled, namespace)
+    for name in ('reader_policy.py', 'reader_handoff.py', 'reader_notation.py'):
+        reader_policy = tmp_path / name
+        original_policy = reader_policy.read_bytes()
+        reader_policy.write_bytes(original_policy + b'\n')
+        assert eval(compiled, namespace) != before
+        reader_policy.write_bytes(original_policy)
+    for module in (acceptance_policy, work_acceptance, scheduling_policy, reference_policy, work_reference):
+        module_path = Path(module.__file__)
+        changed = tmp_path / module_path.name
+        changed.write_bytes(module_path.read_bytes() + b'\n')
+        assert eval(compiled, namespace | {module_path.stem: SimpleNamespace(__file__=str(changed))}) != before
     schema.write_bytes(schema.read_bytes() + b'\n')
     assert eval(compiled, namespace) != before
 

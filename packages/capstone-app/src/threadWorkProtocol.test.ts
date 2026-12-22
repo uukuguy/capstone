@@ -159,3 +159,14 @@ it.each(['查超时','核对耗时'])('restores a pending debug %s with its orig
   command.payload={text,debug_investigation_id:'inv_original'}
   expect(parseStoredWorkCommand(command,'thr_work')).toEqual(command)
 })
+
+it('replays only the original scoped progress request',()=>{
+  const request={schema:'capstone-command/2',thread_id:'thr_work',run_id:'run_work',command_id:'cmd_status',
+    idempotency_key:'idem_status',kind:'inspect_work',target:{kind:'work',id:'w',expected_revision:12},
+    payload:{text:'/进度'}}
+  expect(parseStoredWorkCommand(request,'thr_work')).toEqual(request)
+  expect(()=>parseStoredWorkCommand(request,'other')).toThrow()
+  for(const payload of [{text:' '},{text:'/进度',mode:'interrupt'},{text:'a'.repeat(513)}]){
+    expect(()=>parseStoredWorkCommand({...request,payload},'thr_work')).toThrow()
+  }
+})

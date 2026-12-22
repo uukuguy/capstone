@@ -224,9 +224,59 @@ def public_document(value):
     return value
 
 
+def checked_session_work(link, source):
+    """An application-selected work revision, separate from prior message history."""
+    ids = {'thread_id', 'work_id', 'research_id', 'attempt_id'}
+    if (not isinstance(link, dict) or set(link) != ids | {'schema', 'goal_revision', 'previous'}
+            or link['schema'] != 'session-work/1' or type(link['goal_revision']) is not int
+            or not 0 < link['goal_revision'] < 2**53
+            or any(not isinstance(link[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', link[key])
+                   for key in ids)):
+        raise ValueError('Invalid session work identity')
+    previous = link['previous']
+    if previous is not None and (
+            not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', previous)
+            or previous == link['attempt_id']
+            or source != {'thread_id': link['thread_id'], 'attempt_id': previous}):
+        raise ValueError('Invalid session work predecessor')
+    return link
+
+
+def _session_work(claim, source):
+    task = getattr(claim, 'task_context', None)
+    if task is None or (claim.submission or {}).get('work_mode') != 'aligned':
+        return {}
+    binding = task.binding
+    if binding.thread_id != claim.thread_id:
+        raise ValueError('Session work thread changed')
+    # Reading history alone does not authorize inheriting its work.
+    previous = task.task_state_ref
+    if (source != {'thread_id': claim.thread_id, 'attempt_id': previous}
+            or (claim.submission or {}).get('_debug_investigation')):
+        previous = None
+    submission = claim.submission or {}
+    inputs = {}
+    if submission.get('_resource_manifests') and 'attachment_refs' in submission:
+        # Inventory is broader than the files attached to this instruction.
+        inputs = {'work_inputs': {'schema': 'work-inputs/1', 'attached': list(submission['attachment_refs'])}}
+    return {**inputs, 'session_work': {'schema': 'session-work/1', **binding.to_document(),
+            'goal_revision': task.goal_revision, 'attempt_id': claim.attempt.attempt_id, 'previous': previous}}
+
+
 def checked_native_context(value):
     value = public_document(value)
     fields = {'policy', 'selected_task_records', 'selected_task_source', 'records_truncated'}
+    if isinstance(value, dict) and 'work_selection' in value:
+        if value.get('work_mode') != 'aligned' or 'alignment_response' in value:
+            raise ValueError('Selected work needs an aligned instruction')
+        fields.add('work_selection')
+    if isinstance(value, dict) and 'session_work' in value:
+        if value.get('work_mode') != 'aligned':
+            raise ValueError('Session work requires an aligned instruction')
+        checked_session_work(value['session_work'], value.get('selected_task_source'))
+        fields.add('session_work')
+        if 'work_inputs' in value:
+            fields.add('work_inputs')
     if isinstance(value, dict) and 'debug_scope' in value:
         from .debug_sources import checked_debug_scope
         checked_debug_scope(value['debug_scope'])
@@ -292,6 +342,24 @@ def checked_native_context(value):
     origins = value.get('resource_origins', [])
     # Each entry has already passed checked_resource and canonical equality.
     by_id = {item['resource_id']: item for item in cast(list[dict], resources)}
+    attached = None
+    if 'work_inputs' in value:
+        inputs = value['work_inputs']
+        session = value.get('session_work')
+        if (not isinstance(inputs, dict) or not isinstance(session, dict) or not by_id
+                or set(inputs) != {'schema', 'attached'} or inputs['schema'] != 'work-inputs/1'):
+            raise ValueError('Invalid instruction file selection')
+        attached = inputs['attached']
+        if (not isinstance(attached, list)
+                or any(not isinstance(key, str) or key not in by_id
+                       or by_id[key]['thread_id'] != session['thread_id'] for key in attached)
+                or len(set(attached)) != len(attached)):
+            raise ValueError('Invalid instruction file selection')
+    if 'work_selection' in value:
+        from .work_selection import checked_selection, REPORT_SCHEMA
+        selected = checked_selection(value['work_selection'], resources=resources, attached=attached)
+        if selected['schema'] == REPORT_SCHEMA and 'work_inputs' not in value:
+            raise ValueError('Missing report input selection')
     if (not isinstance(origins, list) or len(by_id) != len(resources)
             or len({item['resource_id'] for item in origins
                     if isinstance(item, dict) and isinstance(item.get('resource_id'), str)}) != len(origins)):
@@ -492,6 +560,14 @@ def native_context_for(claim, binding):
     if frozen_gateway['instance_id'] is None:
         frozen_gateway['catalog_revision'] = None
     selection = submission.get('_mission_equipment')
+    confirmed = {}
+    if 'work_selection' in submission:
+        from .work_selection import checked_selection, supported
+        if (not supported(binding, submission['work_selection'])
+                or submission.get('work_mode') != 'aligned' or claim.task_context is None):
+            raise ValueError('Selected work requires an authorized work executor')
+        confirmed['work_selection'] = checked_selection(public_document(submission['work_selection']),
+            instruction=claim.instruction, resources=public_document(submission.get('_resource_manifests', [])))
     if selection is not None:
         from .native_mission import equipment_tools, registry_revision,resource_protocol_tools
         if submission.get('_mission_equipment_binding_revision') != registry_revision(public_document(binding)):
@@ -501,7 +577,7 @@ def native_context_for(claim, binding):
     return checked_native_context({'policy': {'schema': 'capstone-conversation-policy/1',
         'system_policy': profile.application_policy.load(), 'allowed_tools': sorted(tools),
         'external_lookup_enabled': False}, 'selected_task_records': pages,
-        'selected_task_source': source, 'records_truncated': truncated, **work,
+        'selected_task_source': source, 'records_truncated': truncated, **work, **_session_work(claim, source), **confirmed,
         **({'goal_step': goal_step} if goal_step is not None else {}),
         **({'mission_binding': mission} if mission is not None else {}),
         **({'mission_review': review} if review is not None else {}),

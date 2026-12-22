@@ -20,6 +20,7 @@ NATIVE_FAILURE_SPECS: dict[str, tuple[str, str]] = {
     'native_executor_http_rejected': ('执行器拒绝了系统请求', '已停止执行，请核对执行器状态后重试。'),
     'native_task_deadline': ('达到执行时间上限', '可拆小任务范围或调整执行时限后重试。'),
     'native_child_cancelled': ('执行器已取消本轮执行', '现有回执未提供取消原因，可重试本次指令。'),
+    'native_execution_interrupted': ('本轮执行授权已失效', '请在本会话继续。系统会先核对已保存的结果，再处理剩余工作。'),
     'native_deadline_exceeded': ('执行等待超过时限', '请稍后重试或缩小本轮范围。'),
     'native_response_too_large': ('执行记录超过系统传输容量', '请缩小输出或查询范围后重试。'),
     'native_event_history_limit': ('执行事件数量达到系统上限', '请拆小任务后重试。'),

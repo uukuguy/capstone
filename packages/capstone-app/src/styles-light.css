@@ -433,6 +433,9 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 .capstone-instruction-markers:not(.is-scrolling):not(.is-near-edge):not(:focus-within) button { pointer-events: none; }
 .capstone-instruction-marker-tip { display: none; position: absolute; right: 16px; top: -5px; width: max-content; max-width: min(240px, 65vw); padding: 6px 9px; border: 1px solid rgb(135 154 151 / 8%); border-radius: 5px; background: rgb(248 250 248 / 12%); color: #5d6e68; box-shadow: none; backdrop-filter: none; font: 11px/1.5 Inter, "PingFang SC", sans-serif; text-align: left; pointer-events: none; }
 .capstone-instruction-marker-tip.is-visible { display: block; }
+@media (max-width: 640px) {
+  .capstone-instruction-markers.is-scrolling:not(.is-near-edge):not(:focus-within) .capstone-instruction-marker-tip { display: none; }
+}
 .capstone-instruction-marker-execution { display: block; font-size: 10px; line-height: 1.4; margin-bottom: 2px; font-weight: 500; }
 .capstone-instruction-marker-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .capstone-instruction-markers button[aria-current] .capstone-instruction-marker-tip { border-color: rgb(85 156 142 / 12%); background: rgb(237 246 241 / 16%); color: #466b60; font-weight: 500; }
@@ -467,7 +470,10 @@ button.reference-chip:hover { background: #d7eee0; color: #155f4f; }
 @keyframes capstone-chat-spin { to { transform: rotate(360deg); } }
 .capstone-chat-activity { display: grid; gap: 4px; padding: 8px 14px; border-top: 1px solid #e1ebe6; border-bottom: 1px solid #e1ebe6; background: #f4f9f6; color: #6c817d; font: 9px/1.4 "SFMono-Regular", Consolas, monospace; }
 .capstone-task-issues { padding: 8px 12px; border-left: 2px solid #81a69a; background: #f4f9f6; color: #294948; font-size: var(--conversation-font-size, 13px); line-height: 1.5; }
-.capstone-task-issues ul { margin: 4px 0 0; padding-inline-start: 1.4em; }
+.capstone-task-issues ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.capstone-task-issues li { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 8px; padding: 2px 0; }
+.capstone-task-issues li > .capstone-chat-markdown { font-size: inherit; overflow-wrap: anywhere; }
+.capstone-task-issues li > .capstone-chat-markdown p { margin: 0; }
 .capstone-chat-activity span { display: flex; align-items: center; gap: 6px; }
 .capstone-chat-activity i { width: 5px; height: 5px; border-radius: 50%; background: #3e9c89; }
 .capstone-chat-composer { padding: 12px; border-top: 1px solid #dce8e2; background: #fff; }

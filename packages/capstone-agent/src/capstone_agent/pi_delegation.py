@@ -385,8 +385,63 @@ class PiTaskRequest:
         return document
 
 
+def _validate_work_receipt(receipt, document):
+    from capability_agent.runtime.work_graph import MAX_NODES, STATES, digest
+    if not isinstance(receipt, dict):
+        raise ValueError("Invalid work receipt")
+    schema = receipt.get("schema")
+    if schema not in ("work-receipt/1", "work-receipt/2", "work-receipt/3"):
+        raise ValueError("Unknown work receipt")
+    applied = schema != "work-receipt/1"
+    fields = {"owner", "revision", "through", "answer", "outcome", "limits", "gaps"}
+    if schema == "work-receipt/3":
+        fields.add("acceptance")
+    _fields(receipt, fields | {"applied"} if applied else fields, schema)
+    gaps = receipt["gaps"]
+    if (document.get("status") != "completed" or not isinstance(document.get("answer"), str)
+            or not document["answer"].strip() or receipt["answer"] != digest(document["answer"])
+            or receipt["outcome"] not in ("complete", "limited", "needs_input")
+            or any(type(receipt[k]) is not int or receipt[k] < 1 for k in ("revision", "through"))
+            or any(not isinstance(receipt[k], str) or not re.fullmatch("[0-9a-f]{64}", receipt[k])
+                   for k in ("owner", "limits"))
+            or not isinstance(gaps, dict) or set(gaps) - STATES.keys() - {"read", "external"}
+            or any(type(n) is not int or n <= 0 for n in gaps.values())
+            or sum(gaps.values()) > MAX_NODES or (not gaps) != (receipt["limits"] == digest([]))
+            or receipt["outcome"] == "complete" and gaps):
+        raise ValueError("Invalid work receipt")
+    if schema == "work-receipt/3":
+        from capability_agent.runtime.work_acceptance import verify_counts
+        verify_counts(receipt["acceptance"], receipt["outcome"])
+    if applied:
+        entries = receipt["applied"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 256:
+            raise ValueError("Invalid instruction count")
+        seen = set()
+        through = 0
+        for index, entry in enumerate(entries):
+            if (not isinstance(entry, dict) or set(entry) != {"id", "revision", "through", "content"}
+                    or not isinstance(entry["id"], str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", entry["id"])
+                    or entry["id"] in seen or index == 0 and entry["id"] != document["task_id"]
+                    or not isinstance(entry["content"], str) or not re.fullmatch("[0-9a-f]{64}", entry["content"])
+                    or type(entry["through"]) is not int or not through < entry["through"] < receipt["through"]
+                    or index == 0 and entry["through"] != 1 or type(entry["revision"]) is not int
+                    or not 0 < entry["revision"] == receipt["revision"] - len(entries) + index + 1):
+                raise ValueError("Invalid applied instruction")
+            seen.add(entry["id"])
+            through = entry["through"]
+
+
+def _result_schema(fields):
+    if "work_receipt" in fields:
+        return "capstone-pi-task-result/3"
+    return "capstone-pi-task-result/2" if "failure" in fields else "capstone-pi-task-result/1"
+
+
 def _validate_result(document, task_id, parent_attempt_id, executor_identity):
-    fields = set(PiTaskResult.__dataclass_fields__) - {'failure'}
+    fields = set(PiTaskResult.__dataclass_fields__) - {'failure', 'work_receipt'}
+    if 'work_receipt' in document:
+        fields.add('work_receipt')
+        _validate_work_receipt(document['work_receipt'], document)
     if 'failure' in document:
         fields.add('failure')
         failure = document['failure']
@@ -416,7 +471,7 @@ def _validate_result(document, task_id, parent_attempt_id, executor_identity):
             if debug_fields and (capacity.get('fatal') is not True or capacity.get('effective')!=capacity['limit']
                     or capacity.get('source')!='application_capacity' or capacity.get('location')!=capacity['phase']):
                 raise ValueError('Pi debug capacity failure fields are invalid')
-    _fields(document, fields, "capstone-pi-task-result/2" if 'failure' in document else "capstone-pi-task-result/1")
+    _fields(document, fields, _result_schema(fields))
     _id(document["task_id"])
     _id(document["parent_attempt_id"])
     _identity(document["executor_identity"])
@@ -457,6 +512,7 @@ class PiTaskResult:
     artifacts: tuple
     usage: Mapping
     failure: Mapping | None = None
+    work_receipt: Mapping | None = None
 
     def __post_init__(self):
         document = self.to_document()
@@ -465,18 +521,43 @@ class PiTaskResult:
             object.__setattr__(self, field, _freeze(document[field]))
         if self.failure is not None:
             object.__setattr__(self, 'failure', _freeze(document['failure']))
+        if self.work_receipt is not None:
+            object.__setattr__(self, 'work_receipt', _freeze(document['work_receipt']))
 
     @classmethod
     def from_document(cls, document, request: PiTaskRequest):
         document = _json_document(document, native_result=True)
         _validate_result(document, request.task_id, request.parent_attempt_id,
                          request.to_document()["executor_identity"])
+        if "work_receipt" in document:
+            from capability_agent.runtime.work_graph import digest
+            if document["work_receipt"]["owner"] != digest([
+                    request.managed_workspace or request.task_id, request.parent_attempt_id, request.task_id]):
+                raise ValueError("Unmatched work receipt owner")
+            applied = document["work_receipt"].get("applied")
+            if applied and applied[0]["content"] != digest([request.task_id, request.instruction]):
+                raise ValueError("Unmatched work instruction")
         return cls(**{k: v for k, v in document.items() if k != "schema"})
 
     def to_document(self):
-        return {"schema": "capstone-pi-task-result/2" if self.failure is not None else "capstone-pi-task-result/1", **_json_document(
-            {field: getattr(self, field) for field in self.__dataclass_fields__
-             if field != 'failure' or self.failure is not None}, native_result=True)}
+        fields = {field: getattr(self, field) for field in self.__dataclass_fields__
+                  if field not in ('failure', 'work_receipt') or getattr(self, field) is not None}
+        return {"schema": _result_schema(fields), **_json_document(fields, native_result=True)}
+
+    def applied_instructions(self):
+        receipt = self.work_receipt
+        if not receipt or "applied" not in receipt:
+            return None
+        primary, *updates = receipt["applied"]
+        return dict(attempt_id=self.parent_attempt_id, task_id=self.task_id, through=receipt["through"],
+                    revision=primary["revision"], updates=[dict(entry) for entry in updates])
+
+    def fulfillment(self):
+        if self.work_receipt is None:
+            return None
+        review = self.work_receipt.get("acceptance")
+        return {"outcome": review["verdict"] if review else self.work_receipt["outcome"],
+                "gap_count": sum(self.work_receipt["gaps"].values())}
 
 
 @runtime_checkable

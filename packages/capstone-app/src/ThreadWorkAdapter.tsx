@@ -6,7 +6,7 @@ import {notifyWorkspace} from './workspaceEvents'
 import type { DebugProgressReport } from './threadHttpTransport'
 import TaskContextPanel from './TaskContextPanel'
 import ContextWorkbench, { resolveContextEntryLens, type ContextLens } from './ContextWorkbench'
-import {DebugCommandAvailable} from './ThreadCommandMenu'
+import {DebugCommandAvailable, WorkProgressAvailable, isProgressQuery} from './ThreadCommandMenu'
 import DebugWorkspace from './DebugWorkspace'
 import MarkdownContent from './MarkdownContent'
 import InstructionContextPanel, {contextIndicator} from './InstructionContextPanel'
@@ -673,8 +673,9 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         const submission=composerSubmission(payload)
         setAcceptedDraft({text:payload.text,commandId:command.command_id,submission})
       }
-      if (command.kind === 'work_message' || command.kind === 'revise_goal'||command.kind==='send_message'||command.kind==='queue_instruction') { drafts.current[selected] = ''; persist(selected) }
-      setNotice(command.kind==='queue_instruction'?'':command.kind==='withdraw_instruction'?'撤回已确认。':command.target.kind==='model_workspace'?'模型选择已更新。':command.kind==='send_message'?'':command.kind === 'start_work' ? '执行请求已接收；排队、执行与结果以实际任务状态为准。' : command.kind === 'cancel_work' ? active ? '停止请求已接收，正在等待实际执行停止。' : '停止请求已确认。' : '任务已保存。保存资料不会自动启动分析。')
+      if(command.kind==='inspect_work')setAcceptedDraft({text:String(command.payload.text),commandId:command.command_id})
+      if (command.kind === 'work_message' || command.kind === 'revise_goal'||command.kind==='send_message'||command.kind==='queue_instruction'||command.kind==='inspect_work') { drafts.current[selected] = ''; persist(selected) }
+      setNotice(command.kind==='queue_instruction'||command.kind==='inspect_work'?'':command.kind==='withdraw_instruction'?'撤回已确认。':command.target.kind==='model_workspace'?'模型选择已更新。':command.kind==='send_message'?'':command.kind === 'start_work' ? '执行请求已接收；排队、执行与结果以实际任务状态为准。' : command.kind === 'cancel_work' ? active ? '停止请求已接收，正在等待实际执行停止。' : '停止请求已确认。' : '任务已保存。保存资料不会自动启动分析。')
       if (command.kind === 'pause_goal') setNotice('目标已暂停。')
       if (command.kind === 'start_goal') setNotice('')
       if (command.kind === 'resume_goal') setNotice('恢复请求已接收。')
@@ -755,6 +756,17 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
         throw new MessageNotSentError('上次发送的结果尚未确认，请先重试原请求。')
     }
     try{
+      if(isProgressQuery(text)){
+        if(!snapshot||!selectedWork)throw new Error('请先选择要查看的任务。')
+        if(attachments.length||attachmentsLoading||processReference||submission?.input.kind==='skill_invocation'||submission?.alignment_response)
+          throw new Error('进度查询只读取当前状态。请保留附件或引用，另行发送。')
+        if(pending&&(pending.kind!=='inspect_work'||pending.payload.text!==text))
+          throw new Error('请先确认上次发送的结果。')
+        await dispatch(pending??{schema:'capstone-command/2',thread_id:currentId,run_id:snapshot.runId,
+          command_id:`cmd_${commandKey()}`,idempotency_key:`idem_${commandKey()}`,kind:'inspect_work',
+          target:{kind:'work',id:selectedWork.workId,expected_revision:selectedWork.revision},payload:{text}})
+        return
+      }
       const start=/^\/debug\s+([\s\S]+)$/.exec(text)
       if(start&&!/^(status|stop|close|report|compare|replay)(?:\s|$)/.test(start[1].trim())){
         if(!snapshot||concurrentSend)throw new Error('请在会话空闲时发起调查。')
@@ -1553,7 +1565,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
     {id:'gateway-map',label:'数据导图',description:'查看当前网关在各会话中发现的目录关系。',content:productsOpen&&resourceView==='gateway-map'?<GatewayMap thread={currentId} transport={transport} gateway={selectedGateway?.instance_name} gatewayInfo={selectedGateway ? {instanceName:selectedGateway.instance_name,instanceId:selectedGateway.instance_id,dataSourceLabel:selectedGateway.data_source_label,environmentLabel:selectedGateway.environment_label,available:selectedGateway.available,endpoint:selectedGateway.endpoint} : undefined} sessionTitles={sessionTitles} onOpenSession={openGatewayMapSession} onDraftPrompt={draftFromGatewayMap}/>:null},
     {id:'instruction-context',label:'上下文',content:<ContextWorkbench lens={contextLens} onLensChange={setContextLens} catalog={inputCatalog} draft={observedInputDraft} onDraftChange={nativeChat?applyContextDraftChange:undefined} onRemoveMaterial={nativeChat?async id=>{const result=await client.removeThreadMaterial(currentId,id) as {removed?:string};if(result?.removed!==id)throw new Error('资料尚未移除。');setCatalogReload(value=>value+1)}:undefined} onOpenProductRef={ref=>{markManualView();setRequestedProduct({ref,nonce:Date.now()});setResourceView('products');setProductsOpen(true)}} composerDisabled={viewingLegacy||busy||active||!!pending||!!missionPending||uploadBusy} alignmentCards={nativeChat&&!viewingLegacy&&inputCatalog?.alignment_mode?.enabled?{enabled:true,list:async()=>(await transport.listAlignmentCards(currentId)).cards,remove:async cardId=>{await transport.deleteAlignmentCard(currentId,cardId)}}:undefined} taskContext={taskContextPanel} modelContext={contextPanel}/>,description:'查看任务组装输入与模型请求上下文。'},
   ]:[]
-  return <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"
+  return <WorkProgressAvailable.Provider value={Boolean(selectedWork&&!recovery&&!viewingLegacy&&!readOnlyViewer&&(!active||concurrentSend))}>
+  <DebugCommandAvailable.Provider value={debugThread===currentId}><ThreadWorkspace sessionKey={currentId} conversationFocusToken={requestLocation?.nonce} conversationOnly subtitle="企业任务工作台"
     navigationExtras={(!nativeChat||!!legacyWorks?.length)&&<>
       {snapshot&&(!nativeChat||!!legacyWorks?.length)&&<h2>{nativeChat?'历史保存记录':'当前会话'}</h2>}
       {viewingLegacy&&<button type="button" disabled={busy||!!pending} onClick={()=>selectWork(snapshot?.works.find(work=>work.conversationMode||work.goalMode)?.workId||'new')}>返回当前对话</button>}
@@ -1743,7 +1756,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       resultProjections={professional?.resultProjections}
       caseExecution={professional?.applicationState?.caseExecution}
       onReadAttemptRecords={client.supportsAttemptRecords ? (attemptId, after) => client.attemptRecords(currentId, attemptId, after) : undefined} />}
-  </ThreadWorkspace></DebugCommandAvailable.Provider>
+  </ThreadWorkspace></DebugCommandAvailable.Provider></WorkProgressAvailable.Provider>
 }
 
 function formatDebugDuration(ms: number): string {

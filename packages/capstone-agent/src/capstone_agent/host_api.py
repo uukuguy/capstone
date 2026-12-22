@@ -34,7 +34,6 @@ from capstone_agent.session import WorkerRegistry, WorkerSession, WorkerSpec
 from capstone_agent.thread_application import ThreadApplicationAssembly
 from capstone_agent.thread_streams import ThreadStreamBudget
 from capstone_agent.thread_protocol import ThreadProtocolError
-from capstone_agent.pi_delegation import PiHTTPFailure
 from capstone_agent.workspace_scope import DEFAULT_WORKSPACE, WORKSPACE_HEADER, workspace_header, workspace_name
 from capstone_agent.thread_service import (
     ThreadCreator,
@@ -1150,7 +1149,8 @@ def create_host_app(
             resolved_gateway_registry_store = PostgresGatewayRegistryStore(thread_dsn)
             resolved_gateway_registry_store.initialize()
 
-        from .gateway_connections_http import register_gateway_connection_routes, sync_executor_gateway_registry
+        from .gateway_connections_http import register_gateway_connection_routes
+        from .thread_gateway import execution_publication
         register_gateway_connection_routes(app, executor_provider=lambda: native_artifact_executor,
                                            authorize=require_private_thread, thread_service=thread_service,
                                            can_manage_registry=can_manage_deployment_settings,
@@ -1689,41 +1689,11 @@ def create_host_app(
                 )
                 scoped_gateway = None
                 if isinstance(kind, str) and kind in {'start_work', 'send_message', 'work_message', 'send_auto', 'send_ordinary', 'send_professional', 'start_goal', 'resume_goal', 'continue_goal'}:
-                    await run_in_threadpool(sync_executor_gateway_registry, native_artifact_executor, resolved_gateway_registry_store)
                     scoped_reader = getattr(native_artifact_executor, 'thread_gateway_publication', None)
                     if callable(scoped_reader) and hasattr(service, 'read_thread_gateway'):
                         saved = await run_in_threadpool(getattr(service, 'read_thread_gateway'), thread_id)
-                        try:
-                            scoped_gateway = await run_in_threadpool(scoped_reader, saved, refresh=True)
-                        except PiHTTPFailure as error:
-                            if (error.diagnostic.get('protocol_code') == 'gateway_connection_not_found'
-                                    and resolved_gateway_registry_store is not None):
-                                await run_in_threadpool(
-                                    sync_executor_gateway_registry,
-                                    native_artifact_executor,
-                                    resolved_gateway_registry_store,
-                                    force=True,
-                                )
-                                try:
-                                    scoped_gateway = await run_in_threadpool(scoped_reader, saved, refresh=True)
-                                except Exception:
-                                    raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
-                                        'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None
-                            else:
-                                raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
-                                    'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None
-                        except Exception:
-                            raise HTTPException(409, {'code': 'gateway_bound_instance_unavailable',
-                                'message': '本会话绑定的网关实例暂不可用，未切换到其他实例。'}) from None
-                    refresh_contract = getattr(native_artifact_executor, 'refresh_gateway_contract', None)
-                    if scoped_gateway is None and callable(refresh_contract):
-                        try:
-                            await run_in_threadpool(refresh_contract)
-                        except Exception:
-                            pass  # The gateway publication records failure; unrelated work can proceed.
-                        refresh_binding = getattr(service, 'refresh_native_gateway_publication', None)
-                        if callable(refresh_binding):
-                            await run_in_threadpool(refresh_binding)
+                        scoped_gateway = await run_in_threadpool(
+                            execution_publication, native_artifact_executor, saved, resolved_gateway_registry_store)
                 if scoped_gateway is not None:
                     receipt = await run_in_threadpool(getattr(service, 'submit_gateway_command'), command, scoped_gateway)
                 else:

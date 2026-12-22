@@ -10,11 +10,14 @@ import logging
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any
+from typing import Any, NamedTuple
 
+from capability_agent.runtime import work_acceptance, work_reference
 from capability_agent.runtime.work_graph import Grant, InvalidPlan, digest, identifier, require, text
-from capability_agent.runtime.work_journal import WorkJournal
-from capability_agent.runtime.work_runtime import Access, Work, delivery_limits, direct_guards, handoff_view, recovery_view
+from capability_agent.runtime.work_journal import PLANNING, WorkJournal
+from capability_agent.runtime.work_runtime import (
+    Access, Work, blocked_selections, delivery_limits, direct_guards, handoff_view, recovery_view,
+)
 
 from .answer_presentation import CLOSE, OPEN, AnswerPresentationError, public_answer
 from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
@@ -22,8 +25,30 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
+from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, RANGE, SERIES, SHOW,
+                               DRAFT_POLICY, STAGED_POLICIES, NativeMaterials, ScopeCandidate,
+                               bind_reference, current_citation,
+                               material_limits, passive_revision, pending_scope,
+                               prior_calculations, program_inputs, reference_actions, relink_calculation, result_ref,
+                               replacement_scope, resume_binding, resume_scope, revalidate_calculation,
+                               series_fingerprint, series_receipt, unresolved_scope,
+                               verify_predecessor)
+from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
+                                   assessment_view, measurement_assessment, measurement_fields,
+                                   check_projected_draft, draft_route, measurement_reply, output_notice, timeout_report,
+                                   RECOVERY_POLICY, recovery_notice, verify_report)
+from .work_selection import parameter_edit, plan_references, selected_report, series_action, series_reference
 
 SCHEMA = "capstone-native-work/2"
+_SELECTIONS = {
+    "agent_tool_search": {},
+    "agent_resource_open": {"max_retries": 1},
+    RANGE: {"max_retries": 1},
+    SERIES: {},
+    SHOW: {},
+    "agent_runtime_tools": {"until": "agent_tool_load"},
+    "agent_tool_load": {"until": "agent_tool_load"},
+}
 INSPECT = "agent_observation_read"
 INSPECT_VERSION = digest([SCHEMA, INSPECT, "issued-fields/1"])
 ALIGNMENT_POLICY = (
@@ -156,7 +181,7 @@ def _locators(source):
             "view_prefixes": prefixes, **({"index_partial": True} if partial else {})}
 
 
-def _gateway_view(source, arguments, call_id, preview):
+def _gateway_view(source, arguments, call_id, preview) -> tuple[str, dict[str, Any]]:
     """Preserve the task-issued read path, independent of the transport envelope."""
     body, hints = source, {}
     if preview:
@@ -352,7 +377,91 @@ def _frozen_source(native, source, thread):
             and type(frozen.get("through_event_seq")) is int and frozen["through_event_seq"] >= 0)
 
 
-def _selected_work(storage, request, config, source_revision):
+def _session_source(native, source, current, thread):
+    from .native_task_context import checked_session_work
+
+    link = checked_session_work(native.get("session_work"), source)
+    pages = native.get("selected_task_records")
+    if (native.get("work_mode") != "aligned" or link["attempt_id"] != current
+            or link["thread_id"] != thread or link["previous"] != source["attempt_id"]
+            or native.get("selected_task_source") != source or not pages
+            or not all(isinstance(page, dict) and page.get("historical_only") is True
+                       and all(page.get(k) == v for k, v in source.items()) and "task_handoff" not in page
+                       for page in pages)):
+        return None
+    return link
+
+
+def _matches_session(link, prior, previous, record, state):
+    from .native_task_context import checked_session_work
+
+    saved = checked_session_work(prior.get("session_work"), prior.get("selected_task_source"))
+    if (state["scope"].get("session_work") != digest(saved)
+            or saved["attempt_id"] != previous or saved["goal_revision"] > link["goal_revision"]
+            or any(saved[k] != link[k] for k in ("thread_id", "work_id", "research_id"))):
+        return False
+    result, request = record["result"], record["request"]
+    if result.get("task_id") != request["task_id"] or result.get("parent_attempt_id") != previous:
+        return False
+    if state["status"] == "interrupted":
+        # The terminal failure and the private exit marker must agree on the
+        # original work. The link cannot execute or resume a prior ticket.
+        # Separately check any pre-exit measurement before offering a reference.
+        marker = state.get("interruption") or {}
+        original = state["instructions"].get(request["task_id"]) or {}
+        return (result.get("status") in ("failed", "cancelled")
+                and result.get("answer") == "" and result.get("work_receipt") is None
+                and marker.get("owner") == digest(state["binding"])
+                and marker.get("through") == state["seq"] - 1
+                and original.get("content") == digest([request["task_id"], request["instruction"]]))
+    if result.get("status") != "completed" or not isinstance(result.get("answer"), str):
+        return False
+    expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
+                              request["instruction"], result["answer"], native=prior)
+    return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
+
+
+def _exit_products(state, terminal, *, same, allowed):
+    """Do not infer permission from a model ticket or a tool event on its own."""
+    fence = state.get("interruption") or {}
+    failure = terminal.get("failure") or {}
+    stopped = (terminal.get("status") == "failed" and failure.get("phase") == "execution"
+               and isinstance(failure.get("code"), str))
+    reason = fence.get("reason")
+    system = stopped and (
+        reason == "cancelled" and failure.get("code") == "native_execution_interrupted"
+        or reason in {"failed", "timeout"} and (failure["code"].startswith("native_model_")
+            or failure["code"] in {"native_task_deadline", "native_execution_error", "native_executor_process_ended"}))
+    recovery = recovery_view(state)
+    fenced = (state["status"] == "interrupted" and state["result"] is None
+              and fence.get("owner") == digest(state["binding"]) and fence.get("through") == state["seq"] - 1
+              and recovery["model"] not in {"unknown", "withdrawn"})
+    idle = recovery["reads"] == recovery["direct"] == 0
+    offered = {}
+    for key, row in state["nodes"].items():
+        observed = (row["kind"] in {"read", "external"} and row.get("tool") in MEASUREMENTS
+                    and row["status"] == "ok" and row["revision"] == state["revision"] and row["scope"] == state["scope"]
+                    and 0 < row["observed_at"] <= fence.get("through", 0))
+        if work_reference.offer_after_exit(same=same, allowed=allowed, system=system, fenced=fenced,
+                                           idle=idle, observed=observed):
+            offered[key] = row["receipt"]["ref"]
+    return offered
+
+
+class SelectedWork(NamedTuple):
+    predecessor: dict
+    historical: dict
+    guards: list[str]
+    products: list
+    replacement: ScopeCandidate | None
+
+
+def _source_revision(config, resources):
+    return digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"), resources,
+                   config.get("domainTools", {}).get("catalog", {}).get("revision")])
+
+
+def _selected_work(storage, request, config, source_revision, *, depth=0, selected_scope=None, recover_offer=False):
     """Reopen only the historical version authorized by this instruction.
 
     Each receiving attempt gets its own journal and lease. The link retains
@@ -366,18 +475,27 @@ def _selected_work(storage, request, config, source_revision):
         return None
     previous = source.get("attempt_id")
     if (not storage or not workspace or not isinstance(previous, str) or not previous or previous == request.parent_attempt_id
-            or not source.get("thread_id") or not (context.get("task_handoff_selected") is True or alignment)):
+            or not source.get("thread_id")):
         return None
     task = "pi-" + sha256((previous + "\0conversation").encode()).hexdigest()
     from .native_task_context import public_document
-    native = public_document(request.native_context or {})
+    native = public_document(getattr(request, "native_context", None) or {})
     policy = native.get("policy") if isinstance(native, dict) else None
     if not isinstance(native, dict) or not isinstance(policy, dict):
         return None
     try:
         thread = (context.get("business_context") or {}).get("workspace_id")
-        if not alignment and not _frozen_source(native, source, thread):
-            return None
+        link = None
+        if not alignment:
+            if context.get("task_handoff_selected") is True:
+                if not _frozen_source(native, source, thread):
+                    return None
+            elif "session_work" in native:
+                link = _session_source(native, source, request.parent_attempt_id, thread)
+                if not link:
+                    return None
+            else:
+                return None
         with storage.lock:
             record = storage.load(task)
             if not record or record.get("expired") or not record.get("result"):
@@ -387,22 +505,31 @@ def _selected_work(storage, request, config, source_revision):
             if (request_hash(original) != record["request_hash"] or original["task_id"] != task
                     or original["parent_attempt_id"] != previous or original.get("managed_workspace") != workspace
                     or original["business_context"]["workspace_id"] != source["thread_id"]
-                    or prior.get("work_mode") != "aligned"
-                    or prior.get("gateway_binding") != native.get("gateway_binding")
-                    or not set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"])):
+                    or prior.get("work_mode") != "aligned"):
                 return None
             path = storage.root / "work" / task / "events.sqlite3"
             if not path.is_file():
                 return None
-            state = WorkJournal(path, workspace, previous, read_only=True).load()
+            journal = WorkJournal(path, workspace, previous, read_only=True)
+            state = journal.load()
+            if state and state["status"] == "interrupted":
+                state = journal.load(replay=True)
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
-                or state["binding"]["session"] != source["thread_id"] or state["binding"]["source"] != source_revision):
+                or state["binding"]["session"] != source["thread_id"]):
+            return None
+        authorized = (prior.get("gateway_binding") == native.get("gateway_binding")
+                      and set(prior["policy"]["allowed_tools"]) <= set(policy["allowed_tools"]))
+        compatible = state["binding"]["source"] == source_revision and authorized
+        if link:
+            if not _matches_session(link, prior, previous, record, state):
+                return None
+        elif not compatible:
             return None
         if alignment and not _continues_question(state, record, native, source, alignment, thread):
             return None
         recovery = recovery_view(state)
         historical = {"historical_only": True, "source_attempt": previous,
-                      **handoff_view(state["nodes"]), "prior_stage": state["status"],
+                      **handoff_view(assessment_view(state["nodes"], state["instruction"])), "prior_stage": state["status"],
                       "unconfirmed_requests": recovery["unconfirmed"],
                       "notice": "Recheck relevant findings. No evidence or pending action was transferred. "
                                 "Check unconfirmed requests with the original owner before repeating work."}
@@ -415,18 +542,90 @@ def _selected_work(storage, request, config, source_revision):
                 "record_pages": len(native["selected_task_records"]),
                 "records_truncated": native.get("records_truncated") is True,
             }
-        if alignment:
+        if link:
+            # Only continuity and replay protection survive a grant or
+            # source change. Do not expose even an old judgment as context.
+            if not compatible or state["status"] == "interrupted":
+                historical = {k: historical[k] for k in ("historical_only", "source_attempt", "prior_stage",
+                                                          "unconfirmed_requests", "notice")}
+                if state["status"] == "interrupted":
+                    historical["recovery"] = recovery
+            historical.update(response_kind="followup", source_compatible=compatible)
+            if "judgments" in historical:
+                # Keep unfinished obligations. Prior conclusions can be read
+                # on demand, never injected as this instruction's observations.
+                saved = historical["judgments"]
+                pending = {k: entry for k, entry in saved.items()
+                           if entry["kind"] == "constraint" or entry["kind"] in ("goal", "question", "commitment")
+                           and entry["status"] in ("open", "limited")}
+                for entry in pending.values():
+                    if "targets" in entry:
+                        entry["targets"] = [key for key in entry["targets"] if key in pending]
+                historical.update(judgments=pending, other_judgments=historical["other_judgments"] + len(saved) - len(pending))
+        if alignment or (link and compatible):
             # A short selection alone cannot describe what the user wanted.
             # Keep the accepted instruction separate from untrusted results.
-            historical["response_kind"] = "selection" if alignment.get("decisions") else "clarification"
+            if alignment:
+                historical["response_kind"] = "selection" if alignment.get("decisions") else "clarification"
             instruction = state["instruction"]
             if len(instruction) <= 4096:
                 historical["instruction"] = instruction
             else:
                 historical["instruction_excerpt"] = instruction[:2048] + "…" + instruction[-2048:]
                 historical["instruction_incomplete"] = True
-        return (dict(work_id=state["work_id"], run=previous, revision=state["revision"], through=state["seq"],
-                     digest=digest(historical)), historical, direct_guards(state))
+        predecessor = dict(work_id=state["work_id"], run=previous, revision=state["revision"],
+                           through=state["seq"], digest=digest(historical))
+        products = []
+        replacement = None
+        settled = bool(link and state["status"] == "done" and not recovery["unconfirmed"]
+                       and link["goal_revision"] == prior["session_work"]["goal_revision"])
+        old_executor = original.get("executor_identity")
+        executor = getattr(request, "executor_identity", None)
+        if link and state["status"] == "interrupted" and not depth:
+            recovered = _exit_products(state, record["result"], allowed=compatible,
+                                       same=link["goal_revision"] == prior["session_work"]["goal_revision"])
+            if recovered:
+                products = prior_calculations(state, predecessor, old_executor, executor, recovered=recovered)
+        if settled and compatible:
+            products = prior_calculations(state, predecessor, old_executor, executor)
+            empty = {"schema": "work-inputs/1", "attached": []}
+            available = not products and not direct_guards(state) and not prior.get("work_selection")
+            pending = (available and "work_selection" not in native and native.get("work_inputs") == empty
+                       and pending_scope(state, depth, old_executor, executor, prior.get("work_inputs")))
+            if pending or (available and prior.get("work_inputs") == empty
+                           and passive_revision(state, depth, old_executor, executor)):
+                # Check every sealed link. Do not scan adjacent tasks or trust a model-supplied id.
+                from types import SimpleNamespace
+                previous_config = dict(config, context=dict(context,
+                    selected_task_source=prior.get("selected_task_source")),
+                    input=dict(config["input"], text=original["instruction"]))
+                earlier = _selected_work(storage, SimpleNamespace(**original), previous_config,
+                                         source_revision, depth=depth + 1, recover_offer=pending)
+                if pending:
+                    allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
+                    materials = NativeMaterials(config, _resource_grants(config, allowed), empty)
+                    replacement = resume_scope(state, earlier, predecessor, materials, empty, selected_scope,
+                                               series_reference(config["input"]["text"]))
+                else:
+                    products = relink_calculation(state, earlier, predecessor)
+        elif settled and authorized and (not depth or recover_offer) and "work_selection" not in native:
+            # A new attachment invalidates all values. Only consider a
+            # parameter offer if removing just that input restores the
+            # exact prior catalog, including both service revisions.
+            inputs = native.get("work_inputs") or {}
+            attached = inputs.get("attached", []) if isinstance(inputs, dict) else []
+            resources = config.get("resourceReferences", [])
+            if len(attached) == 1:
+                rows = [r for r in resources if r["resource_id"] != attached[0]]
+                if (rows and len(rows) + 1 == len(resources)
+                        and _source_revision(config, rows) == state["binding"]["source"]):
+                    allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
+                    materials = NativeMaterials(config, _resource_grants(config, allowed), inputs)
+                    choices = prior_calculations(state, predecessor, old_executor, executor)
+                    replacement = replacement_scope(materials, inputs, choices, selected_scope,
+                        settled=not direct_guards(state) and not state["unresolved"] and not state.get("interruption"),
+                        bounds=series_reference(config["input"]["text"]))
+        return SelectedWork(predecessor, historical, direct_guards(state), products, replacement)
     except (OSError, sqlite3.Error, KeyError, TypeError, ValueError) as error:
         logging.getLogger(__name__).warning("Prior work unavailable. Type %s", type(error).__name__)
         return None
@@ -435,7 +634,7 @@ def _selected_work(storage, request, config, source_revision):
 class NativeWork:
     """One private stream per task. It grants no new execution or evidence privileges."""
 
-    def __init__(self, *, root: Path, request, config, gateway, cancelled, storage):
+    def __init__(self, *, root: Path, request, config, gateway, cancelled, storage, read_plan=None, requirements=None):
         self.task = request.task_id
         self.task_directory = (root / "tasks").resolve() / self.task
         self.attempt = request.parent_attempt_id
@@ -445,10 +644,55 @@ class NativeWork:
         self.allowed = frozenset(config["applicationPolicy"]["allowed_tools"])
         self.gateway_names = set(config.get("dataGateway", {}).get("catalog", {}).get("tools", {}))
         self.resources = _resource_grants(config, self.allowed)
+        native = getattr(request, "native_context", None) or {}
+        self.materials = NativeMaterials(config, self.resources, native.get("work_inputs"))
         self.publication = {name: g.version for name, g in self.resources.items()}
+        self.input = config["input"]["text"]
+        self.source = _source_revision(config, config.get("resourceReferences", []))
+        prior = _selected_work(storage, request, config, self.source)
+        self.predecessor = prior.predecessor if prior else None
+        self.products = prior.products if prior and SERIES in self.allowed else []
+        self.showable: tuple[str, ...] = ()
+        self.replacement = (prior.replacement if prior and SERIES in self.allowed
+                            and read_plan is None and requirements is None else None)
+        if any(not self.materials.admits(item["source"]) for item in self.products):
+            self.products = []
+        self.parameter_edit = None
+        from .native_task_context import public_document
+        self.output_selection = selected_report(public_document(native.get("work_selection")), self.input,
+                                                public_document(native.get("work_inputs")))
+        if self.products:
+            amendment = parameter_edit(self.input, products=self.products,
+                inputs=public_document(native.get("work_inputs")), resources=config.get("resourceReferences", ()),
+                planned=read_plan is not None or requirements is not None,
+                settled=bool(prior and not prior.guards and not config["alignment"].get("response")))
+            if amendment:
+                read_plan, requirements, self.parameter_edit = amendment
+        if self.products and read_plan is None and requirements is None:
+            self.allowed |= {SHOW}
+        self.bound_reads = {}
+        self.referenced = []
+        if (prior and self.products and not prior.guards and read_plan and requirements
+                and (self.parameter_edit or "work_selection" in native)):
+            read_plan, self.bound_reads = plan_references(read_plan, requirements, self.products, self.materials)
+        self.output_read = None
+        if self.parameter_edit or self.output_selection:
+            if not (requirements and len(requirements) == 1 and read_plan) or (
+                    prior and prior.guards or config["alignment"].get("response")):
+                raise InvalidPlan("Ambiguous output selection")
+            self.output_read = requirements[0]["read"]
+        self.programs = {}
+        selected = [step["arguments"] for step in read_plan or () if step.get("tool") == SERIES]
+        if selected:
+            require(SERIES in self.allowed and "agent_resource_open" in self.resources and "bash" in self.allowed,
+                    "Selected calculation is unavailable")
+            self.publication[SERIES] = digest(["sampled-series/2", self.publication["agent_resource_open"], selected])
+            self.programs[SERIES] = Grant(self.publication[SERIES], None,
+                lambda args: any(digest(args) == digest(entry) for entry in selected), reusable=True)
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
         self.index = {}
+        self.fields = {}
         self.presented_refs = {}
         self.diagnostics = set()
         self.basis = {}
@@ -463,18 +707,15 @@ class NativeWork:
         self.early_errors = {}
         self.selections = {}
         self.supplements: dict[str, str] = {}
-        self.input = config["input"]["text"]
         self.sequence = 0
         self.claim = None
+        self.timeout_dispatch: str | None = None
         self.terminal: dict[str, Any] | None = None
         self.last_reply = None
         self.last_hash = None
         self.workspace = request.managed_workspace or request.task_id
         self.storage, self.request = storage, request
         self.session = (config.get("context", {}).get("business_context") or {}).get("workspace_id") or self.task
-        self.source = digest([config.get("dataGateway", {}).get("catalog", {}).get("revision"),
-                              config.get("resourceReferences", []),
-                              config.get("domainTools", {}).get("catalog", {}).get("revision")])
         self.permission = digest([self.workspace, self.session, sorted(self.allowed), request.parent_attempt_id,
                                   config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})])
         directory = root / "receipts" / "work" / self.task
@@ -483,21 +724,77 @@ class NativeWork:
                               write_budget=storage.work_write_budget if storage else None)
         self.work = Work(journal, self.access,
                          max_reads=COMPOSITION_POLICY["max_calls"], max_models=MODEL_REQUEST_POOL_POLICY["max_requests"])
-        prior = _selected_work(storage, request, config, self.source)
-        self.predecessor = prior[0] if prior else None
-        revision = self.work.instruct(self.task, self.input, scope={"instruction": self.task}, expected=0,
-                                      predecessor=self.predecessor, prior_direct=prior[2] if prior else None)
+        revision = self.work.instruct(self.task, self.input, scope=self._scope(self.task), expected=0,
+                                      predecessor=self.predecessor, prior_direct=prior.guards if prior else None,
+                                      read_plan=read_plan, requirements=requirements, source_text=self.input)
+        self.exit_owner = digest(self.work.journal.load()["binding"])
         self.updates = ReaderUpdates(self.task, self.attempt, self.input, revision)
+
+    def interrupt(self, error):
+        """Fence an exited process before the separate owner failure is persisted."""
+        from .general_pi_executor import NativeProcessCleanupUnconfirmed
+        reason = ("cleanup_unconfirmed" if isinstance(error, NativeProcessCleanupUnconfirmed)
+                  else "cancelled" if isinstance(error, InterruptedError)
+                  else "timeout" if isinstance(error, TimeoutError) or self.timeout_dispatch else "failed")
+        if self.work.interrupt(owner=self.exit_owner, reason=reason):
+            self.claim = None
+            self.terminal = None
+
+    def _scope(self, identity, instruction=None):
+        from .native_task_context import public_document
+        scope = {"instruction": identity,
+                 "material_policy": MATERIAL_POLICY if self.materials.records else "material-receipt/2",
+                 "acceptance_policy": work_acceptance.POLICY, "planning_policy": PLANNING}
+        if SERIES in self.allowed:
+            scope["product_policy"] = REPORT_POLICY
+            if self.materials.records:
+                scope["draft_policy"] = DRAFT_POLICY
+            scope["series_reference"] = json.dumps(series_reference(self.input if instruction is None else instruction),
+                                                    separators=(",", ":"), sort_keys=True)
+            if identity == self.task:
+                if self.replacement:
+                    scope["replacement"] = self.replacement["stamp"]
+                    scope["scope_choice"] = CHOICE_POLICY
+                    scope.update(resume_binding(self.replacement["origin"]))
+                scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
+                if self.products:
+                    scope["reference_policy"] = work_reference.POLICY
+                    if (self.materials.referenced(self.products) and SHOW in self.allowed
+                            and scope["series_reference"] == "{}" and not self.parameter_edit):
+                        product, = self.products
+                        source = product["source"]
+                        scope["staged_source"] = digest([product["stamp"], source["id"], source["version"], source["sha256"]])
+                    for item in self.products:
+                        variable = self.materials.variables[item["source"]["id"]]
+                        scope["bind_" + item["proof"]["slot"]] = digest([item["stamp"], variable])
+                if self.parameter_edit:
+                    scope["parameter_edit"] = self.parameter_edit
+                if self.output_read:
+                    scope["output_read"] = self.output_read
+                if self.output_selection:
+                    scope["output_selection"] = self.output_selection
+                if "replacement" in scope or "staged_source" in scope:
+                    scope["recovery_policy"] = RECOVERY_POLICY
+        native = getattr(self.request, "native_context", None)
+        if native and "session_work" in native:
+            scope["session_work"] = digest(public_document(native["session_work"]))
+            if "work_inputs" in native:
+                scope["work_inputs"] = digest(public_document(native["work_inputs"]))
+        return scope
 
     def access(self):
         if self.cancelled():
             return None
         grants = dict(self.resources)
+        grants.update(self.programs)
         if self.gateway_names:
             grants.update(self.gateway.work_grants(self.task, self.allowed & self.gateway_names))
             if INSPECT in self.publication and self.index:
                 grants[INSPECT] = Grant(INSPECT_VERSION, None, self._can_inspect, reusable=True)
-        return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication)
+        return Access(self.session, self.attempt, self.task, self.permission, self.source, grants, self.publication,
+                      selections={name: rule for name, rule in _SELECTIONS.items() if name in self.allowed},
+                      direct=self.allowed, guidance=self.allowed & DISCOVERY if self.materials.records else frozenset(),
+                      reports=self.allowed & MEASUREMENTS)
 
     def _can_inspect(self, args):
         return _valid_selection(args) and any(
@@ -534,21 +831,24 @@ class NativeWork:
         return dict(source=root, ref=ref, selector=digest(selected))
 
     def supplement(self, identity, content):
-        """Only called after the application acknowledges an actual user frame."""
+        """Commit the received user frame before acknowledging its admission."""
         if identity in self.supplements:
             require(self.supplements[identity] == content, "Instruction changed")
             return
         merged = self.input + "\n" + "\n".join(
             f"User update ({key}): {value}" for key, value in {**self.supplements, identity: content}.items())
-        self.work.instruct(identity, merged, scope={"instruction": identity},
-                           expected=self.work.snapshot()["revision"])
+        self.work.instruct(identity, merged, scope=self._scope(identity, content),
+                           expected=self.work.snapshot()["revision"], source_text=content)
         self.supplements[identity] = content
+        self.referenced = []
+        self.showable = ()
         self.updates.applied(identity, content, self.work.snapshot())
         # The old transports can still drain. Their receipts stay in the
         # original host trace and cannot enter the new decision.
         self.retiring.update(self.calls)
         self.calls.clear()
         self.index.clear()
+        self.fields.clear()
         self.diagnostics.clear()
         self.basis.clear()
         self.continuations.clear()
@@ -557,11 +857,150 @@ class NativeWork:
         self.claim = None
         self.terminal = None
 
+    def _checked_product(self, ref):
+        """Reopen the selected chain at dispatch, including authority or goal changes."""
+        require(isinstance(ref, str) and self.products and not self.supplements and not self.cancelled(),
+                "No available result reference")
+        prior = _selected_work(self.storage, self.request, self.config, self.source)
+        require(prior and prior.predecessor == self.predecessor and not prior.guards and prior.products == self.products,
+                "The previous result is no longer current")
+        matches = [row for row in self.products if result_ref(row) == ref]
+        require(len(matches) == 1 and self.materials.admits(matches[0]["source"]), "Select a current result reference")
+        return matches[0]
+
+    def _series_selection(self, call):
+        """Freeze the effective coverage before the SDK starts the selected tool."""
+        state = self.work.journal.load()
+        requested = call.get("selection")
+        require(isinstance(requested, dict) and digest(requested) == call["fingerprint"],
+                "Unmatched series proposal")
+        if call["tool"] == SHOW:
+            require(not requested.keys() - {"result_ref"} and self.showable and not state["nodes"]
+                    and not self.supplements, "Select one available saved result without other operations")
+            ref = requested.get("result_ref", self.showable[0] if len(self.showable) == 1 else None)
+            require(ref in self.showable, "Select one issued result")
+            requested = {"result_ref": ref}
+        if "delivery" in requested:
+            requested = dict(requested)
+            require(requested.pop("delivery") in ("report", "inspect"), "Unknown result disposition")
+        opened = {m["variable"]: m for row in state["nodes"].values() if row.get("tool") == "agent_resource_open"
+                  and row["status"] == "ok" and row["revision"] == state["revision"] and row["scope"] == state["scope"]
+                  and (m := row["receipt"].get("outline", {}).get("material")) and m.get("variable")}
+        offered = unresolved_scope(state["scope"], state["nodes"])
+        independent = requested.get("scope_ref") == "current"
+        route = work_reference.select_scope(offered=offered, selected="scope_ref" in requested and not independent,
+                                            independent=independent, opened=bool(opened))
+        require(route != "blocked", "Choose the issued scope or explicitly use the current request on an opened input")
+        choice = {"scope_choice": dict(ticket=state["scope"]["replacement"], route=route)} if offered else {}
+        if route == "carried":
+            if not self.replacement:
+                raise InvalidPlan("No analysis scope has been offered")
+            require(not set(requested) - {"scope_ref", "time_column", "input"} and not self.supplements
+                    and requested["scope_ref"] == self.replacement["offer"]["scope_ref"] and not self.cancelled(),
+                    "Select one active analysis scope before calculating")
+            prior = _selected_work(self.storage, self.request, self.config, self.source,
+                                   selected_scope=requested["scope_ref"])
+            require(prior and prior.predecessor == self.predecessor and not prior.guards
+                    and prior.replacement == dict(self.replacement, route="evaluate")
+                    and state["scope"].get("replacement") == self.replacement["stamp"],
+                    "Previous analysis scope is no longer current")
+            origin = self.replacement["origin"]
+            variable, target = origin["variable"], origin["source"]
+            require(self.materials.admits(target) and self.materials.variables.get(target["id"]) == variable
+                    and requested.get("input", variable) == variable,
+                    "New source is unavailable")
+            axis = {"time_column": requested["time_column"]} if "time_column" in requested else {}
+            if clock := opened.get(variable, {}).get("clock"):
+                require(axis.get("time_column", clock["time_column"]) == clock["time_column"],
+                        "Selected time column differs from the new file")
+                axis["time_column"] = clock["time_column"]
+            selection = series_action(dict(axis, input=variable), origin["parameters"], comparison=False)
+            transfer = dict(origin=origin, scope_ref=requested["scope_ref"], route="evaluate", axis=axis)
+            return (selection, "replacement", dict(choice, replacement=transfer, source=target),
+                    dict(material=dict(target, variable=variable), route="evaluate"))
+        if route == "independent":
+            requested = {k: v for k, v in requested.items() if k != "scope_ref"}
+        if (not requested.keys() - {"fresh"} and self.referenced and len(self.products) == 1
+                and not any(row.get("tool") == "agent_resource_open" and row["status"] == "ok"
+                            and row["revision"] == state["revision"] for row in state["nodes"].values())):
+            requested = dict(requested, result_ref=result_ref(self.products[0]))
+        if "result_ref" in requested:
+            require(not requested.keys() - {"result_ref", "fresh"}
+                    and (call["tool"] == SHOW or type(requested.get("fresh")) is bool),
+                    "Choose whether to recompute or inspect the issued result")
+            item = self._checked_product(requested["result_ref"])
+            bounds = json.loads(state["scope"]["series_reference"])
+            require(all(item["options"].get(k) == v for k, v in bounds.items()),
+                    "The saved result does not cover the requested parameters")
+            selected: dict[str, Any] = dict(item["options"], input=self.materials.variables[item["source"]["id"]])
+            if "fresh" in requested:
+                selected["fresh"] = requested["fresh"]
+            operation = "refresh" if requested.get("fresh") else "recall"
+            require(operation in reference_actions(item["proof"], state["nodes"]), "Use the verified comparison")
+            host, binding = bind_reference(self.materials, item, operation, selected)
+            return selected, "result", host, binding
+        require("delivery" not in call["selection"], "Select an issued result or analysis scope")
+        variable = requested.get("input", next(iter(opened)) if len(opened) == 1 else None)
+        require(isinstance(variable, str) and variable in opened, "Select one current opened input")
+        prior = [row for row in state["nodes"].values() if row["status"] == "ok"
+                 and row.get("tool") in MEASUREMENTS and row["revision"] == state["revision"]
+                 and row["receipt"]["outline"]["calculation"]["variable"] == variable]
+        bounds = json.loads(state["scope"]["series_reference"])
+        selected = series_action(dict(requested, input=variable), bounds, comparison=bool(prior),
+                                 clock=opened[variable].get("clock"))
+        if selected.get("fresh") is False:
+            selected.pop("fresh")
+        return selected, "comparison" if prior else "reference", choice, {}
+
+    def _rechecks(self, calls):
+        """Resolve only admitted actions and recheck the previous owner on use."""
+        if (not self.products or self.supplements or self.cancelled()
+                or not any(call["tool"] == SERIES for call in calls)):
+            return []
+        prior = _selected_work(self.storage, self.request, self.config, self.source)
+        if not prior or prior.predecessor != self.predecessor or prior.products != self.products:
+            return []
+        state = self.work.journal.load()
+        results = []
+        for call in calls:
+            selected = revalidate_calculation(state["nodes"], call, self.materials, prior.products)
+            if selected and call["request"] in self.calls:
+                if "repetition" in selected:
+                    self.calls[call["request"]]["repetition"] = selected["repetition"]
+                    continue
+                self.calls[call["request"]]["revalidation"] = selected["proof"]
+                results.append(selected["result"])
+        return results
+
     def _dispatch(self, *, during=None):
         calls = self.work.dispatch(self.capacity, during=during)
+        dispatched = []
         for call in calls:
             self.calls[call["request"]] = dict(call)
-        return calls
+            if call["tool"] == SERIES and call["id"] in self.bound_reads:
+                try:
+                    product = self._checked_product(self.bound_reads[call["id"]])
+                    intent = "refresh" if call["arguments"].get("fresh") else "calculate"
+                    host, binding = bind_reference(self.materials, product, intent, call["arguments"])
+                except InvalidPlan:
+                    self.calls.pop(call["request"])
+                    self.work.observe(call["request"], status="error", summary="The selected result is no longer current.",
+                                      ref=call["request"])
+                    continue
+                self.calls[call["request"]].update(host)
+                call["revalidated"] = dict(binding, request=call["request"])
+            elif call["tool"] == SERIES:
+                call["inputs"] = [item for row in self.work.journal.load()["nodes"].values()
+                                  if row["status"] == "ok" and row.get("tool") == "agent_resource_open"
+                                  and (item := row.get("receipt", {}).get("outline", {}).get("material"))
+                                  and item.get("variable") == call["arguments"].get("input")]
+            dispatched.append(call)
+        unbound = [c for c in dispatched if "revalidated" not in c]
+        validated = {item["request"]: item for item in self._rechecks(unbound)}
+        for call in unbound:
+            if call["request"] in validated:
+                call["revalidated"] = validated[call["request"]]
+        return dispatched
 
     def _next(self):
         route = self.work.next(self.capacity)
@@ -569,16 +1008,53 @@ class NativeWork:
             return {"action": "execute", "calls": self._dispatch()}
         if route["action"] == "model":
             selected = _selected_work(self.storage, self.request, self.config, self.source) if self.predecessor else None
-            previous = selected[1] if selected and selected[0] == self.predecessor else None
+            previous = selected.historical if selected and selected.predecessor == self.predecessor else None
             options = None
             if (self.config.get("thinInitialContext") and self.gateway_names
                     and self.config["dataGateway"].get("onDemandTools")):
                 options = self.gateway.work_options(self.task, self.allowed & self.gateway_names)
-            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options, managed=True)
+            usable = selected if previous and selected and not self.supplements and not selected.guards else None
+            products = self.products if usable and usable.products == self.products else []
+            self.referenced = self.materials.referenced(products)
+            state = self.work.journal.load()
+            observations = state["nodes"]
+            inputs: dict[str, Any] | None = self.materials.available(products, observations)
+            fields = measurement_fields(observations, self.input)
+            if fields:
+                inputs = {**(inputs or {}), "measurement_fields": {k: list(v) for k, v in fields.items()}}
+            if inputs and "agent_resource_open" in self.resources:
+                # The host projects the same repeat rule it will check at
+                # dispatch. A closed selection is not necessarily a success.
+                keys = {digest({"resource_id": key}): key for key in self.materials.records}
+                blocked = blocked_selections(state, "agent_resource_open", keys)
+                if blocked:
+                    inputs["closed_opens"] = sorted(keys[k] for k in blocked)
+            self.showable = ()
+            if inputs and not observations and SHOW in self.allowed and not self.supplements:
+                bounds = json.loads(state["scope"]["series_reference"])
+                for entry in inputs.get("results", []):
+                    if ("recall" in entry["actions"]
+                            and all(entry["parameters"].get(k) == v for k, v in bounds.items())):
+                        entry.update(show=SHOW, available=True)
+                        self.showable += (entry["result_ref"],)
+            if inputs and (check := draft_route(state)) != "review":
+                inputs["draft"] = check
+            if (inputs and usable and self.replacement and usable.replacement == self.replacement
+                    and unresolved_scope(state["scope"], observations)):
+                offer = self.replacement["offer"]
+                target = self.materials.records[offer["resource_id"]]
+                inputs["previous_scope"] = dict(offer, tool=SERIES, file_name=target["file_name"],
+                    version=target["version"], attached_here=offer["resource_id"] in (self.materials.attached or ()))
+            if ("agent_runtime_tools" in self.allowed
+                    and blocked_selections(state, "agent_runtime_tools", [digest({})])):
+                inputs = {**(inputs or {}), "directory_read": True}
+            claim = self.work.claim(capacity=self.capacity, historical=previous, capabilities=options,
+                                    inputs=inputs, managed=True)
             packet = claim["view"]
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
             self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
+            self.fields = {k: v for k, v in fields.items() if k in self.index}
             self.presented_refs = {}
             for key, item in packet["observations"].items():
                 ref = item["ref"]
@@ -598,15 +1074,54 @@ class NativeWork:
             return {**route, "through": self.work.snapshot()["seq"]}
         return route
 
+    def finish_report(self, route):
+        """Render a selected, verified result without issuing a synthesis permit."""
+        require(not self.claim and not self.calls and not self.terminal and not self.supplements,
+                "Result report is unavailable")
+        state = self.work.journal.load()
+        key = route["target"]
+        require(work_acceptance.report_target(state) == key and key is not None,
+                "Selected measurement is no longer current")
+        verify_predecessor(state)
+        answer = measurement_reply(state["nodes"], self.input, selected=key)
+        self.work.report(answer, target=key, expected=route["through"])
+        return answer["text"]
+
+    def finish_direct(self, route):
+        """The host binds a single requested product to its checked result."""
+        require(not self.claim and not self.calls and not self.terminal and not self.supplements,
+                "Direct delivery is unavailable")
+        state = self.work.journal.load()
+        require(self.output_read and state["scope"].get("output_read") == self.output_read
+                and state["scope"].get("output_selection") == self.output_selection
+                and state["scope"].get("parameter_edit") == self.parameter_edit
+                and not state["model_count"] and len(state["nodes"]) == (2 if self.bound_reads else 3),
+                "Open delivery contract")
+        verify_predecessor(state)
+        answer = measurement_reply(state["nodes"], self.input)
+        self.work.deliver(answer, expected=route["through"])
+        return answer["text"]
+
     def finish_limit(self, route):
         """The host owns this receipt. Never publish a rejected model draft."""
         require(not self.claim and not self.calls and not self.terminal, "Work is still running")
         reason = route["reason"]
-        require(reason in {"no_progress", "model_budget"}, "Unknown work limit")
-        message = ("未能确定可执行的下一步。现有信息没有变化，已停止重复尝试。" if reason == "no_progress" else
-                   "本次任务已达到模型调用上限，尚未完成全部要求。")
-        message += "已保存此前的执行记录。可在本会话补充资料或调整要求后继续。"
-        return self.work.finish_limit(message, expected=route["through"], capacity=self.capacity)
+        require(reason in {"no_progress", "model_budget", "output_incomplete"}, "Unknown work limit")
+        message = ("已保存本轮执行记录。连续尝试未取得新信息，已停止重复操作。可补充数据来源或调整范围后继续。"
+                   if reason == "no_progress" else
+                   "已保存本轮执行记录。本轮已达到模型调用上限，可在本会话指定要优先处理的部分继续。")
+        state = self.work.journal.load()
+        nodes = state["nodes"]
+        limits = material_limits(nodes, delivery_limits(nodes))
+        if reason == "no_progress" and (notice := recovery_notice(state)):
+            delivery = dict(text=notice, refs=[], limits=limits)
+        elif reason == "output_incomplete":
+            verify_predecessor(state)
+            delivery = dict(text=output_notice(state), refs=[], limits=limits)
+        else:
+            delivery = bind_report(nodes, dict(text=message, refs=[], outcome="limited", limits=limits), self.input)
+        return self.work.finish_limit(delivery["text"], expected=route["through"], capacity=self.capacity,
+                                      additional_limits=delivery["limits"], references=delivery["refs"])
 
     def _links(self, values):
         """Resolve obvious references. A diagnosis cannot become a citation."""
@@ -628,6 +1143,9 @@ class NativeWork:
                 # A paired request id adds nothing. Never let it establish
                 # a citation on its own or bind a different node.
                 continue
+            elif self.products and any(result_ref(item) == key for item in self.products):
+                item = self._checked_product(key)
+                verified[current_citation(item, self.work.journal.load(), self.index)] = None
             else:
                 raise InvalidPlan("Unknown reference. Use eligible_refs for evidence, diagnostic_refs for failures. "
                                   "Omit optional findings that have no current basis.")
@@ -638,7 +1156,8 @@ class NativeWork:
         changes = proposal.get("changes", [])
         require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
                 for item in changes), "Use inspect for stored fields")
-        edits = [{"version": 0, **item} for item in changes]
+        edits = [measurement_assessment({"version": 0, **item}, self.index, self.input, self.fields)
+                 for item in changes]
         for edit in edits:
             if "tool" not in edit:
                 continue
@@ -654,17 +1173,19 @@ class NativeWork:
         questions = proposal.pop("questions", [])
         require(isinstance(questions, list) and len(questions) <= 8, "Invalid questions")
         for question in questions:
-            require(isinstance(question, dict) and set(question) == {"id", "text"}, "Invalid question")
+            require(isinstance(question, dict) and set(question) - {"quote"} == {"id", "text"}, "Invalid question")
             key, label = identifier(question["id"]), text(question["text"])
             if key in self.questions:
                 require(self.questions[key] == label, "Use a versioned edit to change a question")
                 continue
-            edits.append(dict(id=key, version=0, kind="question", status="open", text=label))
+            quote = question.get("quote")
+            source = {"quote": quote} if isinstance(quote, str) and quote.strip() and len(quote) <= 1024 else {}
+            edits.append(dict(id=key, version=0, kind="question", status="open", text=label, **source))
         findings = proposal.pop("findings", [])
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         identities = set()
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "status", "refs", "answers"},
+            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "field", "status", "refs", "answers"},
                     "Invalid finding")
             key = identifier(finding.get("id", f"f{prefix}_{i}"))
             require(key not in identities, "Use a distinct id for each finding")
@@ -672,8 +1193,18 @@ class NativeWork:
             links = self._links(finding.get("refs", []))
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
-            item = dict(status=finding.get("status", status), text=text(finding.get("text")), **links,
+            if "field" in finding:
+                field = finding["field"]
+                require("text" not in finding and isinstance(field, str) and len(links["refs"]) == 1
+                        and finding["refs"] == links["refs"] and status == finding.get("status", "supported") == "supported"
+                        and field in self.fields.get(links["refs"][0], {}), "Select a field of one checked result")
+                statement = self.fields[links["refs"][0]][field]
+            else:
+                statement = text(finding.get("text"))
+            item = dict(kind="finding", status=finding.get("status", status), text=statement, **links,
                         **({"targets": finding["answers"]} if "answers" in finding else {}))
+            item = measurement_assessment(item, self.index, self.input, self.fields)
+            item.pop("kind")
             if key in self.basis:
                 require(self.basis[key] == item, "Use a new finding id for a changed assessment")
             elif "id" in finding or item not in self.basis.values():
@@ -761,6 +1292,9 @@ class NativeWork:
                 and payload["calls"] == [] and not self.calls and not self.pending,
                 "Finish only after reviewing all operations, with no other calls")
         choice = payload["proposal"]
+        if isinstance(choice, dict):
+            choice = {key: value for key, value in choice.items()
+                      if not (key in {"changes", "focus"} and value == [] or key == "wait" and value is False)}
         # A terminal choice has no next operation. Redundant direction and
         # reader hints must not start work or publish late progress.
         require(isinstance(choice, dict) and "deliver" in choice and not choice.keys() - {"deliver", "basis", "findings", "questions",
@@ -776,6 +1310,7 @@ class NativeWork:
                 raise InvalidPlan("Give one complete answer") from error
         require("<capstone-" not in answer and "</capstone-" not in answer,
                 "Give the answer without control tags")
+        check_draft(self.work.journal.load(), answer)
         links = self._links(choice.get("basis", []))
         require(not links.get("diagnostics"), "A failed read cannot support a delivery")
         findings = choice.get("findings", [])
@@ -830,8 +1365,9 @@ class NativeWork:
                 and isinstance(calls, list) and len(calls) <= 128, "Invalid work response")
         if proposal and calls:
             access = self.access()
-            together = {"agent_tool_search", "agent_tool_load", INSPECT, "agent_gateway_guide", "agent_runtime_tools",
+            together = {"agent_tool_search", "agent_tool_load", INSPECT, SERIES, "agent_gateway_guide", "agent_runtime_tools",
                         "agent_capacity_guide", "agent_presentation_guide"}
+            together.update(name for name, grant in self.resources.items() if grant.reusable)
             if access:
                 together.update(self.gateway_names.intersection(access.grants))
             require(not proposal.keys() & {"focus", "history", "wait"} and all(
@@ -848,35 +1384,71 @@ class NativeWork:
             record = {k: proposal.pop(k) for k in annotations if k in proposal}
             payload = dict(payload, record=record)
         records = self._record(payload, proposal)
+        # An invalid citation must not erase independently valid questions.
+        # Re-run the same admission rules, without any decision or evidence.
+        questions = None
+        record = payload.get("record")
+        if isinstance(record, dict) and record.get("questions") and not record.keys() - annotations:
+            questions = self._record({"record": {"questions": record["questions"]}}, proposal)
         if proposal.keys() & {"changes", "decision", "basis", "findings", "questions", "addresses",
                               "inspect", "advance", "execute"}:
             proposal["changes"] = self._edits(proposal)
         external = []
+        series = {}
+        references = {}
         for call in calls:
-            require(isinstance(call, dict) and set(call) - {"original_fingerprint"} == {"id", "tool", "fingerprint"},
+            require(isinstance(call, dict) and set(call) - {"original_fingerprint", "selection"}
+                    == {"id", "tool", "fingerprint"} and ("selection" in call) == (call["tool"] in MEASUREMENTS),
                     "Invalid tool binding")
             call_id = text(call["id"], 128)
             require(text(call["tool"], 256) in self.allowed, "Tool not admitted")
+            if call["tool"] == "bash" and self.referenced:
+                self._checked_product(result_ref(self.products[0]))
             require(call_id not in self.calls and not call_id.startswith("read-"), "Duplicate tool identity")
             external.append(dict(id=f"t{self.through}_{len(external)}",
                                  tool=text(call["tool"], 256), request=call_id,
                                  fingerprint=text(call["fingerprint"], 128)))
             if "original_fingerprint" in call:
                 external[-1]["original_fingerprint"] = text(call["original_fingerprint"], 128)
+            if call["tool"] in MEASUREMENTS:
+                if call["tool"] == SHOW:
+                    require(len(calls) == 1 and not self.calls and not proposal and not records and not questions,
+                            "Display one result without combining actions")
+                selected, role, host, binding = self._series_selection(call)
+                if call["tool"] == SHOW or call["selection"].get("delivery") == "report":
+                    require(role in ("result", "replacement") and not self.supplements,
+                            "Only a current reference can request a result report")
+                    external[-1]["report"] = True
+                require(all(item["selection"]["input"] != selected["input"] for item in series.values()),
+                        "Review the first calculation before selecting a second view of the same input")
+                series[call_id] = dict(binding, request=call_id, selection=selected, role=role)
+                if call["tool"] == SHOW:
+                    series[call_id]["result_ref"] = host["reference"]["result_ref"]
+                if host:
+                    references[call_id] = host
+                external[-1].update(fingerprint=series_fingerprint(selected, host.get("scope_choice")),
+                                    original_fingerprint=call["fingerprint"])
         if any(c["tool"] == "agent_align_checkpoint" for c in external):
             require(len(external) == 1 and not self.calls, "Wait for outstanding reads before asking the user")
-        selection = self.work.decide(self.claim, proposal, external=external, records=records)
+        selection = self.work.decide(self.claim, proposal, external=external, records=records,
+                                     fallback_questions=questions)
         if "reader" in payload:
             self.updates.selected(payload["reader"], selection)
         for row in external:
+            if row["request"] in series:
+                row["series_role"] = series[row["request"]]["role"]
+                row.update(references.get(row["request"], {}))
             self.calls[row["request"]] = row
             if row["request"] in self.early_errors:
                 self.event(self.early_errors.pop(row["request"]))
         self.claim = None
-        return {"accepted": True}
+        for item in self._rechecks([item for item in external if not {"reference", "replacement"} & item.keys()]):
+            series[item["request"]].update(item)
+        return {"accepted": True, **({"calculations": list(series.values())} if series else {})}
 
     def exchange(self, frame):
         """Only the trusted SDK transport uses this port. Never expose these operations as tools."""
+        require(self.timeout_dispatch is None, "The model permit has timed out")
         require(set(frame) == {"type", "seq", "operation", "payload"} and frame["type"] == "work_request"
                 and type(frame["seq"]) is int and frame["seq"] > 0 and isinstance(frame["payload"], dict),
                 "Invalid work frame")
@@ -909,9 +1481,21 @@ class NativeWork:
                       "status": "permitted" if permitted else "superseded"}
             if not permitted:
                 self.claim = None
-        elif operation == "choose":
+        elif operation in {"choose", "review_text"}:
             try:
-                result = self._choose(payload)
+                if operation == "review_text":
+                    require(self.claim and payload.get("request") == self.claim and set(payload) == {"request", "text"}
+                            and not self.terminal, "No matching text decision")
+                    raw = text(payload["text"], 262144)
+                    try:
+                        body = public_answer(raw, answer_format=getattr(self.request, "answer_format", None),
+                                             recover_unique=True)
+                    except AnswerPresentationError:
+                        raise InvalidPlan("Invalid answer envelope") from None
+                    check_draft(self.work.journal.load(), body)
+                    result = {"accepted": True}
+                else:
+                    result = self._choose(payload)
             except InvalidPlan as error:
                 if not self.claim or payload.get("request") != self.claim:
                     raise
@@ -971,12 +1555,23 @@ class NativeWork:
             if event.get("status") == "queued":
                 require(self.claim, "No claim for model dispatch")
                 self.work.bind_dispatch(self.claim, event["request_id"])
+                self.timeout_dispatch = None
+            elif (event.get("status") in {"cancelling", "cancelled", "failed"}
+                  and event.get("cancel_reason") == "timeout" and self.claim):
+                ticket = self.work.journal.load()["claim"]
+                if (ticket and ticket["request"] == self.claim and ticket.get("dispatch") == event["request_id"]
+                        and ticket.get("permitted") is True and not ticket.get("withdrawn")):
+                    self.timeout_dispatch = event["request_id"]
             return
         if event.get("type") == "tool_execution_start":
             # Pi emits start before validation for the first call of a batch.
             # Match the display hints only after the host accepts that call.
             key = (event.get("toolCallId"), event.get("toolName"))
             selection = _inspection(key[1], event.get("args"))
+            if key[1] == "bash" and isinstance(event.get("args"), dict):
+                args = event["args"]
+                if sources := self.materials.bindings(args.get("command")):
+                    selection = {"bindings": sources, "fingerprint": digest(args)}
             if selection and (self.claim or key[0] in self.calls) and len(self.selections) < 128:
                 address = self._inspection_address(event.get("args")) if key[1] == INSPECT else None
                 self.selections[key] = (selection, address)
@@ -1016,6 +1611,7 @@ class NativeWork:
         failed = event.get("isError") is True or result.get("isError") is True
         if not isinstance(preview, list) or not all(isinstance(p, str) for p in preview):
             preview = None
+        outline: dict[str, Any] | None
         outline, address = self.selections.pop((call_id, name), (None, None))
         status, fields, region = ("error" if failed else "ok"), {}, None
         if name in self.gateway_names and not failed:
@@ -1041,9 +1637,30 @@ class NativeWork:
             else:
                 summary = _summary(result, call_id, preview)
         else:
+            if name in self.resources and not failed:
+                preview, outline = self.materials.receipt(name, call, result)
+            if name == SERIES and failed:
+                failure = result.get("details") or {}
+                if (isinstance(failure, dict) and failure.get("capability") == SERIES and failure.get("ok") is False
+                        and failure.get("reason") in ("source_version", "window_too_long", "window_too_short")):
+                    outline = {"rejected": failure["reason"]}
+            if name in MEASUREMENTS and not failed:
+                current = self.work.journal.load()["nodes"]
+                try:
+                    preview, outline = series_receipt(current, call, result, task=self.task, call_id=call_id)
+                except (ValueError, KeyError, IndexError, TypeError, OverflowError) as error:
+                    logging.getLogger(__name__).warning("Rejected series observation. Type %s", type(error).__name__)
+                    status, outline = "error", {"rejected": "calculation_receipt"}
+                    preview = ["The calculation receipt did not verify. No numerical result was admitted."]
             if name not in self.gateway_names and (name == "bash" or (failed and name in {"read", "edit", "write"})):
+                selection = outline
                 preview, outline = _workspace_preview(result, preview or _result_text(result), self.task_directory,
                                                       failed=failed, tool=name)
+                if (name == "bash" and not failed and selection and "bindings" in selection
+                        and selection["fingerprint"] == call.get("fingerprint")):
+                    sources = program_inputs(self.work.journal.load()["nodes"], selection["bindings"], self.referenced)
+                    if sources:
+                        outline = {**(outline or {}), "program_inputs": sources}
             summary = _summary(result, call_id, preview)
             if outline is not None:
                 if name == INSPECT and not failed and result.get("content"):
@@ -1090,20 +1707,41 @@ class NativeWork:
                 basis[row["source_node"]] = None
             if row.get("tool") == INSPECT and row["kind"] == "read":
                 basis.update(dict.fromkeys(row["when"]))
-        # Activation establishes availability only. A plain reply after
-        # loading contracts must not implicitly certify a result. A model
-        # can still answer a catalog question by citing the load itself.
-        if not alignment and not basis and not open_items:
-            observed = {key: row for key, row in nodes.items() if row.get("observed_at") is not None}
-            latest = max((row["observed_at"] for row in observed.values()), default=None)
-            open_items = [key for key, row in observed.items()
-                          if row["observed_at"] == latest and row.get("tool") == "agent_tool_load"]
+        if not alignment:
+            open_items = list(dict.fromkeys([*open_items, *material_limits(nodes, basis or open_items)]))
         outcome = "needs_input" if alignment else "limited" if open_items else "complete"
         return {"text": answer, "outcome": outcome, "limits": open_items, "refs": list(basis)}
 
+    def finish_timeout(self):
+        """Only independently replayable products can survive a main request timeout."""
+        from .application_capacity import require_capacity
+        if (not self.timeout_dispatch or not self.claim or self.calls or self.retiring or self.terminal
+                or self.supplements or self.cancelled() or SERIES not in self.allowed):
+            return None
+        state = self.work.journal.load()
+        if (not any(n.get("tool") in MEASUREMENTS and n["status"] == "ok" and n["revision"] == state["revision"]
+                    for n in state["nodes"].values()) or state["recent"] or state["unresolved"] or direct_guards(state)):
+            return None
+
+        def build(nodes):
+            keys, body = timeout_report(nodes, self.input)
+            require_capacity("answer_bytes", len(body.encode("utf-8")), "native_answer")
+            limits = list(dict.fromkeys([*delivery_limits(nodes), *material_limits(nodes, keys)]))
+            return dict(text=body, outcome="limited", refs=keys, limits=limits)
+
+        answer = self.work.deliver_timeout(self.claim, self.timeout_dispatch, build)
+        self.claim = None
+        return answer
+
     def finish(self, answer, *, alignment=False, record=None):
         """Save normalized delivery with explicit findings from this same decision, if any."""
+        require(self.timeout_dispatch is None, "The model permit has timed out")
         if self.claim:
+            if not alignment:
+                state = self.work.journal.load()
+                # A fixed coverage notice uses no part of an unsupported
+                # draft. The ordinary prose fallback still requires review.
+                check_projected_draft(state, answer, final=False)
             records = None
             explicit = []
             if self.terminal:
@@ -1113,14 +1751,135 @@ class NativeWork:
                 records, explicit = self.terminal["records"], self.terminal["basis"]
             elif record is not None:
                 records = self._record({"record": record}, {}) if isinstance(record, dict) and set(record) == {"findings"} else []
+            def build_answer(nodes):
+                delivery = self._delivery(nodes, answer, alignment, explicit)
+                return bind_report(nodes, delivery, self.input)
+
             self.work.decide(self.claim, {}, records=records, require_assessments=self.terminal is not None,
-                             build_answer=lambda nodes: self._delivery(nodes, answer, alignment, explicit))
+                             build_answer=build_answer)
             self.claim = None
             self.terminal = None
         elif alignment:
             self.work.deliver(self._delivery(self.work.journal.load()["nodes"], answer, alignment))
         else:
             raise RuntimeError("No decision claim for final answer")
+        return self.work.journal.load()["result"]["text"]
+
+
+def delivery_receipt(root, request, answer):
+    """Bind the final host journal to the exact native answer, including on restart."""
+    task = request.task_id
+    workspace = request.managed_workspace or task
+    attempt = request.parent_attempt_id
+    path = root / "receipts" / "work" / task / "events.sqlite3"
+    try:
+        state = WorkJournal(path, workspace, attempt, read_only=True).load()
+    except sqlite3.Error as error:
+        raise ValueError("Cannot verify work delivery") from error
+    return _bound_receipt(state, task, workspace, attempt, request.instruction, answer,
+                          native=getattr(request, "native_context", None))
+
+
+def _bound_receipt(state, task, workspace, attempt, instruction, answer, *, native=None):
+    from .native_task_context import public_document
+
+    result = state.get("result") or {}
+    require(state.get("status") == "done" and task in state["instructions"]
+            and result.get("text") == answer and bool(answer.strip()), "Unmatched work delivery")
+    nodes = state["nodes"]
+    limits = result["limits"]
+    work_acceptance.verify(state, nodes, result)
+    if state["scope"].get("instruction") == task:
+        expected = selected_report(public_document((native or {}).get("work_selection")), instruction,
+                                   public_document((native or {}).get("work_inputs")))
+        require(state["scope"].get("output_selection") == expected, "Report differs from the admitted selection")
+        if expected:
+            require(state["scope"].get("work_inputs") == digest(public_document((native or {}).get("work_inputs"))),
+                    "Report inputs changed")
+    require(set(delivery_limits(nodes)) <= set(limits), "Missing work limits")
+    marker = state.get("interruption")
+    if marker is not None:
+        require(marker.get("reason") == "timeout" and marker.get("model") == "permitted"
+                and marker.get("owner") == digest(state["binding"]) and marker.get("through") == state["seq"] - 1
+                and state["scope"].get("product_policy") in TIMEOUT_POLICIES,
+                "Invalid timeout delivery marker")
+    if "product_policy" in state["scope"]:
+        if "series_reference" in state["scope"] and state["scope"].get("instruction") == task:
+            require(json.loads(state["scope"]["series_reference"]) == series_reference(instruction),
+                    "Reference scope does not match the instruction")
+        verify_predecessor(state)
+    else:
+        require(all(row["tool"] == SERIES and json.loads(row["receipt"]["summary"])["schema"] == "sampled-series/1"
+                    for row in nodes.values() if row.get("tool") in MEASUREMENTS and row["status"] == "ok"),
+                "Missing report policy")
+    check_coverage = state["scope"].get("material_policy") in {"material-receipt/2", MATERIAL_POLICY}
+    if (result["outcome"] != "needs_input" and not marker and "draft_policy" in state["scope"]
+            and "output_read" not in state["scope"]):
+        # Final limit notices do not include a model draft. The formal
+        # coverage path below checks their exact reader projection.
+        check_projected_draft(state, result["text"], final=True)
+    require(all(row.get("scope", {}).get("material_policy") == state["scope"].get("material_policy")
+                for row in nodes.values() if row["kind"] in {"external", "read"}
+                and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
+            "Material policy differs from the execution scope")
+    require(all(row.get("scope", {}).get("product_policy") == state["scope"].get("product_policy")
+                for row in nodes.values() if row.get("tool") in MEASUREMENTS
+                and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
+            "Measurement policy differs from the execution scope")
+    if "product_policy" in state["scope"] or check_coverage:
+        if state["scope"].get("draft_policy") in STAGED_POLICIES:
+            require(all(row.get("scope") == state["scope"] and row["revision"] == state["revision"]
+                        for row in nodes.values() if row.get("tool") == RANGE and row["status"] == "ok"),
+                    "Staged input belongs to a different revision")
+        output_key = state["scope"].get("output_read")
+        direct = (bool(output_key or "parameter_edit" in state["scope"])
+                  and state["model_count"] == 0 and result["outcome"] == "complete")
+        if direct:
+            count = (2 + len(nodes[output_key]["depends"]) if output_key else
+                     2 if "reference_policy" in state["scope"] else 3)
+            require(work_acceptance.direct_reply(closed=len(nodes) == count and not limits,
+                                                 verdict=result["acceptance"]["verdict"]),
+                    "Unverified direct reply")
+        if "reported_from" in result:
+            require(not direct and not marker and state["scope"].get("product_policy") in REPORT_POLICIES,
+                    "Conflicting delivery contracts")
+        notice = recovery_notice(state)
+        if notice:
+            require(not marker and not result["references"] and result["outcome"] == "limited"
+                    and result["text"] == notice, "Recovery notice differs from the stopped work")
+        elif output_key and not direct:
+            require(not marker and not result["references"] and result["outcome"] == "limited"
+                    and result["text"] == output_notice(state), "Unverified output notice")
+        else:
+            verify_report(nodes, result, instruction, policy=state["scope"].get("product_policy", REPORT_POLICY),
+                          timed_out=marker is not None, check_coverage=check_coverage, direct=direct)
+    if "material_policy" in state["scope"]:
+        require(check_coverage or state["scope"]["material_policy"] == "material-receipt/1", "Unknown material policy")
+        if result["outcome"] != "needs_input":
+            gaps = material_limits(nodes, result["references"] or delivery_limits(nodes))
+            require(set(gaps) <= set(limits) and (not gaps or result["outcome"] != "complete"),
+                    "Missing material coverage")
+    gaps = {}
+    for key in limits:
+        kind = nodes[key]["kind"]
+        gaps[kind] = gaps.get(kind, 0) + 1
+    receipt: dict[str, Any] = dict(schema="work-receipt/1", owner=digest([workspace, attempt, task]),
+                   revision=state["revision"], through=state["seq"], answer=digest(answer),
+                   outcome=result["outcome"], limits=digest(sorted(limits)), gaps=gaps)
+    instructions = state["instructions"]
+    if any("through" in row or "content" in row for row in instructions.values()):
+        require(all({"revision", "through", "content"} <= row.keys() for row in instructions.values()),
+                "Incomplete instruction record")
+        applied = [dict(id=key, revision=row["revision"], through=row["through"], content=row["content"])
+                   for key, row in sorted(instructions.items(), key=lambda item: item[1]["through"])]
+        require(applied[0]["id"] == task and applied[0]["content"] == digest([task, instruction])
+                and state["binding"]["run"] == attempt and state["binding"]["lease"] == task,
+                "Work instruction belongs to a different request")
+        receipt.update(schema="work-receipt/2", applied=applied)
+    if "acceptance" in result:
+        require("applied" in receipt, "Scope assessment needs applied instructions")
+        receipt.update(schema="work-receipt/3", acceptance=result["acceptance"])
+    return receipt
 
 
 def eligible(config):
@@ -1130,19 +1889,36 @@ def eligible(config):
             and (not runtime.get("isolatedTaskExecution") or runtime.get("adaptiveAgentLoop") is True))
 
 
-def configure_work(root, request, config, gateway, cancelled, *, storage=None):
+def configure_work(root, request, config, gateway, cancelled, *, storage=None, read_plan=None, requirements=None):
     """Only an explicitly selected interactive aligned instruction uses this path."""
+    native = getattr(request, "native_context", None) or {}
+    if "work_selection" in native:
+        from .native_task_context import public_document
+        from .work_selection import compile_selection
+        require(read_plan is None and requirements is None and native.get("work_mode") == "aligned",
+                "Conflicting work selection")
+        read_plan, requirements = compile_selection(public_document(native["work_selection"]),
+            request.instruction, config.get("resourceReferences", ()))
     if not config.get("alignment") or not eligible(config):
+        require(read_plan is None and requirements is None, "Cannot apply a host contract outside the work runtime")
         return None
     policy = config["applicationPolicy"]
-    tools = list(policy["allowed_tools"])
+    tools = [name for name in policy["allowed_tools"] if name != SHOW]
     if config.get("context", {}).get("messages") and "agent_runtime_tools" not in tools:
         tools.append("agent_runtime_tools")
     if {"read", "bash"}.intersection(tools) and "agent_observation_read" not in tools:
         tools.append("agent_observation_read")
+    if ({"bash", "agent_resource_open"} <= set(tools) and config.get("resourceReferences")
+            and config.get("resourceReferencePath") and SERIES not in tools):
+        tools.append(SERIES)
     config["applicationPolicy"] = {**policy, "allowed_tools": tools}
-    port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled, storage=storage)
+    port = NativeWork(root=root, request=request, config=config, gateway=gateway, cancelled=cancelled,
+                      storage=storage, read_plan=read_plan, requirements=requirements)
     config["workRuntime"] = {"schema": SCHEMA}
+    if "session_work" in native and "agent_runtime_tools" in tools:
+        config["workRuntime"]["history"] = "index"
     config["modelRequestPool"] = dict(MODEL_REQUEST_POOL_POLICY)
+    if SHOW in port.allowed:
+        tools.append(SHOW)
     config["applicationPolicy"] = {**policy, "allowed_tools": [*tools, "agent_work"]}
     return port

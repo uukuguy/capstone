@@ -291,5 +291,13 @@ images without modifying running containers, and executes the read-only isolated
 `general-pi` readiness preflight (`uid 10000:10000`). If any dependency input
 changed, it rejects incremental mode with exit code `2` so operators fall back to a
 full dependency build.
+
+The executor can replay a change to its two Python source lists only when all
+old entries remain in order and the kernel list follows the source marker.
+The policy JSON files can share a COPY when each keeps its original path.
+Changes to an install command, stage, destination, wildcard or dependency
+still require a full build. Check the executor module hashes against the
+selected revision after the build.
+
 Canary and stable reuse the exact backend and executor images running on
 5176. Each gets its own App build even when only backend files changed.

@@ -127,3 +127,21 @@ it('marks an open retry as aborted when the attempt is cancelled or interrupted'
  const calls=projectProcessModelRequests([boundary(1,'started'),boundary(2,'response_completed','error'),retry,boundary(4,'started'),cancelled],'attempt')
  expect(calls[0].retry).toMatchObject({attempt:2,maximum:3,aborted:true,finished:true})
 })
+
+
+it('does not infer a model from a tool-only Work turn start on historical replay', () => {
+  const route = {...boundary(0,'route'),eventType:'turn_route_selected',payload:{source:'native_conversation'}}
+  const tool = {...boundary(2,'tool'),eventType:'runtime_event',payload:{native_type:'tool_dispatch',
+    dispatch_receipt:{schema:'capstone-tool-dispatch/1',task_id:'owner'}}}
+  const start = {...boundary(1,'started'),payload:{phase:'started',task_id:'owner'}}
+  const terminal = {...boundary(3,'done'),eventType:'attempt_completed',payload:{work:{
+    task_state:{schema:'capstone-task-state/1',revision_ref:'attempt',fulfillment:{outcome:'complete',gap_count:0}}}}}
+  const calls = (...events:EventEnvelope[]) => projectProcessModelRequests([route,start,...events], 'attempt')
+  expect(calls(tool,terminal)).toHaveLength(0)
+  expect(calls(tool,{...terminal,eventType:'attempt_delivery_recovered'})).toHaveLength(0)
+  expect(calls(tool)).toHaveLength(1)
+  expect(calls({...tool,attemptId:'other'},terminal)).toHaveLength(1)
+  expect(calls(tool,{...terminal,eventType:'attempt_interrupted'})).toHaveLength(1)
+  expect(calls(boundary(2,'response_completed','tools'),tool,terminal)).toHaveLength(1)
+  expect(calls({...tool,eventType:'assistant_thinking_delta',payload:{text:'Analysis'}},tool,terminal)).toHaveLength(1)
+})

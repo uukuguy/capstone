@@ -67,7 +67,7 @@ from .alignment_memory import bind_checkpoint, checks_pending_choice, selection_
 from .thread_management import (
     CONVERSATION_EVENT_SQL, conversation_event,
     CONVERSATION_HISTORY_PAGE_ITEMS, CONVERSATION_HISTORY_TYPES, history_cursor, history_page,
-    network_context_page, thread_descriptor, thread_list_page, validate_limit,
+    network_context_page, reader_event, thread_descriptor, thread_list_page, validate_limit,
 )
 from .thread_model_workspace import MODEL_COMMANDS, migrate_workspace, restore_work_contexts, prepare_workspace_change, synchronize_workspace, workspace_projection, workspace_outcome, workspace_has_capacity
 from .session_title import SessionTitle
@@ -464,7 +464,8 @@ def _recover_workflow_delivery(snapshot, original, payload, artifacts, *, termin
     attempt = AttemptSnapshot(original['turn_id'], attempt_id, 'completed', None, snapshot.runtime_mode)
     return settle_task_state(updated, {'work_id': restored['work_id'], 'work': project_work(updated, restored)},
                              context, attempt, 'completed', original['submission_snapshot'],
-                             payload.get('task_state_report'))
+                             payload.get('task_state_report'), payload.get('work_fulfillment'),
+                             payload.get('work_application'))
 
 
 def _prepare_terminal_transition(
@@ -477,12 +478,17 @@ def _prepare_terminal_transition(
     this function, then commits capture seals, result parts and the terminal
     event with the returned snapshot in the same storage boundary.
     """
+    from .session_verification import verify_owner
+    verify_owner(snapshot, claim)
+    from .answer_layout import checked_reader_payload
+    payload = checked_reader_payload(payload, terminal=phase == 'completed')
     result_projections = _terminal_result_projections(payload, claim=claim, phase=phase)
     existing_result_ids = {item.result_id for item in snapshot.result_projections}
     if any(item.result_id in existing_result_ids for item in result_projections):
         raise ThreadProtocolError("result projection already exists")
     business_report = payload.get('task_state_report')
-    public_payload = {key: value for key, value in payload.items() if key != 'task_state_report'}
+    public_payload = {key: value for key, value in payload.items()
+                      if key not in {'task_state_report', 'work_fulfillment', 'work_application'}}
     event_payload, projection_parts = _terminal_result_delivery(public_payload, result_projections)
     from .thread_work import settle_task_state, work_event_payload
     updated, work_payload = work_event_payload(
@@ -579,7 +585,8 @@ def _prepare_terminal_transition(
                 works.append(work)
             updated = replace(updated, works=tuple(works))
     updated, work_payload = settle_task_state(
-        updated, work_payload, claim.task_context, claim.attempt, phase, claim.submission, business_report)
+        updated, work_payload, claim.task_context, claim.attempt, phase, claim.submission, business_report,
+        payload.get('work_fulfillment'), payload.get('work_application'))
     updated = _result_projection_window(updated, result_projections)
     return updated, {**event_payload, **work_payload}, projection_parts
 
@@ -1016,6 +1023,7 @@ def _conversation_model_object(context: object, context_id: str | None) -> dict[
 
 def _conversation_from_events(events: list[EventEnvelope], attempts: Mapping[str, Any],
                               thread_id: str, cutoff: int, *, investigation=None) -> ConversationContext:
+    from .session_control import history_inputs
     rows = []
     for event in events:
         if (event.thread_id != thread_id or event.event_seq > cutoff or event.visibility != "public"
@@ -1038,22 +1046,25 @@ def _conversation_from_events(events: list[EventEnvelope], attempts: Mapping[str
                      "model_context_id": event.model_context_id, "status": event.event_type.removeprefix("attempt_"),
                      "instruction": (None if (record.get('submission') or {}).get('_mission_review') else
                          (record.get('submission') or {}).get('input', {}).get('text', record["instruction"])), "answer": answer,
-                     "admitted_instructions": [dict(item.payload) for item in events
+                     "admitted_instructions": history_inputs(event.attempt_id, event.payload.get("work"), [
+                         dict(item.payload) for item in events
                          if item.thread_id == thread_id and item.attempt_id == event.attempt_id
                          and item.visibility == 'public' and item.event_seq <= event.event_seq
-                         and item.event_type == 'instruction_admitted'],
+                         and item.event_type == 'instruction_admitted']),
                      "object": _conversation_model_object(record.get("model_context"), event.model_context_id)})
     return project_conversation(rows, cutoff)
 
 
 def _conversation_from_postgres(connection: psycopg.Connection[dict[str, Any]], thread_id: str,
                                 cutoff: int, *, work_id: str | None = None, investigation=None) -> ConversationContext:
+    from .session_control import history_inputs
     rows = connection.execute("""SELECT e.turn_id, e.attempt_id, e.model_context_id,
         CASE WHEN r.event_seq IS NOT NULL THEN 'completed'
             ELSE replace(e.event_type, 'attempt_', '') END AS status,
         CASE WHEN a.submission_snapshot ? '_mission_review' THEN NULL
             ELSE COALESCE(a.submission_snapshot->'input'->>'text', a.instruction) END AS instruction,
         COALESCE(r.payload->>'answer', e.payload->>'answer') AS answer,
+        COALESCE(r.payload->'work', e.payload->'work') AS terminal_work,
         e.event_seq, a.model_context_snapshot FROM capstone_thread_events e JOIN capstone_thread_attempts a
         ON a.thread_id = e.thread_id AND a.attempt_id = e.attempt_id
         LEFT JOIN capstone_thread_events r ON r.thread_id=e.thread_id AND r.attempt_id=e.attempt_id
@@ -1068,6 +1079,8 @@ def _conversation_from_postgres(connection: psycopg.Connection[dict[str, Any]], 
             FROM capstone_thread_events WHERE thread_id=%s AND attempt_id=%s
             AND event_seq <= %s AND visibility='public' AND event_type='instruction_admitted'
             ORDER BY event_seq""", (thread_id, row['attempt_id'], row['event_seq'])).fetchall()]
+        row['admitted_instructions'] = history_inputs(
+            row['attempt_id'], row.pop('terminal_work'), row['admitted_instructions'])
         row["object"] = _conversation_model_object(row["model_context_snapshot"], row["model_context_id"])
         if row["status"] == "completed" and row["answer"] is None:
             deltas = connection.execute("""SELECT payload->>'text' AS text FROM capstone_thread_events
@@ -1460,6 +1473,7 @@ def _bounded_event_page(thread_id: str, after: int, last: int, events: tuple[Eve
     selected: list[EventEnvelope] = []
     size = 1024
     for event in events[:limits.history_page_items]:
+        event = reader_event(event)
         event_size = len(_canonical(event.to_document()).encode("utf-8")) + 2
         if size + event_size > limits.event_page_bytes:
             if not selected:
@@ -1566,6 +1580,8 @@ def _admission_rejection(command: Mapping[str, Any]) -> str | None:
         return "unsupported_command"
     if "alignment_response" in command["payload"] and command.get("schema") != "capstone-command/2":
         return "alignment_checkpoint_unavailable"
+    if "work_selection" in command["payload"] and command.get("schema") != "capstone-command/2":
+        return "invalid_work_selection"
     text = command["payload"].get("text")
     if not isinstance(text, str) or not text.strip():
         return "message_text_required"
@@ -1743,7 +1759,8 @@ class NativeExecutionOwner(ThreadGatewayOwner):
         saved = self.read_thread_gateway(command['thread_id'])
         reader = getattr(getattr(self, '_native_executor', None), 'thread_gateway_publication', None)
         if callable(reader):
-            publication = reader(saved, refresh=True)
+            from .thread_gateway import execution_publication
+            publication = execution_publication(self._native_executor, saved)
             return self.submit_gateway_command(command, publication)
         if saved and saved.get('instance_id'):
             # A worker without this gateway adapter must not admit a stale or
@@ -2072,6 +2089,19 @@ class InMemoryThreadService(NativeExecutionOwner):
             events = tuple(islice((event for event in self._events if event.event_seq > after_event_seq), limits.history_page_items))
             return _bounded_event_page(thread_id, after_event_seq, self._snapshot.last_event_seq, events)
 
+    def _submit_progress(self, parsed, request_hash):
+        from .session_control import read_progress
+        after, rejection, progress = read_progress(self._snapshot, parsed, archived=self._archived)
+        event_seq = None
+        if progress is not None:
+            event = self._append_control_event(event_type='work_progress_reported', payload=progress)
+            self._snapshot, event_seq = after, event.event_seq
+        receipt = self._receipt(parsed, status='rejected' if rejection else 'accepted',
+                                rejection=rejection, accepted_event_seq=event_seq)
+        self._commands[parsed['idempotency_key']] = _StoredCommand(request_hash, receipt)
+        self._command_ids.add(parsed['command_id'])
+        return receipt
+
     def _submit_title_command(self, parsed, request_hash):
         from .session_title import rename_session
         title, rejection = rename_session(self._snapshot, parsed, archived=self._archived)
@@ -2350,6 +2380,8 @@ class InMemoryThreadService(NativeExecutionOwner):
             if command.get('schema') == 'capstone-command/2' and parsed['kind'] not in MODEL_COMMANDS:
                 if parsed['kind'] == 'rename_session':
                     return self._submit_title_command(parsed, request_hash)
+                if parsed['kind'] == 'inspect_work':
+                    return self._submit_progress(parsed, request_hash)
                 if parsed['kind'] == 'set_session_skills':
                     return self._submit_skill_preferences(parsed, request_hash)
                 return self._submit_work_command(parsed, request_hash)
@@ -3900,6 +3932,27 @@ class PostgresThreadService(NativeExecutionOwner):
             (snapshot.thread_id, parsed['idempotency_key'], request_hash, parsed['command_id'], Jsonb(receipt.to_document())))
         return receipt
 
+    def _submit_progress(self, connection, thread, snapshot, parsed, request_hash):
+        from .session_control import read_progress
+        duplicate = connection.execute('SELECT 1 FROM capstone_thread_commands WHERE thread_id=%s AND command_id=%s',
+                                       (snapshot.thread_id, parsed['command_id'])).fetchone()
+        if duplicate:
+            return self._receipt(parsed, status='rejected', rejection='command_id_conflict')
+        after, rejection, progress = read_progress(snapshot, parsed, archived=thread['archived'])
+        event_seq = None
+        if progress is not None:
+            event_seq = after.last_event_seq
+            event = self._make_control_event(thread, snapshot.active_model_context, event_seq=event_seq,
+                                             event_type='work_progress_reported', payload=progress)
+            self._insert_event(connection, event)
+            connection.execute('UPDATE capstone_threads SET last_event_seq=%s WHERE thread_id=%s',
+                               (event_seq, snapshot.thread_id))
+        receipt = self._receipt({**parsed, 'run_id': snapshot.run.run_id},
+            status='rejected' if rejection else 'accepted', rejection=rejection, accepted_event_seq=event_seq)
+        connection.execute('INSERT INTO capstone_thread_commands (thread_id,idempotency_key,request_hash,command_id,receipt) VALUES (%s,%s,%s,%s,%s)',
+            (snapshot.thread_id, parsed['idempotency_key'], request_hash, parsed['command_id'], Jsonb(receipt.to_document())))
+        return receipt
+
     def _submit_title(self, connection, thread, snapshot, parsed, request_hash):
         from .session_title import rename_session
         duplicate = connection.execute('SELECT 1 FROM capstone_thread_commands WHERE thread_id=%s AND command_id=%s',
@@ -4832,6 +4885,8 @@ class PostgresThreadService(NativeExecutionOwner):
             if command.get('schema') == 'capstone-command/2' and parsed['kind'] not in MODEL_COMMANDS:
                 if parsed['kind'] == 'rename_session':
                     return self._submit_title(connection, thread, snapshot, parsed, request_hash)
+                if parsed['kind'] == 'inspect_work':
+                    return self._submit_progress(connection, thread, snapshot, parsed, request_hash)
                 if parsed['kind'] == 'set_session_skills':
                     return self._submit_skill_preferences(connection, thread, snapshot, parsed, request_hash)
                 return self._submit_work(connection, thread, snapshot, parsed, request_hash)
@@ -6041,10 +6096,13 @@ class PostgresThreadService(NativeExecutionOwner):
                         append('native_artifact_published', {'artifact': artifact})
             work_payload = {}
             if status == 'recovered':
+                from .answer_layout import checked_reader_payload
+                payload = checked_reader_payload(payload, terminal=True)
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(snapshot, original, payload, artifacts)
                     payload = {**payload, **work_payload}
-                append('attempt_delivery_recovered', payload)
+                append('attempt_delivery_recovered', {k: v for k, v in payload.items()
+                    if k not in {'work_fulfillment', 'work_application', 'task_state_report'}})
             elif status == 'terminal_observed':
                 if not thread['archived']:
                     snapshot, work_payload = _recover_workflow_delivery(

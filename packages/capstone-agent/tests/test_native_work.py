@@ -8,20 +8,22 @@ import shutil
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from capstone_agent import general_pi_executor
 from capstone_agent.data_gateway_relay import DataGatewayAccess
 from capstone_agent.general_pi_executor import GeneralPiProcess, native_pi_launch
-from capstone_agent.native_work import configure_work
+from capstone_agent.native_work import configure_work, delivery_receipt
 
 ROOT = Path(__file__).resolve().parents[3]
 SDK = ROOT / ".grid-agent/runtime/pi/source/packages/coding-agent/dist/index.js"
 EXTENSION = Path(general_pi_executor.__file__).parent / "resources/general-context.mjs"
 READ = "data_gateway_lookup"
 QUERY = "Inspect the selected source and report the result."
-REQUEST = SimpleNamespace(task_id="task-1", parent_attempt_id="attempt-1", managed_workspace="workspace-1")
+REQUEST = SimpleNamespace(task_id="task-1", parent_attempt_id="attempt-1", managed_workspace="workspace-1",
+                          instruction=QUERY)
 DONE = {"content": "<capstone-answer>Ready.</capstone-answer>"}
 
 
@@ -35,6 +37,52 @@ def config():
                                                     "agent_workspace_memory", "agent_align_checkpoint"]},
             "researchRuntime": {"deepResearch": False, "adaptiveAgentLoop": True},
             "deadlineAt": int(time.time() * 1000) + 30000}
+
+
+def test_applied_instruction_positions_survive_new_streams_and_restarts(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+    from capstone_agent.native_work import delivery_receipt
+    from capstone_agent.pi_delegation import PiTaskRequest, PiTaskResult
+
+    request = PiTaskRequest("task-1", "attempt-1", "direct", QUERY, (), (), {"engine": "pi"}, 3)
+    port = configure_work(tmp_path, request, config(), None, lambda: False)
+    assert port
+    port.supplement("update-1", "Use the corrected interval.")
+    port.supplement("update-1", "Use the corrected interval.")
+    port.supplement("update-2", "Retain the original report.")
+    port.work.deliver({"text": "Done"})
+    receipt = delivery_receipt(tmp_path, request, "Done")
+    assert receipt["schema"] == "work-receipt/3"
+    assert receipt["acceptance"] == dict(schema="work-acceptance/1", verdict="reported",
+                                         required=0, resolved=0, cited=0, covered=False)
+    assert receipt["applied"] == [
+        dict(id=identity, revision=n, through=n, content=digest([identity, text]))
+        for n, (identity, text) in enumerate([
+            (request.task_id, QUERY), ("update-1", "Use the corrected interval."),
+            ("update-2", "Retain the original report.")], 1)]
+    assert "corrected" not in str(receipt)
+    result = PiTaskResult("task-1", "attempt-1", request.executor_identity, "completed", "Done", (), (), {},
+                          work_receipt=receipt)
+    document = result.to_document()
+    assert result.fulfillment() == {"outcome": "reported", "gap_count": 0}
+    assert PiTaskResult.from_document(document, request).to_document() == document
+    for change in (dict(verdict="complete"), dict(covered=True), dict(cited=1), dict(required=False),
+                   dict(proposed=True), dict(schema="work-acceptance/2")):
+        with pytest.raises(ValueError):
+            invalid_review = dict(receipt, acceptance=receipt["acceptance"] | change)
+            PiTaskResult.from_document(dict(document, work_receipt=invalid_review), request)
+    with pytest.raises(ValueError):
+        PiTaskResult.from_document(dict(document, work_receipt=dict(receipt, schema="work-receipt/2")), request)
+    first, second, last = receipt["applied"]
+    for invalid in ([], [first, second], [first, last, second], [first, dict(second, id=first["id"]), last],
+                    [dict(first, content="a"*64), second, last], [first, dict(second, through=1), last],
+                    [first, dict(second, revision=True), last], [first, second, dict(last, through=receipt["through"])],
+                    [dict(first, id="unrelated"), second, last], [first, second, dict(last, extra=True)]):
+        with pytest.raises(ValueError):
+            PiTaskResult.from_document(dict(document, work_receipt=dict(receipt, applied=invalid)), request)
+    application = result.applied_instructions()
+    assert application and application["attempt_id"] == request.parent_attempt_id
+    assert len(application["updates"]) == 2
 
 
 def select(name, args, call_id="call_one"):
@@ -57,7 +105,8 @@ def gateway_config(cfg, client):
 
 
 def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, on_checkpoint=None,
-            task=REQUEST, on_request=None, unsent=0, workspace=None):
+            task=REQUEST, on_request=None, unsent=0, workspace=None, read_plan=None, requirements=None,
+            storage=None):
     assert SDK.is_file(), "Run make install-pi first"
     node = shutil.which("node")
     assert node
@@ -70,7 +119,11 @@ def run_sdk(root, cfg, responses, gateway=None, *, poll=None, on_progress=None, 
 
         def poll_instructions(self):
             return poll() if poll else []
-    port = configure_work(root, task, cfg, gateway, lambda: False)
+    port = configure_work(root, task, cfg, gateway, lambda: False, read_plan=read_plan, storage=storage,
+                          requirements=requirements)
+    if storage is not None:
+        root = root / task.task_id
+        root.mkdir()
     assert port
 
     class Provider(BaseHTTPRequestHandler):
@@ -181,7 +234,7 @@ def test_pinned_sdk_checkpoint_stops_on_one_decision_and_binds_the_exact_questio
 
 def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tmp_path, monkeypatch):
     from dataclasses import replace
-    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+    from capstone_agent.general_pi_server import GeneralPiHost, WorkReply, make_server
     from capstone_agent.native_hosted_worker import native_runtime_factory
     from capstone_agent.pi_delegation import HttpGeneralPiExecutor
     from capstone_agent.thread_service import InMemoryThreadService
@@ -214,8 +267,8 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
                 if event["type"] in {"tool_execution_start", "tool_execution_end"}:
                     emit(event)
 
-        run_sdk(tmp_path / "sdk", cfg, [select("agent_align_checkpoint", args)], on_checkpoint=forward, task=request)
-        return output[0], {}
+        run_sdk(tmp_path / "host", cfg, [select("agent_align_checkpoint", args)], on_checkpoint=forward, task=request)
+        return WorkReply(output[0], {})
 
     host = GeneralPiHost(root=tmp_path / "host", identity=fixture.identity, run_task=run)
     host.capability = fixture.capability
@@ -235,8 +288,20 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         assert receipt.status == "accepted"
         first = run_pending_attempt(store, runtime, worker_id="native", implementation_family="native")
         assert first and first.status == "completed"
+        saved = host.read(received[0].task_id)["result"]
+        assert saved["work_receipt"]["outcome"] == "needs_input"
+        restarted = GeneralPiHost(root=tmp_path / "host", identity=host.identity,
+                                  run_task=lambda *_: pytest.fail("must not replay"))
+        assert restarted.recover(received[0]) == saved
         terminal, = [e for e in store.read_events(tid, 0).events if e.event_type == "attempt_completed"]
         assert terminal.payload["alignment_checkpoint_id"] in first.answer
+        state = terminal.payload["work"]["task_state"]
+        assert state["instruction_application"]["through"] == saved["work_receipt"]["through"]
+        assert state["instruction_command_id"] == "cmd_ask"
+        assert state["fulfillment"]["outcome"] == "needs_input"
+        assert state["open_items"] == [{"kind": "work_incomplete", "reason": "needs_input"}]
+        assert state["acceptance"] == "undecided" and state["execution"]["phase"] == "completed"
+        assert "work_receipt" not in str(terminal.payload) and "work_fulfillment" not in terminal.payload
         selected = {"checkpoint_id": terminal.payload["alignment_checkpoint_id"], "decisions": [
             {"decision_id": "window", "title": "范围", "option_ids": ["day"], "option_labels": ["当日"]}]}
         work = store.snapshot(tid).works[0]
@@ -249,6 +314,7 @@ def test_sdk_question_crosses_host_http_worker_and_thread_before_continuation(tm
         assert second and second.answer == "按新选择继续。"
         from capstone_agent.native_task_context import public_document
         continuation = public_document(received[1].native_context)
+        assert "fulfillment" not in store.snapshot(tid).works[0]["task_state"]
         assert isinstance(continuation, dict) and continuation["alignment_response"] == selected
     finally:
         server.shutdown()
@@ -1053,12 +1119,29 @@ def rejected_call(i):
     return select("agent_work", {"deliver": "Private invalid draft", "basis": ["missing"]}, f"bad-{i}")
 
 
+def test_new_decision_ids_do_not_allow_a_second_standalone_plan(tmp_path):
+    first = select("agent_work", {"decision": "Prepare the analysis.",
+                   "questions": [{"id": "topic", "text": "Which result?"}]}, "initial")
+    repeat = [select("agent_work", {"decision": f"Consider result {i}.", "focus": ["topic"]},
+                     f"retry{i}") for i in range(3)]
+    returned = []
+    requests, _, state = run_sdk(tmp_path, config(), [first, *repeat],
+                                 on_checkpoint=lambda answer, events: returned.append(answer))
+    assert len(requests) == state["model_count"] == 4
+    assert all(work_view(r)["decision_need"]["planned"] for r in requests[1:])
+    assert len([n for n in state["nodes"].values() if n["kind"] == "decision"]) == 1
+    assert state["repair"]["stage"] == "held" and state["result"]["outcome"] == "limited"
+    assert returned == [state["result"]["text"]]
+
+
 def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path):
     returned = []
 
     def verify(answer, events):
         returned.append(answer)
-        assert "未能" in answer and "已保存" in answer and "继续" in answer
+        assert answer.startswith("已保存本轮执行记录。")
+        assert "已停止重复操作" in answer and "补充数据来源或调整范围后继续" in answer
+        assert "未能确定" not in answer and "已完成" not in answer
         assert "Private" not in answer and "missing" not in answer
         assert not any(e.get("type") == "reader_update" and "Private" in str(e) for e in events)
 
@@ -1280,6 +1363,11 @@ def test_conditional_fallback_and_reuse_do_not_wake_model(tmp_path):
     assert calls == ["main", "alternate"] and state["read_count"] == 2
     assert state["nodes"]["fallback"]["request"] == state["nodes"]["also"]["request"]
     assert "alternate" in json.dumps(requests[1]["messages"])
+    from capability_agent.runtime.work_graph import CITABLE
+    contract = next(t["function"]["parameters"] for t in requests[0]["tools"] if t["function"]["name"] == "agent_work")
+    edit = contract["properties"]["changes"]["items"]["properties"]
+    assert edit["tool"]["enum"] == [READ]
+    assert set(edit["when"]["additionalProperties"]["enum"]) == CITABLE
 
 
 def work_view(body):
@@ -1292,6 +1380,15 @@ def work_view(body):
             if value.startswith('{"work_view":'):
                 return json.JSONDecoder().raw_decode(value)[0]["work_view"]
     raise AssertionError("Missing decision view")
+
+
+def assert_current_request_last(request, instruction):
+    messages = request["messages"]
+    assert messages[-1]["role"] == "user"
+    last = messages[-1]["content"]
+    text = last if isinstance(last, str) else last[-1]["text"]
+    assert text == instruction
+    assert any('"work_view":' in str(m["content"]) for m in messages[:-1])
 
 
 def test_original_is_verified_but_only_the_issued_projection_reaches_decisions(tmp_path):
@@ -2358,6 +2455,56 @@ def with_record(call, record):
     return {**call, "content": "// private action description\n<capstone-work>" + raw + "</capstone-work>"}
 
 
+def test_sdk_question_links_a_quote_without_promoting_it_to_a_requirement(tmp_path):
+    from capability_agent.runtime.work_contract import project
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "Which unit?", "quote": "selected source"}],
+        "decision": "Check the source.", "addresses": ["unit"]})
+    requests, _, state = run_sdk(tmp_path, config(), [first, DONE])
+    view = project(state)
+    assert isinstance(view["proposals"], dict)
+    assert view["proposals"]["unit"] == {"status": "matched", "start": 12, "end": 27}
+    assert not view["requirements"] and view["semantic_coverage"] == "unverified"
+    assert state["result"]["outcome"] == "limited" and len(requests) == 2
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_unbound_host_requirement_is_not_lost_in_sdk_delivery(tmp_path, required):
+    from capstone_agent.native_work import delivery_receipt
+    rule = dict(id="inspection", start=0, quote="Inspect", required=required, read=None, version=0)
+    requests, _, state = run_sdk(tmp_path, config(), [DONE], requirements=[rule])
+    receipt = delivery_receipt(tmp_path, REQUEST, state["result"]["text"])
+    assert receipt["outcome"] == ("limited" if required else "complete")
+    assert receipt["gaps"] == ({"commitment": 1} if required else {})
+    assert len(requests) == 1
+    assert work_view(requests[0])["decision_need"]["confirmed_requirements"] == {
+        "inspection": {"required": required, "read": None}}
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_host_selected_reads_run_before_first_sdk_decision(tmp_path, fail):
+    calls = []
+
+    async def upstream(name, arguments, catalog):
+        key = arguments["key"]
+        calls.append(key)
+        if fail:
+            return {"isError": True, "content": [{"type": "text", "text": "No data"}]}
+        return {"structuredContent": {"status": "ok", "data": {"value": key}}}
+
+    cfg = config()
+    gateway = gateway_config(cfg, SimpleNamespace(call=upstream))
+    plan = [dict(id="source", version=0, tool=READ, arguments={"key": "source"}, required=False),
+            dict(id="check", version=0, tool=READ, arguments={"key": "check"}, required=True,
+                 depends=["source"])]
+    requests, _, state = run_sdk(tmp_path, cfg, [DONE], gateway, read_plan=plan)
+    assert calls == (["source"] if fail else ["source", "check"])
+    assert state["model_count"] == len(requests) == 1
+    assert state["result"]["outcome"] == ("limited" if fail else "complete")
+    assert state["result"]["limits"] == (["check"] if fail else [])
+    assert work_view(requests[0])["decision_need"].get("required_reads", []) == state["result"]["limits"]
+
+
 @pytest.mark.parametrize("status", ["partial", "error"])
 def test_same_decision_waits_for_an_issued_read_before_reviewing_incomplete_input(tmp_path, status):
     received = []
@@ -2397,7 +2544,7 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
         "reader": {"action": "check", "terms": ["selected source"]},
         "questions": [{"id": "unit", "text": "Which unit?"}]}, "choose")
     decide["tool_calls"].append({**select(READ, {"key": "spec"}, "source")["tool_calls"][0], "index": 1})
-    finish = select("agent_work", {"deliver": body, "findings": [
+    finish = select("agent_work", {"deliver": body, "changes": [], "focus": [], "wait": False, "findings": [
         {"text": "The specification uses kV.", "refs": ["t1_0"], "answers": ["unit"]}]}, "answer")
     requests, events, state = run_sdk(tmp_path, cfg, [decide, finish], gateway)
     assert calls == ["spec"] and len(requests) == state["model_count"] == 2
@@ -2407,6 +2554,32 @@ def test_business_choice_and_delivery_use_two_model_calls_and_no_separate_plan_o
     assert all(not e.get("args") for e in events if e.get("toolName") == "agent_work")
     assert sum(e.get("type") == "model_request_pool" and e.get("status") == "queued" for e in events) == 2
     assert [e["reader_update"]["kind"] for e in events if e["type"] == "reader_update"] == ["intent"]
+
+
+@pytest.mark.parametrize("links", [["unit", "extent"], ["unit"], [], None])
+def test_findings_offer_an_explicit_choice_for_open_questions_without_forcing_a_resolution(tmp_path, links):
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "What is the unit?"},
+                      {"id": "extent", "text": "What is the scope?"}],
+        "decision": "Check the source.", "addresses": ["unit", "extent"]})
+    statement = ("The record identifies both the unit and the interval." if links and len(links) == 2 else
+                 "The record identifies the unit." if links else "The source was read.")
+    item = dict(text=statement, refs=["t1_0"])
+    if links is not None:
+        item["answers"] = links
+    final = select("agent_work", {"deliver": "Ready.", "findings": [item]}, "answer")
+    requests, _, state = run_sdk(tmp_path, config(), [first, final])
+    assert state["model_count"] == len(requests) == 2
+    fields = next(t["function"]["parameters"]["properties"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    finding = fields["findings"]["items"]
+    assert set(finding["required"]) == {"text", "refs", "answers"}
+    assert finding["properties"]["answers"].get("minItems", 0) == 0
+    assert set(state["result"]["limits"]) == {"unit", "extent"} - set(links or [])
+    assert state["result"]["outcome"] == ("complete" if links and len(links) == 2 else "limited")
+    saved, = [n for n in state["nodes"].values() if n["kind"] == "finding"]
+    assert saved.get("targets", []) == (links or [])
+    assert state["result"]["text"] == "Ready."
 
 
 @pytest.mark.parametrize("declared", [True, False])
@@ -2421,6 +2594,9 @@ def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent
     requests, events, state = run_sdk(tmp_path, config(), [
         select("read", {"path": "input.txt"}, "a"), select("agent_work", final, "b")])
     assert len(requests) == 2 and set(state["result"]["references"]) == {"t1_0"}
+    fields = next(t["function"]["parameters"]["properties"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    assert "answers" not in fields["findings"]["items"]["required"]
     assert not any(e["type"] == "reader_update" for e in events)
     finding, = [row for row in state["nodes"].values() if row["kind"] == "finding"]
     if declared:
@@ -2429,6 +2605,18 @@ def test_final_assessment_can_name_the_question_with_its_basis_but_cannot_invent
     else:
         assert "targets" not in finding and "which" not in state["nodes"]
         assert finding["status"] == state["result"]["outcome"] == "limited"
+
+
+@pytest.mark.parametrize("direction", [
+    {"changes": [{"id": "next", "tool": "write"}]}, {"wait": True}, {"wait": 0}, {"focus": ["t1_0"]},
+])
+def test_delivery_with_evidence_cannot_discard_a_substantive_or_malformed_direction(tmp_path, direction):
+    first = select("read", {"path": "input.txt"}, "original")
+    answer = {"deliver": "Ready.", "basis": ["t1_0"]}
+    bad = select("agent_work", dict(answer, **direction), "bad")
+    requests, _, state = run_sdk(tmp_path, config(), [first, bad, select("agent_work", answer, "corrected")])
+    assert work_view(requests[-1])["reason"] == "repair"
+    assert list(state["nodes"]) == ["t1_0"] and set(state["result"]["references"]) == {"t1_0"}
 
 
 def test_delivery_is_not_committed_until_its_exact_receipt_and_final_validation(tmp_path):
@@ -2545,6 +2733,18 @@ def test_one_record_opens_questions_and_one_final_answer_attaches_the_current_ba
     assert len([e for e in events if e.get("type") == "model_request_pool" and e["status"] == "queued"]) == 2
 
 
+@pytest.mark.parametrize("bad", [{"basis": ["unseen"]}, {"addresses": ["missing"]}])
+def test_invalid_advisory_keeps_independent_questions_without_an_extra_call(tmp_path, bad):
+    first = with_record(select("read", {"path": "input.txt"}), {
+        "questions": [{"id": "unit", "text": "Which unit?"}],
+        "decision": "Inspect the source.", **bad})
+    requests, _, state = run_sdk(tmp_path, config(), [first, DONE])
+    assert work_view(requests[1])["open"] == ["unit"]
+    assert state["result"]["outcome"] == "limited" and state["result"]["limits"] == ["unit"]
+    assert not state["result"]["references"]
+    assert len(requests) == 2 and sum(n["kind"] == "external" for n in state["nodes"].values()) == 1
+
+
 def test_new_questions_can_follow_a_previous_read_without_issuing_a_planning_request(tmp_path):
     async def upstream(name, arguments, catalog):
         return {"structuredContent": {"status": "ok", "data": {"id": arguments["key"]}}}
@@ -2597,7 +2797,8 @@ def test_invalid_final_work_record_never_changes_delivery_or_grants_an_action(tm
     last = {"content": "<capstone-work>" + note + "</capstone-work>\n" + DONE["content"]}
     _, _, state = run_sdk(tmp_path, config(), [read, last])
     assert set(state["nodes"]) == {"t1_0", "source"}
-    assert state["result"] == {"text": "Ready.", "limits": ["source"], "outcome": "limited", "references": {}}
+    assert state["result"] == {"text": "Ready.", "limits": ["source"], "outcome": "limited", "references": {},
+        "acceptance": dict(schema="work-acceptance/1", verdict="limited", required=0, resolved=0, cited=0, covered=False)}
 
 
 def test_final_record_is_never_extracted_from_cited_text_or_an_unfinished_answer():
@@ -3204,3 +3405,2219 @@ def test_repair_retains_the_evidence_boundary_and_cites_only_the_corrected_choic
     assert original["decision_need"]["evidence"] == repair["decision_need"]["evidence"]
     assert "Unverified draft" not in json.dumps(repair)
     assert state["result"]["references"] == {"t1_0": "a"} and state["result"]["outcome"] == "limited"
+
+
+INPUT_RECORD = dict(resource_id="source-1", file_name="测量.csv", version=3, sha256="d" * 64,
+                    size_bytes=5100, media_type="text/csv", thread_id="thread")
+
+
+def material_port(tmp_path, *, permitted=True, ranges=False):
+    cfg = config()
+    if ranges:
+        cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+        cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
+    if permitted:
+        cfg["applicationPolicy"]["allowed_tools"].extend([
+            "agent_resource_open", "agent_tool_search", "agent_runtime_tools", "agent_tool_load"])
+    cfg.update(resourceReferences=[INPUT_RECORD], resourceReferencePath=str(tmp_path / "rpc"),
+               resourceInputRoot=str(tmp_path / "inputs"))
+    port = configure_work(tmp_path, REQUEST, cfg, None, lambda: False)
+    assert port
+    return port
+
+
+def work_step(port, step, name=None, args=None, details=None, *, failed=False):
+    from capability_agent.runtime.work_graph import digest
+
+    seq = 3 * step + 1
+    claim = port.exchange(dict(type="work_request", seq=seq, operation="next", payload={}))["result"]
+    permit(port, seq + 1, claim)
+    if name:
+        key = f"call-{step}"
+        calls: list[dict] = [dict(tool=name, id=key, fingerprint=digest(args))]
+        if name == "agent_series_analyze":
+            calls[0]["selection"] = args
+        payload = dict(request=claim["request"], calls=calls, proposal={})
+        port.event(dict(type="tool_execution_start", toolName=name, toolCallId=key, args=args))
+        accepted = port.exchange(dict(type="work_request", seq=seq + 2, operation="choose", payload=payload))
+        assert accepted["result"]["accepted"]
+        port.event(dict(type="tool_execution_end", toolName=name, toolCallId=key, isError=failed,
+                        result=dict(content=[dict(type="text", text="failed" if failed else "output")],
+                                    details=details or {})))
+    return claim["view"]
+
+
+@pytest.mark.parametrize("tool", ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"])
+def test_directory_receipt_cannot_be_measurement_evidence_or_release_a_draft(tmp_path, tool):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.native_series_report import verify_report
+
+    port = material_port(tmp_path)
+    work_step(port, 0, tool, {})
+    packet = work_step(port, 1)
+    assert "t1_0" in packet["index"] and packet["guidance_refs"] == ["t1_0"]
+    assert not packet["eligible_refs"]
+    proposed = dict(deliver="无依据 10.2 Hz", findings=[dict(text="无依据", refs=["t1_0"])])
+    reply = port.exchange(dict(type="work_request", seq=6, operation="choose", payload=dict(
+        request=port.claim, calls=[], delivery_call="cite", proposal=proposed)))
+    assert reply["result"]["accepted"] is False
+    work_step(port, 2)
+    saved = port.finish("无依据 10.2 Hz，阻尼比 0.72")
+    state = port.work.journal.load(replay=True)
+    assert "10.2" not in saved and "0.72" not in saved and "No data result was verified" in saved
+    assert state["result"]["outcome"] == "limited" and not state["result"]["references"]
+    assert list(state["nodes"]) == ["t1_0"] and state["result"]["limits"] == ["t1_0"]
+    assert delivery_receipt(tmp_path, REQUEST, saved)
+    tampered = deepcopy(state["result"])
+    tampered["text"] = "无依据 10.2 Hz"
+    with pytest.raises(InvalidPlan):
+        verify_report(state["nodes"], tampered, port.input)
+
+
+def input_observation(port, **changes):
+    result = dict(resource=INPUT_RECORD, ok=True, path=str(Path(port.config["resourceInputRoot"]) /
+                  "resources" / "source-1" / "测量.csv"),
+                  preview=dict(encoding="gb18030", text="时刻,数值", truncated=True, bytes_read=4096))
+    result.update(changes)
+    return dict(event="tool_result", capability="agent_resource_open", ok=True, result=result)
+
+
+@pytest.mark.parametrize("permitted", [True, False])
+def test_material_availability_creates_no_action_or_obligation(tmp_path, permitted):
+    port = material_port(tmp_path, permitted=permitted)
+    view = work_step(port, 0)
+    assert bool(view.get("inputs")) == permitted
+    if permitted:
+        assert view["inputs"]["available"][0]["resource_id"] == "source-1"
+        assert "thread" not in json.dumps(view["inputs"])
+    assert not view["open"] and not port.calls
+    port.finish("An independent explanation.")
+    assert port.work.journal.load()["result"]["outcome"] == "complete"
+
+
+@pytest.mark.parametrize("operation", ["none", "search", "unrelated", "failed", "bound"])
+def test_limited_preview_cannot_certify_material_processing(tmp_path, operation):
+    from capstone_agent.native_work import delivery_receipt
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    if operation == "search":
+        work_step(port, 1, "agent_tool_search", {"name": "missing"}, failed=True)
+    elif operation != "none":
+        args = dict(command="date" if operation == "unrelated" else 'wc -l "$CAPSTONE_INPUT_1"')
+        work_step(port, 1, "bash", args, failed=operation == "failed")
+    view = work_step(port, 1 if operation == "none" else 2)
+    assert "t1_0" in view["index"]
+    source = view["index"]["t1_0"]["outline"]["material"]
+    assert source["coverage"] == "preview" and source["bytes"] == 4096
+    assert source["id"] == "source-1" and source["version"] == 3
+    assert source["sha256"] == INPUT_RECORD["sha256"] and source["variable"] == "CAPSTONE_INPUT_1"
+    assert str(tmp_path) not in json.dumps(view)
+    output = port.finish("Result.")
+    state = port.work.journal.load()
+    receipt = delivery_receipt(tmp_path, REQUEST, output)
+    assert state["result"]["outcome"] == receipt["outcome"] == ("complete" if operation == "bound" else "limited")
+    assert ("t1_0" in state["result"]["limits"]) == (operation != "bound")
+    assert (output == "Result.") == (operation == "bound")
+
+
+def test_unprocessed_preview_cannot_publish_full_file_claims_even_with_limited_status(tmp_path):
+    from copy import deepcopy
+    from capstone_agent.native_work import _bound_receipt
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    work_step(port, 1)
+    claim = "The last 60 seconds are fully processed. The first 0.6 seconds cover 60 seconds."
+    answer = port.finish(claim)
+    state = port.work.journal.load(replay=True)
+    assert claim not in answer and "preview" in answer and "4096" in answer
+    assert delivery_receipt(tmp_path, REQUEST, answer)["outcome"] == "limited"
+    forged = deepcopy(state)
+    forged["result"]["text"] = claim
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id, QUERY, claim)
+    # Older journals retain their historical meaning.
+    forged["scope"]["material_policy"] = "material-receipt/1"
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id, QUERY, claim)
+    forged["nodes"]["t1_0"]["scope"]["material_policy"] = "material-receipt/1"
+    assert _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace,
+                          REQUEST.parent_attempt_id, QUERY, claim)["outcome"] == "limited"
+
+
+@pytest.mark.parametrize("change", [
+    {"resource": dict(INPUT_RECORD, version=2)}, {"path": "/other"},
+    {"preview": dict(bytes_read=4096, truncated=False, text="not the full document")},
+])
+def test_reject_substituted_material_receipts(tmp_path, change):
+    from capability_agent.runtime.work_graph import InvalidPlan
+
+    port = material_port(tmp_path)
+    with pytest.raises(InvalidPlan, match="material"):
+        work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port, **change))
+    assert not any("receipt" in row for row in port.work.journal.load()["nodes"].values())
+
+
+def sdk_material(tmp_path, data, *, resource_id="source-1"):
+    from hashlib import sha256
+    from capability_agent.runtime.work_graph import digest
+
+    cfg = config()
+    resource = dict(INPUT_RECORD, resource_id=resource_id, file_name="测'量.csv",
+                    size_bytes=len(data), sha256=sha256(data).hexdigest())
+    rpc = tmp_path / "rpc"
+    for folder in ("requests", "responses"):
+        (rpc / folder).mkdir(parents=True)
+    inputs = tmp_path / "inputs"
+    path = inputs / "resources" / resource["resource_id"] / resource["file_name"]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    key = digest(["openfile", resource["resource_id"]]) + ".json"
+    (rpc / "responses" / key).write_text(json.dumps(dict(ok=True, path=str(path), resource=resource)))
+    cfg.update(thinInitialContext=True, resourceReferences=[resource], resourceReferencePath=str(rpc),
+               resourceInputRoot=str(inputs))
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_resource_open", "agent_runtime_tools", "agent_tool_load"]
+    first = select("agent_resource_open", {"resource_id": resource_id}, "openfile")
+    return cfg, first, resource, path
+
+
+def test_sdk_work_inputs_are_versioned_and_bound_without_private_paths(tmp_path):
+    cfg, first, resource, path = sdk_material(tmp_path, "时刻,数值\n".encode("gbk") + b"0,1\n" * 2000)
+    second = select("bash", {"command": 'wc -l < "$CAPSTONE_INPUT_1"'}, "process")
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE])
+    assert all(str(path) not in json.dumps(item, ensure_ascii=False) for item in requests)
+    assert work_view(requests[0])["inputs"]["available"][0]["resource_id"] == "source-1"
+    menu = {row["function"]["name"]: row["function"] for row in requests[0]["tools"]}
+    assert "agent_resource_open" in menu and "bash" in menu and "agent_tool_search" not in menu
+    assert "findings" not in menu["agent_work"]["parameters"]["properties"]
+    inspection = work_view(requests[1])
+    next_menu = {row["function"]["name"] for row in requests[1]["tools"]}
+    assert "agent_resource_open" not in next_menu and "bash" in next_menu
+    assert "时刻,数值" in json.dumps(inspection, ensure_ascii=False)
+    assert inspection["file_access"]["opened"][0]["variable"] == "CAPSTONE_INPUT_1"
+    command = next(r for r in state["nodes"].values() if r.get("tool") == "bash")
+    assert "2001" in command["receipt"]["summary"]
+    assert command["receipt"]["outline"]["program_inputs"][0]["sha256"] == resource["sha256"]
+    assert state["result"]["outcome"] == "complete"
+
+
+@pytest.fixture
+def numeric_python(monkeypatch):
+    import sys
+
+    numeric_bin = ROOT / "packages/pandapower-application/.venv/bin"
+    assert (numeric_bin / "python3").exists(), "Run make setup first"
+    launch = native_pi_launch
+
+    def local_python(**kwargs):
+        argv, env = launch(**kwargs)
+        env["PATH"] = str(numeric_bin) + ":" + env["PATH"]
+        if kwargs["sdk_config"].get("researchChannelPath"):
+            # Exercise the real graph observation wrapper without connecting
+            # the standalone research extension to an enterprise service.
+            config_path = Path(argv[-1])
+            body = json.loads(config_path.read_text())
+            body["extensions"] = [p for p in body["extensions"] if not p.endswith("/general-research.mjs")]
+            fixture = config_path.parent.parent / "graph-sdk.json"
+            body["configPath"] = str(fixture)
+            fixture.write_text(json.dumps(body))
+            fixture.chmod(0o400)
+            argv = (*argv[:-1], str(fixture))
+        return argv, env
+
+    monkeypatch.setattr(sys.modules[__name__], "native_pi_launch", local_python)
+
+
+def test_measurement_assessment_follows_inspected_fields_without_changing_the_previous_journal():
+    from copy import deepcopy
+    from capstone_agent.native_series_report import REVIEW_NOTES, assessment_view
+
+    nodes = {"source": {"tool": "agent_series_analyze"},
+             "field": {"tool": "inspect", "source_node": "source"},
+             "ordinary": {"tool": "lookup"},
+             "f": dict(kind="finding", status="refuted", refs=["field"], targets=["quality"], text="58 Hz"),
+             "g": dict(kind="finding", status="supported", refs=["ordinary"], text="Version 3")}
+    original = deepcopy(nodes)
+    corrected = assessment_view(nodes, "继续")
+    assert nodes == original
+    assert corrected["f"] == dict(nodes["f"], status="limited", text=REVIEW_NOTES[0])
+    assert corrected["g"] == nodes["g"]
+    assert assessment_view(corrected, "继续") == corrected
+
+
+@pytest.mark.parametrize("claim,restricted", [
+    ("No low frequency oscillation. There is a 58 Hz harmonic.", True),
+    ("A peak at ０.５８ Hz.", True),
+    ("The amplitude is 1.25 Hz.", True),
+    ("The repeating peak warrants a second window.", False),
+])
+def test_measurement_finding_cannot_certify_its_own_number(tmp_path, numeric_python, claim, restricted):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_series_report import verify_report
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    sent = []
+
+    def finish():
+        packet = work_view(sent[-1])
+        key, = [k for k in packet["eligible_refs"] if packet["index"][k]["tool"] == "agent_series_analyze"]
+        return select("agent_work", {"deliver": "Check the trend in a separate window.",
+            "questions": [{"id": "peak", "text": "What repeats?"}],
+            "findings": [{"id": "f", "text": claim, "refs": [key], "answers": ["peak"], "status": "supported"}]},
+            "final")
+
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, finish], on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    row, result = state["nodes"]["f"], state["result"]
+    assert answers == [result["text"]]
+    assert len(requests) == 3 and row["targets"] == ["peak"]
+    assert len(row["refs"]) == 1 and row["refs"][0] in result["references"]
+    assert "1.25 Hz" in result["text"] and "58 Hz" not in result["text"]
+    assert delivery_receipt(tmp_path, REQUEST, result["text"])["outcome"] == result["outcome"]
+    from capstone_agent.native_work import _bound_receipt
+    previous = deepcopy(state)
+    previous["scope"]["product_policy"] = "measurement-delivery/6"
+    with pytest.raises(ValueError, match="Measurement policy"):
+        _bound_receipt(previous, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                       REQUEST.instruction, result["text"])
+    if not restricted:
+        assert row["text"] == claim and row["status"] == "supported" and result["outcome"] == "complete"
+        return
+    assert claim not in row["text"] and "measurement" in row["text"]
+    assert row["status"] == result["outcome"] == "limited" and set(result["limits"]) == {"peak", "f"}
+    for status, content in [("supported", claim), ("limited", claim), ("supported", row["text"])]:
+        forged = deepcopy(state["nodes"])
+        forged["f"].update(text=content, status=status)
+        with pytest.raises(ValueError, match="measurement assessment"):
+            verify_report(forged, result, REQUEST.instruction)
+
+
+def test_measurement_fields_are_bound_to_one_checked_result_and_replayed(tmp_path, numeric_python):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_series_report import verify_report
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    sent = []
+
+    def finish():
+        packet = work_view(sent[-1])
+        key, = [k for k in packet["eligible_refs"] if packet["index"][k]["tool"] == "agent_series_analyze"]
+        return select("agent_work", {"deliver": "Compare adjacent windows.",
+            "questions": [{"id": "peak", "text": "What repeats?"}],
+            "findings": [{"id": "f", "field": "signal.2", "refs": [key], "answers": ["peak"]},
+                         {"id": "g", "field": "repeating", "refs": [key], "answers": []}]}, "final")
+
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, finish], on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: None)
+    nodes, result = state["nodes"], state["result"]
+    assert len(requests) == 3 and result["outcome"] == "complete"
+    for key in ("f", "g"):
+        assert nodes[key]["status"] == "supported" and "1.25 Hz" in nodes[key]["text"]
+        assert nodes[key]["refs"] == list(result["references"])
+    assert "Column 2" in nodes["f"]["text"] and nodes["f"]["targets"] == ["peak"]
+    params = next(t["function"]["parameters"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    offered = params["properties"]["findings"]["items"]["properties"]["field"]["enum"]
+    assert "signal.2" in offered and "signal.1" not in offered and "repeating" in offered
+    assert delivery_receipt(tmp_path, REQUEST, result["text"])["outcome"] == "complete"
+    for before, after in (("1.25 Hz", "125 Hz"), ("Column 2", "Column 1"), ("Hz", "kHz")):
+        forged = deepcopy(nodes)
+        forged["f"]["text"] = nodes["f"]["text"].replace(before, after)
+        with pytest.raises(ValueError, match="measurement assessment"):
+            verify_report(forged, result, REQUEST.instruction)
+    with pytest.raises(ValueError, match="measurement assessment"):
+        verify_report(nodes, result, REQUEST.instruction, policy="measurement-delivery/7")
+
+
+@pytest.mark.parametrize("with_graph", [False, True])
+def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, numeric_python, with_graph):
+    from math import sin, pi
+    from capstone_agent.native_materials import _verify_series, material_limits
+
+    name = "agent_series_analyze"
+    data = ("秒,振幅\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, first, resource, path = sdk_material(tmp_path, data)
+    if with_graph:
+        cfg.update(researchChannelPath=str(tmp_path / "channel"), researchTaskId=REQUEST.task_id)
+        cfg["researchRuntime"]["graphSchema"] = "capstone-enterprise-graph/2"
+    second = select(name, {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    draft = "Frequency was 31 Hz.\n\nUse an independent window to confirm the trend."
+    final = {"content": "<capstone-answer>" + draft + "</capstone-answer>"}
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, final],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    body, = answers
+    assert body == state["result"]["text"]
+    assert "31 Hz" not in body and "1.25 Hz" in body and "independent window" in body
+    assert "Prony" in body and "Matrix pencil" in body and "offline example" in body
+    assert "agent_series_analyze" not in body and str(path) not in body
+    assert delivery_receipt(tmp_path, REQUEST, body)["outcome"] == "complete"
+    from capstone_agent.native_work import _bound_receipt
+    from capstone_agent.native_series_report import bind_report, verify_report
+    from copy import deepcopy
+
+    def check(updated):
+        return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                              REQUEST.instruction, updated["result"]["text"])
+    assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
+    assert state["scope"]["product_policy"] == "measurement-delivery/9"
+    assert f"File version {resource['version']}." in body
+    assert f"Content fingerprint `{str(resource['sha256'])[:12]}`" in body and len(body.split("#### Next step")) == 2
+    assert "maximum window amplitude" in body and "different frequencies" in body
+    for mutation in ("reference", "measure", "prose", "owner", "policy", "version", "channel", "threshold"):
+        changed = deepcopy(state)
+        delivery = changed["result"]
+        if mutation == "reference":
+            delivery["references"] = {}
+        elif mutation == "measure":
+            delivery["text"] = body.replace("1.25", "31")
+        elif mutation == "owner":
+            delivery["references"] = dict.fromkeys(delivery["references"], "foreign")
+        elif mutation == "policy":
+            changed["scope"].pop("product_policy")
+        elif mutation == "version":
+            changed["scope"]["product_policy"] = "measurement-delivery/1"
+        elif mutation == "channel":
+            delivery["text"] = body.replace("no live feed", "a live feed")
+        elif mutation == "threshold":
+            delivery["text"] = body.replace("consecutive exceedances", "missed observations")
+        else:
+            delivery["text"] += "\n\nIt was 31 Hz."
+        with pytest.raises(ValueError):
+            check(changed)
+    for raw in ('{"answer": "bad"}', '估计结果为 31 Hz。', "### 标题", "agent_series_analyze"):
+        delivery = bind_report(state["nodes"], dict(text=raw, refs=[], outcome="complete"), "分析本轮数据")
+        assert delivery["outcome"] == "limited" and "重复分量" in delivery["text"]
+        assert "离线示例" in delivery["text"] and raw not in delivery["text"]
+        assert "实时接入与通知建议" in delivery["text"] and "同一事件号" in delivery["text"]
+        basis = f"附件第 {resource['version']} 版"
+        public_text = delivery["text"]
+        assert isinstance(public_text, str)
+        assert basis in public_text and "还有要求或说明未能核实" not in public_text
+        head, step = public_text.split("\n\n#### 下一步\n\n")
+        assert "已知事件" in step
+        published = dict(delivery, references=state["result"]["references"])
+        verify_report(state["nodes"], published, "分析本轮数据")
+        for bad in (head, head.replace(basis, "附件第 99 版") + "\n\n#### 下一步\n\n" + step,
+                    head + "\n\n#### 下一步\n\n已开启在线监控。"):
+            with pytest.raises(ValueError, match="handoff"):
+                verify_report(state["nodes"], dict(published, text=bad), "分析本轮数据")
+    from capstone_agent.native_series_report import _assemblies, _compose, LEGACY_POLICY, timeout_report
+    mixed = deepcopy(state["nodes"])
+    extra = deepcopy(next(r for r in mixed.values() if r.get("tool") == "agent_resource_open"))
+    extra["receipt"]["outline"]["material"].update(id="other", variable="CAPSTONE_INPUT_2")
+    mixed["other"] = extra
+    partial = bind_report(mixed, dict(text=draft, refs=[], outcome="complete"), QUERY)
+    assert partial["outcome"] == "limited" and partial["limits"] == ["other"]
+    assert "1.25 Hz" in partial["text"] and "preview" in partial["text"] and "31 Hz" not in partial["text"]
+    for timeout in (False, True):
+        keys, text = timeout_report(mixed, QUERY) if timeout else (partial["refs"], partial["text"])
+        assert "preview" in text and "1.25 Hz" in text
+        verify_report(mixed, dict(outcome="limited", text=text,
+                                  references={key: mixed[key]["receipt"]["ref"] for key in keys}), QUERY,
+                      timed_out=timeout)
+        with pytest.raises(ValueError):
+            verify_report(mixed, dict(state["result"], outcome="limited"), QUERY, timed_out=timeout)
+    legacy = deepcopy(state)
+    legacy["scope"]["product_policy"] = LEGACY_POLICY
+    for row in legacy["nodes"].values():
+        if "product_policy" in row["scope"]:
+            row["scope"]["product_policy"] = LEGACY_POLICY
+    _, panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=LEGACY_POLICY)
+    legacy["result"]["text"] = _compose(panel, "Retain the original interpretation.", False, False)
+    assert "Proposed live feed" not in legacy["result"]["text"]
+    assert check(legacy)["outcome"] == "complete"
+    old = "measurement-delivery/5"
+    _, old_panel = _assemblies(state["nodes"], state["result"]["references"], False, policy=old)
+    previous = dict(state["result"], outcome="limited", text=_compose(old_panel, "", False, True, policy=old))
+    assert "Some requirements" in previous["text"] and "#### Next step" not in previous["text"]
+    verify_report(state["nodes"], previous, REQUEST.instruction, policy=old)
+    with pytest.raises(ValueError):
+        verify_report(state["nodes"], previous, REQUEST.instruction)
+    assert all(str(path) not in json.dumps(r, ensure_ascii=False) for r in requests)
+    assert name not in {t["function"]["name"] for t in requests[0]["tools"]}
+    assert name in {t["function"]["name"] for t in requests[1]["tools"]}
+    assert "agent_tool_load" not in {t["function"]["name"] for t in requests[1]["tools"]}
+    nodes = state["nodes"]
+    record = next(r for r in nodes.values() if r.get("tool") == name)
+    result = json.loads(record["receipt"]["summary"])
+    assert result["signals"][0]["fft_hz"] == pytest.approx(1.25)
+    assert result["samples"] == 3200 and result["sha256"] == resource["sha256"]
+    source = {"sha256": resource["sha256"]}
+    assert result["band_hz"] == [0, 20]
+    options = {"time_column": 1}
+    for invalid in (
+        dict(result, signals=[dict(result["signals"][0], repeated_peak_hz=2.5, repeated_amplitude=1)]),
+        dict(result, signals=[dict(result["signals"][0], fft_hz=1.251)]),
+        dict(result, signals=[dict(result["signals"][0], label="signal | **not a table**")]),
+        dict(result, modes=dict(result["modes"], column=1)),
+        dict(result, modes=dict(result["modes"], target_hz=2.5)),
+        dict(result, modes=dict(result["modes"], narrow_rms=[0, -1, 2])),
+        dict(result, modes=dict(result["modes"], fit_start_s=99)),
+        dict(result, replay=dict(result["replay"], column=1)),
+        dict(result, replay=dict(result["replay"], first_clear_s=9)),
+        dict(result, replay=dict(result["replay"], first_candidate_s=13.5)),
+        dict(result, replay=dict(result["replay"], confirm_above=.5)),
+    ):
+        with pytest.raises(ValueError):
+            _verify_series(invalid, source, options)
+    old = dict(result, schema="sampled-series/1")
+    old.pop("auxiliary_time_columns")
+    old["modes"] = {k: v for k, v in result["modes"].items() if k != "column"}
+    old["replay"] = {k: v for k, v in result["replay"].items() if k != "column"}
+    _verify_series(old, source, options, history=True)
+    with pytest.raises(ValueError):
+        _verify_series(old, source, options)
+    assert "1.25" in json.dumps(work_view(requests[-1]))
+    assert not material_limits(nodes, [])
+    assert state["result"]["outcome"] == "complete"
+    record["receipt"]["summary"] = json.dumps(dict(result, samples=120))
+    with pytest.raises(ValueError):
+        material_limits(nodes, [])
+
+
+def test_range_retry_reuses_unchanged_coverage_and_allows_another_interval(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path, ranges=True)
+    name = "agent_resource_read"
+
+    def segment(offset, step):
+        args = dict(resource_id=INPUT_RECORD["resource_id"], offset=offset, length=128)
+        receipt = dict(resource=INPUT_RECORD, offset=offset, length=128)
+        details = dict(ok=True, capability=name, result=dict(ok=True, path="fragment", receipt=receipt))
+        work_step(port, step, name, args, details)
+        return args
+
+    args = segment(0, 0)
+    work_step(port, 1, "agent_tool_load", {})
+    before = work_step(port, 2)
+    assert "t1_0" in before["eligible_refs"]
+    repeat = dict(tool=name, id="changed-request", fingerprint=digest(dict(reversed(list(args.items())))))
+    reply = port.exchange(dict(type="work_request", seq=9, operation="choose",
+                               payload=dict(request=port.claim, proposal={}, calls=[repeat])))
+    assert not reply["result"]["accepted"] and not port.calls
+    segment(128, 3)
+    state = port.work.journal.load(replay=True)
+    assert [r["receipt"]["outline"]["material"]["offset"] for r in state["nodes"].values()
+            if r.get("tool") == name] == [0, 128]
+
+
+def test_failed_discovery_cannot_be_dispatched_again_in_the_same_revision(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    args = {"query": "not-an-admitted-name", "exact_contract": True}
+    work_step(port, 0, "agent_tool_search", args, failed=True)
+    work_step(port, 1)
+    repeat = dict(tool="agent_tool_search", id="retry", fingerprint=digest(dict(reversed(list(args.items())))))
+    response = port.exchange(dict(type="work_request", seq=6, operation="choose",
+                                  payload=dict(request=port.claim, proposal={}, calls=[repeat])))
+    assert response["result"]["accepted"] is False
+    assert "catalog selection" in response["result"]["diagnostic"]
+    assert not port.calls
+    work_step(port, 2, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    assert port.work.journal.load()["settled"].keys() == {"call-0", "call-2"}
+
+
+def same_work_request(number, previous=None, *, work_id="work-a", thread="thread-a"):
+    from hashlib import sha256
+    attempt = f"attempt-{number}"
+    task = "pi-" + sha256((attempt + "\0conversation").encode()).hexdigest()
+    source = dict(attempt_id=previous, thread_id=thread) if previous else None
+    session = dict(schema="session-work/1", thread_id=thread, work_id=work_id, research_id="research",
+                   attempt_id=attempt, goal_revision=1, previous=previous)
+    native = dict(work_mode="aligned", session_work=session, selected_task_source=source,
+                  policy=dict(allowed_tools=["read", "bash"]), records_truncated=False,
+                  selected_task_records=[dict(source, historical_only=True, instruction=QUERY)] if source else [])
+    cfg = config()
+    cfg["context"].update(business_context={"workspace_id": thread}, selected_task_source=source)
+    req = SimpleNamespace(task_id=task, instruction=QUERY, parent_attempt_id=attempt, managed_workspace="workspace-1",
+                          native_context=native, business_context=cfg["context"]["business_context"])
+    return cfg, req
+
+
+def test_recover_verified_measurement_after_grant_loss_without_replaying_model_or_file(
+        tmp_path, numeric_python, monkeypatch):
+    from math import sin, pi
+    from capstone_agent.general_pi_server import GeneralPiStorage
+    from capstone_agent.native_work import NativeWork
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+
+    def prepare(index, previous):
+        session, request = same_work_request(index, previous)
+        request.executor_identity = runtime
+        request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": [] if previous else ["source-1"]}
+        cfg, first, _, path = sdk_material(tmp_path / f"resources{index}", data)
+        cfg.update(context=session["context"], taskId=request.task_id)
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        cfg["input"]["text"] = request.instruction
+        return request, cfg, first, path
+
+    original, cfg, first, _ = prepare(1, None)
+    second = select("agent_series_analyze", {"time_column": 1}, "measure")
+    captured = []
+
+    def interrupted(port, *args, **kwargs):
+        port.interrupt(InterruptedError())
+        captured.append(port.work.journal.load(replay=True))
+        raise InterruptedError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NativeWork, "finish", interrupted)
+        with pytest.raises(InterruptedError):
+            run_sdk(tmp_path, cfg, [first, second, DONE], storage=storage, task=original)
+    prior, = captured
+    assert prior["interruption"]["model"] == "permitted" and prior["result"] is None
+    assert prior["status"] == "interrupted"
+    failed = dict(task_id=original.task_id, parent_attempt_id=original.parent_attempt_id,
+                  status="failed", answer="", failure=dict(code="native_execution_interrupted", phase="execution"))
+    storage.save(vars(original), failed)
+    current, cfg, _, path = prepare(2, original.parent_attempt_id)
+    path.unlink()
+    sent, answers = [], []
+    replies = [select("agent_show_saved_result", {}, "recover")]
+    requests, _, state = run_sdk(tmp_path, cfg, replies, storage=storage, task=current, on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    packet = work_view(requests[0])
+    assert packet["historical_work"]["recovery"]["model"] == "permitted"
+    assert "judgments" not in packet["historical_work"]
+    assert packet["inputs"]["results"][0]["show"] == "agent_show_saved_result"
+    assert len(requests) == 1 and "1.25 Hz" in answers[0]
+    assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+    assert state["status"] == "done" and state["result"]["outcome"] == "complete"
+    assert delivery_receipt(tmp_path, current, answers[0])["outcome"] == "complete"
+    retained = storage.load(original.task_id)
+    assert retained and retained["result"] == failed
+    from capstone_agent.native_work import _exit_products
+    from copy import deepcopy
+    checked = dict(same=True, allowed=True)
+    source, = _exit_products(prior, failed, **checked)
+    assert prior["nodes"][source]["tool"] == "agent_series_analyze"
+    for terminal in [dict(failed, status="cancelled"), dict(failed, failure={}),
+                     dict(failed, failure={"phase": "persistence", "code": "native_execution_interrupted"})]:
+        assert not _exit_products(prior, terminal, **checked)
+    for flag in checked:
+        assert not _exit_products(prior, failed, **{**checked, flag: False})
+    for mutation in ("pending_read", "pending_action", "cleanup", "late", "wrong_revision", "unknown", "owner"):
+        changed = deepcopy(prior)
+        if mutation == "pending_read":
+            changed["unresolved"]["pending"] = "unchanged"
+        elif mutation == "pending_action":
+            changed["prior_direct"] = ["pending"]
+        elif mutation == "cleanup":
+            changed["interruption"]["reason"] = "cleanup_unconfirmed"
+        elif mutation == "late":
+            changed["nodes"][source]["observed_at"] = prior["seq"]
+        elif mutation == "wrong_revision":
+            changed["nodes"][source]["revision"] += 1
+        elif mutation == "unknown":
+            changed["interruption"]["model"] = "unknown"
+        else:
+            changed["interruption"]["owner"] = "wrong"
+        assert not _exit_products(changed, failed, **checked)
+
+
+def save_work(root, storage, number, previous=None, **options):
+    from capstone_agent.native_work import delivery_receipt
+    cfg, req = same_work_request(number, previous, **options)
+    port = configure_work(root, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    work_step(port, 0, "read", dict(path="confidential"))
+    view = work_step(port, 1)
+    port.finish("Saved.")
+    receipt = delivery_receipt(root, req, "Saved.")
+    storage.save(vars(req), dict(task_id=req.task_id, parent_attempt_id=req.parent_attempt_id, status="completed",
+                                 answer="Saved.", work_receipt=receipt))
+    return view, port.work.journal.load(), req
+
+
+def test_session_log_retains_work_and_never_treats_history_as_evidence(tmp_path):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    identity = None
+    previous = None
+    for revision in range(1, 8):
+        _, state, req = save_work(tmp_path, storage, revision, previous)
+        identity = identity or state["work_id"]
+        assert (state["work_id"], state["revision"]) == (identity, revision)
+        if revision > 1:
+            assert state["predecessor"]["run"] == previous
+            assert state["predecessor"]["revision"] == revision - 1
+        assert len(state["nodes"]) == 1 and not state["result"]["references"]
+        previous = req.parent_attempt_id
+
+
+@pytest.mark.parametrize("change", ["none", "version", "grant", "owner", "attempt", "thread", "work", "research",
+                                   "previous", "rollback", "receipt", "answer", "record", "pages", "unselected"])
+def test_session_source_requires_current_binding_and_verified_delivery(tmp_path, change):
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    _, prior, original = save_work(tmp_path, storage, 1)
+    cfg, req = same_work_request(2, original.parent_attempt_id)
+    native = req.native_context
+    link = native["session_work"]
+    if change == "version":
+        cfg["resourceReferences"] = [INPUT_RECORD]
+    if change == "grant":
+        native["policy"]["allowed_tools"] = ["read"]
+    if change == "owner":
+        req.managed_workspace = "workspace-2"
+    if change == "attempt":
+        link["attempt_id"] = "not-this-attempt"
+    if change == "thread":
+        link["thread_id"] = "thread-b"
+    if change == "work":
+        link["work_id"] = "other"
+    if change == "research":
+        link["research_id"] = "other"
+    if change == "previous":
+        link["previous"] = "attempt-0"
+    if change == "rollback":
+        link["goal_revision"] = 0
+    if change in {"receipt", "answer", "record"}:
+        record = storage.load(original.task_id)
+        assert record
+        if change == "receipt":
+            record["result"]["work_receipt"]["through"] += 1
+        elif change == "answer":
+            record["result"]["answer"] = "replaced"
+        else:
+            record["request"]["instruction"] = "replacement"
+        storage.save(record["request"], record["result"])
+    if change == "pages":
+        native["selected_task_records"][0]["attempt_id"] = "another"
+    if change == "unselected":
+        native["selected_task_source"] = None
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    view = work_step(port, 0)
+    assert not view["index"] and not view["eligible_refs"] and not view["observations"]
+    if change in {"none", "version", "grant"}:
+        assert view["revision"] == 2 and port.work.journal.load()["work_id"] == prior["work_id"]
+        history = view["historical_work"]
+        assert history["historical_only"] and history["source_attempt"] == original.parent_attempt_id
+        assert history["source_compatible"] == (change == "none")
+        if change != "none":
+            assert not ({"judgments", "instruction"} & history.keys())
+    else:
+        assert view["revision"] == 1 and "historical_work" not in view
+
+
+def test_aligned_context_links_only_the_selected_revision_of_the_current_work():
+    from capstone_agent.enterprise_context import WorkBinding
+    from capstone_agent.native_task_context import checked_native_context, native_context_for
+    from test_research_policy_compatibility import registered_binding
+
+    binding = registered_binding("1.2.0")
+    task = SimpleNamespace(binding=WorkBinding("thread-A", "work-B", "case"), goal_revision=2,
+                           task_state_ref="attempt-1")
+    source = {"thread_id": "thread-A", "attempt_id": "attempt-1"}
+
+    def read(**kwargs):
+        return dict(**source, schema="capstone-selected-task-records/1", events=[], historical_only=True,
+                    instruction="prior request", next_after=0, has_more=False)
+
+    claim = SimpleNamespace(submission={"work_mode": "aligned"}, thread_id="thread-A",
+                            attempt=SimpleNamespace(attempt_id="attempt-2"),
+                            task_context=task, selected_task_reader=SimpleNamespace(read=read))
+    context = native_context_for(claim, binding)
+    link = context["session_work"]
+    assert link == dict(schema="session-work/1", attempt_id="attempt-2", thread_id="thread-A",
+                        work_id="work-B", research_id="case", goal_revision=2, previous="attempt-1")
+    for change in (dict(schema="session-work/2"), dict(thread_id="elsewhere"), dict(attempt_id="attempt-1"),
+                   dict(unknown=True), dict(previous="unselected"), dict(goal_revision=True), dict(work_id="../")):
+        with pytest.raises(ValueError):
+            checked_native_context(dict(context, session_work={**link, **change}))
+    with pytest.raises(ValueError):
+        checked_native_context({k: v for k, v in context.items() if k != "work_mode"})
+    for different in (None, "older-attempt"):
+        task.task_state_ref = different
+        assert native_context_for(claim, binding)["session_work"]["previous"] is None
+    claim.submission = {}
+    assert "session_work" not in native_context_for(claim, binding)
+
+
+def test_no_match_is_observed_once_and_recovery_retains_the_open_material(tmp_path):
+    from capstone_agent.native_work import delivery_receipt
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    args = {"query": "no such selection"}
+    work_step(port, 1, "agent_tool_search", args)
+    for step in range(2, 5):
+        work_step(port, step)
+        call = dict(tool="agent_tool_search", id=f"retry-{step}", fingerprint=digest(args))
+        rejected = port.exchange(dict(type="work_request", seq=3*step+3, operation="choose",
+                                      payload=dict(request=port.claim, proposal={}, calls=[call])))
+        assert rejected["result"]["accepted"] is False and not port.calls
+    route = port.exchange(dict(type="work_request", seq=16, operation="next", payload={}))["result"]
+    assert route["action"] == "limited" and route["reason"] == "no_progress"
+    answer = port.finish_limit(route)
+    saved = port.work.journal.load(replay=True)
+    assert len(saved["nodes"]) == 2
+    assert saved["result"]["limits"] == ["t1_0"]
+    assert delivery_receipt(tmp_path, REQUEST, answer)["outcome"] == "limited"
+
+
+def test_closed_directory_requires_a_new_selection_until_a_tool_load(tmp_path):
+    cfg = config()
+    cfg.update(thinInitialContext=True, contextFiles=[
+        {"path": "verified-programming-environment", "content": "runtime guide"}])
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    gateway = gateway_config(cfg, None)
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["dataGateway"]["catalog"]["entry_tools"] = []
+    requests, _, _ = run_sdk(tmp_path, cfg, [
+        select("agent_runtime_tools", {}, "list"),
+        select("agent_runtime_tools", {"section": "environment"}, "guide"),
+        select("agent_tool_load", {"names": ["agent_tool_search"]}, "load"),
+        select("agent_runtime_tools", {}, "updated"), DONE], gateway)
+    def directory(index):
+        return next(tool["function"]["parameters"] for tool in requests[index]["tools"]
+                    if tool["function"]["name"] == "agent_runtime_tools")
+    assert "anyOf" not in directory(0)
+    for index in (1, 2):
+        params = directory(index)
+        assert params["properties"]["guide"]["enum"] == [True]
+        assert {"required": ["section"]} in params["anyOf"]
+        assert all(row["required"] and "include_tools" not in row["required"] for row in params["anyOf"])
+    assert "anyOf" not in directory(3)
+
+
+def test_work_menu_loads_deferred_search_without_a_second_answer_format(tmp_path):
+    cfg = config()
+    cfg.update(thinInitialContext=True, contextFiles=[
+        {"path": "answer-format", "content": "legacy-envelope-example"},
+        {"path": "verified-programming-environment", "content": "installed-runtime-description"},
+    ])
+    gateway = gateway_config(cfg, None)
+    cfg["dataGateway"]["onDemandTools"] = True
+    cfg["dataGateway"]["catalog"]["entry_tools"] = []
+    cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load", "agent_tool_search"]
+    requests, _, state = run_sdk(tmp_path, cfg, [
+        select("agent_runtime_tools", {"guide": True, "include_tools": True}, "catalog"),
+        select("agent_runtime_tools", {"section": "environment"}, "environment"),
+        select("agent_tool_load", {"names": ["agent_tool_search"]}, "load"),
+        select("agent_tool_search", {"query": "missing"}, "search"), DONE,
+    ], gateway)
+    def menu(index):
+        return {row["function"]["name"] for row in requests[index]["tools"]}
+    assert "agent_tool_search" not in menu(0)
+    assert "agent_tool_load" not in menu(0) and "agent_tool_load" in menu(1)
+    offered = next(t["function"] for t in requests[1]["tools"] if t["function"]["name"] == "agent_tool_load")
+    names = offered["parameters"]["properties"]["names"]["items"]["enum"]
+    assert "agent_tool_search" in names and "bash" not in names
+    assert "agent_tool_search" in menu(3)
+    assert "legacy-envelope-example" not in json.dumps(requests)
+    assert "installed-runtime-description" not in json.dumps(requests[:2])
+    assert "installed-runtime-description" in json.dumps(requests[2])
+    assert state["result"]["outcome"] == "limited"
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("agent_resource_open", {"resource_id": "source-1"}),
+    ("agent_tool_load", {"names": ["bash"]}),
+    ("agent_runtime_tools", {"guide": True}),
+])
+def test_host_selection_is_stable_even_when_unrelated_work_runs(tmp_path, tool, args):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path)
+    work_step(port, 0, tool, args, input_observation(port) if tool == "agent_resource_open" else None)
+    work_step(port, 1, "bash", {"command": "pwd"})
+    work_step(port, 2)
+    call = dict(id="again", tool=tool, fingerprint=digest(args))
+    result = port.exchange(dict(type="work_request", seq=9, operation="choose",
+                                payload=dict(request=port.claim, proposal={}, calls=[call])))
+    assert result["result"]["accepted"] is False and not port.calls
+    assert len(port.work.journal.load(replay=True)["nodes"]) == 2
+    if tool != "agent_resource_open":
+        work_step(port, 3, "agent_tool_load", {"names": ["read"], "replace": True})
+        work_step(port, 4, tool, args)
+        assert len(port.work.journal.load(replay=True)["nodes"]) == 4
+
+
+def test_transient_failure_does_not_consume_the_open_file_selection(tmp_path):
+    port = material_port(tmp_path)
+    args = {"resource_id": "source-1"}
+    work_step(port, 0, "agent_resource_open", args, failed=True)
+    work_step(port, 1, "agent_resource_open", args, input_observation(port))
+    assert port.work.journal.load(replay=True)["nodes"]["t6_0"]["status"] == "ok"
+
+
+def _selected_material(tmp_path, monkeypatch, *, unavailable=False):
+    from math import sin, pi
+    from uuid import UUID
+    from itertools import count
+    from capability_agent.runtime import work_runtime
+    from capability_agent.runtime.work_graph import digest
+
+    data = ("秒,振幅\n" + "".join(f"{i/40},{sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, _, resource, path = sdk_material(tmp_path, data)
+    ids = count(1)
+    monkeypatch.setattr(work_runtime, "uuid4", lambda: UUID(int=next(ids)))
+    for num in range(1, 5):
+        key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
+        record = dict(ok=True, path=str(path), resource=resource)
+        if unavailable:
+            record = dict(ok=False, error="File unavailable")
+        (tmp_path / "rpc" / "responses" / key).write_text(json.dumps(record))
+    return cfg, resource, path, data
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_application_selection_runs_the_checked_graph_before_any_model(tmp_path, numeric_python, monkeypatch, corrupt):
+    cfg, resource, path, data = _selected_material(tmp_path, monkeypatch)
+    if corrupt:
+        path.write_bytes(data.replace(b"0.0,", b"0.9,", 1))
+    item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+    selection = {"schema": "work-selection/1", "requirements": [
+        dict(item, id="a", quote="Inspect", start=0, operation="preview", parameters={}),
+        dict(item, id="b", quote="selected source", start=12, operation="series",
+             parameters=dict(time_column=1, columns=[2], last_seconds=30)),
+    ]}
+    task = SimpleNamespace(**vars(REQUEST), native_context={"work_selection": selection, "work_mode": "aligned"})
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [DONE], task=task,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]]
+    assert ("1.25 Hz" in answers[0]) != corrupt
+    assert delivery_receipt(tmp_path, task, answers[0])["outcome"] == state["result"]["outcome"]
+    assert len(requests) == 1 and state["model_count"] == 1
+    assert state["read_count"] == 2
+    actions = [row for row in state["nodes"].values() if row["kind"] == "read"]
+    assert {r["tool"] for r in actions} == {"agent_resource_open", "agent_series_analyze"}
+    assert all("host_required" in row for row in actions)
+    rules = [row for row in state["nodes"].values() if row.get("host_requirement")]
+    assert len(rules) == 2
+    assert state["result"]["outcome"] == ("limited" if corrupt else "complete")
+    if not corrupt:
+        assert all(row["status"] == "resolved" for row in rules)
+        report = json.loads(next(row["receipt"]["summary"] for row in actions if row["tool"] == "agent_series_analyze"))
+        assert report["samples"] == 1200 and report["source_rows"] == 3200
+        assert "1.25" in json.dumps(work_view(requests[0]))
+        assert str(path) not in json.dumps(requests, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("outcome", ["measured", "short", "tiny", "unavailable", "corrupt"])
+def test_selected_report_never_starts_a_model_or_substitutes_a_preview(tmp_path, numeric_python, monkeypatch, outcome):
+    from copy import deepcopy
+    from capstone_agent.native_materials import verify_predecessor
+    cfg, resource, path, data = _selected_material(tmp_path, monkeypatch, unavailable=outcome == "unavailable")
+    session, task = same_work_request(1)
+    cfg.update(context=session["context"], taskId=task.task_id)
+    seconds = {"short": 90, "tiny": 0.5}.get(outcome, 30)
+    task.instruction = cfg["input"]["text"] = f"取最后 {seconds} 秒。"
+    item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+    chosen: dict[str, Any] = dict(item, id="calculation", start=0, quote=task.instruction, operation="series",
+                  parameters=dict(time_column=1, columns=[2], last_seconds=seconds))
+    selection = dict(schema="work-selection/2", delivery="report", requirements=[chosen])
+    task.native_context.update(work_selection=selection,
+                               work_inputs={"schema": "work-inputs/1", "attached": [resource["resource_id"]]})
+    if outcome == "corrupt":
+        path.write_bytes(data.replace(b"0.0,", b"0.9,", 1))
+    answers = []
+    requests, events, state = run_sdk(tmp_path, cfg, [], task=task,
+                                      on_checkpoint=lambda answer, events: answers.append(answer))
+    assert not requests and not any(event["type"] == "turn_start" for event in events)
+    assert state["read_count"] == (1 if outcome == "unavailable" else 2)
+    key = state["scope"]["output_read"]
+    measured = state["nodes"][key]
+    assert measured["tool"] == "agent_series_analyze" and measured["arguments"]["last_seconds"] == seconds
+    assert answers == [state["result"]["text"]] and str(path) not in answers[0]
+    receipt = delivery_receipt(tmp_path, task, answers[0])
+    expected = "complete" if outcome == "measured" else "limited"
+    assert receipt["acceptance"]["verdict"] == receipt["outcome"] == expected
+    assert ("1.25 Hz" in answers[0]) == (outcome == "measured")
+    if outcome == "measured":
+        assert "1200" in answers[0] and state["result"]["references"] == {key: measured["receipt"]["ref"]}
+        copy = deepcopy(state)
+        copy["scope"]["output_selection"] = "0" * 64
+        for row in copy["nodes"].values():
+            if "scope" in row:
+                row["scope"]["output_selection"] = "0" * 64
+        with pytest.raises(ValueError):
+            verify_predecessor(copy)
+    else:
+        assert not state["result"]["references"] and state["result"]["limits"]
+        expected = {"short": "未缩短", "unavailable": "尚未开始", "corrupt": "所选版本", "tiny": "更长的时窗"}
+        assert "模型" not in answers[0] and "已" in answers[0] and expected[outcome] in answers[0]
+    chosen["parameters"]["columns"] = [3]
+    with pytest.raises(ValueError):
+        delivery_receipt(tmp_path, task, answers[0])
+
+
+def test_invalid_calculation_is_local_to_the_action_and_does_not_hide_other_work(tmp_path):
+    port = material_port(tmp_path)
+    work_step(port, 0, "agent_resource_open", dict(resource_id="source-1"), input_observation(port))
+    work_step(port, 1, "agent_series_analyze", {}, {"capability": "unverified", "selection": {}})
+    work_step(port, 2, "write", {"path": "independent.txt", "content": "available"})
+    state = port.work.journal.load()
+    failed = next(row for row in state["nodes"].values() if row.get("tool") == "agent_series_analyze")
+    assert failed["status"] == "error" and failed["receipt"]["outline"]["rejected"] == "calculation_receipt"
+    assert any(row.get("tool") == "write" and row["status"] == "ok" for row in state["nodes"].values())
+
+
+def _source_transition(tmp_path, timestamped):
+    from datetime import datetime, timedelta
+    from math import sin, pi
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    executor = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+
+    def series(rate, hz):
+        def coordinate(i):
+            if timestamped and rate == 50:
+                return (datetime(2026, 1, 1) + timedelta(seconds=i/rate)).isoformat()
+            return i/rate
+        return ("time,channel\n" + "".join(f"{coordinate(i)},{sin(2*pi*hz*i/rate)}\n" for i in range(rate*90))).encode()
+
+    def setup(index, old=None, *, goal=1, previous="attempt-1"):
+        session, request = same_work_request(index, previous if old else None)
+        request.instruction = "换成文件 B，告警设计先保留。" if old else "只看最后 60 秒。"
+        if previous != "attempt-1":
+            request.instruction = "继续。"
+        request.executor_identity = executor
+        request.native_context["session_work"]["goal_revision"] = goal
+        data = series(50, 1.25) if old else series(40, .75)
+        cfg, first, resource, path = sdk_material(tmp_path / f"case{index}", data, resource_id="B" if old else "A")
+        cfg.update(taskId=request.task_id, context=session["context"])
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        cfg["input"]["text"] = request.instruction
+        if old:
+            cfg["resourceReferences"].insert(0, old)
+        request.native_context.update(resource_manifests=cfg["resourceReferences"],
+                                      work_inputs={"schema": "work-inputs/1", "attached": [resource["resource_id"]]})
+        if previous != "attempt-1":
+            request.native_context["work_inputs"]["attached"] = []
+        return cfg, request, first, resource, path
+
+    cfg, original, first, a, _ = setup(1)
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
+
+    _, _, prior = run_sdk(tmp_path, cfg, [first, select("agent_series_analyze", {"time_column": 1}, "measure"), DONE],
+                          task=original, storage=storage, on_checkpoint=save)
+    text = prior["result"]["text"]
+    assert replies == [text] and "2400" in text and "0.75 Hz" in text
+    storage.save(vars(original), dict(task_id=original.task_id, parent_attempt_id=original.parent_attempt_id,
+                 status="completed", answer=text, work_receipt=delivery_receipt(tmp_path, original, text)))
+    return storage, setup, a, executor
+
+
+@pytest.mark.parametrize("timestamped", [True, False])
+def test_new_attachment_can_take_the_previous_window_but_never_its_results(tmp_path, numeric_python, timestamped):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan, digest
+    from capstone_agent.native_materials import verify_predecessor
+
+    storage, setup, a, executor = _source_transition(tmp_path, timestamped)
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
+
+    cfg, second, _, b, path = setup(2, a)
+    root = Path(cfg["resourceReferencePath"])
+    name = digest(["new-analysis", "B"]) + ".json"
+    (root / "responses" / name).write_text(json.dumps(dict(ok=True, path=str(path), resource=b)))
+    sent = []
+
+    axis = {} if timestamped else {"time_column": 1}
+
+    def select_scope():
+        assert_current_request_last(sent[0], second.instruction)
+        inputs = work_view(sent[0])["inputs"]
+        assert "results" not in inputs
+        offer = inputs["previous_scope"]
+        assert offer["resource_id"] == "B" and offer["variable"] == "CAPSTONE_INPUT_2"
+        assert offer["file_name"] == b["file_name"] and offer["version"] == b["version"]
+        assert offer["attached_here"] is True and offer["tool"] == "agent_series_analyze"
+        assert offer["parameters"] == {"last_seconds": 60}
+        assert "result_digest" not in str(offer) and "0.75 Hz" not in str(offer)
+        tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
+        assert not {"agent_work", "agent_resource_open", "agent_tool_load", "agent_resource_read"} & tools.keys()
+        assert not {"bash", "write"} & tools.keys()
+        assert "agent_runtime_tools" in tools
+        schema = next(t["function"] for t in sent[0]["tools"] if t["function"]["name"] == "agent_series_analyze")
+        assert "result_ref" not in schema["parameters"]["properties"]
+        assert schema["parameters"]["properties"]["scope_ref"]["enum"] == [offer["scope_ref"]]
+        assert "delivery" in schema["parameters"]["required"]
+        params = dict(axis, scope_ref=offer["scope_ref"], delivery="report" if timestamped else "inspect")
+        return select("agent_series_analyze", params, "new-analysis")
+
+    steps = [select_scope] if timestamped else [select_scope, DONE]
+    _, _, state = run_sdk(tmp_path, cfg, steps, task=second, storage=storage,
+                          on_request=sent.append, on_checkpoint=save)
+    assert len(sent) == len(steps) and ("reported_from" in state["result"]) == timestamped
+    assert state["result"]["acceptance"]["verdict"] == "reported"
+    assert replies[-1] == state["result"]["text"]
+    assert len(list((root / "requests").iterdir())) == 1 and (root / "requests" / name).is_file()
+    measured, = state["nodes"].values()
+    assert measured["status"] == "ok", measured["receipt"].get("summary")
+    outline = measured["receipt"]["outline"]
+    assert outline["program_inputs"] == [dict(id="B", version=b["version"], sha256=b["sha256"])]
+    proof = outline["calculation"]
+    assert "revalidation" not in proof and "repetition" not in proof and "reference" not in proof
+    assert proof["replacement"]["effects"] == ["bind", "run"]
+    assert proof["scope_choice"] == dict(route="carried", ticket=state["scope"]["replacement"])
+    assert proof["options"] == dict(axis, last_seconds=60, input="CAPSTONE_INPUT_2")
+    assert "沿用前次选定的分析范围" in state["result"]["text"]
+    assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
+    assert delivery_receipt(tmp_path, second, state["result"]["text"])["revision"] == 2
+    for tamper in ("source", "scope", "effects", "parent", "grant", "choice", "removed"):
+        copied = deepcopy(state)
+        row, = copied["nodes"].values()
+        receipt = row["receipt"]["outline"]
+        if tamper == "source":
+            receipt["program_inputs"][0]["id"] = "A"
+        elif tamper == "scope":
+            receipt["calculation"]["options"]["last_seconds"] = 30
+        elif tamper == "effects":
+            receipt["calculation"]["replacement"]["effects"] = ["lookup"]
+        elif tamper == "parent":
+            copied["predecessor"]["revision"] += 1
+        elif tamper == "choice":
+            receipt["calculation"]["scope_choice"]["route"] = "independent"
+        elif tamper == "removed":
+            receipt["calculation"].pop("scope_choice")
+        else:
+            copied["scope"]["work_inputs"] = "a"*64
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(copied)
+
+    for i, case in enumerate(("declined", "changed_goal", "changed_method", "different_catalog", "ambiguous"), 3):
+        cfg, request, _, _, _ = setup(i, a, goal=2 if case == "changed_goal" else 1)
+        if case == "changed_method":
+            request.executor_identity = dict(executor, executor_revision="c"*64)
+        elif case == "different_catalog":
+            cfg["resourceReferences"][0] = dict(a, version=int(a["version"]) + 1)
+        elif case == "ambiguous":
+            request.native_context["work_inputs"]["attached"].append("A")
+        requests, _, passive = run_sdk(tmp_path, cfg, [DONE], task=request, storage=storage)
+        assert ("previous_scope" in work_view(requests[0])["inputs"]) == (case == "declined")
+        assert not passive["nodes"] and not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+
+    # Replay the same failed route as the local service. The B preview did
+    # not settle the pending choice, even if the request names B exactly.
+    for number, carry in ((8, True), (9, False)):
+        cfg, request, open_b, b, _ = setup(number, a)
+        sent = []
+        directory = select("agent_runtime_tools", {}, "catalog")
+        menu = select("agent_tool_load", dict(names=["agent_resource_open"]), "load")
+        unselected = select("agent_series_analyze", dict(input="CAPSTONE_INPUT_2", **axis), "unselected")
+
+        def choose_after_open():
+            offer = work_view(sent[0])["inputs"]["previous_scope"]
+            assert all(work_view(r)["inputs"]["previous_scope"] == offer for r in sent)
+            loader = next(t["function"]["parameters"] for t in sent[1]["tools"]
+                          if t["function"]["name"] == "agent_tool_load")
+            assert "agent_resource_open" in loader["properties"]["names"]["items"]["enum"]
+            assert "bash" in loader["properties"]["names"]["items"]["enum"]
+            for step in sent[3:]:
+                options = {t["function"]["name"]: t["function"]["parameters"] for t in step["tools"]}
+                assert "bash" in options
+                assert options["agent_resource_open"]["properties"]["resource_id"]["enum"] == ["A"]
+                entries = {item["resource_id"]: item for item in work_view(step)["inputs"]["available"]}
+                assert entries["B"]["opened_as"] == "CAPSTONE_INPUT_2" and "opened_as" not in entries["A"]
+                assert "closed_opens" not in work_view(step)["inputs"]
+            assert work_view(sent[-1])["decision_need"]["recovery"]["stage"] == "correct"
+            schema = next(t["function"]["parameters"] for t in sent[-1]["tools"]
+                          if t["function"]["name"] == "agent_series_analyze")
+            assert schema["properties"]["scope_ref"]["enum"] == [offer["scope_ref"], "current"]
+            assert ("time_column" in schema["properties"]) is not timestamped
+            assert "input" not in schema["properties"]
+            assert schema["required"] == ["scope_ref"]
+            params = dict(axis, scope_ref=offer["scope_ref"] if carry else "current", input="CAPSTONE_INPUT_2")
+            return select("agent_series_analyze", params, "on-opened-input")
+
+        _, _, current = run_sdk(tmp_path, cfg, [directory, menu, open_b, unselected, choose_after_open, DONE],
+                                task=request, storage=storage, on_request=sent.append, on_checkpoint=save)
+        assert len(sent) == 6 and len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
+        assert "previous_scope" not in work_view(sent[-1])["inputs"]
+        measurement, = [r for r in current["nodes"].values() if r.get("tool") == "agent_series_analyze"]
+        assert measurement["status"] == "ok"
+        record = measurement["receipt"]["outline"]["calculation"]
+        assert record["scope_choice"]["route"] == ("carried" if carry else "independent")
+        assert record["options"].get("last_seconds") == (60 if carry else None)
+        assert record["options"]["time_column"] == 1
+        assert ("3000" if carry else "4500") in current["result"]["text"]
+        assert ("replacement" in record) == carry
+        assert "1.25 Hz" in current["result"]["text"] and "0.75 Hz" not in current["result"]["text"]
+        assert delivery_receipt(tmp_path, request, current["result"]["text"])["revision"] == 2
+        record.pop("scope_choice")
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(current)
+
+
+def test_resume_an_unresolved_replacement_requires_a_new_choice(tmp_path, numeric_python):
+    from copy import deepcopy
+    from capability_agent.runtime.work_graph import InvalidPlan, digest
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.native_materials import verify_predecessor
+    from capstone_agent.native_work import _selected_work, _source_revision
+
+    storage, setup, a, executor = _source_transition(tmp_path, True)
+    previous = "attempt-1"
+    tickets = []
+    previous_ticket = None
+    replies = []
+    def save(answer, events):
+        replies.append(answer)
+
+    for index in (2, 3):
+        cfg, request, _, _, _ = setup(index, a, previous=previous)
+        sent, _, stopped = run_sdk(tmp_path, cfg, [rejected_call(i) for i in range(3)],
+                                   task=request, storage=storage, on_checkpoint=save)
+        view = work_view(sent[0])["inputs"]
+        assert "results" not in view and view["previous_scope"]["resource_id"] == "B"
+        assert stopped["repair"]["stage"] == "held" and stopped["result"]["outcome"] == "limited"
+        assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+        tickets.append(view["previous_scope"]["scope_ref"])
+        previous_ticket = stopped["scope"]["replacement"]
+        reply = stopped["result"]["text"]
+        assert "换入的附件" in reply and "继续" in reply and "重新核对" in reply
+        assert not stopped["result"]["references"] and "0.75 Hz" not in reply
+        assert "已重新计算" not in reply and "Private invalid" not in reply
+        from capstone_agent.native_work import _bound_receipt
+        forged = deepcopy(stopped)
+        wrong = "已完成计算。"
+        forged["result"]["text"] = wrong
+        with pytest.raises(InvalidPlan):
+            _bound_receipt(forged, request.task_id, request.managed_workspace, request.parent_attempt_id,
+                           request.instruction, wrong, native=request.native_context)
+        previous = request.parent_attempt_id
+        storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=previous,
+                     status="completed", answer=reply, work_receipt=delivery_receipt(tmp_path, request, reply)))
+        storage = GeneralPiStorage(tmp_path / "receipts")
+
+    cfg, request, _, b, path = setup(4, a, previous=previous)
+    for change in ("method", "goal", "attached", "revised", "bounds", "revoked"):
+        other, clone = deepcopy(cfg), deepcopy(request)
+        if change == "method":
+            clone.executor_identity = dict(executor, executor_revision="c"*64)
+        elif change == "goal":
+            clone.native_context["session_work"]["goal_revision"] += 1
+        elif change == "attached":
+            clone.native_context["work_inputs"]["attached"] = ["A"]
+        elif change == "revised":
+            other["resourceReferences"][-1]["version"] += 1
+        elif change == "bounds":
+            other["input"]["text"] = clone.instruction = "只看最后 30 秒。"
+        else:
+            clone.native_context["policy"]["allowed_tools"] = ["read"]
+        decision = _selected_work(storage, clone, other, _source_revision(other, other["resourceReferences"]))
+        assert not decision or not decision.products and not decision.replacement
+    root = Path(cfg["resourceReferencePath"])
+    name = digest(["new-analysis", "B"]) + ".json"
+    (root / "responses" / name).write_text(json.dumps(dict(ok=True, path=str(path), resource=b)))
+    sent = []
+
+    def choose_again():
+        view = work_view(sent[-1])["inputs"]
+        assert "results" not in view and all(not f["attached_here"] for f in view["available"])
+        offer = view["previous_scope"]
+        assert offer["resource_id"] == "B" and offer["parameters"] == {"last_seconds": 60}
+        assert offer["attached_here"] is False and offer["file_name"] == b["file_name"]
+        assert len(set([*tickets, offer["scope_ref"]])) == 3
+        assert not list((root / "requests").iterdir())
+        return select("agent_series_analyze", dict(scope_ref=offer["scope_ref"], delivery="report"), "new-analysis")
+
+    stale = select("agent_series_analyze", dict(scope_ref=tickets[-1], delivery="report"), "stale")
+    _, _, state = run_sdk(tmp_path, cfg, [stale, choose_again], task=request, storage=storage,
+                          on_request=sent.append, on_checkpoint=save)
+    assert len(replies) == 3 and replies[-1] == state["result"]["text"]
+    assert len(sent) == 2 and [p.name for p in (root / "requests").iterdir()] == [name]
+    assert state["scope"]["resume_scope"] == previous_ticket
+    assert state["scope"]["work_inputs"] == digest({"schema": "work-inputs/1", "attached": []})
+    assert "3000" in state["result"]["text"] and "1.25 Hz" in state["result"]["text"]
+    assert "0.75 Hz" not in state["result"]["text"]
+    assert "上次换入的附件" in state["result"]["text"] and "本轮新附件" not in state["result"]["text"]
+    from capstone_agent.native_series_report import measurement_reply, verify_report
+    old = "measurement-delivery/4"
+    selected = state["result"]["reported_from"]
+    legacy = measurement_reply(state["nodes"], request.instruction, policy=old, selected=selected)
+    assert "本轮新附件" in legacy["text"]
+    previous = dict(state["result"], text=legacy["text"])
+    verify_report(state["nodes"], previous, request.instruction, policy=old)
+    with pytest.raises(InvalidPlan):
+        verify_report(state["nodes"], previous, request.instruction)
+    english = measurement_reply(state["nodes"], "Continue.", selected=selected)
+    assert "previously selected file" in english["text"]
+    verify_predecessor(state)
+    for field in ("resume_scope", "resume_target", "via", "binding", "missing"):
+        clone = deepcopy(state)
+        item, = clone["nodes"].values()
+        origin = item["receipt"]["outline"]["calculation"]["replacement"]["origin"]
+        assert len(origin["via"]) == 2
+        if field == "via":
+            origin["via"].reverse()
+        elif field == "missing":
+            clone["nodes"].clear()
+            clone["scope"].pop("resume_target")
+        else:
+            key = "work_inputs" if field == "binding" else field
+            clone["scope"][key] = item["scope"][key] = "a"*64
+        with pytest.raises(InvalidPlan):
+            verify_predecessor(clone)
+
+
+def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tmp_path, numeric_python, monkeypatch):
+    from copy import deepcopy
+    from math import sin, pi
+    from capability_agent.runtime.work_graph import InvalidPlan
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+    from capstone_agent.native_materials import current_citation, verify_predecessor, material_limits
+
+    data = ("time,channel\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    opts = dict(time_column=1, band_hz=[.1, 4])
+    runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+    previous = None
+
+    def execute(index, args, *, body=data, executor=runtime, tamper=False, goal=1, protected=False,
+                amendment=False, passive=None, lookup: bool | str = False, program=False,
+                report=False, premature=False, show=False):
+        nonlocal previous
+        session, request = same_work_request(index, previous)
+        request.instruction += "\nBand 0.1–4 Hz"
+        if "last_seconds" in args:
+            request.instruction += "\nLast 40 seconds"
+        request.native_context["session_work"]["goal_revision"] = goal
+        if amendment:
+            request.instruction = "只看最后 60 秒。"
+            request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
+        if passive or lookup or program:
+            request.instruction = "What is damping?" if passive == "concept" else "Check the previous result."
+            if lookup == "refresh":
+                request.instruction = "Repeat the original measurement and compare."
+            elif show:
+                request.instruction = "Show the prior result without recalculating."
+            request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
+        request.executor_identity = executor
+        cfg, first, resource, path = sdk_material(tmp_path / f"resources{index}", body)
+        cfg["resourceReadBytes"] = 1024
+        cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+        cfg["input"]["text"] = request.instruction
+        cfg.update(context=session["context"], taskId=request.task_id)
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        if tamper:
+            path.write_bytes(b"x" * len(body))
+        answers = []
+        choice = select("agent_series_analyze", args, "analyze")
+        if protected or amendment:
+            from uuid import UUID
+            from itertools import count
+            from capability_agent.runtime import work_runtime
+            from capability_agent.runtime.work_graph import digest
+            ids = count(1)
+            monkeypatch.setattr(work_runtime, "uuid4", lambda: UUID(int=next(ids)))
+            for num in range(1, 5):
+                key = digest(["read-" + UUID(int=num).hex, resource["resource_id"]]) + ".json"
+                record = dict(ok=True, path=str(path), resource=resource)
+                (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(json.dumps(record))
+        if protected:
+            item = {key: resource[key] for key in ("resource_id", "version", "sha256")}
+            request.native_context["work_selection"] = dict(schema="work-selection/1", requirements=[
+                dict(item, id="selection", quote="Inspect", start=0, operation="series", parameters=args)])
+            if report:
+                request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": []}
+                request.native_context["work_selection"].update(schema="work-selection/2", delivery="report")
+                request.native_context["work_selection"]["requirements"][0].update(quote=request.instruction)
+        responses: list[Any] = [] if amendment or protected and report else [DONE] if protected else [first, choice, DONE]
+        sent = []
+        if passive:
+            responses = [DONE] if passive == "concept" else [first, DONE]
+            if passive == "declined":
+                responses = [select("agent_work", {"decision": "Check the most recent calculation."}, "decide"),
+                             *(rejected_call(i) for i in range(3))]
+            if passive == "raw":
+                cfg["resourceAttemptId"] = request.parent_attempt_id
+                fragment = staged_fragment(cfg, resource, body)
+                responses = [select("agent_runtime_tools", {}, "catalog"),
+                             select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"),
+                             fragment, *(rejected_call(i) for i in range(3))]
+            if passive == "directory":
+                responses = [select("agent_runtime_tools", {}, "catalog"), DONE]
+        if program:
+            from capability_agent.runtime.work_graph import digest
+            key = digest(["program", resource["resource_id"]]) + ".json"
+            (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(
+                json.dumps(dict(ok=True, path=str(path), resource=resource)))
+            responses = [select("bash", dict(command='wc -l < "$CAPSTONE_INPUT_1"'), "program"), DONE]
+        if lookup:
+            if lookup == "refresh":
+                from capability_agent.runtime.work_graph import digest
+                key = digest(["lookup", resource["resource_id"]]) + ".json"
+                (Path(cfg["resourceReferencePath"]) / "responses" / key).write_text(
+                    json.dumps(dict(ok=True, path=str(path), resource=resource)))
+            else:
+                # A result lookup has no staged bytes and no materialization response for its call.
+                path.unlink()
+            def recall():
+                assert_current_request_last(sent[-1], request.instruction)
+                ref, = work_view(sent[0])["inputs"]["results"]
+                tools = {t["function"]["name"]: t["function"] for t in sent[0]["tools"]}
+                props = tools["agent_series_analyze"]["parameters"]["properties"]
+                shortcut = tools["agent_show_saved_result"]["parameters"]
+                assert set(shortcut["properties"]) == {"result_ref"}
+                assert shortcut["properties"]["result_ref"]["enum"] == [ref["result_ref"]]
+                assert not shortcut.get("required")
+                assert ref["show"] == "agent_show_saved_result" and ref["available"] is True
+                assert props["result_ref"]["enum"] == [ref["result_ref"]]
+                assert set(props) == {"result_ref", "fresh", "delivery"}
+                assert props["delivery"]["enum"] == ["report", "inspect"]
+                assert "delivery" in tools["agent_series_analyze"]["parameters"]["required"]
+                assert "fresh" in tools["agent_series_analyze"]["parameters"]["required"]
+                assert not {"agent_resource_open", "agent_resource_read"}.intersection(tools)
+                assert "agent_work" not in tools
+                assert work_view(sent[0])["file_access"]["referenced"][0]["variable"] == "CAPSTONE_INPUT_1"
+                assert "bind_recheck_0" not in work_view(sent[0])["scope"]
+                assert "source-1" == ref["resource_id"] and ref["parameters"]["last_seconds"] == 60
+                assert "proof" not in ref and "body" not in ref
+                args: dict[str, Any] = dict(fresh=True) if lookup == "refresh" else dict(result_ref=ref["result_ref"], fresh=False)
+                if report:
+                    args.update(delivery="report")
+                if show:
+                    return select("agent_show_saved_result", {}, "lookup")
+                return select("agent_series_analyze", args, "lookup")
+            def cite():
+                product, = work_view(sent[0])["inputs"]["results"]
+                return select("agent_work", dict(deliver="The checked measurement is available.",
+                                                   basis=[product["result_ref"]]), "cite")
+            responses = [recall] if report else [recall, cite]
+            if show:
+                responses.insert(0, select("agent_show_saved_result", {"result_ref": "result_" + "b" * 32}, "forged"))
+            if report and not show:
+                responses.insert(0, select("agent_series_analyze", dict(delivery="report"), "missing-intent"))
+            if premature:
+                responses.insert(0, {"content": "<capstone-answer>1.234 Hz, ０.７８９</capstone-answer>"})
+        _, observed_events, state = run_sdk(tmp_path, cfg, responses, task=request, storage=storage, on_request=sent.append,
+                                            on_checkpoint=lambda answer, events: answers.append(answer))
+        starts = [i for i, event in enumerate(observed_events) if event["type"] == "turn_start"]
+        assert len(starts) == len(responses)
+        for i in starts:
+            queued = observed_events[i - 1]
+            assert i > 0 and queued["type"] == "model_request_pool" and queued["kind"] == "main"
+            assert queued["status"] == "queued"
+        receipt = delivery_receipt(tmp_path, request, answers[0])
+        assert state["revision"] == index and receipt["revision"] == index
+        storage.save(vars(request), dict(task_id=request.task_id, parent_attempt_id=request.parent_attempt_id,
+                     status="completed", answer=answers[0], work_receipt=receipt))
+        previous = request.parent_attempt_id
+        if program:
+            row, = state["nodes"].values()
+            assert row["tool"] == "bash" and row["status"] == "ok" and "3201" in row["receipt"]["summary"]
+            assert row["receipt"]["outline"]["program_inputs"] == [
+                dict(id=resource["resource_id"], version=resource["version"], sha256=resource["sha256"])]
+            assert len(list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())) == 1
+            assert str(path) not in json.dumps(sent, ensure_ascii=False)
+            return state, {}
+        if passive:
+            assert "recheck_0" in state["scope"]
+            assert not any(r.get("tool") == "agent_series_analyze" for r in state["nodes"].values())
+            if passive == "declined":
+                assert state["repair"]["stage"] == "held"
+                assert "previous checked answer" in answers[0] and "recalculate" in answers[0]
+                assert "1.25 Hz" not in answers[0] and not state["result"]["references"]
+                assert "Private invalid" not in answers[0]
+            if passive == "raw":
+                assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
+                        for req in sent[:3]] == [False, False, True]
+                assert state["repair"]["stage"] == "held"
+                assert "previous checked answer" in answers[0] and "1.25 Hz" not in answers[0]
+                assert "Private invalid" not in answers[0] and len(state["result"]["limits"]) == 1
+            if passive in {"directory", "raw"}:
+                tools = {item["function"]["name"]: item["function"] for item in sent[0]["tools"]}
+                assert "agent_runtime_tools" in tools and "agent_series_analyze" in tools
+                assert not {"agent_resource_read", "agent_resource_open", "agent_tool_load"} & tools.keys()
+                loader = next(t["function"]["parameters"] for t in sent[1]["tools"]
+                              if t["function"]["name"] == "agent_tool_load")
+                names = loader["properties"]["names"]["items"]["enum"]
+                assert "agent_resource_read" in names and "agent_runtime_tools" not in names
+                assert "agent_tool_load" not in names and "agent_series_analyze" not in names
+                assert not state["result"]["references"] and state["result"]["outcome"] == "limited"
+                assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+                if passive == "directory":
+                    assert "agent_runtime_tools" in [i["function"]["name"] for i in sent[1]["tools"]]
+                    assert len(state["result"]["limits"]) == 1
+                    assert not work_view(sent[-1])["eligible_refs"]
+            return state, {}
+        if lookup or amendment or protected:
+            requests = list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+            assert len(requests) == (1 if lookup == "refresh" or amendment or protected and args.get("fresh") else 0)
+            assert [r["tool"] for r in state["nodes"].values() if r.get("tool")] == [
+                "agent_show_saved_result" if show else "agent_series_analyze"]
+        if lookup:
+            assert state["model_count"] == (1 if report else 2) + int(premature) + int(report)
+            if premature or report:
+                assert work_view(sent[1])["decision_need"]["recovery"]["stage"] == "correct"
+                assert work_view(sent[1])["inputs"]["results"] == work_view(sent[0])["inputs"]["results"]
+                assert "1.234" not in json.dumps([sent[1:], answers])
+            assert list(state["result"]["references"].values()) == ["lookup"]
+            assert ("reported_from" in state["result"]) == report
+            assert state["result"]["acceptance"]["verdict"] == "reported"
+            assert state["result"]["text"].count("1.25 Hz") >= 1
+        if lookup == "refresh" and not report:
+            assert not work_view(sent[-1])["inputs"].get("results")
+            assert "agent_series_analyze" not in [item["function"]["name"] for item in sent[-1]["tools"]]
+            view, = [r["outline"]["calculation"] for r in work_view(sent[-1])["index"].values()
+                     if "calculation" in r.get("outline", {})]
+            assert view["comparison"] == "equal" and "repetition" not in view
+        calc, = [r for r in state["nodes"].values() if r.get("tool") in {"agent_series_analyze", "agent_show_saved_result"}]
+        if tamper:
+            assert calc["status"] == "error" and "1.25 Hz" not in answers[0]
+            return state, {}
+        assert "1.25 Hz" in answers[0] and calc["status"] == "ok"
+        return state, calc["receipt"]["outline"]["calculation"]
+
+    first, original = execute(1, opts)
+    assert "revalidation" not in original
+    second, verified = execute(2, dict(opts, input="CAPSTONE_INPUT_1"))
+    assert verified["revalidation"]["result_digest"] == original["result_digest"] == verified["result_digest"]
+    assert "reused" in second["result"]["text"] and "recomputed" not in second["result"]["text"]
+    assert "recheck_0" in second["scope"]
+    assert second["work_id"] == first["work_id"] and second["predecessor"]["run"] == "attempt-1"
+    forged = deepcopy(second)
+    forged["predecessor"]["revision"] += 1
+    with pytest.raises(ValueError):
+        verify_predecessor(forged)
+    forged = deepcopy(second["nodes"])
+    calculation = next(r for r in forged.values() if r.get("tool") == "agent_series_analyze")
+    calculation["receipt"]["outline"]["calculation"]["revalidation"]["method"] = "foreign"
+    with pytest.raises(ValueError):
+        material_limits(forged, [])
+    window, changed = execute(3, dict(opts, last_seconds=40))
+    assert "revalidation" not in changed and changed["result_digest"] != original["result_digest"]
+    forced = dict(opts, last_seconds=40, fresh=True)
+    fresh, repeated = execute(4, forced)
+    assert "revalidation" not in repeated and repeated["repetition"]["result_digest"] == changed["result_digest"]
+    assert "recomputed" in fresh["result"]["text"] and "matches" in fresh["result"]["text"]
+    assert "reused" not in fresh["result"]["text"]
+    for key in ("predecessor", "method", "result_digest", "slot"):
+        forged = deepcopy(fresh["nodes"])
+        row = next(r for r in forged.values() if r.get("tool") == "agent_series_analyze")
+        row["receipt"]["outline"]["calculation"]["repetition"][key] = "foreign"
+        with pytest.raises(ValueError):
+            material_limits(forged, [])
+    upgraded = dict(runtime, executor_revision="c"*64)
+    _, migrated = execute(5, dict(opts, last_seconds=40), executor=upgraded)
+    assert "revalidation" not in migrated and "repetition" not in migrated
+    replacement = data.replace(b"channel", b"value")
+    _, replaced = execute(6, dict(opts, last_seconds=40), body=replacement, executor=upgraded)
+    assert "revalidation" not in replaced
+    _, retargeted = execute(7, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    assert "revalidation" not in retargeted
+    selected, loaded = execute(8, dict(opts, last_seconds=40), body=replacement,
+                               executor=upgraded, goal=2, protected=True)
+    assert loaded["revalidation"]["result_digest"] == retargeted["result_digest"]
+    assert selected["model_count"] == 1 and selected["read_count"] == 1
+    assert loaded["reference"]["effects"] == ["lookup"]
+    amended, actual = execute(9, {}, body=replacement, executor=upgraded, goal=2, amendment=True)
+    assert actual["options"] == dict(opts, last_seconds=60, input="CAPSTONE_INPUT_1")
+    assert "revalidation" not in actual and actual["result_digest"] != loaded["result_digest"]
+    assert amended["model_count"] == 0 and amended["read_count"] == 1
+    assert actual["reference"]["effects"] == ["bind", "run"]
+    assert amended["result"]["acceptance"] == dict(schema="work-acceptance/1", covered=True, required=1,
+                                                    resolved=1, cited=1, verdict="complete")
+    assert "2400" in amended["result"]["text"]
+    from capstone_agent.native_work import _bound_receipt
+    for mutation in ("method", "input", "origin", "result"):
+        forged = deepcopy(amended)
+        if mutation == "method":
+            forged["scope"]["recheck_0"] = "a"*64
+        elif mutation == "input":
+            forged["scope"]["work_inputs"] = "b"*64
+        elif mutation == "origin":
+            forged["scope"].pop("parameter_edit")
+        else:
+            forged["result"]["text"] += "\n\n已核实上轮全部结论。"
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-9",
+                           "只看最后 60 秒。", forged["result"]["text"])
+    execute(10, {}, body=replacement, executor=upgraded, goal=2, passive="preview")
+    concept, _ = execute(11, {}, body=replacement, executor=upgraded, goal=2, passive="concept")
+    assert not concept["nodes"]
+    carried, saved = execute(12, {}, body=replacement, executor=upgraded, goal=2, lookup=True, premature=True)
+    assert saved["revalidation"]["via"] == 2 and saved["result_digest"] == actual["result_digest"]
+    assert saved["reference"]["effects"] == ["lookup"]
+    assert carried["predecessor"]["run"] == "attempt-11"
+    assert "without reopening" in carried["result"]["text"] and "file contents" not in carried["result"]["text"]
+    for origin in (carried, amended):
+        for key, value in (("effects", ["bind", "run", "preview"]), ("route", "blocked"),
+                           ("operation", "refresh"), ("result_ref", "result_fake")):
+            forged = deepcopy(origin)
+            calc = next(r for r in forged["nodes"].values() if r.get("tool") == "agent_series_analyze")
+            calc["receipt"]["outline"]["calculation"]["reference"][key] = value
+            with pytest.raises(ValueError):
+                verify_predecessor(forged)
+    refreshed, again = execute(13, {}, body=replacement, executor=upgraded, goal=2, lookup="refresh")
+    assert again["repetition"]["result_digest"] == saved["result_digest"] == again["result_digest"]
+    assert again["reference"]["effects"] == ["bind", "run"] and "revalidation" not in again
+    assert "recomputed" in refreshed["result"]["text"]
+    key, = refreshed["result"]["references"]
+    row = refreshed["nodes"][key]
+    product = dict(proof=again["repetition"], source=row["receipt"]["outline"]["program_inputs"][0],
+                   options=dict(opts, last_seconds=60))
+    assert current_citation(product, refreshed, [key]) == key
+    for mutation in ("hidden", "other", "version", "ambiguous", "changed"):
+        foreign = deepcopy(refreshed)
+        item = foreign["nodes"][key]
+        if mutation == "other":
+            item["scope"] = {}
+        elif mutation == "version":
+            item["revision"] -= 1
+        elif mutation == "ambiguous":
+            foreign["nodes"]["copy"] = deepcopy(item)
+        elif mutation == "changed":
+            item["receipt"]["outline"]["calculation"]["result_digest"] = "c"*64
+        with pytest.raises(InvalidPlan):
+            current_citation(product, foreign, [] if mutation == "hidden" else [key])
+    execute(14, {}, body=replacement, executor=upgraded, goal=2, passive="declined")
+    _, carried_again = execute(15, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
+    assert carried_again["revalidation"]["via"] == 1
+    assert carried_again["options"]["fresh"] is False
+    staged, _ = execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
+    from capstone_agent.native_materials import passive_revision
+    assert passive_revision(staged, 0, upgraded, upgraded)
+    for mutation in ("version", "owner", "cited", "limit", "binding"):
+        modified = deepcopy(staged)
+        item = next(r for r in modified["nodes"].values() if r.get("tool") == "agent_resource_read")
+        if mutation == "version":
+            item["receipt"]["outline"]["material"]["version"] += 1
+        elif mutation == "owner":
+            item["revision"] -= 1
+        elif mutation == "cited":
+            modified["result"]["references"] = {"foreign": "result"}
+        elif mutation == "limit":
+            modified["result"]["limits"].clear()
+        else:
+            item["scope"]["staged_source"] = "c" * 64
+        assert not passive_revision(modified, 0, upgraded, upgraded)
+    directory, _ = execute(17, {}, body=replacement, executor=upgraded, goal=2, passive="directory")
+    assert passive_revision(directory, 0, upgraded, upgraded)
+    for mutation in ("error", "program", "cited", "missing_limit", "legacy", "instruction"):
+        changed = deepcopy(directory)
+        row = next(iter(changed["nodes"].values()))
+        if mutation == "error":
+            row["status"] = "error"
+        elif mutation == "program":
+            row["tool"] = "bash"
+        elif mutation == "cited":
+            changed["result"]["references"] = {"node": "catalog"}
+        elif mutation == "missing_limit":
+            changed["result"]["limits"].pop()
+        elif mutation == "legacy":
+            row["scope"]["material_policy"] = "material-receipt/2"
+        else:
+            changed["instructions"]["another"] = {}
+        assert not passive_revision(changed, 0, upgraded, upgraded)
+    selected, retained = execute(18, {}, body=replacement, executor=upgraded, goal=2, lookup=True, report=True, show=True)
+    assert retained["reference"]["effects"] == ["lookup"]
+    assert retained["revalidation"]["via"] == 2 and retained["result_digest"] == saved["result_digest"]
+    repeated, measured = execute(19, {}, body=replacement, executor=upgraded, goal=2, lookup="refresh", report=True)
+    assert measured["repetition"]["result_digest"] == retained["result_digest"] == measured["result_digest"]
+    assert "recomputed" in repeated["result"]["text"] and "without reopening" in selected["result"]["text"]
+    for mutation in ("claim", "answer", "extra", "grant", "choice", "cited", "stripped", "stale", "legacy"):
+        forged = deepcopy(selected)
+        key = forged["result"]["reported_from"]
+        if mutation == "claim":
+            forged["result"]["acceptance"]["verdict"] = "complete"
+        elif mutation == "answer":
+            forged["result"]["text"] += "\n\nIncorrect"
+        elif mutation == "extra":
+            forged["nodes"]["extra"] = deepcopy(forged["nodes"][key])
+        elif mutation == "grant":
+            forged["binding"].pop("reports")
+        elif mutation == "choice":
+            forged["nodes"][key].pop("report")
+        elif mutation == "cited":
+            forged["result"]["references"] = {}
+        elif mutation == "stripped":
+            forged["result"].pop("reported_from")
+        elif mutation == "legacy":
+            forged["scope"].pop("product_policy")
+        else:
+            forged["seq"] += 1
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, forged["scope"]["instruction"], "workspace-1", "attempt-18",
+                           "Show the prior result without recalculating.", forged["result"]["text"])
+    execute(20, dict(opts, last_seconds=40), body=replacement, executor=upgraded, goal=2)
+    for index, options, effects in ((21, dict(opts, last_seconds=40), ["lookup"]), (22, forced, ["bind", "run"])):
+        state, checked = execute(index, options, body=replacement, executor=upgraded, goal=2, protected=True, report=True)
+        assert state["model_count"] == 0 and state["read_count"] == 1 and len(state["nodes"]) == 2
+        assert state["result"]["acceptance"]["verdict"] == "complete"
+        assert checked["reference"]["effects"] == effects
+    execute(23, {}, body=replacement, executor=upgraded, goal=2, program=True)
+    invalidated, _ = execute(24, dict(opts, last_seconds=40), body=replacement, executor=upgraded, tamper=True, goal=2)
+    assert "recheck_0" not in invalidated["scope"]
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_series_reference_keeps_the_instruction_scope_beside_a_narrow_comparison(tmp_path, numeric_python, scoped):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_work import _bound_receipt
+
+    name = "agent_series_analyze"
+    data = ("time,channel\n" + "".join(
+        f"{i/40},{2*sin(2*pi*1.25*i/40) + sin(2*pi*.1*i/40)}\n" for i in range(4800))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    query = "只看最后 60 秒。" if scoped else QUERY
+    request = SimpleNamespace(**dict(vars(REQUEST), instruction=query))
+    cfg["input"]["text"] = query
+    proposed = dict(time_column=1, last_seconds=30, columns=[2], band_hz=[.05, .2])
+    # A valid proposal may be narrower than the confirmed scope.
+    sent = []
+    def only_comparison():
+        view = work_view(sent[-1])
+        keys = [k for k in view["eligible_refs"]
+                if view["index"][k].get("outline", {}).get("calculation", {}).get("role") == "comparison"]
+        return select("agent_work", {"deliver": "Check the trend.", "basis": keys}, "finish")
+
+    responses = [first, select(name, proposed, "primary"), select(name, proposed, "compare"), only_comparison]
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, responses, task=request, on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert len(requests) == 4
+    selections = [next(x["function"]["parameters"]["properties"] for x in r["tools"]
+                       if x["function"]["name"] == name) for r in requests[1:3]]
+    assert "last_seconds" not in selections[0] and "last_seconds" in selections[1]
+    kept = [(k, r["receipt"]) for k, r in state["nodes"].items() if r.get("tool") == name]
+    assert len(kept) == 2
+    (key, primary), (second, comparison) = sorted(kept, key=lambda pair: pair[1]["outline"]["calculation"]["role"],
+                                                reverse=True)
+    p, c = [json.loads(x["summary"]) for x in (primary, comparison)]
+    assert p["band_hz"] == [0, 20] and p["coverage_seconds"] == (60 if scoped else 120)
+    assert c["band_hz"] == [.05, .2] and c["coverage_seconds"] == (60 if scoped else 30)
+    assert set(state["result"]["references"]) >= {key, second}
+    body = state["result"]["text"]
+    assert "1.25 Hz" in body and ("补充比较" if scoped else "Additional comparison") in body
+    assert answers == [body]
+    assert delivery_receipt(tmp_path, request, body)["outcome"] == "complete"
+    forged = deepcopy(state)
+    forged["scope"]["series_reference"] = '{"last_seconds":30}'
+    with pytest.raises(ValueError):
+        _bound_receipt(forged, request.task_id, request.managed_workspace,
+                       request.parent_attempt_id, query, body)
+    for target in (key, second):
+        changed = deepcopy(state)
+        proof = changed["nodes"][target]["receipt"]["outline"]["calculation"]
+        proof["role"] = "comparison" if target == key else "reference"
+        with pytest.raises(ValueError):
+            _bound_receipt(changed, request.task_id, request.managed_workspace,
+                           request.parent_attempt_id, query, body)
+
+
+@pytest.mark.parametrize("preview,expected", [
+    ("日期,数值\n2026/10/21_01:00:00.980,1\n2026/10/21_01:00:01.000,2\n"
+     "2026/10/21_01:00:01.020,3\n2026/10/21_01:00:01.040,4\n5", 1),
+    ("n\twhen\n0\t2025-10-30T01:00:01\n1\t2025-10-30T01:00:02\n"
+     "2\t2025-10-30T01:00:03\n3\t2025-10-30T01:00:04\n", 2),
+    ("n,s\n0,1\n1,2\n2,3\n3,4\n", None),
+    ("n,s\n0,2025-01-01\n1,2025-01-02\n2,2025-01-03\n3,2025-01-04\n", None),
+    ("x;y\n2025-01-01T00:00:01;1\n2025-01-01T00:00:02;2\n"
+     "2025-01-01T00:00:03;3\n2025-01-01T00:00:05;4\n", None),
+    ("x,y\n" + "".join(f"2025-01-01T00:00:0{i},2025-01-01T00:00:0{i}\n" for i in range(5)), None),
+])
+def test_sampling_clock_is_only_a_unique_regular_preview_hint(preview, expected):
+    from capstone_agent.native_materials import preview_clock
+    result = preview_clock({"text": preview, "truncated": True})
+    if expected is None:
+        assert result is None
+    else:
+        assert result == dict(source="preview", time_column=expected, intervals=3,
+                              step_us=20000 if expected == 1 else 1000000)
+
+
+@pytest.mark.parametrize("proposal", ["text", "tool", "held"])
+def test_actionable_preview_goes_back_to_work_before_accepting_an_answer(tmp_path, numeric_python, proposal):
+    from math import sin, pi
+    body = "Timestamp,Signal\n" + "".join(
+        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))
+    cfg, first, _, _ = sdk_material(tmp_path, body.encode())
+    draft = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
+    step = select("agent_series_analyze", {}, "measure")
+    premature = select("agent_work", dict(deliver="It is 9.876 Hz.", basis=["t1_0"]), "premature")
+    responses = ([first, draft, draft, draft] if proposal == "held" else
+                 [first, draft if proposal == "text" else premature, step, DONE])
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, responses, on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]]
+    assert work_view(requests[1])["inputs"]["draft"] == "advance"
+    assert all("9.876" not in json.dumps(item) for item in requests[2:])
+    assert "9.876" not in state["result"]["text"]
+    assert state["model_count"] == 4
+    assert len([r for r in state["nodes"].values() if r.get("tool") == "agent_resource_open"]) == 1
+    if proposal == "held":
+        assert state["result"]["outcome"] == "limited"
+        assert "4096" in state["result"]["text"] and state["repair"]["stage"] == "held"
+    else:
+        assert "1.25 Hz" in state["result"]["text"]
+        assert work_view(requests[2])["decision_need"]["recovery"]["stage"] == "correct"
+        assert "draft" not in work_view(requests[-1])["inputs"]
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("1. A list\n2. No readings", False),
+    (r"2 ≤ t < 10, t = 2, t = 10. $$s=\frac{a}{3\sin{t}}$$", False),
+    (r"2 ≤ t < 10, t = 8", True),
+    (r"ζ = 0 时，0 < ζ < 1 时，ζ = 1 时，ζ > 1 时。$$ζ=\frac{c}{2\sqrt{mk}}$$", False),
+    (r"$\zeta > 1$、$\zeta = 1$、$0 < \zeta < 1$、$\zeta = 0$。", False),
+    (r"$2 < \theta < 9$, $\theta = 2$.", False),
+    (r"$0 < \eta < 1$, $\zeta = 1$.", True),
+    (r"$0 < \zeta < 1$, $\zeta = 0.789$.", True),
+    (r"$0 < \zeta < 1$, $\zeta = 1 Hz$.", True),
+    (r"0 < \example < 1", True),
+    (r"0 < \zeta < 1, \zeta = 0.1234 Hz", True),
+    ("x = 0", True), ("x = 1 Hz", True), ("0 < x < 1, y = 0", True),
+    ("0 < x < 1, x = 1 Hz", True), ("0 < x < 1, x = 0.789", True),
+    ("0 < x < 1, x = 1e-3", True), ("0 < x < 1, x = 100%", True),
+    ("1. ０.７８９", True), ("1.234 Hz", True), (r"$$x=\frac{c}{2.5\sqrt{mk}}$$", True),
+])
+def test_file_draft_numeric_literal(body, expected):
+    from capstone_agent.native_series_report import unbound_number
+    assert unbound_number(body) is expected
+
+
+@pytest.mark.parametrize("definition", [
+    r"\ddot{x} + 2\zeta\omega_n\dot{x} + \omega_n^2 x = 0",
+    r"$$\ddot{y} + 3\alpha\dot{y} + \beta^{2} y = 0$$",
+    "- 当参数为 0：静止。\n- 当参数在 0 和 1 之间：变动。\n- 当参数等于 1：临界。\n- 当参数大于 1：另一种情况。",
+    "- **ξ 小于 0**：逆向。\n- **0 < ξ < 1**：正向。\n- **ξ = 1**：临界。\n- **ξ > 1**：超出。",
+])
+def test_independent_definitions_do_not_authorize_file_values(definition):
+    from capstone_agent.native_series_report import unbound_number
+
+    assert not unbound_number(definition, independent=True)
+    assert unbound_number(definition, independent=False)
+    for value in (" 1.234 Hz", " ０.７８９", " 1e-3", " 50%", " f = 1 Hz"):
+        assert unbound_number(value + "\n" + definition, independent=True)
+        assert unbound_number(definition + "\n" + value, independent=True)
+
+
+@pytest.mark.parametrize("body", [
+    r"$$f = 2$$", r"$$x^2 + 5 = 0$$", r"$$x + 1.25y = 0$$", r"$$x + 2Hz = 0$$",
+    r"\ddot{x} + 2\zeta\dot{x} + \omega_n^2 x = 0.2",
+    r"$$\ddot{x}+2\zeta\dot{x}+\omega_n^2 x = 0$$ 0.2 Hz",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 另一项为 1：丙\n- 指标大于 1：丁",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 指标为 1：丙\n- 指标大于 1：测得 1.2。",
+    "- 指标为 0：甲\n- 指标在 0 和 1 之间：乙\n- 指标为 1 Hz：丙\n- 指标大于 1：丁",
+    "- 指标等于 1：甲", "- 0 < x < 1：乙\n- x = 0.789：丙",
+])
+def test_incomplete_or_mixed_definition_still_needs_a_source(body):
+    from capstone_agent.native_series_report import unbound_number
+
+    assert unbound_number(body, independent=True)
+
+
+def staged_fragment(cfg, resource, body):
+    from hashlib import sha256
+    from capability_agent.runtime.work_graph import digest
+    rpc = Path(cfg["resourceReferencePath"])
+    (rpc / "range-requests").mkdir()
+    (rpc / "range-responses").mkdir()
+    key = digest(["range", "partial"])
+    path = Path(cfg["resourceInputRoot"]) / "ranges" / key
+    path.parent.mkdir()
+    path.write_bytes(body[:128])
+    path.chmod(0o400)
+    receipt = dict(schema="capstone-resource-read/1", request_id=key, task_id=cfg["taskId"],
+                   attempt_id=cfg["resourceAttemptId"], resource=resource, thread_id=resource["thread_id"],
+                   offset=0, length=128, sha256=sha256(body[:128]).hexdigest())
+    (rpc / "range-responses" / (key + ".json")).write_text(
+        json.dumps(dict(ok=True, path=str(path), receipt=receipt)))
+    return select("agent_resource_read", dict(resource_id=resource["resource_id"], offset=0, length=128), "partial")
+
+
+def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tmp_path, numeric_python):
+    from math import pi, sin
+    from capstone_agent.native_series_report import draft_route
+
+    body = ("Timestamp,Signal\n" + "".join(
+        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))).encode()
+    cfg, first, resource, _ = sdk_material(tmp_path, body)
+    cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
+    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+    rpc = Path(cfg["resourceReferencePath"])
+    fragment = staged_fragment(cfg, resource, body)
+    answers = []
+    unsupported = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
+    duplicate = select("agent_resource_read", dict(offset=0, length=128, resource_id=resource["resource_id"]), "dup")
+    requests, _, state = run_sdk(tmp_path, cfg, [fragment, duplicate, unsupported, first, unsupported,
+                                 select("agent_series_analyze", {}, "measure"), DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert work_view(requests[2])["decision_need"]["recovery"]["stage"] == "correct"
+    assert [work_view(requests[i])["inputs"]["draft"] for i in (1, 2, 4)] == ["bind", "bind", "advance"]
+    assert len(answers) == 1 and "1.25 Hz" in answers[0] and "9.876" not in answers[0]
+    assert len(list((rpc / "requests").iterdir())) == len(list((rpc / "range-requests").iterdir())) == 1
+    assert [n["status"] for n in state["nodes"].values() if n.get("tool")] == ["ok"] * 3
+    before = dict(state, nodes={k: r for k, r in state["nodes"].items() if r.get("tool") != "agent_series_analyze"})
+    assert draft_route(before, "Done") == "advance"
+    legacy: dict[str, Any] = dict(before, scope=dict(state["scope"], draft_policy="file-draft/1"))
+    legacy["nodes"] = {k: dict(row, scope=legacy["scope"]) for k, row in before["nodes"].items()}
+    assert draft_route(legacy, "Done") == "review"
+
+
+def test_attached_input_does_not_support_values_without_a_read(tmp_path):
+    from copy import deepcopy
+    from capstone_agent.native_work import _bound_receipt
+    session, task = same_work_request(1)
+    cfg, _, resource, _ = sdk_material(tmp_path, b"one,another\n" * 200)
+    task.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": [resource["resource_id"]]}
+    cfg.update(taskId=task.task_id, context=session["context"])
+    cfg["alignment"]["attemptId"] = task.parent_attempt_id
+    draft = {"content": "<capstone-answer>主频 1.234 Hz，阻尼比 ０.７８９。</capstone-answer>"}
+    explanation = "1. 阻尼描述振荡衰减的快慢。\n2. 需要实测信号才能估计阻尼。"
+    accepted = {"content": "<capstone-answer>" + explanation + "</capstone-answer>"}
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [draft, accepted], task=task,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [explanation]
+    assert len(requests) == 2 and work_view(requests[0])["inputs"]["draft"] == "bind"
+    assert not state["nodes"] and state["result"]["text"] == explanation
+    assert "1.234" not in json.dumps(requests[1])
+    assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+    assert delivery_receipt(tmp_path, task, explanation)
+    for unsupported in ("1.234 Hz", "０.７８９", "1. 1.234 Hz", "x = 1e-3"):
+        forged = deepcopy(state)
+        forged["result"]["text"] = unsupported
+        with pytest.raises(ValueError, match="No current data"):
+            _bound_receipt(forged, task.task_id, task.managed_workspace, task.parent_attempt_id,
+                           task.instruction, unsupported)
+
+
+def test_open_timestamp_bound_to_reference_and_checked_again_after_series_completion(tmp_path, numeric_python):
+    from math import sin, pi
+    from copy import deepcopy
+    from capstone_agent.native_materials import material_limits
+
+    body = "时刻,秒,毫秒,信号\n" + "".join(
+        f"2026/12/01_14:00:{i//50:02d}.{i%50*20:03d},{i//50},{i%50*20},{sin(2*pi*1.25*i/50)}\n"
+        for i in range(2000))
+    cfg, first, _, _ = sdk_material(tmp_path, body.encode("gbk"))
+    wrong = select("agent_series_analyze", {"time_column": 3, "sample_rate_hz": 100}, "measure")
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, wrong, DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert answers == [state["result"]["text"]] and "1.25 Hz" in answers[0]
+    assert len(requests) == 3
+    assert all(t["function"]["name"] != "agent_series_analyze" for t in requests[0]["tools"])
+    params = next(t["function"]["parameters"]["properties"] for t in requests[1]["tools"]
+                  if t["function"]["name"] == "agent_series_analyze")
+    assert not {"time_column", "sample_rate_hz"}.intersection(params)
+    nodes = state["nodes"]
+    opened, = [r for r in nodes.values() if r.get("tool") == "agent_resource_open"]
+    clock = opened["receipt"]["outline"]["material"]["clock"]
+    assert clock["time_column"] == 1 and clock["step_us"] == 20_000
+    result, = [r for r in nodes.values() if r.get("tool") == "agent_series_analyze"]
+    assert result["status"] == "ok"
+    proof = result["receipt"]["outline"]["calculation"]
+    assert proof["options"] == dict(input="CAPSTONE_INPUT_1", time_column=1)
+    assert proof["clock"] == clock
+    summary = json.loads(result["receipt"]["summary"])
+    assert summary["sample_rate_hz"] == 50 and summary["samples"] == 2000
+    assert summary["auxiliary_time_columns"] == [2, 3]
+    assert summary["signals"][0]["fft_hz"] == 1.25
+    assert not material_limits(nodes, [])
+    modified = deepcopy(nodes)
+    forged = next(r for r in modified.values() if r.get("tool") == "agent_resource_open")
+    forged["receipt"]["outline"]["material"]["clock"]["step_us"] = 10_000
+    with pytest.raises(ValueError):
+        material_limits(modified, [])
+
+
+@pytest.mark.parametrize("case", ["timeout", "cancelled", "failed", "cleanup", "unsealed", "wrong_attempt",
+                                  "changed_instruction", "success", "published", "receipt"])
+def test_interrupted_predecessor_needs_original_failed_attempt_and_exit_marker(tmp_path, case):
+    from capstone_agent.general_pi_executor import NativeProcessCleanupUnconfirmed
+    from capstone_agent.general_pi_storage import GeneralPiStorage
+
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    cfg, req = same_work_request(1)
+    port = configure_work(tmp_path, req, cfg, None, lambda: False, storage=storage)
+    assert port
+    work_step(port, 0)
+    errors = {"timeout": TimeoutError(), "cancelled": InterruptedError(), "cleanup": NativeProcessCleanupUnconfirmed()}
+    if case != "unsealed":
+        port.interrupt(errors.get(case, RuntimeError("do not persist details")))
+        exited = port.work.journal.load(replay=True)
+        assert port.claim is None and exited["status"] == "interrupted"
+        assert exited["interruption"]["reason"] == (
+            "cleanup_unconfirmed" if case == "cleanup" else case if case in errors else "failed")
+        assert "do not persist details" not in str(exited)
+    record = dict(task_id=req.task_id, parent_attempt_id=req.parent_attempt_id,
+                  status="cancelled" if case == "cancelled" else "failed", answer="")
+    if case == "wrong_attempt":
+        record["parent_attempt_id"] = "unrelated"
+    if case == "changed_instruction":
+        req.instruction = "A different task."
+    if case == "success":
+        record["status"] = "completed"
+    if case == "published":
+        record["answer"] = "Done"
+    if case == "receipt":
+        record["work_receipt"] = {"schema": "work-receipt/2"}
+    storage.save(vars(req), record)
+    cfg2, req2 = same_work_request(2, req.parent_attempt_id)
+    successor = configure_work(tmp_path, req2, cfg2, None, lambda: False, storage=storage)
+    assert successor
+    view = work_step(successor, 0)
+    if case in {"timeout", "cancelled", "failed", "cleanup"}:
+        assert view["revision"] == 2
+        history = view["historical_work"]
+        assert history["historical_only"] and history["prior_stage"] == "interrupted"
+        assert history["unconfirmed_requests"] == 1
+        assert history["recovery"] == dict(model="permitted", reads=0, direct=0, unconfirmed=1)
+        assert not {"judgments", "refs", "evidence", "results"} & history.keys()
+        assert not view.get("prior_calculations")
+    else:
+        assert view["revision"] == 1 and "historical_work" not in view
+
+
+@pytest.mark.parametrize("journal_available", [True, False])
+def test_runner_records_abnormal_exit_before_failure_and_preserves_original_error(tmp_path, monkeypatch, journal_available):
+    from capstone_agent import general_pi_server as server
+    from capstone_agent.business_context import BusinessContext
+    from capstone_agent.native_network_policy import NativeNetworkPolicy
+    from capstone_agent.pi_delegation import PiTaskRequest
+
+    monkeypatch.setattr(server.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(server.os, "chown", lambda *_: None)
+    root = tmp_path / "private"
+    (root / "receipts").mkdir(parents=True)
+    network = NativeNetworkPolicy(apply_rules=lambda _: None)
+    network.start()
+    runner = server.NativeTaskRunner(root=root, config_root=tmp_path, command=("node", "/opt/pi/dist/cli.js"),
+        model="fixture", relay_origin="http://127.0.0.1:8790", network_policy=network, autonomous_work=True)
+    request = PiTaskRequest("task", "attempt", "direct", QUERY, (), (), {"engine": "pi"}, 2,
+        business_context=BusinessContext.empty("workspace", 0),
+        resource_profile={"profile_id": "direct_pi", "revision": "test"}, input={"kind": "text", "text": QUERY})
+    def aligned(_root, _request, cfg, _gateway, *, autonomous):
+        assert autonomous
+        cfg.update(config())
+    def launch(**kwargs):
+        workspace = kwargs["workspace"]
+        workspace.mkdir(parents=True)
+        (workspace.parent / (".inputs-" + workspace.name)).mkdir()
+        return ("pi",), {}
+    error = TimeoutError("private detail")
+    ports = []
+    class Process:
+        def __init__(self, *_args, **_kwargs):
+            self.usage = {}
+        def run(self, *_args, work_port, **_kwargs):
+            ports.append(work_port)
+            work_step(work_port, 0)
+            if not journal_available:
+                def unavailable(*_args, **_kwargs):
+                    raise OSError("offline")
+                monkeypatch.setattr(work_port.work.journal, "append", unavailable)
+            raise error
+        def stop(self):
+            pass
+    monkeypatch.setattr(server, "_configure_alignment", aligned)
+    monkeypatch.setattr(server, "native_pi_launch", launch)
+    monkeypatch.setattr(server, "GeneralPiProcess", Process)
+    with pytest.raises(TimeoutError) as exc:
+        runner(request, lambda: False, lambda _: None)
+    assert exc.value is error
+    state = ports[0].work.journal.load(replay=True)
+    if journal_available:
+        assert state["status"] == "interrupted" and state["interruption"]["model"] == "permitted"
+    else:
+        assert state["status"] == "active" and state["claim"]["permitted"]
+
+
+def test_measurement_peak_and_state_must_agree_with_first_events():
+    from capstone_agent.native_materials import _check_replay
+    from capstone_agent.native_series_report import _replay, POLICY
+
+    valid = dict(window_s=10, hop_s=1, windows=21, confirm_windows=3, clear_windows=5,
+                 first_candidate_s=12, first_confirmed_s=14, first_clear_s=25, max_at_s=18,
+                 final_state="watch", max_amplitude=8, reference=1, confirm_above=3, clear_below=1.5, column=2)
+    _check_replay(valid, 20, 600)
+    for changes in (dict(max_at_s=11), dict(first_candidate_s=10), dict(first_clear_s=None),
+                    dict(max_at_s=10), dict(final_state="baseline")):
+        with pytest.raises(ValueError):
+            _check_replay(valid | changes, 20, 600)
+    body = "\n".join(_replay(dict(replay=valid, band_hz=[0.1, 2]), True, POLICY))
+    assert all(fragment in body for fragment in (
+        "首次候选 12 s", "首次确认 14 s", "首次解除 25 s", "最大值为 **8**，出现在 18 s", "0.1–2 Hz", "未接入实时流"))
+    assert "建议" not in "\n".join(_replay({"replay": None}, True, POLICY))
+
+
+@pytest.mark.parametrize("thin", [False, True])
+def test_aligned_followup_does_not_receive_an_old_answer_from_word_overlap(tmp_path, thin):
+    cfg, req = same_work_request(2, "attempt-1")
+    cfg["thinInitialContext"] = thin
+    if thin:
+        cfg["applicationPolicy"]["allowed_tools"] += ["agent_runtime_tools", "agent_tool_load"]
+    cfg["context"]["messages"] = [
+        dict(role="user", message_id="u1", content=QUERY),
+        dict(role="assistant", message_id="a1", content=QUERY + " Obsolete computed value 91.87."),
+    ]
+    requests, _, _ = run_sdk(tmp_path, cfg, [select("agent_runtime_tools", {"history_index": 1}), DONE], task=req)
+    assert cfg["workRuntime"]["history"] == "index"
+    assert "earlier_record_count" in json.dumps(requests[0]["messages"])
+    assert "91.87" not in json.dumps(requests[0]["messages"])
+    assert "91.87" in json.dumps(requests[1]["messages"])
+
+
+def test_reference_binding_requires_one_current_grant_and_no_new_attachment():
+    from capstone_agent.native_materials import NativeMaterials, OPEN
+
+    source = dict(id=INPUT_RECORD["resource_id"], version=INPUT_RECORD["version"], sha256=INPUT_RECORD["sha256"])
+    product = dict(source=source)
+    empty = {"schema": "work-inputs/1", "attached": []}
+
+    def candidates(*, records=(INPUT_RECORD,), products=(product,), tools=("bash", OPEN), inputs=empty, origins=()):
+        cfg = dict(resourceReferences=records, resourceOrigins=origins, applicationPolicy=dict(allowed_tools=tools))
+        return NativeMaterials(cfg, {t: None for t in tools if t == OPEN}, inputs).referenced(products)
+
+    assert candidates() == [dict(source, variable="CAPSTONE_INPUT_1")]
+    assert not candidates(records=[dict(INPUT_RECORD, sha256="f"*64)])
+    assert not candidates(records=[INPUT_RECORD, dict(INPUT_RECORD, resource_id="source-2")])
+    assert not candidates(products=[product, product])
+    assert not candidates(tools=(OPEN,))
+    assert not candidates(tools=("bash",))
+    assert not candidates(inputs=None)
+    assert not candidates(inputs=dict(empty, attached=[source["id"]]))
+    assert not candidates(origins=[dict(resource_id=source["id"])])
+
+
+def test_current_attachments_have_priority_in_the_view_without_rebinding_prior_files(tmp_path):
+    cfg, req = same_work_request(2, "attempt-1")
+    rows = [dict(INPUT_RECORD, resource_id=f"source-{i}") for i in range(1, 22)]
+    req.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": ["source-21", "source-18"]}
+    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_open")
+    cfg.update(resourceReferences=rows, resourceReferencePath=str(tmp_path / "rpc"),
+               resourceInputRoot=str(tmp_path / "inputs"))
+    port = configure_work(tmp_path, req, cfg, None, lambda: False)
+    assert port
+    view = work_step(port, 0)
+    directory = view["inputs"]["available"]
+    assert len(directory) == 16 and view["inputs"]["total"] == len(rows)
+    assert [(r["resource_id"], r["attached_here"]) for r in directory[:3]] == [
+        ("source-21", True), ("source-18", True), ("source-1", False)]
+    assert port.materials.variables["source-1"] == "CAPSTONE_INPUT_1"
+    assert port.materials.variables["source-21"] == "CAPSTONE_INPUT_21"
+    assert not view["open"] and not view["eligible_refs"] and not port.calls
+    assert not port.work.journal.load()["nodes"]
+
+
+def test_timeout_preserves_only_verified_measurements_and_rejects_late_text(tmp_path, numeric_python, monkeypatch):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_work import NativeWork, _bound_receipt
+
+    data = ("秒,振幅\n" + "".join(f"{i/40},{sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode("gbk")
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", dict(time_column=1, columns=[2]), "analysis")
+    original = NativeWork.event
+    expired = []
+
+    def expire_final_request(self, event, **kw):
+        if (event.get("type") == "model_request_pool" and event.get("kind") == "main"
+                and event["status"] == "completed" and self.work.journal.load()["model_count"] == 3):
+            expired.append(event["request_id"])
+            event = dict(event, cancel_reason="timeout", status="cancelled")
+        return original(self, event, **kw)
+
+    monkeypatch.setattr(NativeWork, "event", expire_final_request)
+    answers = []
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    body, = answers
+    assert len(expired) == 1 and len(requests) == 3
+    assert "1.25 Hz" in body and "timed out" in body and "Ready." not in body
+    assert state["interruption"]["model"] == "permitted" and state["interruption"]["reason"] == "timeout"
+    receipt = delivery_receipt(tmp_path, REQUEST, body)
+    assert receipt["outcome"] == receipt["acceptance"]["verdict"] == "limited"
+    assert len(state["result"]["references"]) == 1
+
+    for change in ("note", "source", "cause", "marker", "policy", "added_ref"):
+        forged = deepcopy(state)
+        result = forged["result"]
+        if change == "note":
+            result["text"] += "\n\nLate message"
+        elif change == "source":
+            result["text"] = result["text"].replace("1.25 Hz", "2.25 Hz")
+        elif change == "cause":
+            forged["interruption"]["reason"] = "cancelled"
+        elif change == "marker":
+            del forged["interruption"]
+        elif change == "policy":
+            forged["scope"]["product_policy"] = "measurement-delivery/2"
+        else:
+            key, node = next((k, v) for k, v in forged["nodes"].items() if v.get("tool") == "agent_resource_open")
+            result["references"][key] = node["receipt"]["ref"]
+        with pytest.raises(ValueError):
+            _bound_receipt(forged, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
+                           REQUEST.instruction, result["text"])
+
+
+def test_timeout_cannot_publish_without_a_product_or_use_a_late_model_permit(tmp_path):
+    port = configure_work(tmp_path, REQUEST, config(), None, lambda: False)
+    assert port is not None
+    claimed = port.exchange(dict(type="work_request", operation="next", seq=1, payload={}))["result"]
+    permit(port, 2, claimed)
+    previous = port.work.journal.load()
+    for kind, reason in (("child", "timeout"), ("main", "cancelled"), ("main", "closed")):
+        port.event(dict(type="model_request_pool", kind=kind, status="cancelled",
+                        request_id="request-2", cancel_reason=reason))
+        assert port.timeout_dispatch is None
+    port.event(dict(type="model_request_pool", kind="main", status="cancelling",
+                    request_id="request-2", cancel_reason="timeout"))
+    assert port.timeout_dispatch == "request-2"
+    assert port.finish_timeout() is None
+    with pytest.raises(ValueError, match="permit has timed out"):
+        port.finish("Late answer")
+    with pytest.raises(ValueError, match="permit has timed out"):
+        port.exchange(dict(type="work_request", operation="choose", seq=3,
+                           payload=dict(request=claimed["request"], calls=[], proposal={})))
+    assert port.work.journal.load() == previous
+    port.interrupt(RuntimeError("General Pi did not complete"))
+    state = port.work.journal.load(replay=True)
+    assert state["status"] == "interrupted" and state["result"] is None
+    assert state["interruption"]["reason"] == "timeout"
+
+
+@pytest.mark.parametrize("other,opposed", [(0.00393, False), (-0.00393, True), (0., False)])
+def test_measurement_fit_comparison_discloses_method_spread_without_claiming_a_cause(other, opposed):
+    from capstone_agent.native_series_report import _fits, TIMEOUT_POLICY
+    record: dict[str, Any] = dict(signals=[dict(column=2, label="sensor")], modes=dict(
+        prony=dict(frequency_hz=.599, damping_ratio=.05335),
+        matrix_pencil=dict(frequency_hz=.586, damping_ratio=other)))
+    cn = "\n".join(_fits(record, True))
+    en = "\n".join(_fits(record, False))
+    assert "0.013 Hz" in cn and f"{100 * abs(.05335 - other):.6g} 个百分点" in cn
+    assert ("符号相反" in cn) == opposed and ("opposite signs" in en) == opposed
+    assert "风险等级" in cn and "risk level" in en
+    assert "百分点" not in "\n".join(_fits(record, True, policy=TIMEOUT_POLICY))
+    record["modes"]["prony"] = None
+    assert "百分点" not in "\n".join(_fits(record, True))
+
+def test_measurement_interpretation_cannot_be_formed_from_formatting_debris():
+    from capstone_agent.native_series_report import _commentary
+
+    for text in ("---", "——", " * * * ", "…", "_ _ _", "### 标题\n\n---", "1. ---\n2. ***"):
+        assert _commentary(text) == ""
+    assert _commentary("建议复核趋势。\n\n---\n\n---\n\n98 Hz") == "建议复核趋势。"
+    assert _commentary("Recheck the trend.\n---\n保留有效说明。") == "Recheck the trend.\n保留有效说明。"
+    assert _commentary("---", policy="measurement-delivery/8") == "---"

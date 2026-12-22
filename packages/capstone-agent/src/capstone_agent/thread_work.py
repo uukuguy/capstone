@@ -106,7 +106,23 @@ def checked_business_report(value):
     return report
 
 
-def settle_task_state(snapshot, work_payload, task_context, attempt, phase, submission, business_report=None):
+def _open_items(phase, fulfillment):
+    if fulfillment is None:
+        return [] if phase == 'completed' else [{'kind': 'execution_incomplete', 'reason': phase}]
+    from capability_agent.runtime.work_graph import MAX_NODES
+    if (phase != 'completed' or not isinstance(fulfillment, dict)
+            or set(fulfillment) != {'outcome', 'gap_count'}
+            or fulfillment['outcome'] not in ('complete', 'reported', 'limited', 'needs_input')
+            or type(fulfillment['gap_count']) is not int or not 0 <= fulfillment['gap_count'] <= MAX_NODES
+            or fulfillment['outcome'] in ('complete', 'reported') and fulfillment['gap_count']):
+        raise ThreadProtocolError('invalid task fulfillment')
+    if fulfillment['outcome'] in ('complete', 'reported'):
+        return []
+    return [{'kind': 'work_incomplete', 'reason': fulfillment['outcome']}]
+
+
+def settle_task_state(snapshot, work_payload, task_context, attempt, phase, submission, business_report=None,
+                      fulfillment=None, application=None):
     if task_context is None:
         return snapshot, work_payload
     work_id = task_context.binding.work_id
@@ -114,6 +130,7 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
     if work is None or not (work.get('conversation_mode') or 'goal_mode' in work):
         return snapshot, work_payload
     previous = work.get('task_state')
+    original = work
     predecessor = None if previous is None else previous['revision_ref']
     if predecessor == attempt.attempt_id:
         predecessor = previous['previous_revision_ref']
@@ -124,11 +141,18 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
         'previous_revision_ref': predecessor,
         'execution': {'attempt_id': attempt.attempt_id, 'turn_id': attempt.turn_id, 'phase': phase},
         'acceptance': 'undecided',
-        'open_items': [] if phase == 'completed' else [{'kind': 'execution_incomplete', 'reason': phase}],
+        'open_items': _open_items(phase, fulfillment),
     }
+    if fulfillment is not None:
+        state['fulfillment'] = dict(fulfillment)
     instruction_command = (submission or {}).get('_instruction_command_id')
     if instruction_command is not None:
         state['instruction_command_id'] = instruction_command
+    if application is not None:
+        from .session_control import apply_committed
+        if phase != 'completed' or fulfillment is None:
+            raise ThreadProtocolError('missing instruction fulfillment')
+        work, state['instruction_application'] = apply_committed(work, attempt.attempt_id, application)
     unconfirmed = [item['id'] for item in work.get('instruction_queue', ())
                    if item['state'] == 'delivery_unknown']
     if unconfirmed:
@@ -151,6 +175,8 @@ def settle_task_state(snapshot, work_payload, task_context, attempt, phase, subm
             state['business_report_source'] = report_source['business_report_source']
     settled = {**work, 'task_state': state}
     settled.pop('task_decision', None)
+    from .session_verification import verify_settlement
+    verify_settlement(snapshot.thread_id, original, settled, attempt, phase, submission)
     snapshot = replace(snapshot, works=tuple(
         settled if item['work_id'] == work_id else item for item in snapshot.works))
     return snapshot, {**work_payload, 'work': project_work(snapshot, settled)}
@@ -180,13 +206,8 @@ def transition_work(snapshot, task_context, attempt_id, status):
             work['consumed_message_count'] = len(work['messages'])
     if status in {'completed', 'failed', 'cancelled', 'interrupted'}:
         goal_followup = work.pop('goal_followup', False)
-        for item in work.get('instruction_queue', []):
-            if item['attempt_id'] != attempt_id:
-                continue
-            if item['state'] == 'delivering':
-                item['state'] = 'delivery_unknown'
-            elif item['state'] == 'pending' and item.get('mode') == 'interrupt' and work.get('cancel_requested'):
-                item['state'] = 'withdrawn'
+        from .session_control import close_transport
+        close_transport(work, attempt_id)
         work['cancel_requested'] = False
         pending = work.pop('pending_goal_control', None)
         if pending is not None:
@@ -316,7 +337,7 @@ def parse_command(command):
         if not initial_plan_admission.get():
             raise ThreadProtocolError('Goal plan commands are internal')
     if command['kind'] == 'send_message' and (set(command['payload']) - {
-            'text', 'input', 'context_selection', 'resource_profile', 'enabled_profiles', 'source_attempt_id', 'material_refs', 'context_product_refs', 'attachment_refs', 'deep_research', 'llm_profile_id', 'excluded_session_skills', 'task_handoff', 'work_mode', 'alignment_response', 'app_context'}):
+            'text', 'input', 'context_selection', 'resource_profile', 'enabled_profiles', 'source_attempt_id', 'material_refs', 'context_product_refs', 'attachment_refs', 'deep_research', 'llm_profile_id', 'excluded_session_skills', 'task_handoff', 'work_mode', 'work_selection', 'alignment_response', 'app_context'}):
         raise ThreadProtocolError('invalid message input fields')
     if command['kind'] == 'send_message' and 'task_handoff' in command['payload']:
         from .task_handoff import parse_task_handoff
@@ -331,17 +352,17 @@ def parse_command(command):
 
 
 def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_after_attempt=False):
-    """Return a new snapshot and rejection; never queue an unsupported executor."""
-    if archived:
-        return snapshot, 'thread_archived', None
-    if snapshot.run.state != 'open':
-        return snapshot, 'run_not_open', None
-    if command['run_id'] is not None and command['run_id'] != snapshot.run.run_id:
-        return snapshot, 'run_mismatch', None
-    if snapshot.current_attempt is not None and command['kind'] not in {
-            'cancel_work', 'pause_goal', 'cancel_goal', 'revise_goal_objective',
-            'queue_instruction', 'withdraw_instruction'}:
-        return snapshot, 'attempt_in_progress', None
+    """Check a command proposal before either Thread store may persist it."""
+    from .session_control import command_gate
+    from .session_verification import verify_command
+    rejection = command_gate(snapshot, command, archived)
+    decision = ((snapshot, rejection, None) if rejection is not None else
+                _propose_work(snapshot, command, goal_followup=goal_followup, queue_after_attempt=queue_after_attempt))
+    verify_command(snapshot, command, decision)
+    return decision
+
+
+def _propose_work(snapshot, command, *, goal_followup, queue_after_attempt):
     from .thread_service import _application_case_active, _application_context_lock
     if (context_lock := _application_context_lock(snapshot)) is not None:
         return snapshot, context_lock, None
@@ -605,8 +626,8 @@ def apply_work(snapshot, command, *, archived=False, goal_followup=False, queue_
             prior = next(item for item in works if item['work_id'] == previous['work_id'])
             prior['consumed_message_count'] = len(prior['messages'])
             staged = replace(snapshot, works=tuple(works))
-        saved, rejection, work = apply_work(staged, {**command, 'kind': 'work_message',
-            'payload': {'text': command['payload'].get('text')}}, archived=archived, goal_followup=followup)
+        saved, rejection, work = _propose_work(staged, {**command, 'kind': 'work_message',
+            'payload': {'text': command['payload'].get('text')}}, goal_followup=followup, queue_after_attempt=False)
         if rejection is not None:
             return snapshot, rejection, None
         assert work is not None
@@ -776,7 +797,8 @@ def parse_snapshot(document):
             state = work['task_state']
             if (not isinstance(state, dict)
                     or set(state) - {'business_report', 'business_report_source', 'handoff', 'workflow',
-                                     'instruction_command_id', 'unconfirmed_instruction_refs'} != {
+                                     'instruction_command_id', 'unconfirmed_instruction_refs', 'fulfillment',
+                                     'instruction_application'} != {
                         'schema', 'task', 'revision_ref', 'previous_revision_ref',
                         'execution', 'acceptance', 'open_items'}
                     or state['schema'] != 'capstone-task-state/1'
@@ -806,8 +828,9 @@ def parse_snapshot(document):
             _identifier(execution['turn_id'], name='task_state.turn_id')
             if state['previous_revision_ref'] is not None:
                 _identifier(state['previous_revision_ref'], name='task_state.previous_revision_ref')
-            expected_open = [] if execution['phase'] == 'completed' else [
-                {'kind': 'execution_incomplete', 'reason': execution['phase']}]
+            if 'fulfillment' in state and state['fulfillment'] is None:
+                raise ThreadProtocolError('invalid task fulfillment')
+            expected_open = _open_items(execution['phase'], state.get('fulfillment'))
             if state['open_items'] != expected_open:
                 raise ThreadProtocolError('invalid task state open items')
             if 'business_report' in state or 'business_report_source' in state:
@@ -862,6 +885,12 @@ def parse_snapshot(document):
                     raise ThreadProtocolError('duplicate instruction identity')
                 seen_instructions.add(item['id'])
                 previous_sequence = item['sequence']
+        if 'instruction_application' in work.get('task_state', {}):
+            from .session_verification import verify_application
+            state = work['task_state']
+            if state['execution']['phase'] != 'completed' or 'fulfillment' not in state:
+                raise ThreadProtocolError('missing instruction fulfillment')
+            verify_application(work, state['revision_ref'], state['instruction_application'])
         if 'goal_continuation' in work:
             continuation = work['goal_continuation']
             if (not isinstance(continuation, dict) or set(continuation) - {'product_refs', 'authority_refs', 'authority_model'} != {

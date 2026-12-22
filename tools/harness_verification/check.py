@@ -1,0 +1,83 @@
+"""Run the bounded specification and check that each injected fault is detected."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+JAR_SHA256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
+FAULTS = {
+    "timeout": "NoFalseSuccess",
+    "grant": "AuthorizedSend",
+    "stale": "CurrentReceipt",
+    "restore": "CurrentReceipt",
+    "duplicate": "WakeDiscipline",
+    "wake": "WakeDiscipline",
+}
+
+
+DELIVERY_FAULTS = {
+    "leak": "ValidBody", "summary": "ValidCore", "gap": "NoFalseCompletion",
+    "owner": "OriginalOwner", "early": "SavedFirst", "loss": "SavedFirst",
+    "duplicate": "AtMostOnce", "drift": "SameVersion", "stuck": "Visible",
+}
+
+
+SESSION_FAULTS = {
+    "retry": "Unique", "drop": "Tracked", "ack": "Proven", "scope": "Scoped",
+    "lease": "Exclusive", "old": "CurrentVersion", "reuse": "AdmittedSource",
+    "reply": "Readable", "strand": "Exit",
+}
+
+
+def check(jar, directory, fault, expected, *, model="Harness"):
+    config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
+    (directory / f"{model}.cfg").write_text(config)
+    trace = directory / f"{fault}.json"
+    run = subprocess.run([
+        "java", "-XX:+UseParallelGC", "-Xmx512m", "-cp", str(jar), "tlc2.TLC",
+        "-workers", "1", "-noGenerateSpecTE", "-dumpTrace", "json", trace.name, model,
+    ], cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    if expected is None:
+        if run.returncode or "No error has been found" not in run.stdout:
+            raise RuntimeError(run.stdout)
+        print(model, next(line for line in reversed(run.stdout.splitlines()) if "states generated," in line))
+        return
+    signature = (f"Temporal property {expected} was violated." if fault in {"strand", "stuck"}
+                 else f" {expected} is violated.")
+    if run.returncode not in (12, 13) or signature not in run.stdout:
+        raise RuntimeError(run.stdout)
+    states = [state for _, state in json.loads(trace.read_text())["counterexample"]["state"]]
+    print(f"{fault} detected by {expected} in {len(states)-1} transitions")
+    return states
+
+
+def suite(jar, model, faults):
+    with TemporaryDirectory() as name:
+        directory = Path(name)
+        shutil.copy(HERE / f"{model}.tla", directory)
+        check(jar, directory, "none", None, model=model)
+        return {fault: check(jar, directory, fault, prop, model=model) for fault, prop in faults.items()}
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run the verifier with Python assertions enabled")
+    jar = Path(sys.argv[1]).resolve()
+    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+        raise ValueError("Expected the pinned tla2tools.jar release")
+    from replay import compare
+    compare(suite(jar, "Harness", FAULTS))
+    from session_replay import compare_session
+    compare_session(suite(jar, "Session", SESSION_FAULTS))
+    from delivery_replay import compare_delivery
+    compare_delivery(suite(jar, "Delivery", DELIVERY_FAULTS))
+    from trace_replay import compare_observations
+    compare_observations(jar)
+
+
+if __name__ == "__main__":
+    main()

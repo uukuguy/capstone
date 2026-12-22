@@ -23,7 +23,7 @@ from tempfile import NamedTemporaryFile
 import threading
 import time
 from urllib.parse import urlsplit, parse_qs
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 import httpx
 from jsonschema.exceptions import ValidationError
 
@@ -606,6 +606,12 @@ def _trace_source(context: Mapping | None) -> dict[str, str]:
     return {}
 
 
+class WorkReply(NamedTuple):
+    """Only the native runner can mark an answer as committed to its work journal."""
+    answer: str
+    usage: Mapping
+
+
 class GeneralPiHost:
     def __init__(self, *, root: Path, identity: dict, run_task: Callable,
                  max_tasks: int | None = None, max_records: int | None = None, retention_seconds: float | None = None,
@@ -638,7 +644,10 @@ class GeneralPiHost:
             self.capability['llm_call_pool'] = dict(LLM_CALL_POOL_POLICY)
         if getattr(run_task, 'autonomous_work', False) is True:
             from .native_work import SCHEMA as WORK_SCHEMA
+            from .work_selection import SCHEMA as WORK_SELECTION_SCHEMA, REPORT_SCHEMA
             self.capability['work_runtime'] = {'schema': WORK_SCHEMA}
+            self.capability['work_selection_schema'] = WORK_SELECTION_SCHEMA
+            self.capability['work_report_schema'] = REPORT_SCHEMA
         if getattr(run_task, 'experimental_llm_pool', False) is True or 'work_runtime' in self.capability:
             from .native_model_request_pool import MODEL_REQUEST_POOL_POLICY
             self.capability['model_request_pool'] = dict(MODEL_REQUEST_POOL_POLICY)
@@ -891,7 +900,12 @@ class GeneralPiHost:
                 'sources': [], 'artifacts': self.storage.captured_artifacts(request.task_id), 'usage': {},
                 'failure': {'code': 'native_result_retention_expired' if expired else
                             'native_execution_outcome_unknown', 'phase': 'execution'}}
-        return PiTaskResult.from_document(document, request)
+        result = PiTaskResult.from_document(document, request)
+        if result.work_receipt is not None:
+            from .native_work import delivery_receipt
+            if result.to_document()["work_receipt"] != delivery_receipt(self.root, request, result.answer):
+                raise ValueError("Work receipt no longer matches the saved delivery")
+        return result
 
     def recover(self, request: PiTaskRequest) -> dict:
         """Return an existing receipt only; this method cannot start execution."""
@@ -1019,8 +1033,14 @@ class GeneralPiHost:
         def cancelled():
             authority = record.get('execution_authority')
             if authority is not None and not authority.active():
+                record.setdefault('stop_origin', 'authority_inactive')
                 record['cancel'].set()
-            return record['cancel'].is_set() or time.monotonic() - started >= request.timeout_seconds
+            if record['cancel'].is_set():
+                return True
+            if time.monotonic() - started >= request.timeout_seconds:
+                record.setdefault('stop_origin', 'task_deadline')
+                return True
+            return False
         def publish(payload, *, check=lambda:None):
             # Assign the transport sequence only after text coalescing. The
             # receiver still persists each event before acknowledging its page.
@@ -1643,6 +1663,7 @@ class GeneralPiHost:
             if kind == 'tool_execution_end' or kind == 'enterprise_graph_child_tool' and event.get('activity') == 'end':
                 incremental.trigger()
         status, answer, usage = 'completed', '', {}
+        committed_work = False
         public_failure = None
         runner_failed = False
         try:
@@ -1654,7 +1675,9 @@ class GeneralPiHost:
             try:
                 callback = IdleFlushCallback(emit, thinking_buffer.flush_due,
                     poll_instructions=lambda: self.take_instructions(request.task_id))
-                answer, usage = self._run(request, cancelled, callback)
+                reply = self._run(request, cancelled, callback)
+                answer, usage = reply
+                committed_work = isinstance(reply, WorkReply)
             finally:
                 if not cancelled():
                     text_buffer.flush()
@@ -1795,10 +1818,28 @@ class GeneralPiHost:
             answer = ''
             public_failure = ({'code': 'native_task_deadline', 'phase': 'execution'}
                               if status == 'failed' else None)
+            if record.get('stop_origin') == 'authority_inactive':
+                # The old owner has no right to publish. A later user instruction
+                # can recheck completed observations under its own authority.
+                status = 'failed'
+                public_failure = {'code': 'native_execution_interrupted', 'phase': 'execution'}
         if record.get('capacity_failure') is not None:
             status, answer = 'failed', ''
             public_failure = {'code': 'native_capacity_exceeded', 'phase': 'execution',
                               'capacity': record['capacity_failure']}
+        if not runner_failed and status in {'failed', 'cancelled'}:
+            # Only the first stop signal. A host request does not identify
+            # the end user and a lost grant never authorizes a retry.
+            reason = record.get('stop_origin', 'runner_interrupted')
+            logging.getLogger(__name__).warning('Native execution stopped. task_id=%s origin=%s',
+                                                 request.task_id, reason)
+            try:
+                diagnostic = dict(schema='capstone-pi-private-failure/1', task_id=request.task_id,
+                                  phase='task_runner', reason_code=reason)
+                self.storage._write(self.storage.root / 'failures' / (request.task_id + '.json'),
+                                    json.dumps(diagnostic).encode())
+            except (OSError, CapacityExceeded):
+                logging.getLogger(__name__).error('Cannot save stop reason. task_id=%s', request.task_id)
         workspace = self.root / 'tasks' / request.task_id
         persisted = False
         saved_artifacts = []
@@ -1853,11 +1894,13 @@ class GeneralPiHost:
                     require_capacity('context_references', len(sources) + len(verified_sources),
                                      'authority_reference_persistence')
                 sources = verified_sources + sources[:limits.context_references - len(verified_sources)]
-            result = PiTaskResult.from_document({'schema': 'capstone-pi-task-result/2' if public_failure else 'capstone-pi-task-result/1',
-                'task_id': request.task_id, 'parent_attempt_id': request.parent_attempt_id,
-                'executor_identity': self.identity, 'status': status, 'answer': answer,
-                'sources': sources, 'artifacts': artifacts, 'usage': usage,
-                **({'failure': public_failure} if public_failure else {})}, request).to_document()
+            receipt = None
+            if committed_work and status == 'completed':
+                from .native_work import delivery_receipt
+                receipt = delivery_receipt(self.root, request, answer)
+            result = PiTaskResult(request.task_id, request.parent_attempt_id, self.identity, status,
+                                  answer, tuple(sources), tuple(artifacts), usage,
+                                  failure=public_failure, work_receipt=receipt).to_document()
             self._save(request, result)
             persisted = True
         except (OSError, ValueError, TypeError, ImportError) as error:
@@ -2036,13 +2079,16 @@ class GeneralPiHost:
 
     def cancel(self, task_id: str) -> None:
         with self._lock:
-            self._tasks[task_id]['cancel'].set()
+            record = self._tasks[task_id]
+            record.setdefault('stop_origin', 'host_cancel')
+            record['cancel'].set()
 
     def interrupt_capacity(self, task_id: str, error: CapacityExceeded) -> None:
         with self._lock:
             record = self._tasks.get(task_id)
             if record is not None:
                 record['capacity_failure'] = error.to_document()
+                record.setdefault('stop_origin', 'capacity')
                 record['cancel'].set()
 
 
@@ -2279,6 +2325,128 @@ class NativeTaskRunner:
                 })
         return selected_gateway_files
 
+    def _configure_inputs(self, request, native, sdk_config, *, grant, inputs, uid):
+        """Bind admitted files and selected records without deciding how to use them."""
+        sdk_config['selectedTaskRecords'] = native['selected_task_records']
+        sdk_config['selectedTaskMaterials'] = native.get('materials', [])
+        sdk_config['researchSources'] = sorted({
+            *('material:' + item['material_id'] + ':' + item['sha256'] for item in native.get('materials', [])),
+            *(f"resource:{item['resource_id']}:{item['version']}:{item['sha256']}"
+              for item in native.get('resource_manifests', [])),
+        })
+        references=native.get('resource_manifests', [])
+        if 'agent_presentations' in native['policy']['allowed_tools']:
+            from .native_presentation_tasks import TemplateBackendClient, PresentationTaskPort
+            if not self.presentation_api_origin or request.business_context is None or request.managed_workspace is None:
+                raise ValueError('presentation_task_scope_missing')
+            client = TemplateBackendClient(self.presentation_api_origin,
+                os.environ.get('CAPSTONE_OPERATOR_TOKEN', ''), request.managed_workspace,
+                request.business_context.to_document()['workspace_id'])
+            self.task_presentations[request.task_id] = PresentationTaskPort(client,
+                task_id=request.task_id, inputs=inputs, uid=uid, admitted_resources=references)
+            sdk_config['presentationLibrary'] = {
+                'url': self.relay_origin + '/presentation-template-tasks/' + request.task_id,
+                'grant': grant, 'inputRoot': str(inputs)}
+        if references:
+            from .native_resource_references import NativeResourceReferences
+            port=NativeResourceReferences(self.root/'tasks'/'.resource-references'/request.task_id,
+                inputs,request.task_id,references,self._resource_staging,uid,uid,attempt_id=request.parent_attempt_id,
+                resource_origins=native.get('resource_origins',()))
+            self.task_resource_references[request.task_id]=port
+            sdk_config.update(resourceReferences=references,resourceOrigins=native.get('resource_origins',[]),resourceReferencePath=str(port.root),resourceInputRoot=str(inputs),resourceReadBytes=limits.resource_read_bytes,resourceAttemptId=request.parent_attempt_id)
+            sdk_config.setdefault('contextFiles',[]).append({'path':'resource-reference-catalog',
+                'content':'Authorized immutable resource references. No source bytes were read or staged. '
+                'Use only the published resource interfaces in this task when needed for the current instruction. '
+                'For frozen authorized inputs the application retains required bounded read-only resource interfaces within source grants and explicit denies; they need not be guessed as business equipment. '
+                'The returned path contains the original bytes, not reconstructed history. '
+                'References are historical sources, not current Authority evidence. '+json.dumps(references,ensure_ascii=False)})
+        if native.get('material_notices'):
+            sdk_config.setdefault('contextFiles', []).append({'path': 'session-material-status',
+                'content': 'These inputs were not staged. Continue with available inputs and report the gaps. '
+                    'Do not claim to have read unstaged material: '
+                    + json.dumps(native['material_notices'], ensure_ascii=False)})
+        if native['selected_task_records'] and 'task_handoff' in native['selected_task_records'][0]:
+            sdk_config['context']['task_handoff_selected'] = True
+            completed_answer = native['selected_task_records'][0]['task_handoff'].get('completed_answer')
+            if completed_answer is not None:
+                sdk_config['context']['task_handoff_completed_answer'] = completed_answer
+        sdk_config['context']['records_truncated'] = native['records_truncated']
+        sdk_config['context']['selected_task_source'] = native['selected_task_source']
+
+    def _configure_guides(self, sdk_config, profile, external_access):
+        """Publish supported guides separately from application and work admission."""
+        research_runtime = sdk_config.get('researchRuntime', {})
+        thin_context_enabled = (self.llm_profiles.thin_context_enabled(profile['id'])
+            if profile is not None and self.llm_profiles is not None else os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1')
+        thin_initial_context = (thin_context_enabled
+                and bool(sdk_config.get('applicationPolicy'))
+                and research_runtime.get('deepResearch') is False
+                and research_runtime.get('adaptiveAgentLoop') is True
+                and not sdk_config.get('missionTools') and not sdk_config.get('debugTools'))
+        if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_PPT_GUIDE') == '1')
+                and self.environment_sections
+                and self.environment_sections[1] and sdk_config.get('presentationLibrary')
+                and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)
+                and 'agent_presentations' in sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())):
+            base_environment, presentation_guide = self.environment_sections
+            sdk_config['presentationGuide'] = presentation_guide
+            policy = sdk_config['applicationPolicy']
+            sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
+                *policy['allowed_tools'], 'agent_presentation_guide']}
+            for source in sdk_config['contextFiles']:
+                if source['path'] == 'verified-programming-environment':
+                    source['content'] = base_environment + (
+                        '\nFor a new PPTX, call agent_presentation_guide with no arguments '
+                        'before preparing slide files. After it succeeds, follow the loaded guide and render '
+                        'from the saved spec using task-relative paths.')
+        if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_CAPACITY_GUIDE') == '1')
+                and sdk_config.get('applicationPolicy')
+                and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)):
+            policy = sdk_config['applicationPolicy']
+            sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
+                *policy['allowed_tools'], 'agent_capacity_guide']}
+            for source in sdk_config['contextFiles']:
+                if source['path'] == 'effective-runtime-capacity':
+                    sdk_config['capacityGuide'] = source['content']
+                    source['content'] = (
+                        'The host enforces tool, context and execution limits (gateway inline ~24KB, '
+                        'bash inline ~12KB, observation reads ~16KB, composition up to 256 calls / 8 concurrent). '
+                        'Follow page cursors, reuse saved observations and checkpoint before the accepted task '
+                        'deadline in execution_state. Call agent_capacity_guide only if you need the full '
+                        'limit dimension table.')
+        if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_GATEWAY_GUIDE') == '1')
+                and sdk_config.get('dataGateway')
+                and 'agent_tool_search' in sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())
+                and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)):
+            policy = sdk_config['applicationPolicy']
+            sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
+                *policy['allowed_tools'], 'agent_gateway_guide']}
+            for source in sdk_config['contextFiles']:
+                if source['path'] == 'registered-production-data':
+                    sdk_config['gatewayGuide'] = (
+                        _thin_gateway_guide(sdk_config['contextFiles'])
+                        if thin_initial_context else source['content']
+                    )
+                    source['content'] = (
+                        'Use the registered data gateway only for tasks within its published business-data scope. '
+                        'Check scope and exclusions before selecting a source. Prior use and an unavailable '
+                        'alternative do not establish relevance. Use only admitted tools and exact contracts. '
+                        'Keep source status, identity, coverage and evidence boundaries. Use active entry tools '
+                        'directly or load a cohesive set via agent_tool_load (companion tools activate together); '
+                        'use agent_tools_execute directly for independent batches or multi-step/paged chains. '
+                        'Call agent_gateway_guide only if you need detailed polling or edge-case recovery rules.')
+        if thin_initial_context:
+            policy = sdk_config['applicationPolicy']
+            sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': list(dict.fromkeys([
+                *policy['allowed_tools'], 'agent_runtime_tools', 'agent_tool_load',
+                *(['agent_observation_read'] if {'bash', 'read'}.intersection(policy['allowed_tools']) else []),
+                *(['agent_skill_step'] if sdk_config.get('presentationGuide') else []),
+            ]))}
+            sdk_config['thinInitialContext'] = True
+            if external_access is not None:
+                sdk_config['thinExternalAccess'] = external_access
+        return thin_initial_context
+
     def __call__(self, request, cancelled, emit, *, inventory_only=False):
         from .native_timing import NativeTiming
         timing = NativeTiming(request.task_id)
@@ -2323,6 +2491,7 @@ class NativeTaskRunner:
             raise
         self.task_resource_inputs[request.task_id]=inputs
         process = None
+        work_port = None
         try:
             role = 'direct_pi' if request.entrypoint == 'direct' else 'delegated_pi'
             document = request.to_document()
@@ -2681,51 +2850,7 @@ class NativeTaskRunner:
                             + json.dumps(native['app_context'], ensure_ascii=False, sort_keys=True)
                         ),
                     })
-                sdk_config['selectedTaskRecords'] = native['selected_task_records']
-                sdk_config['selectedTaskMaterials'] = native.get('materials', [])
-                sdk_config['researchSources'] = sorted({
-                    *('material:' + item['material_id'] + ':' + item['sha256'] for item in native.get('materials', [])),
-                    *(f"resource:{item['resource_id']}:{item['version']}:{item['sha256']}"
-                      for item in native.get('resource_manifests', [])),
-                })
-                references=native.get('resource_manifests', [])
-                if 'agent_presentations' in native['policy']['allowed_tools']:
-                    from .native_presentation_tasks import TemplateBackendClient, PresentationTaskPort
-                    if not self.presentation_api_origin or request.business_context is None or request.managed_workspace is None:
-                        raise ValueError('presentation_task_scope_missing')
-                    client = TemplateBackendClient(self.presentation_api_origin,
-                        os.environ.get('CAPSTONE_OPERATOR_TOKEN', ''), request.managed_workspace,
-                        request.business_context.to_document()['workspace_id'])
-                    self.task_presentations[request.task_id] = PresentationTaskPort(client,
-                        task_id=request.task_id, inputs=inputs, uid=uid, admitted_resources=references)
-                    sdk_config['presentationLibrary'] = {
-                        'url': self.relay_origin + '/presentation-template-tasks/' + request.task_id,
-                        'grant': grant, 'inputRoot': str(inputs)}
-                if references:
-                    from .native_resource_references import NativeResourceReferences
-                    port=NativeResourceReferences(self.root/'tasks'/'.resource-references'/request.task_id,
-                        inputs,request.task_id,references,self._resource_staging,uid,uid,attempt_id=request.parent_attempt_id,
-                        resource_origins=native.get('resource_origins',()))
-                    self.task_resource_references[request.task_id]=port
-                    sdk_config.update(resourceReferences=references,resourceOrigins=native.get('resource_origins',[]),resourceReferencePath=str(port.root),resourceInputRoot=str(inputs),resourceReadBytes=limits.resource_read_bytes,resourceAttemptId=request.parent_attempt_id)
-                    sdk_config.setdefault('contextFiles',[]).append({'path':'resource-reference-catalog',
-                        'content':'Authorized immutable resource references. No source bytes were read or staged. '
-                        'Use only the published resource interfaces in this task when needed for the current instruction. '
-                        'For frozen authorized inputs the application retains required bounded read-only resource interfaces within source grants and explicit denies; they need not be guessed as business equipment. '
-                        'The returned path contains the original bytes, not reconstructed history. '
-                        'References are historical sources, not current Authority evidence. '+json.dumps(references,ensure_ascii=False)})
-                if native.get('material_notices'):
-                    sdk_config.setdefault('contextFiles', []).append({'path': 'session-material-status',
-                        'content': 'These inputs were not staged. Continue with available inputs and report the gaps. '
-                            'Do not claim to have read unstaged material: '
-                            + json.dumps(native['material_notices'], ensure_ascii=False)})
-                if native['selected_task_records'] and 'task_handoff' in native['selected_task_records'][0]:
-                    sdk_config['context']['task_handoff_selected'] = True
-                    completed_answer = native['selected_task_records'][0]['task_handoff'].get('completed_answer')
-                    if completed_answer is not None:
-                        sdk_config['context']['task_handoff_completed_answer'] = completed_answer
-                sdk_config['context']['records_truncated'] = native['records_truncated']
-                sdk_config['context']['selected_task_source'] = native['selected_task_source']
+                self._configure_inputs(request, native, sdk_config, grant=grant, inputs=inputs, uid=uid)
                 policy_text = native['policy']['system_policy']
                 if 'deep_research' in native:
                     from .native_task_context import POLICY_TEXT, resolve_research_policy
@@ -2840,76 +2965,7 @@ class NativeTaskRunner:
                     self.task_domain_routes[request.task_id] = {
                         name: route for name, route in self.task_domain_routes[request.task_id].items()
                         if name in allowed}
-            research_runtime = sdk_config.get('researchRuntime', {})
-            thin_context_enabled = (self.llm_profiles.thin_context_enabled(profile['id'])
-                if profile is not None and self.llm_profiles is not None else os.environ.get('CAPSTONE_THIN_INITIAL_CONTEXT') == '1')
-            thin_initial_context = (thin_context_enabled
-                    and bool(sdk_config.get('applicationPolicy'))
-                    and research_runtime.get('deepResearch') is False
-                    and research_runtime.get('adaptiveAgentLoop') is True
-                    and not sdk_config.get('missionTools') and not sdk_config.get('debugTools'))
-            if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_PPT_GUIDE') == '1')
-                    and self.environment_sections
-                    and self.environment_sections[1] and sdk_config.get('presentationLibrary')
-                    and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)
-                    and 'agent_presentations' in sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())):
-                base_environment, presentation_guide = self.environment_sections
-                sdk_config['presentationGuide'] = presentation_guide
-                policy = sdk_config['applicationPolicy']
-                sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
-                    *policy['allowed_tools'], 'agent_presentation_guide']}
-                for source in sdk_config['contextFiles']:
-                    if source['path'] == 'verified-programming-environment':
-                        source['content'] = base_environment + (
-                            '\nFor a new PPTX, call agent_presentation_guide with no arguments '
-                            'before preparing slide files. After it succeeds, follow the loaded guide and render '
-                            'from the saved spec using task-relative paths.')
-            if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_CAPACITY_GUIDE') == '1')
-                    and sdk_config.get('applicationPolicy')
-                    and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)):
-                policy = sdk_config['applicationPolicy']
-                sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
-                    *policy['allowed_tools'], 'agent_capacity_guide']}
-                for source in sdk_config['contextFiles']:
-                    if source['path'] == 'effective-runtime-capacity':
-                        sdk_config['capacityGuide'] = source['content']
-                        source['content'] = (
-                            'The host enforces tool, context and execution limits (gateway inline ~24KB, '
-                            'bash inline ~12KB, observation reads ~16KB, composition up to 256 calls / 8 concurrent). '
-                            'Follow page cursors, reuse saved observations and checkpoint before the accepted task '
-                            'deadline in execution_state. Call agent_capacity_guide only if you need the full '
-                            'limit dimension table.')
-            if ((thin_initial_context or os.environ.get('CAPSTONE_PROGRESSIVE_GATEWAY_GUIDE') == '1')
-                    and sdk_config.get('dataGateway')
-                    and 'agent_tool_search' in sdk_config.get('applicationPolicy', {}).get('allowed_tools', ())
-                    and (not research_runtime.get('enabled') or research_runtime.get('deepResearch') is False)):
-                policy = sdk_config['applicationPolicy']
-                sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': [
-                    *policy['allowed_tools'], 'agent_gateway_guide']}
-                for source in sdk_config['contextFiles']:
-                    if source['path'] == 'registered-production-data':
-                        sdk_config['gatewayGuide'] = (
-                            _thin_gateway_guide(sdk_config['contextFiles'])
-                            if thin_initial_context else source['content']
-                        )
-                        source['content'] = (
-                            'Use the registered data gateway only for tasks within its published business-data scope. '
-                            'Check scope and exclusions before selecting a source. Prior use and an unavailable '
-                            'alternative do not establish relevance. Use only admitted tools and exact contracts. '
-                            'Keep source status, identity, coverage and evidence boundaries. Use active entry tools '
-                            'directly or load a cohesive set via agent_tool_load (companion tools activate together); '
-                            'use agent_tools_execute directly for independent batches or multi-step/paged chains. '
-                            'Call agent_gateway_guide only if you need detailed polling or edge-case recovery rules.')
-            if thin_initial_context:
-                policy = sdk_config['applicationPolicy']
-                sdk_config['applicationPolicy'] = {**policy, 'allowed_tools': list(dict.fromkeys([
-                    *policy['allowed_tools'], 'agent_runtime_tools', 'agent_tool_load',
-                    *(['agent_observation_read'] if {'bash', 'read'}.intersection(policy['allowed_tools']) else []),
-                    *(['agent_skill_step'] if sdk_config.get('presentationGuide') else []),
-                ]))}
-                sdk_config['thinInitialContext'] = True
-                if external_access is not None:
-                    sdk_config['thinExternalAccess'] = external_access
+            thin_initial_context = self._configure_guides(sdk_config, profile, external_access)
             timing.mark('resources_configured')
             if sdk_config.get('selectedResourceFiles'):
                 inputs = task_workspace(self.root / 'inputs', request.task_id)
@@ -2919,11 +2975,12 @@ class NativeTaskRunner:
                 _resolve_thin_gateway_inheritance(request.task_id, sdk_config, task_gateway)
             _configure_alignment(self.root, request, sdk_config, frozen_gateway,
                                  autonomous=getattr(self, 'autonomous_work', False) is True)
-            work_port = None
             if getattr(self, 'autonomous_work', False) is True:
                 from .native_work import configure_work
                 work_port = configure_work(self.root, request, sdk_config, self.task_gateways.get(request.task_id),
                                            cancelled, storage=self.work_storage)
+            if not work_port and 'work_selection' in (request.native_context or {}):
+                raise ValueError('Selected work is unavailable for this executor')
             if work_port and thin_initial_context and sdk_config.get('gatewayGuide'):
                 for source in sdk_config['contextFiles']:
                     if source['path'] == 'registered-production-data':
@@ -2989,10 +3046,20 @@ class NativeTaskRunner:
                 operations = issuer(request.task_id)
                 if operations:
                     writer(request.task_id, {'binding': frozen_gateway, 'operations': operations})
+            if work_port is not None:
+                return WorkReply(answer, process.usage)
             return answer, ({'native_tools': process.tools, 'inventory': process.inventory} if inventory_only else process.usage)
         except Exception as error:
             if process is not None:
                 setattr(error, 'saved_usage', process.usage)
+            if work_port is not None:
+                try:
+                    work_port.interrupt(error)
+                except Exception as record_error:
+                    # Preserve the originating error and the existing receipt
+                    # ledger. A missing exit record cannot enable a retry.
+                    logging.getLogger(__name__).error(
+                        'Could not record interrupted work. Failure type %s', type(record_error).__name__)
             provider_failure = self.relay.failure_reason(request.task_id)
             if provider_failure:
                 setattr(error, 'provider_failure', provider_failure)
@@ -4255,7 +4322,9 @@ def main():
     # between service restarts. Each task binds its gateway catalog separately;
     # mutable discovery metadata must not invalidate the executor identity.
     lock = json.loads(Path('/opt/general/pi-runtime.lock.json').read_bytes())
-    from capability_agent.runtime import execution_queue, work_graph, work_journal, work_runtime
+    from capability_agent.runtime import (acceptance_policy, execution_queue, reference_policy, scheduling_policy,
+                                          work_acceptance, work_contract, work_graph, work_journal, work_reference,
+                                          work_runtime)
     revision.update(b'autonomous-work=' + str(os.environ.get('CAPSTONE_AUTONOMOUS_WORK') == '1').encode())
     identity = {'engine': 'pi', 'model': provider['model'],
                 'provider': provider['provider'],
@@ -4274,13 +4343,30 @@ def main():
                                  'resources/tool-composition.mjs', 'resources/tool-composition-worker.mjs', 'resources/tool-call-scheduler.mjs', 'resources/observed-action.mjs', 'resources/observation-read-budget.mjs', 'resources/tool-identity.mjs', 'resources/tool-composition-policy.json', 'resources/semantic-data-context.mjs', 'resources/observation-data.mjs', 'resources/gateway-tool-use.mjs',
                                  'resources/async-call-pool.mjs', 'resources/llm-call-tools.mjs', 'resources/llm-call-pool-policy.json',
                                  'resources/model-request-pool.mjs', 'resources/model-request-pool-policy.json',
-                                 'native_work.py', 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
+                                 'native_work.py', 'native_materials.py', 'native_series.py', 'native_series_report.py',
+                                 'work_selection.py', 'reader_handoff.py', 'reader_notation.py', 'reader_policy.py',
+                                 'reader_update.py', 'json_repair.py',
+                                 '__init__.py', 'action_proposals.py', 'alignment_memory.py', 'conversation_context.py',
+                                 'data_profiling.py', 'debug_commands.py', 'debug_sources.py', 'domain_tool_client.py',
+                                 'domain_tool_grant.py', 'gateway_debug_source.py', 'gateway_discovery_map.py',
+                                 'gateway_investigation.py', 'gateway_retrieval_plan.py', 'goal_mode.py',
+                                 'managed_resource_http.py', 'model_context_diagnostics.py', 'model_context_policy.py',
+                                 'native_document_types.py', 'native_execution_authority.py', 'native_execution_renewal.py',
+                                 'query_delivery.py', 'session_goal_plan.py', 'skill_activity.py', 'task_planning_policy.py',
+                                 'workspace_scope.py',
+                                 'resources/native-work.mjs', 'resources/alignment-checkpoint.mjs',
                                  'resources/enterprise-research-runtime.mjs', 'resources/enterprise-cycle-contract.mjs',
                                  'resources/enterprise-cycle-state.mjs', 'resources/enterprise-graph-contract.mjs',
                                  'resources/enterprise-graph-state.mjs', 'resources/enterprise-graph-runtime.mjs', 'resources/task-goal-state.mjs', 'resources/task-node-return.mjs', 'resources/research-context-window.mjs',
                                  'resources/graph-context-client.mjs', 'resources/research-products.mjs', 'resources/delivery-review.mjs', 'resources/product-path-policy.json', 'resources/research-policy-catalog.json',
                                  'resources/managed-subagents.mjs', 'resources/delegation-tool.mjs', 'resources/delegation-scheduler.mjs'))
                     + Path(execution_queue.__file__).read_bytes()
+                    + Path(acceptance_policy.__file__).read_bytes()
+                    + Path(reference_policy.__file__).read_bytes()
+                    + Path(work_reference.__file__).read_bytes()
+                    + Path(scheduling_policy.__file__).read_bytes()
+                    + Path(work_acceptance.__file__).read_bytes()
+                    + Path(work_contract.__file__).read_bytes()
                     + Path(work_graph.__file__).read_bytes()
                     + Path(work_journal.__file__).read_bytes()
                     + Path(work_runtime.__file__).read_bytes()
