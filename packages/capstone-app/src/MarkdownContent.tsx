@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react'
+import {readerLabels} from './readerAdmission'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { parseCheckpointFence } from './alignmentCheckpoint'
@@ -71,16 +72,10 @@ function readerEmphasis(source: string) {
         if (start === undefined || end === undefined || source.slice(start, end) !== value) return [node]
         const out: MarkdownNode[] = []
         let cursor = 0
-        for (const match of value.matchAll(/\$[^$\r\n]*\$|(?<![\\*])\*\*(?!\*)([^*\r\n`]+?)(?<!\\)\*\*(?!\*)/gu)) {
-          if (!match[1]) continue
-          const label = match[1].trim()
-          if (!/[\p{Script=Han}【】（）]/u.test(label)) continue
-          // Interior padding is ambiguous for ordinary expressions. Only
-          // remove it for an explicitly bracketed label.
-          if (label !== match[1] && !/^【[^【】]+】$/u.test(label)) continue
-          if (match.index > cursor) out.push({type: 'text', value: value.slice(cursor, match.index)})
+        for (const {index, end, label} of readerLabels(value, 'markdown')) {
+          if (index > cursor) out.push({type: 'text', value: value.slice(cursor, index)})
           out.push({type: 'strong', children: [{type: 'text', value: label}]})
-          cursor = match.index + match[0].length
+          cursor = end
         }
         if (!cursor) return [node]
         if (cursor < value.length) out.push({type: 'text', value: value.slice(cursor)})

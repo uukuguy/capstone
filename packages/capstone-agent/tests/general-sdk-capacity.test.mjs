@@ -128,6 +128,7 @@ test('thin runtime exposes only resident and explicitly loaded admitted contract
   const resident=await loader.execute('resident',{names:['agent_tool_search']});
   assert.deepEqual(JSON.parse(resident.content[0].text),{
     loaded:[],newly_loaded:[],already_active:['agent_tool_search'],
+    activation:'already_active',guidance:'Requested tools are already active. Call them directly now.',
   });
   assert.deepEqual(seen,[]);
   const denied=await loader.execute('denied',{names:['write','run']});

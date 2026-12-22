@@ -8,7 +8,7 @@ import WelcomeConnections from './WelcomeConnections'
 import {instructionProductScopes,instructionProductLabel,type InstructionProductScope} from './instructionProducts'
 import ResearchProgressSummary from './ResearchProgressSummary'
 import ReaderProgress from './ReaderProgress'
-import AnswerResultView, {parseAnswerView, parseAnswerViewFromText, type AnswerView} from './AnswerResultView'
+import AnswerResultView, {parseAnswerView, type AnswerView} from './AnswerResultView'
 import {readerUpdate, readerUpdates, type ReaderUpdate} from './readerUpdates'
 import {applicationCapacity,observeCapacity} from './applicationCapacity'
 import {capacityFailureNotice} from './capacityFailure'
@@ -654,8 +654,8 @@ export function projectAssistantMessages(events: readonly EventEnvelope[], instr
             coreReply: event.visibility === 'public' && completed && answer !== missingReaderMessage
               ? (typeof event.payload.answer_core_summary === 'string' ? readerMessage(event.payload.answer_core_summary.trim()) : '')
                 || (key ? recoveredSummaries.get(key) : undefined) : undefined,
-            answerView: event.visibility === 'public' && completed
-              ? (parseAnswerView(event.payload.answer_view) ?? parseAnswerViewFromText(answer))
+            answerView: event.visibility === 'public' && completed && answer && answer !== missingReaderMessage
+              ? parseAnswerView(event.payload.answer_view)
               : undefined,
             toolCount: relatedTools,
             modelContextId: event.modelContextId || (key ? contextByAttempt.get(key)?.modelContextId : undefined),
@@ -1233,7 +1233,7 @@ function FoldableAnswer({ id, attemptId, text, author, finishedAt, summary, answ
           <AnswerResultView view={answerView} folded={folded} />
         </div>
       ) : folded && summary !== undefined ? <div id={`${id}-content`} className="capstone-answer-summary" aria-label="答复摘要">
-        {summary ? <MarkdownMessage>{answerSummaryMarkdown(summary)}</MarkdownMessage> : <p>暂无回答摘要。</p>}
+        <MarkdownMessage>{answerSummaryMarkdown(summary)}</MarkdownMessage>
       </div> : <div ref={body} id={`${id}-content`} className={`capstone-answer-content${folded ? ' is-collapsed' : ''}`} style={folded ? { maxHeight: previewHeight } : undefined} aria-hidden={folded || undefined} inert={folded || undefined}>
         <MarkdownMessage>{text}</MarkdownMessage>
       </div>}
@@ -1301,7 +1301,8 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
   const selectionRevision = typeof custom?.selectionRevision === 'string' ? custom.selectionRevision : undefined
   const answerModel = contextId === modelSummary?.contextId ? modelSummary : undefined
   const activities = Array.isArray(custom?.activities) ? custom.activities as ChatActivity[] : []
-  const coreReply = role === 'assistant' && hasText && typeof custom?.coreReply === 'string' ? custom.coreReply : ''
+  const coreReply = role === 'assistant' && hasText && typeof custom?.coreReply === 'string'
+    ? custom.coreReply.trim() || undefined : undefined
   const processStorageKey = `capstone-process-open:${typeof custom?.stepStorageKey === 'string' ? custom.stepStorageKey : attemptId}`
   const [activityOpen, setActivityOpen] = useState(() => {
     try { return localStorage.getItem(processStorageKey) === 'true' } catch { return false }

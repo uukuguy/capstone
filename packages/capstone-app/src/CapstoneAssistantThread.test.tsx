@@ -2705,6 +2705,7 @@ it('keeps formatted labels in expanded replies, tables and restored summaries', 
     expect(list.textContent).not.toContain('**')
     expect(screen.getByRole('table').querySelector('strong')?.textContent).toBe('【频率】')
   }
+  fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
   expanded()
   fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
   expect(screen.getByLabelText('答复摘要').querySelector('strong')?.textContent).toBe('【摘要】')

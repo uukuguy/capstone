@@ -1,3 +1,4 @@
+import {readableField, readerLabels} from './readerAdmission'
 import './AnswerResultView.css'
 
 // Structured fields are plain text with optional strong emphasis. Keep URLs,
@@ -6,10 +7,9 @@ function field(text: string) {
   if (!text.includes('**')) return text
   const parts = []
   let start = 0
-  for (const match of text.matchAll(/\x60+[^\x60\n]*\x60+|(?<![\\*])\*\*(?!\s)([^*\n\x60]+)(?<![\s\\])\*\*(?!\*)/gu)) {
-    if (!match[1]) continue
-    parts.push(text.slice(start, match.index), <strong key={match.index}>{match[1]}</strong>)
-    start = match.index + match[0].length
+  for (const {index, end, label} of readerLabels(text, 'field')) {
+    parts.push(text.slice(start, index), <strong key={index}>{label}</strong>)
+    start = end
   }
   return start ? [...parts, text.slice(start)] : text
 }
@@ -53,83 +53,17 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   Boolean(v && typeof v === 'object' && !Array.isArray(v))
 
 const nonEmpty = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.trim().length > 0 && v.length <= max
+  typeof v === 'string' && v.trim().length > 0 && v.length <= max && readableField(v)
 
 const clipText = (v: unknown, max: number): string | undefined => {
   if (typeof v !== 'string') return undefined
   const t = v.trim()
-  if (!t) return undefined
-  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`
+  return t && t.length <= max && readableField(t) ? t : undefined
 }
 
-const CONTAINER_OWNED_KEYS: Record<string, ReadonlySet<string>> = {
-  table: new Set(['title', 'columns', 'rows']),
-  items: new Set(['title', 'entries']),
-  report: new Set(['worthy', 'title', 'formats', 'reason']),
-}
-const HOISTABLE_TOP_KEYS = new Set(['summary_points', 'metrics', 'table', 'items', 'findings', 'limits', 'basis', 'report'])
-
-function hoistMisnestedSections(raw: Record<string, unknown>): Record<string, unknown> {
-  if (raw.schema !== 'capstone-answer-view/1') return raw
-  const out: Record<string, unknown> = { ...raw }
-  for (let pass = 0; pass < 3; pass++) {
-    let moved = false
-    for (const [containerKey, owned] of Object.entries(CONTAINER_OWNED_KEYS)) {
-      const sub = out[containerKey]
-      if (!isRecord(sub)) continue
-      const stray = Object.keys(sub).filter(k => !owned.has(k) && HOISTABLE_TOP_KEYS.has(k))
-      if (stray.length === 0) continue
-      const cleanedSub: Record<string, unknown> = { ...sub }
-      for (const k of stray) {
-        const val = cleanedSub[k]
-        delete cleanedSub[k]
-        if (!(k in out)) out[k] = val
-        moved = true
-      }
-      out[containerKey] = cleanedSub
-    }
-    if (!moved) break
-  }
-  return out
-}
-
-function repairUnclosedAnswerJson(candidate: string): string | undefined {
-  if (!candidate.startsWith('{') || !candidate.includes('capstone-answer-view/1')) return undefined
-  const stack: string[] = []
-  let inString = false
-  let escaped = false
-  for (let i = 0; i < candidate.length; i++) {
-    const ch = candidate[i]
-    if (inString) {
-      if (escaped) { escaped = false }
-      else if (ch === '\\') { escaped = true }
-      else if (ch === '"') { inString = false }
-      continue
-    }
-    if (ch === '"') { inString = true; continue }
-    if (ch === '{') { stack.push('}') }
-    else if (ch === '[') { stack.push(']') }
-    else if (ch === '}' || ch === ']') {
-      if (stack.length > 0 && stack[stack.length - 1] === ch) {
-        stack.pop()
-      } else {
-        return undefined
-      }
-    }
-  }
-  if (stack.length === 0 && !inString) return undefined
-  let repaired = candidate
-  if (inString) {
-    if (escaped) repaired = repaired.slice(0, -1)
-    repaired += '"'
-  }
-  repaired = repaired.replace(/[,:\s]+$/, '')
-  return repaired + stack.reverse().join('')
-}
-
-export function parseAnswerView(rawInput: unknown): AnswerView | undefined {
-  if (!isRecord(rawInput) || rawInput.schema !== 'capstone-answer-view/1') return
-  const raw = hoistMisnestedSections(rawInput)
+// The server owns decoding and repair. Render only a typed projection it returned.
+export function parseAnswerView(raw: unknown): AnswerView | undefined {
+  if (!isRecord(raw) || raw.schema !== 'capstone-answer-view/1') return
   const verdict = clipText(raw.verdict, 600)
   if (!verdict) return
   const summaryPoints = Array.isArray(raw.summary_points)
@@ -204,40 +138,7 @@ export function parseAnswerView(rawInput: unknown): AnswerView | undefined {
   }
 }
 
-export function parseAnswerViewFromText(text: unknown): AnswerView | undefined {
-  if (typeof text !== 'string') return
-  let candidate = text.trim()
-  if (candidate.startsWith('```')) {
-    candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
-  }
-  if (!candidate.startsWith('{') || !candidate.includes('capstone-answer-view/1')) return
-  let depth = 0
-  let inString = false
-  let escaped = false
-  let end = -1
-  for (let i = 0; i < candidate.length; i++) {
-    const ch = candidate[i]
-    if (inString) {
-      if (escaped) { escaped = false }
-      else if (ch === '\\') { escaped = true }
-      else if (ch === '"') { inString = false }
-      continue
-    }
-    if (ch === '"') { inString = true; continue }
-    if (ch === '{') { depth++ }
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) { end = i + 1; break }
-    }
-  }
-  const slice = end > 0 ? candidate.slice(0, end) : repairUnclosedAnswerJson(candidate)
-  if (!slice) return
-  try {
-    return parseAnswerView(JSON.parse(slice))
-  } catch {
-    return undefined
-  }
-}
+// Passed via the public event contract, independently of the downloadable files.
 
 export default function AnswerResultView({ view, folded }: { view: AnswerView; folded: boolean }) {
   const isZh = /[\u3400-\u9fff]/.test(view.verdict)

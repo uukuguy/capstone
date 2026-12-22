@@ -3040,3 +3040,4 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 15:48 [0973e331a] Aligned local architecture and verification records so the next review can distinguish assessment from delivery and recovery.
 - 2026-12-22 16:40 [22d67f79a] Verified numeric field selection with 66 SDK checks, Lean, TLC, record playback, and graph layout.
 - 2026-12-22 16:48 [9d25ac38e] Distinguish lost execution authority from cancellation. Offer checked pre-exit results only under a new matching grant.
+- 2026-12-22 17:14 [d295fd020] Preserve deployed answer views and session scoping while applying deterministic work admission, evidence and continuation checks.
