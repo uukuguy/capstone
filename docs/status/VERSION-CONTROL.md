@@ -1462,7 +1462,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 分支 | 职责 | 当前状态 | 下一步 |
 | --- | --- | --- | --- |
-| dev | 自主工作与执行控制 | 已合入 #790。正式执行器须显式开启，旧入口仍为默认。 | 按[验收记录](../reviews/2026-12-18-work-runtime.md)核对开放任务中的实质性偏差 |
+| dev | 自主工作、执行控制与真实电网算例 | 已合入 #819（真实电网算例 P0 与 r39 多站等值），`local-dev` 同版运行 `18d074f45`。 | 对接本机 r39 网关验收 `SGAI-AH4` 并推进 P1 拓扑联动；继续推进 `shared-agent` 场站排序验收 |
 
 ## 功能包前沿
 
@@ -1470,6 +1470,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 功能包 | 阶段 | 状态 | 交付内容 | 来源 | 下一步 | 对比起点 | 新增或更新 | 交付记录 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| national-grid-cases | 数据网关真实电网算例专业分析能力 | 1 | P0 与 r39 `station_equivalent` 已合入 dev（PR #819），`local-dev` 已重建验证 `18d074f45` | Lean 4 共享策略（9 定理 / 2,560 判定）、TLA+ `GridCase.tla`（GC1–GC6）、会话绑定算例发现与筛选、动态 `source_case` 条目、pandapower/PyPSA 制品桥与独立 AC 潮流、零唤醒执行与 r39 `SGAI-AH4` 适配 | 18d074f45 | 对接本机 r39 网关做真实算例联调验收，再进入 P1 拓扑着色联动 | dev 01ec735e8 | PR #819 合入，Lean/TLC/pytest/Vitest 全部通过，Kernel 零改动，`local-dev` 前后端同版核验通过 | [P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) · [P0 计划](../superpowers/plans/2026-12-22-national-grid-cases-p0.md) |
 | capstone-artifacts | Capstone Artifacts 内网交互制品底座 | 1 | M1–M3 已合入 dev（PR #696/#698/#700），待 M4 部署验收 | 全 9 类交互制品、纯 IP 零 Cookie 隔离、artifact-editor 副驾一体、同名防碰撞、HTML/MD 治理与权威只读注入/GB 级有界切片 | 78dc96af | 待确认启动 M4（local-dev 重建实测、dky3 三泳道灰度上线与替换旧「成果」分页） | dev 82c9bd94 | PR #700 合入并通过 macOS 聚焦门禁、12 项后端及 83 项前端回归 | [设计](../superpowers/specs/2026-12-14-capstone-artifacts-design.md) · [M3 计划](../superpowers/plans/2026-12-14-capstone-artifacts-m3.md) |
 | workspace-user-auth | 工作空间归属与用户登录 | 1 | 已合入 dev，local-dev 与 dky3 三泳道运行 dc372e6a 全量验证通过 | `CAPSTONE_AUTH_MODE` 三模式、按通道可配置会话 Cookie（`CAPSTONE_AUTH_SESSION_COOKIE_NAME`）、RBAC 成员管理、`/?workspace=` 书签无感接入、`403` 身份展示与一键切换账号及工作空间跨登出持久化 | dc372e6a | 按需接入内网 SSO 代理与用户自助改密/邀请流程 | dev 5bbeb4cc | PR #616/#618/#620 合入并完成四环境全链路 Chrome E2E 验收 | [设计](../superpowers/specs/2026-12-06-workspace-user-auth-design.md) |
 | enterprise-workbench-ui | 企业工作台全界面统一重构（Waves 1–4） | 1 | 已合入 dev，local-dev 重建与实页验收通过 | 暖纸共享工作台壳、一键布局预设、成果工作台与有界 ZIP 打包、双视角上下文与单条 Token 估算、TaskPlan 与三层减噪输入区、左栏检索/⌘K 与电网图套壳、协议头对齐 | 0e6bda4f | 已演进为 `83194d2b`；内网 dky3 升级待单独确认 | dev 27c92fca | PR #610–#614 合入并完成 local-dev 1440/1280/390 实页验收 | [设计](../superpowers/specs/2026-12-05-enterprise-workbench-ui-design.md) · [Wave 1 计划](../superpowers/plans/2026-12-05-enterprise-workbench-wave1-products.md) |
@@ -1578,6 +1579,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 保留原因 |
 | --- | --- |
+| national-grid-cases-1222 | PR #819 合入数据网关真实电网算例 P0 与 r39 `station_equivalent`（Lean 4 + TLA+ 可验证执行链）；`local-dev` 部署来源 `18d074f45` |
 | chain-1222 | 状态机和独立验证控制指令、会话、重放与答复。 |
 | product-source-1219 | 历史构建摘要用于诊断。用户可见版本以部署 Git 提交为准。 |
 | work-closure-1219 | 仅展示当前可用的执行和续行动作。加载后无依据交付保留限制。 |
@@ -1622,6 +1624,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 提交 | 通道 | 名称 | 状态 | 功能增量 | 功能包 |
 | --- | --- | --- | --- | --- | --- | --- |
+| national-grid-cases-1222 | 18d074f45 | main | 真实电网算例 P0 与 r39 多站等值 | #819 已合入，local-dev 同版重建通过 | Lean 4 共享策略、GridCase.tla 回放、pandapower/PyPSA 制品闭环、r39 station_equivalent 与旧网关降级。[P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) | national-grid-cases |
 | dky3-work-1220 | 333316b6c | feature | 网关自动初始化 | 两端就绪，业务部分通过 | 画像与目录摘要一致。工作区经验独立。[实测记录](../reviews/2026-12-20-dky3-dev.md) | shared-agent |
 | dky3-users-1220 | f03f6990b | feature | 三区直接发送与执行进展 | 三端真实任务与接口读回通过 | 直接发送、独立停止和网关初始化。[上线核验](../reviews/2026-12-20-dky3-user.md) | shared-agent |
 | delivery-1221 | 6fd9564c1 | feature | 附件计算与答复交付 | 三区合成验证通过，原任务追问未通过 | 附件路径与授权工具、答复排版和恢复。[验证记录](../reviews/2026-12-21-attachment-delivery.md) | shared-agent |
@@ -2059,12 +2062,13 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | ID | 全览角色 | 所属分支 | 功能摘要 | 展示状态 |
 | --- | --- | --- | --- | --- |
+| national-grid-cases-1222 | 本地开发来源 | dev | 真实电网算例发现与双引擎闭环；Lean/TLA+ 策略与 r39 多站等值适配 | #819 已合入，local-dev 浏览器/API/执行器同版显示 18d074f45；待本机 r39 实测。 |
 | dky3-work-1220 | 开发候选 | fix/work-wake-activation-limits-20261219 | 自动预读网关画像和目录；分工作区合并 | 两端目录 47 项。多轮结果不一致，后续候选未切换。 |
 | dky3-users-1220 | 三区三端 | fix/work-wake-activation-limits-20261219 | 执行中直接发送；独立停止与紧凑上下文 | 三端开启自主执行。灰度与稳定版验证会话各 2 条步骤，两个接口读回通过。 |
 | delivery-1221 | 上一版来源 | fix/dky3-delivery-1221 | 读取附件原始数据；拦截未确认的答复协议 | 原附件本地首轮频谱复算一致，追问超时后仅交付计划。#807、#808 已合入 dev。 |
 | chain-1222 | 推理执行链 | dev | 控制指令和会话迁移；验证引用、拒绝恢复与结果发布 | #811 已合入。执行链回放通过，#812 修正测试类型。 |
 | admin-space-1222 | 三区稳定版单项更新 | feat/admin-workspace-stable-1222 | 管理员进入个人空间；发起和继续任务 | 登录隔离、重启与服务核验通过。 |
-| deployed-version-1222 | 两套开发环境来源 | integration/harness-dev-1222 | 按状态执行与复用引用；界面显示核实后的九位提交 | 浏览器均显示 c29c0417e。本机原附件和内网实跑通过。 |
+| deployed-version-1222 | 三区开发环境来源 | integration/harness-dev-1222 | 按状态执行与复用引用；界面显示核实后的九位提交 | dky3-dev 浏览器显示 c29c0417e；local-dev 已更新至 18d074f45。 |
 | inline-bold-1221 | 结构化列表与卡片 | fix/dky3-inline-bold-1221 | 列表与表格显示加粗；保留代码和字面量 | 实测六个标题已加粗。计算和判级问题另记。 |
 | product-source-1219 | 开发环境源码比对 | dev | 共用源码指纹；保留部署提交和组件版本 | #794 已合入，内网打包和本机开发共用输入清单。 |
 | work-closure-1219 | 开发环境修复 | dev | 随状态展示执行与续行动作；限制加载后无依据交付 | #793 已合入。保留显式引用和正常读取。 |
@@ -2481,6 +2485,9 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 编号 | 工作包 | 来源 | 目标 | 状态 | 交付范围 |
 | --- | --- | --- | --- | --- | --- |
+| 819 | 数据网关真实电网算例 P0 与 r39 适配 | feat/national-grid-cases-p0-1222 | dev | MERGED | `18d074f45` Lean 9 定理 / 2,560 判定、GridCase.tla GC1–GC6、299+34+27 pytest、115 Vitest 与 Linux 门禁通过；Kernel 零改动。[P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) |
+| 818 | 会话交接记录 | docs/handoff-1222 | dev | MERGED | `01ec735e8` 审阅后交接与本地验证记录。 |
+| 817 | 开发收口与控制图对齐 | docs/dev-alignment-1222 | dev | MERGED | `f3cddd2ac` 分支收口与部署来源图更新。 |
 | 816 | 开发环境源码回流 | chore/align-dev-1222 | dev | MERGED | `332b52559` [定向验证](../reviews/2026-12-22-dev-alignment.md) |
 | 815 | 精简开发检查 | chore/lean-dev-ci-1222 | dev | MERGED | `e43effb1e` Linux 轻量检查通过。 |
 | 814 | 管理员进入个人空间 | feat/admin-personal-workspace-1222 | dev | MERGED | `aa74c1c6a` 权限及界面测试通过。 |
@@ -3272,7 +3279,7 @@ demo 的稳定子集由固定提交、配置和功能清单定义。不能靠复
 
 | 环境 | 最近记录的来源 | 状态 | 入口或证据 |
 | --- | --- | --- | --- |
-| local-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。API 和三个 Worker 同镜像。原附件两轮及回放通过。 | 本地入口 http://127.0.0.1:5174/ [验证](../reviews/2026-12-22-harness-verification.md) |
+| local-dev | 全角色 `18d074f45` | 浏览器显示 `local-dev · 18d074f45`。API、三 Worker 与执行器同源重建通过（镜像 `f223136106e5`）；离线门禁通过，待本机 r39 实测。 | 本地入口 http://127.0.0.1:5174/ [P0 设计](../superpowers/specs/2026-12-22-national-grid-cases-design.md) |
 | intranet-dev | 全角色源码 `4a638740` | API/worker同镜像1505ca2277ec；native0b6cf818b596；默认模型/网关与数据保留 | App http://192.168.72.63:5173/；健康、真实短任务和文件下载哈希通过；浏览器未验收。[验证](../reports/2026-11-09-intranet-development-update.md) |
 | dky3-dev | 全角色 `c29c0417e` | 浏览器显示 c29c0417e。重启、网关、历史和独立审计通过。 | 开发入口 http://192.168.72.66:5176/ [验证](../reviews/2026-12-22-harness-verification.md) |
 | dky3-canary | 全角色 `8553dee82` | 保留原已验证镜像，App `b77744e69cba`。 | 灰度入口 http://192.168.72.66:5175/ [验证](../reviews/2026-12-21-attachment-delivery.md) |

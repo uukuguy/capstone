@@ -7,7 +7,7 @@
 - **设计基线**：[数据网关电网算例接入与状态机可验证执行设计（P0）](../specs/2026-12-22-national-grid-cases-design.md)
 - **P0 实施计划**：[数据网关电网算例 P0 实施计划](2026-12-22-national-grid-cases-p0.md)
 - **前置归档参考**：`archive/20261222/case-workbench`（`618340180`）
-- **负责范围与目的地**：`capstone-agent` / `capstone-app` / `grid-simulator` / `pandapower-domain-pack` / `pypsa-model-authority` / `pypsa-*-domain-pack` / `tools/harness_verification`；目标分支 `dev`；**P0（Tasks 1–8）与网关 r39 `station_equivalent`（`SGAI-AH4`，Task 9）已完成离线实现、Lean 4（9 定理 / 2,560 判定）、TLA+ `GridCase.tla`（GC1–GC6 6/6 反例回放）、全套聚焦测试与全分支独立终审**（分支 `feat/national-grid-cases-p0-1222`，Kernel 零改动），尚未合入 `dev` 或重建 `local-dev`（待 PR 合入及本机 r39 联调验收）。
+- **负责范围与目的地**：`capstone-agent` / `capstone-app` / `grid-simulator` / `pandapower-domain-pack` / `pypsa-model-authority` / `pypsa-*-domain-pack` / `tools/harness_verification`；目标分支 `dev`；**P0（Tasks 1–8）与网关 r39 `station_equivalent`（`SGAI-AH4`，Task 9）已通过 PR #819 合入 `dev`（`18d074f45`，Kernel 零改动，Lean 4 9 定理 / 2,560 判定、TLA+ `GridCase.tla` GC1–GC6 6/6、全套聚焦测试与独立终审通过），`local-dev` 已重建并核验前后端同版 `18d074f45`**；待本机 r39 真实联调验收后进入 P1 拓扑着色联动。
 
 | 阶段 | 范围与重点 | 依赖与边界 | 关闭所需证据 |
 | --- | --- | --- | --- |
