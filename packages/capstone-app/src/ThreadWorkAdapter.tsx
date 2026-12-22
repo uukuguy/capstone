@@ -139,6 +139,7 @@ export function orderResourceViews({
       ...(nativeFilesView ? [nativeFilesView] : []),
       ...(deliveriesView ? [deliveriesView] : []),
       ...(artifactsView ? [artifactsView] : []),
+      ...(sourceTopologyView ? [sourceTopologyView] : []),
       ...(debugView ? [debugView] : []),
     ]
   }
@@ -1449,7 +1450,8 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       modelBusy={busy||active||!!currentAttempt||projection.connection!=='live'}
       onOpenHistoricalModel={(modelId,revision)=>void changeModel('open_model',{model_id:modelId,model_revision:revision})}/>
   </>:null
-  const taskDiagramViews=resourceView!=='source-topology'&&(shownDiagram||taskDiagramLoad||resourceView==='task-diagram')?[{id:'task-diagram',label:'电网图',content:shownDiagram?<NetworkView compact
+  const hasGatewayTopology = resourceView==='source-topology' || (Boolean(selectedGateway?.available) && currentId!=='new')
+  const taskDiagramViews=resourceView!=='source-topology'&&(shownDiagram||taskDiagramLoad||resourceView==='task-diagram')?[{id:'task-diagram',label:hasGatewayTopology?'指令电网图':'电网图',content:shownDiagram?<NetworkView compact
     view={shownDiagram} modelName={(shownDiagram.schema==='capstone-network-view/2.0'?shownDiagram.diagram:shownDiagram).model.id} focusKey={shownTaskDiagram!} returnTaskRequest={taskViewRequest}
     instructionLabel={shownDiagram.schema==='capstone-network-view/2.0'
       && !shownDiagram.layer.focus_ids.length && !shownDiagram.layer.annotations
@@ -1628,7 +1630,7 @@ function WorkThreadSession({ transport: baseTransport, threadId: currentId, name
       processPanel,
       nativeChat,
       supportsProcessProducts: client.supportsProcessProducts,
-      sourceTopologyView: resourceView==='source-topology'?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={`${requestedSourceView.scope_id}:${gatewayEpoch}`} transport={gridSourceTransport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace key={`${currentId}:${gatewayEpoch}`} draftCase={draftFromGatewayMap} caseResult={activeCaseResult} onCaseResult={setActiveCaseResult} storageKey={electricalStorageKey} transport={gridSourceTransport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、显示分组与来源质量。'}:null,
+      sourceTopologyView: hasGatewayTopology?{id:'source-topology',label:'电网图',content:resourceView==='source-topology'&&productsOpen?(requestedSourceView?.schema==='capstone-grid-source-view-request/1'?<><button type="button" onClick={browseElectricalModels}>浏览电网模型目录</button><GridSourceWorkspace key={`${requestedSourceView.scope_id}:${gatewayEpoch}`} transport={gridSourceTransport} onQuestion={prepareSourceQuestion} onDraftQuestion={draftFromGatewayMap} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/></>:<ElectricalModelWorkspace key={`${currentId}:${gatewayEpoch}`} draftCase={draftFromGatewayMap} caseResult={activeCaseResult} onCaseResult={setActiveCaseResult} storageKey={electricalStorageKey} transport={gridSourceTransport} requestedView={requestedSourceView} requestNonce={instructionView.requestNonce} onManualNavigate={markManualView}/>):null,description:'源拓扑、真实电网算例与来源质量。'}:null,
       nativeFilesView: {id:'native-files',label:'指令文件',content:<NativeArtifactsWorkspace client={client} threadId={currentId} attemptIds={instructionProductScope?[instructionProductScope.attemptId]:nativeAttemptIds} instructionScope={instructionProductScope} onClearInstructionScope={()=>{markManualView();setInstructionProductScope(undefined);setRequestedArtifact(undefined)}} revision={terminalRevision} requestedArtifact={requestedArtifact} attemptLabels={attemptLabels} onAdopt={file=>{markManualView();setSelectedDeliveryFile(file);setResourceView('deliveries');setProductsOpen(true)}}/>,description:'本轮执行生成并保存的真实文件。'},
       deliveriesView: {id:'deliveries',label:'任务交付',content:<TaskDeliveriesWorkspace client={client} threadId={currentId} revision={terminalRevision} requestedArtifact={selectedDeliveryFile} onPublished={()=>{setResourceView('deliveries');notifyWorkspace('capstone-session-renamed')}}/>,description:'按用户提出的交付要求组织和修订。'},
       artifactsView: resourceView === 'artifacts' ? artifactsView : null,

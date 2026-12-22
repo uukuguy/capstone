@@ -463,3 +463,41 @@ it('clears activeCaseResult and resets ElectricalModelWorkspace/GridCaseWorkspac
   fireEvent.click(screen.getByText('电气拓扑'))
   expect(JSON.parse(screen.getByTestId('formal-pane').textContent!).gridCaseResult).toBeNull()
 })
+
+it('shows the clickable 电网图 tab in a brand-new session when a data gateway is connected',async()=>{
+  const server=fixture(null)
+  const electricalModels=vi.fn().mockResolvedValue({
+    schema:'capstone-grid-electrical-models/1',
+    scopes:[{model_ref:'national:ah4',name:'SGAI-AH4',open_arguments:{model_ref:'national:ah4'}}],
+  })
+  const gwTransport=Object.assign(Object.create(Object.getPrototypeOf(server.transport)),server.transport,{
+    electricalModels,
+    forThread:vi.fn(),
+  }) as unknown as HttpThreadTransport
+  ;(gwTransport.forThread as ReturnType<typeof vi.fn>).mockReturnValue(gwTransport)
+  const nav={
+    enterprise:true,
+    open:false,
+    setOpen:vi.fn(),
+    toggle:vi.fn(),
+    panelId:'nav',
+    toggleRef:{current:null},
+    gateway:{available:true,instance_id:'inst-r39',connection_name:'本机联调'},
+    catalog:null,
+    refreshCatalog:vi.fn(),
+  }
+
+  render(
+    <WorkspaceNavigationContext.Provider value={nav}>
+      <ThreadWorkAdapter transport={gwTransport} threadId="thr_new_session" namespace="new-session-grid-tab" preparedStore={server.store}/>
+    </WorkspaceNavigationContext.Provider>,
+  )
+
+  fireEvent.click(screen.getByText('Show resources'))
+  const gridTab=await screen.findByText('电网图')
+  // Content stays lazy until the user actually clicks the 电网图 tab.
+  expect(electricalModels).not.toHaveBeenCalled()
+  fireEvent.click(gridTab)
+  await screen.findByRole('option',{name:'SGAI-AH4'})
+  expect(screen.getByRole('button',{name:'真实电网算例'})).toBeTruthy()
+})
