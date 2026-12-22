@@ -3056,3 +3056,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 19:15 [d488d9021] Bring verified admin task visits back to dev. Stable retained its existing runtime and other deployments.
 - 2026-12-22 19:19 [806be2e63] Align deployed navigation and execution with dev while retaining personal workspace access controls.
 - 2026-12-22 19:24 [3b8e82d98] Run the development PR diff on Linux to remove routine macOS queues and dependency installs.
+- 2026-12-22 19:25 [76f80a4f0] Keep the development integration on lightweight Linux checks and preserve the separate release workflow.
+- 2026-12-22 #814–816 已合入 dev。通过进程级代理 7897 核对远端、推送恢复标签并关闭已核实的临时分支。六个临时检出的资料已保留。见[收口记录](../reviews/2026-12-22-dev-alignment.md)。
