@@ -287,6 +287,27 @@ ReferenceGoal(e) ==
                   /\ r.repeated = (e.expectedReference = "refresh")
           /\ \E link \in e.cited : link[1] = r.node /\ link \in e.products
 
+\* Check the independent goal only at the last event. One cited product
+\* must satisfy all facts. Never pool fragments across results or inputs.
+ObservationGoal(e) ==
+    LET g == e.observationGoal
+    IN IF ~g.enabled THEN TRUE
+       ELSE /\ e.phase = "done" /\ e.visible /\ e.outcome # "needs_input"
+            /\ g.requested = g.instruction
+            /\ IF g.independent
+               THEN e.reads = 0 /\ e.products = {} /\ e.cited = {} /\ e.history = {}
+                    /\ \A n \in 2..Len(Rows) : Rows[n].starts = {}
+               ELSE /\ g.source # 0 /\ Len(g.required) > 0
+                    /\ \E p \in g.observations :
+                          /\ <<p[1],p[2]>> \in (e.products \cap e.cited)
+                          /\ p[3] = g.source /\ p[4] = g.source
+                          /\ p[5] = p[6] /\ p[7] = g.required
+
+PublicationGoal(e) ==
+    LET g == e.publicationGoal
+    IN IF ~g.enabled THEN TRUE
+       ELSE e.phase = "done" /\ e.visible /\ g.count = 1 /\ g.published # 0 /\ g.published = g.delivered
+
 \* A terminal selection is frozen before starting the action. Only the
 \* current result of that action may replace another interpretation call.
 ReportDue(p) ==
@@ -358,6 +379,8 @@ Check(i) ==
        ELSE IF ~Material(e) THEN "Material"
        ELSE IF ~ExitRecord(p, e) THEN "Interruption"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ReferenceGoal(e) THEN "ReferenceGoal"
+       ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~ObservationGoal(e) THEN "ObservationGoal"
+       ELSE IF Closed /\ (i+1 = Len(Rows)) /\ ~PublicationGoal(e) THEN "PublicationGoal"
        ELSE IF Closed /\ (i+1 = Len(Rows)) /\ e.phase = "active" THEN "Unfinished"
        ELSE "OK"
 

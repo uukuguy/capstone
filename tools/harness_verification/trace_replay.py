@@ -281,6 +281,77 @@ def material_sample(path, jar):
     print("WorkTrace checked two preview captions and rejected six substituted answers")
 
 
+def observation_sample(path, jar):
+    """Two valid receipts cannot cover each other's missing facts."""
+    from trace_goal import check_goal, sha
+
+    tool, attempt, text = "agent_series_analyze", "private-attempt", "private-display"
+    instruction = "private-compare"
+    owner = "pi-" + sha(attempt + "\0conversation")
+    access = Access("private-thread", attempt, owner, "access", "source", {tool: Grant("v1", None, lambda a: True)})
+    work = Work(WorkJournal(path, "ws", "work"), lambda: access)
+    plan = [dict(id=f"test{i}", tool=tool, arguments={"window": i}, version=0, required=False) for i in (1, 2)]
+    work.instruct(owner, instruction, expected=0, scope=dict(instruction=owner), read_plan=plan)
+    source = dict(id="private-source", version=1, sha256="a" * 64)
+    for call in work.dispatch(2):
+        i = call["arguments"]["window"]
+        body = dict(sha256=source["sha256"], count=i * 100, rows=[dict(peak=1.25 / i)], recorded=True)
+        assert work.observe(call["request"], status="ok", ref=f"private-{i}", summary=encode(body).decode(),
+                            outline=dict(program_inputs=[source], calculation=dict(result_digest=stamp(body))))
+    work.deliver(dict(text=text, outcome="complete", refs=["test1", "test2"], limits=[]))
+    events = open_rows(path)
+    public = dict(thread_id="private-thread", attempt_id=attempt, event_type="attempt_completed",
+                  visibility="public", payload=dict(answer=text))
+    page = dict(schema="capstone-thread-history/1", thread_id="private-thread", events=[public])
+    base = dict(schema="work-observation-goal/1", instruction_sha256=sha(instruction))
+    count = dict(path=["count"], value=100)
+    peak = dict(path=["rows", 0, "peak"], value=1.25001, absolute_error=.0001)
+    ok = dict(path=["recorded"], value=True)
+    goal = dict(base, mode="measurement", source_sha256=source["sha256"], facts=[count, peak, ok])
+    rows = project(events, expected_observation=goal, history=page)
+    assert all(secret not in tla(tuple(rows)) for secret in ("private-", "peak", owner, source["sha256"]))
+    validate(rows, jar)
+    try:
+        validate(rows, jar, closed=False)
+    except TraceError as exc:
+        assert exc.rule == "GoalNeedsClosedTrace"
+    else:
+        raise AssertionError("A prefix cannot establish a terminal goal")
+
+    def rejected(rows, rule):
+        try:
+            validate(rows, jar)
+        except TraceError as exc:
+            assert (exc.rule, exc.position) == (rule, len(events)), str(exc)
+        else:
+            raise AssertionError("An invalid observation passed")
+
+    for change in (dict(instruction_sha256=sha("other")), dict(source_sha256="b" * 64),
+                   dict(facts=[dict(count, value=200), peak]), dict(facts=[dict(peak, absolute_error=0)]),
+                   dict(facts=[dict(ok, value=1)]), dict(facts=[dict(path=["missing"], value=None)])):
+        rejected(project(events, expected_observation=dict(goal, **change)), "ObservationGoal")
+    rejected(project(events, expected_observation=dict(base, mode="no_reads")), "ObservationGoal")
+    # Isolate the independent requirement from the internal delivery check.
+    for field in ("cited", "products"):
+        changed = deepcopy(rows)
+        valid = next(ref[:2] for ref in changed[-1]["observationGoal"]["observations"] if len(ref[-1]) == 3)
+        changed[-1][field].discard(valid)
+        if field == "products":
+            changed[-1]["cited"].discard(valid)
+        rejected(changed, "ObservationGoal")
+    for terminal in ([dict(public, attempt_id="foreign")], [dict(public, payload=dict(answer="different"))],
+                     [public, public], [dict(public, thread_id="other")], [dict(public, event_type="attempt_failed")]):
+        rejected(project(events, history=dict(page, events=terminal)), "PublicationGoal")
+    for facts in ([], [ok, ok], [dict(count, path=[False])], [dict(count, path=[-1])],
+                  [dict(count, value=float("nan"))], [dict(count, absolute_error=-1)], [dict(ok, absolute_error=1)]):
+        try:
+            check_goal(dict(goal, facts=facts))
+        except ValueError:
+            continue
+        raise AssertionError("Goal admitted a malformed fact")
+    print("WorkTrace checked the independent question, single receipt and public delivery.")
+
+
 def reference_sample(path, jar):
     """Real dispatch, observation and delivery with an opaque, synthetic saved measurement."""
     from capstone_agent.native_materials import bind_reference, result_ref
@@ -684,6 +755,7 @@ def reseal(events):
 def compare_observations(jar):
     with TemporaryDirectory() as tmp:
         planning_sample(Path(tmp), jar)
+        observation_sample(Path(tmp) / "observations.sqlite3", jar)
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         replacement_sample(Path(tmp) / "replacement.sqlite3", jar)

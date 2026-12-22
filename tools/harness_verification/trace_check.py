@@ -19,6 +19,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from check import JAR_SHA256
+from trace_goal import check_goal, observation_goal, publication_goal
 
 SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
 KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
@@ -601,9 +602,12 @@ def tla(value):
 
 
 def project(events, *, current_materials=False, current_references=False, expected_reference=None,
-            current_planning=False, current_guidance=False, current_drafts=False, current_scopes=False):
+            current_planning=False, current_guidance=False, current_drafts=False, current_scopes=False,
+            expected_observation=None, history=None):
     if expected_reference not in (None, "recall", "refresh", "replacement"):
         raise ValueError("Unknown reference expectation")
+    if expected_observation is not None:
+        check_goal(expected_observation)
     state = {}
     alias = Aliases()
     rows = []
@@ -625,6 +629,11 @@ def project(events, *, current_materials=False, current_references=False, expect
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials,
                              current_guidance)
             row["expectedReference"] = expected_reference or "none"
+            if pos == len(events):
+                row["observationGoal"] = (observation_goal(state, expected_observation, alias, MEASUREMENT_TOOLS, distinct)
+                                          if expected_observation is not None else dict(enabled=False))
+                row["publicationGoal"] = (publication_goal(state, history, alias) if history is not None
+                                          else dict(enabled=False))
             row.update(draft_projection(state, row, current_drafts))
             if current_scopes and "replacement" in state["scope"]:
                 row["scopeChoice"] = True
@@ -648,6 +657,9 @@ def validate(rows, jar, *, closed=True, managed=True):
         raise ValueError("Expected pinned TLC release")
     if len(rows) <= 1:
         raise TraceError(0, "Empty")
+    if not closed and (rows[-1]["expectedReference"] != "none"
+                       or any(rows[-1].get(k, {}).get("enabled") for k in ("observationGoal", "publicationGoal"))):
+        raise TraceError(0, "GoalNeedsClosedTrace")
     content = ",\n".join(tla(row) for row in rows)
     if len(content) > MAX_BYTES:
         raise TraceError(0, "ProjectionBudget")
@@ -673,6 +685,19 @@ def validate(rows, jar, *, closed=True, managed=True):
             raise RuntimeError(f"TLC did not visit all {len(rows)} positions. {run.stdout[-1700:]}")
 
 
+def private_input(path, limit):
+    if path is None:
+        return None
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise TraceError(0, "InputBudget")
+    value = json.loads(data, object_pairs_hook=distinct)
+    if not isinstance(value, dict):
+        raise ValueError("Invalid private input")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, default=Path("runs/verification/tla2tools.jar"))
@@ -694,6 +719,9 @@ def main():
                         help="Check archived scope changes for a missing or implicit choice after opening a file.")
     parser.add_argument("--expect-reference", choices=("recall", "refresh", "replacement"),
                         help="Check an independently specified single-result follow-up against its delivered citation.")
+    parser.add_argument("--expect-observation", type=Path,
+                        help="Require a private independent question and observation goal for the final result.")
+    parser.add_argument("--history", type=Path, help="Compare the committed answer with its public Thread history page.")
     parser.add_argument("--unmanaged", action="store_true", help="Also accept legacy Kernel-only model claims.")
     args = parser.parse_args()
     try:
@@ -707,16 +735,21 @@ def main():
         rows = project(events, current_materials=args.current_materials, current_references=args.current_references,
                        expected_reference=args.expect_reference, current_planning=args.current_planning,
                        current_guidance=args.current_guidance, current_drafts=args.current_drafts,
-                       current_scopes=args.current_scopes)
+                       current_scopes=args.current_scopes,
+                       expected_observation=private_input(args.expect_observation, 65536),
+                       history=private_input(args.history, MAX_BYTES))
         validate(rows, args.jar, closed=not args.prefix, managed=not args.unmanaged)
     except TraceError as exc:
         raise SystemExit(str(exc)) from None
-    except (ValueError, sqlite3.Error, RecursionError, TypeError, KeyError):
+    except (ValueError, sqlite3.Error, RecursionError, TypeError, KeyError, OSError, OverflowError):
         raise SystemExit("Invalid trace source") from None
     counts = Counter(row["kind"] for row in rows[1:])
     mode = "prefix" if args.prefix else "closed"
+    goals = [name for name, spec in (("reference", args.expect_reference), ("observation", args.expect_observation),
+                                    ("publication", args.history)) if spec]
     print(f"TLC checked {len(events)} events ({mode}). Final phase {rows[-1]['phase']}. "
-          f"Model permits {counts['model_permit']}. Execution {rows[-1]['outcome']}. Scope {rows[-1]['review'][0]}.")
+          f"Model permits {counts['model_permit']}. Execution {rows[-1]['outcome']}. Scope {rows[-1]['review'][0]}."
+          + (" Checked " + ", ".join(goals) + "." if goals else ""))
 
 
 if __name__ == "__main__":
