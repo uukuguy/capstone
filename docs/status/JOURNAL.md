@@ -3065,3 +3065,4 @@ check passed. No CI, integration or remote deployment performed.
 - 19:41 local-dev 重建通过，浏览器、API 和执行器版本一致，内网未变更 [f3cddd2ac]
 - 19:58 立项 national-grid-cases 长期能力，完成 P0 设计评审稿（融合状态机与 Lean 4 / TLA+ 验证）并登记规范工作清单
 - 20:03 完成 P0 分步实施计划（8 个独立可验任务，含 Lean 4 / TLA+ 门禁与双引擎闭环）
+- 22:42 feat/national-grid-cases-p0-1222 完成 P0 与 r39 station_equivalent 全部 9 项任务及终审通过（Lean 9 定理/2560 判定、GridCase.tla GC1–GC6 6/6、pytest 299+34+27、Vitest 115、Kernel 零改动），待 PR 与本机 r39 实测 [2d0c38bed]
