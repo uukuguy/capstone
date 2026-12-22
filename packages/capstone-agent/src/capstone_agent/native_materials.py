@@ -856,15 +856,20 @@ def _verify_reference(row, source, proof):
     return origin
 
 
-def prior_calculations(state, predecessor, previous_executor, executor):
-    """Offer a bounded private index of settled, explicitly delivered products."""
+def prior_calculations(state, predecessor, previous_executor, executor, *, recovered=None):
+    """Index delivered products, or the exact observations admitted after an exit."""
     if not previous_executor or not executor or dict(executor) != previous_executor:
         return []
     if not all(isinstance(executor.get(k), str) and len(executor[k]) == 64
                for k in ("executor_revision", "runtime_lock_sha256")):
         return []
     nodes = state["nodes"]
-    refs = state["result"]["references"]
+    if recovered is not None:
+        require(state["status"] == "interrupted" and state["result"] is None, "Expected an interrupted attempt")
+        verify_predecessor(state)
+        refs = recovered
+    else:
+        refs = state["result"]["references"]
     eligible = sorted((k for k in refs if k in nodes and nodes[k].get("tool") in MEASUREMENTS
                        and nodes[k]["status"] == "ok" and nodes[k]["receipt"]["ref"] == refs[k]),
                       key=lambda k: (-nodes[k]["observed_at"], k))

@@ -754,7 +754,11 @@ def test_private_stop_origin_is_stable_and_never_authenticates_an_answer(tmp_pat
     while host.read(request.task_id)['status'] == 'running' and time.monotonic() < deadline:
         time.sleep(.005)
     result = host.read(request.task_id)['result']
-    assert result['status'] == ('cancelled' if origin in {'authority_inactive', 'host_cancel'} else 'failed')
+    assert result['status'] == ('cancelled' if origin == 'host_cancel' else 'failed')
+    if origin == 'authority_inactive':
+        assert result['failure'] == dict(code='native_execution_interrupted', phase='execution')
+    if origin == 'host_cancel':
+        assert 'failure' not in result
     assert 'Late result' not in str(result) and 'stop_origin' not in str(result)
     diagnostic = json.loads((tmp_path / 'receipts/failures/interrupted-task.json').read_text())
     assert diagnostic == dict(schema='capstone-pi-private-failure/1', task_id=request.task_id,

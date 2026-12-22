@@ -3941,6 +3941,89 @@ def same_work_request(number, previous=None, *, work_id="work-a", thread="thread
     return cfg, req
 
 
+def test_recover_verified_measurement_after_grant_loss_without_replaying_model_or_file(
+        tmp_path, numeric_python, monkeypatch):
+    from math import sin, pi
+    from capstone_agent.general_pi_server import GeneralPiStorage
+    from capstone_agent.native_work import NativeWork
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    storage = GeneralPiStorage(tmp_path / "receipts")
+    runtime = dict(executor_revision="a"*64, runtime_lock_sha256="b"*64)
+
+    def prepare(index, previous):
+        session, request = same_work_request(index, previous)
+        request.executor_identity = runtime
+        request.native_context["work_inputs"] = {"schema": "work-inputs/1", "attached": [] if previous else ["source-1"]}
+        cfg, first, _, path = sdk_material(tmp_path / f"resources{index}", data)
+        cfg.update(context=session["context"], taskId=request.task_id)
+        cfg["alignment"]["attemptId"] = request.parent_attempt_id
+        cfg["input"]["text"] = request.instruction
+        return request, cfg, first, path
+
+    original, cfg, first, _ = prepare(1, None)
+    second = select("agent_series_analyze", {"time_column": 1}, "measure")
+    captured = []
+
+    def interrupted(port, *args, **kwargs):
+        port.interrupt(InterruptedError())
+        captured.append(port.work.journal.load(replay=True))
+        raise InterruptedError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NativeWork, "finish", interrupted)
+        with pytest.raises(InterruptedError):
+            run_sdk(tmp_path, cfg, [first, second, DONE], storage=storage, task=original)
+    prior, = captured
+    assert prior["interruption"]["model"] == "permitted" and prior["result"] is None
+    assert prior["status"] == "interrupted"
+    failed = dict(task_id=original.task_id, parent_attempt_id=original.parent_attempt_id,
+                  status="failed", answer="", failure=dict(code="native_execution_interrupted", phase="execution"))
+    storage.save(vars(original), failed)
+    current, cfg, _, path = prepare(2, original.parent_attempt_id)
+    path.unlink()
+    sent, answers = [], []
+    replies = [select("agent_show_saved_result", {}, "recover")]
+    requests, _, state = run_sdk(tmp_path, cfg, replies, storage=storage, task=current, on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    packet = work_view(requests[0])
+    assert packet["historical_work"]["recovery"]["model"] == "permitted"
+    assert "judgments" not in packet["historical_work"]
+    assert packet["inputs"]["results"][0]["show"] == "agent_show_saved_result"
+    assert len(requests) == 1 and "1.25 Hz" in answers[0]
+    assert not list((Path(cfg["resourceReferencePath"]) / "requests").iterdir())
+    assert state["status"] == "done" and state["result"]["outcome"] == "complete"
+    assert delivery_receipt(tmp_path, current, answers[0])["outcome"] == "complete"
+    assert storage.load(original.task_id)["result"] == failed
+    from capstone_agent.native_work import _exit_products
+    from copy import deepcopy
+    checked = dict(same=True, allowed=True)
+    source, = _exit_products(prior, failed, **checked)
+    assert prior["nodes"][source]["tool"] == "agent_series_analyze"
+    for terminal in [dict(failed, status="cancelled"), dict(failed, failure={}),
+                     dict(failed, failure={"phase": "persistence", "code": "native_execution_interrupted"})]:
+        assert not _exit_products(prior, terminal, **checked)
+    for flag in checked:
+        assert not _exit_products(prior, failed, **{**checked, flag: False})
+    for mutation in ("pending_read", "pending_action", "cleanup", "late", "wrong_revision", "unknown", "owner"):
+        changed = deepcopy(prior)
+        if mutation == "pending_read":
+            changed["unresolved"]["pending"] = "unchanged"
+        elif mutation == "pending_action":
+            changed["prior_direct"] = ["pending"]
+        elif mutation == "cleanup":
+            changed["interruption"]["reason"] = "cleanup_unconfirmed"
+        elif mutation == "late":
+            changed["nodes"][source]["observed_at"] = prior["seq"]
+        elif mutation == "wrong_revision":
+            changed["nodes"][source]["revision"] += 1
+        elif mutation == "unknown":
+            changed["interruption"]["model"] = "unknown"
+        else:
+            changed["interruption"]["owner"] = "wrong"
+        assert not _exit_products(changed, failed, **checked)
+
+
 def save_work(root, storage, number, previous=None, **options):
     from capstone_agent.native_work import delivery_receipt
     cfg, req = same_work_request(number, previous, **options)

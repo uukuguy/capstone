@@ -1,6 +1,6 @@
 """Select one verified reference effect trace. The application supplies authenticated facts."""
 
-from .reference_policy import ATTEMPT, CHOICES, EFFECTS, REPLACEMENT, RESUME, RETAIN, ROUTES, SELECT
+from .reference_policy import ATTEMPT, CHOICES, EFFECTS, RECOVER, REPLACEMENT, RESUME, RETAIN, ROUTES, SELECT
 from .work_graph import require
 
 LEGACY = "work-reference/1"
@@ -13,6 +13,12 @@ def resolve(operation, *, allowed, current, unique, matched):
     if not isinstance(operation, str) or not all(type(v) is bool for v in facts):
         return "blocked"
     return ROUTES.get((operation, *facts), "blocked")
+
+
+def offer_after_exit(*, same, allowed, system, fenced, idle, observed):
+    """Select only a saved product. Do not issue an action or revive the previous owner."""
+    facts = same, allowed, system, fenced, idle, observed
+    return all(type(v) is bool for v in facts) and facts in RECOVER
 
 
 def retain(depth, *, settled, unchanged, passive):

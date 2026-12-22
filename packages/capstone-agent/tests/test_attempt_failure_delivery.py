@@ -164,6 +164,7 @@ def test_parent_runtime_failure_retains_source_coordinates_in_terminal_receipt()
     ('native_continuation_no_progress', '后续动作无新进展，已停止续跑'),
     ('native_transport_timeout', '执行器连接超时'),
     ('native_task_deadline', '达到执行时间上限'),
+    ('native_execution_interrupted', '本轮执行授权已失效'),
     ('native_contract_rejected', '执行结果系统校验未通过'),
     ('native_artifact_persistence_failed', '生成文件未能完整保存'),
     ('native_model_rate_limit', '模型服务请求被限流'),

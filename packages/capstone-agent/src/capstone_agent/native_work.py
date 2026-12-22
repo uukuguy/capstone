@@ -405,7 +405,8 @@ def _matches_session(link, prior, previous, record, state):
         return False
     if state["status"] == "interrupted":
         # The terminal failure and the private exit marker must agree on the
-        # original work. This permits history and guards only, never execution.
+        # original work. The link cannot execute or resume a prior ticket.
+        # Separately check any pre-exit measurement before offering a reference.
         marker = state.get("interruption") or {}
         original = state["instructions"].get(request["task_id"]) or {}
         return (result.get("status") in ("failed", "cancelled")
@@ -418,6 +419,33 @@ def _matches_session(link, prior, previous, record, state):
     expected = _bound_receipt(state, request["task_id"], request["managed_workspace"], previous,
                               request["instruction"], result["answer"], native=prior)
     return "applied" in expected and digest(result.get("work_receipt")) == digest(expected)
+
+
+def _exit_products(state, terminal, *, same, allowed):
+    """Do not infer permission from a model ticket or a tool event on its own."""
+    fence = state.get("interruption") or {}
+    failure = terminal.get("failure") or {}
+    stopped = (terminal.get("status") == "failed" and failure.get("phase") == "execution"
+               and isinstance(failure.get("code"), str))
+    reason = fence.get("reason")
+    system = stopped and (
+        reason == "cancelled" and failure.get("code") == "native_execution_interrupted"
+        or reason in {"failed", "timeout"} and (failure["code"].startswith("native_model_")
+            or failure["code"] in {"native_task_deadline", "native_execution_error", "native_executor_process_ended"}))
+    recovery = recovery_view(state)
+    fenced = (state["status"] == "interrupted" and state["result"] is None
+              and fence.get("owner") == digest(state["binding"]) and fence.get("through") == state["seq"] - 1
+              and recovery["model"] not in {"unknown", "withdrawn"})
+    idle = recovery["reads"] == recovery["direct"] == 0
+    offered = {}
+    for key, row in state["nodes"].items():
+        observed = (row["kind"] in {"read", "external"} and row.get("tool") in MEASUREMENTS
+                    and row["status"] == "ok" and row["revision"] == state["revision"] and row["scope"] == state["scope"]
+                    and 0 < row["observed_at"] <= fence.get("through", 0))
+        if work_reference.offer_after_exit(same=same, allowed=allowed, system=system, fenced=fenced,
+                                           idle=idle, observed=observed):
+            offered[key] = row["receipt"]["ref"]
+    return offered
 
 
 class SelectedWork(NamedTuple):
@@ -482,7 +510,10 @@ def _selected_work(storage, request, config, source_revision, *, depth=0, select
             path = storage.root / "work" / task / "events.sqlite3"
             if not path.is_file():
                 return None
-            state = WorkJournal(path, workspace, previous, read_only=True).load()
+            journal = WorkJournal(path, workspace, previous, read_only=True)
+            state = journal.load()
+            if state and state["status"] == "interrupted":
+                state = journal.load(replay=True)
         if (not state or state["binding"]["run"] != previous or state["binding"]["lease"] != task
                 or state["binding"]["session"] != source["thread_id"]):
             return None
@@ -550,6 +581,11 @@ def _selected_work(storage, request, config, source_revision, *, depth=0, select
                        and link["goal_revision"] == prior["session_work"]["goal_revision"])
         old_executor = original.get("executor_identity")
         executor = getattr(request, "executor_identity", None)
+        if link and state["status"] == "interrupted" and not depth:
+            recovered = _exit_products(state, record["result"], allowed=compatible,
+                                       same=link["goal_revision"] == prior["session_work"]["goal_revision"])
+            if recovered:
+                products = prior_calculations(state, predecessor, old_executor, executor, recovered=recovered)
         if settled and compatible:
             products = prior_calculations(state, predecessor, old_executor, executor)
             empty = {"schema": "work-inputs/1", "attached": []}

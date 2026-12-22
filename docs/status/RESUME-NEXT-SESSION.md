@@ -1,10 +1,10 @@
 # Live Session Checkpoint
 
-> Updated: 2026-12-22 16:39 CST. **Session remains active — not a final handoff.**
+> Updated: 2026-12-22 16:47 CST. **Session remains active — not a final handoff.**
 
 ## 当前任务
 
-新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。已验证按当前计算字段生成数值判断和历史读回。 下一步分开处理已确认产品与未确认操作，再用真实任务验证。 验收后只更新 local-dev 与 dky3-dev。
+新版推理执行链按[指令级架构](../superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级设计](../superpowers/specs/2026-12-21-harness-session-architecture.md)实施。[验证记录](../reviews/2026-12-22-harness-verification.md)优先于下文历史计划。数值绑定和中断结果跨轮恢复已通过定向检查。 下一步按状态约束可选读取和条件，再在保留现有功能的候选上验收。 验收后只更新 local-dev 与 dky3-dev。
 
 优先评审[统一控制与验证架构](../superpowers/specs/2026-12-21-harness-task-contract.md)。状态机产生迁移，独立验证约束提交与重放。下一步先对照调度和外部动作，再推进下文语义复核。暂存的独立格式和双读取实验为 Git stash 对象 `05a69773a42a7fda5a231c1aad0196d4cfe5f5d3`，未并入基线。
 

@@ -1818,6 +1818,11 @@ class GeneralPiHost:
             answer = ''
             public_failure = ({'code': 'native_task_deadline', 'phase': 'execution'}
                               if status == 'failed' else None)
+            if record.get('stop_origin') == 'authority_inactive':
+                # The old owner has no right to publish. A later user instruction
+                # can recheck completed observations under its own authority.
+                status = 'failed'
+                public_failure = {'code': 'native_execution_interrupted', 'phase': 'execution'}
         if record.get('capacity_failure') is not None:
             status, answer = 'failed', ''
             public_failure = {'code': 'native_capacity_exceeded', 'phase': 'execution',

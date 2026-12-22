@@ -117,3 +117,7 @@ ATTEMPT = frozenset({
     (0, True, True),
     (1, True, True),
 })
+
+RECOVER = frozenset({
+    (True, True, True, True, True, True),
+})

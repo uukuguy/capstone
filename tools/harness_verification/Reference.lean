@@ -210,6 +210,19 @@ theorem resumeBounded (d : Nat) (a s u p c one x : Bool) (limit : 8 ≤ d) :
     resumeSource d a s u p c one x = .blocked := by
   simp [resumeSource, replaceSource, retain, Nat.not_lt.mpr limit]
 
+-- A different live instruction may see an independently checked product
+-- that predates the exit fence. This rule cannot dispatch work or resume a ticket.
+def offerAfterExit (same allowed system fenced idle observed : Bool) : Bool :=
+  same && allowed && system && fenced && idle && observed
+
+theorem exitOfferIff (s a f e i o : Bool) :
+    offerAfterExit s a f e i o = true ↔
+      s = true ∧ a = true ∧ f = true ∧ e = true ∧ i = true ∧ o = true := by
+  simp [offerAfterExit, and_assoc]
+
+theorem noCancelledOffer (s a e i o : Bool) : offerAfterExit s a false e i o = false := by
+  simp [offerAfterExit]
+
 end Reference
 
 #print axioms Reference.savedIff
@@ -243,6 +256,8 @@ end Reference
 #print axioms Reference.resumeOffered
 #print axioms Reference.resumeNeedsSelection
 #print axioms Reference.resumeBounded
+#print axioms Reference.exitOfferIff
+#print axioms Reference.noCancelledOffer
 
 open Reference
 
@@ -289,3 +304,10 @@ def main : IO Unit := do
               for b in [false, true] do
                 for x in [false, true] do
                   IO.println s!"{d} {a} {s} {u} {p} {c} {b} {x} {repr (resumeSource d a s u p c b x)}"
+  for s in [false, true] do
+    for a in [false, true] do
+      for f in [false, true] do
+        for e in [false, true] do
+          for i in [false, true] do
+            for o in [false, true] do
+              IO.println s!"{s} {a} {f} {e} {i} {o} {offerAfterExit s a f e i o}"
