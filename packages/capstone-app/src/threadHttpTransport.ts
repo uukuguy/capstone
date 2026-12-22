@@ -1193,6 +1193,23 @@ export class HttpThreadTransport implements ThreadTransport {
     return this.request(this.resourcePath, {method:'POST',signal,body:JSON.stringify(selection)})
   }
 
+  async gridCasePage(
+    query: import('./GridCaseWorkspace').GridCaseQuery,
+    signal?: AbortSignal,
+  ): Promise<import('./GridCaseWorkspace').GridCasePage> {
+    if (!this.gridThreadId) throw new Error('需要会话绑定的数据网关')
+    const body: Record<string, unknown> = { kind: query.kind, page: query.page }
+    if (query.grid !== undefined && query.grid.trim() !== '') body.grid = query.grid.trim()
+    if (query.history_at !== undefined && query.history_at.trim() !== '') body.history_at = query.history_at.trim()
+    return await this.request(
+      this.gridSourcePath + '/data-gateway/cases',
+      { method: 'POST', signal, body: JSON.stringify(body) },
+      4 * 1024 * 1024,
+      'event_page_bytes',
+      false,
+    ) as import('./GridCaseWorkspace').GridCasePage
+  }
+
   gridSourceScopes(signal?:AbortSignal) {
     return this.request(this.gridSourcePath+'/data-gateway/scopes',{signal},4*1024*1024,'event_page_bytes',false)
       .then(parseGridSourceScopes).catch(cause=>{
