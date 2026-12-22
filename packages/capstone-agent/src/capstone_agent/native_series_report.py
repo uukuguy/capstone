@@ -17,7 +17,8 @@ PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
 POLICY = "measurement-delivery/4"
 POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
-DRAFT_POLICY = "file-draft/1"
+LEGACY_DRAFT = "file-draft/1"
+DRAFT_POLICY = "file-draft/2"
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
 
 
@@ -52,14 +53,16 @@ def draft_route(state, text=None):
     scope = state["scope"]
     if "draft_policy" not in scope:
         return "review"
-    require(scope["draft_policy"] == DRAFT_POLICY, "Unsupported file delivery policy")
+    require(scope["draft_policy"] in (DRAFT_POLICY, LEGACY_DRAFT), "Unsupported file delivery policy")
+    fragments = scope["draft_policy"] == DRAFT_POLICY
     current = {k: row for k, row in state["nodes"].items()
                if row.get("revision") == state["revision"] and row.get("scope") == scope
                and row.get("kind") in {"read", "external"} and row["status"] != "invalidated"}
     opened = {k: row["receipt"]["outline"]["material"] for k, row in current.items()
               if row.get("tool") == OPEN and row["status"] == "ok"
               and row.get("receipt", {}).get("outline", {}).get("material")}
-    tracked = bool(opened or "recheck_0" in scope or "replacement" in scope
+    staged = fragments and any(r.get("tool") == RANGE and r["status"] == "ok" for r in current.values())
+    tracked = bool(opened or staged or "recheck_0" in scope or "replacement" in scope
                    or scope.get("work_inputs", EMPTY_INPUTS) != EMPTY_INPUTS)
     if not tracked:
         return "review"
@@ -70,15 +73,20 @@ def draft_route(state, text=None):
             return False
         if row["tool"] == OPEN:
             return key in opened and key not in previews
+        if row["tool"] == RANGE:
+            # This receipt identifies staged bytes. It contains neither
+            # the fragment's contents nor an analysis of those contents.
+            return not fragments
         if row["tool"] == "bash":
             return bool(row["receipt"].get("outline", {}).get("program_inputs"))
         outline = row["receipt"].get("outline") or {}
-        return row["tool"] in {SERIES, RANGE} or bool(outline.get("observation_ref"))
+        return row["tool"] == SERIES or bool(outline.get("observation_ref"))
 
     evidence = any(usable(k, row) for k, row in current.items())
     prepared = (any(k in previews and item.get("clock") and item.get("variable") for k, item in opened.items())
                 and SERIES in state["binding"].get("direct", ())
-                and all(row["tool"] in DISCOVERY or row["tool"] == OPEN for row in current.values()))
+                and all(row["tool"] in DISCOVERY or row["tool"] == OPEN or fragments and row["tool"] == RANGE
+                        for row in current.values()))
     quantity = text is None or unbound_number(text)
     return DRAFT_ROUTES[tracked, evidence, prepared, quantity]
 

@@ -4614,6 +4614,47 @@ def test_file_draft_numeric_literal(body, expected):
     assert unbound_number(body) is expected
 
 
+def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tmp_path, numeric_python):
+    from hashlib import sha256
+    from math import pi, sin
+    from capability_agent.runtime.work_graph import digest
+    from capstone_agent.native_series_report import draft_route
+
+    body = ("Timestamp,Signal\n" + "".join(
+        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))).encode()
+    cfg, first, resource, _ = sdk_material(tmp_path, body)
+    cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
+    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+    rpc = Path(cfg["resourceReferencePath"])
+    (rpc / "range-requests").mkdir()
+    (rpc / "range-responses").mkdir()
+    key = digest(["range", "partial"])
+    path = Path(cfg["resourceInputRoot"]) / "ranges" / key
+    path.parent.mkdir()
+    path.write_bytes(body[:128])
+    path.chmod(0o400)
+    receipt = dict(schema="capstone-resource-read/1", request_id=key, task_id=cfg["taskId"],
+                   attempt_id=cfg["resourceAttemptId"], resource=resource, thread_id=resource["thread_id"],
+                   offset=0, length=128, sha256=sha256(body[:128]).hexdigest())
+    (rpc / "range-responses" / (key + ".json")).write_text(
+        json.dumps(dict(ok=True, path=str(path), receipt=receipt)))
+    fragment = select("agent_resource_read", dict(resource_id=resource["resource_id"], offset=0, length=128), "partial")
+    answers = []
+    unsupported = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
+    requests, _, state = run_sdk(tmp_path, cfg, [fragment, unsupported, first, unsupported,
+                                 select("agent_series_analyze", {}, "measure"), DONE],
+                                 on_checkpoint=lambda answer, events: answers.append(answer))
+    assert [work_view(requests[i])["inputs"]["draft"] for i in (1, 3)] == ["bind", "advance"]
+    assert len(answers) == 1 and "1.25 Hz" in answers[0] and "9.876" not in answers[0]
+    assert len(list((rpc / "requests").iterdir())) == len(list((rpc / "range-requests").iterdir())) == 1
+    assert [n["status"] for n in state["nodes"].values() if n.get("tool")] == ["ok"] * 3
+    before = dict(state, nodes={k: r for k, r in state["nodes"].items() if r.get("tool") != "agent_series_analyze"})
+    assert draft_route(before, "Done") == "advance"
+    legacy = dict(before, scope=dict(state["scope"], draft_policy="file-draft/1"))
+    legacy["nodes"] = {k: dict(row, scope=legacy["scope"]) for k, row in before["nodes"].items()}
+    assert draft_route(legacy, "Done") == "review"
+
+
 def test_attached_input_does_not_support_values_without_a_read(tmp_path):
     from copy import deepcopy
     from capstone_agent.native_work import _bound_receipt

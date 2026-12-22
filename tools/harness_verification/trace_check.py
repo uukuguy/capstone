@@ -334,8 +334,9 @@ def draft_quantity(text):
 def draft_projection(state, row, current):
     """Recover the input role, timestamp hint and actual work independently."""
     scope = state["scope"]
-    if scope.get("draft_policy") not in (None, "file-draft/1"):
+    if scope.get("draft_policy") not in (None, "file-draft/1", "file-draft/2"):
         raise ValueError("Unknown file draft policy")
+    fragments = current or scope.get("draft_policy") == "file-draft/2"
     policy = "draft_policy" in scope or (current and "series_reference" in scope)
     empty = stamp({"schema": "work-inputs/1", "attached": []})
     source = bool(scope.keys() & {"recheck_0", "replacement"} or scope.get("work_inputs", empty) != empty)
@@ -351,6 +352,9 @@ def draft_projection(state, row, current):
                 continue
             name = node["tool"]
             if name in hints:
+                continue
+            if fragments and name == "agent_resource_read":
+                source |= node["status"] == "ok"
                 continue
             other |= name != "agent_resource_open"
             receipt = node.get("receipt") or {}
