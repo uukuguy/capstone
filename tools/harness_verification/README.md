@@ -1,5 +1,7 @@
 # Harness 控制性质与实现对照
 
+从[保留成果和下一步的可运行示例](HANDOFF.md)开始。它展示同一条业务原则如何写成 TLA+ 轨迹约束和 Lean 4 定理，如何生成线上判定表，以及错误交付在哪一步被拦截。最小验证入口为 `make check-harness-handoff`。
+
 本管道覆盖[指令级架构](../../docs/superpowers/specs/2026-12-21-harness-instruction-architecture.md)和[会话级架构](../../docs/superpowers/specs/2026-12-21-harness-session-architecture.md)中明确列出的性质。Lean 和 TLC 在离线检查中运行。线上使用已生成的交付和范围判定表，以及派发、提交、读回时的独立检查。使用仓库已安装的 capstone-agent Python 环境、Java 及 [TLC 1.8.0](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)。在仓库根目录运行以下命令。检查器先核对发布文件摘要。默认验证使用临时目录和合成样本，不访问用户数据或模型。
 
 ```sh

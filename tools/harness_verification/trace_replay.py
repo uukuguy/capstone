@@ -1206,3 +1206,13 @@ def compare_observations(jar):
     else:
         raise AssertionError("An open request was mistaken for completed work")
     print(f"WorkTrace rejected {len(controls)} semantic faults, a corrupt chain and a premature close")
+
+
+if __name__ == "__main__":
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description="Replay the delivery contract with synthetic receipts and a pinned TLC jar.")
+    parser.add_argument("--handoff", required=True, type=Path, metavar="TLA2TOOLS_JAR")
+    args = parser.parse_args()
+    with TemporaryDirectory() as directory:
+        progress_sample(Path(directory), args.handoff)

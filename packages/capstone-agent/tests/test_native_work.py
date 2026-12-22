@@ -1139,7 +1139,9 @@ def test_stalled_repair_ends_with_a_host_reply_and_no_extra_request(tmp_path):
 
     def verify(answer, events):
         returned.append(answer)
-        assert "未能" in answer and "已保存" in answer and "继续" in answer
+        assert answer.startswith("已保存本轮执行记录。")
+        assert "已停止重复操作" in answer and "补充数据来源或调整范围后继续" in answer
+        assert "未能确定" not in answer and "已完成" not in answer
         assert "Private" not in answer and "missing" not in answer
         assert not any(e.get("type") == "reader_update" and "Private" in str(e) for e in events)
 

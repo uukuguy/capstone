@@ -254,13 +254,18 @@ check-types-validation:
 
 check-fast: check-package-boundaries check-types test
 
-.PHONY: check-harness check-harness-lean
+.PHONY: check-harness check-harness-lean check-harness-handoff
 TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
 check-harness-lean:
 	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/acceptance_check.py
 	uv run --project packages/capstone-agent python tools/harness_verification/reference_check.py
+
+check-harness-handoff:
+	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
+	uv run --project packages/capstone-agent python -m pytest -q packages/capstone-agent/tests/test_reader_handoff.py
+	uv run --project packages/capstone-agent python tools/harness_verification/trace_replay.py --handoff "$(TLA2TOOLS_JAR)"
 
 check-harness: check-harness-lean
 	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"

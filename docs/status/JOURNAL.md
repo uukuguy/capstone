@@ -3001,3 +3001,6 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 14:34 [6fe37a2e6] Verified 39 Reader proofs, 36 mutations, 316 App tests and progress rendering at 390 and 1280 pixels.
 - 2026-12-22 14:34 [cee074f8f] Bound progress labels and entry visibility to Lean decisions. Keep internal counts separate from unfinished business work.
 - 2026-12-22 14:45 [cee074f8f] Checked two handoffs, sixteen substitutions, 24 historical traces, packaging, types and thirteen result cases before isolated service verification.
+- 2026-12-22 14:45 [8eec621a3] Applied proof-derived handoff decisions to versioned results and kept old records reproducible.
+- 2026-12-22 14:51 [8eec621a3] Four embedded Lean examples matched their expected outputs. The isolated handoff gate passed in 42.97 seconds.
+- 2026-12-22 14:51 [8eec621a3] One obsolete wording assertion failed. Four stop and recovery checks passed after requiring saved progress and actionable guidance.
