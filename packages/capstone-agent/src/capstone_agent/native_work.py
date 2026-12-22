@@ -23,7 +23,7 @@ from .data_gateway_relay import work_query_label
 from .native_tool_composition import COMPOSITION_POLICY
 from .general_pi_storage import request_hash
 from .reader_update import ReaderUpdates
-from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, SERIES, SHOW,
+from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUREMENTS, RANGE, SERIES, SHOW,
                                NativeMaterials, ScopeCandidate,
                                bind_reference, current_citation,
                                material_limits, passive_revision,
@@ -38,6 +38,7 @@ SCHEMA = "capstone-native-work/2"
 _SELECTIONS = {
     "agent_tool_search": {},
     "agent_resource_open": {"max_retries": 1},
+    RANGE: {"max_retries": 1},
     SERIES: {},
     SHOW: {},
     "agent_runtime_tools": {"until": "agent_tool_load"},

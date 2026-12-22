@@ -3366,8 +3366,11 @@ INPUT_RECORD = dict(resource_id="source-1", file_name="测量.csv", version=3, s
                     size_bytes=5100, media_type="text/csv", thread_id="thread")
 
 
-def material_port(tmp_path, *, permitted=True):
+def material_port(tmp_path, *, permitted=True, ranges=False):
     cfg = config()
+    if ranges:
+        cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+        cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
     if permitted:
         cfg["applicationPolicy"]["allowed_tools"].extend([
             "agent_resource_open", "agent_tool_search", "agent_runtime_tools", "agent_tool_load"])
@@ -3703,6 +3706,33 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
     record["receipt"]["summary"] = json.dumps(dict(result, samples=120))
     with pytest.raises(ValueError):
         material_limits(nodes, [])
+
+
+def test_range_retry_reuses_unchanged_coverage_and_allows_another_interval(tmp_path):
+    from capability_agent.runtime.work_graph import digest
+
+    port = material_port(tmp_path, ranges=True)
+    name = "agent_resource_read"
+
+    def segment(offset, step):
+        args = dict(resource_id=INPUT_RECORD["resource_id"], offset=offset, length=128)
+        receipt = dict(resource=INPUT_RECORD, offset=offset, length=128)
+        details = dict(ok=True, capability=name, result=dict(ok=True, path="fragment", receipt=receipt))
+        work_step(port, step, name, args, details)
+        return args
+
+    args = segment(0, 0)
+    work_step(port, 1, "agent_tool_load", {})
+    before = work_step(port, 2)
+    assert "t1_0" in before["eligible_refs"]
+    repeat = dict(tool=name, id="changed-request", fingerprint=digest(dict(reversed(list(args.items())))))
+    reply = port.exchange(dict(type="work_request", seq=9, operation="choose",
+                               payload=dict(request=port.claim, proposal={}, calls=[repeat])))
+    assert not reply["result"]["accepted"] and not port.calls
+    segment(128, 3)
+    state = port.work.journal.load(replay=True)
+    assert [r["receipt"]["outline"]["material"]["offset"] for r in state["nodes"].values()
+            if r.get("tool") == name] == [0, 128]
 
 
 def test_failed_discovery_cannot_be_dispatched_again_in_the_same_revision(tmp_path):
@@ -4656,10 +4686,12 @@ def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tm
     fragment = select("agent_resource_read", dict(resource_id=resource["resource_id"], offset=0, length=128), "partial")
     answers = []
     unsupported = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
-    requests, _, state = run_sdk(tmp_path, cfg, [fragment, unsupported, first, unsupported,
+    duplicate = select("agent_resource_read", dict(offset=0, length=128, resource_id=resource["resource_id"]), "dup")
+    requests, _, state = run_sdk(tmp_path, cfg, [fragment, duplicate, unsupported, first, unsupported,
                                  select("agent_series_analyze", {}, "measure"), DONE],
                                  on_checkpoint=lambda answer, events: answers.append(answer))
-    assert [work_view(requests[i])["inputs"]["draft"] for i in (1, 3)] == ["bind", "advance"]
+    assert work_view(requests[2])["decision_need"]["recovery"]["stage"] == "correct"
+    assert [work_view(requests[i])["inputs"]["draft"] for i in (1, 2, 4)] == ["bind", "bind", "advance"]
     assert len(answers) == 1 and "1.25 Hz" in answers[0] and "9.876" not in answers[0]
     assert len(list((rpc / "requests").iterdir())) == len(list((rpc / "range-requests").iterdir())) == 1
     assert [n["status"] for n in state["nodes"].values() if n.get("tool")] == ["ok"] * 3

@@ -129,6 +129,16 @@ Retry(p, e) ==
                     /\ Cardinality(Active(p, a)) <= a.retries
                     /\ \A h \in Active(p, a) : h.failed
 
+\* Reloading a tool or changing its request ID does not change a byte
+\* interval. A confirmed error can be retried once in this revision.
+RangeRead(p, e) ==
+    e.rangePolicy /\ e.kind = "decision" =>
+        \A a \in e.starts :
+            a.tool = e.rangeTool =>
+                /\ Cardinality({s \in e.starts : s.signature = a.signature}) = 1
+                /\ Cardinality({h \in p.history : h.signature = a.signature}) <= 1
+                /\ \A h \in p.history : h.signature = a.signature => h.failed
+
 Issued(e) == {a.req : a \in e.starts}
 Dispatch(p, e) ==
     /\ (e.starts # {} => e.kind \in {"decision", "dispatch"})
@@ -366,6 +376,7 @@ Check(i) ==
        ELSE IF ~Recovery(p, e) THEN "Recovery"
        ELSE IF ~Dispatch(p, e) THEN "Dispatch"
        ELSE IF ~Retry(p, e) THEN "Retry"
+       ELSE IF ~RangeRead(p, e) THEN "RangeRead"
        ELSE IF ~Receipt(p, e) THEN "Receipt"
        ELSE IF ~Delivery(p, e) THEN "Delivery"
        ELSE IF ~Scope(e) THEN "Scope"

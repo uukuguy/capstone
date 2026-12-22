@@ -281,6 +281,40 @@ def material_sample(path, jar):
     print("WorkTrace checked two preview captions and rejected six substituted answers")
 
 
+def range_sample(path, jar):
+    """Request IDs and catalog navigation never reset verified input coverage."""
+    tool = "agent_resource_read"
+    for archived in (False, True):
+        access = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({tool}),
+                        selections={} if archived else {tool: {"max_retries": 1}})
+        db = path.with_name(f"ranges-{archived}.sqlite3")
+        work = Work(WorkJournal(db, "ws", "work"), lambda: access)
+        work.instruct("input", "Read an interval", expected=0, scope={"material_policy": "material-receipt/3"})
+        for i, offset in enumerate((0, 0) if archived else (0, 0, 128)):
+            request = work.claim(managed=True)
+            work.bind_dispatch(request["request"], "channel")
+            assert work.permit_dispatch(request["request"], "channel", request["digest"])
+            sig = stamp({"resource_id": "private-input", "offset": offset, "length": 128})
+            key = f"read{i}"
+            work.decide(request["request"], {}, external=[dict(tool=tool, request=key, id=key, fingerprint=sig)])
+            if i or archived:
+                material = dict(id="private-input", version=1, sha256="a" * 64, coverage="range", bytes=128, offset=offset)
+                assert work.observe(key, status="ok", ref=key, summary="Staged", outline={"material": material})
+            else:
+                assert work.observe(key, status="error", ref=key, summary="Input unavailable")
+        work.deliver(dict(text="Partial input.", outcome="limited", refs=[], limits=[]))
+        events = open_rows(db)
+        validate(project(events), jar)
+        if archived:
+            try:
+                validate(project(events, current_references=True), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("RangeRead", len(events)-2), str(exc)
+            else:
+                raise AssertionError("A successful range was read twice")
+    print("WorkTrace accepted a confirmed retry and a new range. Rejected a repeated successful range.")
+
+
 def observation_sample(path, jar):
     """Two valid receipts cannot cover each other's missing facts."""
     from trace_goal import check_goal, sha
@@ -756,6 +790,7 @@ def compare_observations(jar):
     with TemporaryDirectory() as tmp:
         planning_sample(Path(tmp), jar)
         observation_sample(Path(tmp) / "observations.sqlite3", jar)
+        range_sample(Path(tmp) / "ranges.sqlite3", jar)
         rejection_sample(Path(tmp) / "rejected.sqlite3", jar)
         reference_sample(Path(tmp) / "reference.sqlite3", jar)
         replacement_sample(Path(tmp) / "replacement.sqlite3", jar)

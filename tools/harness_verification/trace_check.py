@@ -629,6 +629,8 @@ def project(events, *, current_materials=False, current_references=False, expect
             row = projection(state, patch, event["details"], event["kind"], alias, current_materials,
                              current_guidance)
             row["expectedReference"] = expected_reference or "none"
+            row["rangeTool"] = alias("agent_resource_read")
+            row["rangePolicy"] = current_references or row["rangeTool"] in row["frozen"]
             if pos == len(events):
                 row["observationGoal"] = (observation_goal(state, expected_observation, alias, MEASUREMENT_TOOLS, distinct)
                                           if expected_observation is not None else dict(enabled=False))
