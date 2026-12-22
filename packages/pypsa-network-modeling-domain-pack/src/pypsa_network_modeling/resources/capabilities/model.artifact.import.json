@@ -1,0 +1,35 @@
+{
+  "id": "model.artifact.import",
+  "tool_name": "pypsa_model_artifact_import",
+  "availability": "published",
+  "context_effect": {
+    "requires_state": [],
+    "consumes_state": [],
+    "produces_state": ["pypsa-model.revision"],
+    "invalidates_state": [],
+    "result_kind": "pypsa-model.revision",
+    "projector": "pypsa-model-revision-v1"
+  },
+  "purpose": "Admit a task-bound, host-staged PyPSA NetCDF artifact through an application-issued input_ref as an immutable current-run revision.",
+  "applies_to": ["application-granted gateway NetCDF model artifacts"],
+  "not_for": ["caller file paths or URLs", "raw Network access", "power flow or optimization"],
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["input_ref"],
+    "properties": {
+      "input_ref": {
+        "type": "string",
+        "pattern": "^input:sha256:[0-9a-f]{64}$",
+        "description": "Application-issued task-bound input grant reference; do not supply a filesystem path or URL."
+      }
+    }
+  },
+  "requires": [],
+  "produces": ["model_ref", "result_ref", "import_receipt_ref", "current-run evidence"],
+  "common_next": ["model.inspect", "model.validate", "model.topology"],
+  "recovery": {
+    "model_import_rejected": ["Request a valid application input grant instead of retrying the same input_ref."],
+    "persist_failed": ["Report the storage failure and do not claim an admitted model revision."]
+  }
+}

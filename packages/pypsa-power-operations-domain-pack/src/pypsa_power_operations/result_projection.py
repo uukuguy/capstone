@@ -15,7 +15,8 @@ from typing import Any
 _REFERENCE = re.compile(r"^pypsa-(model|result|evidence):sha256:[0-9a-f]{64}$")
 _CAPABILITIES = frozenset({
     "operations.dispatch", "operations.commitment", "operations.security_dispatch",
-    "operations.ac_validate", "operations.rolling_dispatch", "operations.congested_opf",
+    "operations.ac_validate", "operations.ac_powerflow",
+    "operations.rolling_dispatch", "operations.congested_opf",
 })
 _MAX_ROWS = 128
 
@@ -72,8 +73,8 @@ def _component_table(
         raise TypeError(f"{table_id} is invalid")
     component_id = {
         "generator_dispatch": "generator", "generation_by_carrier": "carrier",
-        "store_energy": "store", "line_active_power": "line", "line_flow": "line",
-        "bus_voltage": "bus", "bus_marginal_price": "bus",
+        "store_energy": "store", "line_active_power": "line", "line_reactive_power": "line",
+        "line_flow": "line", "bus_voltage": "bus", "bus_marginal_price": "bus",
         "commitment_status": "generator",
     }.get(table_id, "component")
     rows: list[dict[str, object]] = []
@@ -201,6 +202,7 @@ class PypsaOperationsResultProjector:
             ("generation_by_carrier_mw", "generation_by_carrier", "按能源类型出力", "能源类型", "MW"),
             ("store_energy_mwh", "store_energy", "储能水平", "储能单元", "MWh"),
             ("line_active_power_mw", "line_active_power", "线路有功功率", "线路", "MW"),
+            ("line_reactive_power_mvar", "line_reactive_power", "线路无功功率", "线路", "Mvar"),
             ("line_flow_mw", "line_flow", "线路潮流", "线路", "MW"),
             ("bus_voltage_pu", "bus_voltage", "母线电压", "母线", "pu"),
             ("bus_marginal_price", "bus_marginal_price", "母线边际价格", "母线", "€/MWh"),

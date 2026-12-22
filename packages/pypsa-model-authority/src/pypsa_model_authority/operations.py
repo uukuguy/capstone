@@ -12,6 +12,7 @@ from typing import Any, cast
 import pypsa  # pyright: ignore[reportMissingImports] -- resolved in the authority venv
 
 from pypsa_model_authority import model_library
+from pypsa_model_authority.artifact_import import ModelImportError, import_artifact
 from pypsa_model_authority.catalog import load_registered_model
 from pypsa_model_authority.store import (
     ModelStore, ModelStoreError, canonical_bytes, network_from_revision,
@@ -19,8 +20,8 @@ from pypsa_model_authority.store import (
 
 
 PUBLISHED_CAPABILITIES = (
-    "model.open", "model.derive", "model.derive_series", "model.inspect", "model.validate",
-    "model.topology",
+    "model.open", "model.artifact.import", "model.derive", "model.derive_series",
+    "model.inspect", "model.validate", "model.topology",
 )
 
 
@@ -75,6 +76,17 @@ def execute(
             parent_ref=None, edits=[],
         )
         return _publish(store, capability, revision)
+    if capability == "model.artifact.import":
+        _exact_keys(arguments, {"input_ref"})
+        input_ref = _text(arguments, "input_ref")
+        try:
+            revision, details = import_artifact(store, input_ref)
+            model_ref = store.persist("model", revision)
+            return _publish_result(store, capability, model_ref, details)
+        except ModelImportError as exc:
+            raise ModelCapabilityError("model_import_rejected", str(exc)) from exc
+        except (ModelStoreError, OSError) as exc:
+            raise ModelCapabilityError("persist_failed", "model import storage is unavailable") from exc
     if capability in {"model.derive", "model.derive_series"}:
         _exact_keys(arguments, {"model_ref", "load_id", "p_set_mw"})
         model_ref = _text(arguments, "model_ref")
@@ -83,8 +95,8 @@ def execute(
             parent = store.load_model(model_ref)
         except ModelStoreError as exc:
             raise ModelCapabilityError("invalid_model_ref", str(exc)) from exc
-        if parent.get("schema") == "pypsa-model-revision/1.1":
-            raise ModelCapabilityError("unsupported_model", "official example demand derivation is not registered")
+        if parent.get("schema") in {"pypsa-model-revision/1.1", "pypsa-model-revision/1.2"}:
+            raise ModelCapabilityError("unsupported_model", "external NetCDF demand derivation is not registered")
         if capability == "model.derive_series":
             raw = arguments.get("p_set_mw")
             if (
@@ -121,13 +133,14 @@ def execute(
         model_ref = _text(arguments, "model_ref")
         try:
             revision = store.load_model(model_ref)
-            network = network_from_revision(revision)
+            network = network_from_revision(revision, root=store.root)
         except ModelStoreError as exc:
             raise ModelCapabilityError("invalid_model_ref", str(exc)) from exc
         except (ValueError, KeyError, TypeError) as exc:
             raise ModelCapabilityError("invalid_model_ref", "model reference failed integrity verification") from exc
         selected_loads = network.loads.p_set
-        if revision.get("schema") == "pypsa-model-revision/1.1":
+        is_netcdf_revision = revision.get("schema") in {"pypsa-model-revision/1.1", "pypsa-model-revision/1.2"}
+        if is_netcdf_revision:
             selected_loads = selected_loads.head(10)
         demand_summary = {}
         for name, static_value in selected_loads.items():
@@ -159,7 +172,7 @@ def execute(
             "load_demand_summary_mw": demand_summary,
             "snapshot_count": len(network.snapshots),
         }
-        if revision.get("schema") == "pypsa-model-revision/1.1":
+        if is_netcdf_revision:
             details["omitted_load_count"] = max(0, len(network.loads) - 10)
         return _publish_result(store, capability, model_ref, details)
     if capability == "model.topology":
@@ -263,17 +276,17 @@ def execute(
         model_ref = _text(arguments, "model_ref")
         try:
             revision = store.load_model(model_ref)
-            network = network_from_revision(revision)
+            network = network_from_revision(revision, root=store.root)
         except (ModelStoreError, ValueError, KeyError, TypeError) as exc:
             raise ModelCapabilityError("invalid_model_ref", "model reference failed validation") from exc
-        if revision.get("schema") == "pypsa-model-revision/1.1":
+        if revision.get("schema") in {"pypsa-model-revision/1.1", "pypsa-model-revision/1.2"}:
             if not len(network.buses) or not len(network.snapshots):
-                raise ModelCapabilityError("invalid_model", "official model has no buses or snapshots")
+                raise ModelCapabilityError("invalid_model", "NetCDF model has no buses or snapshots")
             checked_rules = ["unknown_buses", "time_series", "shapes"]
             try:
                 network.consistency_check(strict=checked_rules)
             except ValueError as exc:
-                raise ModelCapabilityError("invalid_model", "official model failed structural consistency checks") from exc
+                raise ModelCapabilityError("invalid_model", "NetCDF model failed structural consistency checks") from exc
             return _publish_result(store, capability, model_ref, {
                 "valid": True, "snapshot_count": len(network.snapshots),
                 "component_counts": {"Bus": len(network.buses), "Line": len(network.lines)},

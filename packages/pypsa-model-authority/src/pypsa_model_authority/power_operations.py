@@ -16,6 +16,7 @@ PUBLISHED_OPERATIONS = (
     "operations.commitment",
     "operations.security_dispatch",
     "operations.ac_validate",
+    "operations.ac_powerflow",
     "operations.rolling_dispatch",
     "operations.congested_opf",
 )
@@ -70,6 +71,8 @@ def execute_operation(
 
     if capability == "operations.ac_validate":
         return _validate_ac(target, network, revision, model_ref, arguments)
+    if capability == "operations.ac_powerflow":
+        return _run_ac_powerflow(target, source_root.name, network, revision, model_ref)
     if capability == "operations.rolling_dispatch":
         if revision.get("catalog_id") != "rolling-storage" or len(network.snapshots) != 3:
             raise OperationError("invalid_model", "registered model has no rolling formulation")
@@ -252,6 +255,54 @@ def _validate_ac(
     )
 
 
+def _run_ac_powerflow(
+    target: ModelStore,
+    source_binding_id: str,
+    network: Any,
+    revision: Mapping[str, object],
+    model_ref: str,
+) -> dict[str, object]:
+    quality = revision.get("quality")
+    if isinstance(quality, Mapping):
+        if quality.get("demo_only") is True:
+            raise OperationError(
+                "demo_model_not_allowed",
+                "demo-only model revision is not eligible for standalone AC power flow",
+            )
+        if quality.get("power_flow_ready") is False:
+            raise OperationError(
+                "model_not_power_flow_ready",
+                "model revision is not marked power-flow ready",
+            )
+    if not len(network.buses) or not len(network.snapshots):
+        raise OperationError("invalid_model", "model revision has no buses or snapshots")
+    try:
+        report = network.pf(use_seed=True)
+    except Exception as exc:
+        raise OperationError("ac_not_converged", "standalone AC power flow did not converge") from exc
+    converged = report["converged"] if "converged" in report else None
+    if converged is None or converged.empty or not bool(converged.to_numpy().all()):
+        raise OperationError("ac_not_converged", "standalone AC power flow did not converge")
+    details: dict[str, object] = {
+        "status": "ok",
+        "condition": "converged",
+        "objective_kind": "not_applicable",
+        "objective": None,
+        "converged": True,
+        "bus_voltage_pu": _series_by_component(network.buses_t.v_mag_pu),
+        "line_active_power_mw": _series_by_component(network.lines_t.p0),
+        "line_reactive_power_mvar": _series_by_component(network.lines_t.q0),
+    }
+    return _publish(
+        target,
+        source_binding_id,
+        model_ref,
+        "operations.ac_powerflow",
+        "standalone-ac-power-flow/1.0",
+        details,
+    )
+
+
 def _series_by_component(frame: Any) -> dict[str, list[float]]:
     return {
         str(name): [_finite(value) for value in frame[name].tolist()]
@@ -272,7 +323,11 @@ def _publish(
     target: ModelStore, source_binding_id: str, model_ref: str,
     capability: str, formulation: str, details: dict[str, object],
 ) -> dict[str, object]:
-    solver_name = "pypsa-ac-pf" if capability == "operations.ac_validate" else "highs"
+    solver_name = (
+        "pypsa-ac-pf"
+        if capability in {"operations.ac_validate", "operations.ac_powerflow"}
+        else "highs"
+    )
     solver_version = version("pypsa") if solver_name == "pypsa-ac-pf" else version("highspy")
     document: dict[str, object] = {
         "schema": "pypsa-operation-result/1.0", "run_id": target.run_id,

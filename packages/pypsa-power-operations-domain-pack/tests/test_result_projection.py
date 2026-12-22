@@ -106,3 +106,33 @@ def test_project_rejects_result_for_another_active_model() -> None:
     foreign["model_ref"] = "pypsa-model:sha256:" + "d" * 64
     with pytest.raises(ValueError, match="model"):
         _project(foreign)
+
+
+def test_project_standalone_ac_powerflow_result() -> None:
+    document = {
+        "schema": "pypsa-operation-result/1.0",
+        "run_id": "run_1",
+        "source_binding_id": "source",
+        "target_binding_id": "operations",
+        "model_ref": MODEL,
+        "capability": "operations.ac_powerflow",
+        "formulation": "standalone-ac-power-flow/1.0",
+        "status": "ok",
+        "condition": "converged",
+        "details": {
+            "status": "ok",
+            "condition": "converged",
+            "objective_kind": "not_applicable",
+            "objective": None,
+            "converged": True,
+            "bus_voltage_pu": {"b0": [1.0], "b1": [0.998]},
+            "line_active_power_mw": {"l0": [10.02]},
+            "line_reactive_power_mvar": {"l0": [2.05]},
+        },
+    }
+    projection = _project(document)
+    assert projection["status"] == "completed"
+    tables = {item["table_id"]: item for item in projection["tables"]}
+    assert set(tables) == {"bus_voltage", "line_active_power", "line_reactive_power"}
+    assert tables["line_reactive_power"]["rows"][0]["cells"]["line"] == "l0"
+    assert tables["line_reactive_power"]["rows"][0]["cells"]["peak"] == pytest.approx(2.05)
