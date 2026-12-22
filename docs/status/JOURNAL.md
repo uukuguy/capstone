@@ -2960,3 +2960,8 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 07:40 [7f66bdd27] Bound repeated plans in live control and replay. Lean verified 18 theorems. Reject archived loops at events 9 and 17.
 - 2026-12-22 07:54 [172268397] Verify new-source selection and operation effects. Test two different sample rates, declined offers and changed grants.
 - 2026-12-22 07:55 [8f4f4467a] Refresh recovery and local scope checks. Preserve the unsupported directory citation as a blocking counterexample.
+- 2026-12-22 08:03 [e1ec72ba6] Reject directory-only measurements on admission and recovery. TLC identifies the unsupported WAMS delivery at event 27.
+- 2026-12-22 08:09 [231080b73] Preserve prior references across sealed navigation. Check 21 SDK turns, six invalid links and 19 JavaScript checks.
+- 2026-12-22 08:15 [4f1536a42] Separate selected reports from complete contracts. Verify dispatch, settlement, replay and 414 Kernel cases.
+- 2026-12-22 08:21 [a418ebb04] Verify selected recall, recomputation and replacement through the SDK, immutable answers and independent trace faults.
+- 2026-12-22 08:22 [0ce78adb6] Record fixed private stop causes to distinguish host cancellation, authority loss, capacity, deadline and interruption.
