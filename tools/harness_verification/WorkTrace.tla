@@ -190,7 +190,9 @@ Handoff(h) ==
 \* A reference to a calculation identifies its result, not a specific field.
 \* Inspect each intermediate finding before it can settle a question.
 Assessment(e) ==
-    \A f \in e.assessments : ~f.numeric /\ (f.notice => f.limited)
+    \A f \in e.assessments :
+        /\ f.numeric => (f.supported /\ (\E i \in DOMAIN f.choices : f.claim = f.choices[i]))
+        /\ f.notice => f.limited
 
 \* Resolve each question by identity. New evidence needs a new assessment,
 \* unless it is a reused request or the same observation in another view.

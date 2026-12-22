@@ -20,7 +20,7 @@ from tempfile import TemporaryDirectory
 
 from check import JAR_SHA256
 from trace_goal import check_goal, observation_goal, publication_goal
-from trace_progress import progress_projection
+from trace_progress import field_offers, progress_projection
 
 SPEC = Path(__file__).with_name("WorkTrace.tla").resolve()
 KINDS = frozenset("instruction handoff retired_confirmed model_claim model_permit model_queue "
@@ -708,13 +708,14 @@ OUTPUT_NOTICES = {
 def assessment_projection(state, alias, current):
     """Derive observation lineage independently. Keep all prose outside the trace."""
     policy = state["scope"].get("product_policy")
+    checked = {"measurement-delivery/7", "measurement-delivery/8"}
     for source in state["nodes"].values():
         scope = source.get("scope", {})
         if (source.get("tool") in MEASUREMENT_TOOLS and scope.get("instruction") == state["scope"].get("instruction")
-                and "measurement-delivery/7" in {policy, scope.get("product_policy")}
+                and checked.intersection({policy, scope.get("product_policy")})
                 and policy != scope.get("product_policy")):
             raise ValueError("Changed measurement policy")
-    if not current and policy != "measurement-delivery/7":
+    if not current and policy not in checked:
         return set()
     notes = {"对照计算结果表复核这项判断的数值、通道和单位。",
              "Check the value, channel and unit against the measurement table."}
@@ -724,7 +725,16 @@ def assessment_projection(state, alias, current):
             continue
         if any(nodes[nodes[ref].get("source_node", ref)].get("tool") in MEASUREMENT_TOOLS
                for ref in node["refs"]):
-            assessments.add(record(node=alias(key), numeric=bool(re.search(r"\d", node["text"])),
+            offers = set()
+            source = nodes[node["refs"][0]]
+            numeric = bool(re.search(r"\d", node["text"]))
+            if (numeric and policy == "measurement-delivery/8" and len(node["refs"]) == 1
+                    and not node.get("diagnostics") and source.get("tool") in MEASUREMENT_TOOLS
+                    and source["kind"] in {"read", "external"} and source["status"] == "ok"):
+                zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))
+                offers = {alias.fingerprint(text) for text in field_offers(source, zh, stamp)}
+            assessments.add(record(node=alias(key), numeric=numeric, choices=tuple(sorted(offers)),
+                                   claim=alias.fingerprint(node["text"]), supported=node["status"] == "supported",
                                    notice=node["text"] in notes, limited=node["status"] == "limited"))
     return assessments
 

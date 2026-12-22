@@ -143,14 +143,22 @@ DELIVERABLE = {
     (True, True, True, True): True,
 }
 
-# Measurement basis, unbound decimal, review notice.
+# Measurement basis, decimal, exact field binding, review notice.
 REVIEW_NUMBER = {
-    (False, False, False): False,
-    (False, False, True): False,
-    (False, True, False): False,
-    (False, True, True): False,
-    (True, False, False): False,
-    (True, False, True): True,
-    (True, True, False): True,
-    (True, True, True): True,
+    (False, False, False, False): False,
+    (False, False, False, True): False,
+    (False, False, True, False): False,
+    (False, False, True, True): False,
+    (False, True, False, False): False,
+    (False, True, False, True): False,
+    (False, True, True, False): False,
+    (False, True, True, True): False,
+    (True, False, False, False): False,
+    (True, False, False, True): True,
+    (True, False, True, False): False,
+    (True, False, True, True): True,
+    (True, True, False, False): True,
+    (True, True, False, True): True,
+    (True, True, True, False): False,
+    (True, True, True, True): True,
 }

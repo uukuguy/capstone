@@ -3,10 +3,11 @@
 The trace checks visible source, range, order and offered action. Full numerical
 section equality is checked separately when the application reopens a receipt.
 """
+from collections import Counter
 import json
 import re
 
-# Golden public phrases for measurement-delivery/6 and /7. These are finite actions,
+# Golden public phrases for measurement-delivery/6 through /8. These are finite actions,
 # not a classifier for model text. Never transfer response text to TLC.
 ACTIONS = (
     ("请补充连续采样记录或扩大分析时窗，再复核峰频并进行滑窗回放。",
@@ -48,11 +49,55 @@ def _selection(nodes, refs, tools):
     return selected or list(latest.values())
 
 
+def field_offers(source, zh, stamp):
+    """Independently derive admissible numeric statements from a single signed result."""
+    receipt = source["receipt"]
+    data = json.loads(receipt["summary"])
+    outline = receipt["outline"]
+    origin, = outline["program_inputs"]
+    if (data.get("schema") != "sampled-series/2" or data["sha256"] != origin["sha256"]
+            or stamp(data) != outline["calculation"]["result_digest"]):
+        return set()
+    rate, size, duration = data["sample_rate_hz"], data["samples"], data["coverage_seconds"]
+    offers = {f"采样率 {rate:.6g} Hz，共 {size} 点，覆盖 {duration:.6g} 秒。" if zh else
+              f"Sample rate {rate:.6g} Hz. {size} samples cover {duration:.6g} s."}
+    peaks = Counter()
+    signals = data.get("signals", [])
+    for signal in signals:
+        hz = signal.get("repeated_peak_hz")
+        if hz is None and signal["fft_hz"] * duration >= 6 - 1e-8:
+            hz = signal["fft_hz"]
+        if hz is None:
+            continue
+        peaks[hz] += 1
+        number, name = signal["column"], signal["label"].strip()
+        label = (f"第 {number} 列" if zh else f"Column {number}") + (f" `{name}`" if name else "")
+        offers.add(f"{label} 的最强重复分量为 {hz:.6g} Hz。" if zh else
+                   f"{label} has a repeating peak at {hz:.6g} Hz.")
+    winners = [hz for hz, count in peaks.items() if count == max(peaks.values())]
+    if len(winners) == 1:
+        hz, n = winners[0], len(signals)
+        offers.add(f"{n} 个通道中有 {peaks[hz]} 个通道的最强重复分量为 {hz:.6g} Hz。" if zh else
+                   f"The strongest repeating component in {peaks[hz]} of {n} channels is {hz:.6g} Hz.")
+    modes = data.get("modes", {})
+    for method, name in [("prony", "Prony"), ("matrix_pencil", "矩阵束" if zh else "Matrix pencil")]:
+        if fit := modes.get(method):
+            col, freq, ratio = modes["column"], fit["frequency_hz"], fit["damping_ratio"]
+            offers.add(f"第 {col} 列的 {name} 估计频率为 {freq:.6g} Hz，阻尼比为 {ratio:.6g}。" if zh else
+                       f"{name} estimates {freq:.6g} Hz and damping ratio {ratio:.6g} for column {col}.")
+    replay = data.get("replay") or {}
+    if "max_amplitude" in replay:
+        col, value, at = replay["column"], replay["max_amplitude"], replay["max_at_s"]
+        offers.add(f"第 {col} 列离线回放的最大窗幅值为 {value:.6g}，出现在 {at:.6g} 秒。" if zh else
+                   f"Column {col} has a maximum window amplitude of {value:.6g} at {at:.6g} s in offline replay.")
+    return offers
+
+
 def progress_projection(state, result, alias, tools):
     policy = state["scope"].get("product_policy")
-    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 8)}:
+    if policy is not None and policy not in {f"measurement-delivery/{n}" for n in range(1, 9)}:
         raise ValueError("Unknown product policy")
-    if (policy not in {"measurement-delivery/6", "measurement-delivery/7"} or state["status"] != "done"
+    if (policy not in {"measurement-delivery/6", "measurement-delivery/7", "measurement-delivery/8"} or state["status"] != "done"
             or not result or result["outcome"] == "needs_input"):
         return dict(enabled=False)
     refs = result["references"]

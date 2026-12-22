@@ -20,8 +20,9 @@ PLAN_POLICY = "measurement-delivery/2"
 TIMEOUT_POLICY = "measurement-delivery/3"
 REFERENCE_POLICY = "measurement-delivery/4"
 RESUME_POLICY = "measurement-delivery/5"
-POLICY = "measurement-delivery/7"
-HANDOFF_POLICIES = (POLICY, "measurement-delivery/6")
+POLICY = "measurement-delivery/8"
+ASSESSMENT_POLICIES = (POLICY, "measurement-delivery/7")
+HANDOFF_POLICIES = (*ASSESSMENT_POLICIES, "measurement-delivery/6")
 REPORT_POLICIES = (*HANDOFF_POLICIES, RESUME_POLICY, REFERENCE_POLICY)
 TIMEOUT_POLICIES = (*REPORT_POLICIES, TIMEOUT_POLICY)
 POLICIES = (*TIMEOUT_POLICIES, PLAN_POLICY, LEGACY_POLICY)
@@ -33,7 +34,7 @@ REVIEW_NOTES = ("对照计算结果表复核这项判断的数值、通道和单
                 "Check the value, channel and unit against the measurement table.")
 
 
-def measurement_assessment(item, sources, instruction):
+def measurement_assessment(item, sources, instruction, fields=None):
     """A model citation is not a field-level binding. Preserve the evidence and question links."""
     if item.get("kind") != "finding" or item.get("status") not in ("supported", "refuted", "limited"):
         return item
@@ -44,15 +45,18 @@ def measurement_assessment(item, sources, instruction):
         return item
     roots = (sources.get(k, {}).get("source_node", k) for k in refs)
     measured = any(sources.get(root, {}).get("tool") in MEASUREMENTS for root in roots)
-    if not REVIEW_NUMBER[measured, any(c.isdecimal() for c in text), text in REVIEW_NOTES]:
+    bound = (len(refs) == 1 and not item.get("diagnostics") and item["status"] == "supported"
+             and text in (fields or {}).get(refs[0], {}).values())
+    if not REVIEW_NUMBER[measured, any(c.isdecimal() for c in text), bound, text in REVIEW_NOTES]:
         return item
     note = REVIEW_NOTES[0 if re.search(r"[\u3400-\u9fff]", instruction) else 1]
     return dict(item, status="limited", text=note)
 
 
-def assessment_view(nodes, instruction):
+def assessment_view(nodes, instruction, *, policy=POLICY):
     """Apply current visibility to legacy material without mutating its journal."""
-    return {k: measurement_assessment(row, nodes, instruction) for k, row in nodes.items()}
+    fields = measurement_fields(nodes, instruction) if policy == POLICY else {}
+    return {k: measurement_assessment(row, nodes, instruction, fields) for k, row in nodes.items()}
 
 
 def draft_route(state, text=None):
@@ -139,6 +143,57 @@ def _peak(item, seconds):
     return None, None
 
 
+def _repeating(record):
+    counts = Counter(hz for row in record["signals"]
+                     if (hz := _peak(row, record["coverage_seconds"])[0]) is not None)
+    common = counts.most_common(2)
+    return common[0] if common and (len(common) == 1 or common[0][1] > common[1][1]) else None
+
+
+def _field_texts(record, zh):
+    """Render only named fields. The caller chooses the source, never a value, label or unit."""
+    rows, seconds = record["signals"], record["coverage_seconds"]
+    samples, rate = record["samples"], _fmt(record["sample_rate_hz"])
+    fields = {"sampling": (f"采样率 {rate} Hz，共 {samples} 点，覆盖 {_fmt(seconds)} 秒。" if zh else
+                           f"Sample rate {rate} Hz. {samples} samples cover {_fmt(seconds)} s.")}
+    if common := _repeating(record):
+        hz, count = common
+        fields["repeating"] = (f"{len(rows)} 个通道中有 {count} 个通道的最强重复分量为 {_fmt(hz)} Hz。" if zh else
+                               f"The strongest repeating component in {count} of {len(rows)} channels is {_fmt(hz)} Hz.")
+    for row in rows:
+        peak, _ = _peak(row, seconds)
+        if peak is not None:
+            label = _channel(row, zh)
+            fields[f"signal.{row['column']}"] = (f"{label} 的最强重复分量为 {_fmt(peak)} Hz。" if zh else
+                                                f"{label} has a repeating peak at {_fmt(peak)} Hz.")
+    for method, label in (("prony", "Prony"), ("matrix_pencil", "矩阵束" if zh else "Matrix pencil")):
+        if fit := record.get("modes", {}).get(method):
+            hz, ratio = _fmt(fit["frequency_hz"]), _fmt(fit["damping_ratio"])
+            column = rows[0]["column"]
+            fields[method] = (f"第 {column} 列的 {label} 估计频率为 {hz} Hz，阻尼比为 {ratio}。" if zh else
+                              f"{label} estimates {hz} Hz and damping ratio {ratio} for column {column}.")
+    if trace := record.get("replay"):
+        amplitude, at, column = _fmt(trace["max_amplitude"]), _fmt(trace["max_at_s"]), trace["column"]
+        fields["replay"] = (f"第 {column} 列离线回放的最大窗幅值为 {amplitude}，出现在 {at} 秒。" if zh else
+                            f"Column {column} has a maximum window amplitude of {amplitude} at {at} s in offline replay.")
+    return fields
+
+
+def measurement_fields(nodes, instruction):
+    """Revalidate a receipt before offering fields or accepting its stored assessment."""
+    zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
+    fields = {}
+    for key, row in nodes.items():
+        if (row.get("tool") not in MEASUREMENTS or row.get("status") != "ok"
+                or row.get("kind") not in {"read", "external"}):
+            continue
+        record = json.loads(row["receipt"]["summary"])
+        if record.get("schema") == "sampled-series/2":
+            _series_source(row, nodes)
+            fields[key] = _field_texts(record, zh)
+    return fields
+
+
 def _spectrum(record, zh):
     rows = record["signals"]
     seconds = record["coverage_seconds"]
@@ -147,20 +202,16 @@ def _spectrum(record, zh):
     band = f"{_fmt(lo)}–{_fmt(hi)} Hz"
     full = [lo, hi] == [0, rate / 2]
     peaks = [_peak(row, seconds) for row in rows]
-    counts = Counter(hz for hz, _ in peaks if hz is not None)
     lines = []
-    if counts:
-        best = max(counts.values())
-        common = [k for k in counts if counts[k] == best]
-        if len(common) == 1:
-            hz = common[0]
-            lines.append(
-                f"在 {len(rows)} 个测量通道中，有 {best} 个通道的最强重复分量为 **{_fmt(hz)} Hz**，"
-                f"对应周期约 {_fmt(1 / hz)} 秒。"
-                if zh else
-                f"The strongest repeating component in {best} of {len(rows)} channels is **{_fmt(hz)} Hz**. "
-                f"Its period is about {_fmt(1 / hz)} s.")
-    else:
+    if common := _repeating(record):
+        hz, best = common
+        lines.append(
+            f"在 {len(rows)} 个测量通道中，有 {best} 个通道的最强重复分量为 **{_fmt(hz)} Hz**，"
+            f"对应周期约 {_fmt(1 / hz)} 秒。"
+            if zh else
+            f"The strongest repeating component in {best} of {len(rows)} channels is **{_fmt(hz)} Hz**. "
+            f"Its period is about {_fmt(1 / hz)} s.")
+    elif all(hz is None for hz, _ in peaks):
         lines.append("所选时窗未分辨出覆盖至少六个周期的分量。" if zh else
                      "No resolved component spans at least six cycles in this window.")
     lines.append(
@@ -642,8 +693,8 @@ def timeout_report(nodes, instruction, *, check_coverage=True, policy=POLICY, pu
 def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False, check_coverage=True, direct=False):
     """Check the panel, its owner refs and its separation from prose on replay."""
     require(policy in POLICIES, "Unknown measurement delivery policy")
-    if policy == POLICY:
-        require(assessment_view(nodes, instruction) == nodes, "Unbound measurement assessment")
+    if policy in ASSESSMENT_POLICIES:
+        require(assessment_view(nodes, instruction, policy=policy) == nodes, "Unbound measurement assessment")
     if direct or "reported_from" in result:
         require(not direct or "reported_from" not in result, "Ambiguous delivery")
         reply = measurement_reply(nodes, instruction, policy=policy, selected=result.get("reported_from"), published=result)

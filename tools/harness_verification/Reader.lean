@@ -313,31 +313,34 @@ structure Finding where
   refs : List String
   targets : List String
 
-def reviewNumber (measured decimal notice : Bool) : Bool :=
-  measured && (decimal || notice)
+def reviewNumber (measured decimal bound notice : Bool) : Bool :=
+  measured && ((decimal && !bound) || notice)
 
-def assess (measured decimal : Bool) (note : String) (f : Finding) : Finding :=
-  if reviewNumber measured decimal (f.text == note)
+def assess (measured decimal bound : Bool) (note : String) (f : Finding) : Finding :=
+  if reviewNumber measured decimal bound (f.text == note)
   then {f with text := note, status := "limited"}
   else f
 
 theorem numberNeedsReview (note : String) (f : Finding) :
-    assess true true note f = {f with text := note, status := "limited"} := by
+    assess true true false note f = {f with text := note, status := "limited"} := by
   simp [assess, reviewNumber]
 
-theorem noticeCannotConfirm (f : Finding) :
-    (assess true false f.text f).status = "limited" := by simp [assess, reviewNumber]
+theorem noticeCannotConfirm (d b : Bool) (f : Finding) :
+    (assess true d b f.text f).status = "limited" := by simp [assess, reviewNumber]
 
-theorem assessmentLinks (m d : Bool) (note : String) (f : Finding) :
-    (assess m d note f).refs = f.refs ∧ (assess m d note f).targets = f.targets := by
+theorem assessmentLinks (m d b : Bool) (note : String) (f : Finding) :
+    (assess m d b note f).refs = f.refs ∧ (assess m d b note f).targets = f.targets := by
   unfold assess
   split <;> exact ⟨rfl, rfl⟩
 
-theorem unrelatedUnchanged (d : Bool) (note : String) (f : Finding) :
-    assess false d note f = f := by rfl
+theorem unrelatedUnchanged (d b : Bool) (note : String) (f : Finding) :
+    assess false d b note f = f := by rfl
 
 theorem qualitativeUnchanged (note : String) (f : Finding) (h : f.text ≠ note) :
-    assess true false note f = f := by simp [assess, reviewNumber, h]
+    assess true false false note f = f := by simp [assess, reviewNumber, h]
+
+theorem boundPreserved (note : String) (f : Finding) (h : f.text ≠ note) :
+    assess true true true note f = f := by simp [assess, reviewNumber, h]
 
 end Reader
 
@@ -385,6 +388,7 @@ end Reader
 #print axioms Reader.assessmentLinks
 #print axioms Reader.unrelatedUnchanged
 #print axioms Reader.qualitativeUnchanged
+#print axioms Reader.boundPreserved
 
 open Reader
 
@@ -433,5 +437,6 @@ def main : IO Unit := do
       IO.println s!"{c} {repr s} {repr (display c s)}"
   for m in [false, true] do
     for d in [false, true] do
-      for n in [false, true] do
-        IO.println s!"{m} {d} {n} {reviewNumber m d n}"
+      for b in [false, true] do
+        for n in [false, true] do
+          IO.println s!"{m} {d} {b} {n} {reviewNumber m d b n}"

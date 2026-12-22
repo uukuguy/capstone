@@ -480,7 +480,8 @@ def progress_sample(root, jar):
         for call in work.dispatch(2):
             i = call["arguments"]["window"]
             source = dict(id=f"private-file-{i}", version=i, sha256=str(i) * 64)
-            data: dict = dict(schema="sampled-series/2", sha256=source["sha256"], start_row=1, source_rows=100, samples=100)
+            data: dict = dict(schema="sampled-series/2", sha256=source["sha256"], start_row=1, source_rows=100, samples=100,
+                              sample_rate_hz=i * 50, coverage_seconds=2 / i)
             if zh:
                 data["replay"] = dict(first_confirmed_s=24 if i == 1 else None, first_candidate_s=22)
             elif i == 1:
@@ -502,16 +503,23 @@ def progress_sample(root, jar):
             dict(id="f", version=0, kind="finding", refs=["p1"], status="supported", text="58 Hz"),
             work.journal.load()["nodes"], "继续分析" if zh else "Continue")
         answer = dict(text=text, refs=["p1", "p2"], outcome="limited", limits=["f"])
-        work.decide(ticket["request"], {}, records=[finding], require_assessments=True, build_answer=lambda _: answer)
+        verified: dict = dict(id="g", version=0, kind="finding", refs=["p1"], status="supported",
+                        text="采样率 50 Hz，共 100 点，覆盖 2 秒。" if zh else
+                             "Sample rate 50 Hz. 100 samples cover 2 s.")
+        work.decide(ticket["request"], {}, records=[finding, verified], require_assessments=True,
+                    build_answer=lambda _: answer)
         events = open_rows(path)
         rows = project(events)
-        assert len(rows[-1]["assessments"]) == 1 and finding["status"] == "limited"
+        assert len(rows[-1]["assessments"]) == 2 and finding["status"] == "limited"
         assert rows[-1]["progress"]["enabled"] and len(rows[-1]["progress"]["selected"]) == 2
         assert all(v not in tla(tuple(rows)) for v in ("private-", *sources, *steps, "111111111111"))
         validate(rows, jar)
-        for wrong in [dict(text="58 Hz", status="supported"), dict(text="０.５８ Hz"), dict(status="supported")]:
+        for target, wrong in [("f", dict(text="58 Hz", status="supported")), ("f", dict(text="０.５８ Hz")),
+                              ("f", dict(status="supported")), ("g", dict(refs=["p2"])),
+                              ("g", dict(text=verified["text"].replace("Hz", "kHz"))),
+                              ("g", dict(text=verified["text"].replace("50", "500")))]:
             changed = deepcopy(events)
-            changed[-1]["patch"]["nodes"]["f"].update(wrong)
+            changed[-1]["patch"]["nodes"][target].update(wrong)
             try:
                 validate(project(checked_events(reseal(changed))), jar)
             except TraceError as exc:
@@ -530,7 +538,7 @@ def progress_sample(root, jar):
                 assert (exc.rule, exc.position) == ("Handoff", len(events)), str(exc)
             else:
                 raise AssertionError("A broken result handoff passed")
-    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions and six assessment faults.")
+    print("WorkTrace checked two bilingual handoffs and rejected sixteen substitutions and twelve assessment faults.")
 
 
 def observation_sample(path, jar):

@@ -2309,6 +2309,7 @@ export async function runManagedSession(config, sdk, suppliedModelRuntime) {
           referenced:packet.inputs?.referenced?.length??0,
           hasBasis:Boolean(packet.eligible_refs.length||packet.diagnostic_refs.length||Object.keys(packet.findings).length),
           measurements:packet.eligible_refs.some(k=>packet.index[k]?.outline?.calculation),
+          fields:[...new Set(packet.eligible_refs.flatMap(k=>packet.inputs?.measurement_fields?.[k]??[]))],
           timestamped:files.length>0&&files.every(file=>file.clock),
           opened:new Set(files.map(file=>file.id)),
           variables:[...new Set(files.map(file=>file.variable))],

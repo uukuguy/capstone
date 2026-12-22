@@ -34,7 +34,7 @@ from .native_materials import (CHOICE_POLICY, DISCOVERY, MATERIAL_POLICY, MEASUR
                                series_fingerprint, series_receipt, unresolved_scope,
                                verify_predecessor)
 from .native_series_report import (POLICY as REPORT_POLICY, REPORT_POLICIES, TIMEOUT_POLICIES, bind_report, check_draft,
-                                   assessment_view, measurement_assessment,
+                                   assessment_view, measurement_assessment, measurement_fields,
                                    check_projected_draft, draft_route, measurement_reply, output_notice, timeout_report,
                                    RECOVERY_POLICY, recovery_notice, verify_report)
 from .work_selection import parameter_edit, plan_references, selected_report, series_action, series_reference
@@ -656,6 +656,7 @@ class NativeWork:
         hashes = config.get("dataGateway", {}).get("catalog", {}).get("tool_hashes", {})
         self.publication.update({name: hashes[name] for name in self.gateway_names & self.allowed})
         self.index = {}
+        self.fields = {}
         self.presented_refs = {}
         self.diagnostics = set()
         self.basis = {}
@@ -811,6 +812,7 @@ class NativeWork:
         self.retiring.update(self.calls)
         self.calls.clear()
         self.index.clear()
+        self.fields.clear()
         self.diagnostics.clear()
         self.basis.clear()
         self.continuations.clear()
@@ -981,6 +983,9 @@ class NativeWork:
             state = self.work.journal.load()
             observations = state["nodes"]
             inputs: dict[str, Any] | None = self.materials.available(products, observations)
+            fields = measurement_fields(observations, self.input)
+            if fields:
+                inputs = {**(inputs or {}), "measurement_fields": {k: list(v) for k, v in fields.items()}}
             if inputs and "agent_resource_open" in self.resources:
                 # The host projects the same repeat rule it will check at
                 # dispatch. A closed selection is not necessarily a success.
@@ -1010,6 +1015,7 @@ class NativeWork:
             self.through = packet["through"]
             self.pending = bool(packet["decision_need"]["pending"])
             self.index = {key: packet["index"][key] for key in packet["eligible_refs"]}
+            self.fields = {k: v for k, v in fields.items() if k in self.index}
             self.presented_refs = {}
             for key, item in packet["observations"].items():
                 ref = item["ref"]
@@ -1111,7 +1117,8 @@ class NativeWork:
         changes = proposal.get("changes", [])
         require(isinstance(changes, list) and all(isinstance(item, dict) and item.get("tool") != INSPECT
                 for item in changes), "Use inspect for stored fields")
-        edits = [measurement_assessment({"version": 0, **item}, self.index, self.input) for item in changes]
+        edits = [measurement_assessment({"version": 0, **item}, self.index, self.input, self.fields)
+                 for item in changes]
         for edit in edits:
             if "tool" not in edit:
                 continue
@@ -1139,7 +1146,7 @@ class NativeWork:
         require(isinstance(findings, list) and len(findings) <= 16, "Invalid findings")
         identities = set()
         for i, finding in enumerate(findings):
-            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "status", "refs", "answers"},
+            require(isinstance(finding, dict) and not finding.keys() - {"id", "text", "field", "status", "refs", "answers"},
                     "Invalid finding")
             key = identifier(finding.get("id", f"f{prefix}_{i}"))
             require(key not in identities, "Use a distinct id for each finding")
@@ -1147,9 +1154,17 @@ class NativeWork:
             links = self._links(finding.get("refs", []))
             status = ("supported" if not links.get("diagnostics")
                       and all(self.index[k]["status"] == "ok" for k in links["refs"]) else "limited")
-            item = dict(kind="finding", status=finding.get("status", status), text=text(finding.get("text")), **links,
+            if "field" in finding:
+                field = finding["field"]
+                require("text" not in finding and isinstance(field, str) and len(links["refs"]) == 1
+                        and finding["refs"] == links["refs"] and status == finding.get("status", "supported") == "supported"
+                        and field in self.fields.get(links["refs"][0], {}), "Select a field of one checked result")
+                statement = self.fields[links["refs"][0]][field]
+            else:
+                statement = text(finding.get("text"))
+            item = dict(kind="finding", status=finding.get("status", status), text=statement, **links,
                         **({"targets": finding["answers"]} if "answers" in finding else {}))
-            item = measurement_assessment(item, self.index, self.input)
+            item = measurement_assessment(item, self.index, self.input, self.fields)
             item.pop("kind")
             if key in self.basis:
                 require(self.basis[key] == item, "Use a new finding id for a changed assessment")

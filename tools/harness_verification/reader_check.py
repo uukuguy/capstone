@@ -21,14 +21,15 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "scanExact", "mixedClaim", "definitionsOnly", "pendingIff", "savedHintIff", "preserveOtherWork", "ambiguousHint",
           "sameProducts", "nextStepRequired", "nextStepOffered", "progressCanShip", "currentEntryOnly",
           "completionOnly", "partialCanContinue", "clarificationVisible", "numberNeedsReview",
-          "noticeCannotConfirm", "assessmentLinks", "unrelatedUnchanged", "qualitativeUnchanged"}
+          "noticeCannotConfirm", "assessmentLinks", "unrelatedUnchanged", "qualitativeUnchanged", "boundPreserved"}
 FAULTS = [
-    ("numberNeedsReview", "measured && (decimal || notice)", "measured && notice"),
-    ("noticeCannotConfirm", "measured && (decimal || notice)", "measured && decimal"),
+    ("numberNeedsReview", "measured && ((decimal && !bound) || notice)", "measured && notice"),
+    ("noticeCannotConfirm", "measured && ((decimal && !bound) || notice)", "measured && (decimal && !bound)"),
+    ("boundPreserved", "decimal && !bound", "decimal"),
     ("assessmentLinks", "then {f with text := note,", "then {f with refs := [], text := note,"),
     ("assessmentLinks", "then {f with text := note,", "then {f with targets := [], text := note,"),
-    ("unrelatedUnchanged", "measured && (decimal || notice)", "(decimal || notice)"),
-    ("qualitativeUnchanged", "measured && (decimal || notice)", "measured"),
+    ("unrelatedUnchanged", "measured && ((decimal && !bound) || notice)", "((decimal && !bound) || notice)"),
+    ("qualitativeUnchanged", "measured && ((decimal && !bound) || notice)", "measured"),
     ("sameProducts", "preserved && (!pending || proposed)", "(!pending || proposed)"),
     ("nextStepRequired", "(!pending || proposed)", "true"),
     ("nextStepOffered", "(!proposed || offered)", "true"),
@@ -139,7 +140,7 @@ def routes(lean):
         key = "needs_input" if status == "needsInput" else status
         progress[f"{valid}|{key}"] = tag
     assessments = {}
-    for flags, line in zip(product(("false", "true"), repeat=3), values[128:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[128:], strict=True):
         prefix = " ".join(flags) + " "
         if line not in (prefix + "true", prefix + "false"):
             raise AssertionError(f"Unexpected assessment decision {line}")
@@ -169,7 +170,7 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in hints.items()) + "}\n"
     py += "\n# Preserved products, pending work, proposed step, offered step.\nDELIVERABLE = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in deliverable.items()) + "}\n"
-    py += "\n# Measurement basis, unbound decimal, review notice.\nREVIEW_NUMBER = {\n"
+    py += "\n# Measurement basis, decimal, exact field binding, review notice.\nREVIEW_NUMBER = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in assessments.items()) + "}\n"
     for path, body in ((CLIENT, data), (PROGRESS, json.dumps(progress, indent=4) + "\n"), (SERVER, py)):
         if args.write:

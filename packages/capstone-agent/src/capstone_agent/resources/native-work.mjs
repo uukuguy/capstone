@@ -286,6 +286,18 @@ export function projectWorkTools(context,isRead,available={},reconsider=false,lo
       properties.findings={...properties.findings,items:{...items,
         required:[...new Set(['answers',...items.required])],properties:{answers,...rest}}};
     }
+    if(properties.findings){
+      const {items}=properties.findings;
+      const {field,...rest}=items.properties;
+      if(state?.fields?.length){
+        properties.findings={...properties.findings,items:{...items,
+          properties:{field:{...field,enum:state.fields},...rest,text:{...rest.text,
+            description:'Qualitative assessment. Select field instead for measurements.'}}}};
+      }else{
+        const {oneOf,...schema}=items;
+        properties.findings={...properties.findings,items:{...schema,required:['text',...items.required],properties:rest}};
+      }
+    }
     if(state?.measurements&&properties.deliver)properties.deliver={...properties.deliver,
       description:'Qualitative interpretation and next steps only, in the user language. The host supplies all numerical results, channel names, methods and replay times from the referenced measurements.'};
     if(locations?.size===0)delete properties.inspect;
@@ -431,8 +443,10 @@ export function workTool(reader){
           quote:{type:'string',maxLength:1024,description:'Optional exact phrase from this instruction.'}}}},
       addresses:{...list,maxItems:8,description:'Question ids investigated by this decision.'},
       findings:{type:'array',maxItems:16,description:'Keep conclusions or limitations from the previous work with their exact basis. One compact statement per question.',
-        items:{type:'object',required:['text','refs'],additionalProperties:false,
+        items:{type:'object',required:['refs'],additionalProperties:false,oneOf:[{required:['field']},{required:['text']}],
           properties:{id:{type:'string',pattern:'^[a-zA-Z][a-zA-Z0-9_-]{0,63}$',description:'Optional new finding id.'},
+            field:{type:'string',minLength:1,maxLength:64,
+              description:'Exact result from one ref in inputs.measurement_fields. The host fills its value, channel and unit.'},
             text:{type:'string',minLength:1,maxLength:1024},refs:{...list,minItems:1},
             answers:{...list,maxItems:8,description:'Question ids this assessment answers.'},
             status:{type:'string',enum:['supported','limited','refuted'],
@@ -514,8 +528,8 @@ function workRecord(message){
          !record.questions.every(q=>keys(q,['id','text','quote'])&&typeof q.id==='string'&&typeof q.text==='string')))||
        (record.decision!==undefined&&typeof record.decision!=='string')||
        (record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>4||
-         !record.findings.every(f=>keys(f,['id','text','refs','status','answers'])&&(f.id===undefined||typeof f.id==='string')&&
-           typeof f.text==='string'&&ids(f.refs)&&ids(f.answers)&&
+         !record.findings.every(f=>keys(f,['id','text','field','refs','status','answers'])&&(f.id===undefined||typeof f.id==='string')&&
+           ((typeof f.text==='string'&&f.field===undefined)||(typeof f.field==='string'&&f.text===undefined))&&ids(f.refs)&&ids(f.answers)&&
            (f.status===undefined||typeof f.status==='string')))))return {record:null};
     const update=Object.hasOwn(record,'reader')?{reader:record.reader}:{};
     delete record.reader;
@@ -831,7 +845,7 @@ export function installWorkLoop(session,{request,invoke,prepare,steering,emit,pr
     }else if(calls.length&&!accepted){
       // The SDK can reject malformed calls before beforeToolCall runs.
       const diagnostic=calls.some(c=>c.name===workToolName)
-        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs text and current refs. Optional fields are id, status and answers.'
+        ?'Invalid work decision. Check the schema. Use one deliver with basis or findings. Each finding needs current refs and either text or an offered field.'
         :String(toolResults?.[0]?.content?.[0]?.text??'No selected action passed validation').slice(0,512);
       await request('invalid',{request:claim.request,diagnostic});
     }else if(!calls.length&&Object.values(claim.view.limits).some(row=>row.status==='running')){

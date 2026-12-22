@@ -3693,6 +3693,46 @@ def test_measurement_finding_cannot_certify_its_own_number(tmp_path, numeric_pyt
             verify_report(forged, result, REQUEST.instruction)
 
 
+def test_measurement_fields_are_bound_to_one_checked_result_and_replayed(tmp_path, numeric_python):
+    from copy import deepcopy
+    from math import sin, pi
+    from capstone_agent.native_series_report import verify_report
+
+    data = ("s,A\n" + "".join(f"{i/40},{2*sin(2*pi*1.25*i/40)}\n" for i in range(3200))).encode()
+    cfg, first, _, _ = sdk_material(tmp_path, data)
+    second = select("agent_series_analyze", {"time_column": 1, "band_hz": [.3, 4]}, "measure")
+    sent = []
+
+    def finish():
+        packet = work_view(sent[-1])
+        key, = [k for k in packet["eligible_refs"] if packet["index"][k]["tool"] == "agent_series_analyze"]
+        return select("agent_work", {"deliver": "Compare adjacent windows.",
+            "questions": [{"id": "peak", "text": "What repeats?"}],
+            "findings": [{"id": "f", "field": "signal.2", "refs": [key], "answers": ["peak"]},
+                         {"id": "g", "field": "repeating", "refs": [key], "answers": []}]}, "final")
+
+    requests, _, state = run_sdk(tmp_path, cfg, [first, second, finish], on_request=sent.append,
+                                 on_checkpoint=lambda answer, events: None)
+    nodes, result = state["nodes"], state["result"]
+    assert len(requests) == 3 and result["outcome"] == "complete"
+    for key in ("f", "g"):
+        assert nodes[key]["status"] == "supported" and "1.25 Hz" in nodes[key]["text"]
+        assert nodes[key]["refs"] == list(result["references"])
+    assert "Column 2" in nodes["f"]["text"] and nodes["f"]["targets"] == ["peak"]
+    params = next(t["function"]["parameters"] for t in requests[-1]["tools"]
+                  if t["function"]["name"] == "agent_work")
+    offered = params["properties"]["findings"]["items"]["properties"]["field"]["enum"]
+    assert "signal.2" in offered and "signal.1" not in offered and "repeating" in offered
+    assert delivery_receipt(tmp_path, REQUEST, result["text"])["outcome"] == "complete"
+    for before, after in (("1.25 Hz", "125 Hz"), ("Column 2", "Column 1"), ("Hz", "kHz")):
+        forged = deepcopy(nodes)
+        forged["f"]["text"] = nodes["f"]["text"].replace(before, after)
+        with pytest.raises(ValueError, match="measurement assessment"):
+            verify_report(forged, result, REQUEST.instruction)
+    with pytest.raises(ValueError, match="measurement assessment"):
+        verify_report(nodes, result, REQUEST.instruction, policy="measurement-delivery/7")
+
+
 @pytest.mark.parametrize("with_graph", [False, True])
 def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_path, numeric_python, with_graph):
     from math import sin, pi
@@ -3724,7 +3764,7 @@ def test_sdk_series_calculation_is_an_optional_read_of_an_opened_version(tmp_pat
         return _bound_receipt(updated, REQUEST.task_id, REQUEST.managed_workspace, REQUEST.parent_attempt_id,
                               REQUEST.instruction, updated["result"]["text"])
     assert "Proposed live feed" in body and "unconfirmed" in body and "no live feed" in body
-    assert state["scope"]["product_policy"] == "measurement-delivery/7"
+    assert state["scope"]["product_policy"] == "measurement-delivery/8"
     assert f"File version {resource['version']}." in body
     assert f"Content fingerprint `{str(resource['sha256'])[:12]}`" in body and len(body.split("#### Next step")) == 2
     assert "maximum window amplitude" in body and "different frequencies" in body
