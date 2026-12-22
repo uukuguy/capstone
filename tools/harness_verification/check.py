@@ -33,6 +33,16 @@ SESSION_FAULTS = {
 }
 
 
+GRID_CASE_FAULTS = {
+    "gc1_unbound": "GC1_GatewayLocked",
+    "gc2_topology_solve": "GC2_CapabilityEnforced",
+    "gc3_stale_deliver": "GC3_NoStalePollution",
+    "gc4_spurious_wake": "GC4_NoSpuriousWake",
+    "gc5_nonconv_overlay": "GC5_AuthorityBound",
+    "gc6_lose_receipt": "GC6_RecoveryPreservesReceipts",
+}
+
+
 def check(jar, directory, fault, expected, *, model="Harness"):
     config = (HERE / f"{model}.cfg").read_text().replace('"none"', json.dumps(fault))
     (directory / f"{model}.cfg").write_text(config)
@@ -75,6 +85,8 @@ def main():
     compare_session(suite(jar, "Session", SESSION_FAULTS))
     from delivery_replay import compare_delivery
     compare_delivery(suite(jar, "Delivery", DELIVERY_FAULTS))
+    from grid_case_replay import compare_grid_case
+    compare_grid_case(suite(jar, "GridCase", GRID_CASE_FAULTS))
     from trace_replay import compare_observations
     compare_observations(jar)
 
