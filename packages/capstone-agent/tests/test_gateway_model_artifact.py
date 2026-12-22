@@ -467,7 +467,7 @@ def test_stage_national_case_supports_pandapower_and_pypsa_and_blocks_demo(tmp_p
     assert (pypsa_ws / 'inputs/receipts' / (pypsa_id + '.json')).is_file()
     assert not list(pypsa_ws.rglob('*.part'))
 
-    # Test 3: demo_only=True with allow_demo=False raises ModelArtifactError('model_artifact_demo_not_authorized')
+    # Test 3: demo_only=True with default allow_demo (omitted -> False) raises ModelArtifactError
     demo_ws = tmp_path / 'demo_ws'
     demo_ws.mkdir(mode=0o700)
     install_binding(demo_ws, 'task-demo', 'att-demo', authority='pypsa-model-authority')
@@ -475,7 +475,7 @@ def test_stage_national_case_supports_pandapower_and_pypsa_and_blocks_demo(tmp_p
     with pytest.raises(ModelArtifactError, match='model_artifact_demo_not_authorized'):
         asyncio.run(
             GatewayModelArtifactBroker(NationalCaseTransport(demo_bytes, demo_meta), chunk_bytes=32).stage_national_case(
-                query, demo_ws, 'task-demo', 'att-demo', engine='pypsa', allow_demo=False, expires_at=exp_iso,
+                query, demo_ws, 'task-demo', 'att-demo', engine='pypsa', expires_at=exp_iso,
             )
         )
     assert not list(demo_ws.glob('inputs/grants/*.json'))
@@ -582,7 +582,34 @@ def test_stage_national_case_supports_pypsa_zip_and_rejects_unsafe_members(tmp_p
     assert grant['scenario_revision'] == 'c' * 64
     assert (ws1 / 'inputs/objects' / (meta['sha256'] + '.zip')).read_bytes() == zip_bytes
 
-    # Case B: PyPSA ZIP with path traversal member is rejected
+    # Case B: PyPSA ZIP without element_map succeeds with unified fallback identity
+    plain_buf = io.BytesIO()
+    with zipfile.ZipFile(plain_buf, 'w') as archive:
+        archive.writestr('network.nc', b'CDF\x01' + b'\x00' * 32)
+    plain_zip = plain_buf.getvalue()
+    plain_meta = deepcopy(meta)
+    plain_meta.pop('element_map')
+    plain_meta.update(
+        bytes=len(plain_zip),
+        sha256=hashlib.sha256(plain_zip).hexdigest(),
+        scenario_revision='d' * 64,
+        map_sha256='e' * 64,
+    )
+    ws_plain = tmp_path / 'ws_plain'
+    ws_plain.mkdir(mode=0o700)
+    install_binding(ws_plain, 't_plain', 'a_plain', authority='pypsa-model-authority')
+    plain_grant = asyncio.run(
+        GatewayModelArtifactBroker(NationalCaseTransport(plain_zip, plain_meta), chunk_bytes=128).stage_national_case(
+            query, ws_plain, 't_plain', 'a_plain', engine='pypsa', expires_at=exp_iso,
+        )
+    )
+    assert plain_grant['authority'] == 'pypsa-model-authority'
+    assert plain_grant['scenario_revision'] == 'd' * 64
+    assert plain_grant['map_sha256'] == 'e' * 64
+    assert (ws_plain / 'inputs/objects' / (plain_meta['sha256'] + '.zip')).read_bytes() == plain_zip
+    assert not list(ws_plain.rglob('*.part'))
+
+    # Case C: PyPSA ZIP with path traversal member is rejected
     bad_buf = io.BytesIO()
     with zipfile.ZipFile(bad_buf, 'w') as archive:
         archive.writestr('network.nc', b'CDF\x01' + b'\x00' * 16)
@@ -709,6 +736,10 @@ def test_stage_national_case_rejects_invalid_inputs_drift_and_cleans_up_part_fil
     {'reported': 10.0, 'members': [{'id': 'l1', 'p_mw': False}]},
     {'reported': 10.0, 'members': [{'id': 'l1', 'p_mw': float('nan')}]},
     {'reported': 10.0, 'members': [{'id': 'l1', 'p_mw': float('-inf')}]},
+    {'reported': 10**400, 'members': [{'id': 'l1', 'p_mw': 1.0}]},
+    {'reported': 10.0, 'members': [{'id': 'l1', 'p_mw': 10**400}]},
+    {'reported': 10.0, 'members': [{'id': 'l1', 'p_mw': 1e308}, {'id': 'l2', 'p_mw': 1e308}]},
+    {'reported': -1e308, 'members': [{'id': 'l1', 'p_mw': 1e308}]},
 ])
 def test_recalculate_section_case_rejects_invalid_packets(packet):
     from capstone_agent.gateway_model_artifact import recalculate_section_case
@@ -729,3 +760,131 @@ def test_recalculate_section_case_uses_fsum_and_sanitizes_members():
     assert result['delta_mw'] == 0.0
     assert result['member_count'] == 10
     assert all(set(row) == {'id', 'p_mw'} for row in result['members'])
+
+
+def test_stage_national_case_cancellation_cleans_up_part_files_without_grant(tmp_path):
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
+    query = {'grid': '测试省网', 'case_kind': 'branch', 'history_at': '2026-12-20T23:59:00+08:00', 'expected_case_id': '2' * 64}
+    nc_bytes, nc_meta = _national_pypsa_netcdf()
+
+    # Mid-stream CancelledError
+    ws1 = tmp_path / 'ws_cancel_mid'
+    ws1.mkdir(mode=0o700)
+    install_binding(ws1, 't1', 'a1', authority='pypsa-model-authority')
+    transport = NationalCaseTransport(nc_bytes, nc_meta, fail=asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            GatewayModelArtifactBroker(transport, chunk_bytes=32).stage_national_case(
+                query, ws1, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert len(transport.calls) == 2
+    assert not list(ws1.glob('inputs/grants/*.json'))
+    assert not list(ws1.rglob('*.part'))
+
+    # Cancellation after final chunk before grant commit
+    ws2 = tmp_path / 'ws_cancel_last'
+    ws2.mkdir(mode=0o700)
+    install_binding(ws2, 't2', 'a2', authority='pypsa-model-authority')
+
+    def cancel_on_last(chunk):
+        if chunk['offset'] + chunk['bytes'] == chunk['total_bytes']:
+            asyncio.current_task().cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            GatewayModelArtifactBroker(
+                NationalCaseTransport(nc_bytes, nc_meta, change=cancel_on_last), chunk_bytes=32,
+            ).stage_national_case(query, ws2, 't2', 'a2', engine='pypsa', expires_at=exp_iso)
+        )
+    assert not list(ws2.glob('inputs/grants/*.json'))
+    assert not list(ws2.rglob('*.part'))
+
+
+def test_stage_national_case_enforces_separate_storage_processing_and_receipt_limits(tmp_path):
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
+    query = {'grid': '测试省网', 'case_kind': 'branch', 'history_at': '2026-12-20T23:59:00+08:00', 'expected_case_id': '2' * 64}
+    nc_bytes, nc_meta = _national_pypsa_netcdf()
+
+    ws = tmp_path / 'ws_limits'
+    ws.mkdir(mode=0o700)
+    install_binding(ws, 't1', 'a1', authority='pypsa-model-authority')
+
+    # Storage limit fails fast after metadata call
+    t_storage = NationalCaseTransport(nc_bytes, nc_meta)
+    with pytest.raises(ModelArtifactError, match='model_artifact_storage_limit'):
+        asyncio.run(
+            GatewayModelArtifactBroker(t_storage, chunk_bytes=32, max_bundle_bytes=1).stage_national_case(
+                query, ws, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert len(t_storage.calls) == 1
+
+    # Processing limit on NetCDF fails fast before streaming chunks
+    t_proc = NationalCaseTransport(nc_bytes, nc_meta)
+    with pytest.raises(ModelArtifactError, match='model_artifact_processing_limit'):
+        asyncio.run(
+            GatewayModelArtifactBroker(t_proc, chunk_bytes=32, max_uncompressed_bytes=1).stage_national_case(
+                query, ws, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert len(t_proc.calls) == 1
+
+    # Receipt limit fails fast
+    t_receipt = NationalCaseTransport(nc_bytes, nc_meta)
+    with pytest.raises(ModelArtifactError, match='model_artifact_receipt_limit'):
+        asyncio.run(
+            GatewayModelArtifactBroker(t_receipt, chunk_bytes=32, max_receipt_bytes=1).stage_national_case(
+                query, ws, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert len(t_receipt.calls) == 1
+    assert not list(ws.glob('inputs/grants/*.json'))
+    assert not list(ws.rglob('*.part'))
+
+
+@pytest.mark.parametrize('mutation', [
+    {'artifact_ref': 'd' * 64},
+    {'offset': 1},
+    {'bytes': 0},
+    {'total_bytes': 1},
+    {'sha256': 'e' * 64},
+    {'next_offset': 0},
+    {'content_base64': '!'},
+    {'base64': 'AAAA'},
+])
+def test_stage_national_case_rejects_chunk_and_sha256_drift(tmp_path, mutation):
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
+    query = {'grid': '测试省网', 'case_kind': 'branch', 'history_at': '2026-12-20T23:59:00+08:00', 'expected_case_id': '2' * 64}
+    nc_bytes, nc_meta = _national_pypsa_netcdf()
+    ws = tmp_path / 'ws_drift'
+    ws.mkdir(mode=0o700)
+    install_binding(ws, 't1', 'a1', authority='pypsa-model-authority')
+    transport = NationalCaseTransport(nc_bytes, nc_meta, change=lambda chunk: chunk.update(mutation))
+    with pytest.raises(ModelArtifactError):
+        asyncio.run(
+            GatewayModelArtifactBroker(transport, chunk_bytes=32).stage_national_case(
+                query, ws, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert len(transport.calls) == 2
+    assert not list(ws.glob('inputs/grants/*.json'))
+    assert not list(ws.rglob('*.part'))
+
+
+def test_stage_national_case_rejects_final_sha256_mismatch(tmp_path):
+    exp_iso = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat().replace('+00:00', 'Z')
+    query = {'grid': '测试省网', 'case_kind': 'branch', 'history_at': '2026-12-20T23:59:00+08:00', 'expected_case_id': '2' * 64}
+    nc_bytes, nc_meta = _national_pypsa_netcdf()
+    nc_meta['sha256'] = '0' * 64
+    ws = tmp_path / 'ws_sha'
+    ws.mkdir(mode=0o700)
+    install_binding(ws, 't1', 'a1', authority='pypsa-model-authority')
+    with pytest.raises(ModelArtifactError):
+        asyncio.run(
+            GatewayModelArtifactBroker(NationalCaseTransport(nc_bytes, nc_meta), chunk_bytes=32).stage_national_case(
+                query, ws, 't1', 'a1', engine='pypsa', expires_at=exp_iso,
+            )
+        )
+    assert not list(ws.glob('inputs/grants/*.json'))
+    assert not list(ws.rglob('*.part'))

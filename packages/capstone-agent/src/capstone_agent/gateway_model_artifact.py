@@ -64,8 +64,13 @@ def _integer(value, minimum=0):
 
 
 def _finite_number(value):
-    _require(type(value) in (int, float) and math.isfinite(value))
-    return float(value)
+    _require(type(value) in (int, float))
+    try:
+        numeric = float(value)
+    except OverflowError:
+        raise ModelArtifactError('model_artifact_invalid') from None
+    _require(math.isfinite(numeric))
+    return numeric
 
 
 def _pairs(pairs):
@@ -175,10 +180,12 @@ def recalculate_section_case(packet: dict) -> dict:
         p_mw = _finite_number(row['p_mw'])
         powers.append(p_mw)
         members.append({'id': member_id, 'p_mw': p_mw})
-    computed_sum = math.fsum(powers)
-    _require(math.isfinite(computed_sum))
-    delta = computed_sum - reported
-    _require(math.isfinite(delta))
+    try:
+        computed_sum = math.fsum(powers)
+        delta = computed_sum - reported
+    except OverflowError:
+        raise ModelArtifactError('model_artifact_invalid') from None
+    _require(math.isfinite(computed_sum) and math.isfinite(delta))
     return {
         'reported_mw': reported,
         'computed_sum_mw': computed_sum,
@@ -186,6 +193,41 @@ def recalculate_section_case(packet: dict) -> dict:
         'member_count': len(members),
         'members': members,
     }
+
+
+def _parse_utc_expiry(expires_at):
+    expiry = datetime.fromisoformat(_text(expires_at).replace('Z', '+00:00'))
+    offset = expiry.utcoffset()
+    _require(offset is not None and offset.total_seconds() == 0
+             and expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
+    return expiry
+
+
+def _prepare_workspace(workspace, task_id, attempt_id, authority='grid-simulator'):
+    workspace = Path(workspace)
+    _require(workspace.is_dir() and not workspace.is_symlink(), 'model_input_storage_invalid')
+    binding = _binding(task_id, attempt_id, authority=authority)
+    _read_binding(workspace, binding)
+    for relative in ('inputs', 'inputs/objects', 'inputs/grants', 'inputs/receipts'):
+        _private_dir(workspace / relative)
+    return workspace, binding
+
+
+def _pypsa_fallback_identity(metadata):
+    baseline = metadata['baseline']
+    if 'scenario_revision' in baseline:
+        scenario_revision = _digest(baseline['scenario_revision'])
+    elif 'scenario_revision' in metadata:
+        scenario_revision = _digest(metadata['scenario_revision'])
+    else:
+        scenario_revision = metadata['case_id']
+    if isinstance(metadata.get('element_map'), dict) and 'sha256' in metadata['element_map']:
+        map_sha256 = _digest(metadata['element_map']['sha256'])
+    elif 'map_sha256' in metadata:
+        map_sha256 = _digest(metadata['map_sha256'])
+    else:
+        map_sha256 = metadata['sha256']
+    return baseline['model_ref'], baseline['model_revision'], scenario_revision, map_sha256
 
 
 class GatewayModelArtifactBroker:
@@ -301,6 +343,9 @@ class GatewayModelArtifactBroker:
             _require(package_format in {'netcdf', 'zip'} and target_format == 'pypsa')
             _require(isinstance(engine_version, str)
                      and re.fullmatch(r'[0-9A-Za-z._+-]{1,64}', engine_version) is not None)
+            if package_format == 'netcdf':
+                _require(data['bytes'] <= self.max_uncompressed_bytes,
+                         'model_artifact_processing_limit')
         transport = data.get('transport', {})
         _require(isinstance(transport, dict)
                  and transport.get('tool') == 'read_national_grid_case'
@@ -350,62 +395,29 @@ class GatewayModelArtifactBroker:
                 if 'model_file' in metadata:
                     _require(metadata['model_file'] in names
                              and not archive.getinfo(metadata['model_file']).is_dir())
-            baseline = metadata['baseline']
-            scenario_revision = (
-                _digest(baseline['scenario_revision'])
-                if 'scenario_revision' in baseline else metadata['case_id']
-            )
-            return (baseline['model_ref'], baseline['model_revision'],
-                    scenario_revision, metadata['sha256'], '.zip')
+            model_id, model_revision, scenario_revision, map_sha256 = _pypsa_fallback_identity(metadata)
+            return model_id, model_revision, scenario_revision, map_sha256, '.zip'
         _require(metadata['bytes'] <= self.max_uncompressed_bytes, 'model_artifact_processing_limit')
         with temporary.open('rb') as handle:
             head = handle.read(8)
         _require(any(head.startswith(magic) for magic in NETCDF_MAGICS))
-        baseline = metadata['baseline']
-        if 'scenario_revision' in baseline:
-            scenario_revision = _digest(baseline['scenario_revision'])
-        elif 'scenario_revision' in metadata:
-            scenario_revision = _digest(metadata['scenario_revision'])
-        else:
-            scenario_revision = metadata['case_id']
-        if isinstance(metadata.get('element_map'), dict) and 'sha256' in metadata['element_map']:
-            map_sha256 = _digest(metadata['element_map']['sha256'])
-        elif 'map_sha256' in metadata:
-            map_sha256 = _digest(metadata['map_sha256'])
-        else:
-            map_sha256 = metadata['sha256']
-        return (baseline['model_ref'], baseline['model_revision'],
-                scenario_revision, map_sha256, '.nc')
+        model_id, model_revision, scenario_revision, map_sha256 = _pypsa_fallback_identity(metadata)
+        return model_id, model_revision, scenario_revision, map_sha256, '.nc'
 
-    async def stage(self, artifact_ref, workspace, task_id, attempt_id, *, allow_demo=False, expires_at):
-        """Return opaque input_ref only after complete transfer and grant commit."""
-        temporary = None
+    async def _stream_chunks_to_part(self, workspace, response, metadata, artifact_ref, length, *,
+                                     read_tool, allow_content_base64=False, require_next_offset=True):
+        fd, name = tempfile.mkstemp(prefix='artifact-', suffix='.part', dir=workspace / 'inputs/objects')
+        temporary = Path(name)
         try:
-            _digest(artifact_ref)
-            _require(type(allow_demo) is bool)
-            expiry = datetime.fromisoformat(_text(expires_at).replace('Z', '+00:00'))
-            offset = expiry.utcoffset()
-            _require(offset is not None and offset.total_seconds() == 0
-                     and expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
-            workspace = Path(workspace)
-            _require(workspace.is_dir() and not workspace.is_symlink(), 'model_input_storage_invalid')
-            binding = _binding(task_id, attempt_id)
-            _read_binding(workspace, binding)
-            for relative in ('inputs', 'inputs/objects', 'inputs/grants', 'inputs/receipts'):
-                _private_dir(workspace / relative)
-            response = await self._call('get_network_model_artifact', {'artifact_ref': artifact_ref})
-            metadata = response['data']
-            length = self._metadata(metadata, artifact_ref, allow_demo)
-            fd, name = tempfile.mkstemp(prefix='artifact-', suffix='.part', dir=workspace / 'inputs/objects')
-            temporary = Path(name)
             offset, digest = 0, hashlib.sha256()
             partial = response['status'] == 'partial'
             observations = {}
             receipt_bytes = len(_encode(response))
             with os.fdopen(fd, 'wb') as stream:
                 while offset < metadata['bytes']:
-                    chunk_response = await self._call('read_network_model_artifact',
-                        {'artifact_ref': artifact_ref, 'offset': offset, 'length': length})
+                    chunk_response = await self._call(
+                        read_tool, {'artifact_ref': artifact_ref, 'offset': offset, 'length': length},
+                    )
                     partial = partial or chunk_response['status'] == 'partial'
                     observation = {key: value for key, value in chunk_response.items() if key != 'data'}
                     encoded_observation = _encode(observation)
@@ -415,61 +427,108 @@ class GatewayModelArtifactBroker:
                         _require(receipt_bytes <= self.max_receipt_bytes, 'model_artifact_receipt_limit')
                         observations[observation_id] = observation
                     chunk = chunk_response['data']
-                    _require(chunk.get('artifact_ref') == artifact_ref and chunk.get('sha256') == metadata['sha256'])
+                    _require(chunk.get('artifact_ref') == artifact_ref
+                             and chunk.get('sha256') == metadata['sha256'])
                     _require(type(chunk.get('offset')) is int and chunk['offset'] == offset)
-                    _require(type(chunk.get('total_bytes')) is int and chunk['total_bytes'] == metadata['bytes'])
+                    _require(type(chunk.get('total_bytes')) is int
+                             and chunk['total_bytes'] == metadata['bytes'])
                     size = _integer(chunk.get('bytes'), 1)
                     _require(size == min(length, metadata['bytes'] - offset))
-                    payload = chunk.get('base64')
+                    if allow_content_base64 and 'content_base64' in chunk:
+                        _require('base64' not in chunk)
+                        payload = chunk['content_base64']
+                    else:
+                        payload = chunk.get('base64')
                     _require(isinstance(payload, str) and len(payload) <= 4 * ((length + 2) // 3))
                     part = base64.b64decode(payload, validate=True)
                     _require(len(part) == size)
                     offset += size
                     expected_next = offset if offset < metadata['bytes'] else None
-                    _require(chunk.get('next_offset') == expected_next
-                             and (expected_next is None or type(chunk['next_offset']) is int))
+                    if require_next_offset or 'next_offset' in chunk:
+                        _require(chunk.get('next_offset') == expected_next
+                                 and (expected_next is None or type(chunk['next_offset']) is int))
                     stream.write(part); digest.update(part)
                 stream.flush(); os.fsync(stream.fileno())
             _require(offset == metadata['bytes'] and digest.hexdigest() == metadata['sha256'])
-            mapping = self._map(temporary, metadata)
-            _read_binding(workspace, binding)
-            _require(expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
-            grant = {'schema': 'grid-model-input-grant/1', 'task_id': task_id, 'attempt_id': attempt_id,
-                     'authority': 'grid-simulator', 'artifact_ref': artifact_ref,
-                     'bundle_sha256': metadata['sha256'], 'bundle_bytes': metadata['bytes'],
-                     'engine': 'pandapower', 'engine_version': '3.4.0', 'model_id': mapping['model_ref'],
-                     'model_revision': mapping['model_revision'], 'scenario_revision': mapping['scenario_revision'],
-                     'map_sha256': metadata['element_map']['sha256'], 'allow_demo': allow_demo,
-                     'quality': {key: metadata['quality'][key] for key in QUALITY_FLAGS},
-                     'expires_at': expires_at, 'revoked': False}
-            identifier = hashlib.sha256(_encode(grant)).hexdigest()
-            grant['input_ref'] = 'input:sha256:' + identifier
-            target = workspace / 'inputs/objects' / (metadata['sha256'] + '.zip')
-            try:
-                os.link(temporary, target)
-            except FileExistsError:
-                _require(not target.is_symlink() and target.is_file() and target.stat().st_size == metadata['bytes'],
+            return temporary, partial, observations
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    async def _commit_artifact_and_grant(self, workspace, binding, expiry, temporary, response,
+                                         metadata, partial, observations, grant, suffix):
+        _read_binding(workspace, binding)
+        _require(expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
+        identifier = hashlib.sha256(_encode(grant)).hexdigest()
+        grant['input_ref'] = 'input:sha256:' + identifier
+        target = workspace / 'inputs/objects' / (metadata['sha256'] + suffix)
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            _require(not target.is_symlink() and target.is_file()
+                     and target.stat().st_size == metadata['bytes'],
+                     'model_input_storage_conflict')
+            with target.open('rb') as stream:
+                _require(hashlib.file_digest(stream, 'sha256').hexdigest() == metadata['sha256'],
                          'model_input_storage_conflict')
-                with target.open('rb') as stream:
-                    _require(hashlib.file_digest(stream, 'sha256').hexdigest() == metadata['sha256'],
-                             'model_input_storage_conflict')
-            receipt = {'schema': 'capstone-model-artifact-transfer/1', 'metadata_response': response,
-                       'input_ref': grant['input_ref'], 'status': 'partial' if partial else 'ok',
-                       'transfer_observations': list(observations.values())}
-            _publish(workspace / 'inputs/receipts' / (identifier + '.json'), _encode(receipt))
-            # Grant is the commit point. Cancellation before it leaves no usable input.
-            await asyncio.sleep(0)
-            _read_binding(workspace, binding)
-            _publish(workspace / 'inputs/grants' / (identifier + '.json'), _encode(grant))
-            return {key: grant[key] for key in ('input_ref', 'artifact_ref', 'bundle_sha256', 'bundle_bytes',
-                    'model_id', 'model_revision', 'scenario_revision', 'map_sha256')} | {
-                    'status': receipt['status'], 'quality': {
-                        key: value for key, value in metadata['quality'].items()
-                        if key in {'demo_only', 'power_flow_ready', 'real_power_flow_ready',
-                                   'source_parameters_verified', 'switch_positions_verified',
-                                   'operating_scenario_verified'} and type(value) is bool},
-                    'gap_count': len(metadata.get('source_gaps', [])),
-                    'receipt_ref': 'input-transfer:sha256:' + identifier}
+        receipt = {
+            'schema': 'capstone-model-artifact-transfer/1',
+            'metadata_response': response,
+            'input_ref': grant['input_ref'],
+            'status': 'partial' if partial else 'ok',
+            'transfer_observations': list(observations.values()),
+        }
+        _publish(workspace / 'inputs/receipts' / (identifier + '.json'), _encode(receipt))
+        # Grant is the commit point. Cancellation before it leaves no usable input.
+        await asyncio.sleep(0)
+        _read_binding(workspace, binding)
+        _publish(workspace / 'inputs/grants' / (identifier + '.json'), _encode(grant))
+        return identifier, receipt
+
+    async def stage(self, artifact_ref, workspace, task_id, attempt_id, *, allow_demo=False, expires_at):
+        """Return opaque input_ref only after complete transfer and grant commit."""
+        temporary = None
+        try:
+            _digest(artifact_ref)
+            _require(type(allow_demo) is bool)
+            expiry = _parse_utc_expiry(expires_at)
+            workspace, binding = _prepare_workspace(workspace, task_id, attempt_id)
+            response = await self._call('get_network_model_artifact', {'artifact_ref': artifact_ref})
+            metadata = response['data']
+            length = self._metadata(metadata, artifact_ref, allow_demo)
+            temporary, partial, observations = await self._stream_chunks_to_part(
+                workspace, response, metadata, artifact_ref, length,
+                read_tool='read_network_model_artifact',
+                allow_content_base64=False,
+                require_next_offset=True,
+            )
+            mapping = self._map(temporary, metadata)
+            grant = {
+                'schema': 'grid-model-input-grant/1', 'task_id': task_id, 'attempt_id': attempt_id,
+                'authority': 'grid-simulator', 'artifact_ref': artifact_ref,
+                'bundle_sha256': metadata['sha256'], 'bundle_bytes': metadata['bytes'],
+                'engine': 'pandapower', 'engine_version': '3.4.0', 'model_id': mapping['model_ref'],
+                'model_revision': mapping['model_revision'], 'scenario_revision': mapping['scenario_revision'],
+                'map_sha256': metadata['element_map']['sha256'], 'allow_demo': allow_demo,
+                'quality': {key: metadata['quality'][key] for key in QUALITY_FLAGS},
+                'expires_at': expires_at, 'revoked': False,
+            }
+            identifier, receipt = await self._commit_artifact_and_grant(
+                workspace, binding, expiry, temporary, response, metadata, partial, observations, grant, '.zip',
+            )
+            return {
+                key: grant[key]
+                for key in ('input_ref', 'artifact_ref', 'bundle_sha256', 'bundle_bytes',
+                            'model_id', 'model_revision', 'scenario_revision', 'map_sha256')
+            } | {
+                'status': receipt['status'],
+                'quality': {
+                    key: value for key, value in metadata['quality'].items()
+                    if key in PUBLIC_QUALITY_KEYS and type(value) is bool
+                },
+                'gap_count': len(metadata.get('source_gaps', [])),
+                'receipt_ref': 'input-transfer:sha256:' + identifier,
+            }
         except ModelArtifactError:
             raise
         except asyncio.CancelledError:
@@ -489,112 +548,34 @@ class GatewayModelArtifactBroker:
             authority = ENGINE_AUTHORITIES[engine]
             validated_query = _validate_case_query(case_query)
             _require(type(allow_demo) is bool)
-            expiry = datetime.fromisoformat(_text(expires_at).replace('Z', '+00:00'))
-            offset = expiry.utcoffset()
-            _require(offset is not None and offset.total_seconds() == 0
-                     and expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
-            workspace = Path(workspace)
-            _require(workspace.is_dir() and not workspace.is_symlink(), 'model_input_storage_invalid')
-            binding = _binding(task_id, attempt_id, authority=authority)
-            _read_binding(workspace, binding)
-            for relative in ('inputs', 'inputs/objects', 'inputs/grants', 'inputs/receipts'):
-                _private_dir(workspace / relative)
+            expiry = _parse_utc_expiry(expires_at)
+            workspace, binding = _prepare_workspace(workspace, task_id, attempt_id, authority=authority)
             response = await self._call('get_national_grid_case', {**validated_query, 'engine': engine})
             metadata = response['data']
             length = self._national_metadata(metadata, validated_query, engine, allow_demo)
             artifact_ref = metadata['artifact_ref']
-            fd, name = tempfile.mkstemp(prefix='artifact-', suffix='.part', dir=workspace / 'inputs/objects')
-            temporary = Path(name)
-            offset, digest = 0, hashlib.sha256()
-            partial = response['status'] == 'partial'
-            observations = {}
-            receipt_bytes = len(_encode(response))
-            with os.fdopen(fd, 'wb') as stream:
-                while offset < metadata['bytes']:
-                    chunk_response = await self._call(
-                        'read_national_grid_case',
-                        {'artifact_ref': artifact_ref, 'offset': offset, 'length': length},
-                    )
-                    partial = partial or chunk_response['status'] == 'partial'
-                    observation = {key: value for key, value in chunk_response.items() if key != 'data'}
-                    encoded_observation = _encode(observation)
-                    observation_id = hashlib.sha256(encoded_observation).hexdigest()
-                    if observation_id not in observations:
-                        receipt_bytes += len(encoded_observation)
-                        _require(receipt_bytes <= self.max_receipt_bytes, 'model_artifact_receipt_limit')
-                        observations[observation_id] = observation
-                    chunk = chunk_response['data']
-                    _require(chunk.get('artifact_ref') == artifact_ref
-                             and chunk.get('sha256') == metadata['sha256'])
-                    _require(type(chunk.get('offset')) is int and chunk['offset'] == offset)
-                    _require(type(chunk.get('total_bytes')) is int
-                             and chunk['total_bytes'] == metadata['bytes'])
-                    size = _integer(chunk.get('bytes'), 1)
-                    _require(size == min(length, metadata['bytes'] - offset))
-                    if 'content_base64' in chunk:
-                        _require('base64' not in chunk)
-                        payload = chunk['content_base64']
-                    else:
-                        payload = chunk.get('base64')
-                    _require(isinstance(payload, str) and len(payload) <= 4 * ((length + 2) // 3))
-                    part = base64.b64decode(payload, validate=True)
-                    _require(len(part) == size)
-                    offset += size
-                    expected_next = offset if offset < metadata['bytes'] else None
-                    if 'next_offset' in chunk:
-                        _require(chunk.get('next_offset') == expected_next
-                                 and (expected_next is None or type(chunk['next_offset']) is int))
-                    stream.write(part); digest.update(part)
-                stream.flush(); os.fsync(stream.fileno())
-            _require(offset == metadata['bytes'] and digest.hexdigest() == metadata['sha256'])
+            temporary, partial, observations = await self._stream_chunks_to_part(
+                workspace, response, metadata, artifact_ref, length,
+                read_tool='read_national_grid_case',
+                allow_content_base64=True,
+                require_next_offset=False,
+            )
             model_id, model_revision, scenario_revision, map_sha256, suffix = (
                 self._validate_national_payload(temporary, metadata, engine)
             )
-            _read_binding(workspace, binding)
-            _require(expiry > datetime.now(timezone.utc), 'model_input_expiry_invalid')
             grant = {
-                'schema': 'grid-model-input-grant/1',
-                'task_id': task_id,
-                'attempt_id': attempt_id,
-                'authority': authority,
-                'artifact_ref': artifact_ref,
-                'bundle_sha256': metadata['sha256'],
-                'bundle_bytes': metadata['bytes'],
-                'engine': engine,
-                'engine_version': metadata['engine_version'],
-                'model_id': model_id,
-                'model_revision': model_revision,
-                'scenario_revision': scenario_revision,
-                'map_sha256': map_sha256,
-                'allow_demo': allow_demo,
+                'schema': 'grid-model-input-grant/1', 'task_id': task_id, 'attempt_id': attempt_id,
+                'authority': authority, 'artifact_ref': artifact_ref,
+                'bundle_sha256': metadata['sha256'], 'bundle_bytes': metadata['bytes'],
+                'engine': engine, 'engine_version': metadata['engine_version'], 'model_id': model_id,
+                'model_revision': model_revision, 'scenario_revision': scenario_revision,
+                'map_sha256': map_sha256, 'allow_demo': allow_demo,
                 'quality': {key: metadata['quality'][key] for key in QUALITY_FLAGS},
-                'expires_at': expires_at,
-                'revoked': False,
+                'expires_at': expires_at, 'revoked': False,
             }
-            identifier = hashlib.sha256(_encode(grant)).hexdigest()
-            grant['input_ref'] = 'input:sha256:' + identifier
-            target = workspace / 'inputs/objects' / (metadata['sha256'] + suffix)
-            try:
-                os.link(temporary, target)
-            except FileExistsError:
-                _require(not target.is_symlink() and target.is_file()
-                         and target.stat().st_size == metadata['bytes'],
-                         'model_input_storage_conflict')
-                with target.open('rb') as stream:
-                    _require(hashlib.file_digest(stream, 'sha256').hexdigest() == metadata['sha256'],
-                             'model_input_storage_conflict')
-            receipt = {
-                'schema': 'capstone-model-artifact-transfer/1',
-                'metadata_response': response,
-                'input_ref': grant['input_ref'],
-                'status': 'partial' if partial else 'ok',
-                'transfer_observations': list(observations.values()),
-            }
-            _publish(workspace / 'inputs/receipts' / (identifier + '.json'), _encode(receipt))
-            # Grant is the commit point. Cancellation before it leaves no usable input.
-            await asyncio.sleep(0)
-            _read_binding(workspace, binding)
-            _publish(workspace / 'inputs/grants' / (identifier + '.json'), _encode(grant))
+            identifier, receipt = await self._commit_artifact_and_grant(
+                workspace, binding, expiry, temporary, response, metadata, partial, observations, grant, suffix,
+            )
             return {
                 key: grant[key]
                 for key in (
