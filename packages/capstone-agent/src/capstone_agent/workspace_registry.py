@@ -211,6 +211,10 @@ def _resolve_role_from_state(
             return member_role
         if owner_user_id == user_id:
             return 'owner'
+        # A visit uses the authenticated administrator's own identity. Do not
+        # persist membership or grant settings access to another user's space.
+        if is_personal and owner_user_id and is_admin:
+            return 'editor'
         return None
     # Shared workspace
     if is_admin:

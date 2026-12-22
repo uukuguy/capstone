@@ -381,6 +381,23 @@ def create_host_app(
                                 {'error': 'workspace_read_only', 'message': '当前工作空间为只读权限，无法执行修改操作。'},
                                 status_code=403,
                             )
+                        elif (ws_role == 'editor' and principal.role == 'admin'
+                              and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}):
+                            space = await run_in_threadpool(
+                                resolved_workspace_store.get_workspace, request.state.workspace_name,
+                            )
+                            if space['is_personal'] and space['owner_user_id'] != principal.user_id:
+                                # A visit supports work on the user's threads, not administration or removal.
+                                if not thread_resource or request.method == 'DELETE' or path.rstrip('/').endswith('/archive'):
+                                    scope_error = JSONResponse(
+                                        {'error': 'workspace_task_access_only', 'message': '管理员访问仅支持查看和执行任务。'},
+                                        status_code=403,
+                                    )
+                                else:
+                                    logging.getLogger(__name__).info(
+                                        'Admin task access actor=%s owner=%s method=%s',
+                                        request.state.product_actor, space['owner_user_id'], request.method,
+                                    )
                 if scope_error is None:
                     try:
                         # Check every Thread child route after RBAC authorization so

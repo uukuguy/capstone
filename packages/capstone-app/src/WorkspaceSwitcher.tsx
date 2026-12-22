@@ -6,6 +6,10 @@ import type {WorkspaceMemberCandidate,WorkspaceMemberRecord,WorkspaceMemberRole,
 import {switchWorkspaceLocation} from './workspaceName'
 import './WorkspaceSwitcher.css'
 
+export function isAdminWorkspaceVisit(user: AuthUser | null | undefined, item?: WorkspaceRecord) {
+  return Boolean(user?.role === 'admin' && item?.is_personal && item.owner_user_id && item.owner_user_id !== user.user_id)
+}
+
 type WorkspaceTransport = {
   listWorkspaces?: (includeArchived?: boolean, signal?: AbortSignal) => Promise<{
     schema: 'capstone-workspaces/1'
@@ -124,8 +128,10 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
 
   const active = workspaces.find((item) => item.name === currentWorkspace)
   const activeLabel = active?.display_name || currentWorkspace
-  const canManage = !active?.my_role || active.my_role === 'owner' || authUser?.role === 'admin'
-  const canSetGlobalDefault = !accountMode || authUser?.role === 'admin'
+  const isAdminVisit = (item?: WorkspaceRecord) => isAdminWorkspaceVisit(authUser, item)
+  const visiting = isAdminVisit(active)
+  const canManage = !visiting && (!active?.my_role || active.my_role === 'owner' || authUser?.role === 'admin')
+  const canSetGlobalDefault = !visiting && (!accountMode || authUser?.role === 'admin')
   const canArchive = canManage && !active?.is_default && !active?.is_personal
   const canManageMembers = accountMode && Boolean(active && !active.is_personal && canManage && transport?.listWorkspaceMembers)
 
@@ -202,7 +208,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
     closePanel()
     if (name !== currentWorkspace) {
       const targetItem = workspaces.find((item) => item.name === name)
-      if (!targetItem?.archived) {
+      if (!targetItem?.archived && !isAdminVisit(targetItem)) {
         persistDefaultWorkspace(name)
       }
       switchWorkspaceLocation(name)
@@ -342,13 +348,14 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
     }
   }
 
-  const personalWorkspaces = workspaces.filter((item) => item.is_personal || item.visibility === 'private')
+  const personalWorkspaces = workspaces.filter((item) => !isAdminVisit(item) && (item.is_personal || item.visibility === 'private'))
+  const otherPersonalWorkspaces = workspaces.filter(isAdminVisit)
   const sharedWorkspaces = workspaces.filter((item) => !(item.is_personal || item.visibility === 'private'))
   const showGroups = accountMode || personalWorkspaces.length > 0
 
   const renderWorkspaceRow = (item: WorkspaceRecord) => {
     const isPrivate = Boolean(item.is_personal || item.visibility === 'private')
-    const canRestore = Boolean(item.archived && transport.updateWorkspace && (!item.my_role || item.my_role === 'owner' || authUser?.role === 'admin'))
+    const canRestore = Boolean(!isAdminVisit(item) && item.archived && transport.updateWorkspace && (!item.my_role || item.my_role === 'owner' || authUser?.role === 'admin'))
     return (
       <div key={item.name} className={`workspace-switcher-row${item.archived ? ' is-archived' : ''}`}>
         <button
@@ -418,7 +425,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
     >
       <summary className="workspace-switcher-trigger" role="button" aria-label={`切换工作空间：${activeLabel}`}>
         <span className="workspace-identity">
-          <small>WORKSPACE</small>
+          <small>{visiting ? '管理员访问' : 'WORKSPACE'}</small>
           <strong title={`${activeLabel} (${currentWorkspace})`}>{activeLabel}</strong>
           {active?.my_role === 'viewer' && <em className="workspace-readonly-pill">只读</em>}
         </span>
@@ -431,6 +438,12 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
               <div className="workspace-switcher-group">
                 <div className="workspace-group-label">个人空间</div>
                 <div className="workspace-switcher-list">{personalWorkspaces.map(renderWorkspaceRow)}</div>
+              </div>
+            )}
+            {otherPersonalWorkspaces.length > 0 && (
+              <div className="workspace-switcher-group">
+                <div className="workspace-group-label">其他用户的个人空间</div>
+                <div className="workspace-switcher-list">{otherPersonalWorkspaces.map(renderWorkspaceRow)}</div>
               </div>
             )}
             {sharedWorkspaces.length > 0 && (
@@ -515,7 +528,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
 
         <div className="workspace-manage-section">
           <div className="workspace-manage-toggles">
-            <button
+            {!visiting && <button
               type="button"
               className="workspace-manage-button"
               aria-expanded={managing}
@@ -523,7 +536,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
             >
               <Settings2 size={13} aria-hidden="true" />
               管理当前空间
-            </button>
+            </button>}
             <label className="workspace-archived-toggle">
               <input
                 type="checkbox"
@@ -533,7 +546,7 @@ export default function WorkspaceSwitcher({transport, currentWorkspace, authUser
               显示已归档
             </label>
           </div>
-          {managing && (
+          {managing && !visiting && (
             <div className="workspace-manage-body">
               {!canManage && active?.my_role && (
                 <p className="workspace-manage-role-note">
