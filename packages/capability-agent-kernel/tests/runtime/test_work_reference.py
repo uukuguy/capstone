@@ -5,7 +5,18 @@ from itertools import product
 import pytest
 
 from capability_agent.runtime.work_graph import InvalidPlan
-from capability_agent.runtime.work_reference import can_select, replace_source, resolve, retain, select_scope, verify_effects
+from capability_agent.runtime.work_reference import (
+    can_select, may_attempt, replace_source, resolve, retain, select_scope, verify_effects,
+)
+
+
+def test_direct_attempt_requires_an_unused_error_retry_or_initial_selection():
+    for n, failed, retry in product([0, 1, 2, 3, 1000000], (False, True), (False, True)):
+        assert may_attempt(n, failed=failed, retry=retry) == (not n or n == 1 and failed and retry)
+    for count in (True, -1, 0.0, "0"):
+        assert not may_attempt(count, failed=True, retry=True)
+    assert not may_attempt(1, failed=1, retry=True)
+    assert not may_attempt(1, failed=True, retry=1)
 
 
 def test_preview_cannot_resolve_a_scope_choice():

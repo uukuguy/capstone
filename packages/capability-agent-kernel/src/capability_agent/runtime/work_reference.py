@@ -1,6 +1,6 @@
 """Select one verified reference effect trace. The application supplies authenticated facts."""
 
-from .reference_policy import CHOICES, EFFECTS, REPLACEMENT, RETAIN, ROUTES, SELECT
+from .reference_policy import ATTEMPT, CHOICES, EFFECTS, REPLACEMENT, RETAIN, ROUTES, SELECT
 from .work_graph import require
 
 LEGACY = "work-reference/1"
@@ -25,6 +25,12 @@ def can_select(*, seen, repeated, equal, fresh):
     """A matching refresh also supplies the saved value for comparison."""
     facts = seen, repeated, equal, fresh
     return all(type(v) is bool for v in facts) and facts in SELECT
+
+
+def may_attempt(count, *, failed, retry):
+    """A settled error can be retried once when the binding permits it."""
+    return (type(count) is int and count >= 0 and type(failed) is bool and type(retry) is bool
+            and (min(count, 2), failed, retry) in ATTEMPT)
 
 
 def replace_source(*, authorized, settled, compatible, unique, selected):

@@ -140,6 +140,26 @@ theorem ordinaryIff (a s i o : Bool) :
     selectScope a s i o = .ordinary ↔ a = false ∧ s = false ∧ i = false := by
   cases a <;> cases s <;> cases i <;> cases o <;> decide
 
+-- The same decision is used when offering a selection and when admitting
+-- it for execution. Only an explicit, final error can consume a retry.
+def mayAttempt (n : Nat) (failed retry : Bool) : Bool :=
+  decide (n = 0) || (decide (n = 1) && failed && retry)
+
+theorem attemptIff (n : Nat) (failed retry : Bool) :
+    mayAttempt n failed retry = true ↔
+      n = 0 ∨ (n = 1 ∧ failed = true ∧ retry = true) := by
+  simp [mayAttempt, and_assoc]
+
+theorem noReplay (n : Nat) (retry : Bool) : mayAttempt (n+1) false retry = false := by
+  simp [mayAttempt]
+
+theorem cappedAttempts (n : Nat) (f r : Bool) :
+    mayAttempt (min n 2) f r = mayAttempt n f r := by
+  by_cases h : n ≤ 2
+  · rw [show min n 2 = n by omega]
+  · rw [show min n 2 = 2 by omega]
+    simp [mayAttempt, show n ≠ 0 by omega, show n ≠ 1 by omega]
+
 -- Between selections, only passive, unchanged and settled revisions
 -- can carry a reference. Their count is bounded even for a long session.
 def retain (depth : Nat) (settled unchanged passive : Bool) : Bool :=
@@ -189,6 +209,9 @@ end Reference
 #print axioms Reference.carryIff
 #print axioms Reference.independentIff
 #print axioms Reference.ordinaryIff
+#print axioms Reference.attemptIff
+#print axioms Reference.noReplay
+#print axioms Reference.cappedAttempts
 #print axioms Reference.retainIff
 #print axioms Reference.boundedChain
 
@@ -224,3 +247,7 @@ def main : IO Unit := do
       for i in [false, true] do
         for o in [false, true] do
           IO.println s!"{a} {s} {i} {o} {repr (selectScope a s i o)}"
+  for n in [:3] do
+    for f in [false, true] do
+      for r in [false, true] do
+        IO.println s!"{n} {f} {r} {mayAttempt n f r}"

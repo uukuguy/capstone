@@ -17,7 +17,7 @@ from .work_graph import (
 )
 from .work_journal import ACTIONS, WorkJournal, changes as event_changes, plan_transition
 from .scheduling_policy import ON_REJECT, ROUTES
-from . import work_acceptance, work_contract
+from . import work_acceptance, work_contract, work_reference
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,8 @@ def _selection_exists(state, nodes, tool, fingerprint, rule):
                    and (row["tool"], row["fingerprint"]) != (tool, fingerprint)), default=0)
     attempts = [row for row in same if row.get("frozen_selection") and row["recorded_at"] > changed
                 and (row["tool"], row["fingerprint"]) == (tool, fingerprint)]
-    return len(attempts) > rule.get("max_retries", 0) or any(row["status"] != "error" for row in attempts)
+    return not work_reference.may_attempt(len(attempts), failed=all(row["status"] == "error" for row in attempts),
+                                          retry=rule.get("max_retries", 0) == 1)
 
 
 def _waiting(state):
@@ -94,6 +95,18 @@ def _open_direct(state):
 def direct_guards(state) -> list[str]:
     """Host-only equality checks. No argument, result, action or permission transfers."""
     return sorted([*state.get("prior_direct", ()), *_open_direct(state).values()])
+
+
+def blocked_selections(state, tool, fingerprints) -> set[str]:
+    """Project the direct repeat guard. This does not grant access or reserve an action."""
+    pending = set(direct_guards(state))
+    rule = (state["binding"].get("selections") or {}).get(tool)
+    attempted = {row["fingerprint"] for row in state["nodes"].values()
+                 if row.get("tool") == tool and row.get("frozen_selection")}
+    if not pending and not attempted:
+        return set()
+    return {fp for fp in fingerprints if (pending and _direct_key(tool, fp) in pending)
+            or (rule is not None and fp in attempted and _selection_exists(state, state["nodes"], tool, fp, rule))}
 
 
 def recovery_view(state) -> dict[str, Any]:

@@ -1745,7 +1745,8 @@ def test_rejection_cannot_change_work_or_grant_a_fresh_repair_cycle(tmp_path, fa
     assert before["claim"]["recent"] == ["input"]
     repair = dict(before["repair"], stage="replan", repeated=True)
     details = dict(request=request, recovery="replan")
-    after = dict(before, claim=None, diagnostic="constraint", repair=repair, wake="replan", recent=["input"])
+    after = before.copy()
+    after.update(claim=None, diagnostic="constraint", repair=repair, wake="replan", recent=["input"])
     if fault == "skip":
         repair["stage"] = details["recovery"] = "held"
     elif fault == "reset":
@@ -2533,14 +2534,20 @@ def test_journal_rejects_forged_fulfillment_and_loss_of_required_basis(tmp_path)
 
 @pytest.mark.parametrize("limit", [0, 1])
 def test_selection_retry_budget_survives_checkpoint_and_distinct_call_ids(tmp_path, limit):
+    from capability_agent.runtime.work_runtime import blocked_selections
+
     access = replace(ACCESS, selections={"probe": {"max_retries": limit}}, direct=frozenset({"probe"}))
     work = start(tmp_path, access=access)
+    candidates = ("same-input", "corrected-input")
     for i in range(limit + 1):
+        assert not blocked_selections(work.journal.load(), "probe", candidates)
         work.decide(work.claim()["request"], {}, external=[direct_call(f"probe{i}", f"try-{i}", "probe")])
+        assert blocked_selections(work.journal.load(), "probe", candidates) == {"same-input"}
         work.observe(f"try-{i}", status="error", summary="fixed input rejected", ref=f"issue-{i}")
         work = open_work(tmp_path, access)
     claim = work.claim()
     before = work.journal.load(replay=True)
+    assert blocked_selections(before, "probe", candidates) == {"same-input"}
     with pytest.raises(InvalidPlan, match="already made"):
         work.decide(claim["request"], {}, external=[direct_call("replacement", "new-request", "probe")])
     assert before == work.journal.load()

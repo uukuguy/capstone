@@ -90,3 +90,11 @@ SELECT = frozenset({
     (True, False, False, True),
     (True, False, True, True),
 })
+
+ATTEMPT = frozenset({
+    (0, False, False),
+    (0, False, True),
+    (0, True, False),
+    (0, True, True),
+    (1, True, True),
+})
