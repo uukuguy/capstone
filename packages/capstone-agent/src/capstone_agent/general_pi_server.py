@@ -1032,8 +1032,14 @@ class GeneralPiHost:
         def cancelled():
             authority = record.get('execution_authority')
             if authority is not None and not authority.active():
+                record.setdefault('stop_origin', 'authority_inactive')
                 record['cancel'].set()
-            return record['cancel'].is_set() or time.monotonic() - started >= request.timeout_seconds
+            if record['cancel'].is_set():
+                return True
+            if time.monotonic() - started >= request.timeout_seconds:
+                record.setdefault('stop_origin', 'task_deadline')
+                return True
+            return False
         def publish(payload, *, check=lambda:None):
             # Assign the transport sequence only after text coalescing. The
             # receiver still persists each event before acknowledging its page.
@@ -1815,6 +1821,19 @@ class GeneralPiHost:
             status, answer = 'failed', ''
             public_failure = {'code': 'native_capacity_exceeded', 'phase': 'execution',
                               'capacity': record['capacity_failure']}
+        if not runner_failed and status in {'failed', 'cancelled'}:
+            # Only the first stop signal. A host request does not identify
+            # the end user and a lost grant never authorizes a retry.
+            reason = record.get('stop_origin', 'runner_interrupted')
+            logging.getLogger(__name__).warning('Native execution stopped. task_id=%s origin=%s',
+                                                 request.task_id, reason)
+            try:
+                diagnostic = dict(schema='capstone-pi-private-failure/1', task_id=request.task_id,
+                                  phase='task_runner', reason_code=reason)
+                self.storage._write(self.storage.root / 'failures' / (request.task_id + '.json'),
+                                    json.dumps(diagnostic).encode())
+            except (OSError, CapacityExceeded):
+                logging.getLogger(__name__).error('Cannot save stop reason. task_id=%s', request.task_id)
         workspace = self.root / 'tasks' / request.task_id
         persisted = False
         saved_artifacts = []
@@ -2054,13 +2073,16 @@ class GeneralPiHost:
 
     def cancel(self, task_id: str) -> None:
         with self._lock:
-            self._tasks[task_id]['cancel'].set()
+            record = self._tasks[task_id]
+            record.setdefault('stop_origin', 'host_cancel')
+            record['cancel'].set()
 
     def interrupt_capacity(self, task_id: str, error: CapacityExceeded) -> None:
         with self._lock:
             record = self._tasks.get(task_id)
             if record is not None:
                 record['capacity_failure'] = error.to_document()
+                record.setdefault('stop_origin', 'capacity')
                 record['cancel'].set()
 
 

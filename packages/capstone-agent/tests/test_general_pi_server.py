@@ -718,6 +718,50 @@ def test_actual_usage_receipt_survives_host_failure_cancellation_and_restart(tmp
     assert restarted.read(request.task_id)['result']['usage'] == usage
 
 
+@pytest.mark.parametrize('origin', ['authority_inactive', 'host_cancel', 'capacity', 'runner_interrupted', 'task_deadline'])
+def test_private_stop_origin_is_stable_and_never_authenticates_an_answer(tmp_path, origin, caplog):
+    import json
+    from capstone_agent.application_capacity import CapacityExceeded
+    from capstone_agent.general_pi_server import GeneralPiHost
+    from capstone_agent.native_execution_authority import SCHEMA
+    entered, release = threading.Event(), threading.Event()
+    def run(request, cancelled, emit):
+        entered.set()
+        assert release.wait(2)
+        if origin == 'runner_interrupted':
+            raise InterruptedError('private input')
+        if origin == 'task_deadline':
+            while not cancelled():
+                time.sleep(.005)
+        assert cancelled()
+        return 'Late result', {}
+    host = GeneralPiHost(root=tmp_path, identity={'engine': 'pi'}, run_task=run)
+    request = PiTaskRequest('interrupted-task', 'attempt', 'direct', 'private input', (), (), host.identity,
+                            1 if origin == 'task_deadline' else 5)
+    grant = dict(schema=SCHEMA, generation='a'*64, capability='b'*64)
+    host.submit(request, execution_authority=grant)
+    assert entered.wait(1)
+    try:
+        if origin == 'host_cancel':
+            host.cancel(request.task_id)
+        if origin == 'capacity':
+            host.interrupt_capacity(request.task_id, CapacityExceeded('native_storage_bytes', 2049, 2048, 'persistence'))
+        if origin not in {'runner_interrupted', 'task_deadline'}:
+            host._tasks[request.task_id]['execution_authority'].revoke()
+    finally:
+        release.set()
+    deadline = time.monotonic() + 2
+    while host.read(request.task_id)['status'] == 'running' and time.monotonic() < deadline:
+        time.sleep(.005)
+    result = host.read(request.task_id)['result']
+    assert result['status'] == ('cancelled' if origin in {'authority_inactive', 'host_cancel'} else 'failed')
+    assert 'Late result' not in str(result) and 'stop_origin' not in str(result)
+    diagnostic = json.loads((tmp_path / 'receipts/failures/interrupted-task.json').read_text())
+    assert diagnostic == dict(schema='capstone-pi-private-failure/1', task_id=request.task_id,
+                              phase='task_runner', reason_code=origin)
+    assert 'private input' not in caplog.text and grant['capability'] not in caplog.text
+
+
 def test_isolated_runtime_projection_needs_only_python_standard_library():
     import subprocess
     import sys
