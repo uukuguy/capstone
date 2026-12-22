@@ -2993,3 +2993,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 12:03 [a494aa271] Bound report-only selections and parameter updates to the kernel. Verified 302 scoped tests, 75 SDK checks and 28 numerical cases.
 - 2026-12-22 12:11 [908d48d84] Checked selected output after restart. Offline TLC rejected nine altered deliveries and accepted five real SDK traces.
 - 2026-12-22 12:17 [c030e7b71] Recorded output authorization, first two complete WAMS observation sets and the remaining semantic limits.
+- 2026-12-22 12:25 [0d4adf4ea] Bound stopped-turn notices to unused choices or verified results. Logged recovery cannot grant another read.
+- 2026-12-22 12:36 [73745b83e] Use the same scope verdict on answers and navigation. Distinguish recorded tool failures from successful calls.
