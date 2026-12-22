@@ -51,8 +51,10 @@ def test_host_and_replay_match_lifecycle_table(action):
             reduce_event(copy, event(kind, changes(before, after), **details))
             assert copy == dict(after, seq=1)
         # Mutate both status and revision independently of the host's proposal.
+        current = before.get("revision", 0)
+        assert isinstance(current, int)
         for status, delta in product(STATES[1:], (-1, 0, 1, 2)):
-            revision = before.get("revision", 0) + delta
+            revision = current + delta
             patch = dict(status=status, revision=revision,
                          result={"text": "old"} if status == "done" else None)
             valid = status == target and delta == int(action in {"instruction", "reset"})
@@ -88,4 +90,4 @@ def test_stale_decision_cannot_release_or_replace_current_claim(kind):
     before = dict(snapshot("active"), claim={"request": "current", "revision": 2})
     with pytest.raises(InvalidPlan):
         reduce_event(before, event(kind, {"claim": None}, request="stale"))
-    assert before["claim"]["request"] == "current"
+    assert before["claim"] == {"request": "current", "revision": 2}

@@ -1646,7 +1646,7 @@ def classify(paths: list[str], *, target: str = 'dev', release: bool = False,
         *(f'packages/capability-agent-kernel/src/capability_agent/runtime/work_{part}.py'
           for part in ('contract', 'graph', 'journal', 'runtime')),
         *(f'packages/capability-agent-kernel/tests/runtime/test_work_{part}.py'
-          for part in ('graph', 'runtime')),
+          for part in ('graph', 'runtime', 'lifecycle')),
     }
     if (target == 'dev' and work_runtime.intersection(paths) and
             all(path in work_runtime | kernel_runner_paths or path.startswith('docs/') for path in paths)):
