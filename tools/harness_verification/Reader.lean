@@ -238,6 +238,73 @@ theorem preserveOtherWork (h s o : Bool) : recovery h false s o = .keep := by
 theorem ambiguousHint (h p s : Bool) : recovery h p s s = .keep := by
   cases h <;> cases p <;> cases s <;> rfl
 
+-- A product is identified by its result, its exact source receipt and the
+-- public section rebuilt from that receipt. These are opaque identities.
+structure Product where
+  result : String
+  source : String
+  sectionId : String
+  deriving DecidableEq
+
+def deliverable (preserved pending proposed offered : Bool) : Bool :=
+  preserved && (!pending || proposed) && (!proposed || offered)
+
+def handoff (chosen shown : List Product) (pending : Bool)
+    (offers : List String) (next : Option String) : Bool :=
+  deliverable (decide (chosen = shown)) pending next.isSome
+    (match next with
+     | none => false
+     | some action => decide (action ∈ offers))
+
+theorem sameProducts {chosen shown : List Product} {pending : Bool}
+    {offers : List String} {next : Option String}
+    (ok : handoff chosen shown pending offers next = true) : chosen = shown := by
+  simp [handoff, deliverable] at ok
+  exact ok.1.1
+
+theorem nextStepRequired (chosen shown : List Product) (offers : List String) :
+    handoff chosen shown true offers none = false := by
+  simp [handoff, deliverable]
+
+theorem nextStepOffered {chosen shown : List Product} {pending : Bool}
+    {offers : List String} {action : String}
+    (ok : handoff chosen shown pending offers (some action) = true) : action ∈ offers := by
+  simp [handoff, deliverable] at ok
+  exact ok.2
+
+theorem progressCanShip (products : List Product) (step : String) (offers : List String)
+    (available : step ∈ offers) : handoff products products true offers (some step) = true := by
+  simp [handoff, deliverable, available]
+
+-- Only current public business entries belong in the progress list.
+-- A diagnostic count is not a list of user tasks.
+def showEntry (current publicText : Bool) := current && publicText
+
+theorem currentEntryOnly (c p : Bool) :
+    showEntry c p = true ↔ c = true ∧ p = true := by simp [showEntry]
+
+inductive Status where
+  | complete | reported | limited | needsInput
+  deriving DecidableEq, Repr
+
+inductive Display where
+  | completed | answered | resume | confirm
+  deriving DecidableEq, Repr
+
+def display (consistent : Bool) : Status → Display
+  | .complete => if consistent then .completed else .answered
+  | .reported => .answered
+  | .limited => .resume
+  | .needsInput => .confirm
+
+theorem completionOnly (c : Bool) (s : Status) :
+    display c s = .completed ↔ c = true ∧ s = .complete := by
+  cases c <;> cases s <;> decide
+
+theorem partialCanContinue (c : Bool) : display c .limited = .resume := by rfl
+
+theorem clarificationVisible (c : Bool) : display c .needsInput = .confirm := by rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -271,6 +338,14 @@ end Reader
 #print axioms Reader.savedHintIff
 #print axioms Reader.preserveOtherWork
 #print axioms Reader.ambiguousHint
+#print axioms Reader.sameProducts
+#print axioms Reader.nextStepRequired
+#print axioms Reader.nextStepOffered
+#print axioms Reader.progressCanShip
+#print axioms Reader.currentEntryOnly
+#print axioms Reader.completionOnly
+#print axioms Reader.partialCanContinue
+#print axioms Reader.clarificationVisible
 
 open Reader
 
@@ -306,3 +381,14 @@ def main : IO Unit := do
       for s in [false, true] do
         for o in [false, true] do
           IO.println s!"{h} {p} {s} {o} {repr (recovery h p s o)}"
+  for kept in [false, true] do
+    for pending in [false, true] do
+      for proposed in [false, true] do
+        for offered in [false, true] do
+          IO.println s!"{kept} {pending} {proposed} {offered} {deliverable kept pending proposed offered}"
+  for c in [false, true] do
+    for p in [false, true] do
+      IO.println s!"{c} {p} {showEntry c p}"
+  for c in [false, true] do
+    for s in [Status.complete, .reported, .limited, .needsInput] do
+      IO.println s!"{c} {repr s} {repr (display c s)}"

@@ -11,14 +11,26 @@ SPEC = Path(__file__).with_name("Reader.lean").resolve()
 PACKAGES = SPEC.parents[2] / "packages"
 SERVER = PACKAGES / "capstone-agent/src/capstone_agent/reader_policy.py"
 CLIENT = PACKAGES / "capstone-app/src/readerPolicy.generated.json"
+PROGRESS = CLIENT.with_name("progressPolicy.generated.json")
 PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHidden",
           "checkedDataOnly", "rawIndependent", "rejectedHasNoBriefOrSuccess", "noCompletionUpgrade",
           "partialIndependent", "preserveVerified", "timeoutNeedsProduct", "ordinaryIff",
           "directoryIndependent", "directoryOnly", "checkedPreserved", "noPrematureReply",
           "noUnboundQuantity", "preserveIndependent", "cannotForceWork", "reviewVerified",
           "previousIff", "stagedLimited", "keepOtherResult", "noStagedBytes",
-          "scanExact", "mixedClaim", "definitionsOnly", "pendingIff", "savedHintIff", "preserveOtherWork", "ambiguousHint"}
+          "scanExact", "mixedClaim", "definitionsOnly", "pendingIff", "savedHintIff", "preserveOtherWork", "ambiguousHint",
+          "sameProducts", "nextStepRequired", "nextStepOffered", "progressCanShip", "currentEntryOnly",
+          "completionOnly", "partialCanContinue", "clarificationVisible"}
 FAULTS = [
+    ("sameProducts", "preserved && (!pending || proposed)", "(!pending || proposed)"),
+    ("nextStepRequired", "(!pending || proposed)", "true"),
+    ("nextStepOffered", "(!proposed || offered)", "true"),
+    ("progressCanShip", "preserved && (!pending", "false && (!pending"),
+    ("currentEntryOnly", "current && publicText", "current"),
+    ("currentEntryOnly", "current && publicText", "publicText"),
+    ("completionOnly", "if consistent then .completed else .answered", ".completed"),
+    ("partialCanContinue", "| .limited => .resume", "| .limited => .completed"),
+    ("clarificationVisible", "| .needsInput => .confirm", "| .needsInput => .answered"),
     ("pendingIff", "!held || !passive", "!passive"),
     ("pendingIff", "!held || !passive", "!held"),
     ("pendingIff", "|| saved == offer", "|| false"),
@@ -95,12 +107,31 @@ def routes(lean):
             raise AssertionError(f"Unexpected literal decision {line}")
         literals[i == "true", b == "true", k] = line == prefix + "true"
     hints = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[84:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[84:100], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"keep", "previous", "pending"} or line != f"{' '.join(flags)} Reader.Recovery.{tag}":
             raise AssertionError(f"Unexpected recovery decision {line}")
         hints[tuple(value == "true" for value in flags)] = tag
-    return table, materials, drafts, staging, literals, hints
+    deliverable, progress = {}, {}
+    for flags, line in zip(product(("false", "true"), repeat=4), values[100:116], strict=True):
+        prefix = " ".join(flags) + " "
+        if line not in (prefix + "true", prefix + "false"):
+            raise AssertionError(f"Unexpected handoff {line}")
+        deliverable[tuple(value == "true" for value in flags)] = line == prefix + "true"
+    for flags, line in zip(product(("false", "true"), repeat=2), values[116:120], strict=True):
+        prefix = " ".join(flags) + " "
+        if line not in (prefix + "true", prefix + "false"):
+            raise AssertionError(f"Unexpected progress entry {line}")
+        progress["entry|" + "|".join(flags)] = line == prefix + "true"
+    statuses = ("complete", "reported", "limited", "needsInput")
+    for (valid, status), line in zip(product(("false", "true"), statuses), values[120:], strict=True):
+        tag = line.split(".")[-1]
+        if tag not in {"completed", "answered", "resume", "confirm"} or line != (
+                f"{valid} Reader.Status.{status} Reader.Display.{tag}"):
+            raise AssertionError(f"Unexpected progress label {line}")
+        key = "needs_input" if status == "needsInput" else status
+        progress[f"{valid}|{key}"] = tag
+    return table, materials, drafts, staging, literals, hints, deliverable, progress
 
 
 def main():
@@ -109,7 +140,7 @@ def main():
     args = parser.parse_args()
     lean = lean_binary()
     source = checked_source(SPEC)
-    table, materials, drafts, staging, literals, hints = routes(lean)
+    table, materials, drafts, staging, literals, hints, deliverable, progress = routes(lean)
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
@@ -123,14 +154,17 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in literals.items()) + "}\n"
     py += "\n# Held, passive, saved result, pending choice. This table grants no execution.\nRECOVERY_HINTS = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in hints.items()) + "}\n"
-    for path, body in ((CLIENT, data), (SERVER, py)):
+    py += "\n# Preserved products, pending work, proposed step, offered step.\nDELIVERABLE = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in deliverable.items()) + "}\n"
+    for path, body in ((CLIENT, data), (PROGRESS, json.dumps(progress, indent=4) + "\n"), (SERVER, py)):
         if args.write:
             path.write_text(body)
         if path.read_text() != body:
             raise AssertionError(f"Stale delivery policy {path.name}. Run reader_check.py --write.")
     print(f"Lean verified {len(PROOFS)} publication theorems. Server and App match {len(table)} routes. "
           f"Server matches {len(materials)} material, {len(drafts)} draft, {len(staging)} staging, "
-          f"{len(literals)} literal and {len(hints)} recovery decisions.")
+          f"{len(literals)} literal, {len(hints)} recovery and {len(deliverable)} handoff decisions. "
+          f"App matches {len(progress)} progress decisions.")
 
 
 if __name__ == "__main__":

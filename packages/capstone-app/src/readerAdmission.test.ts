@@ -1,6 +1,14 @@
 import {expect, it} from 'vitest'
 import examples from '../../../tools/harness_verification/reader_cases.json'
-import {readerMessage} from './readerAdmission'
+import {progressLine, readerMessage} from './readerAdmission'
+
+it('admits short progress text without payloads, remote images or control cards', () => {
+  expect(progressLine('  **计算已保存**  ')).toBe('**计算已保存**')
+  for (const value of [null, {text: 'no'}, 'a'.repeat(161), 'a\nb', '![file](https://example.invalid/a)',
+    '摘要 {"v":1}', '{"draft":"hidden"}', '[1,2]', '<capstone-work>', '```json']) {
+    expect(progressLine(value)).toBe('')
+  }
+})
 
 it.each(examples.visible)('keeps public data and prose %s', body => {
   expect(readerMessage(body)).toBe(body)

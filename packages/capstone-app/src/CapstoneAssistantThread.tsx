@@ -59,7 +59,8 @@ import {
 } from '@assistant-ui/react'
 import { AlertTriangle, Activity, ArrowUp, Check, ChevronDown, ChevronUp, Copy, FileCheck2, FileText, ListTree, Network, RotateCcw, SlidersHorizontal, Square, MessageCircle, Maximize2, ChevronsUpDown, ChevronsDownUp, X } from 'lucide-react'
 import MarkdownContent from './MarkdownContent'
-import {readerMessage} from './readerAdmission'
+import {progressLine, readerMessage} from './readerAdmission'
+import generatedProgressPolicy from './progressPolicy.generated.json'
 import { AlignmentInteractionContext } from './AlignmentCheckpointCard'
 import { alignmentChoices, type AlignmentCheckpointPayload, type AlignmentResponseDecision } from './alignmentCheckpoint'
 import type { EventEnvelope, ResultProjection, RuntimeMode } from './threadProtocol'
@@ -431,8 +432,10 @@ function terminalContent(event: EventEnvelope): string {
 
 type TaskIssue = {label: string; text: string}
 type TaskOutcome = 'complete' | 'reported' | 'limited' | 'needs_input'
+const progressPolicy: Readonly<Record<string, boolean | string>> = generatedProgressPolicy
+const displayOutcomes = {completed:'complete', answered:'reported', resume:'limited', confirm:'needs_input'} as const
 const taskLabels: Record<TaskOutcome, string> = {
-  complete: '已完成', reported: '已答复', limited: '结果受限', needs_input: '待确认',
+  complete: '已完成', reported: '已答复', limited: '可继续', needs_input: '待确认',
 }
 
 function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOutcome; taskIssues?: TaskIssue[]} {
@@ -447,27 +450,26 @@ function taskDelivery(work: unknown, attemptId?: string): {taskOutcome?: TaskOut
     const verdict = state.fulfillment?.outcome
     // Unknown or malformed receipts cannot promote a report to a verified result.
     taskOutcome = 'reported'
-    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
-      if (verdict === 'limited') {
-        taskOutcome = verdict
-        issues.push({label: '未完成', text: count ? `执行记录中有 ${count} 处待核对。` : '本轮未能完成全部要求。'})
-      } else if (verdict === 'needs_input') {
-        taskOutcome = verdict
-        issues.push({label: '待确认', text: '请补充本轮所需的信息后继续。'})
-      } else if (verdict === 'complete' && count === 0) {
-        taskOutcome = verdict
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 && typeof verdict === 'string') {
+      const display = progressPolicy[`${count === 0}|${verdict}`]
+      if (display === 'completed' || display === 'answered' || display === 'resume' || display === 'confirm') {
+        taskOutcome = displayOutcomes[display]
       }
     }
   }
-  if (state.business_report_source === attemptId) {
-    for (const [field, label] of [['open', '未完成'], ['defects', '缺陷'], ['blockers', '阻塞']] as const) {
+  // A gap can describe a dependency. Only this attempt's public entries describe work for the reader.
+  const current = state.business_report_source === attemptId
+  if (state.business_report) {
+    for (const [field, label] of [['completed', '已完成'], ['open', '下一步'], ['defects', '需复核'], ['blockers', '所需条件']] as const) {
       const items = state.business_report?.[field]
-      if (Array.isArray(items)) for (const text of items.slice(0, 8)) {
-        if (typeof text === 'string' && text.trim() && Array.from(text.trim()).length <= 160) {
-          issues.push({label, text: text.trim()})
-        }
+      if (Array.isArray(items)) for (const value of items.slice(0, 8)) {
+        const text = current ? progressLine(value) : ''
+        if (progressPolicy[`entry|${current}|${Boolean(text)}`] === true) issues.push({label, text})
       }
     }
+  }
+  if (taskOutcome === 'needs_input' && !issues.some(item => item.label === '下一步' || item.label === '所需条件')) {
+    issues.push({label: '待确认', text: '请补充本轮所需的信息后继续。'})
   }
   return {taskOutcome, taskIssues: issues.length ? issues : undefined}
 }
@@ -484,7 +486,7 @@ function progressFollowup(query: EventEnvelope, terminal?: EventEnvelope): Progr
   const description = terminal.eventType === 'attempt_failed' ? '原任务随后执行失败。'
     : terminal.eventType === 'attempt_cancelled' ? '原任务随后已停止。'
     : terminal.eventType === 'attempt_interrupted' ? '原任务随后中断。'
-    : outcome === 'limited' ? '原任务随后交付了部分结果。'
+    : outcome === 'limited' ? '原任务已有进展记录，可接着处理。'
     : outcome === 'needs_input' ? '原任务还有待确认的内容。' : '原任务随后已有答复。'
   return {id: `assistant-${terminal.attemptId}`, description}
 }
@@ -1427,9 +1429,9 @@ function ChatMessage({ requestLocation, onOpenInstructionContext, resolveRequest
         ? role==='assistant'?<MarkdownMessage>{text}</MarkdownMessage>:debugTurn?<><p>/debug {debugTurn[2]}</p><details><summary>查看本轮调查输入</summary><pre>{text}</pre></details></>:<MessagePrimitive.Parts components={{Text:()=> <MessagePartPrimitive.Text smooth={false} component="p" />}}/>
         : role === 'assistant' && (!updates.length || terminalWithoutText) && <span className={`capstone-chat-placeholder${terminalWithoutText ? ' is-terminal' : ''}`}>{terminalWithoutText ? 'Attempt 已结束，暂无可显示的回答。' : (custom?.initialThinking as InitialThinking|undefined)?.phase==='queued'?'等待执行…':'正在生成回答…'}</span>}
     </div>
-    {role === 'assistant' && !!taskIssues?.length && <aside className="capstone-task-issues" aria-label="本轮仍需处理">
-      <strong>本轮仍需处理</strong>
-      <ul>{taskIssues.map(({label, text}, index) => <li key={index}><strong>{label}：</strong>{text}</li>)}</ul>
+    {role === 'assistant' && !!taskIssues?.length && <aside className="capstone-task-issues" aria-label="本轮进展">
+      <strong>本轮进展</strong>
+      <ul>{taskIssues.map(({label, text}, index) => <li key={index}><strong>{label}</strong><MarkdownContent>{text}</MarkdownContent></li>)}</ul>
     </aside>}
     {processContent}
     {completedAnswer && onOpenTaskResults && <div className="capstone-result-products">{taskResultCollections(attemptResultProjections, attemptId).map(collection => <button key={collection.id} type="button" className="capstone-result-product" onClick={() => onOpenTaskResults(collection)} aria-label={`打开${collection.title}`}><Activity aria-hidden="true" /><span><strong>{collection.title}</strong><small>本次指令 · {collection.results.length} 项分析结果</small></span><span aria-hidden="true">↗</span></button>)}</div>}

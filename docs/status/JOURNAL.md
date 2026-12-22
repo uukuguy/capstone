@@ -2997,3 +2997,5 @@ check passed. No CI, integration or remote deployment performed.
 - 2026-12-22 12:36 [73745b83e] Use the same scope verdict on answers and navigation. Distinguish recorded tool failures from successful calls.
 - 2026-12-22 12:46 [c504c7860] Recorded stopped-turn behavior, final local build, two original WAMS requests and unlinked judgments for follow-up.
 - 2026-12-22 12:58 [bebf2c82f] Check explicit question links and preserve every unresolved item across delivery, checkpoints and independent replay.
+- 2026-12-22 13:05 [6fe37a2e6] Recorded per-question recovery rules, independent checks, measured cost and the remaining semantic limits.
+- 2026-12-22 14:34 [6fe37a2e6] Verified 39 Reader proofs, 36 mutations, 316 App tests and progress rendering at 390 and 1280 pixels.

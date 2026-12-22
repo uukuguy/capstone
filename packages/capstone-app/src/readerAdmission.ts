@@ -77,6 +77,14 @@ function shape(raw: string, text: string, pending: boolean) {
   return 'prose'
 }
 
+// A progress entry describes one item. It cannot introduce a data payload or a control card.
+export function progressLine(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text.length > 320 || Array.from(text).length > 160 || /[\r\n{}]|```|!\[/.test(text)) return ''
+  return shape(text, text, false) === 'prose' ? text : ''
+}
+
 export function readerMessage(value: string, pending = false): string {
   if (value.includes('```capstone-alignment-checkpoint')) {
     const card = parseCheckpointFence(value)

@@ -122,3 +122,23 @@ RECOVERY_HINTS = {
     (True, True, True, False): 'previous',
     (True, True, True, True): 'keep',
 }
+
+# Preserved products, pending work, proposed step, offered step.
+DELIVERABLE = {
+    (False, False, False, False): False,
+    (False, False, False, True): False,
+    (False, False, True, False): False,
+    (False, False, True, True): False,
+    (False, True, False, False): False,
+    (False, True, False, True): False,
+    (False, True, True, False): False,
+    (False, True, True, True): False,
+    (True, False, False, False): True,
+    (True, False, False, True): True,
+    (True, False, True, False): False,
+    (True, False, True, True): True,
+    (True, True, False, False): False,
+    (True, True, False, True): False,
+    (True, True, True, False): False,
+    (True, True, True, True): True,
+}

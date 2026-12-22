@@ -280,7 +280,7 @@ it('marks a read-only progress reply with its time and the subsequent outcome of
   const jump = await screen.findByRole('button',{name:'查看原任务答复'})
   const snapshot = screen.getByLabelText('进度查询记录')
   expect(snapshot.textContent).toContain('任务正在执行。')
-  expect(snapshot.textContent).toContain('原任务随后交付了部分结果')
+  expect(snapshot.textContent).toContain('原任务已有进展记录，可接着处理。')
   const target = view.container.querySelector<HTMLElement>('[data-message-id="assistant-original"]')!
   target.scrollIntoView = vi.fn()
   fireEvent.click(jump)
@@ -2131,7 +2131,7 @@ describe('CapstoneAssistantThread', () => {
   it.each(['attempt_completed', 'attempt_delivery_recovered'] as const)(
     'preserves scope verdicts without promoting a reported answer on %s', eventType => {
       const cases = [
-        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '结果受限', 1],
+        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '可继续', 1],
         ['needs_input', '待确认', 0], ['future', '已答复', 0], ['complete', '已答复', -1],
       ] as const
       const events = cases.map(([outcome, , gap_count], index) => {
@@ -2145,24 +2145,25 @@ describe('CapstoneAssistantThread', () => {
       expect(labels).toEqual(cases.map(([, label]) => label))
       const markers = container.querySelectorAll<HTMLElement>('.is-assistant[data-run-label]')
       expect(Array.from(markers, node => node.dataset.runLabel)).toEqual(labels)
-      expect(container.querySelectorAll('.capstone-task-issues')).toHaveLength(2)
+      expect(container.querySelectorAll('.capstone-task-issues')).toHaveLength(1)
     })
 
-  it('keeps host limits on their own answer across delivery recovery and later turns', () => {
+  it('preserves a continuation without turning internal gaps into unfinished user tasks', () => {
     const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
       fulfillment: {outcome: 'limited', gap_count: 3}}}
     render(<CapstoneAssistantThread inlineExecution events={[
       event('attempt_delivery_recovered', 1, {answer:'已保存分析。', work}, 'attempt_1'),
       event('attempt_completed', 2, {answer:'下一轮。', work}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
-    expect(screen.getAllByText('执行记录中有 3 处待核对。')).toHaveLength(1)
-    expect(screen.getAllByText('结果受限')).toHaveLength(1)
+    expect(screen.queryByText(/3 处待核对|未能完成全部要求|结果受限/)).toBeNull()
+    expect(screen.getAllByText('可继续')).toHaveLength(1)
     expect(within(screen.getByText('下一轮。').closest('.capstone-chat-message') as HTMLElement)
-      .queryByLabelText('本轮仍需处理')).toBeNull()
+      .queryByLabelText('本轮进展')).toBeNull()
   })
 
   it('shows reported gaps only under the answer that recorded them', () => {
-    const report = {completed: ['草稿已保存'], open: ['补充签署件'], defects: [], blockers: ['正式提交缺少授权']}
+    const report = {completed: ['**草稿已保存**', '{"answer":"隐藏草稿"}'], open: ['补充签署件'],
+      defects: ['核对文件版本'], blockers: ['正式提交缺少授权']}
     const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
       business_report_source: 'attempt_1', business_report: report}}
     render(<CapstoneAssistantThread inlineExecution events={[
@@ -2170,9 +2171,26 @@ describe('CapstoneAssistantThread', () => {
       event('attempt_completed', 2, {answer:'普通问答。'}, 'attempt_2'),
     ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
     const first = screen.getByText('本轮已生成草稿。').closest('.capstone-chat-message') as HTMLElement
+    const progress = within(first).getByLabelText('本轮进展')
+    expect(within(progress).getByText('草稿已保存').tagName).toBe('STRONG')
+    expect(progress.textContent).toMatch(/已完成.*草稿已保存.*下一步.*补充签署件/)
+    expect(progress.textContent).toContain('核对文件版本')
+    expect(progress.textContent).not.toMatch(/隐藏草稿|\*\*/)
     expect(within(first).getByText('补充签署件')).toBeTruthy()
     expect(screen.getAllByText('正式提交缺少授权')).toHaveLength(1)
     expect(screen.queryByText('待用户验收')).toBeNull()
+  })
+
+  it('never invents a result from a stop or copies an earlier progress report', () => {
+    const task_state = {schema:'capstone-task-state/1',revision_ref:'two',
+      fulfillment:{outcome:'limited',gap_count:0},business_report_source:'one',
+      business_report:{completed:['前轮报告'],open:[],defects:[],blockers:[]}}
+    render(<CapstoneAssistantThread inlineExecution events={[
+      event('attempt_completed',1,{answer:'已保存选择，请换入新文件。',work:{task_state}},'two'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}} />)
+    expect(screen.getByText('可继续')).toBeTruthy()
+    expect(screen.getByText('已保存选择，请换入新文件。')).toBeTruthy()
+    expect(screen.queryByText(/前轮报告|已完成|未能完成全部要求/)).toBeNull()
   })
 
   it('renders an independently generated summary as readable Markdown', () => {
