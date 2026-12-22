@@ -156,17 +156,139 @@ if [ -z "$app_public_host" ]; then
 fi
 app_public_host="${app_public_host:-127.0.0.1}"
 app_origin="http://${app_public_host}:${app_port}"
+app_state_dir="${CAPSTONE_LOCAL_APP_STATE_DIR:-$repo_root/.capstone-agent}"
+app_checkout_dir="$repo_root"
 app_state="already running"
+
+stop_stale_capstone_vite() {
+  local pids=()
+  if [ -f "$app_state_dir/app-dev.pid" ]; then
+    local saved_pid
+    saved_pid="$(tr -d '[:space:]' < "$app_state_dir/app-dev.pid" 2>/dev/null || true)"
+    case "$saved_pid" in
+      ''|*[!0-9]*) ;;
+      *) pids+=("$saved_pid") ;;
+    esac
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    while IFS= read -r listener_pid; do
+      case "$listener_pid" in
+        ''|*[!0-9]*) ;;
+        *) pids+=("$listener_pid") ;;
+      esac
+    done < <(lsof -tiTCP:"$app_port" -sTCP:LISTEN 2>/dev/null || true)
+  fi
+  local seen=" "
+  local pid cmd parent_pid parent_cmd
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    case "$seen" in
+      *" $pid "*) continue ;;
+    esac
+    seen="${seen}${pid} "
+    cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+    case "$cmd" in
+      *capstone-app*vite*|*vite*capstone-app*|*npm*capstone-app*)
+        parent_pid="$(ps -p "$pid" -o ppid= 2>/dev/null | tr -d '[:space:]' || true)"
+        kill "$pid" 2>/dev/null || true
+        if [ -n "$parent_pid" ] && [ "$parent_pid" != "1" ]; then
+          parent_cmd="$(ps -p "$parent_pid" -o command= 2>/dev/null || true)"
+          case "$parent_cmd" in
+            *npm*dev*|*capstone-app*) kill "$parent_pid" 2>/dev/null || true ;;
+          esac
+        fi
+        ;;
+    esac
+  done
+  for _ in $(seq 1 20); do
+    if ! curl -fsS "$app_probe_origin/" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  fail "could not stop stale Vite process on port $app_port; stop it manually and retry"
+}
+
+sync_pinned_app_checkout() {
+  local target_dir="$1"
+  local target_rev="$2"
+  mkdir -p "$app_state_dir"
+  if [ -e "$target_dir/.git" ]; then
+    local current_rev dirty_state
+    current_rev="$(git -C "$target_dir" rev-parse --verify HEAD 2>/dev/null || true)"
+    dirty_state="$(git -C "$target_dir" status --porcelain 2>/dev/null || true)"
+    if [ "$current_rev" != "$target_rev" ] || [ -n "$dirty_state" ]; then
+      git -C "$target_dir" checkout --force --detach "$target_rev" >/dev/null 2>&1 \
+        || fail "could not update pinned App checkout to $target_rev"
+      git -C "$target_dir" clean -fdx -e packages/capstone-app/node_modules >/dev/null 2>&1 || true
+    fi
+  else
+    rm -rf "$target_dir"
+    git -C "$repo_root" worktree prune >/dev/null 2>&1 || true
+    git -C "$repo_root" worktree add --detach "$target_dir" "$target_rev" >/dev/null 2>&1 \
+      || fail "could not create pinned App worktree at $target_rev"
+  fi
+  local src_modules="$repo_root/packages/capstone-app/node_modules"
+  local dst_modules="$target_dir/packages/capstone-app/node_modules"
+  local lock_file="$target_dir/packages/capstone-app/package-lock.json"
+  if [ -d "$src_modules" ] && [ -f "$lock_file" ]; then
+    local want_sha have_sha=""
+    want_sha="$(python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$lock_file")"
+    if [ -f "$dst_modules/.capstone-lock-sha" ]; then
+      have_sha="$(cat "$dst_modules/.capstone-lock-sha" 2>/dev/null || true)"
+    fi
+    if [ "$want_sha" != "$have_sha" ] || [ ! -d "$dst_modules" ]; then
+      rm -rf "$dst_modules"
+      if ! cp -cRp "$src_modules" "$dst_modules" 2>/dev/null; then
+        cp -a --reflink=auto "$src_modules" "$dst_modules" 2>/dev/null || cp -a "$src_modules" "$dst_modules"
+      fi
+      printf '%s\n' "$want_sha" > "$dst_modules/.capstone-lock-sha"
+    fi
+  fi
+}
+
 if [ "${CAPSTONE_START_APP:-1}" = "1" ]; then
+  use_pinned_app=0
+  if [ "$app_environment" = local-dev ] && [ "$CAPSTONE_SOURCE_REVISION" != development ] && [ "${CAPSTONE_APP_LIVE:-0}" != "1" ]; then
+    app_checkout_dir="$app_state_dir/local-dev-app"
+    use_pinned_app=1
+  fi
+  need_start_app=0
   if ! curl -fsS "$app_probe_origin/" >/dev/null 2>&1; then
-    command -v npm >/dev/null 2>&1 || fail "npm is required to start the App"
+    need_start_app=1
     app_state="started by rebuild"
-    app_state_dir="$repo_root/.capstone-agent"
+  elif [ "$app_environment" = local-dev ]; then
+    current_checkout="$(cat "$app_state_dir/app-dev.checkout" 2>/dev/null || true)"
+    if ! curl -fsS "$app_probe_origin/__capstone-build" | python3 -c '
+import json, sys
+build = json.load(sys.stdin)
+want_env, want_rev, want_checkout, cur_checkout = sys.argv[1:5]
+if build.get("environment") != want_env:
+    raise SystemExit(1)
+if cur_checkout != want_checkout:
+    raise SystemExit(1)
+if want_rev != "development":
+    if build.get("dirty") is not False:
+        raise SystemExit(1)
+    if (build.get("repositoryRevision") or build.get("revision")) != want_rev:
+        raise SystemExit(1)
+' "$app_environment" "$CAPSTONE_SOURCE_REVISION" "$app_checkout_dir" "$current_checkout"; then
+      printf '%s\n' "==> Replacing stale local-dev Vite process with verified checkout ($app_checkout_dir)"
+      stop_stale_capstone_vite
+      need_start_app=1
+      app_state="restarted by rebuild"
+    fi
+  fi
+  if [ "$use_pinned_app" = "1" ]; then
+    sync_pinned_app_checkout "$app_checkout_dir" "$CAPSTONE_SOURCE_REVISION"
+  fi
+  if [ "$need_start_app" = "1" ]; then
+    command -v npm >/dev/null 2>&1 || fail "npm is required to start the App"
     mkdir -p "$app_state_dir"
-    app_command=(npm run dev --prefix "$repo_root/packages/capstone-app" --
+    app_command=(npm run dev --prefix "$app_checkout_dir/packages/capstone-app" --
       --host "$app_host" --port "$app_port")
     command -v python3 >/dev/null 2>&1 || fail "python3 is required to detach the App process"
-    python3 - "$app_state_dir/app-dev.pid" "$app_state_dir/app-dev.log" "$repo_root" -- \
+    CAPSTONE_LOCAL_ENV_FILE="$env_file" CAPSTONE_APP_ENVIRONMENT="$app_environment" \
+      python3 - "$app_state_dir/app-dev.pid" "$app_state_dir/app-dev.log" "$app_checkout_dir" -- \
       "${app_command[@]}" <<'PY'
 import os
 import sys
@@ -200,6 +322,7 @@ os.execvp(command[0], command)
 PY
     app_pid="$(cat "$app_state_dir/app-dev.pid")"
     [ -n "$app_pid" ] || fail "detached App process did not report a PID"
+    printf '%s\n' "$app_checkout_dir" > "$app_state_dir/app-dev.checkout"
     ready=0
     for _ in $(seq 1 30); do
       if curl -fsS "$app_probe_origin/" >/dev/null 2>&1; then
