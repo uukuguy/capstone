@@ -8,8 +8,8 @@ from capability_agent.runtime.work_graph import digest, require
 from capability_agent.runtime.work_runtime import delivery_limits
 
 from .answer_presentation import UNCONFIRMED
-from .native_materials import (DISCOVERY, MEASUREMENTS, OPEN, RANGE, SERIES, _series_source, guidance_only,
-                               material_limits, uncovered_previews)
+from .native_materials import (DISCOVERY, MEASUREMENTS, OPEN, RANGE, SERIES, STAGED_POLICY, _series_source, guidance_only,
+                               material_limits, staged_ranges, uncovered_previews)
 from .reader_policy import DRAFT_ROUTES, MATERIAL_ROUTES
 
 
@@ -19,7 +19,8 @@ TIMEOUT_POLICY = "measurement-delivery/3"
 POLICY = "measurement-delivery/4"
 POLICIES = (POLICY, TIMEOUT_POLICY, PLAN_POLICY, LEGACY_POLICY)
 LEGACY_DRAFT = "file-draft/1"
-DRAFT_POLICY = "file-draft/2"
+DRAFT_POLICY = STAGED_POLICY
+NOTICE_ROUTES = frozenset({"coverage", "partialReport", "directory", "previous", "limited"})
 EMPTY_INPUTS = digest({"schema": "work-inputs/1", "attached": []})
 
 
@@ -54,8 +55,8 @@ def draft_route(state, text=None):
     scope = state["scope"]
     if "draft_policy" not in scope:
         return "review"
-    require(scope["draft_policy"] in (DRAFT_POLICY, LEGACY_DRAFT), "Unsupported file delivery policy")
-    fragments = scope["draft_policy"] == DRAFT_POLICY
+    require(scope["draft_policy"] in (DRAFT_POLICY, "file-draft/2", LEGACY_DRAFT), "Unsupported file delivery policy")
+    fragments = scope["draft_policy"] != LEGACY_DRAFT
     current = {k: row for k, row in state["nodes"].items()
                if row.get("revision") == state["revision"] and row.get("scope") == scope
                and row.get("kind") in {"read", "external"} and row["status"] != "invalidated"}
@@ -103,7 +104,7 @@ def check_projected_draft(state, text, *, final):
     if "draft_policy" not in state["scope"]:
         return
     route, _ = _material_route(state["nodes"])
-    if route == "ordinary" or (not final and draft_route(state) == "advance"):
+    if route == "ordinary" or (not final and (route in {"previous", "limited"} or draft_route(state) == "advance")):
         check_draft(state, text)
 
 
@@ -401,6 +402,9 @@ def _compose(panel, notes, zh, limited):
 
 def _material_route(nodes, *, timed_out=False):
     missing = uncovered_previews(nodes)
+    route, ranges = staged_ranges(nodes)
+    if ranges and not timed_out:
+        return route, ranges
     computed = any(r.get("tool") in MEASUREMENTS and r["status"] == "ok" for r in nodes.values())
     failed = any(r.get("tool") in MEASUREMENTS and r["status"] in {"error", "gap", "unknown", "partial", "conflict"}
                  for r in nodes.values())
@@ -411,6 +415,17 @@ def _coverage_report(nodes, instruction, route, missing, *, policy=POLICY):
     """No draft text enters a material coverage notice, even after a limited verdict."""
     zh = bool(re.search(r"[\u3400-\u9fff]", instruction))
     keys, panel = [], ""
+    if route in {"previous", "limited"}:
+        note = ("本轮只取得了文件片段，尚未得到可核对的处理结果。" if zh else
+                "Only file fragments were staged. No processing result was verified in this turn. ")
+        if route == "previous":
+            note += ("同一版本的文件已有计算结果，可在本会话上一次核对过的答复中查看。本轮没有重新计算。"
+                     if zh else "See the previous checked answer in this conversation for the same file version. "
+                     "This turn did not repeat the calculation.")
+        else:
+            note += ("已保存执行记录，可在本会话继续处理文件。" if zh else
+                     "The record is saved. You can continue processing the file here.")
+        return [], note
     if route == "directory":
         return [], ("本轮只查到了可用工具或会话记录，尚未取得可核对的数据结果。"
                     "已保存执行记录，可在本会话继续核对数据。" if zh else
@@ -443,7 +458,7 @@ def bind_report(nodes, delivery, instruction):
     if delivery["outcome"] == "needs_input":
         return delivery
     route, missing = _material_route(nodes)
-    if route in {"coverage", "partialReport", "directory"}:
+    if route in NOTICE_ROUTES:
         keys, body = _coverage_report(nodes, instruction, route, missing)
         gaps = material_limits(nodes, keys or delivery_limits(nodes))
         return dict(delivery, text=body, outcome="limited", refs=keys,
@@ -513,7 +528,7 @@ def verify_report(nodes, result, instruction, *, policy=POLICY, timed_out=False,
         return
     if check_coverage:
         route, missing = _material_route(nodes)
-        if route in {"coverage", "partialReport", "directory"}:
+        if route in NOTICE_ROUTES:
             keys, expected = _coverage_report(nodes, instruction, route, missing, policy=policy)
             require(result["outcome"] == "limited" and result["text"] == expected
                     and result["references"] == {k: nodes[k]["receipt"]["ref"] for k in keys},

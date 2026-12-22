@@ -314,6 +314,43 @@ def range_sample(path, jar):
                 raise AssertionError("A successful range was read twice")
     print("WorkTrace accepted a confirmed retry and a new range. Rejected a repeated successful range.")
 
+    from capstone_agent.native_series_report import bind_report
+    for matched in (False, True):
+        db = path.with_name(f"stage-{matched}.sqlite3")
+        access = Access("session", "run", "owner", "access", "source", {}, direct=frozenset({tool}),
+                        selections={tool: {"max_retries": 1}})
+        work = Work(WorkJournal(db, "ws", "work"), lambda: access)
+        scope = dict(material_policy="material-receipt/3", draft_policy="file-draft/3", series_reference="{}",
+                     recheck_0="c" * 64, staged_source=stamp(["c" * 64, "private-input", 1, "a" * 64]))
+        instruction = "核对文件" if matched else "Check the file"
+        work.instruct("input", instruction, expected=0, scope=scope)
+        call = work.claim(managed=True)
+        work.bind_dispatch(call["request"], "channel")
+        assert work.permit_dispatch(call["request"], "channel", call["digest"])
+        work.decide(call["request"], {}, external=[dict(tool=tool, request="part", id="part",
+            fingerprint=stamp(dict(resource_id="private-input", offset=0, length=128)))])
+        material = dict(id="private-input", version=1 if matched else 2, sha256="a" * 64, coverage="range",
+                        bytes=128, offset=0)
+        assert work.observe("part", status="ok", ref="old", summary="Staged", outline=dict(material=material))
+        answer = bind_report(work.journal.load()["nodes"], dict(text="Unsafe draft", outcome="complete", refs=[]),
+                             instruction)
+        assert answer["outcome"] == "limited" and "Unsafe draft" not in answer["text"] and not answer["refs"]
+        work.deliver(answer)
+        events = open_rows(db)
+        rows = project(events)
+        assert rows[-1]["stagedPointer"] == matched and rows[-1]["stagedNotice"] != matched
+        validate(rows, jar)
+        for edits in (dict(text="Done."), dict(limits=[])):
+            changed = deepcopy(events)
+            changed[-1]["patch"]["result"].update(edits)
+            try:
+                validate(project(checked_events(reseal(changed))), jar)
+            except TraceError as exc:
+                assert (exc.rule, exc.position) == ("Staging", len(events)), str(exc)
+            else:
+                raise AssertionError("Staged input accepted an unsupported answer")
+    print("WorkTrace checked both staging notices and rejected four substituted outcomes.")
+
 
 def observation_sample(path, jar):
     """Two valid receipts cannot cover each other's missing facts."""

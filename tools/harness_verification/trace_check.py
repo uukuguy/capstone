@@ -341,9 +341,9 @@ def draft_quantity(text):
 def draft_projection(state, row, current):
     """Recover the input role, timestamp hint and actual work independently."""
     scope = state["scope"]
-    if scope.get("draft_policy") not in (None, "file-draft/1", "file-draft/2"):
+    if scope.get("draft_policy") not in (None, "file-draft/1", "file-draft/2", "file-draft/3"):
         raise ValueError("Unknown file draft policy")
-    fragments = current or scope.get("draft_policy") == "file-draft/2"
+    fragments = current or scope.get("draft_policy") in ("file-draft/2", "file-draft/3")
     policy = "draft_policy" in scope or (current and "series_reference" in scope)
     empty = stamp({"schema": "work-inputs/1", "attached": []})
     source = bool(scope.keys() & {"recheck_0", "replacement"} or scope.get("work_inputs", empty) != empty)
@@ -386,6 +386,35 @@ def draft_projection(state, row, current):
     return dict(fileDraft=policy and (source or opened), draftData=processed,
                 clockReady=preview and not other and series in state["binding"].get("direct", ()),
                 draftNumber=bool(policy and state["result"] and draft_quantity(state["result"]["text"])))
+
+
+def staging_projection(state, alias, current):
+    """Check a host notice and its source independently of the renderer."""
+    scope, result = state["scope"], state.get("result") or {}
+    tools = {"agent_runtime_tools", "agent_tool_load", "agent_tool_search"}
+    staged, other = set(), set()
+    if (scope.get("draft_policy") == "file-draft/3" or current) and result:
+        for k, node in state["nodes"].items():
+            name = node.get("tool")
+            if node["status"] == "invalidated" or not node.get("receipt") or name in tools:
+                continue
+            if name != "agent_resource_read" or node["status"] != "ok":
+                other.add(alias(k))
+                continue
+            item = node["receipt"]["outline"]["material"]
+            expected = stamp([scope.get("recheck_0"), item["id"], item["version"], item["sha256"]])
+            staged.add((alias(k), alias(expected), node["scope"] == scope and node["revision"] == state["revision"]))
+    zh = bool(re.search(r"[\u3400-\u9fff]", state["instruction"]))
+    start = ("本轮只取得了文件片段，尚未得到可核对的处理结果。" if zh else
+             "Only file fragments were staged. No processing result was verified in this turn. ")
+    pointer = ("同一版本的文件已有计算结果，可在本会话上一次核对过的答复中查看。本轮没有重新计算。" if zh else
+               "See the previous checked answer in this conversation for the same file version. "
+               "This turn did not repeat the calculation.")
+    notice = ("已保存执行记录，可在本会话继续处理文件。" if zh else
+              "The record is saved. You can continue processing the file here.")
+    return dict(staged=staged, otherWork=other, stagedSource=alias(scope.get("staged_source")),
+                stagedSingle="recheck_0" in scope and "recheck_1" not in scope and scope.get("series_reference") == "{}",
+                stagedPointer=result.get("text") == start + pointer, stagedNotice=result.get("text") == start + notice)
 
 
 def guidance_projection(state, result, alias, current):
@@ -638,6 +667,7 @@ def project(events, *, current_materials=False, current_references=False, expect
                 row["publicationGoal"] = (publication_goal(state, history, alias) if history is not None
                                           else dict(enabled=False))
             row.update(draft_projection(state, row, current_drafts))
+            row.update(staging_projection(state, alias, current_drafts))
             if current_scopes and "replacement" in state["scope"]:
                 row["scopeChoice"] = True
             row["retroPlan"] = current_planning

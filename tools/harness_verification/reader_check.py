@@ -15,7 +15,8 @@ PROOFS = {"noObjectFallback", "failureHidden", "protocolSeparated", "fragmentHid
           "checkedDataOnly", "rawIndependent", "rejectedHasNoBriefOrSuccess", "noCompletionUpgrade",
           "partialIndependent", "preserveVerified", "timeoutNeedsProduct", "ordinaryIff",
           "directoryIndependent", "directoryOnly", "checkedPreserved", "noPrematureReply",
-          "noUnboundQuantity", "preserveIndependent", "cannotForceWork", "reviewVerified"}
+          "noUnboundQuantity", "preserveIndependent", "cannotForceWork", "reviewVerified",
+          "previousIff", "stagedLimited", "keepOtherResult", "noStagedBytes"}
 FAULTS = [
     ("failureHidden", "| _, _ => .reject", "| _, _ => .text"),
     ("fragmentHidden", "if pending then .reject else .data", ".data"),
@@ -32,6 +33,10 @@ FAULTS = [
     ("preserveIndependent", "if quantity then .bind", "if !quantity then .bind"),
     ("cannotForceWork", "!active || evidence", "evidence"),
     ("reviewVerified", "!active || evidence", "!active"),
+    ("previousIff", "if current then .previous", "if !current then .previous"),
+    ("stagedLimited", "then .previous else .limited", "then .previous else .unchanged"),
+    ("keepOtherResult", "!hasBytes || other", "!hasBytes"),
+    ("noStagedBytes", "!hasBytes || other", "other"),
 ]
 
 
@@ -62,12 +67,18 @@ def routes(lean):
             raise AssertionError(f"Unexpected material route {line}")
         materials[tuple(value == "true" for value in flags)] = tag
     drafts = {}
-    for flags, line in zip(product(("false", "true"), repeat=4), values[48:], strict=True):
+    for flags, line in zip(product(("false", "true"), repeat=4), values[48:64], strict=True):
         tag = line.split(".")[-1]
         if tag not in {"advance", "bind", "review"} or line != f"{' '.join(flags)} Reader.Draft.{tag}":
             raise AssertionError(f"Unexpected draft decision {line}")
         drafts[tuple(value == "true" for value in flags)] = tag
-    return table, materials, drafts
+    staging = {}
+    for flags, line in zip(product(("false", "true"), repeat=3), values[64:], strict=True):
+        tag = line.split(".")[-1]
+        if tag not in {"unchanged", "limited", "previous"} or line != f"{' '.join(flags)} Reader.Staging.{tag}":
+            raise AssertionError(f"Unexpected staging decision {line}")
+        staging[tuple(value == "true" for value in flags)] = tag
+    return table, materials, drafts, staging
 
 
 def main():
@@ -76,7 +87,7 @@ def main():
     args = parser.parse_args()
     lean = lean_binary()
     source = checked_source(SPEC)
-    table, materials, drafts = routes(lean)
+    table, materials, drafts, staging = routes(lean)
     reject_mutations(lean, source, FAULTS, "Reader")
     data = json.dumps(table, indent=4) + "\n"
     py = '"""Generated from Reader.lean by reader_check.py --write."""\n\nROUTES = ' + data
@@ -84,13 +95,15 @@ def main():
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in materials.items()) + "}\n"
     py += "\n# Active input, usable evidence, prepared input, quantitative draft.\nDRAFT_ROUTES = {\n"
     py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in drafts.items()) + "}\n"
+    py += "\n# Staged bytes, other work, single current predecessor on the same input.\nSTAGING_ROUTES = {\n"
+    py += "".join(f"    {key!r}: {tag!r},\n" for key, tag in staging.items()) + "}\n"
     for path, body in ((CLIENT, data), (SERVER, py)):
         if args.write:
             path.write_text(body)
         if path.read_text() != body:
             raise AssertionError(f"Stale delivery policy {path.name}. Run reader_check.py --write.")
     print(f"Lean verified {len(PROOFS)} publication theorems. Server and App match {len(table)} routes. "
-          f"Server matches {len(materials)} material decisions and {len(drafts)} draft decisions.")
+          f"Server matches {len(materials)} material, {len(drafts)} draft and {len(staging)} staging decisions.")
 
 
 if __name__ == "__main__":

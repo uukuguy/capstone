@@ -222,6 +222,16 @@ Material(e) ==
                 ELSE IF Cardinality(gaps) = 1 THEN \A g \in gaps : e.previewSize = g[3]
                 ELSE e.previewCount = Cardinality(gaps))
 
+\* Staging bytes gives a location only. A previous answer remains
+\* discoverable when the predecessor binds this exact file and revision.
+Staging(e) ==
+    e.phase = "done" /\ e.outcome # "needs_input" /\ e.staged # {} /\ e.otherWork = {} =>
+        /\ e.outcome = "limited" /\ e.cited = {}
+        /\ \A r \in e.staged : r[1] \in e.limits /\ r[3]
+        /\ IF e.stagedSingle /\ (\A r \in e.staged : r[2] = e.stagedSource)
+           THEN e.stagedPointer
+           ELSE e.stagedNotice
+
 \* Replay actual effects, independently of the online policy table. A
 \* reference authorizes neither a preview nor an extra model round.
 Reference(e) ==
@@ -383,6 +393,7 @@ Check(i) ==
        ELSE IF ~Scope(e) THEN "Scope"
        ELSE IF ~Draft(e) THEN "Draft"
        ELSE IF ~Guidance(e) THEN "Guidance"
+       ELSE IF ~Staging(e) THEN "Staging"
        ELSE IF ~ScopeChoice(e) THEN "ScopeChoice"
        ELSE IF ~Replacement(e) THEN "Replacement"
        ELSE IF ~ShowSaved(e) THEN "ShowSaved"

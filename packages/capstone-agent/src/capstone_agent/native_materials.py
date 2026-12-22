@@ -15,6 +15,8 @@ from typing import TypedDict
 from capability_agent.runtime import work_reference
 from capability_agent.runtime.work_graph import digest, require
 
+from .reader_policy import STAGING_ROUTES
+
 
 OPEN = "agent_resource_open"
 SERIES = "agent_series_analyze"
@@ -24,6 +26,7 @@ RANGE = "agent_resource_read"
 DISCOVERY = frozenset({"agent_tool_load", "agent_tool_search", "agent_runtime_tools"})
 MATERIAL_POLICY = "material-receipt/3"
 CHOICE_POLICY = "series-scope-choice/1"
+STAGED_POLICY = "file-draft/3"
 
 
 def _identity(resource):
@@ -606,8 +609,27 @@ def guidance_only(nodes):
                         for r in observed))
 
 
+def staged_ranges(nodes):
+    """A file fragment provides a location, not the result of processing it."""
+    observations = {k: r for k, r in nodes.items() if r.get("receipt") and r["status"] != "invalidated"
+                    and r.get("tool") not in DISCOVERY}
+    ranges = {k: r for k, r in observations.items()
+              if r.get("tool") == RANGE and r["status"] == "ok" and r["scope"].get("draft_policy") == STAGED_POLICY}
+    if not ranges:
+        return "unchanged", []
+    same = True
+    for row in ranges.values():
+        scope = row["scope"]
+        item = row["receipt"]["outline"]["material"]
+        same &= (bool(scope.get("recheck_0")) and "recheck_1" not in scope and scope.get("series_reference") == "{}"
+                 and scope.get("staged_source") == digest([scope["recheck_0"], *_source(item)]))
+    route = STAGING_ROUTES[True, len(observations) != len(ranges), same]
+    return route, sorted(ranges) if route != "unchanged" else []
+
+
 def material_limits(nodes, basis):
     gaps = uncovered_previews(nodes)
+    gaps.extend(staged_ranges(nodes)[1])
     if guidance_only(nodes):
         gaps.extend(k for k, row in nodes.items() if row.get("tool") in DISCOVERY and row["status"] != "invalidated")
     if not basis and not gaps:
@@ -801,7 +823,14 @@ def passive_revision(state, depth, previous_executor, executor):
                and state["result"]["outcome"] == "limited" and not state["result"]["references"]
                and not state["result"]["limits"] and all(r["kind"] == "decision" and r["status"] == "selected"
                    and not r.get("targets") and not r.get("refs") for r in nodes.values()))
-    passive = not nodes or stopped or directory or (len(previews) == 1 and state["result"]["outcome"] == "limited"
+    route, ranges = staged_ranges(nodes)
+    staged = (route == "previous" and state["result"]["outcome"] == "limited"
+              and not state["result"]["references"] and sorted(state["result"]["limits"]) == ranges
+              and all(k in navigation or k in ranges and r["kind"] == "external"
+                      and r["scope"] == scope and r["revision"] == state["revision"]
+                      or r["kind"] == "decision" and r["status"] == "selected" and not r.get("targets")
+                      and set(r["refs"]) <= set(ranges) for k, r in nodes.items()))
+    passive = not nodes or stopped or directory or staged or (len(previews) == 1 and state["result"]["outcome"] == "limited"
         and all(k in navigation or r["kind"] == "external" and k in previews or r["kind"] == "finding"
                 and r["status"] in {"supported", "limited"} and r["refs"] == previews
                 for k, r in nodes.items()))
@@ -815,7 +844,7 @@ def relink_calculation(state, earlier, predecessor):
     product, = earlier.products
     if state["scope"]["recheck_0"] != product["stamp"]:
         return []
-    for key in uncovered_previews(state["nodes"]):
+    for key in [*uncovered_previews(state["nodes"]), *staged_ranges(state["nodes"])[1]]:
         item = state["nodes"][key]["receipt"]["outline"]["material"]
         if _source(item) != _source(product["source"]):
             return []

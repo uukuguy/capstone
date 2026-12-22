@@ -74,3 +74,15 @@ DRAFT_ROUTES = {
     (True, True, True, False): 'review',
     (True, True, True, True): 'review',
 }
+
+# Staged bytes, other work, single current predecessor on the same input.
+STAGING_ROUTES = {
+    (False, False, False): 'unchanged',
+    (False, False, True): 'unchanged',
+    (False, True, False): 'unchanged',
+    (False, True, True): 'unchanged',
+    (True, False, False): 'limited',
+    (True, False, True): 'previous',
+    (True, True, False): 'unchanged',
+    (True, True, True): 'unchanged',
+}

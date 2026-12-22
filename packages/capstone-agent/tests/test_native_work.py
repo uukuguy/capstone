@@ -4269,7 +4269,10 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 responses = [select("agent_work", {"decision": "Check the most recent calculation."}, "decide"),
                              *(rejected_call(i) for i in range(3))]
             if passive == "raw":
-                responses = [select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"), DONE]
+                cfg["resourceAttemptId"] = request.parent_attempt_id
+                fragment = staged_fragment(cfg, resource, body)
+                responses = [select("agent_tool_load", {"names": ["agent_resource_read"]}, "range"),
+                             fragment, *(rejected_call(i) for i in range(3))]
             if passive == "directory":
                 responses = [select("agent_tool_load", {"names": ["agent_runtime_tools"]}, "activate"),
                              select("agent_runtime_tools", {}, "catalog"), DONE]
@@ -4354,7 +4357,10 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
                 assert state["repair"]["stage"] == "held"
             if passive == "raw":
                 assert ["agent_resource_read" in [item["function"]["name"] for item in req["tools"]]
-                        for req in sent] == [False, True]
+                        for req in sent[:2]] == [False, True]
+                assert state["repair"]["stage"] == "held"
+                assert "previous checked answer" in answers[0] and "1.25 Hz" not in answers[0]
+                assert "Private invalid" not in answers[0] and len(state["result"]["limits"]) == 1
             if passive in {"directory", "raw"}:
                 tools = {item["function"]["name"]: item["function"] for item in sent[0]["tools"]}
                 assert "agent_runtime_tools" not in tools and "agent_series_analyze" in tools
@@ -4502,9 +4508,24 @@ def test_series_recheck_requires_same_selection_bytes_method_and_current_open(tm
     _, carried_again = execute(15, {}, body=replacement, executor=upgraded, goal=2, lookup=True)
     assert carried_again["revalidation"]["via"] == 1
     assert carried_again["options"]["fresh"] is False
-    execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
-    directory, _ = execute(17, {}, body=replacement, executor=upgraded, goal=2, passive="directory")
+    staged, _ = execute(16, {}, body=replacement, executor=upgraded, goal=2, passive="raw")
     from capstone_agent.native_materials import passive_revision
+    assert passive_revision(staged, 0, upgraded, upgraded)
+    for mutation in ("version", "owner", "cited", "limit", "binding"):
+        modified = deepcopy(staged)
+        item = next(r for r in modified["nodes"].values() if r.get("tool") == "agent_resource_read")
+        if mutation == "version":
+            item["receipt"]["outline"]["material"]["version"] += 1
+        elif mutation == "owner":
+            item["revision"] -= 1
+        elif mutation == "cited":
+            modified["result"]["references"] = {"foreign": "result"}
+        elif mutation == "limit":
+            modified["result"]["limits"].clear()
+        else:
+            item["scope"]["staged_source"] = "c" * 64
+        assert not passive_revision(modified, 0, upgraded, upgraded)
+    directory, _ = execute(17, {}, body=replacement, executor=upgraded, goal=2, passive="directory")
     assert passive_revision(directory, 0, upgraded, upgraded)
     for mutation in ("error", "program", "cited", "missing_limit", "legacy", "instruction"):
         changed = deepcopy(directory)
@@ -4678,17 +4699,9 @@ def test_file_draft_numeric_literal(body, expected):
     assert unbound_number(body) is expected
 
 
-def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tmp_path, numeric_python):
+def staged_fragment(cfg, resource, body):
     from hashlib import sha256
-    from math import pi, sin
     from capability_agent.runtime.work_graph import digest
-    from capstone_agent.native_series_report import draft_route
-
-    body = ("Timestamp,Signal\n" + "".join(
-        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))).encode()
-    cfg, first, resource, _ = sdk_material(tmp_path, body)
-    cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
-    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
     rpc = Path(cfg["resourceReferencePath"])
     (rpc / "range-requests").mkdir()
     (rpc / "range-responses").mkdir()
@@ -4702,7 +4715,20 @@ def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tm
                    offset=0, length=128, sha256=sha256(body[:128]).hexdigest())
     (rpc / "range-responses" / (key + ".json")).write_text(
         json.dumps(dict(ok=True, path=str(path), receipt=receipt)))
-    fragment = select("agent_resource_read", dict(resource_id=resource["resource_id"], offset=0, length=128), "partial")
+    return select("agent_resource_read", dict(resource_id=resource["resource_id"], offset=0, length=128), "partial")
+
+
+def test_materialized_fragment_is_not_a_measurement_or_an_escape_from_preview(tmp_path, numeric_python):
+    from math import pi, sin
+    from capstone_agent.native_series_report import draft_route
+
+    body = ("Timestamp,Signal\n" + "".join(
+        f"2026-01-01T14:00:{i//50:02d}.{i%50*20:03d},{sin(2*pi*1.25*i/50)}\n" for i in range(2000))).encode()
+    cfg, first, resource, _ = sdk_material(tmp_path, body)
+    cfg.update(resourceReadBytes=1024, resourceAttemptId="attempt-local")
+    cfg["applicationPolicy"]["allowed_tools"].append("agent_resource_read")
+    rpc = Path(cfg["resourceReferencePath"])
+    fragment = staged_fragment(cfg, resource, body)
     answers = []
     unsupported = {"content": "<capstone-answer>It is 9.876 Hz.</capstone-answer>"}
     duplicate = select("agent_resource_read", dict(offset=0, length=128, resource_id=resource["resource_id"]), "dup")

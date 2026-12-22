@@ -158,6 +158,28 @@ theorem cannotForceWork (e p q : Bool) : draft false e p q = .review := by rfl
 theorem reviewVerified (s p q : Bool) : draft s true p q = .review := by
   cases s <;> rfl
 
+-- A staged fragment is not a result. A same-source predecessor only
+-- permits a pointer to an earlier answer, never a new measurement.
+inductive Staging where
+  | unchanged | limited | previous
+  deriving DecidableEq, Repr
+
+def staging (hasBytes other current : Bool) : Staging :=
+  if !hasBytes || other then .unchanged
+  else if current then .previous else .limited
+
+theorem previousIff (b o c : Bool) :
+    staging b o c = .previous ↔ b = true ∧ o = false ∧ c = true := by
+  cases b <;> cases o <;> cases c <;> decide
+
+theorem stagedLimited (c : Bool) : staging true false c ≠ .unchanged := by
+  cases c <;> decide
+
+theorem keepOtherResult (b c : Bool) : staging b true c = .unchanged := by
+  cases b <;> rfl
+
+theorem noStagedBytes (o c : Bool) : staging false o c = .unchanged := by rfl
+
 end Reader
 
 #print axioms Reader.noObjectFallback
@@ -180,6 +202,10 @@ end Reader
 #print axioms Reader.preserveIndependent
 #print axioms Reader.cannotForceWork
 #print axioms Reader.reviewVerified
+#print axioms Reader.previousIff
+#print axioms Reader.stagedLimited
+#print axioms Reader.keepOtherResult
+#print axioms Reader.noStagedBytes
 
 open Reader
 
@@ -202,3 +228,7 @@ def main : IO Unit := do
       for p in [false, true] do
         for q in [false, true] do
           IO.println s!"{s} {e} {p} {q} {repr (draft s e p q)}"
+  for b in [false, true] do
+    for o in [false, true] do
+      for c in [false, true] do
+        IO.println s!"{b} {o} {c} {repr (staging b o c)}"

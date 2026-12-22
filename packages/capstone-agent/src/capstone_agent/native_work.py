@@ -698,6 +698,11 @@ class NativeWork:
                 scope.update({entry["proof"]["slot"]: entry["stamp"] for entry in self.products})
                 if self.products:
                     scope["reference_policy"] = work_reference.POLICY
+                    if (self.materials.referenced(self.products) and SHOW in self.allowed
+                            and scope["series_reference"] == "{}" and not self.parameter_edit):
+                        product, = self.products
+                        source = product["source"]
+                        scope["staged_source"] = digest([product["stamp"], source["id"], source["version"], source["sha256"]])
                     for item in self.products:
                         variable = self.materials.variables[item["source"]["id"]]
                         scope["bind_" + item["proof"]["slot"]] = digest([item["stamp"], variable])
@@ -1703,6 +1708,10 @@ def _bound_receipt(state, task, workspace, attempt, instruction, answer):
                 and row.get("scope", {}).get("instruction") == state["scope"].get("instruction")),
             "Material policy differs from the execution scope")
     if "product_policy" in state["scope"] or check_coverage:
+        if state["scope"].get("draft_policy") == DRAFT_POLICY:
+            require(all(row.get("scope") == state["scope"] and row["revision"] == state["revision"]
+                        for row in nodes.values() if row.get("tool") == RANGE and row["status"] == "ok"),
+                    "Staged input belongs to a different revision")
         direct = "parameter_edit" in state["scope"] and state["model_count"] == 0 and result["outcome"] == "complete"
         if direct:
             count = 2 if "reference_policy" in state["scope"] else 3
