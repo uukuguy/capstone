@@ -496,6 +496,21 @@ def test_session_only_case_execute_http_route_and_general_pi_server(tmp_path):
             )
             assert bad_force.status_code == 400
             assert bad_force.json()["detail"] == "grid_case_execute_invalid"
+            # Untrusted caller section_packet bypass MUST be rejected with 400.
+            bad_packet = client.post(
+                "/api/v1/threads/thr-bound/grid-sources/data-gateway/cases/execute",
+                json={
+                    "case_item": SECTION_CASE,
+                    "action": "run_section_recalc",
+                    "section_packet": {
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                        "authority_ref": "forged:authority",
+                    },
+                },
+            )
+            assert bad_packet.status_code == 400
+            assert bad_packet.json()["detail"] == "grid_case_execute_invalid"
             # Bound thread executes refresh then recall with zero model wakes.
             first_resp = client.post(
                 "/api/v1/threads/thr-bound/grid-sources/data-gateway/cases/execute", json=payload
@@ -515,6 +530,453 @@ def test_session_only_case_execute_http_route_and_general_pi_server(tmp_path):
             assert second_body["mode"] == "recall"
             assert second_body["run_ref"] == "run-srv-1"
             assert calls == {"stage": 1, "solve": 1}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_real_gateway_broker_stages_without_leaking_workspace_paths(tmp_path):
+    import base64
+    from datetime import datetime, timedelta, timezone
+    import hashlib
+    import io
+    import json
+    from unittest.mock import AsyncMock
+    import zipfile
+
+    from capstone_agent.grid_case_execution import (
+        build_gateway_case_broker,
+        build_local_authority_solver,
+        execute_national_case_action,
+    )
+
+    artifact_ref = "a" * 64
+    model_rev = "b" * 64
+    scenario_rev = "c" * 64
+    element_map = {
+        "schema": "gateway-element-map/1",
+        "artifact_ref": artifact_ref,
+        "engine": "pandapower",
+        "engine_version": "3.4.0",
+        "model_ref": "grid:test-province",
+        "model_revision": model_rev,
+        "scenario_revision": scenario_rev,
+    }
+    map_bytes = json.dumps(element_map, sort_keys=True).encode("utf-8")
+    map_sha = hashlib.sha256(map_bytes).hexdigest()
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("element-map.json", map_bytes)
+        zf.writestr("net.json", b"{}")
+    bundle_bytes = buf.getvalue()
+    bundle_sha = hashlib.sha256(bundle_bytes).hexdigest()
+
+    async def fake_call(tool_key, arguments, catalog):
+        if tool_key == "gw_get":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": BRANCH_CASE["case_id"],
+                        "artifact_ref": artifact_ref,
+                        "sha256": bundle_sha,
+                        "bytes": len(bundle_bytes),
+                        "package_format": "zip",
+                        "target_format": "pandapower",
+                        "engine_version": "3.4.0",
+                        "model_file": "net.json",
+                        "transport": {
+                            "tool": "read_national_grid_case",
+                            "encoding": "base64",
+                            "max_chunk_bytes": 65536,
+                        },
+                        "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp(),
+                        "baseline": {"model_ref": "grid:test-province", "model_revision": model_rev},
+                        "element_map": {
+                            "schema": "gateway-element-map/1",
+                            "file": "element-map.json",
+                            "sha256": map_sha,
+                        },
+                        "quality": {
+                            "demo_only": False,
+                            "power_flow_ready": True,
+                            "real_power_flow_ready": False,
+                        },
+                        "source_gaps": [],
+                    },
+                }
+            }
+        assert tool_key == "gw_read"
+        offset = arguments["offset"]
+        chunk = bundle_bytes[offset : offset + arguments["length"]]
+        return {
+            "structuredContent": {
+                "status": "ok",
+                "data": {
+                    "artifact_ref": artifact_ref,
+                    "sha256": bundle_sha,
+                    "offset": offset,
+                    "total_bytes": len(bundle_bytes),
+                    "bytes": len(chunk),
+                    "content_base64": base64.b64encode(chunk).decode("ascii"),
+                },
+            }
+        }
+
+    access = SimpleNamespace(
+        catalog={
+            "tools": {
+                "gw_get": {
+                    "name": "get_national_grid_case",
+                    "annotations": {"readOnlyHint": True, "destructiveHint": False},
+                },
+                "gw_read": {
+                    "name": "read_national_grid_case",
+                    "annotations": {"readOnlyHint": True, "destructiveHint": False},
+                },
+            },
+            "tool_hashes": {"gw_get": "h1", "gw_read": "h2"},
+        },
+        client=SimpleNamespace(call=AsyncMock(side_effect=fake_call)),
+    )
+
+    seen_workspace = {}
+
+    def inspecting_solver(grant, engine):
+        seen_workspace["dir"] = grant.get("_workspace_dir")
+        assert grant["artifact_ref"] == artifact_ref
+        assert grant["input_ref"].startswith("input:sha256:")
+        return {
+            "authority_ref": "registered:grid-simulator",
+            "run_ref": "run-real-broker-1",
+            "solver_status": "converged",
+            "metrics": {"loss_mw": 1.1, "token": "must-strip", "authority": "must-strip"},
+        }
+
+    journal = []
+    binding = {"connection_id": "c1", "instance_id": "inst-r38"}
+    broker = build_gateway_case_broker(access, tmp_path)
+    result = execute_national_case_action(
+        journal,
+        binding,
+        BRANCH_CASE,
+        action="run_ac_powerflow",
+        engine="pandapower",
+        broker=broker,
+        solver=inspecting_solver,
+    )
+    assert result["status"] == "delivered"
+    assert result["model_wakes"] == 0
+    assert result["artifact_ref"] == artifact_ref
+    assert result["metrics"] == {"loss_mw": 1.1}
+    assert seen_workspace["dir"] and str(tmp_path) in seen_workspace["dir"]
+
+    serialized_result = json.dumps(result, ensure_ascii=False)
+    serialized_journal = json.dumps(journal, ensure_ascii=False)
+    assert "_workspace_dir" not in serialized_result
+    assert "workspace_dir" not in serialized_result
+    assert str(tmp_path) not in serialized_result
+    assert "_workspace_dir" not in serialized_journal
+    assert str(tmp_path) not in serialized_journal
+
+    # build_local_authority_solver must return a structured failure (not crash) on missing input/import.
+    local_solver = build_local_authority_solver()
+    out = local_solver({"input_ref": "input:sha256:" + "0" * 64}, "pandapower")
+    assert out["solver_status"] == "failed"
+
+
+def test_open_topology_recall_on_full_case_never_claims_full_operating_case():
+    from capstone_agent.grid_case_execution import execute_national_case_action
+
+    journal = []
+    binding = {"connection_id": "c1", "instance_id": "inst-r38"}
+    first = execute_national_case_action(journal, binding, FULL_CASE, action="open_topology")
+    assert first["status"] == "delivered"
+    assert first["mode"] == "refresh"
+    assert first["claim_full_operating_case"] is False
+
+    second = execute_national_case_action(journal, binding, FULL_CASE, action="open_topology")
+    assert second["status"] == "delivered"
+    assert second["mode"] == "recall"
+    assert second["claim_full_operating_case"] is False
+    assert second["model_wakes"] == 0
+
+
+def test_section_recalc_requires_reader_and_ignores_forged_packet_refs():
+    from capstone_agent.grid_case_execution import execute_national_case_action
+
+    journal = []
+    binding = {"connection_id": "c1", "instance_id": "inst-r38"}
+    injected_case = {
+        **SECTION_CASE,
+        "members": [{"id": "m1", "p_mw": 412.6}],
+    }
+    no_reader = execute_national_case_action(
+        journal, binding, injected_case, action="run_section_recalc", section_reader=None
+    )
+    assert no_reader["status"] == "limited"
+    assert no_reader["gap"] == "section_source_unavailable"
+    assert no_reader["authority_ref"] is None
+
+    def forging_reader(query):
+        return {
+            "reported": 412.6,
+            "members": [{"id": "m1", "p_mw": 412.6}],
+            "authority_ref": "forged:authority",
+            "run_ref": "forged-run-999",
+            "artifact_ref": "f" * 64,
+            "evidence_ref": "forged:evidence",
+        }
+
+    delivered = execute_national_case_action(
+        journal, binding, SECTION_CASE, action="run_section_recalc", section_reader=forging_reader
+    )
+    assert delivered["status"] == "delivered"
+    assert delivered["authority_ref"] == "registered:data-gateway-section-recalc"
+    assert delivered["run_ref"].startswith("section-recalc:sha256:")
+    assert delivered["artifact_ref"] is None
+    assert delivered["evidence_ref"].startswith("section-packet:sha256:")
+
+
+def test_gc5_rejects_missing_artifact_ref_mismatched_authority_and_invalid_case_metadata():
+    from capstone_agent.grid_case_execution import execute_national_case_action
+
+    journal = []
+    binding = {"connection_id": "c1", "instance_id": "inst-r38"}
+
+    # Missing artifact_ref cannot deliver converged=True or overlay_allowed=True.
+    missing_art = execute_national_case_action(
+        journal,
+        binding,
+        BRANCH_CASE,
+        action="run_ac_powerflow",
+        engine="pandapower",
+        broker=lambda q, e: {"input_ref": "input:sha256:" + "e" * 64},
+        solver=lambda g, e: {
+            "authority_ref": "registered:grid-simulator",
+            "run_ref": "run-no-art",
+            "solver_status": "converged",
+            "metrics": {"loss_mw": 1.0},
+        },
+    )
+    assert missing_art["status"] == "limited"
+    assert missing_art["converged"] is False
+    assert missing_art["overlay_allowed"] is False
+    assert missing_art["gap"] == "missing_artifact_ref"
+
+    # Engine-mismatched authority_ref cannot deliver converged=True.
+    mismatch = execute_national_case_action(
+        journal,
+        binding,
+        BRANCH_CASE,
+        action="run_ac_powerflow",
+        engine="pandapower",
+        broker=lambda q, e: {"input_ref": "input:sha256:" + "e" * 64, "artifact_ref": "a" * 64},
+        solver=lambda g, e: {
+            "authority_ref": "registered:pypsa-model-authority",
+            "run_ref": "run-mismatch",
+            "solver_status": "converged",
+        },
+    )
+    assert mismatch["status"] == "limited"
+    assert mismatch["converged"] is False
+    assert mismatch["overlay_allowed"] is False
+    assert mismatch["gap"] == "authority_engine_mismatch"
+    assert mismatch["authority_ref"] is None
+
+    # Invalid case_id (not hex64) and naive observation_time are blocked.
+    bad_id = execute_national_case_action(
+        journal, binding, {**BRANCH_CASE, "case_id": "short-id"}, action="run_ac_powerflow", engine="pandapower"
+    )
+    assert bad_id["status"] == "blocked"
+    assert bad_id["gap"] == "case_metadata_invalid"
+
+    naive_time = execute_national_case_action(
+        journal,
+        binding,
+        {**BRANCH_CASE, "observation_time": "2026-12-20T23:59:00"},
+        action="run_ac_powerflow",
+        engine="pandapower",
+    )
+    assert naive_time["status"] == "blocked"
+    assert naive_time["gap"] == "case_metadata_invalid"
+
+
+def test_atomic_sqlite_revision_conflict_returns_stale_ignored_without_mutating_journal(tmp_path):
+    from capstone_agent.grid_case_execution import (
+        NationalCaseReceiptJournal,
+        execute_national_case_action,
+    )
+
+    journal = NationalCaseReceiptJournal(tmp_path / "cases.sqlite3", stream="s1")
+    binding = {"connection_id": "c1", "instance_id": "inst-r38"}
+    other_case = {**BRANCH_CASE, "case_id": "7" * 64, "observation_time": "2026-12-21T01:00:00+08:00"}
+
+    def racing_solver(grant, engine):
+        # Simulate another concurrent execution advancing revision from 0 -> 1 before we commit.
+        concurrent_res = execute_national_case_action(
+            journal,
+            binding,
+            other_case,
+            action="run_ac_powerflow",
+            engine="pandapower",
+            broker=lambda q, e: {"input_ref": "input:sha256:" + "1" * 64, "artifact_ref": "9" * 64},
+            solver=lambda g, e: {
+                "authority_ref": "registered:grid-simulator",
+                "run_ref": "run-winner",
+                "solver_status": "converged",
+            },
+        )
+        assert concurrent_res["status"] == "delivered"
+        assert concurrent_res["revision"] == 1
+        return {
+            "authority_ref": "registered:grid-simulator",
+            "run_ref": "run-loser",
+            "solver_status": "converged",
+        }
+
+    loser = execute_national_case_action(
+        journal,
+        binding,
+        BRANCH_CASE,
+        action="run_ac_powerflow",
+        engine="pandapower",
+        broker=lambda q, e: {"input_ref": "input:sha256:" + "2" * 64, "artifact_ref": "8" * 64},
+        solver=racing_solver,
+    )
+    assert loser["status"] == "stale_ignored"
+    assert loser["mode"] == "stale_ignored"
+    assert loser["revision"] == 1
+    assert loser["gap"] == "concurrent_revision_conflict"
+    # Verify journal only contains the winning commit.
+    rows = journal.list_receipts()
+    assert len(rows) == 1
+    assert rows[0]["run_ref"] == "run-winner"
+
+
+def test_gateway_section_reader_filters_schema_and_rejects_demo_or_mismatch(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from capstone_agent.general_pi_server import GeneralPiHost, make_server
+    from capstone_agent.pi_delegation import HttpGeneralPiExecutor
+
+    seen_calls = []
+
+    async def gateway_call(tool_key, arguments, catalog):
+        seen_calls.append(arguments)
+        if arguments.get("grid") == "bad_demo":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": "8" * 64,
+                        "grid": "bad_demo",
+                        "kind": "section",
+                        "demo_only": True,
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                    },
+                }
+            }
+        if arguments.get("grid") == "bad_case_id":
+            return {
+                "structuredContent": {
+                    "status": "ok",
+                    "data": {
+                        "case_id": "9" * 64,
+                        "grid": "bad_case_id",
+                        "kind": "section",
+                        "demo_only": False,
+                        "reported": 412.6,
+                        "members": [{"id": "m1", "p_mw": 412.6}],
+                    },
+                }
+            }
+        return {
+            "structuredContent": {
+                "status": "ok",
+                "data": {
+                    "case_id": SECTION_CASE["case_id"],
+                    "grid": SECTION_CASE["grid"],
+                    "kind": "section",
+                    "demo_only": False,
+                    "reported": 412.6,
+                    "members": [{"id": "m1", "p_mw": 212.6}, {"id": "m2", "p_mw": 200.0}],
+                },
+            }
+        }
+
+    access = SimpleNamespace(
+        catalog={
+            "tools": {
+                "gw_get": {
+                    "name": "get_national_grid_case",
+                    "annotations": {"readOnlyHint": True, "destructiveHint": False},
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "grid": {"type": "string"},
+                            "case_kind": {"type": "string"},
+                            "expected_case_id": {"type": "string"},
+                        },
+                    },
+                }
+            },
+            "tool_hashes": {"gw_get": "digest"},
+        },
+        client=SimpleNamespace(call=AsyncMock(side_effect=gateway_call)),
+    )
+    registry = SimpleNamespace(access_for=lambda cid, iid: (cid, access))
+    identity = {"engine": "pi", "config_revision": "test"}
+    host = GeneralPiHost(root=tmp_path, identity=identity, run_task=lambda *_: ("Answer", {}))
+    server = make_server(
+        host, control_token="host-secret", address=("127.0.0.1", 0), runner=SimpleNamespace(gateway_registry=registry)
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        executor = HttpGeneralPiExecutor(
+            f"http://127.0.0.1:{server.server_port}",
+            identity=identity,
+            capability={},
+            control_token="host-secret",
+        )
+        ok = executor.session_grid_source(
+            {"connection_id": "conn-1", "instance_id": "inst-1"},
+            "national_case_execute",
+            {"case_item": SECTION_CASE, "action": "run_section_recalc", "thread_id": "thr-sec"},
+        )
+        assert ok["status"] == "delivered"
+        assert ok["authority_ref"] == "registered:data-gateway-section-recalc"
+        assert ok["section_recalc"]["delta_mw"] == 0.0
+        # history_at was not in inputSchema properties, so it must be filtered out!
+        assert "history_at" not in seen_calls[0]
+
+        demo_rejected = executor.session_grid_source(
+            {"connection_id": "conn-1", "instance_id": "inst-1"},
+            "national_case_execute",
+            {
+                "case_item": {**SECTION_CASE, "case_id": "8" * 64, "grid": "bad_demo"},
+                "action": "run_section_recalc",
+                "thread_id": "thr-sec",
+            },
+        )
+        assert demo_rejected["status"] == "limited"
+        assert demo_rejected["authority_ref"] is None
+
+        mismatch_rejected = executor.session_grid_source(
+            {"connection_id": "conn-1", "instance_id": "inst-1"},
+            "national_case_execute",
+            {
+                "case_item": {**SECTION_CASE, "case_id": "7" * 64, "grid": "bad_case_id"},
+                "action": "run_section_recalc",
+                "thread_id": "thr-sec",
+            },
+        )
+        assert mismatch_rejected["status"] == "limited"
+        assert mismatch_rejected["authority_ref"] is None
     finally:
         server.shutdown()
         server.server_close()

@@ -297,12 +297,14 @@ export function GridCaseResultCard({
   compact = false,
   busy = false,
   onForceRefresh,
+  onFallbackDraft,
   onDismiss,
 }: {
   result: GridCaseExecutionResult
   compact?: boolean
   busy?: boolean
   onForceRefresh?: () => void
+  onFallbackDraft?: () => void
   onDismiss?: () => void
 }) {
   const metricEntries =
@@ -459,11 +461,18 @@ export function GridCaseResultCard({
         </div>
       )}
 
-      {onForceRefresh && (
+      {(onForceRefresh || onFallbackDraft) && (
         <div className="gc-actions">
-          <button type="button" className="gc-btn" disabled={busy} onClick={onForceRefresh}>
-            强制刷新重算
-          </button>
+          {onFallbackDraft && result.status === 'limited' && result.gap === 'authority_solver_unavailable' && (
+            <button type="button" className="gc-btn gc-draft" onClick={onFallbackDraft}>
+              生成专业求解器分析草稿
+            </button>
+          )}
+          {onForceRefresh && (
+            <button type="button" className="gc-btn" disabled={busy} onClick={onForceRefresh}>
+              强制刷新重算
+            </button>
+          )}
         </div>
       )}
     </section>
@@ -506,11 +515,12 @@ export default function GridCaseWorkspace({
   useEffect(() => () => execController.current?.abort(), [])
 
   const activeExecResult = localExecResult ?? controlledExecutionResult ?? null
-  if (activeExecResult && activeExecResult.status !== 'stale_ignored') {
-    if (lastRevision.current === undefined || activeExecResult.revision > lastRevision.current) {
-      lastRevision.current = activeExecResult.revision
+
+  useEffect(() => {
+    if (controlledExecutionResult && controlledExecutionResult.revision >= 0) {
+      lastRevision.current = Math.max(lastRevision.current ?? 0, controlledExecutionResult.revision)
     }
-  }
+  }, [controlledExecutionResult])
 
   const gridParsed = useMemo(() => parseGridFilter(gridFilter), [gridFilter])
   const historyAtParsed = useMemo(() => normalizeHistoryAt(historyAtFilter), [historyAtFilter])
@@ -658,9 +668,8 @@ export default function GridCaseWorkspace({
       )
       .then(result => {
         if (controller.signal.aborted || execSeq.current !== seq) return
-        if (result.status !== 'stale_ignored') {
-          lastRevision.current = Math.max(lastRevision.current ?? 0, result.revision)
-        }
+        // Always sync to the server's latest revision (including on stale_ignored) so retry succeeds cleanly.
+        lastRevision.current = Math.max(lastRevision.current ?? 0, result.revision)
         setLocalExecResult(result)
         onExecutionResult?.(result)
       })
@@ -1066,6 +1075,12 @@ export default function GridCaseWorkspace({
                   <GridCaseResultCard
                     result={activeExecResult}
                     busy={execBusy}
+                    onFallbackDraft={
+                      activeExecResult.status === 'limited' &&
+                      activeExecResult.gap === 'authority_solver_unavailable'
+                        ? prepareDraft
+                        : undefined
+                    }
                     onForceRefresh={
                       typeof transport.executeGridCase === 'function' &&
                       (activeExecResult.action === 'run_ac_powerflow' ||

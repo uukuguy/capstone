@@ -601,10 +601,17 @@ it('executes zero-wake AC powerflow via transport.executeGridCase and displays A
     ...deliveredRefresh,
     mode: 'recall',
   }
+  const deliveredForcedRefresh: GridCaseExecutionResult = {
+    ...deliveredRefresh,
+    mode: 'refresh',
+    revision: 2,
+    run_ref: 'run-ac-2',
+  }
   const executeGridCase = vi
     .fn()
     .mockResolvedValueOnce(deliveredRefresh)
     .mockResolvedValueOnce(deliveredRecall)
+    .mockResolvedValueOnce(deliveredForcedRefresh)
   const transport = { gridCasePage, executeGridCase } as unknown as HttpThreadTransport
 
   render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={vi.fn()} />)
@@ -617,11 +624,77 @@ it('executes zero-wake AC powerflow via transport.executeGridCase and displays A
   expect(screen.getByText('1.6')).toBeTruthy()
   expect(screen.getByText(/零模型唤醒/)).toBeTruthy()
   expect(screen.getByText(/局部计算实验结果/)).toBeTruthy()
+  expect(executeGridCase.mock.calls[0][0].force_refresh).toBeUndefined()
 
-  fireEvent.click(screen.getByRole('button', { name: '强制刷新重算' }))
+  // Repeat normal click reuses receipt (mode=recall, force_refresh omitted).
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
   await waitFor(() => expect(executeGridCase).toHaveBeenCalledTimes(2))
-  expect(executeGridCase.mock.calls[1][0]).toMatchObject({ force_refresh: true })
+  expect(executeGridCase.mock.calls[1][0].force_refresh).toBeUndefined()
   expect(screen.getByText(/回执复用/)).toBeTruthy()
+
+  // Explicit force refresh sends force_refresh: true and gets mode=refresh.
+  fireEvent.click(screen.getByRole('button', { name: '强制刷新重算' }))
+  await waitFor(() => expect(executeGridCase).toHaveBeenCalledTimes(3))
+  expect(executeGridCase.mock.calls[2][0]).toMatchObject({ force_refresh: true })
+  expect(screen.getByText('run-ac-2')).toBeTruthy()
+  expect(screen.getByText(/实时求解/)).toBeTruthy()
+})
+
+it('syncs revision after stale_ignored so retry succeeds and offers fallback draft on authority_solver_unavailable', async () => {
+  const gridCasePage = vi.fn().mockResolvedValue({ cases: [branchRow], more: false, server_filtered: true })
+  const staleRes: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'stale_ignored',
+    mode: 'stale_ignored',
+    revision: 5,
+    case_id: branchRow.case_id,
+    observation_time: branchRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    overlay_allowed: false,
+    claim_full_operating_case: false,
+    gap: 'stale_revision_rejected',
+    next_offers: ['reload_current_case_state'],
+    model_wakes: 0,
+  }
+  const unavailableRes: GridCaseExecutionResult = {
+    schema: 'capstone-grid-case-execution/1',
+    status: 'limited',
+    mode: 'refresh',
+    revision: 6,
+    case_id: branchRow.case_id,
+    observation_time: branchRow.observation_time,
+    action: 'run_ac_powerflow',
+    engine: 'pandapower',
+    solver_status: 'failed',
+    converged: false,
+    overlay_allowed: false,
+    claim_full_operating_case: false,
+    gap: 'authority_solver_unavailable',
+    next_offers: ['inspect_topology', 'review_diagnostics'],
+    model_wakes: 0,
+  }
+  const executeGridCase = vi
+    .fn()
+    .mockResolvedValueOnce(staleRes)
+    .mockResolvedValueOnce(unavailableRes)
+  const draft = vi.fn()
+  const transport = { gridCasePage, executeGridCase } as unknown as HttpThreadTransport
+
+  render(<GridCaseWorkspace transport={transport} back={vi.fn()} draft={draft} />)
+  fireEvent.change(await screen.findByRole('combobox', { name: /选择历史算例/ }), { target: { value: branchRow.case_id } })
+
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  await screen.findByText('stale_revision_rejected')
+
+  fireEvent.click(screen.getByRole('button', { name: '导入并执行交流潮流' }))
+  await waitFor(() => expect(executeGridCase).toHaveBeenCalledTimes(2))
+  // Revision synced from stale_ignored (5) so retry sends expected_revision: 5!
+  expect(executeGridCase.mock.calls[1][0]).toMatchObject({ expected_revision: 5 })
+
+  await screen.findByText('authority_solver_unavailable')
+  fireEvent.click(screen.getByRole('button', { name: '生成专业求解器分析草稿' }))
+  expect(draft).toHaveBeenCalledTimes(1)
 })
 
 it('shows explicit limited-delivery gap notice on non-converged solve and renders section recalc delta', async () => {

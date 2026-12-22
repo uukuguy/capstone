@@ -3417,11 +3417,17 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 from .grid_case_catalog import case_page
                 return run_http(case_page(access, document['arguments']))
             if document['operation'] == 'national_case_execute':
-                from .grid_case_execution import NationalCaseReceiptJournal, execute_national_case_action
+                from .grid_case_catalog import _tool_input_schema_properties
+                from .grid_case_execution import (
+                    NationalCaseReceiptJournal,
+                    build_gateway_case_broker,
+                    build_local_authority_solver,
+                    execute_national_case_action,
+                )
                 args = document['arguments']
                 allowed_exec_keys = {
                     'case_item', 'action', 'engine', 'force_refresh',
-                    'expected_revision', 'section_packet', 'thread_id',
+                    'expected_revision', 'thread_id',
                 }
                 if (not isinstance(args, dict)
                         or not {'case_item', 'action'} <= set(args) <= allowed_exec_keys
@@ -3435,8 +3441,6 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                 if ('expected_revision' in args and args['expected_revision'] is not None
                         and (type(args['expected_revision']) is not int or args['expected_revision'] < 0)):
                     raise GatewayError('gateway_connection_input_invalid')
-                if 'section_packet' in args and args['section_packet'] is not None and not isinstance(args['section_packet'], dict):
-                    raise GatewayError('gateway_connection_input_invalid')
                 thread_scope = args.get('thread_id')
                 if thread_scope is not None and (not isinstance(thread_scope, str) or not thread_scope.strip()):
                     raise GatewayError('gateway_connection_input_invalid')
@@ -3446,12 +3450,14 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                     stream=stream_key,
                 )
                 custom_broker = getattr(target, 'national_case_broker', None)
+                if custom_broker is None and args['action'] == 'run_ac_powerflow':
+                    custom_broker = build_gateway_case_broker(access, host.root)
                 custom_solver = getattr(target, 'national_case_solver', None)
+                if custom_solver is None and args['action'] == 'run_ac_powerflow':
+                    custom_solver = build_local_authority_solver()
                 custom_section_reader = getattr(target, 'national_case_section_reader', None)
-                if custom_section_reader is None and isinstance(args.get('section_packet'), dict):
-                    section_packet = args['section_packet']
-                    custom_section_reader = lambda _q, _pkt=section_packet: _pkt
-                elif custom_section_reader is None and args['action'] == 'run_section_recalc':
+                if custom_section_reader is None and args['action'] == 'run_section_recalc':
+                    expected_case_item = args['case_item']
                     def _gateway_section_reader(query):
                         async def _read():
                             catalog = getattr(access, 'catalog', None) or {}
@@ -3460,17 +3466,35 @@ def make_server(host: GeneralPiHost, *, control_token: str, address: tuple[str, 
                             if len(names) != 1:
                                 raise GatewayError('gateway_connection_input_invalid')
                             tool_name = names[0]
-                            annotations = tools[tool_name].get('annotations')
+                            tool = tools[tool_name]
+                            annotations = tool.get('annotations')
                             if (not isinstance(annotations, dict)
                                     or annotations.get('readOnlyHint') is not True
                                     or annotations.get('destructiveHint') is not False
                                     or not catalog.get('tool_hashes', {}).get(tool_name)):
                                 raise GatewayError('gateway_connection_input_invalid')
+                            schema_props = await _tool_input_schema_properties(access, tool_name, tool, catalog)
+                            filtered_query = {k: v for k, v in query.items() if not schema_props or k in schema_props}
                             async with asyncio.timeout(10):
-                                reply = await access.client.call(tool_name, query, catalog)
-                            packet = reply.get('structuredContent') if isinstance(reply, dict) else None
+                                reply = await access.client.call(tool_name, filtered_query, catalog)
+                            if not isinstance(reply, dict) or reply.get('isError'):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            packet = reply.get('structuredContent')
                             data = packet.get('data') if isinstance(packet, dict) and packet.get('status') == 'ok' else None
                             if not isinstance(data, dict):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            if 'case_id' in data and data['case_id'] != expected_case_item.get('case_id'):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            if 'grid' in data and data['grid'] != expected_case_item.get('grid'):
+                                raise GatewayError('gateway_connection_input_invalid')
+                            if 'kind' in data and data['kind'] != 'section':
+                                raise GatewayError('gateway_connection_input_invalid')
+                            if 'case_kind' in data and data['case_kind'] != 'section':
+                                raise GatewayError('gateway_connection_input_invalid')
+                            if data.get('demo_only') is True:
+                                raise GatewayError('gateway_connection_input_invalid')
+                            quality = data.get('quality')
+                            if isinstance(quality, dict) and quality.get('demo_only') is True:
                                 raise GatewayError('gateway_connection_input_invalid')
                             return data
                         return run_http(_read())

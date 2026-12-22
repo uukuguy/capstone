@@ -1,36 +1,69 @@
 """Zero-wake deterministic national grid case execution and Authority projection.
 
 Enforces the Lean-verified GridCasePolicy table before any gateway transfer or
-authority invocation, tracks monotonic revisions across a WorkJournal or receipt
-ledger, reuses verified receipts on recall (Reference.lean semantics), and fails
-closed with explicit diagnostic gaps on non-convergence or missing authority.
+authority invocation, tracks monotonic revisions atomically across a WorkJournal
+or SQLite receipt ledger, reuses verified receipts on recall (Reference.lean
+semantics), and fails closed with explicit diagnostic gaps on non-convergence
+or missing authority.
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import re
 import sqlite3
 from time import time_ns
 from typing import Any
+from uuid import uuid4
 
+from .bounded_http_loop import run_http
 from .gateway_model_artifact import (
     ENGINE_AUTHORITIES,
+    GatewayModelArtifactBroker,
     ModelArtifactError,
+    install_binding,
     recalculate_section_case,
 )
 from .grid_case_catalog import ALL_ACTIONS, CASE_KINDS, KNOWN_ENGINES
 from .grid_case_policy_generated import admit_case_action
+from .grid_source_topology import EXCHANGE_SECONDS
 
 EXECUTION_SCHEMA = "capstone-grid-case-execution/1"
 READ_PLAN_SCHEMA = "capstone-grid-case-read-plan/1"
 RECOVERY_SCHEMA = "capstone-grid-case-recovery/1"
 RECEIPT_SCHEMA = "capstone-grid-case-receipt/1"
 EXECUTABLE_ACTIONS = ("open_topology", "run_ac_powerflow", "run_section_recalc")
+
+_CASE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+_FORBIDDEN_METRIC_KEYS = frozenset({
+    "authority",
+    "authority_refs",
+    "result_refs",
+    "evidence_refs",
+    "model_revision",
+    "api_key",
+    "credentials",
+    "password",
+    "token",
+    "secret",
+    "endpoint",
+})
+
+
+class StaleRevisionError(RuntimeError):
+    """Raised when an atomic compare-and-append sees a newer committed revision."""
+
+    def __init__(self, current_revision: int):
+        self.current_revision = current_revision
+        super().__init__(f"stale_revision:{current_revision}")
 
 
 def _encode(value: Any) -> bytes:
@@ -58,6 +91,25 @@ def _clean_text(value: Any, max_len: int = 256) -> str | None:
     return stripped
 
 
+def _valid_case_id(value: Any) -> str | None:
+    if not isinstance(value, str) or _CASE_ID_RE.fullmatch(value) is None:
+        return None
+    return value
+
+
+def _valid_observation_time(value: Any) -> str | None:
+    text = _clean_text(value, max_len=64)
+    if text is None or text != value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if stamp.utcoffset() is None:
+        return None
+    return text
+
+
 def _valid_binding(binding: Any) -> tuple[str, str] | None:
     if not isinstance(binding, Mapping):
         return None
@@ -68,12 +120,23 @@ def _valid_binding(binding: Any) -> tuple[str, str] | None:
     return connection_id, instance_id
 
 
+def _authority_matches_engine(authority_ref: str | None, engine: str | None) -> bool:
+    if not authority_ref or not engine:
+        return False
+    expected = ENGINE_AUTHORITIES.get(engine)
+    if not expected:
+        return False
+    return authority_ref in {expected, f"registered:{expected}"}
+
+
 def _sanitize_metrics(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         return {}
     cleaned: dict[str, Any] = {}
     for key, value in raw.items():
         if not isinstance(key, str) or not key or len(key) > 128:
+            continue
+        if key in _FORBIDDEN_METRIC_KEYS or key.startswith("_"):
             continue
         if type(value) in (int, float):
             if math.isfinite(value):
@@ -83,8 +146,19 @@ def _sanitize_metrics(raw: Any) -> dict[str, Any]:
     return cleaned
 
 
+def _binding_revision(receipts: list[dict[str, Any]], binding_key: tuple[str, str] | None = None) -> int:
+    rev = 0
+    for item in receipts:
+        if binding_key is not None and _valid_binding(item.get("binding")) != binding_key:
+            continue
+        candidate = item.get("revision")
+        if type(candidate) is int and candidate > rev:
+            rev = candidate
+    return rev
+
+
 class NationalCaseReceiptJournal:
-    """SQLite append-only receipt journal for zero-wake national grid case executions."""
+    """SQLite append-only receipt journal with atomic revision compare-and-append."""
 
     def __init__(self, path: Path, stream: str, *, read_only: bool = False):
         self.path = Path(path)
@@ -106,19 +180,11 @@ class NationalCaseReceiptJournal:
                     """
                 )
 
-    def list_receipts(self) -> list[dict[str, Any]]:
-        if not self.path.exists():
-            return []
-        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-            table = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='national_case_receipts'"
-            ).fetchone()
-            if not table:
-                return []
-            rows = db.execute(
-                "SELECT body, checksum FROM national_case_receipts WHERE stream=? ORDER BY seq",
-                (self.stream,),
-            ).fetchall()
+    def _load_rows(self, db: sqlite3.Connection) -> list[dict[str, Any]]:
+        rows = db.execute(
+            "SELECT body, checksum FROM national_case_receipts WHERE stream=? ORDER BY seq",
+            (self.stream,),
+        ).fetchall()
         out: list[dict[str, Any]] = []
         for body, checksum in rows:
             parsed = json.loads(body)
@@ -128,15 +194,38 @@ class NationalCaseReceiptJournal:
                 out.append(parsed)
         return out
 
-    def append_receipt(self, receipt: Mapping[str, Any]) -> int:
+    def list_receipts(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='national_case_receipts'"
+            ).fetchone()
+            if not table:
+                return []
+            return self._load_rows(db)
+
+    def append_receipt(
+        self,
+        receipt: Mapping[str, Any],
+        *,
+        expected_base_revision: int | None = None,
+        binding_key: tuple[str, str] | None = None,
+    ) -> int:
         if self.read_only:
             raise PermissionError("national_case_receipt_journal_read_only")
         payload = deepcopy(dict(receipt))
         payload.setdefault("recorded_at_ns", time_ns())
-        encoded = _encode(payload)
-        checksum = hashlib.sha256(encoded).hexdigest()
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if expected_base_revision is not None:
+                existing = self._load_rows(db)
+                head_rev = _binding_revision(existing, binding_key)
+                if head_rev != expected_base_revision:
+                    raise StaleRevisionError(head_rev)
+                payload["revision"] = head_rev + 1
+            encoded = _encode(payload)
+            checksum = hashlib.sha256(encoded).hexdigest()
             head = db.execute(
                 "SELECT COALESCE(MAX(seq), 0) FROM national_case_receipts WHERE stream=?",
                 (self.stream,),
@@ -168,14 +257,39 @@ def _read_journal_receipts(work_journal: Any) -> list[dict[str, Any]]:
     raise TypeError("unsupported_work_journal")
 
 
-def _append_journal_receipt(work_journal: Any, receipt: Mapping[str, Any]) -> None:
+def _append_journal_receipt(
+    work_journal: Any,
+    receipt: Mapping[str, Any],
+    *,
+    expected_base_revision: int | None = None,
+    binding_key: tuple[str, str] | None = None,
+) -> None:
     record = deepcopy(dict(receipt))
     record["schema"] = RECEIPT_SCHEMA
     if isinstance(work_journal, list):
+        if expected_base_revision is not None:
+            head_rev = _binding_revision(_read_journal_receipts(work_journal), binding_key)
+            if head_rev != expected_base_revision:
+                raise StaleRevisionError(head_rev)
+            record["revision"] = head_rev + 1
         work_journal.append(record)
         return
+    if isinstance(work_journal, NationalCaseReceiptJournal):
+        work_journal.append_receipt(
+            record,
+            expected_base_revision=expected_base_revision,
+            binding_key=binding_key,
+        )
+        return
     if hasattr(work_journal, "append_receipt") and callable(work_journal.append_receipt):
-        work_journal.append_receipt(record)
+        try:
+            work_journal.append_receipt(
+                record,
+                expected_base_revision=expected_base_revision,
+                binding_key=binding_key,
+            )
+        except TypeError:
+            work_journal.append_receipt(record)
         return
     if hasattr(work_journal, "path") and hasattr(work_journal, "stream"):
         store = NationalCaseReceiptJournal(
@@ -183,43 +297,46 @@ def _append_journal_receipt(work_journal: Any, receipt: Mapping[str, Any]) -> No
             str(work_journal.stream),
             read_only=bool(getattr(work_journal, "read_only", False)),
         )
-        store.append_receipt(record)
+        store.append_receipt(
+            record,
+            expected_base_revision=expected_base_revision,
+            binding_key=binding_key,
+        )
         return
     raise TypeError("unsupported_work_journal")
-
-
-def _current_revision(receipts: list[dict[str, Any]]) -> int:
-    rev = 0
-    for item in receipts:
-        candidate = item.get("revision")
-        if type(candidate) is int and candidate > rev:
-            rev = candidate
-    return rev
 
 
 def _receipt_key(
     connection_id: str,
     instance_id: str,
     case_id: str,
+    grid: str,
+    kind: str,
     observation_time: str,
     action: str,
     engine: str | None,
-) -> tuple[str, str, str, str, str, str | None]:
-    return (connection_id, instance_id, case_id, observation_time, action, engine)
+) -> tuple[str, str, str, str, str, str, str, str | None]:
+    return (connection_id, instance_id, case_id, grid, kind, observation_time, action, engine)
 
 
 def _is_verified_deliverable(receipt: Mapping[str, Any], action: str) -> bool:
     if receipt.get("status") != "delivered" or receipt.get("verified") is not True:
         return False
     if action == "run_ac_powerflow":
+        engine = _clean_text(receipt.get("engine"), max_len=64)
+        authority_ref = _clean_text(receipt.get("authority_ref"))
         return (
             receipt.get("solver_status") == "converged"
-            and bool(_clean_text(receipt.get("authority_ref")))
+            and bool(_clean_text(receipt.get("artifact_ref")))
+            and bool(authority_ref)
+            and _authority_matches_engine(authority_ref, engine)
             and bool(_clean_text(receipt.get("run_ref")))
         )
     if action == "run_section_recalc":
         return (
             receipt.get("solver_status") == "recalculated"
+            and receipt.get("authority_ref") == "registered:data-gateway-section-recalc"
+            and bool(_clean_text(receipt.get("run_ref")))
             and isinstance(receipt.get("section_recalc"), dict)
         )
     if action == "open_topology":
@@ -321,6 +438,40 @@ def _blocked_response(
     }
 
 
+def _stale_response(
+    *,
+    current_revision: int,
+    expected_revision: int,
+    case_id: str | None,
+    observation_time: str | None,
+    action: str,
+    engine: str | None,
+    gap: str = "stale_revision_rejected",
+) -> dict[str, Any]:
+    return {
+        "schema": EXECUTION_SCHEMA,
+        "status": "stale_ignored",
+        "mode": "stale_ignored",
+        "revision": current_revision,
+        "expected_revision": expected_revision,
+        "case_id": case_id,
+        "observation_time": observation_time,
+        "action": action,
+        "engine": engine,
+        "authority_ref": None,
+        "run_ref": None,
+        "artifact_ref": None,
+        "solver_status": None,
+        "converged": False,
+        "overlay_allowed": False,
+        "claim_full_operating_case": False,
+        "metrics": {},
+        "gap": gap,
+        "next_offers": ["reload_current_case_state"],
+        "model_wakes": 0,
+    }
+
+
 def _projection_from_receipt(
     receipt: Mapping[str, Any],
     *,
@@ -330,6 +481,13 @@ def _projection_from_receipt(
     read_plan: dict[str, Any],
     recalled_from_revision: int | None = None,
 ) -> dict[str, Any]:
+    claim_full = (
+        receipt["status"] == "delivered"
+        and receipt.get("action") == "run_ac_powerflow"
+        and receipt.get("solver_status") == "converged"
+        and bool(receipt.get("claim_full_operating_case"))
+        and bool(can_claim_full)
+    )
     out: dict[str, Any] = {
         "schema": EXECUTION_SCHEMA,
         "status": receipt["status"],
@@ -349,8 +507,8 @@ def _projection_from_receipt(
         "solver_status": receipt.get("solver_status"),
         "converged": bool(receipt.get("converged", False)),
         "overlay_allowed": bool(receipt.get("overlay_allowed", False)),
-        "claim_full_operating_case": bool(can_claim_full) if receipt["status"] == "delivered" else False,
-        "metrics": deepcopy(receipt.get("metrics") or {}),
+        "claim_full_operating_case": claim_full,
+        "metrics": _sanitize_metrics(receipt.get("metrics")),
         "diagnostic_ref": receipt.get("diagnostic_ref"),
         "evidence_ref": receipt.get("evidence_ref"),
         "gap": receipt.get("gap"),
@@ -365,6 +523,235 @@ def _projection_from_receipt(
     if recalled_from_revision is not None:
         out["recalled_from_revision"] = recalled_from_revision
     return out
+
+
+def _verified_catalog_tool(catalog: Mapping[str, Any], logical_name: str) -> str:
+    tools = catalog.get("tools")
+    hashes = catalog.get("tool_hashes")
+    if not isinstance(tools, Mapping) or not isinstance(hashes, Mapping):
+        raise ModelArtifactError("gateway_case_tool_unavailable")
+    names = [
+        key
+        for key, spec in tools.items()
+        if isinstance(spec, Mapping) and spec.get("name") == logical_name
+    ]
+    if len(names) != 1:
+        raise ModelArtifactError("gateway_case_tool_unavailable")
+    tool_key = names[0]
+    annotations = tools[tool_key].get("annotations")
+    if (
+        not isinstance(annotations, Mapping)
+        or annotations.get("readOnlyHint") is not True
+        or annotations.get("destructiveHint") is not False
+        or not hashes.get(tool_key)
+    ):
+        raise ModelArtifactError("gateway_case_tool_unavailable")
+    return tool_key
+
+
+def build_gateway_case_broker(access, workspace_root: Path):
+    """Build a host-only staging broker backed by GatewayModelArtifactBroker."""
+
+    def _broker(case_query: Mapping[str, Any], engine: str) -> dict[str, Any]:
+        if engine not in ENGINE_AUTHORITIES:
+            raise ModelArtifactError("model_artifact_invalid")
+        catalog = getattr(access, "catalog", None)
+        client = getattr(access, "client", None)
+        if not isinstance(catalog, Mapping) or not callable(getattr(client, "call", None)):
+            raise ModelArtifactError("gateway_case_tool_unavailable")
+
+        tool_map = {
+            "get_national_grid_case": _verified_catalog_tool(catalog, "get_national_grid_case"),
+            "read_national_grid_case": _verified_catalog_tool(catalog, "read_national_grid_case"),
+        }
+
+        staging_base = Path(workspace_root) / "receipts" / "national-case-staging"
+        staging_base.mkdir(parents=True, exist_ok=True)
+        os.chmod(staging_base, 0o700)
+        stage_dir = staging_base / f"stage-{uuid4().hex}"
+        stage_dir.mkdir(mode=0o700, exist_ok=False)
+        os.chmod(stage_dir, 0o700)
+
+        task_id = f"national-case-{uuid4().hex[:16]}"
+        attempt_id = f"attempt-{uuid4().hex[:12]}"
+        authority = ENGINE_AUTHORITIES[engine]
+        install_binding(stage_dir, task_id, attempt_id, authority=authority)
+
+        async def _invoke(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            if tool_name not in tool_map:
+                raise ModelArtifactError("gateway_case_tool_unavailable")
+            async with asyncio.timeout(max(EXCHANGE_SECONDS, 30)):
+                reply = await client.call(tool_map[tool_name], arguments, catalog)
+            if not isinstance(reply, Mapping) or reply.get("isError"):
+                raise ModelArtifactError("model_artifact_transfer_failed")
+            packet = reply.get("structuredContent")
+            if not isinstance(packet, Mapping):
+                raise ModelArtifactError("model_artifact_transfer_failed")
+            return dict(packet)
+
+        broker = GatewayModelArtifactBroker(_invoke)
+        expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+        grant = run_http(
+            broker.stage_national_case(
+                dict(case_query),
+                stage_dir,
+                task_id,
+                attempt_id,
+                engine=engine,
+                allow_demo=False,
+                expires_at=expires_at,
+            )
+        )
+        # Keep workspace path strictly internal to the host broker->solver handoff.
+        return {**grant, "_workspace_dir": str(stage_dir), "_task_id": task_id}
+
+    return _broker
+
+
+def build_local_authority_solver():
+    """Build a local Authority solver bridge for pandapower and PyPSA."""
+
+    def _solve(grant: Mapping[str, Any], engine: str) -> dict[str, Any]:
+        workspace_raw = grant.get("_workspace_dir") or grant.get("workspace_dir")
+        input_ref = _clean_text(grant.get("input_ref"))
+        if not isinstance(workspace_raw, str) or not workspace_raw or not input_ref:
+            return {
+                "authority_ref": None,
+                "run_ref": None,
+                "solver_status": "failed",
+                "gap": "authority_input_invalid",
+            }
+        workspace_dir = Path(workspace_raw)
+
+        if engine == "pandapower":
+            try:
+                from grid_simulator.operations import dispatch as gs_dispatch
+                from grid_simulator.protocol import GridCapabilityRequest
+            except ImportError:
+                return {
+                    "authority_ref": None,
+                    "run_ref": None,
+                    "solver_status": "failed",
+                    "gap": "authority_solver_unavailable",
+                }
+
+            imp_req = GridCapabilityRequest(
+                request_id=f"imp-{uuid4().hex[:12]}",
+                capability="model.artifact.import",
+                arguments={"input_ref": input_ref},
+            )
+            imp_resp = gs_dispatch(imp_req, workspace_dir)
+            if not imp_resp.ok or not isinstance(imp_resp.result, Mapping):
+                err = imp_resp.error
+                return {
+                    "authority_ref": "registered:grid-simulator",
+                    "run_ref": imp_resp.request_id,
+                    "solver_status": "failed",
+                    "gap": err.code if err is not None else "model_import_rejected",
+                    "diagnostic_ref": (err.artifact_refs[0] if err and err.artifact_refs else None),
+                    "evidence_ref": (err.evidence_refs[0] if err and err.evidence_refs else None),
+                }
+
+            pf_req = GridCapabilityRequest(
+                request_id=f"pf-{uuid4().hex[:12]}",
+                capability="analysis.powerflow.ac.run",
+                arguments={"context_ref": imp_resp.result["context_ref"]},
+            )
+            pf_resp = gs_dispatch(pf_req, workspace_dir)
+            if pf_resp.ok and isinstance(pf_resp.result, Mapping) and pf_resp.result.get("converged") is True:
+                evidence_refs = pf_resp.result.get("evidence_refs") or []
+                metrics: dict[str, Any] = {}
+                if "total_active_loss" in pf_resp.result:
+                    metrics["total_active_loss_mw"] = pf_resp.result["total_active_loss"]
+                return {
+                    "authority_ref": "registered:grid-simulator",
+                    "run_ref": pf_resp.result.get("result_ref"),
+                    "solver_status": "converged",
+                    "metrics": metrics,
+                    "evidence_ref": evidence_refs[0] if evidence_refs else None,
+                }
+
+            err = pf_resp.error
+            code = err.code if err is not None else "powerflow_failed"
+            return {
+                "authority_ref": "registered:grid-simulator",
+                "run_ref": pf_resp.request_id,
+                "solver_status": "not_converged" if code == "powerflow_non_converged" else "failed",
+                "gap": code,
+                "diagnostic_ref": (err.artifact_refs[0] if err and err.artifact_refs else None),
+                "evidence_ref": (err.evidence_refs[0] if err and err.evidence_refs else None),
+            }
+
+        if engine == "pypsa":
+            try:
+                from pypsa_model_authority.operations import OperationError as ModelOpError, execute as pypsa_execute
+                from pypsa_model_authority.power_operations import (
+                    OperationError as PowerOpError,
+                    execute_operation as pypsa_execute_operation,
+                )
+            except ImportError:
+                return {
+                    "authority_ref": None,
+                    "run_ref": None,
+                    "solver_status": "failed",
+                    "gap": "authority_solver_unavailable",
+                }
+
+            run_id = _clean_text(grant.get("_task_id")) or f"pypsa-{uuid4().hex[:12]}"
+            ops_dir = workspace_dir / "operations"
+            ops_dir.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(ops_dir, 0o700)
+            try:
+                imported = pypsa_execute(
+                    "model.artifact.import",
+                    {"input_ref": input_ref},
+                    workspace_dir,
+                    run_id=run_id,
+                )
+                result = pypsa_execute_operation(
+                    "operations.ac_powerflow",
+                    {"model_ref": imported["model_ref"]},
+                    ops_dir,
+                    workspace_dir,
+                    run_id=run_id,
+                )
+            except (ModelOpError, PowerOpError) as exc:
+                code = getattr(exc, "code", None) or "pypsa_powerflow_failed"
+                return {
+                    "authority_ref": "registered:pypsa-model-authority",
+                    "run_ref": run_id,
+                    "solver_status": "not_converged" if code == "ac_not_converged" else "failed",
+                    "gap": code,
+                }
+
+            if isinstance(result, Mapping) and result.get("converged") is True:
+                evidence_refs = result.get("evidence_refs") or []
+                return {
+                    "authority_ref": "registered:pypsa-model-authority",
+                    "run_ref": result.get("result_ref"),
+                    "solver_status": "converged",
+                    "metrics": {
+                        "bus_count": len(result.get("bus_voltage_pu") or {}),
+                        "line_count": len(result.get("line_active_power_mw") or {}),
+                    },
+                    "evidence_ref": evidence_refs[0] if evidence_refs else None,
+                }
+
+            return {
+                "authority_ref": "registered:pypsa-model-authority",
+                "run_ref": run_id,
+                "solver_status": "not_converged",
+                "gap": "ac_not_converged",
+            }
+
+        return {
+            "authority_ref": None,
+            "run_ref": None,
+            "solver_status": "failed",
+            "gap": "engine_not_admitted",
+        }
+
+    return _solve
 
 
 def execute_national_case_action(
@@ -384,7 +771,6 @@ def execute_national_case_action(
 ) -> dict[str, Any]:
     """Execute or recall a Lean-admitted national grid case action with zero model wakes."""
     receipts = _read_journal_receipts(work_journal)
-    current_rev = _current_revision(receipts)
 
     raw_case_id = case_item.get("case_id") if isinstance(case_item, Mapping) else None
     raw_obs_time = case_item.get("observation_time") if isinstance(case_item, Mapping) else None
@@ -394,7 +780,7 @@ def execute_national_case_action(
     valid_bind = _valid_binding(binding)
     if valid_bind is None:
         return _blocked_response(
-            revision=current_rev,
+            revision=_binding_revision(receipts),
             case_id=raw_case_id if isinstance(raw_case_id, str) else None,
             observation_time=raw_obs_time if isinstance(raw_obs_time, str) else None,
             action=action,
@@ -403,6 +789,7 @@ def execute_national_case_action(
             next_offers=["bind_session_gateway"],
         )
     connection_id, instance_id = valid_bind
+    current_rev = _binding_revision(receipts, valid_bind)
 
     # Validate case metadata & action shape.
     if not isinstance(case_item, Mapping) or not isinstance(action, str) or action not in ALL_ACTIONS:
@@ -416,10 +803,10 @@ def execute_national_case_action(
             next_offers=[],
         )
 
-    case_id = _clean_text(case_item.get("case_id"), max_len=128)
+    case_id = _valid_case_id(case_item.get("case_id"))
     grid = _clean_text(case_item.get("grid"), max_len=160)
     kind = case_item.get("kind") or case_item.get("case_kind")
-    observation_time = _clean_text(case_item.get("observation_time"), max_len=64)
+    observation_time = _valid_observation_time(case_item.get("observation_time"))
     demo_only = case_item.get("demo_only")
     power_flow_ready = case_item.get("power_flow_ready")
     real_power_flow_ready = case_item.get("real_power_flow_ready")
@@ -514,39 +901,28 @@ def execute_national_case_action(
                 next_offers=["reload_current_case_state"],
             )
         if expected_revision < current_rev:
-            return {
-                "schema": EXECUTION_SCHEMA,
-                "status": "stale_ignored",
-                "mode": "stale_ignored",
-                "revision": current_rev,
-                "expected_revision": expected_revision,
-                "case_id": case_id,
-                "observation_time": observation_time,
-                "action": action,
-                "engine": effective_engine,
-                "authority_ref": None,
-                "run_ref": None,
-                "artifact_ref": None,
-                "solver_status": None,
-                "converged": False,
-                "overlay_allowed": False,
-                "claim_full_operating_case": False,
-                "metrics": {},
-                "gap": "stale_revision_rejected",
-                "next_offers": ["reload_current_case_state"],
-                "model_wakes": 0,
-            }
+            return _stale_response(
+                current_revision=current_rev,
+                expected_revision=expected_revision,
+                case_id=case_id,
+                observation_time=observation_time,
+                action=action,
+                engine=effective_engine,
+            )
 
-    can_claim_full = admit_case_action(
-        True,
-        kind,
-        demo_only,
-        power_flow_ready,
-        real_power_flow_ready,
-        allow_demo,
-        engine_declared,
-        engine_admitted,
-        "claim_full_operating_case",
+    can_claim_full = (
+        action == "run_ac_powerflow"
+        and admit_case_action(
+            True,
+            kind,
+            demo_only,
+            power_flow_ready,
+            real_power_flow_ready,
+            allow_demo,
+            engine_declared,
+            engine_admitted,
+            "claim_full_operating_case",
+        )
     )
     can_open_topo = admit_case_action(
         True,
@@ -562,7 +938,7 @@ def execute_national_case_action(
 
     # Reference.lean recall: reuse the latest verified receipt for this exact key.
     target_key = _receipt_key(
-        connection_id, instance_id, case_id, observation_time, action, effective_engine
+        connection_id, instance_id, case_id, grid, kind, observation_time, action, effective_engine
     )
     if not force_refresh:
         for prior in reversed(receipts):
@@ -573,6 +949,8 @@ def execute_national_case_action(
                 prior_binding[0],
                 prior_binding[1],
                 str(prior.get("case_id") or ""),
+                str(prior.get("grid") or ""),
+                str(prior.get("kind") or ""),
                 str(prior.get("observation_time") or ""),
                 str(prior.get("action") or ""),
                 prior.get("engine"),
@@ -605,7 +983,8 @@ def execute_national_case_action(
                 )
 
     # Refresh execution with deterministic read_plan and zero model wakes.
-    next_rev = current_rev + 1
+    base_rev = current_rev
+    next_rev = base_rev + 1
     bound_record = {"connection_id": connection_id, "instance_id": instance_id}
     case_query = {
         "grid": grid,
@@ -613,6 +992,32 @@ def execute_national_case_action(
         "history_at": observation_time,
         "expected_case_id": case_id,
     }
+
+    def _commit_and_project(receipt: dict[str, Any], *, read_plan: dict[str, Any], claim_full: bool) -> dict[str, Any]:
+        try:
+            _append_journal_receipt(
+                work_journal,
+                receipt,
+                expected_base_revision=base_rev,
+                binding_key=valid_bind,
+            )
+        except StaleRevisionError as exc:
+            return _stale_response(
+                current_revision=exc.current_revision,
+                expected_revision=expected_revision if expected_revision is not None else base_rev,
+                case_id=case_id,
+                observation_time=observation_time,
+                action=action,
+                engine=effective_engine,
+                gap="concurrent_revision_conflict",
+            )
+        return _projection_from_receipt(
+            receipt,
+            mode="refresh",
+            revision=next_rev,
+            can_claim_full=claim_full,
+            read_plan=read_plan,
+        )
 
     if action == "run_ac_powerflow":
         read_plan = {
@@ -668,10 +1073,7 @@ def execute_national_case_action(
                 "model_wakes": 0,
                 "verified": False,
             }
-            _append_journal_receipt(work_journal, receipt)
-            return _projection_from_receipt(
-                receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-            )
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
         try:
             grant = broker(case_query, effective_engine)
@@ -707,10 +1109,7 @@ def execute_national_case_action(
                 "model_wakes": 0,
                 "verified": False,
             }
-            _append_journal_receipt(work_journal, receipt)
-            return _projection_from_receipt(
-                receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-            )
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
         input_ref = _clean_text(grant.get("input_ref"))
         artifact_ref = _clean_text(grant.get("artifact_ref"))
@@ -747,10 +1146,7 @@ def execute_national_case_action(
                 "model_wakes": 0,
                 "verified": False,
             }
-            _append_journal_receipt(work_journal, receipt)
-            return _projection_from_receipt(
-                receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-            )
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
         authority_ref = _clean_text(solve_out.get("authority_ref"))
         run_ref = _clean_text(solve_out.get("run_ref"))
@@ -758,7 +1154,8 @@ def execute_national_case_action(
         diagnostic_ref = _clean_text(solve_out.get("diagnostic_ref"))
         evidence_ref = _clean_text(solve_out.get("evidence_ref"))
 
-        if raw_status == "converged" and authority_ref and run_ref:
+        authority_ok = _authority_matches_engine(authority_ref, effective_engine)
+        if raw_status == "converged" and artifact_ref and authority_ref and authority_ok and run_ref:
             delivered_offers = ["inspect_results", "open_topology"] if can_open_topo else ["inspect_results"]
             receipt = {
                 "schema": RECEIPT_SCHEMA,
@@ -787,16 +1184,20 @@ def execute_national_case_action(
                 "model_wakes": 0,
                 "verified": True,
             }
-            _append_journal_receipt(work_journal, receipt)
-            return _projection_from_receipt(
-                receipt, mode="refresh", revision=next_rev, can_claim_full=can_claim_full, read_plan=read_plan
-            )
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=can_claim_full)
 
-        # GC5: Non-converged or incomplete authority response -> limited delivery, never overlay/converged.
-        normalized_status = "not_converged" if raw_status == "not_converged" else "failed"
-        gap = _clean_text(solve_out.get("gap")) or (
-            "powerflow_not_converged" if normalized_status == "not_converged" else "authority_solve_failed"
-        )
+        # GC5: Non-converged, missing artifact_ref, or engine-mismatched authority -> limited delivery.
+        if raw_status == "converged" and not artifact_ref:
+            normalized_status = "failed"
+            gap = "missing_artifact_ref"
+        elif raw_status == "converged" and authority_ref and not authority_ok:
+            normalized_status = "failed"
+            gap = "authority_engine_mismatch"
+        else:
+            normalized_status = "not_converged" if raw_status == "not_converged" else "failed"
+            gap = _clean_text(solve_out.get("gap")) or (
+                "powerflow_not_converged" if normalized_status == "not_converged" else "authority_solve_failed"
+            )
         receipt = {
             "schema": RECEIPT_SCHEMA,
             "status": "limited",
@@ -810,7 +1211,7 @@ def execute_national_case_action(
             "engine": effective_engine,
             "input_ref": input_ref,
             "artifact_ref": artifact_ref,
-            "authority_ref": authority_ref,
+            "authority_ref": authority_ref if authority_ok else None,
             "run_ref": run_ref,
             "solver_status": normalized_status,
             "converged": False,
@@ -824,10 +1225,7 @@ def execute_national_case_action(
             "model_wakes": 0,
             "verified": False,
         }
-        _append_journal_receipt(work_journal, receipt)
-        return _projection_from_receipt(
-            receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-        )
+        return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
     if action == "run_section_recalc":
         read_plan = {
@@ -851,12 +1249,9 @@ def execute_national_case_action(
             ],
         }
         try:
-            if callable(section_reader):
-                packet = section_reader(case_query)
-            elif isinstance(case_item.get("members"), list) and "reported" in case_item:
-                packet = {"reported": case_item["reported"], "members": case_item["members"]}
-            else:
-                raise ModelArtifactError("section_reader_unavailable")
+            if not callable(section_reader):
+                raise ModelArtifactError("section_source_unavailable")
+            packet = section_reader(case_query)
             if not isinstance(packet, Mapping):
                 raise ModelArtifactError("model_artifact_invalid")
             recalc = recalculate_section_case(dict(packet))
@@ -889,14 +1284,20 @@ def execute_national_case_action(
                 "model_wakes": 0,
                 "verified": False,
             }
-            _append_journal_receipt(work_journal, receipt)
-            return _projection_from_receipt(
-                receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-            )
+            return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
-        authority_ref = _clean_text(packet.get("authority_ref")) or "deterministic:section-recalc"
-        run_ref = _clean_text(packet.get("run_ref")) or f"section-recalc:{case_id[:12]}:r{next_rev}"
-        artifact_ref = _clean_text(packet.get("artifact_ref"))
+        # Host-bound authority identity; never trust caller/packet-supplied authority/run refs.
+        packet_digest = _sha256(
+            {
+                "binding": bound_record,
+                "case_id": case_id,
+                "observation_time": observation_time,
+                "recalc": recalc,
+            }
+        )
+        authority_ref = "registered:data-gateway-section-recalc"
+        run_ref = f"section-recalc:sha256:{packet_digest[:24]}:r{next_rev}"
+        evidence_ref = f"section-packet:sha256:{packet_digest}"
         receipt = {
             "schema": RECEIPT_SCHEMA,
             "status": "delivered",
@@ -909,7 +1310,7 @@ def execute_national_case_action(
             "action": action,
             "engine": None,
             "input_ref": None,
-            "artifact_ref": artifact_ref,
+            "artifact_ref": None,
             "authority_ref": authority_ref,
             "run_ref": run_ref,
             "solver_status": "recalculated",
@@ -924,16 +1325,13 @@ def execute_national_case_action(
             },
             "section_recalc": recalc,
             "diagnostic_ref": None,
-            "evidence_ref": _clean_text(packet.get("evidence_ref")),
+            "evidence_ref": evidence_ref,
             "gap": None,
             "next_offers": ["review_section_members"],
             "model_wakes": 0,
             "verified": True,
         }
-        _append_journal_receipt(work_journal, receipt)
-        return _projection_from_receipt(
-            receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-        )
+        return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
     # action == "open_topology"
     model_ref = _clean_text(case_item.get("model_ref"))
@@ -982,10 +1380,7 @@ def execute_national_case_action(
         "model_wakes": 0,
         "verified": True,
     }
-    _append_journal_receipt(work_journal, receipt)
-    return _projection_from_receipt(
-        receipt, mode="refresh", revision=next_rev, can_claim_full=False, read_plan=read_plan
-    )
+    return _commit_and_project(receipt, read_plan=read_plan, claim_full=False)
 
 
 def recover_national_case_receipts(work_journal, binding) -> dict[str, Any]:
@@ -1004,7 +1399,7 @@ def recover_national_case_receipts(work_journal, binding) -> dict[str, Any]:
         }
     connection_id, instance_id = valid_bind
     all_receipts = _read_journal_receipts(work_journal)
-    current_rev = _current_revision(all_receipts)
+    current_rev = _binding_revision(all_receipts, valid_bind)
 
     recovered: dict[str, dict[str, Any]] = {}
     diagnostics: list[dict[str, Any]] = []
