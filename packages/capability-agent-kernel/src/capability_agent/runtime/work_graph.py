@@ -250,7 +250,8 @@ def _read(item, nodes, grants, scope):
 
 
 def _judgment(item, nodes, scope):
-    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics", "targets", "resolves"},
+    require(not item.keys() - {"id", "version", "kind", "text", "status", "depends", "refs", "scope", "diagnostics", "targets", "quote", "resolves"}
+            and ("quote" not in item or item.get("kind") == "question"),
             "Unexpected judgment field")
     kind, status = item.get("kind"), item.get("status")
     require(isinstance(kind, str) and kind in STATES and isinstance(status, str)
@@ -267,6 +268,7 @@ def _judgment(item, nodes, scope):
     if kind == "finding" or status in {"resolved", "matched", "supported", "refuted"}:
         require(basis or diagnostics, "A finding needs an observation")
     return dict(kind=kind, status=status, text=text(item.get("text")), refs=basis,
+                **({"quote": text(item["quote"])} if "quote" in item else {}),
                 **({"diagnostics": diagnostics} if diagnostics else {}),
                 **({"targets": targets} if targets else {}),
                 **({"resolves": resolves} if resolves else {}),
@@ -375,6 +377,7 @@ def revise(nodes, changes, *, grants, scope, revision):
     modified = set()
     for key, item in proposed.items():
         old = nodes.get(key, {})
+        require("host_requirement" not in old, "Only the host can amend a confirmed requirement")
         require("part_of" not in old, "An intermediate receipt cannot be replaced")
         if "op" in item:
             result[key] = _control(old, item)

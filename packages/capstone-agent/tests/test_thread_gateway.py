@@ -181,3 +181,25 @@ def test_changing_gateway_preserves_already_accepted_task_snapshot():
     assert service.read_thread_gateway(thread)['locked'] is False
     with service._lock:
         assert service._attempts[claim.attempt.attempt_id]['submission'] == before[claim.attempt.attempt_id]['submission']
+
+
+def test_offline_admission_has_no_stale_grant_and_can_recover_the_same_binding():
+    from capstone_agent.thread_gateway import execution_publication, publication_binding
+
+    class Gateway:
+        def thread_gateway_publication(self, binding, *, cached_only):
+            assert cached_only
+            return {**publication(), 'available': False, 'reason': 'gateway_timeout'}
+
+    selected = publication_binding(publication(), locked=True)
+    stale = {'capability': {'data_gateway': publication(revision='expired')}}
+    offline = execution_publication(Gateway(), selected)
+    denied, saved, rejection = prepare_admission(stale, selected, offline)
+    assert rejection is None and saved == selected
+    assert denied['capability']['data_gateway']['available'] is False
+    assert 'catalog' not in denied['capability']['data_gateway']
+    assert prepare_admission(denied, saved, publication(instance='other'))[2] == 'gateway_instance_changed'
+    admitted, restored, rejection = prepare_admission(denied, saved, publication(revision='current'))
+    assert rejection is None and restored == selected
+    assert admitted['capability']['data_gateway']['catalog'] == {'revision':'current'}
+    assert 'catalog' not in denied['capability']['data_gateway']

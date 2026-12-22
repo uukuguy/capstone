@@ -50,6 +50,7 @@ def test_kernel_runner_includes_work_runtime_only_with_its_own_tests_and_control
     from tools.ci_scope import classify as classify_changes
 
     paths = ['packages/capability-agent-kernel/src/capability_agent/runtime/work_graph.py',
+             'packages/capability-agent-kernel/src/capability_agent/runtime/work_contract.py',
              'packages/capability-agent-kernel/src/capability_agent/runtime/work_journal.py',
              'packages/capability-agent-kernel/src/capability_agent/runtime/work_runtime.py',
              'packages/capability-agent-kernel/tests/runtime/test_work_graph.py',
@@ -1127,6 +1128,16 @@ def test_work_harness_gate_requires_anchored_changes_and_exact_deployment_scope(
     owner = '     packages/capstone-agent/src/capstone_agent/native_work.py \\\n'
     new = owner + owner.replace("native_work", "reader_update")
     assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new)
+    material = owner + owner.replace("native_work", "native_materials")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material)
+    series = material + owner.replace("native_work", "native_series")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", material, series)
+    report = series + owner.replace("native_work", "native_series_report")
+    assert work_harness_deployment_document("deploy/general-pi.Dockerfile", series, report)
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", series, report + "COPY . .")
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", material, series + "COPY . .")
+    assert gate([p for p in paths if not p.endswith("test_native_series.py")]) != "work-harness"
+    assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, material + "COPY . .")
     assert not work_harness_deployment_document("deploy/general-pi.Dockerfile", owner, new + "COPY . .")
     assert gate([*paths, "compose.yaml"]) != "work-harness"
     assert gate([*paths, "compose.yaml"], work_harness_deployment=True) == "work-harness"

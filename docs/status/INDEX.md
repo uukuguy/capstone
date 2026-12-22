@@ -9,6 +9,11 @@ Catalog of every file in `docs/status/`. Categorized so agents know which to rea
 
 ## Active (read on resume & live project control)
 
+- [推理执行链重设计](../superpowers/specs/2026-12-21-reasoning-execution.md)记录职责、迁移顺序和验证边界。
+- [交付原则的 TLA+ 和 Lean 实例](../../tools/harness_verification/HANDOFF.md)说明如何核对本轮成果、来源和下一步。设计决策见 [DECISIONS.md](DECISIONS.md)。
+
+- [附件计算与答复交付](../reviews/2026-12-21-attachment-delivery.md)区分合成数据验收、原附件复跑和独立复算。
+
 - [三区开发版切换与实测](../reviews/2026-12-20-dky3-dev.md)记录当前候选、回退和未通过的交付项。
 
 - [自主工作内核验证](../reviews/2026-12-18-work-runtime.md)记录可修改执行图、局部唤醒和恢复的验收范围。

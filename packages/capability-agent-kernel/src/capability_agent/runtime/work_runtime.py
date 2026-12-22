@@ -11,11 +11,13 @@ from typing import Any, TypedDict
 from uuid import uuid4
 
 from .work_graph import (
-    CITABLE, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
+    CITABLE, MAX_EDITS, MAX_NODES, RETIRED, Grant, InvalidPlan, NoContinuation, action_for, admit, carry_forward,
     bound_transfer, classify, closure, continuation, digest, encode, identifier, refs, require, revise, text, view,
     withdraw_observations,
 )
-from .work_journal import WorkJournal
+from .work_journal import ACTIONS, WorkJournal, changes as event_changes, plan_transition
+from .scheduling_policy import ON_REJECT, ROUTES
+from . import work_acceptance, work_contract, work_reference
 
 
 @dataclass(frozen=True)
@@ -29,8 +31,23 @@ class Access:
     source: str
     grants: Mapping[str, Grant]
     publication: Mapping[str, str] | None = None
+    # Direct host selections. A successful activation can change the set
+    # visible to an otherwise identical request.
+    selections: Mapping[str, dict] | None = None
+    direct: frozenset[str] | None = None
+    # These observations may guide a choice but cannot substantiate a finding.
+    guidance: frozenset[str] = frozenset()
+    # These direct operations have an application-owned result renderer.
+    reports: frozenset[str] = frozenset()
 
     def binding(self):
+        require(not self.reports or (self.direct is not None and self.reports <= self.direct
+                and self.reports.isdisjoint(self.guidance)), "Invalid report grant")
+        for rule in (self.selections or {}).values():
+            require(isinstance(rule, dict) and not rule.keys() - {"until", "max_retries"}
+                    and type(rule.get("max_retries", 0)) is int and rule.get("max_retries", 0) in (0, 1)
+                    and ("until" not in rule or isinstance(rule["until"], str) and bool(rule["until"].strip())),
+                    "Invalid direct selection policy")
         contracts = {k: v.version for k, v in self.grants.items()}
         if self.publication is not None:
             # Exact schemas may arrive after the first turn. Only expand the
@@ -39,7 +56,23 @@ class Access:
             contracts = dict(self.publication)
         return dict(session=text(self.session), lease=text(self.lease), run=text(self.run),
                     authorization=text(self.authorization), source=text(self.source),
-                    contracts=digest(contracts))
+                    contracts=digest(contracts),
+                    **({"guidance": sorted(self.guidance)} if self.guidance else {}),
+                    **({"reports": sorted(self.reports)} if self.reports else {}),
+                    **({"selections": deepcopy(dict(self.selections))} if self.selections is not None else {}),
+                    **({"direct": sorted(self.direct)} if self.direct is not None else {}))
+
+
+def _selection_exists(state, nodes, tool, fingerprint, rule):
+    same = [row for row in nodes.values() if row["revision"] == state["revision"]
+            and row["kind"] == "external" and not row.get("member_of")]
+    changed = max((row.get("observed_at", 0) for row in same
+                   if row["tool"] == rule.get("until") and row["status"] == "ok"
+                   and (row["tool"], row["fingerprint"]) != (tool, fingerprint)), default=0)
+    attempts = [row for row in same if row.get("frozen_selection") and row["recorded_at"] > changed
+                and (row["tool"], row["fingerprint"]) == (tool, fingerprint)]
+    return not work_reference.may_attempt(len(attempts), failed=all(row["status"] == "error" for row in attempts),
+                                          retry=rule.get("max_retries", 0) == 1)
 
 
 def _waiting(state):
@@ -64,10 +97,22 @@ def direct_guards(state) -> list[str]:
     return sorted([*state.get("prior_direct", ()), *_open_direct(state).values()])
 
 
+def blocked_selections(state, tool, fingerprints) -> set[str]:
+    """Project the direct repeat guard. This does not grant access or reserve an action."""
+    pending = set(direct_guards(state))
+    rule = (state["binding"].get("selections") or {}).get(tool)
+    attempted = {row["fingerprint"] for row in state["nodes"].values()
+                 if row.get("tool") == tool and row.get("frozen_selection")}
+    if not pending and not attempted:
+        return set()
+    return {fp for fp in fingerprints if (pending and _direct_key(tool, fp) in pending)
+            or (rule is not None and fp in attempted and _selection_exists(state, state["nodes"], tool, fp, rule))}
+
+
 def recovery_view(state) -> dict[str, Any]:
     """Separate known unsent decisions from calls whose outcomes need verification."""
     claim = state.get("claim")
-    model = "none"
+    model = (state.get("interruption") or {}).get("model", "none")
     if claim:
         if claim.get("withdrawn"):
             model = "withdrawn"
@@ -202,53 +247,6 @@ def _awaiting_related(nodes, issues):
     return waiting
 
 
-def _questions(nodes):
-    """Derive coverage from explicit model links, without guessing the meaning of a read."""
-    questions = {k: row for k, row in nodes.items() if row["kind"] == "question" and row["status"] == "open"}
-    if not questions:
-        return {}
-    linked = {key: [] for key in questions}
-    for key, row in nodes.items():
-        if row["status"] in {"invalidated", "abandoned", "withdrawn"}:
-            continue
-        for target in row.get("targets", ()):
-            # Reads keep their own evidence when the question is replaced.
-            # Their original purpose must not transfer to the new version.
-            if (target in linked and row.get("recorded_at", 0) >= questions[target].get("recorded_at", 0)):
-                linked[target].append(key)
-    result = {}
-    for key, related in linked.items():
-        findings = [k for k in related if nodes[k]["kind"] == "finding"]
-        last = max((nodes[k].get("recorded_at", 0) for k in findings), default=0)
-        current = sorted(k for k in findings if nodes[k].get("recorded_at", 0) == last)
-        basis = {ref for k in current for ref in nodes[k]["refs"]}
-        reviewed = {nodes[k].get("request") for k in basis}
-        unreviewed = sorted(k for k in related if ("receipt" in nodes[k] or nodes[k]["status"] == "blocked")
-                            and nodes[k].get("observed_at", nodes[k].get("recorded_at", 0)) > last
-                            and nodes[k].get("same_view_as") not in basis
-                            and not (nodes[k].get("reused_from") and nodes[k]["reused_from"] in reviewed))
-        pending = sorted(k for k in related if nodes[k]["status"] in {"running", "planned"})
-        # A successful inspection establishes what the field contains.
-        # It cannot change the admission status of the underlying result.
-        sources = {nodes[k].get("source_node", k) for k in basis}
-        limits = sorted(k for k in sources | {nodes[n].get("source_node", n) for n in related}
-                        if nodes[k].get("receipt", {}).get("outline", {}).get("source_limits"))
-        status = "open"
-        if current:
-            supported = all(nodes[k]["status"] == "supported" for k in current)
-            complete = all(nodes[k]["status"] == "ok" for k in sources)
-            status = "review" if unreviewed or pending else "answered" if supported and complete else "limited"
-        result[key] = dict(status=status, findings=current, unreviewed=unreviewed, pending=pending,
-                           **({"source_limits": limits} if limits else {}))
-    return result
-
-
-def _outstanding(nodes, questions):
-    return [k for k, row in nodes.items() if row["kind"] in {"goal", "question", "commitment"}
-            and row["status"] in {"open", "suspended", "limited"}
-            and questions.get(k, {}).get("status") != "answered"]
-
-
 class HandoffView(TypedDict):
     judgments: dict[str, dict[str, Any]]
     other_judgments: int
@@ -257,8 +255,8 @@ class HandoffView(TypedDict):
 
 def handoff_view(nodes) -> HandoffView:
     """Project active business judgments only. History confers no execution or citation rights."""
-    coverage = _questions(nodes)
-    unresolved = set(_outstanding(nodes, coverage))
+    coverage = work_acceptance.question_reviews(nodes)
+    unresolved = set(work_acceptance.outstanding(nodes, coverage))
     priority = {}
     for key, row in nodes.items():
         kind, status = row["kind"], row["status"]
@@ -288,9 +286,37 @@ def handoff_view(nodes) -> HandoffView:
                        other_unresolved=len(unresolved.difference(keep)))
 
 
+def _missing_reads(nodes):
+    """Only an admitted receipt can discharge a required host read."""
+    return sorted(k for k, row in nodes.items() if row.get("host_required")
+                  and (row["status"] != "ok" or "receipt" not in row))
+
+
+def _admit_read_plan(nodes, plan, access, scope, revision, position):
+    """Install a closed graph of application-selected reads, without extending grants."""
+    require(isinstance(plan, list) and len(plan) <= MAX_EDITS, "Expected a bounded read plan")
+    jobs = []
+    for step in plan:
+        require(isinstance(step, dict) and type(step.get("required")) is bool
+                and not step.keys() - {"id", "version", "tool", "arguments", "depends", "after",
+                                       "bind", "purpose", "required"}
+                and "tool" in step and identifier(step.get("id")) not in nodes,
+                "Expected a new read with explicit required status")
+        jobs.append({k: v for k, v in step.items() if k != "required"})
+    # Validate in isolation. Previous revisions cannot supply implicit inputs.
+    admitted = revise({}, jobs, grants=access.grants, scope=scope, revision=revision)
+    require(len(nodes) + len(admitted) <= MAX_NODES, "Work graph full")
+    for step in plan:
+        admitted[step["id"]].update(host_required=step["required"], author="host", recorded_at=position)
+    for row in nodes.values():
+        row.pop("host_required", None)
+    nodes.update(admitted)
+
+
 def _resolved_limits(nodes, questions):
     """Identify prior limitations superseded by verified complete observations."""
     resolved = {k for item in nodes.values() if item["status"] == "resolved" for k in item["refs"]}
+    resolved.update(work_contract.bound_reads(nodes))
     # A complete issued sequence supersedes its partial intermediate pages.
     for item in nodes.values():
         if item.get("follow") and item["status"] == "ok" and not item.get("part_of"):
@@ -339,8 +365,9 @@ def _resolved_limits(nodes, questions):
 
 def delivery_limits(nodes, questions=None):
     """Conservative coverage for a plain-text delivery without an explicit resolution."""
-    questions = _questions(nodes) if questions is None else questions
-    outstanding = set(_outstanding(nodes, questions))
+    questions = work_acceptance.question_reviews(nodes) if questions is None else questions
+    outstanding = set(work_acceptance.outstanding(nodes, questions)) | set(_missing_reads(nodes))
+    outstanding.difference_update(work_contract.bound_reads(nodes))
     resolved, superseded_findings = _resolved_limits(nodes, questions)
     return [k for k, row in nodes.items() if
             k in outstanding
@@ -641,22 +668,36 @@ def _route(state, capacity, window: _Review | None = None, *, during=None) -> di
         return {"action": "new"}
     if state["status"] != "active":
         return {"action": state["status"], "result": state.get("result")}
-    if state["claim"] and during is None:
-        return {"action": "wait", "requests": [state["claim"]["request"]]}
-    pending = _waiting(state)
-    ready = _ready(state)
+    if (target := work_acceptance.report_target(state)) is not None:
+        return {"action": "report", "target": target, "through": state["seq"]}
+    output = work_acceptance.output_route(state)
+    if output == "publish":
+        return {"action": "direct", "through": state["seq"]}
+    if output == "limited":
+        return {"action": "limited", "reason": "output_incomplete"}
+    mode = "parallel" if during is not None else "occupied" if state["claim"] else "ordinary"
+    # An occupied slot is independent of every graph and budget input.
+    pending = [] if mode == "occupied" else _waiting(state)
+    ready = [] if mode == "occupied" else _ready(state)
     if during is not None:
         ready = [key for key in ready if key in state["claim"].get("continuing", {})]
-    if ready and len(pending) < capacity and state["read_count"] < state["max_reads"]:
+    can_run = bool(ready) and len(pending) < capacity and state["read_count"] < state["max_reads"]
+    held = (state.get("repair") or {}).get("stage") == "held"
+    budget = max(0, min(2, state["max_models"] - state["model_count"]))
+    action, with_issue = ROUTES[mode, can_run, held, bool(pending), budget]
+    if action != with_issue:
+        # Only construct the review when it can change the decision.
+        window = window or _review(state)
+        if window.ready:
+            action = with_issue
+    if action == "execute":
         return {"action": "execute", "ready": ready}
-    if during is not None:
-        return {"action": "wait", "requests": [during]}
+    if action == "wait":
+        return {"action": "wait", "requests": [state["claim"]["request"]] if state["claim"] else pending}
+    if action == "limited":
+        return {"action": "limited", "reason": "no_progress" if held else "model_budget"}
+    require(action == "model" and mode == "ordinary", "Invalid scheduling decision")
     window = window or _review(state)
-    # A final decision cannot deliver while any request is outstanding.
-    if pending and (not window.ready or state["model_count"] + 1 >= state["max_models"]):
-        return {"action": "wait", "requests": pending}
-    if state["model_count"] >= state["max_models"]:
-        return {"action": "limited", "reason": "model_budget"}
     # A reused partial window can still report the same gap. A new
     # failure or an earlier issue now ready for review takes priority.
     if not state["wake"] and not pending and not ready and set(window.ready).issubset(state["recent"]):
@@ -682,9 +723,10 @@ def _answer(nodes, answer):
     require(outcome in ("complete", "limited", "needs_input"), "Invalid outcome")
     basis = refs(answer.get("refs", []), nodes, MAX_NODES)
     require(all(nodes[k]["status"] in CITABLE and "receipt" in nodes[k] for k in basis), "Unverified citation")
-    outstanding = set(_outstanding(nodes, _questions(nodes)))
+    outstanding = set(work_acceptance.outstanding(nodes, work_acceptance.question_reviews(nodes))) | set(_missing_reads(nodes))
     limits = refs(answer.get("limits", []), nodes, MAX_NODES)
-    require(not outstanding or outcome != "complete" and outstanding <= set(limits), "Unreported open work")
+    outstanding.difference_update(work_contract.bound_reads(nodes))
+    work_acceptance.require_gaps(outstanding, outcome, limits)
     require(not any(r["status"] == "running" for r in nodes.values()), "Pending requests")
     require(not any(classify(nodes, k) == "ready" for k in nodes) or outcome != "complete", "Pending reads")
     return dict(text=text(answer.get("text"), 262144), outcome=outcome, limits=limits,
@@ -743,7 +785,7 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
     remaining = {"decision": 1, "question": 8, "finding": 16}
     for item in records:
         require(isinstance(item, dict) and item.get("kind") in ("decision", "finding", "question")
-                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets", "resolves"}
+                and not item.keys() - {"kind", "status", "text", "refs", "diagnostics", "id", "version", "targets", "quote", "resolves"}
                 and item.get("version") == 0 and identifier(item.get("id")) not in reserved
                 and (item["kind"] != "question" or item.get("status") == "open")
                 and (item["kind"] != "decision" or item.get("status") == "selected"), "Invalid judgment")
@@ -760,6 +802,38 @@ def _annotate(nodes, records, claim, state, access, external, *, final=False):
     annotated = revise(nodes, records, grants=access.grants, scope=state["scope"], revision=state["revision"])
     _check_local_edits(state, claim, annotated, records)
     return annotated
+
+
+def _lifecycle(state, kind, updates, details):
+    """Derive the host lifecycle from a domain-neutral event, before any I/O."""
+    require(not {"status", "revision"} & updates.keys(), "Lifecycle fields belong to the host")
+    require(state or kind == "instruction", "Work must start with an instruction")
+    after = {**state, **updates}
+    if kind == "instruction" or kind == "handoff" and details.get("reset"):
+        require(kind == "instruction" or state.get("status") != "interrupted",
+                "Interrupted work needs a new instruction")
+        if state.get("interruption"):
+            after["interruption"] = None
+        parent = state or updates.get("predecessor") or {}
+        cancelled = kind == "handoff" and state["status"] == "cancelled"
+        after.update(revision=parent.get("revision", 0) + 1, claim=None, result=None,
+                     status="cancelled" if cancelled else "active")
+    elif kind in {"retired_confirmed", "handoff"}:
+        require(state, "No work to reconcile")
+    else:
+        require(state.get("status") == "active", "Work is not active")
+        if kind == "interrupted":
+            after.update(status="interrupted", claim=None)
+        elif kind == "cancelled":
+            after.update(status="cancelled", claim=None)
+        elif kind in {"delivery", "model_timeout"} or kind == "decision" and "result" in updates:
+            after["status"] = "done"
+        elif kind not in {"dispatch", "observed", "withdrawn", "model_claim", "model_queue",
+                          "model_permit", "model_superseded", "decision", "inspect", "rejected", "model_failure"}:
+            raise InvalidPlan("Unknown work event")
+        if kind in {"decision", "inspect", "rejected", "model_failure", "model_timeout"}:
+            after["claim"] = None
+    return after
 
 
 class Work:
@@ -786,19 +860,28 @@ class Work:
         return state, access
 
     def _commit(self, state, updates, kind, **details):
+        if "nodes" in updates:
+            updates = dict(updates, nodes=work_contract.reconcile(updates["nodes"]))
         # Neither request IDs nor queue, permit or retry bookkeeping open
         # a new repair cycle. Only changes to the work can do that.
-        if (kind in {"decision", "inspect", "dispatch", "observed", "retired_confirmed", "withdrawn", "instruction"}
-                or kind == "handoff" and details.get("reset")):
+        delta = event_changes(state, updates) if kind == "decision" else updates
+        planned, progress = plan_transition(state, kind, delta, details)
+        if planned is not None:
+            updates = dict(updates, planned=planned)
+        if progress:
             if state.get("repair"):
                 updates = dict(updates, repair=None)
             if kind in {"dispatch", "observed", "retired_confirmed"} and state.get("wake") in {"repair", "replan"}:
                 updates = dict(updates, wake=None, diagnostic=None)
-        after = {**state, **updates}
+        if "result" in updates and "acceptance_policy" in state.get("scope", {}):
+            result = updates["result"]
+            review = work_acceptance.assess(state, updates.get("nodes", state["nodes"]), result)
+            updates = dict(updates, result=dict(result, acceptance=review))
+        after = _lifecycle(state, kind, updates, details)
         current = self._access()
         if after["binding"] != current.binding():
             raise PermissionError("Work grant changed")
-        if kind in {"model_claim", "model_permit", "delivery", "decision", "dispatch"}:
+        if kind in {"model_claim", "model_permit", "delivery", "decision", "dispatch", "model_timeout"}:
             require(not any(_expired(after["nodes"], current)),
                     "The rechecked observation changed. Verify the affected scope again.")
         return self.journal.append(state, after, kind, details)
@@ -823,18 +906,18 @@ class Work:
         require(state and expected == state["seq"], "Stale handoff")
         binding = access.binding()
         previous = state["binding"]
-        reset = any(binding[k] != previous[k] for k in ("run", "source", "authorization", "contracts"))
+        reset = any(binding.get(k) != previous.get(k)
+                    for k in ("run", "source", "authorization", "contracts", "selections", "direct"))
         updates: dict[str, Any] = {"binding": binding}
         if reset:
             nodes = carry_forward(state["nodes"], state["scope"], [], access.grants, reset=True)
-            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], claim=None, result=None, wake="revalidate", history=None,
+            updates.update(nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[], wake="revalidate", history=None,
                            retired_direct={}, prior_direct=direct_guards(state),
-                           unresolved={}, diagnostic=None, correction=None, selection=None,
-                           revision=state["revision"] + 1,
-                           status="cancelled" if state["status"] == "cancelled" else "active")
+                           unresolved={}, diagnostic=None, correction=None, selection=None)
         return self._commit(state, updates, "handoff", reset=reset)
 
-    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None):
+    def instruct(self, identity, instruction, *, scope, expected, carry=None, predecessor=None, prior_direct=None,
+                 read_plan=None, requirements=None, source_text=None):
         state, access = self._load()
         text(identity, 256)
         text(instruction, 262144)
@@ -844,8 +927,16 @@ class Work:
         require(prior_direct is None or predecessor and isinstance(prior_direct, list) and all(
                 isinstance(key, str) and len(key) == 64 and not set(key) - set("0123456789abcdef")
                 for key in prior_direct), "Invalid inherited action guard")
+        applied = {}
+        if source_text is not None:
+            text(source_text, 262144)
+            require(instruction.endswith(source_text), "Instruction source is absent")
+            applied = dict(content=digest([identity, source_text]), through=state.get("seq", 0) + 1)
         signature = digest([instruction, scope, carry] + ([predecessor] if predecessor else [])
-                           + ([prior_direct] if prior_direct else []))
+                           + ([{"source": applied["content"]}] if applied else [])
+                           + ([prior_direct] if prior_direct else [])
+                           + ([{"read_plan": read_plan}] if read_plan is not None else [])
+                           + ([{"requirements": requirements}] if requirements is not None else []))
         old = state.get("instructions", {}).get(identity)
         if old:
             require(old["digest"] == signature, "Instruction identity changed")
@@ -860,13 +951,21 @@ class Work:
                     and all(type(predecessor[k]) is int and predecessor[k] > 0 for k in ("revision", "through")),
                     "Invalid work predecessor")
         revision = (predecessor["revision"] if predecessor else expected) + 1
+        if read_plan is not None:
+            _admit_read_plan(nodes, read_plan, access, scope, revision, state.get("seq", 0) + 1)
+        if requirements is not None:
+            work_contract.amend(nodes, requirements, identity=identity, instruction=instruction,
+                                revision=revision, through=state.get("seq", 0) + 1)
+        # Without an explicit replacement, carry_forward invalidates affected
+        # inputs but retains their requirements. Never replay work on correction.
         previous = predecessor or state.get("predecessor")
         work_id = (predecessor or state).get("work_id") or "work-" + uuid4().hex
-        updates = dict(binding=access.binding(), instruction=instruction, scope=scope, revision=revision,
+        updates = dict(binding=access.binding(), instruction=instruction, scope=scope, action_contract=ACTIONS,
                        work_id=work_id, predecessor=previous,
                        correction=dict(through=state["seq"], revision=state["revision"]) if state else None,
-                       instructions={**state.get("instructions", {}), identity: dict(digest=signature, revision=revision)},
-                       nodes=nodes, claim=None, status="active", result=None, focus=[], recent=[], working=[], deferred=[], joining=[],
+                       instructions={**state.get("instructions", {}),
+                                     identity: dict(digest=signature, revision=revision, **applied)},
+                       nodes=nodes, focus=[], recent=[], working=[], deferred=[], joining=[],
                        diagnostic=None, history=None, selection=None,
                        settled=state.get("settled", {}), unresolved=state.get("unresolved", {}),
                        retired_direct=_open_direct(state), prior_direct=state.get("prior_direct", prior_direct or []),
@@ -879,6 +978,11 @@ class Work:
     def next(self, capacity=1, *, during=None):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         return _route(self._prepare()[0], capacity, during=during)
+
+    def contract_view(self):
+        state, _ = self._prepare()
+        require(state, "No instruction")
+        return work_contract.project(state)
 
     def snapshot(self):
         state, _ = self._load()
@@ -917,7 +1021,7 @@ class Work:
                     adopted.add((current["tool"], origin))
         candidates = {}
         for key, row in old["nodes"].items():
-            if (row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
+            if ("host_required" in row or row["kind"] not in {"read", "external"} or row["status"] != "ok" or row["depends"]
                     or row.get("member_of") or row.get("part_of") or row.get("follow") or row.get("repeat")
                     or row["receipt"].get("outline", {}).get("continuation_pointer")
                     or state["nodes"][key]["status"] != "invalidated" or row["revision"] != prior["revision"]
@@ -959,9 +1063,25 @@ class Work:
     def cancel(self):
         state, _ = self._load()
         if state.get("status") == "active":
-            self._commit(state, dict(status="cancelled", claim=None), "cancelled")
+            self._commit(state, {}, "cancelled")
 
-    def claim(self, *, capacity=1, historical=None, capabilities=None, managed=False):
+    def interrupt(self, *, owner, reason):
+        """Record an exited executor. This path can only take authority away.
+
+        The execution grant may already be revoked. The host must retain its
+        original binding digest. Compare-and-append fences a concurrent owner.
+        """
+        state = self.journal.load()
+        require(bool(state) and owner == digest(state["binding"]), "Interrupted work changed owner")
+        if state["status"] != "active":
+            return False
+        record = dict(owner=owner, through=state["seq"], reason=reason,
+                      ticket=digest(state["claim"]), model=recovery_view(state)["model"])
+        after = _lifecycle(state, "interrupted", dict(interruption=record), {})
+        self.journal.append(state, after, "interrupted", {})
+        return True
+
+    def claim(self, *, capacity=1, historical=None, capabilities=None, inputs=None, managed=False):
         require(type(capacity) is int and capacity > 0, "Invalid capacity")
         state, access = self._prepare()
         require(state.get("status") == "active" and not state["claim"], "No model decision due")
@@ -972,16 +1092,29 @@ class Work:
         attention = list(dict.fromkeys([*state["recent"], *window.ready]))
         packet = view(nodes, focus=state["focus"], recent=attention,
                       working=state.get("working", ()), deferred=state.get("deferred", ()))
-        questions = _questions(nodes)
+        guides = [k for k in packet["eligible_refs"] if nodes[k].get("tool") in access.guidance]
+        if guides:
+            packet["guidance_refs"] = guides
+            packet["eligible_refs"] = [k for k in packet["eligible_refs"] if k not in guides]
+        questions = work_acceptance.question_reviews(nodes)
         for key, coverage in questions.items():
             packet["objects"][key]["coverage"] = coverage["status"]
-        packet["open"] = _outstanding(nodes, questions)
+        packet["open"] = work_acceptance.outstanding(nodes, questions)
         reported = {k: {field: row[field] for field in ("text", "status", "refs", "diagnostics", "targets", "resolves") if field in row}
                     for k, row in nodes.items() if row["kind"] == "finding" and row["status"] != "invalidated"}
         for key in reported:
             packet["objects"].pop(key, None)
         packet["findings"] = reported
         packet["decision_need"] = _decision_need(state, packet, route["reason"], questions, access.grants, window)
+        if state.get("planned"):
+            packet["decision_need"]["planned"] = True
+        if missing := _missing_reads(nodes):
+            packet["decision_need"]["required_reads"] = missing
+        confirmed = {k: {"required": rule["required"], "read": rule["read"]}
+                     for k, row in nodes.items() if (rule := row.get("host_requirement"))
+                     and row["status"] == "open"}
+        if confirmed:
+            packet["decision_need"]["confirmed_requirements"] = confirmed
         if state.get("repair"):
             packet["decision_need"]["recovery"] = {
                 key: state["repair"][key] for key in ("stage", "since", "repeated", "attempts")
@@ -1027,6 +1160,8 @@ class Work:
         # that view in the claim digest without deriving grants from it.
         if capabilities:
             packet["capabilities"] = deepcopy(capabilities)
+        if inputs:
+            packet["inputs"] = deepcopy(inputs)
         if state.get("history"):
             packet["history"] = self.history(**state["history"])
         bindings = {k: {"inputs": dict(v.inputs), "outputs": dict(v.outputs)}
@@ -1064,7 +1199,7 @@ class Work:
         if evidence:
             claim["evidence"] = evidence
         self._commit(state, dict(claim=claim, recent=[], wake=None, diagnostic=None,
-                                 model_count=state["model_count"] + 1), "model_claim")
+                                 model_count=state["model_count"] + 1), "model_claim", capacity=capacity)
         return {"request": request, "view": packet, "digest": claim["digest"]}
 
     @staticmethod
@@ -1075,14 +1210,32 @@ class Work:
         require(all(key in state["nodes"] and digest(state["nodes"][key]) == fingerprint
                     for key, fingerprint in claim["inputs"].items()), "Decision inputs changed")
         if response and ("dispatch_owner" in claim or "dispatch" in claim):
-            require(claim.get("permitted") is True, "No send permission for this response")
+            require(claim.get("permitted") is True and claim.get("dispatch_owner") == digest(state["binding"]),
+                    "No current send permission for this response")
         return claim
+
+    def deliver_timeout(self, request, dispatch, build_answer):
+        """Seal the live permit with a host-only result. No model response is admitted."""
+        state, _ = self._load()
+        claim = self._claimed(state, request, response=True)
+        require(claim.get("dispatch") == text(dispatch, 128) and claim.get("permitted") is True
+                and not state["recent"] and not state["unresolved"] and not direct_guards(state)
+                and state["scope"].get("acceptance_policy") == work_acceptance.POLICY,
+                "Cannot deliver from this model timeout")
+        answer = build_answer(deepcopy(state["nodes"]))
+        result = _answer(state["nodes"], answer)
+        require(result["outcome"] == "limited" and result["references"], "Missing partial delivery")
+        record = dict(owner=digest(state["binding"]), reason="timeout", through=state["seq"],
+                      ticket=digest(claim), model="permitted")
+        self._commit(state, dict(interruption=record, result=result), "model_timeout",
+                     request=request, dispatch=dispatch)
+        return result["text"]
 
     def fail_model(self, request, reason):
         state, _ = self._load()
         self._claimed(state, request)
         require(reason in ("confirmed_failure", "confirmed_not_sent"), "Verify the pending request first")
-        self._commit(state, dict(claim=None, wake="retry", diagnostic=reason,
+        self._commit(state, dict(wake="retry", diagnostic=reason,
                                  recent=state["claim"]["recent"] + state["recent"]),
                      "model_failure", request=request)
 
@@ -1132,14 +1285,13 @@ class Work:
         claim = self._claimed(state, request, response=True)
         diagnostic = text(diagnostic)
         previous = state.get("repair") or {}
-        stage = "correct" if previous.get("stage") is None else "replan"
+        stage = ON_REJECT[previous.get("stage", "clear"), bool(state["recent"])]
         # A proposal made before a concurrent receipt did not get a chance
         # to consider it. Charge no failed correction to the new view.
-        recovery = None if state["recent"] else dict(
+        recovery = None if stage == "clear" else dict(
             stage=stage, since=previous.get("since", claim["through"]), constraint=digest(diagnostic),
-            repeated=previous.get("constraint") == digest(diagnostic),
-            attempts=previous.get("attempts", 0) + 1)
-        self._commit(state, dict(claim=None, wake="replan" if recovery and stage == "replan" else "repair",
+            repeated=previous.get("constraint") == digest(diagnostic))
+        self._commit(state, dict(wake="replan" if recovery and stage == "replan" else "repair",
                                  repair=recovery, diagnostic=diagnostic,
                                  recent=list(dict.fromkeys([*claim["recent"], *state["recent"]]))),
                      "rejected", request=request, recovery=stage if recovery else "changed")
@@ -1150,7 +1302,8 @@ class Work:
         claim = self._claimed(state, request, response=True)
         _annotate(state["nodes"], records, claim, state, access, (), final=True)
 
-    def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False):
+    def decide(self, request, proposal, *, external=(), records=None, build_answer=None, require_assessments=False,
+               fallback_questions=None):
         """Accept model edits and host-attested direct calls together, or none."""
         state, access = self._load()
         claim = self._claimed(state, request, response=True)
@@ -1166,7 +1319,7 @@ class Work:
                     and set(record) == {"key", "through"} and isinstance(record["key"], str)
                     and record != state.get("history"), "Invalid history selection")
             self.history(**record)
-            self._commit(state, dict(claim=None, history=record, wake="inspect", recent=claim["recent"] + state["recent"]),
+            self._commit(state, dict(history=record, wake="inspect", recent=claim["recent"] + state["recent"]),
                          "inspect", request=request, selection=record)
             return
         changes = proposal.get("changes", [])
@@ -1191,12 +1344,26 @@ class Work:
                     raise
                 note["record_omitted"] = True
                 note["record_stage"] = "admission" if records else "normalization"
+                if (fallback_questions and build_answer is None and
+                        (external or any("tool" in c for c in changes))):
+                    try:
+                        require(isinstance(fallback_questions, list) and all(
+                            isinstance(q, dict) and q.get("kind") == "question"
+                            and set(q) - {"quote"} == {"id", "version", "kind", "text", "status"}
+                            for q in fallback_questions), "Only independent questions may survive")
+                        nodes = _annotate(nodes, fallback_questions, claim, state, access, external)
+                    except InvalidPlan:
+                        note["questions_omitted"] = True
+                    else:
+                        changes = [*changes, *fallback_questions]
+                        note["retained_questions"] = [q["id"] for q in fallback_questions]
         directions = [c["id"] for c in changes if c.get("kind") == "decision" and c.get("status") == "selected"]
         targets = nodes[directions[0]].get("targets", directions) if len(directions) == 1 else []
         for edit in changes:
             require(edit["id"] not in selection and not set(edit.get("refs", [])).intersection(selection),
                     "Review rechecked observations before editing or citing them")
             prior = state["nodes"].get(edit["id"])
+            require(not prior or "host_required" not in prior, "Only the host can revise an admitted read")
             require(not prior or edit["id"] in claim["inputs"] or (
                     prior["status"] == "planned" and claim.get("continuing", {}).get(edit["id"]) == digest(prior)),
                     "Cannot edit a concurrent read")
@@ -1220,6 +1387,11 @@ class Work:
         pending = set(direct_guards(state)) if external else set()
         for call in external:
             key = identifier(call["id"])
+            require(access.direct is None or call["tool"] in access.direct, "Direct action not granted")
+            if "report" in call:
+                require(call["report"] is True and call["tool"] in access.reports
+                        and state["scope"].get("acceptance_policy") == work_acceptance.POLICY,
+                        "Result reporting not granted")
             require(key not in nodes and call["request"] not in state.get("retired_direct", {})
                     and call["request"] not in state["settled"]
                     and not any(row.get("request") == call["request"] for row in nodes.values()),
@@ -1229,11 +1401,18 @@ class Work:
             require(all(_direct_key(call["tool"], call[field]) not in pending for field in
                         ("fingerprint", "original_fingerprint") if field in call),
                     "The same action has an unconfirmed outcome. Check its original request before repeating it.")
+            rules = state["binding"].get("selections")
+            frozen = call["tool"] in rules if rules is not None else call.get("frozen_selection") is True
+            if frozen:
+                rule = rules[call["tool"]] if rules is not None else {}
+                require(not _selection_exists(state, nodes, call["tool"], call["fingerprint"], rule),
+                        "This input or catalog selection was already made. Use its result or choose a different action.")
             nodes[key] = dict(kind="external", status="running", version=1, revision=state["revision"],
                               request=text(call["request"], 256), tool=text(call["tool"], 256),
                               fingerprint=text(call["fingerprint"]), scope=state["scope"], depends=[], refs=[],
-                              author="host", text=text(call.get("purpose") or call["tool"], 240),
-                              targets=targets, recorded_at=state["seq"] + 1)
+                              **({"frozen_selection": True} if frozen else {}),
+                              **({"report": True} if call.get("report") else {}),
+                              author="host", text=text(call.get("purpose") or call["tool"], 240), targets=targets, recorded_at=state["seq"] + 1)
         # Tool use alone is not a review. Keep the prior material available
         # across discovery and inspection until a judgment replaces it.
         reviewed = {k for r in nodes.values() if r["kind"] == "finding" and r["status"] != "invalidated"
@@ -1252,7 +1431,7 @@ class Work:
         # rejected proposals and a lost lease cannot consume a presentation.
         deferred = [key for key in claim.get("deferred", ()) if nodes[key] == state["nodes"][key]]
         joining = [k for k in claim.get("joining", ()) if nodes[k] == state["nodes"][k]]
-        updates: dict[str, Any] = dict(claim=None, nodes=nodes, focus=focus, history=None, working=working,
+        updates: dict[str, Any] = dict(nodes=nodes, focus=focus, history=None, working=working,
                                       deferred=deferred, joining=joining)
         actions = [c["id"] for c in changes if ("tool" in c or c.get("op") == "resume")
                    and nodes[c["id"]] != state["nodes"].get(c["id"])]
@@ -1275,7 +1454,7 @@ class Work:
             # Only the host can supply this callback. Optional final findings
             # and the normalized delivery share a single revision check.
             answer = build_answer(deepcopy(nodes)) if build_answer is not None else proposal["answer"]
-            updates.update(result=_answer(nodes, answer), status="done")
+            updates.update(result=_answer(nodes, answer))
         elif "focus" in proposal and not changes and not external:
             require(focus and focus != state["focus"], "Already in focus")
             updates.update(wake="inspect")
@@ -1286,24 +1465,45 @@ class Work:
                      author="model", **note)
         return updates.get("selection")
 
-    def finish_limit(self, message, *, expected, capacity):
-        """Close only a verified stalled or exhausted view, without a synthetic model response."""
+    def finish_limit(self, message, *, expected, capacity, additional_limits=(), references=()):
+        """Close a stalled, exhausted or incomplete selected operation without a model response."""
         state, _ = self._prepare()
         require(type(capacity) is int and capacity > 0 and type(expected) is int and state.get("seq") == expected,
                 "Work changed before the limited reply")
         route = _route(state, capacity)
-        require(route["action"] == "limited" and route["reason"] == "model_budget"
+        require(route["action"] == "limited" and route["reason"] in {"no_progress", "model_budget", "output_incomplete"}
                 and not _waiting(state), "Work can still progress")
-        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=delivery_limits(state["nodes"])))
-        self._commit(state, dict(result=result, status="done"), "delivery", author="host", reason=route["reason"])
+        limits = list(dict.fromkeys([*delivery_limits(state["nodes"]), *additional_limits]))
+        result = _answer(state["nodes"], dict(text=message, outcome="limited", limits=limits, refs=list(references)))
+        self._commit(state, dict(result=result), "delivery", author="host", reason=route["reason"])
         return result["text"]
 
-    def deliver(self, answer):
-        """Only for an application-owned, explicitly satisfied delivery contract."""
-        state, _ = self._load()
-        require(state.get("status") == "active" and not state["claim"], "Not available for delivery")
+    def report(self, answer, *, target, expected):
+        """Publish one selected result. It cannot close an unregistered instruction."""
+        state, _ = self._prepare()
+        require(type(expected) is int and expected == state.get("seq") and target is not None
+                and work_acceptance.report_target(state) == target, "Selected result changed")
         result = _answer(state["nodes"], answer)
-        self._commit(state, dict(result=result, status="done"), "delivery", author="host")
+        require(result["outcome"] == "complete" and not result["limits"]
+                and set(result["references"]) == {target}, "Missing selected result")
+        self._commit(state, dict(result=dict(result, reported_from=target)), "delivery", author="host",
+                     reason="selected_report")
+
+    def deliver(self, answer, *, expected=None):
+        """Only for an application-owned, explicitly satisfied delivery contract."""
+        state, _ = self._prepare()
+        require(state.get("status") == "active" and not state["claim"], "Not available for delivery")
+        output = "output_read" in state["scope"]
+        require(not output or expected is not None and work_acceptance.output_route(state) == "publish",
+                "Selected read is not ready for delivery")
+        result = _answer(state["nodes"], answer)
+        if expected is not None:
+            require(type(expected) is int and expected == state["seq"], "Work changed before direct delivery")
+            assessment = work_acceptance.assess(state, state["nodes"], result)
+            require(work_acceptance.direct_reply(closed=not delivery_limits(state["nodes"]),
+                                                 verdict=assessment["verdict"]), "Incomplete direct delivery")
+        self._commit(state, dict(result=result), "delivery", author="host",
+                     **({"reason": "selected_output"} if output else {}))
 
     def dispatch(self, capacity=1, *, during=None):
         """Return only newly committed requests. Never re-send an unresolved request."""
@@ -1360,7 +1560,8 @@ class Work:
                               **({"fresh": True} if action.fresh else {})))
         self._commit(state, dict(nodes=nodes, read_count=state["read_count"] + len(calls), recent=recent,
                                  unresolved=unresolved),
-                     "dispatch", requests=[c["request"] for c in calls], **({"during": during} if during else {}))
+                     "dispatch", capacity=capacity, requests=[c["request"] for c in calls],
+                     **({"during": during} if during else {}))
         return calls
 
     def confirm_retired(self, request, tool, fingerprint):

@@ -43,3 +43,35 @@ it('keeps identical text literal inside a code fence and outside a table', () =>
   expect(screen.getByText(row)).toBeTruthy()
   expect(container.querySelector('pre code')?.textContent).toContain(row)
 })
+
+
+it('repairs reader emphasis at CJK boundaries without rewriting escaped text, math or code', () => {
+  const text = [
+    '在**【接入层】**通过接口接入。**告警（预警级）**立即记录。',
+    '',
+    '- ** 【检测算法·在线】 ** 估算。',
+    '- **【告警分级】** 记录。',
+    '',
+    '| 说明 | 值 |',
+    '| --- | --- |',
+    '| **【态势展示方式】**显示 | ** 【处置建议自动生成】 ** |',
+    '',
+    '`**【保留代码】**`',
+    '',
+    '```md',
+    '** 【代码块】 **',
+    '```',
+    '',
+    '\\*\\*【字面量】\\*\\* 和 2 ** 3 ** 4。',
+    '',
+    '普通说明 **未结束',
+  ].join('\n')
+  const {container} = render(<MarkdownContent>{text}</MarkdownContent>)
+  expect(Array.from(container.querySelectorAll('strong'), e => e.textContent)).toEqual([
+    '【接入层】', '告警（预警级）', '【检测算法·在线】', '【告警分级】', '【态势展示方式】', '【处置建议自动生成】',
+  ])
+  expect(container.querySelector('code')?.textContent).toBe('**【保留代码】**')
+  expect(container.querySelector('pre code')?.textContent).toContain('** 【代码块】 **')
+  expect(container.textContent).toContain('**【字面量】** 和 2 ** 3 ** 4')
+  expect(container.textContent).toContain('**未结束')
+})

@@ -608,3 +608,21 @@ def test_management_for_forwards_prior_result_refs_and_validates():
     assert checked_management(management)['prior_result_refs'] == [res_ref]
     with pytest.raises(ValueError, match='structural context'):
         checked_management({**management, 'prior_result_refs': ['result:bad']})
+
+
+@pytest.mark.parametrize('raw', ['{"summary":"unfinished","answer":', '{"a":1,"verdict":"malformed"}',
+                                 '{"answer":"first","answer":"second","summary":"message"}'])
+def test_live_conversation_has_one_limited_reply_for_unconfirmed_body(raw, monkeypatch):
+    from capstone_agent.answer_presentation import UNCONFIRMED
+
+    executor = governed_executor()
+    execute = executor.execute
+    executor.execute = lambda request, control, emit: replace(execute(request, control, emit), answer=raw)
+    store = _store(executor, 'enterprise-research')
+    monkeypatch.setattr('capstone_agent.answer_core_summary.summarize_answer',
+                        lambda *args: pytest.fail('No second model may guess a failed body'))
+    run_pending_attempt(store, native_runtime_factory(executor), worker_id='native', implementation_family='native')
+    final, = [event.payload for event in store.read_events('thr_unscoped', 0).events
+              if event.event_type == 'attempt_completed']
+    assert final['answer'] == UNCONFIRMED and final['admission']['mode'] == 'limited'
+    assert 'answer_core_summary' not in final and 'work_fulfillment' not in final

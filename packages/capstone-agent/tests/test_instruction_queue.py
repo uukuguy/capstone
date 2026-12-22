@@ -126,3 +126,36 @@ def test_pending_supplement_starts_after_completed_attempt_only():
     _, _, _, deferred, _ = prepare_replacement(
         successor, settled, attempt_next.attempt_id, submission, phase='completed')
     assert deferred['input']['text'] == 'Save the result'
+
+
+def test_verifier_rejects_changed_target_reordered_transport_and_lost_identity():
+    from dataclasses import replace
+    from capstone_agent.session_verification import verify_command, verify_transport
+    from capstone_agent.thread_protocol import ThreadProtocolError, ThreadSnapshot, RunSnapshot
+
+    base = ThreadSnapshot("thr_verify", RunSnapshot("run_verify", "open"), None, None, None, 0, 0,
+                          minimum_protocol_version=2)
+    first = {"work_id": "one", "revision": 4}
+    second = {"work_id": "two", "revision": 8}
+    before = replace(base, works=(first, second))
+    command = {"thread_id": "thr_verify", "kind": "work_message",
+               "target": {"id": "one", "expected_revision": 4}}
+    new = {**first, "revision": 5}
+    after = replace(before, works=(new, second))
+    verify_command(before, command, (after, None, new))
+    for proposal in (replace(after, works=(new,)), replace(after, thread_id="other"),
+                     replace(after, works=(new, {**second, "revision": 9})), before):
+        with pytest.raises(ThreadProtocolError):
+            verify_command(before, command, (proposal, None, new))
+    with pytest.raises(ThreadProtocolError):
+        verify_command(before, command, (after, "revision_conflict", None))
+    a, b = submit(submit([], "a", "First", "old"), "b", "Next", "old")
+    for proposal, identity, attempt, event in (
+        ([a, dict(b, state="delivering")], "b", "old", "reserve"),
+        ([dict(a, state="admitted"), b], "a", "old", "acknowledge"),
+        ([dict(a, state="delivering"), b], "a", "new", "reserve"),
+        ([dict(a, state="withdrawn", text="Changed"), b], "a", None, "withdraw"),
+        ([dict(a, state="delivering")], "a", "old", "reserve"),
+    ):
+        with pytest.raises(ThreadProtocolError):
+            verify_transport([a, b], proposal, identity, attempt, event)

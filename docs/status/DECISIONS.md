@@ -1,5 +1,34 @@
 # Architectural Decisions
 
+## 2026-12-22 — Preserve useful progress with traceable results and available next actions
+
+- Capstone supports decisions over enterprise data. Users can act on checked
+  results while a question remains open. The user judges when the result is
+  sufficient. A run ending does not settle that question.
+- The state machine owns progression and authorization. The verification
+  layer checks that selected results retain their source and public content.
+  For pending work, each selected item needs a next action supported by its
+  state. An action proposal has no execution authority.
+- The first adapter covers versioned time-series reports. The App also gates
+  progress entries by attempt and public visibility. An internal diagnostic
+  count cannot stand in for a list of outstanding business tasks.
+  See the [executable example](../../tools/harness_verification/HANDOFF.md).
+
+## 2026-12-22 — Check recurring execution failures against a formal specification first
+
+- The state machine selects the next step. The verification layer constrains
+  permitted transitions. For each recurring failure, capture a counterexample
+  and identify the facts that a program can decide. Specify the safety or
+  progress property before selecting a repair.
+- For a finite decision, prefer a table derived from a proved specification.
+  For ordering, concurrency and recovery, check the state model and replay
+  real event sequences. Include a failing mutation, online enforcement and
+  an end-to-end check of the user's task.
+- Record assumptions and remaining semantic questions. A valid partial
+  delivery does not prove that the original task succeeded. See the
+  [verification pipeline](../../tools/harness_verification/README.md) and
+  [execution contract](../superpowers/specs/2026-12-21-harness-task-contract.md).
+
 ## 2026-09-22 — Capstone Domain Packs integrate business APIs/frameworks rather than replacing agent orchestrators
 
 - **Decision:** Capstone Domain Packs encapsulate existing business APIs, domain frameworks (such as pandapower/PyPSA), and authority rules—comparable to Semantic Kernel Plugins, SAP CAP `@cap-js/mcp`, and Composio/Arcade—rather than competing as a generic agent orchestrator or workflow engine.

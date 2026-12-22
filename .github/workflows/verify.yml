@@ -717,8 +717,9 @@ jobs:
           kernel=packages/capability-agent-kernel
           uv run --project packages/pandapower-application pyright \
             "$kernel"/src/capability_agent/runtime/work_*.py "$kernel"/tests/runtime/test_work*.py \
-            "$src"/{native_work,reader_update,delegated_runtime,general_pi_executor,general_pi_storage,general_pi_server,data_gateway_relay}.py \
+            "$src"/{native_work,native_materials,native_series,native_series_report,reader_update,delegated_runtime,general_pi_executor,general_pi_storage,general_pi_server,data_gateway_relay}.py \
             "$tests"/test_{native_work,reader_update}.py
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --project packages/pandapower-application python -m pytest -q tools/tests/test_native_series.py
           uv run --project "$kernel" python -m pytest -q "$kernel"/tests/runtime/test_work*.py "$kernel"/tests/test_boundaries.py
           uv run --project packages/capstone-agent python -m pytest -q \
             "$tests"/test_{native_work,reader_update,delegated_runtime,general_pi_server,general_pi_executor,model_request_pool_events,data_gateway_relay}.py \

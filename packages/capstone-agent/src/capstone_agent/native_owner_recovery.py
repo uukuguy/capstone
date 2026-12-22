@@ -3,6 +3,7 @@ from hashlib import sha256
 import logging
 from types import SimpleNamespace
 
+from .answer_presentation import UNCONFIRMED
 from .native_failure_origin import native_failure_origin
 
 
@@ -32,6 +33,11 @@ def recover_exited_native_deliveries(service, executor) -> int:
                         or (result.task_id, result.parent_attempt_id) != (task_id, attempt_id)
                         or result.to_document()['executor_identity'] != binding['executor_identity']):
                     raise ValueError('native receipt identity differs from the original instruction')
+                receipt = result.work_receipt
+                if receipt and 'applied' in receipt and (
+                        receipt['owner'] != binding.get('work_owner')
+                        or receipt['applied'][0]['content'] != binding.get('instruction_digest')):
+                    raise ValueError('native work does not match the admitted instruction')
                 outcome = 'ineligible'
                 if result.status in {'failed', 'cancelled'}:
                     code = (result.failure or {}).get('code')
@@ -66,23 +72,19 @@ def recover_exited_native_deliveries(service, executor) -> int:
                                 artifact = {**artifact, 'verified_prefix': prefix}
                             artifacts.append(artifact)
                     if len(artifacts) == len(projected):
-                        answer, summary = result.answer, None
-                        if binding['delivery_recovery_format'] == 'formal-and-core/1':
-                            from .answer_layout import reader_bundle, resolve_answer_layout
-                            from .answer_presentation import UNCONFIRMED
-                            layout = resolve_answer_layout(answer)
-                            if layout:
-                                answer, summary = layout.formal_markdown, layout.summary_markdown
-                            elif (bundle := reader_bundle(answer)) is not None:
-                                answer, summary = bundle.answer, bundle.summary
-                            else:
-                                answer = UNCONFIRMED
+                        from .answer_layout import admit_native_answer
+                        bundle = admit_native_answer(result.answer, core=binding['delivery_recovery_format'] == 'formal-and-core/1')
+                        answer, summary = (bundle.answer, bundle.summary) if bundle else (UNCONFIRMED, None)
                         payload = terminal_payload_for_admission(
                             AdmittedAttemptAnswer(answer, 'limited', 'limited')
-                            if binding['delivery_recovery_format'] == 'formal-and-core/1' and answer == UNCONFIRMED
+                            if bundle is None
                             else AdmittedAttemptAnswer(answer, 'offline_information', 'general_knowledge'))
                         if summary:
                             payload['answer_core_summary'] = summary
+                        if result.work_receipt is not None and bundle is not None:
+                            payload['work_fulfillment'] = result.fulfillment()
+                            if (application := result.applied_instructions()) is not None:
+                                payload['work_application'] = application
                         outcome = 'recovered'
         except Exception as error:
             logging.getLogger(__name__).warning(

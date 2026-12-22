@@ -929,3 +929,20 @@ test('thin tool view delegates discovery-owned tools even when marked stable and
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+
+test('a domain publication cannot inject an unbound gateway guide into the reasoning loop',()=>{
+  const publication={description:'Inspect a published model',inputSchema:{type:'object'}};
+  for(const workRuntime of [undefined,{}]){
+    const config={thinInitialContext:true,workRuntime,
+      applicationPolicy:{allowed_tools:['agent_tool_search','agent_tool_load','pack_inspect']},
+      domainTools:{onDemandTools:true,catalog:{tools:{pack_inspect:publication}}}};
+    const discovery=host.createApplicationToolDiscovery(config);
+    const hooks={};
+    discovery.configure({on:(name,handler)=>{hooks[name]=handler;}});
+    const guidance=hooks.before_agent_start?.({systemPrompt:'Current turn.'})?.systemPrompt??'Current turn.';
+    assert.doesNotMatch(guidance,/physical partition|gateway|Before expanding a retrieval/i);
+    assert.ok(guidance.length<1100);
+    discovery.close();
+  }
+});

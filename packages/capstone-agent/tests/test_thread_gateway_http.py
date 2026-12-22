@@ -317,3 +317,44 @@ def test_new_session_read_returns_registered_gateway_without_live_reload():
         failed = client.post(base + '/refresh', json={})
         assert failed.status_code == 503 and failed.json()['detail']['code'] == 'gateway_timeout'
         assert executor.calls == [True]
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_message_can_proceed_without_granting_a_missing_gateway(pinned):
+    from capstone_agent.host_api import create_host_app
+    from capstone_agent.thread_gateway import publication_binding
+    from test_thread_http_api import _Ledger, WorkerRegistry
+    from capstone_agent.pi_delegation import PiHTTPFailure
+
+    service, thread = empty_service()
+    if pinned:
+        service.select_thread_gateway(thread, publication_binding(publication()))
+        service.lock_thread_gateway(thread)
+    prior = service.read_thread_gateway(thread)
+    reads = []
+
+    class Offline:
+        def thread_gateway_publication(self, binding=None, *, refresh=False, cached_only=False):
+            reads.append((binding, refresh, cached_only))
+            raise PiHTTPFailure(503, 'gateway_timeout')
+
+    app = create_host_app(_Ledger(), WorkerRegistry(()), operator_token='hosted-secret',
+        allowed_hosts={'localhost'}, allowed_origins={'http://localhost:5173'},
+        thread_open_access=True, thread_service=service, native_artifact_executor=Offline())
+    with TestClient(app, base_url='http://localhost', headers={'Capstone-Thread-Version':'2'}) as client:
+        url = '/api/v1/threads/' + thread + '/commands'
+        response = client.post(url, json=message(thread))
+        assert response.status_code == 202 and response.json()["status"] == "accepted"
+        assert reads == [(prior, False, True)]
+        first = service.claim_attempt('first', 30)
+        frozen = first.submission['_native_execution']['capability']['data_gateway']
+        assert frozen['available'] is False and "catalog" not in frozen
+        assert frozen['session_binding']['instance_id'] == ('instance-one' if pinned else None)
+        assert frozen['session_binding']['locked'] == pinned
+        assert "hosted-secret" not in str(first.submission)
+        service.finish_attempt(first, phase='completed', payload={'answer': 'Done'})
+        work = service.snapshot(thread).works[0]
+        second = client.post(url, json=message(thread, 'two', work['revision'], work['work_id']))
+        assert second.status_code == 202 and second.json()["status"] == "accepted"
+        if pinned:
+            assert service.read_thread_gateway(thread) == prior

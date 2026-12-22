@@ -261,6 +261,54 @@ const event = (eventType: string, eventSeq: number, payload: Record<string, unkn
   occurredAt, visibility: 'public', payload,
 })
 
+it('marks a read-only progress reply with its time and the subsequent outcome of that work', async () => {
+  const progress = event('work_progress_reported', 2, {
+    schema:'work-progress/1', text:'现在算到哪里了', answer:'任务正在执行。', through:1,
+    work_id:'job', source_attempt_id:'original', phase:'running',
+  })
+  const start = event('command_accepted',1,{kind:'send_auto',payload:{text:'原任务'}},'original')
+  const result = event('attempt_completed',3,{work_id:'job',answer:'本轮测量结果。',work:{task_state:{
+    schema:'capstone-task-state/1',revision_ref:'original',fulfillment:{outcome:'limited',gap_count:0},
+  }}},'original')
+  const props = {disabled:false,inlineExecution:true,isRunning:false,activity:[],onSend:async()=>{},onCancel:async()=>{}}
+  const view = render(<CapstoneAssistantThread {...props} events={[start,progress]}/>)
+  const then = await screen.findByLabelText('进度查询记录')
+  expect(then.textContent).toContain('查询时')
+  expect(then.querySelector('time')?.dateTime).toBe(progress.occurredAt)
+  expect(within(then).queryByRole('button')).toBeNull()
+  view.rerender(<CapstoneAssistantThread {...props} events={[start,progress,result]}/>)
+  const jump = await screen.findByRole('button',{name:'查看原任务答复'})
+  const snapshot = screen.getByLabelText('进度查询记录')
+  expect(snapshot.textContent).toContain('任务正在执行。')
+  expect(snapshot.textContent).toContain('原任务已有进展记录，可接着处理。')
+  const target = view.container.querySelector<HTMLElement>('[data-message-id="assistant-original"]')!
+  target.scrollIntoView = vi.fn()
+  fireEvent.click(jump)
+  expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+  for (const unrelated of [{...result, attemptId:'other'}, {...result,threadId:'other'}, {...result,runId:'other'},
+      {...result,payload:{...result.payload,work_id:'other'}}, {...result,visibility:'internal' as const},
+      {...result,eventSeq:1}]) {
+    const row = projectAssistantMessages([start, progress, unrelated as EventEnvelope])
+      .find(item=>item.id==='progress-evt_2')
+    expect(row?.metadata?.custom?.progressFollowup).toBeUndefined()
+  }
+})
+
+it('keeps a saved progress exchange separate from the eventual answer', () => {
+  const payload={schema:'work-progress/1',text:'现在算到哪里了',answer:'已接收。',through:1}
+  const rows=projectAssistantMessages([
+    event('command_accepted',1,{kind:'send_auto',payload:{text:'原任务'}},'original'),
+    event('work_progress_reported',2,payload),
+    event('attempt_completed',3,{answer:'独立的最终答复。'},'original'),
+  ])
+  expect(rows.map(m=>m.content)).toEqual(['原任务',[{type:'text',text:'独立的最终答复。'}],'现在算到哪里了','已接收。'])
+  expect(rows[3].status?.type).toBe('complete')
+  expect(rows[3].metadata?.custom?.attemptId).toBeUndefined()
+  expect(projectAssistantMessages([event('work_progress_reported',2,payload,'foreign')])).toHaveLength(0)
+  expect(projectAssistantMessages([event('work_progress_reported',2,{...payload,through:0})])).toHaveLength(0)
+  expect(projectAssistantMessages([event('work_progress_reported',2,{...payload,answer:'{"answer":"no"}'})])).toHaveLength(0)
+})
+
 describe('CapstoneAssistantThread', () => {
   // Public boundaries from real Attempt attempt_83571febfda61ed7 (2026-10-25).
   it('keeps recorded host lifecycle stages out of direct answer and tool-chain focus', () => {
@@ -647,6 +695,16 @@ describe('CapstoneAssistantThread', () => {
     const retry=native(4,'tool_execution_start',{tool_call_id:'call_retry'})
     expect(projectAssistantActivity([started,ended,observation,retry])).toMatchObject([{label:'read',status:'failed',finishedAt:ended.occurredAt,durationMs:1000},{label:'read',status:'running'}])
     expect(projectAssistantActivity([{...observation,payload:{...observation.payload,reference:{kind:'native_tool_observation',task_id:'pi_live',parent_attempt_id:'other_attempt',metadata:{tool_name:'read',tool_call_id:'call_live'}}}}])).toEqual([])
+  })
+  it('does not describe rejected requests as successful tool calls after a visible reply',()=>{
+    const events = [
+      event('runtime_event',1,{task_id:'pi_live',native_type:'tool_execution_start',tool_name:'read',tool_call_id:'call_a'},'native_attempt'),
+      event('runtime_event',2,{task_id:'pi_live',native_type:'tool_execution_end',tool_name:'read',tool_call_id:'call_a',is_error:true},'native_attempt'),
+      event('attempt_completed',3,{answer:'已停止重试。'},'native_attempt'),
+    ]
+    render(<CapstoneAssistantThread events={events} disabled={false} isRunning={false} activity={projectAssistantActivity(events)} onSend={async()=>{}} onCancel={async()=>{}} />)
+    expect(screen.getByText(/已记录 1 次工具调用/)).toBeTruthy()
+    expect(screen.queryByText(/已完成 1 次工具调用/)).toBeNull()
   })
   it('opens the same numbered instruction products from both message toolbars',()=>{
     const open=vi.fn()
@@ -2111,8 +2169,42 @@ describe('CapstoneAssistantThread', () => {
     expect(viewport.scrollTop).toBe(0)
   })
 
+  it.each(['attempt_completed', 'attempt_delivery_recovered'] as const)(
+    'preserves scope verdicts without promoting a reported answer on %s', eventType => {
+      const cases = [
+        ['reported', '已答复', 0], ['complete', '已完成', 0], ['limited', '可继续', 1],
+        ['needs_input', '待确认', 0], ['future', '已答复', 0], ['complete', '已答复', -1],
+      ] as const
+      const events = cases.map(([outcome, , gap_count], index) => {
+        const attempt = 'attempt_' + (index + 1)
+        const work = {task_state:{schema:'capstone-task-state/1',revision_ref:attempt,fulfillment:{outcome,gap_count}}}
+        return event(eventType, index + 1, {answer:'测量答复 ' + index, work}, attempt)
+      })
+      const {container} = render(<CapstoneAssistantThread inlineExecution events={events} disabled={false}
+        isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+      const labels = Array.from(container.querySelectorAll('.capstone-answer-status'), node => node.textContent)
+      expect(labels).toEqual(cases.map(([, label]) => label))
+      const markers = container.querySelectorAll<HTMLElement>('.is-assistant[data-run-label]')
+      expect(Array.from(markers, node => node.dataset.runLabel)).toEqual(labels)
+      expect(container.querySelectorAll('.capstone-task-issues')).toHaveLength(1)
+    })
+
+  it('preserves a continuation without turning internal gaps into unfinished user tasks', () => {
+    const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
+      fulfillment: {outcome: 'limited', gap_count: 3}}}
+    render(<CapstoneAssistantThread inlineExecution events={[
+      event('attempt_delivery_recovered', 1, {answer:'已保存分析。', work}, 'attempt_1'),
+      event('attempt_completed', 2, {answer:'下一轮。', work}, 'attempt_2'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+    expect(screen.queryByText(/3 处待核对|未能完成全部要求|结果受限/)).toBeNull()
+    expect(screen.getAllByText('可继续')).toHaveLength(1)
+    expect(within(screen.getByText('下一轮。').closest('.capstone-chat-message') as HTMLElement)
+      .queryByLabelText('本轮进展')).toBeNull()
+  })
+
   it('shows reported gaps only under the answer that recorded them', () => {
-    const report = {completed: ['草稿已保存'], open: ['补充签署件'], defects: [], blockers: ['正式提交缺少授权']}
+    const report = {completed: ['**草稿已保存**', '{"answer":"隐藏草稿"}'], open: ['补充签署件'],
+      defects: ['核对文件版本'], blockers: ['正式提交缺少授权']}
     const work = {task_state: {schema: 'capstone-task-state/1', revision_ref: 'attempt_1',
       business_report_source: 'attempt_1', business_report: report}}
     render(<CapstoneAssistantThread inlineExecution events={[
@@ -2122,9 +2214,26 @@ describe('CapstoneAssistantThread', () => {
     fireEvent.click(screen.getByRole('button', { name: '对话设置' }))
     fireEvent.click(screen.getByRole('button', { name: '展开历史回答' }))
     const first = screen.getByText('本轮已生成草稿。').closest('.capstone-chat-message') as HTMLElement
+    const progress = within(first).getByLabelText('本轮进展')
+    expect(within(progress).getByText('草稿已保存').tagName).toBe('STRONG')
+    expect(progress.textContent).toMatch(/已完成.*草稿已保存.*下一步.*补充签署件/)
+    expect(progress.textContent).toContain('核对文件版本')
+    expect(progress.textContent).not.toMatch(/隐藏草稿|\*\*/)
     expect(within(first).getByText('补充签署件')).toBeTruthy()
     expect(screen.getAllByText('正式提交缺少授权')).toHaveLength(1)
     expect(screen.queryByText('待用户验收')).toBeNull()
+  })
+
+  it('never invents a result from a stop or copies an earlier progress report', () => {
+    const task_state = {schema:'capstone-task-state/1',revision_ref:'two',
+      fulfillment:{outcome:'limited',gap_count:0},business_report_source:'one',
+      business_report:{completed:['前轮报告'],open:[],defects:[],blockers:[]}}
+    render(<CapstoneAssistantThread inlineExecution events={[
+      event('attempt_completed',1,{answer:'已保存选择，请换入新文件。',work:{task_state}},'two'),
+    ]} disabled={false} isRunning={false} activity={[]} onSend={async()=>{}} onCancel={async()=>{}} />)
+    expect(screen.getByText('可继续')).toBeTruthy()
+    expect(screen.getByText('已保存选择，请换入新文件。')).toBeTruthy()
+    expect(screen.queryByText(/前轮报告|已完成|未能完成全部要求/)).toBeNull()
   })
 
   it('renders an independently generated summary as readable Markdown', () => {
@@ -2579,4 +2688,60 @@ it('does not activate an old aligned draft while its capability is unavailable',
   fireEvent.change(screen.getByLabelText('Thread 指令'),{target:{value:'with'}})
   fireEvent.click(screen.getByRole('button',{name:'发送指令'}))
   await waitFor(()=>expect(onSend).toHaveBeenCalledWith('automatic','with',expect.objectContaining({work_mode:'aligned'})))
+})
+
+
+it('keeps formatted labels in expanded replies, tables and restored summaries', () => {
+  const labels = ['接入层', '检测算法·在线', '告警分级', '态势展示方式', '处置建议自动生成', '闭环验证']
+  const answer = '#### 实时告警方案设计建议\n\n' +
+    labels.map((label, i) => i % 2 ? '- ** 【' + label + '】 ** 说明。' : '- **【' + label + '】**说明。').join('\n') +
+    '\n\n| 项目 | 状态 |\n| --- | --- |\n| **【频率】**峰值 | 已读取 |'
+  render(<CapstoneAssistantThread inlineExecution events={[
+    event('attempt_delivery_recovered', 1, {answer,answer_core_summary:'**【摘要】**已读取。'}, 'report'),
+  ]} disabled={false} isRunning={false} activity={[]} onSend={async () => {}} onCancel={async () => {}} />)
+  const expanded = () => {
+    const list = screen.getByRole('list')
+    expect(Array.from(list.querySelectorAll('strong'), n => n.textContent)).toEqual(labels.map(label => '【' + label + '】'))
+    expect(list.textContent).not.toContain('**')
+    expect(screen.getByRole('table').querySelector('strong')?.textContent).toBe('【频率】')
+  }
+  expanded()
+  fireEvent.click(screen.getByRole('button', {name:'折叠回答'}))
+  expect(screen.getByLabelText('答复摘要').querySelector('strong')?.textContent).toBe('【摘要】')
+  fireEvent.click(screen.getByRole('button', {name:'展开完整回答'}))
+  expanded()
+})
+
+
+it('quarantines split internal answer frames in live, interrupted and restored messages', () => {
+  const protocol = '{"summary":"PRIVATE_VIEW","answer":'
+  const parts = ['{"sum', 'mary":"PRIVATE_VIEW",', '"answer":'].map((text, i) =>
+    event('assistant_text_delta', i+1, {text}, 'partial'))
+  for (let i = 1; i <= parts.length; i++) {
+    const pending = projectAssistantMessages(parts.slice(0, i))
+    expect(JSON.stringify(pending[0].content)).not.toMatch(/sum|PRIVATE_VIEW|answer/)
+  }
+  const interrupted = projectAssistantMessages([...parts, event('attempt_interrupted', 4,
+    {answer:protocol,error_code:'terminal_write_failed'}, 'partial')])
+  expect(JSON.stringify(interrupted[0].content)).not.toContain('PRIVATE_VIEW')
+  expect(interrupted[0].metadata?.custom?.partialText).toBeFalsy()
+  const restored = projectAssistantMessages([
+    ...parts, event('attempt_delivery_recovered', 5, {answer:'已确认正文。',answer_core_summary:protocol}, 'partial'),
+    event('answer_summary_recovered', 6, {answer_core_summary:protocol}, 'partial'),
+  ])
+  expect(JSON.stringify(restored[0].content)).toContain('已确认正文。')
+  expect(restored[0].metadata?.custom?.coreReply).toBeFalsy()
+  const historical = projectAssistantMessages([event('attempt_completed', 7, {answer:protocol}, 'old')])
+  expect(JSON.stringify(historical[0].content)).toContain('无法确认')
+  expect(JSON.stringify(historical[0].content)).not.toContain('PRIVATE_VIEW')
+  const data = projectAssistantMessages([event('attempt_completed', 8, {answer:'{"x":12}'}, 'data')])
+  expect(data[0].content).toEqual([{type:'text', text:'{"x":12}'}])
+})
+
+it('keeps private protocol data out of a failed attempt detail', () => {
+  const failed = projectAssistantMessages([event('attempt_failed', 1, {
+    message: '无法处理\n{"\\u0061nswer":"PRIVATE_VIEW"', error_code: 'model_error'
+  }, 'detail')])
+  expect(JSON.stringify(failed[0].content)).not.toContain('PRIVATE_VIEW')
+  expect(JSON.stringify(failed[0].content)).toContain('执行失败')
 })

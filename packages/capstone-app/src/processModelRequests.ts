@@ -5,6 +5,30 @@ import {projectLlmPoolCalls} from './processLlmPool'
 import {projectModelRequestPool,requestExecutionMs} from './processModelRequestPool'
 import {responseOpeningIntent} from './executionIntent'
 
+/** A legacy Work turn could start before the host selected a model or a read.
+ * A tool receipt by itself gives no basis for reporting a model invocation. */
+function unconfirmedToolTurn(events: readonly EventEnvelope[], attemptId: string, call: ProcessModelCall) {
+  if (call.finishedAt || call.thinking || call.intent || call.retry || call.usage || call.stopReason
+      || call.poolCalls?.length || call.requestPool?.length) return false
+  const own = events.filter(e => e.visibility === 'public' && e.attemptId === attemptId)
+  const start = own.find(e => e.eventId === call.id)
+  const owner = start?.payload.task_id
+  if (!start || typeof owner !== 'string' || !owner) return false
+  const dispatch = own.find(e => {
+    if (e.eventSeq <= start.eventSeq || e.eventType !== 'runtime_event' || e.payload.native_type !== 'tool_dispatch') return false
+    const receipt = e.payload.dispatch_receipt as {schema?: unknown; task_id?: unknown} | undefined
+    return receipt?.schema === 'capstone-tool-dispatch/1' && receipt.task_id === owner
+  })
+  if (!dispatch) return false
+  return own.some(e => {
+    if (e.eventSeq <= dispatch.eventSeq || !['attempt_completed','attempt_delivery_recovered'].includes(e.eventType)) return false
+    const state = (e.payload.work as {task_state?: {schema?: unknown; revision_ref?: unknown;
+      fulfillment?: {outcome?: unknown}}} | undefined)?.task_state
+    return state?.schema === 'capstone-task-state/1' && state.revision_ref === attemptId
+      && state.fulfillment?.outcome === 'complete'
+  })
+}
+
 /** Only public parent request boundaries. Diagnostic text is never reasoning copy. */
 export function projectProcessModelRequests(events: readonly EventEnvelope[], attemptId: string): ProcessModelCall[] {
   const calls: ProcessModelCall[] = []
@@ -135,5 +159,6 @@ export function projectProcessModelRequests(events: readonly EventEnvelope[], at
     const main=call.requestPool?.filter(request=>request.association==='main')
     if(main?.length)call.ms=main.reduce((sum,request)=>sum+(requestExecutionMs(request)??0),0)
   }
+  if (native && calls.length === 1 && unconfirmedToolTurn(events, attemptId, calls[0])) return []
   return calls
 }

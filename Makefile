@@ -254,6 +254,49 @@ check-types-validation:
 
 check-fast: check-package-boundaries check-types test
 
+.PHONY: check-harness check-harness-lean check-harness-handoff
+TLA2TOOLS_JAR ?= runs/verification/tla2tools.jar
+check-harness-lean:
+	uv run --project packages/capstone-agent python tools/harness_verification/lean_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/acceptance_check.py
+	uv run --project packages/capstone-agent python tools/harness_verification/reference_check.py
+
+check-harness-handoff:
+	uv run --project packages/capstone-agent python tools/harness_verification/reader_check.py
+	uv run --project packages/capstone-agent python -m pytest -q packages/capstone-agent/tests/test_reader_handoff.py
+	uv run --project packages/capstone-agent python tools/harness_verification/trace_replay.py --handoff "$(TLA2TOOLS_JAR)"
+
+check-harness: check-harness-lean
+	uv run --project packages/capstone-agent python tools/harness_verification/check.py "$(TLA2TOOLS_JAR)"
+	OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 uv run --project packages/pandapower-application python -m pytest -q tools/tests/test_native_series.py
+	uv run --project packages/capstone-agent python -m pytest -q \
+		tools/tests/test_image_layer_order.py::test_native_image_includes_executor_fingerprint_sources \
+		packages/capstone-agent/tests/test_general_pi_server.py::test_executor_revision_changes_when_the_published_v2_schema_changes \
+		packages/capability-agent-kernel/tests/runtime/test_work_*.py \
+		packages/capstone-agent/tests/test_native_work.py \
+		packages/capstone-agent/tests/test_work_selection.py \
+		packages/capstone-agent/tests/test_work_progress.py \
+		packages/capstone-agent/tests/test_reader_update.py \
+		packages/capstone-agent/tests/test_reader_handoff.py \
+		packages/capstone-agent/tests/test_instruction_*.py \
+		packages/capstone-agent/tests/test_native_instruction_transport.py \
+		packages/capstone-agent/tests/test_thread_work_execution.py \
+		packages/capstone-agent/tests/test_terminal_transition.py \
+		packages/capstone-agent/tests/test_main_chain_context.py \
+		packages/capstone-agent/tests/test_thread_postgres.py \
+		packages/capstone-agent/tests/test_thread_management.py \
+		packages/capstone-agent/tests/test_alignment_memory.py \
+		packages/capability-agent-kernel/tests/application/test_answer_format.py \
+		packages/capstone-agent/tests/test_enterprise_normal_chat.py \
+		packages/capstone-agent/tests/test_answer_*.py
+	node --test packages/capstone-agent/tests/fixtures/resource-reference-tools.test.mjs \
+		packages/capstone-agent/tests/fixtures/tool-discovery.test.mjs \
+		packages/capstone-agent/tests/general-sdk-capacity.test.mjs \
+		packages/capstone-agent/tests/resource-range-sdk.test.mjs
+	npm test --prefix packages/capstone-app -- src/CapstoneAssistantThread.test.tsx src/MarkdownContent.test.tsx src/csvMarkdown.test.tsx \
+		src/threadWorkProtocol.test.ts src/ThreadWorkExecution.test.tsx src/readerAdmission.test.ts src/InstructionMarkers.test.ts
+
 # Local edits require explicit affected checks, not a release aggregate.
 .PHONY: check-iteration check-pr test-registered-workers test-pandapower-application
 check-iteration:

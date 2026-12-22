@@ -272,6 +272,11 @@ def _adopted_file_bytes(service, snapshot, source, connection, *, objects=None):
 def freeze_material_submission(service, snapshot, payload, submission, *, connection=None, work_id=None,
                                resume_goal_inputs=False):
     """Freeze trusted identities before command admission; missing refs reuse session objects."""
+    selection = (submission or {}).get('work_selection')
+    if selection is not None:
+        from .work_selection import supported
+        if snapshot.active_model_context is not None or not supported(service._native_binding, selection):
+            return submission, 'invalid_work_selection'
     active = _active(service, snapshot.thread_id, connection)
     work = next((item for item in snapshot.works if item['work_id'] == work_id), None) if resume_goal_inputs else None
     continuation = (work or {}).get('goal_continuation', {})
@@ -336,6 +341,12 @@ def freeze_material_submission(service, snapshot, payload, submission, *, connec
     resources.extend(grant['resource'] for grant in grants)
     uploads = frozen_grants(service, snapshot.thread_id, work_id, connection, mission_uploads=True)
     resources.extend(grant['resource'] for grant in uploads)
+    if selection is not None:
+        from .work_selection import checked_selection
+        try:
+            checked_selection(selection, instruction=payload['text'], resources=resources, attached=attachments)
+        except ValueError:
+            return submission, 'attachment_unavailable'
     return {**(submission or {}), 'material_refs': [item['material_id'] for item in frozen],
         '_materials': [], '_material_notices': notices,
         **({'_material_sources': frozen} if frozen else {}),

@@ -1,0 +1,52 @@
+{
+  "internal": [
+    "{\"\\u0061nswer\":\"UNPUBLISHED\"",
+    "{\"schema\":\"capstone-answer-view/2\",\"verdict\":\"UNPUBLISHED\"}",
+    "{\"x\":1,\"summary_points\":[\"UNPUBLISHED\"]}",
+    "{\"payload\":\"{\\\"answer\\\":\\\"UNPUBLISHED\\\"}\"}",
+    "[1, {\"\\u0061nswer\": \"UNPUBLISHED\"}",
+    "{\"thoughts\":\"UNPUBLISHED\",\"findings\":[]}",
+    "{answer:\"UNPUBLISHED\"}",
+    "{'answer':'UNPUBLISHED'}",
+    "{“answer”：“UNPUBLISHED”}",
+    "{\"metrics\":[{\"label\":\"UNPUBLISHED\"}]}",
+    "{\"a\":{\"\\u0076erdict\":\"UNPUBLISHED\"}}",
+    "{\"answer\":\"UNPUBLISHED\",\"answer\":\"duplicate\"}",
+    "{\"answer\":{\"answer\":\"UNPUBLISHED\"}}",
+    "{\"answer\":\"UNPUBLISHED\",\"summary\":",
+    "<capstone-work>{\"kind\":\"UNPUBLISHED\"}</capstone-work>"
+  ],
+  "invalid": [
+    "{\"values\":[1,",
+    "[\"private\",",
+    "[1, {\"n\": 2}",
+    "{\"value\":NaN}",
+    "[1e9999]",
+    "{\"a\":2,\"a\":4}",
+    "{\"x\":\"\\ud800\"}",
+    "[\"x\", {\"a\":\"\\u202e\"}]",
+    "{\"a\":1}{\"b\":2}",
+    "```json\n{\"n\": 1",
+    "分析\n```json\n[\"x\",\n```",
+    "正文\n[\"empty\",",
+    "{\"\\u0061\":1,\"a\":2}"
+  ],
+  "visible": [
+    "{\"x\":12}",
+    "[{\"n\":0}]",
+    "[\"a\",\"b\"]",
+    "测试 {x, y}。",
+    "x = {(\"x\", 2)}",
+    "[论文](https://example.org)",
+    "[1] 依据",
+    "![注](chart.png)",
+    "P = 1.2 MW。",
+    "说明“结论”。",
+    "普通 Markdown **粗体**",
+    "示例\n```json\n{\"n\":1}\n```",
+    "```python\nx = {\"n\":1}\n```",
+    "[1,2,3]",
+    "[\"🏔️\",\"π\"]",
+    "说明\n\n```json\n{\"n\":1}\n```\n\n结果已保存。"
+  ]
+}

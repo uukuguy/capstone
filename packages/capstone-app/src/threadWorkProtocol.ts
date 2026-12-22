@@ -102,7 +102,7 @@ type QueuedInputPayload = WorkInputPayload & {mode?:'interrupt'}
 
 export type WorkCommand = {
   schema: 'capstone-command/2'; thread_id: string; run_id: string
-  command_id: string; idempotency_key: string; kind: 'queue_instruction' | 'withdraw_instruction' | 'work_message' | 'revise_goal' | 'start_work' | 'cancel_work' | 'send_message' | 'record_task_decision' | 'open_model' | 'activate_model' | 'close_model' | GoalControl | InstructionTakeoverKind
+  command_id: string; idempotency_key: string; kind: 'inspect_work' | 'queue_instruction' | 'withdraw_instruction' | 'work_message' | 'revise_goal' | 'start_work' | 'cancel_work' | 'send_message' | 'record_task_decision' | 'open_model' | 'activate_model' | 'close_model' | GoalControl | InstructionTakeoverKind
   target: { kind: 'work' | 'model_workspace'; id: string; expected_revision: number }
   payload: WorkInputPayload | Record<string, string|number> | ({source:TaskHandoff} & Partial<WorkInputPayload>)
 }
@@ -322,6 +322,13 @@ export function parseStoredWorkCommand(value: unknown, threadId: string): WorkCo
   if (command.kind === 'record_task_decision' && Object.keys(payload).length === 2) {
     return buildTaskDecisionCommand(threadId, id(command.run_id), id(command.command_id), id(command.idempotency_key),
       id(target.id), revision(target.expected_revision, 1), id(payload.revision_ref), parseTaskDecision(payload.decision))
+  }
+  if(command.kind==='inspect_work'){
+    if(Object.keys(payload).length!==1||typeof payload.text!=='string'||!payload.text.trim()||Array.from(payload.text).length>512)
+      throw new ThreadProtocolError('进度查询无效')
+    return {schema:'capstone-command/2',thread_id:threadId,run_id:id(command.run_id),command_id:id(command.command_id),
+      idempotency_key:id(command.idempotency_key),kind:'inspect_work',
+      target:{kind:'work',id:id(target.id),expected_revision:revision(target.expected_revision,1)},payload:{text:payload.text}}
   }
   if(command.kind==='queue_instruction'||command.kind==='withdraw_instruction'){
     const field=command.kind==='queue_instruction'?'text':'instruction_id'

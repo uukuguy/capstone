@@ -36,6 +36,38 @@ def test_native_image_includes_executor_fingerprint_sources():
         assert ('capstone_agent/' + dependency in destinations
                 or any(fnmatchcase(package + dependency, source) for source in sources)), dependency
 
+    # Follow application startup imports independently of both allowlists.
+    # A missing source in both lists used to pass until the container started.
+    shipped = {path.stem for pattern in sources if pattern.startswith(package) and pattern.endswith(".py")
+               for path in ROOT.glob(pattern) if path.parent == ROOT / package and path.is_file()}
+    expected = {Path(name).stem for name in dependencies if name.endswith(".py") and "/" not in name}
+    assert "general_pi_server" in shipped
+    for name in sorted(shipped):
+        module = ast.parse((ROOT / package / (name + ".py")).read_text())
+        for node in module.body:
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                needed = {node.module} if node.module else {item.name for item in node.names}
+                assert needed <= shipped, f"{name} has missing startup imports {needed - shipped}"
+    assert shipped == expected, f"Unversioned executor inputs {shipped - expected}"
+
+    # Check the private Kernel closure, including lazy imports.
+    kernel = "packages/capability-agent-kernel/src/capability_agent/runtime/"
+    identity = next(value for node in ast.walk(tree) if isinstance(node, ast.Dict)
+                    for key, value in zip(node.keys, node.values)
+                    if isinstance(key, ast.Constant) and key.value == "executor_revision")
+    included = {node.value.id for node in ast.walk(identity) if isinstance(node, ast.Attribute)
+                and node.attr == "__file__" and isinstance(node.value, ast.Name)}
+    assert {"work_runtime", "execution_queue"} <= included
+    for name in included:
+        assert kernel + name + ".py" in sources
+        assert "capability_agent/runtime/" + name + ".py" in destinations
+        module = ast.parse((ROOT / kernel / (name + ".py")).read_text())
+        for node in ast.walk(module):
+            if not isinstance(node, ast.ImportFrom) or node.level != 1:
+                continue
+            needed = {node.module} if node.module else {item.name for item in node.names}
+            assert needed <= included, f"{name} has unversioned imports {needed - included}"
+
 
 def instructions(dockerfile: str) -> list[str]:
     logical: list[str] = []

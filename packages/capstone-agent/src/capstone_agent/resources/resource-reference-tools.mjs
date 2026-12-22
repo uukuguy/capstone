@@ -7,18 +7,24 @@ import {setTimeout as delay} from 'node:timers/promises';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'
  ?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
 
-/** Source references are frozen by the host; models cannot select paths or endpoints. */
-export function createResourceReferenceTools(config){
- if(!config.resourceReferencePath||!config.resourceReferences?.length)return [];
- const resources=new Map(config.resourceReferences.map(resource=>[resource.resource_id,resource]));
- const historicalIds=new Set((config.resourceOrigins??[]).map(item=>item.resource_id));
- const rangeResources=new Map([...resources].filter(([id])=>!historicalIds.has(id)));
- return [{name:'agent_resource_open',label:'读取引用资料',
-  description:'Read one exact resource from the supplied reference catalog only when needed for the current request. The host checks its frozen version, hash and scope, then returns a bounded leading text preview and a protected read-only path for larger processing. Use the preview directly for short reads. For larger work use the exact returned absolute path; no file bodies are loaded merely because they belong to this conversation. Do not reconstruct a prior file from history.',
-  parameters:{type:'object',properties:{resource_id:{type:'string',enum:[...resources.keys()]}},required:['resource_id'],additionalProperties:false},
-  async execute(callId,args,signal){
-   const resource=resources.get(args?.resource_id);
-   if(!resource||Object.keys(args).some(key=>key!=='resource_id'))return {isError:true,content:[{type:'text',text:'Resource reference is not admitted for this task.'}]};
+export function previewText(bytes,truncated,resource){
+ const sample={bytes_read:bytes.length,truncated};
+ if(bytes.includes(0))return {...sample,format:'binary'};
+ const dataText=/\.(?:csv|tsv|txt|log|dat)$/i.test(resource.file_name)||resource.media_type?.startsWith('text/');
+ for(const encoding of dataText?['utf-8','gb18030']:['utf-8']){
+  try{
+   const text=new TextDecoder(encoding,{fatal:true}).decode(bytes,{stream:truncated});
+   if(/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text))break;
+   // A short prefix can be ambiguous. Report the decoder, never a
+   // determination of the encoding of the uninspected bytes.
+   return {...sample,text,encoding,...(encoding==='utf-8'?{}:{inferred:true})};
+  }catch{/* Non-text remains accessible through the immutable source. */}
+ }
+ return {...sample,format:'binary'};
+}
+
+/** Materialization is private. Reading a text sample is a separate operation. */
+async function materialize(config,callId,resource,signal,preview=false){
    signal?.throwIfAborted();
    const key=createHash('sha256').update(JSON.stringify([callId,resource.resource_id])).digest('hex')+'.json';
    const request=JSON.stringify({resource_id:resource.resource_id});
@@ -31,32 +37,61 @@ export function createResourceReferenceTools(config){
      const raw=await readFile(join(config.resourceReferencePath,'responses',key),'utf8');
      if(Buffer.byteLength(raw)>8192)throw Error('Resource receipt exceeds bounds');
      const receipt=JSON.parse(raw);
-     if(receipt.ok!==true)return {isError:true,content:[{type:'text',text:'The referenced resource could not be opened. Do not claim it was read.'}]};
+     if(receipt.ok!==true)return null;
      const expected=resolve(config.resourceInputRoot,'resources',resource.resource_id,resource.file_name);
      if(receipt.path!==expected||JSON.stringify(canonical(receipt.resource))!==JSON.stringify(canonical(resource)))throw Error('Resource receipt identity changed');
      const file=await open(receipt.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
      try{
       const stat=await file.stat();
       if(!stat.isFile()||stat.size!==resource.size_bytes)throw Error('Resource source identity changed');
-      const buffer=Buffer.alloc(Math.min(4096,stat.size));
-      const {bytesRead}=await file.read(buffer,0,buffer.length,0);
-      const truncated=bytesRead<stat.size;
-      let text;
-      try{if(!buffer.subarray(0,bytesRead).includes(0))text=new TextDecoder('utf-8',{fatal:true}).decode(buffer.subarray(0,bytesRead),{stream:truncated});}catch{/* Binary sources remain available through the protected path. */}
-      receipt.preview={bytes_read:bytesRead,truncated,...(text===undefined?{format:'binary'}:{encoding:'utf-8',text})};
+      if(preview){
+       const buffer=Buffer.alloc(Math.min(4096,stat.size));
+       const {bytesRead}=await file.read(buffer,0,buffer.length,0);
+       receipt.preview=previewText(buffer.subarray(0,bytesRead),bytesRead<stat.size,resource);
+      }
      }finally{await file.close();}
      const source_ref=`resource:${resource.resource_id}:${resource.version}:${resource.sha256}`;
      const historical=Boolean(config.resourceOrigins?.some(item=>item.resource_id===resource.resource_id));
      config.deliveryReviewSources??=[];
      if(!config.deliveryReviewSources.some(item=>item.source_ref===source_ref))config.deliveryReviewSources.push({path:receipt.path,file_name:resource.file_name,size_bytes:resource.size_bytes,sha256:resource.sha256,source_ref,origin:historical?'previous_product':'original_input'});
-     config.contextDiagnosticSources?.set(callId,{kind:'file',id:resource.resource_id,
-       revision:String(resource.version),digest:resource.sha256,offset:0,length:receipt.preview.bytes_read,
-       delivery:receipt.preview.text===undefined?'reference':'preview'});
-     return {content:[{type:'text',text:JSON.stringify({...receipt,source_ref,historical_only:historical})}],details:{event:'tool_result',capability:'agent_resource_open',ok:true,result:receipt,evidence_refs:[]}};
+     return {receipt,source_ref,historical};
     }catch(error){if(error.code!=='ENOENT')throw error;}
     await delay(10,undefined,{signal});
    }
    throw Error('Resource open deadline expired; do not claim source bytes were read');
+}
+
+export async function bindCalculationSource(config,callId,material,signal){
+ const resource=config.resourceReferences?.find(r=>r.resource_id===material.id&&
+   r.version===material.version&&r.sha256===material.sha256);
+ if(!resource||config.resourceOrigins?.some(row=>row.resource_id===material.id))
+   throw Error('File reference unavailable');
+ const ref=`resource:${material.id}:${material.version}:${material.sha256}`;
+ if(config.deliveryReviewSources?.some(source=>source.source_ref===ref))return;
+ const bound=await materialize(config,callId,resource,signal);
+ if(!bound||bound.historical||bound.source_ref!==ref)throw Error('File reference changed');
+}
+
+/** Source references are frozen by the host; models cannot select paths or endpoints. */
+export function createResourceReferenceTools(config){
+ if(!config.resourceReferencePath||!config.resourceReferences?.length)return [];
+ const resources=new Map(config.resourceReferences.map(resource=>[resource.resource_id,resource]));
+ const historicalIds=new Set((config.resourceOrigins??[]).map(item=>item.resource_id));
+ const rangeResources=new Map([...resources].filter(([id])=>!historicalIds.has(id)));
+ return [{name:'agent_resource_open',label:'读取引用资料',
+  description:config.workRuntime?'Open an exact file from inputs.available. Returns a bounded preview and, when bash is authorized, the read-only input variable for computation.':
+    'Read one exact resource from the supplied reference catalog only when needed for the current request. The host checks its frozen version, hash and scope, then returns a bounded leading text preview and a protected read-only path for larger processing. Use the preview directly for short reads. For larger work use the exact returned absolute path; no file bodies are loaded merely because they belong to this conversation. Do not reconstruct a prior file from history.',
+  parameters:{type:'object',properties:{resource_id:{type:'string',enum:[...resources.keys()]}},required:['resource_id'],additionalProperties:false},
+  async execute(callId,args,signal){
+   const resource=resources.get(args?.resource_id);
+   if(!resource||Object.keys(args).some(key=>key!=='resource_id'))return {isError:true,content:[{type:'text',text:'Resource reference is not admitted for this task.'}]};
+   const bound=await materialize(config,callId,resource,signal,true);
+   if(!bound)return {isError:true,content:[{type:'text',text:'The referenced resource could not be opened. Do not claim it was read.'}]};
+   const {receipt,source_ref,historical}=bound;
+   config.contextDiagnosticSources?.set(callId,{kind:'file',id:resource.resource_id,
+     revision:String(resource.version),digest:resource.sha256,offset:0,length:receipt.preview.bytes_read,
+     delivery:receipt.preview.text===undefined?'reference':'preview'});
+   return {content:[{type:'text',text:JSON.stringify({...receipt,source_ref,historical_only:historical})}],details:{event:'tool_result',capability:'agent_resource_open',ok:true,result:receipt,evidence_refs:[]}};
   }},...(Number.isSafeInteger(config.resourceReadBytes)&&rangeResources.size?[createRangeTool(config,rangeResources)]:[])];
 }
 

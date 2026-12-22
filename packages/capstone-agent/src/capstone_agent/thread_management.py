@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from typing import Any, Mapping, Sequence
 
@@ -13,7 +14,7 @@ CONVERSATION_HISTORY_TYPES = (
     'command_accepted', 'attempt_started', 'assistant_text_delta', 'attempt_completed',
     'attempt_failed', 'attempt_cancelled', 'attempt_interrupted', 'attempt_delivery_recovered',
     'answer_summary_recovered', 'attempt_native_terminal_observed', 'native_artifact_published',
-    'mission_review_requested', 'command.applied', 'turn_plan_created', 'turn_route_selected',
+    'mission_review_requested', 'work_progress_reported', 'command.applied', 'turn_plan_created', 'turn_route_selected',
     'model_workspace_changed', 'model_context_activated', 'model_context_reopened', 'selection_activated',
 )
 CONVERSATION_HISTORY_PAGE_ITEMS = 12
@@ -98,13 +99,30 @@ def history_cursor(snapshot: ThreadSnapshot, before: int | None) -> int:
     return before
 
 
+def reader_event(event: EventEnvelope) -> EventEnvelope:
+    """Apply the current delivery contract to old public messages without changing the ledger."""
+    if event.visibility != 'public' or event.event_type not in {
+            'attempt_completed', 'attempt_delivery_recovered', 'answer_summary_recovered',
+            'attempt_interrupted', 'attempt_failed', 'attempt_cancelled'}:
+        return event
+    from .answer_layout import checked_reader_payload, reader_text
+
+    payload = checked_reader_payload(event.payload,
+        terminal=event.event_type in {'attempt_completed', 'attempt_delivery_recovered'})
+    if event.event_type in {'attempt_failed', 'attempt_interrupted', 'attempt_cancelled'}:
+        for key in ("message", "error", "reason"):
+            if isinstance(payload.get(key), str) and not reader_text(payload[key]):
+                payload.pop(key)
+    return event if payload == event.payload else replace(event, payload=payload)
+
+
 def history_page(thread_id: str, before: int, events: list[EventEnvelope], limit: int,
                  *, conversation: bool = False) -> dict[str, Any]:
     """Consume descending eligible events; return a bounded ascending page."""
     selected: list[dict[str, Any]] = []
     size = 1024
     for event in events[:limit]:
-        document = event.to_document()
+        document = reader_event(event).to_document()
         event_size = len(json.dumps(document, ensure_ascii=False).encode()) + 2
         if size + event_size > limits.event_page_bytes:
             if not selected:

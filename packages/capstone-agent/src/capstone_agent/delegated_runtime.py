@@ -274,6 +274,8 @@ class DelegatedRuntime:
         for identity in dependencies:
             if identity in self._general_results:
                 dependency = self._general_results[identity].to_document()
+                if dependency.pop('work_receipt', None) is not None:
+                    dependency['schema'] = 'capstone-pi-task-result/1'
                 dependency['sources'] = [source for source in dependency['sources']
                                          if source['kind'] not in {AUTHORITY_REFERENCE_SOURCE, GATEWAY_OPERATION_SOURCE}]
                 dependency_results.append(dependency)
@@ -289,11 +291,15 @@ class DelegatedRuntime:
             **task_fields)
         recoverable = (self._plan.source == 'native_conversation' and goal['goal_id'] == 'conversation'
                        and not getattr(self, '_goal_response_enabled', False))
+        from capability_agent.runtime.work_graph import digest
         self._emit(on_event, {'task_id': task_id, 'goal_id': goal['goal_id'],
             'parent_attempt_id': parent, 'child_status': 'started',
             'executor_identity': frozen['identity'], 'entrypoint': request.entrypoint,
             'route_source': self._plan.source,
-            **({'delivery_recovery_format': request.answer_format or 'plain'} if recoverable else {})})
+            **({'delivery_recovery_format': request.answer_format or 'plain',
+                'instruction_digest': digest([task_id, request.instruction]),
+                'work_owner': digest([request.managed_workspace or task_id, parent, task_id])}
+               if recoverable else {})})
 
         from .task_steps import NativeStepTracker
         from .native_research_bridge import CYCLE_CONTROL_TOOLS
@@ -713,6 +719,12 @@ class DelegatedRuntime:
                                       'reference': reference})
         if result.failure is not None and result.failure.get('code') == 'native_product_delivery_incomplete':
             raise GoalReceiptPersistenceError('required report delivery was not confirmed')
+        def delivered(text):
+            if recoverable and result.work_receipt is not None:
+                self.work_fulfillment = (text, result.fulfillment())
+                self.work_application = result.applied_instructions()
+            return result.status, text
+
         if result.status == 'completed':
             from .answer_layout import resolve_answer_layout
             layout = resolve_answer_layout(result.answer, summary_max_chars=480)
@@ -738,11 +750,11 @@ class DelegatedRuntime:
                 )
                 self.answer_core_bundle = (layout.formal_markdown, layout.summary_markdown)
                 self.answer_view_bundle = (layout.formal_markdown, layout.view)
-                return result.status, layout.formal_markdown
-        if core_reply and result.status == 'completed':
-            from .answer_layout import reader_bundle
+                return delivered(layout.formal_markdown)
+        if recoverable and result.status == 'completed':
+            from .answer_layout import admit_native_answer
             from .answer_presentation import UNCONFIRMED
-            bundle = reader_bundle(result.answer)
+            bundle = admit_native_answer(result.answer, core=core_reply)
             if bundle is None:
                 self._emit(on_event, {'native_type': 'answer_presentation_invalid'})
                 return 'blocked', UNCONFIRMED
@@ -757,8 +769,8 @@ class DelegatedRuntime:
                     self.task_state_report = (bundle.answer, report)
             if bundle.summary:
                 self.answer_core_bundle = (bundle.answer, bundle.summary)
-            return result.status, bundle.answer
-        return result.status, result.answer
+            return delivered(bundle.answer)
+        return delivered(result.answer)
 
     def summarize_answer(self, answer):
         submission = self._resources.get('submission') or {}
@@ -1053,6 +1065,8 @@ class DelegatedRuntime:
     def prompt(self, question, *, on_event, correlation_id=None, on_heartbeat=None):
         del question, correlation_id
         self.answer_core_bundle = None
+        self.work_fulfillment = None
+        self.work_application = None
         if self._resources.get('assemble_domain_report'):
             from .domain_node_report import assemble_domain_report
             node = str(self._resources.get('node_text') or '')

@@ -812,13 +812,16 @@ def test_native_recovery_observes_bound_result_without_settling_attempt(postgres
 
 
 @pytest.mark.parametrize('confirmation', ['worker_exit', 'native_receipt'])
-def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_service, confirmation):
+@pytest.mark.parametrize('delivery_format, damaged', [
+    ('plain', False), ('plain', True), ('formal-and-core/1', True)])
+def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_service, confirmation, delivery_format, damaged):
     from hashlib import sha256
     from types import SimpleNamespace
     from concurrent.futures import ThreadPoolExecutor
 
     from capstone_agent.artifacts import MemoryObjectStore
     from capstone_agent.native_artifact_projection import artifact_object_key, native_artifact_page
+    from capstone_agent.answer_presentation import UNCONFIRMED
     from capstone_agent.native_owner_recovery import observe_lost_contact, recover_exited_native_deliveries
     from capstone_agent.pi_delegation import PiTaskResult
 
@@ -833,7 +836,7 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     service.append_runtime_event(claim, event_type='runtime_event', payload={
         'task_id': task_id, 'parent_attempt_id': attempt_id, 'entrypoint': 'delegated',
         'goal_id': 'conversation', 'child_status': 'started', 'executor_identity': identity,
-        'route_source': 'native_conversation', 'delivery_recovery_format': 'plain',
+        'route_source': 'native_conversation', 'delivery_recovery_format': delivery_format,
     }, visibility='diagnostic')
     digest = sha256(b'report').hexdigest()
     file_id = 'file-' + sha256(b'report.md').hexdigest()[:16] + '-' + digest
@@ -841,7 +844,8 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     artifact = {'artifact_id': file_id, 'task_id': task_id, 'parent_attempt_id': attempt_id,
                 'kind': 'workspace_file', 'metadata': {'path': 'report.md', 'sha256': digest, 'size_bytes': 6}}
     sibling = {**artifact, 'artifact_id': sibling_id, 'metadata': {**artifact['metadata'], 'path': 'appendix.md'}}
-    result = PiTaskResult(task_id, attempt_id, identity, 'completed', 'Recovered delivery', (), (artifact, sibling), {})
+    raw = '{"summary":"unfinished","answer":' if damaged else 'Recovered delivery'
+    result = PiTaskResult(task_id, attempt_id, identity, 'completed', raw, (), (artifact, sibling), {})
     def read_file(task, artifact_id, *, expected_sha256, expected_size):
         assert artifact_id in {file_id, sibling_id}
         assert (task, expected_sha256, expected_size) == (task_id, digest, 6)
@@ -875,7 +879,11 @@ def test_recover_native_delivery_after_confirmed_worker_exit(postgres_thread_ser
     assert [event.event_type for event in events if event.event_type in {
         'attempt_interrupted', 'attempt_completed', 'attempt_delivery_recovered',
     }] == ['attempt_interrupted', 'attempt_delivery_recovered']
-    assert events[-1].payload['answer'] == 'Recovered delivery'
+    public = events[-1].payload
+    assert public['answer'] == (UNCONFIRMED if damaged else 'Recovered delivery')
+    if damaged:
+        assert public['admission']['mode'] == 'limited'
+        assert 'answer_core_summary' not in public and 'work_fulfillment' not in public
     published = native_artifact_page(service, thread_id, attempt_id, include_presentation=False)['artifacts']
     assert {item['file_name'] for item in published} == {'report.md', 'appendix.md'}
     assert all(service._material_objects.get(artifact_object_key(item), 6) == b'report' for item in published)
@@ -971,10 +979,14 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
     attempt_id = claim.attempt.attempt_id
     task_id = 'pi-' + sha256((attempt_id + '\0conversation').encode()).hexdigest()
     identity = {'engine': 'pi'}
+    from capability_agent.runtime.work_graph import digest
+    owner = digest([DEFAULT_WORKSPACE, attempt_id, task_id])
+    content = digest([task_id, claim.instruction])
     service.append_runtime_event(claim, event_type='runtime_event', payload={
         'task_id': task_id, 'parent_attempt_id': attempt_id, 'entrypoint': 'delegated',
         'goal_id': 'conversation', 'child_status': 'started', 'executor_identity': identity,
         'route_source': 'native_conversation', 'delivery_recovery_format': 'plain',
+        'instruction_digest': content, 'work_owner': owner,
     }, visibility='diagnostic')
     if phase == 'interrupted':
         service.append_runtime_event(claim, event_type='attempt_worker_diagnostic',
@@ -994,11 +1006,34 @@ def test_recovered_native_delivery_restores_only_the_exact_workflow(postgres_thr
             work_id=work['work_id'], revision=work['revision'], payload={'text': 'New user instruction'}))
         assert receipt.status == 'accepted'
     failure = {'code': 'runtime_failed', 'phase': 'execution'} if terminal == 'failed' else None
+    work_receipt = None
+    if workflow in {'conversation', 'changed_conversation'} and terminal == 'completed':
+        work_receipt = dict(schema='work-receipt/1', owner=owner,
+                       revision=1, through=127, answer=digest('Source checked'), outcome='limited',
+                       limits=digest(['a', 'b', 'c']), gaps={'question': 3})
+        if phase == 'interrupted':
+            work_receipt.update(schema='work-receipt/2',
+                                applied=[dict(id=task_id, revision=1, through=1, content=content)])
     result = PiTaskResult(task_id, attempt_id, identity, terminal,
-                          'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure)
+                          'Source checked' if terminal == 'completed' else '', (), (), {}, failure=failure,
+                          work_receipt=work_receipt)
     executor = SimpleNamespace(observe_terminal_task=lambda *_: result)
     assert recover_exited_native_deliveries(service, executor) == 1
     assert recover_exited_native_deliveries(service, executor) == 0
+    if work_receipt:
+        recovered, = [e for e in service.read_events(thread_id, 0).events
+                      if e.event_type == 'attempt_delivery_recovered']
+        assert 'work_fulfillment' not in recovered.payload and 'work_receipt' not in str(recovered.payload)
+        if workflow == 'conversation':
+            state = recovered.payload['work']['task_state']
+            if phase == 'interrupted':
+                assert state['instruction_application']['through'] == 127
+            assert 'work_application' not in recovered.payload and content not in str(recovered.payload)
+            assert state['fulfillment'] == {'outcome': 'limited', 'gap_count': 3}
+            assert state['open_items'] == [{'kind': 'work_incomplete', 'reason': 'limited'}]
+            assert state['execution']['phase'] == 'completed' and state['acceptance'] == 'undecided'
+        else:
+            assert 'work' not in recovered.payload
     if workflow == 'conversation':
         successor = service.claim_attempt('native-owner', 30)
         assert successor is not None

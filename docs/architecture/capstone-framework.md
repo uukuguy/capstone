@@ -63,6 +63,15 @@ Cancellation retains reservations until actual provider cleanup is confirmed.
 Public queue/start/return events distinguish waiting from model execution.
 See the [asynchronous execution design](../superpowers/specs/2026-10-29-lightweight-async-execution-design.md).
 
+The state machine owns progression. At delivery, applications retain
+selected results with their admitted sources and identify a supported next
+action for pending work. The verification layer checks these relations against
+the current receipts. An action in a reply grants no execution rights. A new
+instruction must establish the current scope, permissions and source version.
+The first implementation covers versioned time-series sections. See the
+[delivery contract](../superpowers/specs/2026-12-21-harness-task-contract.md#21-成果依据与下一步)
+and [executable example](../../tools/harness_verification/HANDOFF.md).
+
 Research-turn clarification (2026-10-23): each instruction advances a continuing
 conversation. The user judges analytical adequacy; internal assessment records
 actual support and limitations. Imperfect analysis can be delivered as explicitly

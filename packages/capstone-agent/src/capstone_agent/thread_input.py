@@ -62,6 +62,15 @@ def validate_submission(payload: Mapping, *, mode: str, objects: list[dict],
                 raise InputRejected('invalid_input')
             if payload['work_mode'] == 'aligned':
                 result['work_mode'] = 'aligned'
+        if 'work_selection' in payload:
+            if (mode != 'capstone' or payload.get('work_mode') != 'aligned' or kind != 'text'
+                    or 'resource_profile' in payload or 'alignment_response' in payload):
+                raise InputRejected('invalid_work_selection')
+            from .work_selection import checked_selection
+            try:
+                result['work_selection'] = checked_selection(payload['work_selection'], instruction=raw['text'])
+            except ValueError as error:
+                raise InputRejected('invalid_work_selection') from error
         if 'alignment_response' in payload:
             if payload.get('work_mode') != 'aligned':
                 raise InputRejected('invalid_input')
@@ -119,7 +128,7 @@ def admission_submission(snapshot, command, provider=None) -> tuple[dict | None,
     payload = command['payload']
     if {'professional_resource', '_professional_backend', '_professional_selection'} & payload.keys():
         return None, 'input_invalid'
-    if not {'input', 'context_selection', 'resource_profile', 'context_product_refs', 'llm_profile_id', 'excluded_session_skills', 'work_mode', 'alignment_response', 'app_context'} & payload.keys() and not (snapshot.session_skills or {}).get('skills'):
+    if not {'input', 'context_selection', 'resource_profile', 'context_product_refs', 'llm_profile_id', 'excluded_session_skills', 'work_mode', 'work_selection', 'alignment_response', 'app_context'} & payload.keys() and not (snapshot.session_skills or {}).get('skills'):
         return None, None  # Existing clients retain their accepted legacy contract.
     context = snapshot.active_model_context
     selected = payload.get('resource_profile')

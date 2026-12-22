@@ -11,6 +11,44 @@ sys.path.insert(0, str(REPO_ROOT / 'deploy'))
 from canary_compatibility_guard import check_compose_files, scan_sql_diff  # noqa: E402
 
 
+def test_runtime_guard_checks_both_consumers_and_the_effective_flag(monkeypatch) -> None:
+    import subprocess
+    import canary_compatibility_guard as guard
+
+    def run(command, **kwargs):
+        if command[1] == 'exec':
+            return subprocess.CompletedProcess(command, flag)
+        assert command[1] == 'inspect' and '--format' in command
+        return subprocess.CompletedProcess(command, 0, stdout=''.join(
+            f'2026-12-20T11:00:{second:02d}.123456789Z healthy\n' for second in times
+        ))
+
+    monkeypatch.setattr(guard.subprocess, 'run', run)
+    flag = 0
+    for times in ((10, 9, 11), (10, 11, 9)):
+        assert guard.check_runtime('sample')[0].rule == 'stale_executor_consumer'
+    times = (10, 11, 12)
+    assert not guard.check_runtime('sample')
+    flag = 1
+    assert guard.check_runtime('sample')[0].rule == 'general_pi_autonomous_work_required'
+
+
+def test_require_autonomous_work_in_intranet_executors(tmp_path: Path) -> None:
+    from canary_compatibility_guard import parse_compose_yaml
+
+    root = REPO_ROOT / 'deploy' / 'intranet'
+    for name in ('compose.yaml', 'lane-compose.yaml'):
+        services = parse_compose_yaml((root / name).read_text())['services']
+        assert services['general-pi']['environment'].get('CAPSTONE_AUTONOMOUS_WORK') == '1'
+
+    candidate = tmp_path / 'lane.yaml'
+    lane = (root / 'lane-compose.yaml').read_text()
+    for replacement in ('', 'CAPSTONE_AUTONOMOUS_WORK: "0"'):
+        candidate.write_text(lane.replace('CAPSTONE_AUTONOMOUS_WORK: "1"', replacement))
+        issues = check_compose_files(root / 'store-compose.yaml', candidate)
+        assert 'general_pi_autonomous_work_required' in {issue.rule for issue in issues}
+
+
 def test_real_intranet_store_and_lane_compose_pass_guard() -> None:
     violations = check_compose_files(
         REPO_ROOT / 'deploy' / 'intranet' / 'store-compose.yaml',
@@ -57,6 +95,7 @@ services:
     rules = {item.rule for item in check_compose_files(bad_store, bad_lane)}
     assert rules == {
         'store_volume_must_be_external',
+        'general_pi_autonomous_work_required',
         'general_pi_network_not_isolated',
         'general_pi_forbidden_credentials',
         'lane_api_worker_image_mismatch',

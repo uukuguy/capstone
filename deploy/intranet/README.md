@@ -92,7 +92,7 @@ Target intranet layout on `192.168.72.66`:
 | `capstone-dky3-store` | `deploy/intranet/store-compose.yaml` | none | none | Shared PostgreSQL (`capstone-dky3-dev_postgres-data`) and RustFS (`capstone-dky3-dev_object-data`) |
 | `capstone-dky3-stable` | `deploy/intranet/lane-compose.yaml` | `5173` | `dky3-stable` | Default user lane bound to port `5173` |
 | `capstone-dky3-canary` | `deploy/intranet/lane-compose.yaml` | `5175` | `dky3-canary` | Canary lane sharing user workspaces, threads, artifacts, and gateway maps/registry |
-| `capstone-dky3-dev` | `compose.yaml` + `deploy/intranet/compose.yaml` | `5176` | `default` | Isolated development stack seeded via `clone_snapshot.sh` |
+| `capstone-dky3-dev-5176` | `compose.yaml` + `deploy/intranet/compose.yaml` | `5176` | `dky3-dev` | Isolated development stack seeded via `clone_snapshot.sh` |
 
 Each lane sets companion navigation through `CAPSTONE_COMPANION_LANES_JSON` so
 users switch directly between `dky3-stable:5173` and `dky3-canary:5175` while
@@ -102,6 +102,45 @@ attached to both `shared-store` and `lane-internal` publish `*-${CAPSTONE_EXECUT
 DNS aliases on `lane-internal` only; `CAPSTONE_WORKER_WAKE_URL`,
 `CAPSTONE_FAMILY_HEALTH_URLS`, and `CAPSTONE_THINKING_PREVIEW_ORIGIN` must use
 those lane-scoped hostnames so `capstone-dky3-shared` DNS cannot route across lanes.
+
+### Routine DKY3 rollout
+
+Run from the repository root. Set `REV` to the full tested Git commit. Use
+the existing SSH access to the intranet host. The read-only audit checks all
+three lanes by default. Select a lane during a staged rollout. Include a
+current attempt ID to verify task admission, progress and a saved answer.
+
+```sh
+python3 -m deploy.intranet.release audit "$REV"
+python3 -m deploy.intranet.release audit "$REV" --lane dky3-stable --attempt "$ATTEMPT"
+```
+
+The following commands change running services and create test threads.
+Run them only in an authorized deployment window. Prepare a verified backup
+before shared-store changes. Use the existing schema review and restore
+procedure for migrations. The rollout restores application images and the
+lane environment only. Keep the old image tags until verification ends.
+
+```sh
+python3 -m deploy.intranet.incremental_build --lane dky3-dev --target-rev "$REV"
+python3 -m deploy.intranet.release deploy-dev "$REV"
+# Set DEV_ATTEMPT to the completed development attempt printed above.
+python3 -m deploy.intranet.incremental_build --lane dky3-canary --target-rev "$REV"
+python3 -m deploy.intranet.incremental_build --lane dky3-stable --target-rev "$REV"
+python3 -m deploy.intranet.release promote "$REV" --attempt "$DEV_ATTEMPT"
+```
+
+The release command locks the rollout and checks for active work before each
+change. It verifies the target, recreates the four services in dependency
+order, checks them again and submits a read-only Atlas task through the
+enterprise thread API. The probe leaves a labeled test thread. To run only
+this test, use `probe "$REV" --lane dky3-dev`. The gate requires a successful
+gateway call, a step after admission, task completion and a nonempty answer.
+It reads the step and answer back through both history and execution records.
+It does not assess factual accuracy. A failure stops promotion and triggers
+rollback of the affected lane. If new work is active, the lock is lost, or
+the saved image tags changed, the command stops. Check current work and the
+printed backup path before recovery. Recheck the lane after a lost connection.
 
 ### Canary Compatibility Gate
 
@@ -118,6 +157,34 @@ python3 deploy/canary_compatibility_guard.py \
 The guard rejects `DROP TABLE`, `DROP COLUMN`, `RENAME COLUMN`, table renames,
 type changes, direct `SET NOT NULL`, and any compose change that leaks DB/S3
 access to `general-pi` or uses non-external store volumes.
+
+Keep `CAPSTONE_AUTONOMOUS_WORK: "1"` in the executor environment for development,
+canary and stable. The guard rejects a missing or disabled value in the split
+stack. Run the guard against the installed lane file with `--lane-compose`.
+Use the same Compose project, environment file and overlays as the deployment.
+Check the running executor after each change before promoting the next lane.
+
+```sh
+docker compose exec -T general-pi sh -ec 'test "$CAPSTONE_AUTONOMOUS_WORK" = 1'
+```
+
+The Worker caches the executor identity at startup. A change to autonomous
+work changes that identity. When the lane is idle, update general-pi, wait
+for readiness, then restart worker-native and api in that lane. A healthy
+Worker with an old identity can still fail admission with HTTP 400.
+Use the deployment Docker context to run the following gate for each project.
+It checks health, the effective flag and startup order. Startup order is a
+conservative check after a rollout. Also verify a task reaches completion.
+
+```sh
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-canary
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-stable
+python3 deploy/canary_compatibility_guard.py --runtime-project capstone-dky3-dev-5176
+```
+
+An aligned task can display the instance prior even when step reporting is
+disabled. Verify a subsequent step in a separate development thread that uses
+tools. Build the App for each lane with its own environment receipt.
 
 ### Cutover Procedure (`dky3-dev:5173` -> `dky3-stable:5173` + `dky3-canary:5175`)
 
@@ -210,17 +277,19 @@ When upgrading an intranet lane between commits whose dependency inputs
 exporting and transferring multi-gigabyte image tarballs:
 
 ```sh
-python3 deploy/intranet/incremental_build.py \
+python3 -m deploy.intranet.incremental_build \
   --host root@192.168.72.66 \
   --target-rev HEAD \
   --lane dky3-dev
 ```
 
 The helper verifies dependency-input equivalence via `git diff`, transfers only the
-compressed source archive (and `dist/` when `packages/capstone-app/` changed), builds
+compressed source archive and a fresh lane-specific `dist/`. Development builds
 `capstone-intranet-backend:<short>`, `capstone-intranet-native:<short>`, and
 `capstone-<lane>-app:<short>` offline over the host's existing `linux/amd64` base
 images without modifying running containers, and executes the read-only isolated
 `general-pi` readiness preflight (`uid 10000:10000`). If any dependency input
 changed, it rejects incremental mode with exit code `2` so operators fall back to a
 full dependency build.
+Canary and stable reuse the exact backend and executor images running on
+5176. Each gets its own App build even when only backend files changed.

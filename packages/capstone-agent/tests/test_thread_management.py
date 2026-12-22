@@ -213,3 +213,30 @@ def test_postgres_management_and_history_survive_service_restart(postgres_thread
     assert restarted.list_threads(before=thread_id, archived=True)["threads"] == []
     restarted.set_archived(thread_id, False)
     assert restarted.read_events(thread_id, 0).to_document() == before
+
+
+@pytest.mark.parametrize('event_type', ['attempt_completed', 'attempt_delivery_recovered'])
+def test_old_answer_uses_the_same_projection_on_forward_and_reverse_pages(event_type):
+    from copy import deepcopy
+    from capstone_agent.answer_presentation import UNCONFIRMED
+    from capstone_agent.thread_management import history_page
+    from capstone_agent.thread_protocol import EventEnvelope
+    from capstone_agent.thread_service import _bounded_event_page
+
+    for raw, expected in [
+        ('正文。', '正文。'), ('{"x":12}', '{"x":12}'),
+        ('{"answer":"已计算","summary":"完成"}', '已计算'),
+        ('{"summary":"未完成","answer":', UNCONFIRMED), ('{"metrics": [', UNCONFIRMED),
+    ]:
+        payload = dict(answer=raw, answer_core_summary='{"verdict":"unparsed"', result_refs=['retained'])
+        event = EventEnvelope('e1', 1, event_type, 1, 'thread', 'run', 'turn', 'attempt', None, None,
+                              '2026-12-22T00:00:00Z', 'public', payload)
+        original = deepcopy(event.to_document())
+        page = _bounded_event_page('thread', 0, 1, (event,))
+        public = page.events[0].payload
+        assert public['answer'] == expected and public['result_refs'] == ['retained']
+        assert public.get('answer_core_summary') == ('完成' if expected == '已计算' else None)
+        assert history_page('thread', 2, [event], 1)['events'][0]['payload'] == public
+        assert event.to_document() == original
+        if expected == UNCONFIRMED:
+            assert public['admission']['mode'] == 'limited'

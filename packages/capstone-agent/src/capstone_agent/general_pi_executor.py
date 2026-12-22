@@ -586,6 +586,7 @@ class GeneralPiProcess:
         committed_delivery = None
         committed_alignment = None
         completed_answer: str | None = None
+        waiting_for_main = False
         work_instructions = {}
 
         def forward_instructions(poll):
@@ -649,13 +650,15 @@ class GeneralPiProcess:
                     reply = work_port.exchange(event)
                     for update in work_port.updates.drain():
                         on_event(update)
-                    if event["operation"] == "next" and reply["result"].get("action") == "limited":
+                    if event["operation"] == "next" and reply["result"].get("action") in {"limited", "direct", "report"}:
                         # Recheck the inbox at the delivery boundary. A pending
                         # instruction travels before the reply on the same pipe.
                         if callable(poll):
                             forward_instructions(poll)
                         if not work_instructions.keys() - work_port.supplements.keys():
-                            answer = work_port.finish_limit(reply["result"])
+                            finish = {"direct": work_port.finish_direct, "report": work_port.finish_report,
+                                      "limited": work_port.finish_limit}[reply["result"]["action"]]
+                            answer = finish(reply["result"])
                             self.usage = accounting.summary()
                             self.usage["native_tools"] = self.tools
                             completed_answer = answer
@@ -725,6 +728,19 @@ class GeneralPiProcess:
                 if event.get('type') == 'agent_end':
                     if event.get('success') is False and event.get('code') == 'continuation_no_progress':
                         raise RuntimeError('continuation_no_progress')
+                    if work_port and getattr(work_port, 'timeout_dispatch', None):
+                        # Never consume a late model answer. Confirm local cleanup
+                        # before committing an independent, limited host result.
+                        self.stop()
+                        if (not work_instructions.keys() - work_port.supplements.keys()
+                                and not revoked.is_set() and not cancelled() and time.monotonic() < deadline):
+                            partial = work_port.finish_timeout()
+                            if partial is not None:
+                                self.usage = accounting.summary()
+                                self.usage['native_tools'] = self.tools
+                                completed_answer = partial
+                                return partial
+                        raise RuntimeError('General Pi did not complete')
                     messages = event.get('messages', [])
                     assistants = [item for item in messages if item.get('role') == 'assistant']
                     delivered = event.get('committed_delivery')
@@ -738,7 +754,7 @@ class GeneralPiProcess:
                         answer = delivered['summary']
                         require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                         if work_port:
-                            work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
+                            answer = work_port.finish(answer, alignment=delivered['outcome'] == 'needs_alignment')
                         self.usage['native_tools'] = self.tools
                         completed_answer = answer
                         return answer
@@ -784,7 +800,7 @@ class GeneralPiProcess:
                         raise ValueError('General Pi answer is invalid')
                     require_capacity('answer_bytes', len(answer.encode('utf-8')), 'native_answer')
                     if work_port:
-                        work_port.finish(answer, record=assessment)
+                        answer = work_port.finish(answer, record=assessment)
                         for update in work_port.updates.drain():
                             on_event(update)
                     completed_answer = answer
@@ -809,10 +825,23 @@ class GeneralPiProcess:
                     if work_port and event['type'] == 'general_pi_instruction_consumed':
                         key = event['instruction_id']
                         work_port.supplement(key, work_instructions[key])
+                    # An SDK turn may only run application-selected reads.
+                    # Publish its model boundary after the main queue entry
+                    # is checked and bound to the current Work claim.
+                    if work_port and event['type'] == 'turn_start':
+                        waiting_for_main = True
+                        continue
+                    if work_port and event['type'] == 'turn_end' and waiting_for_main:
+                        waiting_for_main = False
+                        continue
                     preview = event.pop('work_preview', None)
                     on_event(event)
                     if work_port:
                         work_port.event(event, preview=preview)
+                        if (waiting_for_main and event['type'] == 'model_request_pool'
+                                and event.get('kind') == 'main' and event.get('status') == 'queued'):
+                            waiting_for_main = False
+                            on_event({'type': 'turn_start'})
                         for update in work_port.updates.drain():
                             on_event(update)
         except Exception as error:

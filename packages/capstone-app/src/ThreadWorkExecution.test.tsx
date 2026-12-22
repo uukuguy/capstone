@@ -210,6 +210,15 @@ function authority({ lostStart = false, lostCancel = false, lostMessage=false, l
         return response(receipt)
       }
 
+      if (command.kind === 'inspect_work') {
+        const accepted=append('work_progress_reported',{schema:'work-progress/1',command_id:command.command_id,
+          work_id:work.work_id,revision:work.revision,through:events.length,text:command.payload.text,
+          answer:'任务正在执行，尚未提交最终答复。',phase:'running',source_attempt_id:work.latest_attempt_id})
+        const receipt={schema:'capstone-command-receipt/1',command_id:command.command_id,idempotency_key:command.idempotency_key,
+          thread_id:'thr_work',run_id:'run_work',status:'accepted',accepted_event_seq:accepted}
+        receipts.set(command.idempotency_key,receipt)
+        return response(receipt)
+      }
       if (command.kind === 'open_model') {
         openedModel = true
         const accepted = append('model_workspace_changed',{kind:command.kind})
@@ -379,6 +388,34 @@ it('retains the instruction and reports that a revision-conflicting request did 
   expect((screen.getByRole('textbox',{name:'Thread 指令'}) as HTMLTextAreaElement).value).toBe('保留这条指令')
   expect(server.commands).toHaveLength(1)
   expect(screen.queryByRole('region',{name:'思考状态'})).toBeNull()
+})
+
+it('reads progress without sending a second instruction to the running owner',async()=>{
+  const server=authority({native:true});server.work.instruction_queue_available=true
+  vi.stubGlobal('fetch',server.fetcher)
+  render(<ThreadWorkAdapter transport={new HttpThreadTransport('','',server.fetcher,'/api/v1/threads','2')} threadId="thr_work" namespace="native-progress" recoveryOnly />)
+  const input=await screen.findByRole('textbox',{name:'Thread 指令'})
+  async function send(text:string) {
+    fireEvent.change(input,{target:{value:text}})
+    await waitFor(()=>expect((screen.getByRole('button',{name:'发送'}) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button',{name:'发送'}))
+  }
+  await send('开始检查')
+  await waitFor(()=>expect(server.commands).toHaveLength(1))
+  const revision=server.work.revision
+  await waitFor(()=>expect((input as HTMLTextAreaElement).value).toBe(''))
+  fireEvent.change(input,{target:{value:'/stat'}})
+  await waitFor(()=>expect((screen.getByRole('textbox',{name:'Thread 指令'}) as HTMLTextAreaElement).value).toBe('/stat'))
+  const progress=await screen.findByRole('option',{name:/查看当前任务进度/})
+  fireEvent.click(progress)
+  await waitFor(()=>expect((input as HTMLTextAreaElement).value).toBe('/status'))
+  fireEvent.keyDown(input,{key:'Enter'})
+  await waitFor(()=>expect(server.commands).toHaveLength(2))
+  expect(server.commands[1]).toMatchObject({kind:'inspect_work',target:{id:'work_one',expected_revision:revision},payload:{text:'/status'}})
+  await screen.findByText('任务正在执行，尚未提交最终答复。')
+  expect(server.work.revision).toBe(revision)
+  expect(server.attemptsCreated).toBe(1)
+  expect(server.work.instruction_queue).toHaveLength(0)
 })
 
 it('sends and withdraws a durable supplement while the original native attempt continues',async()=>{
